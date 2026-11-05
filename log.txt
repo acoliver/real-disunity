@@ -1,0 +1,9 @@
+Hubnot pipeline platforms
+Commit 99ded7b410d8b899645c03f1ec2ff29eb94b6cfc
+Backend host
+
+[1/1] GitHub Platforms result
+waiting for Platforms on 99ded7b410d8b899645c03f1ec2ff29eb94b6cfc
+gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.
+
+Step failed: exit status 4

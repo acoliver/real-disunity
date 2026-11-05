@@ -22,15 +22,23 @@ const COMPLEXITY: &[&str] = &[
     "clippy::struct_excessive_bools",
 ];
 
-/// Cargo job count for validation builds: `XTASK_JOBS` (1 to 64) when set,
-/// otherwise 2, which keeps memory use low next to other builds.
+/// Cargo job count for validation builds: `XTASK_JOBS` (1 to 64) when set;
+/// otherwise up to 8 under the hub gate runner, which holds the machine alone
+/// and sets `HN_COMMIT`; otherwise 2, which keeps memory use low next to
+/// other builds (sessions, GitHub workflows).
 pub fn jobs() -> String {
-    jobs_from(std::env::var("XTASK_JOBS").ok().as_deref())
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    jobs_from(
+        std::env::var("XTASK_JOBS").ok().as_deref(),
+        std::env::var_os("HN_COMMIT").is_some(),
+        cores,
+    )
 }
 
-fn jobs_from(value: Option<&str>) -> String {
+fn jobs_from(value: Option<&str>, hub_gate: bool, cores: usize) -> String {
     match value.map(str::trim).and_then(|v| v.parse::<u32>().ok()) {
         Some(n @ 1..=64) => n.to_string(),
+        _ if hub_gate => cores.clamp(2, 8).to_string(),
         _ => "2".into(),
     }
 }
@@ -292,12 +300,15 @@ mod tests {
 
     #[test]
     fn job_count_comes_from_xtask_jobs_within_bounds_and_defaults_to_two() {
-        assert_eq!(jobs_from(None), "2");
-        assert_eq!(jobs_from(Some("8")), "8");
-        assert_eq!(jobs_from(Some(" 12 ")), "12");
+        assert_eq!(jobs_from(None, false, 16), "2");
+        assert_eq!(jobs_from(Some("8"), false, 16), "8");
+        assert_eq!(jobs_from(Some(" 12 "), true, 16), "12");
         for bad in ["0", "65", "-1", "many", ""] {
-            assert_eq!(jobs_from(Some(bad)), "2", "{bad}");
+            assert_eq!(jobs_from(Some(bad), false, 16), "2", "{bad}");
         }
+        assert_eq!(jobs_from(None, true, 16), "8");
+        assert_eq!(jobs_from(None, true, 4), "4");
+        assert_eq!(jobs_from(None, true, 1), "2");
     }
 
     #[test]

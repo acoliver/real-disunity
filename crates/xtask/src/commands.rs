@@ -22,6 +22,25 @@ const COMPLEXITY: &[&str] = &[
     "clippy::struct_excessive_bools",
 ];
 
+/// Cargo job count for validation builds: `XTASK_JOBS` (1 to 64) when set,
+/// otherwise 2, which keeps memory use low next to other builds.
+pub fn jobs() -> String {
+    jobs_from(std::env::var("XTASK_JOBS").ok().as_deref())
+}
+
+fn jobs_from(value: Option<&str>) -> String {
+    match value.map(str::trim).and_then(|v| v.parse::<u32>().ok()) {
+        Some(n @ 1..=64) => n.to_string(),
+        _ => "2".into(),
+    }
+}
+
+/// The CI profiles' steps. `lints` is one Clippy pass that denies both the
+/// `lint` set (`-D warnings`) and the `complexity` set, so the workspace is
+/// checked once instead of twice; `check` is left out because `build` of the
+/// same targets reports every error it would.
+const CI_STEPS: &[&str] = &["lints", "build", "test", "doc"];
+
 pub fn process(root: &Path, program: &str, args: &[&str], executable: &Path) -> Command {
     let mut target = root.join("target/validation");
     // A validation-built xtask must not overwrite itself either. Use a sibling,
@@ -76,12 +95,13 @@ pub fn selection(data: &metadata::Metadata, profile: Profile) -> Result<Vec<Stri
 }
 
 pub fn cargo_args(command: &str, selection: &[String], gpu_required: bool) -> Vec<String> {
-    let cargo = if command == "lint" || command == "complexity" {
+    let cargo = if matches!(command, "lint" | "complexity" | "lints") {
         "clippy"
     } else {
         command
     };
-    let mut args: Vec<String> = [cargo, "--locked", "--jobs", "2"]
+    let jobs = jobs();
+    let mut args: Vec<String> = [cargo, "--locked", "--jobs", jobs.as_str()]
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -98,6 +118,12 @@ pub fn cargo_args(command: &str, selection: &[String], gpu_required: bool) -> Ve
     if command == "complexity" {
         args.push("--".into());
         args.extend(COMPLEXITY.iter().map(|s| (*s).into()));
+    }
+    if command == "lints" {
+        args.extend(["--", "-D", "warnings"].map(str::to_owned));
+        // The complexity set without its leading allows: those only silence
+        // the lint set, which this pass also denies.
+        args.extend(COMPLEXITY.iter().skip(6).map(|s| (*s).into()));
     }
     if matches!(command, "test" | "doc") && gpu_required {
         args.extend(["--", "--include-ignored", "--test-threads=1"].map(str::to_owned));
@@ -134,7 +160,7 @@ pub fn ci_gpu_static(root: &Path) -> Result<(), String> {
     let data = metadata::read(root, &["--locked", "--all-features"])?;
     let selected = selection(&data, Profile::Gpu)?;
     eprintln!("{GPU_REQUIRED_NOTICE}");
-    for command in ["lint", "complexity", "check", "build", "doc"] {
+    for &command in CI_STEPS.iter().filter(|step| **step != "test") {
         execute(root, command, &selected, true)?;
     }
     Ok(())
@@ -150,7 +176,7 @@ pub fn ci(root: &Path, profile: Profile) -> Result<(), String> {
                 "build",
                 "--locked",
                 "--jobs",
-                "2",
+                &jobs(),
                 "--package",
                 "worldrunner-disunity-ffi",
                 "--package",
@@ -176,7 +202,7 @@ pub fn ci(root: &Path, profile: Profile) -> Result<(), String> {
     if gpu {
         eprintln!("{GPU_REQUIRED_NOTICE}");
     }
-    for command in ["lint", "complexity", "check", "build", "test", "doc"] {
+    for &command in CI_STEPS {
         execute(root, command, &selected, gpu)?;
         if profile == Profile::Cpu {
             execute(
@@ -262,6 +288,42 @@ mod tests {
             )),
             expected
         );
+    }
+
+    #[test]
+    fn job_count_comes_from_xtask_jobs_within_bounds_and_defaults_to_two() {
+        assert_eq!(jobs_from(None), "2");
+        assert_eq!(jobs_from(Some("8")), "8");
+        assert_eq!(jobs_from(Some(" 12 ")), "12");
+        for bad in ["0", "65", "-1", "many", ""] {
+            assert_eq!(jobs_from(Some(bad)), "2", "{bad}");
+        }
+    }
+
+    #[test]
+    fn one_lint_pass_denies_warnings_and_every_complexity_lint() {
+        let args = cargo_args("lints", &["--workspace".into()], false);
+        assert_eq!(args[0], "clippy");
+        let after: Vec<&str> = args
+            .iter()
+            .skip_while(|a| *a != "--")
+            .skip(1)
+            .map(String::as_str)
+            .collect();
+        assert_eq!(after[..2], ["-D", "warnings"]);
+        assert!(
+            !after.contains(&"-A"),
+            "the combined pass must allow nothing"
+        );
+        for pair in COMPLEXITY.chunks(2).filter(|pair| pair[0] == "-D") {
+            assert!(after.windows(2).any(|w| w == pair), "{pair:?} missing");
+        }
+        assert!(args.contains(&"--all-targets".into()));
+    }
+
+    #[test]
+    fn ci_profiles_lint_once_and_do_not_check_before_building() {
+        assert_eq!(CI_STEPS, ["lints", "build", "test", "doc"]);
     }
 
     #[test]

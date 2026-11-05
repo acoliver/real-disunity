@@ -350,7 +350,13 @@ mod tests {
             "--test-threads=1".into()
         ]));
         assert!(!args.iter().any(|arg| arg == "--skip"));
-        assert!(args.windows(2).any(|pair| pair == ["--jobs", "2"]));
+        // The count itself depends on the environment (jobs_from is tested
+        // separately), so the hub gate and sessions both pass this test.
+        let jobs = jobs();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--jobs", jobs.as_str()])
+        );
     }
 
     #[test]

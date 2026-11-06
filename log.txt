@@ -1,9 +1,0 @@
-Hubnot pipeline platforms
-Commit c311fc1ee4bb70d6c343c9b1d483652a54877a4c
-Backend host
-
-[1/1] GitHub Platforms result
-waiting for Platforms on c311fc1ee4bb70d6c343c9b1d483652a54877a4c
-gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.
-
-Step failed: exit status 4

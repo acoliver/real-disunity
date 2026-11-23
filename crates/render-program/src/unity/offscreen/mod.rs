@@ -15,6 +15,7 @@ mod constants_plan;
 mod counts;
 mod defaults;
 mod depth_range;
+mod dots;
 mod error;
 mod exports;
 mod finish;
@@ -35,6 +36,7 @@ mod sampling;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;
+mod tap;
 mod texel_size;
 mod texture_binding;
 mod textures;
@@ -80,7 +82,7 @@ pub use probe::{
     CONSTANT_COLOR, CameraProbe, ClipCounts, MemberOrigin, Origin, PassSetup, ProgramProbe,
     SampledTexture, StateVariant, TriangleCounts,
 };
-pub use readback::PendingImage;
+pub use readback::{PendingImage, TapRead};
 pub use steps::DRAW_LAYERS;
 pub use views::ViewCounts;
 
@@ -220,6 +222,14 @@ impl OffscreenState {
             .map(textures::TextureInfo::primary)
     }
 
+    /// Whether `id` is a render texture the state holds that no frame it built has written. Storage
+    /// made again starts unwritten, and a texture a kernel writes as a storage image is never
+    /// counted as unwritten. An id the state holds no render texture for is not one.
+    #[must_use]
+    pub fn render_texture_is_unwritten(&self, id: TextureId) -> bool {
+        self.textures.never_written(id)
+    }
+
     /// The render textures the state holds and the bytes each takes in the runtime's budget, in
     /// id order. A host that must make room chooses among them.
     #[must_use]
@@ -325,10 +335,14 @@ impl OffscreenState {
             return Err(OffscreenError::from(ProgramError::ForeignArena).into());
         }
         self.textures.sync(runtime, &frame.render_textures)?;
-        let defaults = match self.defaults {
+        let mut defaults = match self.defaults {
             Some(defaults) => defaults,
-            None => *self.defaults.insert(DefaultBuffers::create(runtime)?),
+            None => DefaultBuffers::create(runtime)?,
         };
+        if dots::frame_has_batch(frame) {
+            defaults.provide_indirect(runtime)?;
+        }
+        self.defaults = Some(defaults);
         let alignment = runtime
             .device()
             .limits()
@@ -338,7 +352,7 @@ impl OffscreenState {
         let mut missing = BTreeSet::new();
         let mut counts = DrawCounts::default();
         let mut shares = Vec::new();
-        let (steps, reads) = {
+        let (steps, taps, reads) = {
             let mut services = Services {
                 runtime: &mut *runtime,
                 shaders: &mut self.shaders,
@@ -363,8 +377,8 @@ impl OffscreenState {
                     services.import(spec.id)?;
                 }
             }
-            let steps = steps::plan_steps(&mut services, frame)?;
-            (steps, later_reads(&mut services, frame)?)
+            let (steps, taps) = steps::plan_steps(&mut services, frame)?;
+            (steps, taps, later_reads(&mut services, frame)?)
         };
         let (blocks, shared_blocks) = constants.block_counts();
         let constants_use = ConstantsUse {
@@ -404,6 +418,7 @@ impl OffscreenState {
             counts,
             constants_use,
             planned_draws,
+            taps,
         };
         Ok((operations, written))
     }

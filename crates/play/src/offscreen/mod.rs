@@ -86,7 +86,9 @@ mod shaders;
 mod sink;
 mod stand_ins;
 mod supplied;
+mod taps;
 mod trace;
+mod ui_frame;
 mod volume_assets;
 
 #[cfg(test)]
@@ -125,7 +127,6 @@ pub use builtins::WORLD_TO_OBJECT;
 pub use builtins::WORLD_TRANSFORM_PARAMS;
 pub use builtins::add_ambient;
 pub use builtins::add_main_light;
-pub use builtins::add_screen_size;
 pub use builtins::camera_layer;
 pub use builtins::draw_layer;
 pub use camera::clip_from_gl;
@@ -151,6 +152,7 @@ pub use flush::BufferWrite;
 pub use flush::FlushError;
 pub use flush::FlushOutcome;
 pub use flush::OffscreenHost;
+pub use flush::UiRead;
 pub use frame::Adapted;
 pub use frame::Available;
 pub use frame::BLIT_MESH;
@@ -174,7 +176,9 @@ pub use pixels::REFUSED_NO_TEXTURE;
 pub use pixels::REFUSED_NOT_DECODED;
 pub use pixels::REFUSED_NOT_READ;
 pub use pixels::is_integer_format;
+#[cfg(test)]
 pub use screen::REFUSED_SCREEN_FORMAT;
+#[cfg(test)]
 pub use screen::ScreenImage;
 pub use script::temporary_ids;
 pub use shaders::LoadedShader;
@@ -189,3 +193,6 @@ pub use supplied::SuppliedGlobal;
 pub use supplied::supplied_line;
 pub use trace::Phases;
 pub use trace::WorkTrace;
+pub use ui_frame::UiAssets;
+pub use ui_frame::UiFrame;
+pub use ui_frame::atlas_id;

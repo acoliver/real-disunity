@@ -4,6 +4,7 @@ use super::camera::FrameCameraHandle;
 use super::engine::EngineConstants;
 use super::environment::FrameEnvironmentHandle;
 use super::occlusion::FrameOcclusionHandle;
+use super::replacement::StockReplacement;
 use super::resources::GameResources;
 use super::resources::SharedTextures;
 use super::scene_meshes::FrameSceneMeshesHandle;
@@ -106,6 +107,14 @@ pub trait GameFeatureFactory: Send + Sync {
         SnapshotReads::NONE
     }
 
+    /// The stock surfaces this contribution's passes draw themselves. The default replaces
+    /// nothing. When any factory of the inventory declares the terrain surface or the water, the
+    /// renderer built from it draws neither in its stock frames, and the declaration holds for
+    /// every frame of that generation.
+    fn replaces_stock(&self) -> StockReplacement {
+        StockReplacement::NONE
+    }
+
     /// Builds the feature for one generation. It plans its passes with
     /// [`GameTargets::plan_pass`] and draws in them like any other frame feature.
     ///
@@ -200,6 +209,15 @@ impl GamePasses {
             })
     }
 
+    /// The stock surfaces any factory of the inventory draws itself.
+    pub(crate) fn stock_replacement(&self) -> StockReplacement {
+        self.factories
+            .iter()
+            .fold(StockReplacement::NONE, |replaced, factory| {
+                replaced.union(factory.replaces_stock())
+            })
+    }
+
     fn declarations(&self) -> Vec<TargetDeclaration> {
         self.factories
             .iter()
@@ -256,6 +274,7 @@ impl GamePasses {
         if self.factories.is_empty() {
             return Ok(());
         }
+        renderer.game.replaces = self.stock_replacement();
         let frame = renderer.targets().config();
         let store = Arc::new(TargetStore::build(
             context.device(),
@@ -314,6 +333,10 @@ impl GamePasses {
 /// What the game inventory installed on one renderer generation.
 #[derive(Default)]
 pub(crate) struct Installed {
+    /// The stock surfaces the inventory's factories draw themselves, set when the inventory is
+    /// installed. The stock water registers after that, so a game that draws the water leaves
+    /// the chain with no stock water feature.
+    pub(crate) replaces: StockReplacement,
     /// How many features the factories registered on the chain.
     pub(crate) features: usize,
     /// The textures behind the declared targets: made from the previous generation's, and handed

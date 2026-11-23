@@ -45,6 +45,8 @@
 mod camera;
 mod compute;
 mod declared_textures;
+#[cfg(test)]
+mod declaring;
 mod engine;
 mod environment;
 mod frame_start;
@@ -54,6 +56,7 @@ mod occlusion;
 mod pass_target;
 mod plan;
 mod registry;
+mod replacement;
 mod resources;
 mod scene_meshes;
 mod scene_textures;
@@ -67,6 +70,8 @@ pub use camera::FrameCameraHandle;
 pub use compute::GameComputeSpec;
 pub use declared_textures::GameTextureDeclaration;
 pub use declared_textures::GameTextureLevel;
+#[cfg(test)]
+pub(crate) use declaring::declaring_stock;
 pub use engine::BRDF_TABLE_SAMPLES;
 pub use engine::BRDF_TABLE_SIZE;
 pub use engine::EngineConstants;
@@ -96,6 +101,7 @@ pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
 pub(crate) use registry::Installed;
+pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;
 pub use resources::GameBufferDeclaration;

@@ -125,7 +125,8 @@ impl Room {
         let built = self
             .state
             .build(&mut self.runtime, &self.device.2, &adapted.frame)
-            .map(drop);
+            .map(drop)
+            .map_err(|refusal| refusal.error);
         let _ = self
             .runtime
             .device()
@@ -389,7 +390,7 @@ fn the_least_recently_named_texture_goes_first() {
 #[test]
 fn the_render_textures_of_a_frame_take_the_room_of_what_no_snapshot_names() {
     render_textures_take_the_room_of_what_no_snapshot_names(|host, snapshot| {
-        host.frame(snapshot, &Textures::default(), Settling::Wait)
+        host.frame(snapshot, &Textures::default(), Settling::Wait, &[])
             .unwrap()
             .1
     });
@@ -398,7 +399,7 @@ fn the_render_textures_of_a_frame_take_the_room_of_what_no_snapshot_names() {
 #[test]
 fn the_render_textures_of_a_viewer_frame_take_the_room_of_what_no_snapshot_names() {
     render_textures_take_the_room_of_what_no_snapshot_names(|host, snapshot| {
-        host.frame(snapshot, &Textures::default(), Settling::Poll)
+        host.frame(snapshot, &Textures::default(), Settling::Poll, &[])
             .unwrap()
             .1
     });
@@ -550,6 +551,28 @@ fn the_render_texture_named_longest_ago_is_given_back_first_when_the_frame_needs
         (1, 0, 256)
     );
     assert_eq!(room.held(), [Targets::id(a), Targets::id(c)]);
+}
+
+#[test]
+fn a_texture_the_ui_reads_is_given_back_last() {
+    let held = held_after_two_frames();
+    let mut room = Room::new(held + 16384 - 256);
+    let mut targets = Targets::new();
+    let (a, b, c) = (targets.a, targets.b, targets.c);
+    // `b` was named longest ago, as in the test above, but the UI reads it before `c` needs room.
+    let frames = [
+        targets.naming(&[a, b]),
+        targets.naming(&[a]),
+        targets.naming(&[c]),
+    ];
+    room.frame(&frames[0]).0.unwrap();
+    room.frame(&frames[1]).0.unwrap();
+    room.adapter.note_ui_read(Targets::id(b));
+
+    let (built, reclaimed) = room.frame(&frames[2]);
+    built.unwrap();
+    assert_eq!(reclaimed.targets, 1);
+    assert_eq!(room.held(), [Targets::id(b), Targets::id(c)]);
 }
 
 #[test]

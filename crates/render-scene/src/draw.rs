@@ -89,9 +89,7 @@ pub use pass_statistics::ObjectDraws;
 pub use pass_statistics::ObjectRecording;
 pub use pass_statistics::PassDrawStatistics;
 mod streaming;
-mod terrain_draws;
 mod terrain_runtime;
-mod water_draws;
 pub(crate) use publication::ColorDraw;
 pub(crate) use publication::DrawPublications;
 pub(crate) use publication::DrawnObjects;
@@ -108,10 +106,8 @@ pub use streaming::TerrainChunkViewError;
 pub use streaming::TerrainGeometryRequest;
 #[cfg(test)]
 pub(crate) use streaming::await_builds;
-pub use terrain_draws::TerrainDraws;
 #[cfg(test)]
 pub(crate) use terrain_runtime::paths as terrain_paths;
-pub use water_draws::WaterDraws;
 mod visibility;
 pub use crate::instances::InstanceError;
 pub use crate::instances::InstanceHandle;
@@ -371,8 +367,8 @@ pub struct SceneGpu {
     /// The instance mirror and pipelines every view's compaction gathers with.
     gather: compaction::Shared,
     terrain: Option<GpuTerrain>,
-    /// Whether the stock passes draw the terrain; selected by the renderer each frame.
-    terrain_draws: Cell<TerrainDraws>,
+    /// Whether a game feature draws the terrain surface; set by the renderer each frame.
+    terrain_surface_replaced: Cell<bool>,
     pub(crate) overlay: Option<std::rc::Rc<overlay::OverlayGpu>>,
     dynamic: crate::dynamic::DynamicGpu,
     player: programs::PlayerWork,
@@ -524,7 +520,7 @@ impl SceneGpu {
             selection_threads: visibility::selection_threads(),
             gather: compaction::Shared::default(),
             terrain,
-            terrain_draws: Cell::new(TerrainDraws::Stock),
+            terrain_surface_replaced: Cell::new(false),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
             dynamic: crate::dynamic::DynamicGpu::default(),
             player: programs::PlayerWork::default(),

@@ -4,6 +4,8 @@ mod capture;
 mod contours;
 pub mod opaque;
 #[cfg(test)]
+mod overlay_target_gpu_tests;
+#[cfg(test)]
 mod overlay_tests;
 pub mod terms;
 pub use capture::FeatureCapture;
@@ -41,8 +43,6 @@ mod temporal;
 mod timing;
 mod validation;
 mod water_draws;
-pub use crate::draw::TerrainDraws;
-pub use crate::draw::WaterDraws;
 pub use crate::scene_metadata::receiver::ReceiverGradientReservation;
 pub use adapters::encode_resident;
 pub use configuration::ConfiguredFrameRenderer;
@@ -106,11 +106,14 @@ pub use game::ShadowCascade;
 pub use game::SnapshotImage;
 pub use game::SnapshotReads;
 pub use game::SnapshotStatistics;
+pub use game::StockReplacement;
 pub use game::TargetDeclaration;
 pub use game::TargetExtent;
 pub use game::TargetLifetime;
 pub use game::TerrainMaterialArrayError;
 pub use game::TerrainMaterialChannel;
+#[cfg(test)]
+pub(crate) use game::declaring_stock;
 pub use game::join_pass;
 pub use game::prepass_writes_frame_depth;
 #[cfg(test)]
@@ -182,10 +185,6 @@ pub struct FrameRenderer {
     game_terrain: FrameTerrainHandle,
     /// Where every route lends the scene's resident textures to the game's features.
     game_textures: game::FrameSceneTexturesHandle,
-    /// Whether the stock passes draw the scene's terrain.
-    terrain_draws: TerrainDraws,
-    /// Whether the stock passes draw the scene's water.
-    water_draws: WaterDraws,
 }
 impl std::fmt::Debug for FrameRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -248,8 +247,6 @@ impl FrameRenderer {
             game_camera: FrameCameraHandle::default(),
             game_terrain: FrameTerrainHandle::default(),
             game_textures: game::FrameSceneTexturesHandle::default(),
-            terrain_draws: TerrainDraws::Stock,
-            water_draws: WaterDraws::Stock,
             water: None,
             water_state: std::rc::Rc::default(),
             snapshots: None,
@@ -585,7 +582,7 @@ impl FrameRenderer {
                 feature: "water",
                 reason: error.to_string(),
             })?;
-        self.record_water_frame(feature);
+        self.water_state.borrow_mut().feature = feature;
         Ok(())
     }
     /// Camera-aware composition for stock and external features, including
@@ -651,8 +648,7 @@ impl FrameRenderer {
             slot: self.frame_slot,
             ssao: self.ssao.as_ref(),
             ssr: self.ssr.as_ref(),
-            water: self.water_draws.drawn(self.water.as_ref()),
-            water_registered: self.water.is_some(),
+            water: self.game.replaces.stock_water(self.water.as_ref()),
             gbuffer: self.gbuffer.as_ref(),
             velocity: self.chain.targets().velocity_texture().cloned(),
             requested: (self.ssao_requested, self.ssr_requested),

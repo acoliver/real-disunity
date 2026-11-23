@@ -117,8 +117,8 @@ public sealed class SkinnedMeshRenderer : Renderer
     /// weight throws <see cref="NotSupportedException"/> and leaves <paramref name="mesh"/> as it was: the shared mesh holds
     /// no bone weights, bind poses or blend shapes to deform by. A copy of the shared mesh is not the baked mesh of a renderer with
     /// bones, because the bones pose it and its bounds change with the pose. Old World's <c>MeshUIScaler</c> reads only the baked
-    /// mesh's bounds; a scene plan carries no bones for its renderer yet, so it copies the mesh today and meets the throw only
-    /// when the importer plans the bones.</summary>
+    /// mesh's bounds; a player's plan gives its units bones (their prefab's, or the skeleton of their animator's avatar), so a unit
+    /// meets the throw.</summary>
     public void BakeMesh(Mesh mesh) => BakeMesh(mesh, false);
 
     /// <summary>As <see cref="BakeMesh(Mesh)"/> with <paramref name="useScale"/> false. True asks for the transform's scale to

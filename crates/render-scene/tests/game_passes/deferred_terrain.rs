@@ -8,7 +8,7 @@
 //! stock terrain pass lights its fragments. In a frame with a depth prepass it also draws the
 //! terrain's depth after the prepass, where the stock prepass would have drawn it.
 use super::common;
-use super::deferred_terrain_chunks::{self as chunks, ChunkPass, refusal};
+use super::deferred_terrain_chunks::{self as chunks, ChunkPass, SetZero, refusal};
 use super::deferred_terrain_lighting::{self as lighting, READS};
 use super::deferred_terrain_prefix as prefix;
 use std::rc::Rc;
@@ -25,10 +25,11 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::{
     compositor::{
-        ColorOutput, DepthAccess, FrameCamera, FrameCameraHandle, FrameShadowHandle, FrameShadows,
-        FrameTerrainHandle, FrameTerrainMaterial, GameBuffer, GameBufferDeclaration,
-        GameBufferUsage, GameBuild, GameFeatureFactory, GamePassSpec, GameResources, GameTargets,
-        PassTarget, SampledMatch, StockReplacement, TargetDeclaration, TargetExtent,
+        ColorOutput, DepthAccess, FrameCamera, FrameCameraHandle, FrameSceneGroup,
+        FrameSceneGroupHandle, FrameShadowHandle, FrameShadows, FrameTerrainHandle,
+        FrameTerrainMaterial, GameBuffer, GameBufferDeclaration, GameBufferUsage, GameBuild,
+        GameFeatureFactory, GamePassSpec, GameResources, GameTargets, PassTarget, SampledMatch,
+        StockReplacement, TargetDeclaration, TargetExtent,
     },
     frame::FRAME_UNIFORM_BYTES,
     wgpu,
@@ -59,12 +60,28 @@ struct Out {
 }
 @fragment fn fs(v: Varying) -> Out {
     let point = terrain_point_material(point_of(v));
+    let surface = surface_of(v.position, point);
     return Out(
-        vec4<f32>(point.albedo, point.roughness),
-        vec4<f32>(point.normal, point.metalness),
+        vec4<f32>(surface.albedo, surface.properties.x),
+        vec4<f32>(surface.normal, surface.properties.y),
         vec4<f32>(point.facet, 1.0),
         vec4<f32>(v.position, 1.0),
     );
+}";
+
+/// The surface a G-buffer stores at a point: the terrain material as it is.
+const UNDECALED_WGSL: &str = "
+struct Surface { albedo: vec3<f32>, properties: vec2<f32>, normal: vec3<f32> }
+fn surface_of(position: vec3<f32>, point: TerrainPointMaterial) -> Surface {
+    return Surface(point.albedo, vec2<f32>(point.roughness, point.metalness), point.normal);
+}";
+
+/// The surface a G-buffer stores at a point: the terrain material with the scene's decals
+/// projected onto it as the stock terrain projects them, receiver class terrain.
+const DECALED_WGSL: &str = "
+fn surface_of(position: vec3<f32>, point: TerrainPointMaterial) -> SceneDecalSurface {
+    return scene_project_decals(position, point.geometric, 2u, point.albedo,
+        vec2<f32>(point.roughness, point.metalness), point.normal);
 }";
 
 /// What the game saw in the frames it prepared.
@@ -83,6 +100,8 @@ pub(super) struct DeferredTerrain {
     seen: Shared,
     /// Whether the lighting pass is shadowed by the stock cascades.
     shadowed: bool,
+    /// Whether the G-buffer projects the scene's decals through the stock frame group.
+    decals: bool,
 }
 
 impl DeferredTerrain {
@@ -91,6 +110,15 @@ impl DeferredTerrain {
         Self {
             seen,
             shadowed: false,
+            decals: false,
+        }
+    }
+
+    /// The same game, projecting the scene's decals onto its G-buffer.
+    pub(super) fn with_decals(self) -> Self {
+        Self {
+            decals: true,
+            ..self
         }
     }
 
@@ -110,6 +138,10 @@ impl GameFeatureFactory for DeferredTerrain {
 
     fn replaces_stock(&self) -> StockReplacement {
         StockReplacement::TERRAIN_SURFACE
+    }
+
+    fn reads_terrain_material(&self) -> bool {
+        true
     }
 
     fn resource_budget(&self) -> AllocationBudget {
@@ -149,6 +181,7 @@ impl GameFeatureFactory for DeferredTerrain {
                 camera: context.camera.clone(),
                 terrain: context.terrain.clone(),
                 shadows: self.shadowed.then(|| context.shadows.clone()),
+                frame_group: self.decals.then(|| context.frame_group.clone()),
                 resources: context.resources.clone(),
                 buffers,
                 seen: self.seen.clone(),
@@ -158,6 +191,7 @@ impl GameFeatureFactory for DeferredTerrain {
                     gbuffer: None,
                     lighting: None,
                     chunks: Vec::new(),
+                    frame_group: None,
                     light: None,
                     cascades: None,
                 }),
@@ -188,6 +222,8 @@ struct Parts {
     terrain: FrameTerrainHandle,
     /// The stock cascades, for a shadowed game.
     shadows: Option<FrameShadowHandle>,
+    /// The stock frame group, for a game that projects the scene's decals.
+    frame_group: Option<FrameSceneGroupHandle>,
     resources: GameResources,
     buffers: Buffers,
     seen: Shared,
@@ -202,6 +238,8 @@ struct State {
     /// Made at the first frame, with the overrides the frame's lighting is specialized with.
     lighting: Option<GraphicsProgram>,
     chunks: Vec<PreparedProgramDraw>,
+    /// The stock frame group the G-buffer draws bind, lent in the frame being prepared.
+    frame_group: Option<FrameSceneGroup>,
     /// The lighting draw, kept while the lighting pass samples what it binds.
     light: Option<PreparedProgramDraw>,
     /// The cascade texture the kept lighting draw binds, for a shadowed game.
@@ -312,7 +350,7 @@ impl GameFrame {
                 self.parts.buffers.frame,
             )
             .map_err(|error| refusal(&error))?;
-        Ok(chunks::material_imports(material, frame))
+        Ok(chunks::material_imports(material, Some(frame)))
     }
 
     /// Prepares a draw of every lent chunk into the G-buffer.
@@ -331,13 +369,25 @@ impl GameFrame {
             .unwrap_or_default();
         self.parts.seen.lock().unwrap().chunks.push(chunks.len());
         let target = PassTarget::of(context, GBUFFER)?;
-        let material = chunks::material(&self.parts.terrain)?;
-        let imports = self.material_imports(&material)?;
+        let Some(material) = chunks::material(&self.parts.terrain)? else {
+            state.chunks.clear();
+            return Ok(());
+        };
+        let group = self
+            .parts
+            .frame_group
+            .as_ref()
+            .map(FrameSceneGroupHandle::current)
+            .transpose()?;
+        let imports = match &group {
+            Some(_) => chunks::material_imports(&material, None),
+            None => self.material_imports(&material)?,
+        };
         let State {
             runtime, gbuffer, ..
         } = &mut *state;
-        let program = gbuffer
-            .get_or_insert_with(|| chunks::program(runtime, &material, GBUFFER_WGSL, Vec::new()));
+        let program =
+            gbuffer.get_or_insert_with(|| gbuffer_program(runtime, &material, group.as_ref()));
         let mut pass = ChunkPass {
             runtime,
             program,
@@ -347,6 +397,7 @@ impl GameFrame {
         };
         let draws = pass.draws(context.device(), &chunks, camera.view_projection)?;
         state.chunks = draws;
+        state.frame_group = group;
         Ok(())
     }
 
@@ -487,12 +538,31 @@ impl PreparedFeature for GameFrame {
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
         let state = self.parts.state.lock().unwrap();
         if context.entry == GBUFFER {
+            if let Some(group) = &state.frame_group {
+                pass.set_bind_group(0, &group.group(), &[]);
+            }
             for draw in &state.chunks {
                 draw.record(pass);
             }
         } else {
             state.light.as_ref().expect("prepared").record(pass);
         }
+    }
+}
+
+/// The G-buffer program over `material`: it projects the scene's decals through the lent
+/// stock frame group when there is one, and reads its own frame uniform otherwise.
+fn gbuffer_program(
+    runtime: &ProgramRuntime,
+    material: &FrameTerrainMaterial,
+    group: Option<&FrameSceneGroup>,
+) -> GraphicsProgram {
+    if let Some(group) = group {
+        let wgsl = format!("{DECALED_WGSL}\n{GBUFFER_WGSL}");
+        chunks::program(runtime, material, &wgsl, SetZero::Lent(group))
+    } else {
+        let wgsl = format!("{UNDECALED_WGSL}\n{GBUFFER_WGSL}");
+        chunks::program(runtime, material, &wgsl, SetZero::Imported(Vec::new()))
     }
 }
 

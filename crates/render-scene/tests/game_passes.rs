@@ -17,6 +17,8 @@ mod declaring;
 mod deferred_terrain;
 #[path = "game_passes/deferred_terrain_chunks.rs"]
 mod deferred_terrain_chunks;
+#[path = "game_passes/deferred_terrain_decals.rs"]
+mod deferred_terrain_decals;
 #[path = "game_passes/deferred_terrain_fitted.rs"]
 mod deferred_terrain_fitted;
 #[path = "game_passes/deferred_terrain_frames.rs"]

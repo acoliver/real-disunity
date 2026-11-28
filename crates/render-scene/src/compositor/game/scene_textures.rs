@@ -184,7 +184,8 @@ impl From<FrameSceneTextureError> for worldrunner_render_post::FrameError {
 }
 
 impl crate::compositor::FrameRenderer {
-    /// Lends `gpu`'s resident textures and meshes to the game's features, when there are any.
+    /// Lends `gpu`'s resident textures and meshes, and its frame group, to the game's features,
+    /// when there are any.
     /// Every route calls it before features prepare, and the depth prefix calls it before its
     /// game passes.
     pub(crate) fn publish_game_scene(&self, gpu: &crate::draw::SceneGpu) {
@@ -194,6 +195,9 @@ impl crate::compositor::FrameRenderer {
             self.game
                 .meshes
                 .publish(|| super::FrameSceneMeshes::new(gpu.lent_meshes()));
+            self.game
+                .frame_group
+                .publish(|| super::FrameSceneGroup::new(gpu.lend_frame_group()));
             if let Some(engine) = &self.game.engine {
                 engine.publish_scene(super::SceneSources {
                     textures: gpu.lent_textures(),

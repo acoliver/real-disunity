@@ -8,6 +8,9 @@
 //! engine overlay; ordinary 2D scene quads remain outside this retained path.
 
 #[cfg(test)]
+#[path = "retained_budget_tests.rs"]
+mod budget_tests;
+#[cfg(test)]
 #[path = "retained_gpu_tests.rs"]
 mod gpu_tests;
 #[cfg(test)]
@@ -35,7 +38,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
-    PresentationBudget, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
+    PresentationBudgetPolicy, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
     RetainedEventHost, RetainedHost, RetainedTick, RetainedUpdate, SharedGpu, ViewerError,
     ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
 };
@@ -257,12 +260,23 @@ fn scene_error(what: &str, error: &SceneValidationError) -> PlayError {
     PlayError::Invalid(format!("{what} cannot be drawn: {error}"))
 }
 
+/// The presentation allocation budget a player's scene is held to: its live allocation peak plus
+/// 64 MiB, rounded up to 64 MiB, and never more than 2 GiB. A game's scene decides what it needs;
+/// Old World's `RomeTurn42` with its units and animals drawn needs 1,115,354,872 bytes, over the
+/// viewer's fixed 1 GiB default. Above the cap the viewer still refuses the configuration.
+pub(crate) const PRESENTATION_BUDGET: PresentationBudgetPolicy =
+    PresentationBudgetPolicy::Derived {
+        headroom_bytes: 64 << 20,
+        granularity_bytes: 64 << 20,
+        cap_bytes: Some(2 << 30),
+    };
+
 /// The viewer's settings before the first mesh object: a view over the origin the window shows
 /// until the game's own camera replaces it.
 pub(crate) fn viewer_options(window: &PlayerWindow) -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: PresentationBudget::default().into(),
+        presentation_budget: PRESENTATION_BUDGET,
         capture_pool: CapturePoolPolicy::default(),
         window_size_unit: WindowSizeUnit::default(),
         window_mode: WindowMode::default(),

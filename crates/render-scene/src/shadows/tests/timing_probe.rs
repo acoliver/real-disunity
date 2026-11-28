@@ -207,6 +207,7 @@ fn sample_timing() -> FrameTiming {
         .map(|(pass_id, duration)| worldrunner_render_post::PassTiming {
             pass_id,
             duration_ns: Some(duration),
+            exclusive_ns: Some(duration),
         })
         .to_vec(),
     }

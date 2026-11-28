@@ -199,6 +199,7 @@ mod tests {
         PassTiming {
             pass_id: PassId::Stage(StageId::new(name, level)),
             duration_ns: nanoseconds,
+            exclusive_ns: nanoseconds,
         }
     }
 
@@ -239,6 +240,7 @@ mod tests {
                 .map(|pass_id| PassTiming {
                     pass_id,
                     duration_ns: Some(1.0e6),
+                    exclusive_ns: Some(1.0e6),
                 })
                 .into(),
         };

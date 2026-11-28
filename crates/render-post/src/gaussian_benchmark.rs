@@ -101,9 +101,15 @@ fn gaussian_bloom_stage_timestamps() {
             .filter_map(|frame| frame.passes[pass].duration_ns)
             .collect();
         let pass_id = samples[0].passes[pass].pass_id;
+        let exclusive: Vec<_> = samples
+            .iter()
+            .filter_map(|frame| frame.passes[pass].exclusive_ns)
+            .collect();
         if let Some(median) = crate::timing_test_support::median(durations.iter().copied()) {
+            let exclusive_median = crate::timing_test_support::median(exclusive.iter().copied())
+                .expect("exclusive time is available whenever the duration is");
             eprintln!(
-                "{pass_id:?}: median {median:.0} ns ({} of {} samples)",
+                "{pass_id:?}: median {median:.0} ns, exclusive {exclusive_median:.0} ns ({} of {} samples)",
                 durations.len(),
                 samples.len()
             );

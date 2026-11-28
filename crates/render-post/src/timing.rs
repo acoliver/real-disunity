@@ -56,11 +56,31 @@ pub struct PassTiming {
     /// None for all-zero or reversed counters. Equal nonzero counters yield zero
     /// nanoseconds because the interval can be shorter than timer resolution.
     pub duration_ns: Option<f64>,
+    /// The part of this pass's span that no earlier pass of the frame already covers, in
+    /// recording order: `max(0, end - max(begin, latest_end))`, where `latest_end` is the
+    /// latest end among the earlier passes with a usable counter pair. None exactly when
+    /// `duration_ns` is None, and such a pass does not move `latest_end`.
+    ///
+    /// On a tile renderer a pass's start can be sampled long before its fragment work runs, so
+    /// the `duration_ns` spans of different passes can overlap. The exclusive times of a frame
+    /// do not: they sum to the time from the first begin to the last end minus the gaps
+    /// between passes, so they can be added up ([`FrameTiming::exclusive_total_ns`]).
+    pub exclusive_ns: Option<f64>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameTiming {
     pub frame_id: u64,
     pub passes: Vec<PassTiming>,
+}
+impl FrameTiming {
+    /// Sum of the exclusive times of the passes that have one. Unlike the sum of
+    /// `duration_ns`, it does not count overlapped time twice.
+    pub fn exclusive_total_ns(&self) -> f64 {
+        self.passes
+            .iter()
+            .filter_map(|pass| pass.exclusive_ns)
+            .sum()
+    }
 }
 #[derive(Debug, thiserror::Error)]
 pub enum TimingError {
@@ -419,7 +439,7 @@ impl PassTimer {
                 .slice(..slot.passes.len() as u64 * 16)
                 .get_mapped_range()
                 .expect("completed timestamp mapping");
-            let passes = bytes
+            let pairs = bytes
                 .chunks_exact(16)
                 .zip(&slot.passes)
                 .map(|(pair, &pass_id)| {
@@ -432,12 +452,10 @@ impl PassTimer {
                             slot.frame_id
                         );
                     }
-                    PassTiming {
-                        pass_id,
-                        duration_ns: ticks_to_ns(begin, end, self.period_ns),
-                    }
+                    (pass_id, begin, end)
                 })
                 .collect::<Vec<_>>();
+            let passes = pass_timings(&pairs, self.period_ns);
             drop(bytes);
             slot.readback.unmap();
             self.unavailable += passes
@@ -452,16 +470,45 @@ impl PassTimer {
         Ok(results)
     }
 }
-fn ticks_to_ns(begin: u64, end: u64, period: f64) -> Option<f64> {
+/// Builds a frame's pass timings from its `(pass, begin, end)` counter pairs in recording order.
+fn pass_timings(pairs: &[(PassId, u64, u64)], period: f64) -> Vec<PassTiming> {
+    let mut latest_end = 0_u64;
+    pairs
+        .iter()
+        .map(|&(pass_id, begin, end)| {
+            let exclusive_ns = tick_delta(begin, end).map(|_| {
+                let covered_to = begin.max(latest_end);
+                latest_end = latest_end.max(end);
+                delta_to_ns(end.saturating_sub(covered_to), period)
+            });
+            PassTiming {
+                pass_id,
+                duration_ns: ticks_to_ns(begin, end, period),
+                exclusive_ns,
+            }
+        })
+        .collect()
+}
+
+/// None for an all-zero or reversed pair. The counter modulus is unknown, so a reversed pair is
+/// rejected rather than given an invented duration.
+fn tick_delta(begin: u64, end: u64) -> Option<u64> {
     if begin == 0 && end == 0 {
         return None;
     }
-    // Unknown counter modulus: reject reversed pairs rather than inventing a duration.
-    // Precision is applied to the delta, not absolute ticks.
-    let words = end.checked_sub(begin)?.to_le_bytes();
+    end.checked_sub(begin)
+}
+
+fn ticks_to_ns(begin: u64, end: u64, period: f64) -> Option<f64> {
+    tick_delta(begin, end).map(|delta| delta_to_ns(delta, period))
+}
+
+/// Precision is applied to the delta, not absolute ticks.
+fn delta_to_ns(delta: u64, period: f64) -> f64 {
+    let words = delta.to_le_bytes();
     let delta = f64::from(u32::from_le_bytes(words[..4].try_into().unwrap()))
         + f64::from(u32::from_le_bytes(words[4..].try_into().unwrap())) * 4_294_967_296.0;
-    Some(delta * period)
+    delta * period
 }
 
 #[cfg(test)]

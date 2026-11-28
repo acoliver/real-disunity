@@ -42,12 +42,6 @@ pub(super) fn build(context: &GameBuild<'_>) -> Box<dyn FrameFeature> {
         context.context.submission().clone(),
         AllocationBudget(1 << 24),
     );
-    let view = fragment(
-        (0, 4),
-        "deferred.view",
-        ResourceKind::Uniform { min_size: 64 },
-    );
-    let program = chunks::program(&runtime, PREFIX_WGSL, vec![view]);
     Box::new(Prefix {
         targets: context.targets.clone(),
         parts: Rc::new(Parts {
@@ -60,8 +54,11 @@ pub(super) fn build(context: &GameBuild<'_>) -> Box<dyn FrameFeature> {
             ),
             view: uniform(&context.resources, "deferred prefix view", 64),
             resources: context.resources.clone(),
-            program,
-            state: Mutex::new((runtime, Vec::new())),
+            state: Mutex::new(State {
+                runtime,
+                program: None,
+                draws: Vec::new(),
+            }),
         }),
     })
 }
@@ -83,9 +80,15 @@ struct Parts {
     frame: GameBuffer,
     view: GameBuffer,
     resources: GameResources,
-    program: GraphicsProgram,
-    /// The runtime, and the chunk draws of the frame being prepared.
-    state: Mutex<(ProgramRuntime, Vec<PreparedProgramDraw>)>,
+    state: Mutex<State>,
+}
+
+struct State {
+    runtime: ProgramRuntime,
+    /// Made at the first frame, over the material the frame lends.
+    program: Option<GraphicsProgram>,
+    /// The chunk draws of the frame being prepared.
+    draws: Vec<PreparedProgramDraw>,
 }
 
 #[derive(Clone)]
@@ -148,7 +151,8 @@ impl PreparedFeature for Prefix {
             .resources
             .import_buffer(EngineSemantic::named("scene.frame"), parts.frame)
             .map_err(|error| refusal(&error))?;
-        let mut imports = chunks::material_imports(&parts.terrain, frame)?;
+        let material = chunks::material(&parts.terrain)?;
+        let mut imports = chunks::material_imports(&material, frame);
         imports.push(
             parts
                 .resources
@@ -158,10 +162,22 @@ impl PreparedFeature for Prefix {
         let lent = parts.terrain.current().ok().flatten().unwrap_or_default();
         let target = PassTarget::of(context, PREFIX)?;
         let mut state = parts.state.lock().unwrap();
-        let (runtime, draws) = &mut *state;
+        let State {
+            runtime,
+            program,
+            draws,
+        } = &mut *state;
+        let program = program.get_or_insert_with(|| {
+            let view = fragment(
+                (0, 4),
+                "deferred.view",
+                ResourceKind::Uniform { min_size: 64 },
+            );
+            chunks::program(runtime, &material, PREFIX_WGSL, vec![view])
+        });
         let mut pass = ChunkPass {
             runtime,
-            program: &parts.program,
+            program,
             target: &target,
             state: target.render_state(RasterState {
                 cull: None,
@@ -175,7 +191,7 @@ impl PreparedFeature for Prefix {
     }
 
     fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        for draw in &self.parts.state.lock().unwrap().1 {
+        for draw in &self.parts.state.lock().unwrap().draws {
             draw.record(pass);
         }
     }

@@ -26,9 +26,9 @@ use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::{
     compositor::{
         ColorOutput, DepthAccess, FrameCamera, FrameCameraHandle, FrameShadowHandle, FrameShadows,
-        FrameTerrainHandle, GameBuffer, GameBufferDeclaration, GameBufferUsage, GameBuild,
-        GameFeatureFactory, GamePassSpec, GameResources, GameTargets, PassTarget, SampledMatch,
-        StockReplacement, TargetDeclaration, TargetExtent,
+        FrameTerrainHandle, FrameTerrainMaterial, GameBuffer, GameBufferDeclaration,
+        GameBufferUsage, GameBuild, GameFeatureFactory, GamePassSpec, GameResources, GameTargets,
+        PassTarget, SampledMatch, StockReplacement, TargetDeclaration, TargetExtent,
     },
     frame::FRAME_UNIFORM_BYTES,
     wgpu,
@@ -139,7 +139,6 @@ impl GameFeatureFactory for DeferredTerrain {
             context.context.submission().clone(),
             AllocationBudget(1 << 24),
         );
-        let gbuffer = chunks::program(&runtime, GBUFFER_WGSL, Vec::new());
         let buffers = Buffers {
             frame: uniform(&context.resources, "deferred frame", FRAME_UNIFORM_BYTES),
             shadow: uniform(&context.resources, "deferred shadow", SHADOW_UNIFORM_BYTES),
@@ -154,9 +153,9 @@ impl GameFeatureFactory for DeferredTerrain {
                 buffers,
                 seen: self.seen.clone(),
                 shadowed: self.shadowed,
-                gbuffer,
                 state: Mutex::new(State {
                     runtime,
+                    gbuffer: None,
                     lighting: None,
                     chunks: Vec::new(),
                     light: None,
@@ -193,12 +192,13 @@ struct Parts {
     buffers: Buffers,
     seen: Shared,
     shadowed: bool,
-    gbuffer: GraphicsProgram,
     state: Mutex<State>,
 }
 
 struct State {
     runtime: ProgramRuntime,
+    /// Made at the first frame, over the material the frame lends.
+    gbuffer: Option<GraphicsProgram>,
     /// Made at the first frame, with the overrides the frame's lighting is specialized with.
     lighting: Option<GraphicsProgram>,
     chunks: Vec<PreparedProgramDraw>,
@@ -302,8 +302,8 @@ impl GameFrame {
             .map_err(|error| refusal(&error))
     }
 
-    /// The game's frame uniform, then the lent terrain surface and palette material.
-    fn material_imports(&self) -> Result<Vec<Import>, FrameError> {
+    /// The game's frame uniform, then the imports of `material`.
+    fn material_imports(&self, material: &FrameTerrainMaterial) -> Result<Vec<Import>, FrameError> {
         let frame = self
             .parts
             .resources
@@ -312,7 +312,7 @@ impl GameFrame {
                 self.parts.buffers.frame,
             )
             .map_err(|error| refusal(&error))?;
-        chunks::material_imports(&self.parts.terrain, frame)
+        Ok(chunks::material_imports(material, frame))
     }
 
     /// Prepares a draw of every lent chunk into the G-buffer.
@@ -331,10 +331,16 @@ impl GameFrame {
             .unwrap_or_default();
         self.parts.seen.lock().unwrap().chunks.push(chunks.len());
         let target = PassTarget::of(context, GBUFFER)?;
-        let imports = self.material_imports()?;
+        let material = chunks::material(&self.parts.terrain)?;
+        let imports = self.material_imports(&material)?;
+        let State {
+            runtime, gbuffer, ..
+        } = &mut *state;
+        let program = gbuffer
+            .get_or_insert_with(|| chunks::program(runtime, &material, GBUFFER_WGSL, Vec::new()));
         let mut pass = ChunkPass {
-            runtime: &mut state.runtime,
-            program: &self.parts.gbuffer,
+            runtime,
+            program,
             target: &target,
             state: target.render_state(self.raster()?),
             imports: &imports,

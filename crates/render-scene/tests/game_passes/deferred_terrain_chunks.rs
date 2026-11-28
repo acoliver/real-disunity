@@ -1,6 +1,6 @@
 //! The deferred terrain game's draws of the lent chunks, shared by its G-buffer pass and its pass
-//! after the depth prepass: the vertex stage, the bindings and imports of the lent terrain
-//! surface and palette material, and one prepared draw per chunk.
+//! after the depth prepass: the vertex stage, the program over the material the frame lends, and
+//! one prepared draw per chunk.
 use super::common;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_program::binding::{
@@ -14,14 +14,14 @@ use worldrunner_render_program::runtime::{
 };
 use worldrunner_render_program::state::RenderState;
 use worldrunner_render_scene::{
-    compositor::{FrameTerrainHandle, PassTarget},
+    compositor::{FrameTerrainHandle, FrameTerrainMaterial, PassTarget},
     draw::TerrainChunkDraw,
     geometry::{VERTEX_STRIDE, vertex_attributes},
-    shader::{SCENE_LIGHTING_WGSL, TERRAIN_MATERIAL_WGSL, TERRAIN_SURFACE_WGSL},
+    shader::{SCENE_LIGHTING_WGSL, TERRAIN_SURFACE_WGSL},
     wgpu::{self, util::DeviceExt},
 };
 
-/// The vertex stage of a chunk draw, appended to [`terrain_source`]: each lent chunk at its
+/// The vertex stage of a chunk draw, appended to the material WGSL: each lent chunk at its
 /// plane index, with the skirt axis of its vertex, as the stock terrain's vertex stage sets them.
 const VERTEX_WGSL: &str = "
 struct In {
@@ -48,11 +48,13 @@ fn point_of(v: Varying) -> TerrainPoint {
     return TerrainPoint(v.clip, v.position, v.normal, v.plane, v.skirt);
 }";
 
-/// A chunk program's source: the engine's lighting, terrain surface and terrain material WGSL,
-/// the chunk vertex stage, then `fragment`, which reads a `Varying` and may call `point_of`.
-pub(super) fn terrain_source(fragment: &str) -> String {
+/// A chunk program's source: the engine's lighting and terrain surface WGSL, the material WGSL
+/// the frame lends, the chunk vertex stage, then `fragment`, which reads a `Varying` and may call
+/// `point_of`.
+fn terrain_source(material: &FrameTerrainMaterial, fragment: &str) -> String {
     format!(
-        "{SCENE_LIGHTING_WGSL}\n{TERRAIN_SURFACE_WGSL}\n{TERRAIN_MATERIAL_WGSL}\n{VERTEX_WGSL}\n{fragment}"
+        "{SCENE_LIGHTING_WGSL}\n{TERRAIN_SURFACE_WGSL}\n{}\n{VERTEX_WGSL}\n{fragment}",
+        material.wgsl
     )
 }
 
@@ -85,92 +87,52 @@ pub(super) fn fragment(at: (u32, u32), name: &str, kind: ResourceKind) -> Resour
     }
 }
 
-/// A chunk program over `runtime` whose fragment stage is `fragment`, declaring `extra`
-/// fragment bindings beside the frame uniform and the lent terrain surface and palette material.
+/// A chunk program over `runtime` whose fragment stage is `fragment`, shading with `material`.
+/// Its fragment stage declares the frame uniform, the material's own bindings and `extra`.
 pub(super) fn program(
     runtime: &ProgramRuntime,
-    fragment: &str,
+    material: &FrameTerrainMaterial,
+    fragment_wgsl: &str,
     extra: Vec<ResourceBinding>,
 ) -> GraphicsProgram {
+    let mut resources = vec![fragment(
+        (0, 0),
+        "scene.frame",
+        ResourceKind::Uniform { min_size: 16 },
+    )];
+    resources.extend(material.bindings.iter().cloned());
+    resources.extend(extra);
     common::graphics(
         runtime,
-        &terrain_source(fragment),
+        &terrain_source(material, fragment_wgsl),
         "vs",
         "fs",
         StageDeclarations {
             resources: ResourceLayout::new(vec![planes_binding()]),
             constants: Vec::new(),
         },
-        material_declarations(extra),
+        StageDeclarations {
+            resources: ResourceLayout::new(resources),
+            constants: Vec::new(),
+        },
     )
 }
 
-/// The fragment bindings of a chunk program: the frame uniform, the lent terrain surface and
-/// palette material where the engine's terrain WGSL declares them, and `extra`.
-fn material_declarations(extra: Vec<ResourceBinding>) -> StageDeclarations {
-    let array = |sample| ResourceKind::Texture {
-        dimension: wgpu::TextureViewDimension::D2Array,
-        sample,
-        multisampled: false,
-    };
-    let filterable = wgpu::TextureSampleType::Float { filterable: true };
-    let uniform = ResourceKind::Uniform { min_size: 16 };
-    let mut resources = vec![
-        fragment((0, 0), "scene.frame", uniform),
-        fragment((1, 0), "terrain.block", uniform),
-        fragment(
-            (1, 1),
-            "terrain.type_grid",
-            ResourceKind::Texture {
-                dimension: wgpu::TextureViewDimension::D2,
-                sample: wgpu::TextureSampleType::Uint,
-                multisampled: false,
-            },
-        ),
-        fragment((1, 2), "terrain.albedo", array(filterable)),
-        fragment((1, 3), "terrain.normal_map", array(filterable)),
-        fragment((1, 4), "terrain.rough_metal", array(filterable)),
-        fragment(
-            (1, 5),
-            "terrain.sampler",
-            ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering),
-        ),
-        planes_binding(),
-    ];
-    resources.extend(extra);
-    StageDeclarations {
-        resources: ResourceLayout::new(resources),
-        constants: Vec::new(),
-    }
-}
-
-/// `frame`, the game's copy of the frame uniform, then the lent terrain surface and palette
-/// material.
-pub(super) fn material_imports(
-    terrain: &FrameTerrainHandle,
-    frame: Import,
-) -> Result<Vec<Import>, FrameError> {
-    let surface = terrain
+/// The material the frame's terrain shades with.
+pub(super) fn material(terrain: &FrameTerrainHandle) -> Result<FrameTerrainMaterial, FrameError> {
+    terrain
         .surface()
         .map_err(|error| refusal(&format!("the terrain surface: {error}")))?
-        .expect("the scene has terrain");
-    let material = surface
+        .expect("the scene has terrain")
         .material
-        .expect("the terrain blends a palette of surfaces");
-    let array = |name: &str, (texture, view): (wgpu::Texture, wgpu::TextureView)| {
-        Import::texture_array(EngineSemantic::named(name), texture, view)
-    };
-    let (grid, grid_view) = material.type_grid;
-    Ok(vec![
-        frame,
-        Import::buffer(EngineSemantic::named("terrain.block"), surface.uniform),
-        Import::buffer(EngineSemantic::named("terrain.planes"), surface.planes),
-        Import::texture(EngineSemantic::named("terrain.type_grid"), grid, grid_view),
-        array("terrain.albedo", material.albedo),
-        array("terrain.normal_map", material.normal),
-        array("terrain.rough_metal", material.rough_metal),
-        Import::sampler(EngineSemantic::named("terrain.sampler"), material.sampler),
-    ])
+        .ok_or_else(|| refusal(&"the terrain samples baked pages"))
+}
+
+/// `frame`, the game's copy of the frame uniform, then the imports of `material`.
+pub(super) fn material_imports(material: &FrameTerrainMaterial, frame: Import) -> Vec<Import> {
+    let mut imports = vec![frame];
+    imports.extend(material.imports.iter().cloned());
+    imports
 }
 
 pub(super) fn bytes(matrix: glam::Mat4) -> Vec<u8> {

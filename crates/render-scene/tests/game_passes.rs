@@ -21,6 +21,8 @@ mod deferred_terrain_chunks;
 mod deferred_terrain_fitted;
 #[path = "game_passes/deferred_terrain_frames.rs"]
 mod deferred_terrain_frames;
+#[path = "game_passes/deferred_terrain_layered.rs"]
+mod deferred_terrain_layered;
 #[path = "game_passes/deferred_terrain_lighting.rs"]
 mod deferred_terrain_lighting;
 #[path = "game_passes/deferred_terrain_prefix.rs"]

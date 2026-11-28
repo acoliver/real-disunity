@@ -111,7 +111,6 @@ pub use game::TerrainMaterialArrayError;
 pub use game::TerrainMaterialChannel;
 #[cfg(test)]
 pub(crate) use game::declaring_stock;
-pub use game::join_pass;
 pub use game::prepass_writes_frame_depth;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;

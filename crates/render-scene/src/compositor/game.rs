@@ -100,7 +100,6 @@ pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
 pub use plan::DepthAccess;
 pub use plan::GamePassSpec;
-pub use plan::join_pass;
 pub(crate) use plan::place_after_prepass;
 pub use plan::prepass_writes_frame_depth;
 pub(crate) use plan::reconcile_loads;

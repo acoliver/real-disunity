@@ -18,9 +18,11 @@ use worldrunner_render_program::unity::offscreen::{
     OffscreenOperations, OffscreenState, PendingImage,
 };
 use worldrunner_render_program::unity::shader::ProgramShader;
-use worldrunner_render_program::unity::synthetic::placed::placed_blit;
+use worldrunner_render_program::unity::synthetic::placed::{
+    placed_blit, player_clip_blit, player_placed_blit,
+};
 use worldrunner_render_program::unity::synthetic::shaders::{
-    BLIT, blit_parameters, blit_passes, camera_passes, cube_blit, no_cull, variant, volume_blit,
+    BLIT, blit_parameters, camera_passes, cube_blit, no_cull, variant, volume_blit,
 };
 use worldrunner_render_program::unity::synthetic::{
     PassSpec, SyntheticShader, shader as synthetic_shader,
@@ -64,13 +66,19 @@ impl ShaderSupply for Synthetic {
                 }
                 synthetic
             }
-            "blit" => blit_passes("_MainTex"),
+            "blit" => super::player_stage::player_blit_passes("_MainTex"),
             // A blit pass that places its quad by `unity_ObjectToWorld` and `unity_MatrixVP`.
             "placed_blit" => placed_blit("_MainTex"),
+            // The player's two ways to place a blit quad, each negating clip Y as a compiled
+            // player stage does: by the built-in matrices, or as the clip position itself.
+            "player_placed_blit" => player_placed_blit("_MainTex"),
+            "player_clip_blit" => player_clip_blit("_MainTex"),
+            // A blit pass that samples at its screen position, as the game's ambient occlusion does.
+            "screen_blit" => super::blit_screen_gpu::screen_blit_passes("_MainTex"),
             // The same pass sampling a texture the material sets, as a blit's own pass does.
             "placed_primary" => placed_blit("_PrimaryTex"),
             // A 2D slot that is not the blit source, so a property can set it.
-            "flatslot" => blit_passes("_FlatTex"),
+            "flatslot" => super::player_stage::player_blit_passes("_FlatTex"),
             "gradient" => gradient_passes(),
             "cubeblit" => super::shapes::cube_blit_passes(),
             // A pass that reads the cube slot `_BlitCubeTexture` that nothing sets.
@@ -178,7 +186,7 @@ const GRADIENT: &str = "
 
 /// A blit shader of two passes: 0 writes the texture coordinates as red and green, 1 the tint.
 fn gradient_passes() -> SyntheticShader {
-    let wgsl = format!("{BLIT}{GRADIENT}");
+    let wgsl = super::player_stage::player_stage(&format!("{BLIT}{GRADIENT}"));
     no_cull(synthetic_shader(
         &[],
         &["fs_gradient", "fs_flat"].map(|fragment| PassSpec {

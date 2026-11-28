@@ -379,20 +379,25 @@ fn stored_textures(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
     found
 }
 
-/// The mesh a blit draws: a quad over clip space as two triangles with no indices, whose texture
-/// coordinates are the image's own (row 0 is clip y of -1).
+/// The mesh a blit draws: a quad over clip space as two triangles with no indices. Its texture
+/// coordinates are the image's own (row 0 at v 0), and its positions have Y negated: every compiled
+/// player stage negates its clip Y again, whether it places the quad by the identity matrices of
+/// `blit_layer` or takes the position as its clip position, so the source's first row lands in the
+/// target's first row and a blit keeps its picture the right way up. A blit that turned it over
+/// made a chain of blits alternate orientation. Each triangle is listed in the reverse order of the
+/// unnegated quad, which keeps the face a pass that culls back faces draws.
 pub(super) fn blit_mesh() -> Mesh {
     let corners: [(f32, f32); 6] = [
         (-1.0, -1.0),
-        (1.0, -1.0),
-        (-1.0, 1.0),
         (-1.0, 1.0),
         (1.0, -1.0),
+        (-1.0, 1.0),
         (1.0, 1.0),
+        (1.0, -1.0),
     ];
     let bytes =
         |values: Vec<f32>| -> Vec<u8> { values.into_iter().flat_map(f32::to_le_bytes).collect() };
-    let positions = bytes(corners.iter().flat_map(|&(x, y)| [x, y, 0.0]).collect());
+    let positions = bytes(corners.iter().flat_map(|&(x, y)| [x, -y, 0.0]).collect());
     let coordinates = bytes(
         corners
             .iter()

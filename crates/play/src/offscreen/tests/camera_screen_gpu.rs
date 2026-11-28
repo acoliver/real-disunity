@@ -342,11 +342,17 @@ fn a_camera_draw_that_samples_at_its_screen_position_finds_the_texel_under_it() 
 
     let [sampled, copied] = read(world, [source, drawn]);
 
+    // Rows bottom first: the upper half of the view is rows 2 and 3 of the four.
     let side = SIDE as usize;
-    assert_ne!(
-        sampled[0],
-        sampled[side * side - 1],
-        "the sampled texture's first and last rows must differ: {sampled:?}"
-    );
+    let upper_half: Vec<[f32; 4]> = (0..side * side)
+        .map(|index| {
+            if index / side >= side / 2 {
+                DRAWN
+            } else {
+                CLEARED
+            }
+        })
+        .collect();
+    assert_eq!(sampled, upper_half, "the sampled texture");
     assert_eq!(copied, sampled, "every texel, rows bottom first");
 }

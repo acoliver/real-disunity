@@ -441,13 +441,20 @@ fn run(replaces: StockReplacement) -> Outcome {
         .unwrap();
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     for frame in 0..FRAMES {
-        let attachments = (&target.color_attachment(), &target.depth_attachment());
+        let attachments = crate::compositor::ColorDepth {
+            color: &target.color_attachment(),
+            depth: &target.depth_attachment(),
+        };
         renderer
             .render_depth_fitted_host(
                 &context,
                 &view(),
                 attachments,
-                (Some(frame), false, &[]),
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(frame),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut scheduler,
             )
             .expect("the frame renders without refusal")

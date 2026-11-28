@@ -1,9 +1,9 @@
 use super::{
-    AdoptedFit, AdoptionState, DepthRange, DepthReducer, PendingReduction, SdsmError, SdsmSettings,
+    AdoptedFit, AdoptionState, DepthRange, DepthReducer, PendingReduction, ProductSource,
+    ReductionSources, SdsmError, SdsmSettings,
 };
 use crate::frame::metadata::FrameProduct;
 use worldrunner_render_gpu::submission::capture::WriteKey;
-use worldrunner_render_post::AttachmentView;
 
 /// Resource ownership and adoption are shared by interactive and capture callers.
 /// Rebinding a resized/replaced metadata product invalidates every outstanding ticket.
@@ -17,27 +17,33 @@ impl DepthFitting {
     pub fn new(
         device: &wgpu::Device,
         settings: SdsmSettings,
-        source: (&AttachmentView, &AttachmentView),
+        source: ReductionSources<'_>,
     ) -> Result<Self, SdsmError> {
         let reducer = make_reducer(device, source)?;
         Ok(Self {
             reducer,
             state: AdoptionState::new(settings)?,
-            source: (source.0.texture().clone(), source.1.texture().clone()),
+            source: (
+                source.depth.texture().clone(),
+                source.coverage.texture().clone(),
+            ),
         })
     }
     pub fn rebind(
         &mut self,
         device: &wgpu::Device,
-        source: (&AttachmentView, &AttachmentView),
+        source: ReductionSources<'_>,
     ) -> Result<bool, SdsmError> {
-        if self.source.0 == *source.0.texture() && self.source.1 == *source.1.texture() {
+        if self.source.0 == *source.depth.texture() && self.source.1 == *source.coverage.texture() {
             return Ok(false);
         }
         let reducer = make_reducer(device, source)?;
         self.state.invalidate();
         self.reducer = reducer;
-        self.source = (source.0.texture().clone(), source.1.texture().clone());
+        self.source = (
+            source.depth.texture().clone(),
+            source.coverage.texture().clone(),
+        );
         Ok(true)
     }
     pub fn encode(
@@ -96,11 +102,17 @@ impl DepthFitting {
 }
 fn make_reducer(
     device: &wgpu::Device,
-    source: (&AttachmentView, &AttachmentView),
+    source: ReductionSources<'_>,
 ) -> Result<DepthReducer, SdsmError> {
     DepthReducer::new(
         device,
-        (FrameProduct::linear_depth(0), source.0),
-        (FrameProduct::normals(), source.1),
+        ProductSource {
+            product: FrameProduct::linear_depth(0),
+            attachment: source.depth,
+        },
+        ProductSource {
+            product: FrameProduct::normals(),
+            attachment: source.coverage,
+        },
     )
 }

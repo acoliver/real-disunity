@@ -90,8 +90,14 @@ fn writes() -> CaptureWrites {
 fn reducer(context: &GpuContext, source: &(AttachmentView, AttachmentView)) -> DepthReducer {
     DepthReducer::new(
         context.device(),
-        (FrameProduct::linear_depth(0), &source.0),
-        (FrameProduct::normals(), &source.1),
+        ProductSource {
+            product: FrameProduct::linear_depth(0),
+            attachment: &source.0,
+        },
+        ProductSource {
+            product: FrameProduct::normals(),
+            attachment: &source.1,
+        },
     )
     .unwrap()
 }
@@ -307,7 +313,10 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
             },
             range: range(),
         },
-        (&first.0, &first.1),
+        ReductionSources {
+            depth: &first.0,
+            coverage: &first.1,
+        },
     )
     .unwrap();
     let mut pending = None;
@@ -342,7 +351,13 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
     let replacement = source(&context, [8.0; 4], true);
     assert!(
         fitting
-            .rebind(context.device(), (&replacement.0, &replacement.1))
+            .rebind(
+                context.device(),
+                ReductionSources {
+                    depth: &replacement.0,
+                    coverage: &replacement.1,
+                },
+            )
             .unwrap()
     );
     assert!(matches!(
@@ -365,7 +380,10 @@ fn failed_readback_invalidates_queued_ranges_but_empty_depth_is_successful() {
             },
             range: range(),
         },
-        (&source.0, &source.1),
+        ReductionSources {
+            depth: &source.0,
+            coverage: &source.1,
+        },
     )
     .unwrap();
     let old = fitting.ticket(10);

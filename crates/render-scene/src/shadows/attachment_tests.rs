@@ -42,8 +42,14 @@ fn gpu_reducer_rejects_external_unsampleable_and_multisampled_attachments() {
             };
             let result = DepthReducer::new(
                 context.device(),
-                (FrameProduct::linear_depth(0), attachments.0),
-                (FrameProduct::normals(), attachments.1),
+                crate::shadows::sdsm::ProductSource {
+                    product: FrameProduct::linear_depth(0),
+                    attachment: attachments.0,
+                },
+                crate::shadows::sdsm::ProductSource {
+                    product: FrameProduct::normals(),
+                    attachment: attachments.1,
+                },
             );
             let gpu_error = pollster::block_on(scope.pop());
             assert!(

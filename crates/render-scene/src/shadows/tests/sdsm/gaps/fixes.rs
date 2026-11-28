@@ -32,7 +32,10 @@ fn capture_state(range: RangeFit) -> AdoptionState {
 
 #[test]
 fn gpu_sdsm_capture_interval_matches_cascade_construction() {
-    use crate::{frame::metadata::FrameProduct, shadows::sdsm::DepthReducer};
+    use crate::{
+        frame::metadata::FrameProduct,
+        shadows::sdsm::{DepthReducer, ProductSource},
+    };
     use worldrunner_render_gpu::submission::capture::CaptureWrites;
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -49,8 +52,14 @@ fn gpu_sdsm_capture_interval_matches_cascade_construction() {
         crate::shadows::sdsm::gpu_tests::source(&context, [9.75, 10.0, 9.75, 10.0], true);
     let reducer = DepthReducer::new(
         context.device(),
-        (FrameProduct::linear_depth(0), &metadata.0),
-        (FrameProduct::normals(), &metadata.1),
+        ProductSource {
+            product: FrameProduct::linear_depth(0),
+            attachment: &metadata.0,
+        },
+        ProductSource {
+            product: FrameProduct::normals(),
+            attachment: &metadata.1,
+        },
     )
     .unwrap();
     for (step, span) in [(1.0, 1.5), (0.1, 1.37)] {
@@ -133,8 +142,15 @@ fn gpu_sdsm_interactive_reuses_cold_and_invalidated_pages() {
             .render_depth_fitted_host(
                 &context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(generation * 7 + 6), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(generation * 7 + 6),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut scheduler,
             )
             .unwrap()

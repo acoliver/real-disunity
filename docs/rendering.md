@@ -158,7 +158,7 @@ Device: AMD Radeon 780M, Mesa 26.0.8 RADV. Quality cells use a 4x4 supersampled 
 
 At 0.77 on 1920x1080 the bound needs `Temporal` at or below 6.35 ms; the matrix run measured 10.36 ms.
 
-**Per-stage breakdown at 1920x1080.** `qualification_stage_timings` reports the median GPU time of every timed pass over 30 warm-up and 120 measured frames. Scene rasterisation, clears and texture copies have no timing slot (the measured temporal versions still copied the output-sized history, which `temporal upscale` now writes itself) and sit in the gap between the whole-frame median and the sum of the stage medians.
+**Per-stage breakdown at 1920x1080.** The former `qualification_stage_timings` probe (since removed) reported the median GPU time of every timed pass over 30 warm-up and 120 measured frames. Scene rasterisation, clears and texture copies have no timing slot (the measured temporal versions still copied the output-sized history, which `temporal upscale` now writes itself) and sit in the gap between the whole-frame median and the sum of the stage medians.
 
 | Mode and scale | Stage medians, ms | Sum of stages | Whole frame median (p95) | Gap |
 |---|---|---|---|---|
@@ -176,14 +176,13 @@ The output-resolution `temporal upscale` pass costs about 5.0 ms at 1080p whethe
 
 **Not run yet.** G3 and G4 on the thin-feature fixtures at the matrix sizes, and G5 (reset, cancel and resize against a fresh renderer) at the matrix sizes. The matrix has no reset-every-frame mode, so G2 at the matrix sizes has no row either; the small-size ratios above (160x96 and 64x64) are the only G2 evidence. The small-size tests for these behaviours still pass. G6 is a report and the matrix table carries the full-resolution TAA numbers for it. G8 is carried over from the mip bias decision above.
 
-**Reproducing.** Both tests are `#[ignore]` and print tables:
+**Reproducing.** `qualification_matrix` is `#[ignore]` and prints its table:
 
 ```sh
-cargo test --locked -p worldrunner-render-scene --all-features qualification_matrix -- --ignored --nocapture --test-threads=1
-cargo test --locked -p worldrunner-render-scene --all-features qualification_stage_timings -- --ignored --nocapture --test-threads=1
+cargo test --locked -p worldrunner-render-scene --all-features --lib -- --exact compositor::temporal::qualification_matrix::qualification_matrix --ignored --nocapture --test-threads=1
 ```
 
-The `RD_QUAL_*` variables shrink the runs: `OUTPUTS` (`WxH,...`, matrix default `1920x1080,1452x921`), `SCALES` (millionths, default `500000,670000,770000`), `MODES` (`M1,...,M5`), `PAN` (output pixels per frame, default `0,0.3`), `FRAMES` (4), `WARM` (64), `FACTOR` (reference supersampling per axis, 4), `TIMING_WARM` (30) and `TIMING_FRAMES` (120). The stage breakdown defaults to `1920x1080`, scales `500000,770000` and modes `M3,M4,M5`. Select the Radeon with `VK_DRIVER_FILES` pointing at the RADV ICD. A device without `TIMESTAMP_QUERY` prints `unavailable` for cost, never zero.
+The `RD_QUAL_*` variables shrink the runs: `OUTPUTS` (`WxH,...`, matrix default `1920x1080,1452x921`), `SCALES` (millionths, default `500000,670000,770000`), `MODES` (`M1,...,M5`), `PAN` (output pixels per frame, default `0,0.3`), `FRAMES` (4), `WARM` (64), `FACTOR` (reference supersampling per axis, 4), `TIMING_WARM` (30) and `TIMING_FRAMES` (120). Select the Radeon with `VK_DRIVER_FILES` pointing at the RADV ICD. A device without `TIMESTAMP_QUERY` prints `unavailable` for cost, never zero.
 
 #### Camera motion, dilation and depth clip
 

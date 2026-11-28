@@ -7,7 +7,7 @@ using UnityEngine;
 /// are built.</summary>
 internal static class SkinnedPrefabTests
 {
-    private const int GoodMesh = 0, BadMesh = 1, GoodPrefab = 2, BadPrefab = 3;
+    private const int GoodMesh = 0, BadMesh = 1, RiggedMesh = 2, GoodPrefab = 3, BadPrefab = 4, RiggedPrefab = 5;
 
     public static void Run() =>
         PlanHarness.WithPlan(WritePlan, () =>
@@ -15,6 +15,7 @@ internal static class SkinnedPrefabTests
             DisunityHost.LoadScene("""{"scene":"main","objects":[],"assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[]}""",
                 new SceneLoadOptions(typeof(SkinnedPrefabTests).Assembly, _ => []));
             AnUnusableSkinLeavesOnlyItsRendererOut();
+            ASkeletonAppendedAfterTheObjectsPlacesEachInstanceAgainstItsOwnBones();
         });
 
     private static void AnUnusableSkinLeavesOnlyItsRendererOut()
@@ -34,6 +35,27 @@ internal static class SkinnedPrefabTests
         Expect.That(SkinSupport.Placed(second) is not null, "the next object of the prefab loads and is placed");
         Expect.That(SkinSupport.Placed(skin) is null, "a renderer whose mesh holds no usable skin is left out of frames");
         Console.WriteLine("PASS: a skinned renderer with an unusable skin is left out and the rest of its prefab loads");
+    }
+
+    /// <summary>The importer gives a renderer with no bones the skeleton of its animator's avatar: objects appended after the prefab's own,
+    /// parents first, that the renderer names as its bones. The loader builds them like any bones, so the renderer is placed at the root
+    /// bone's matrix times its bind pose, and a copy of the prefab is placed by the bones of its own hierarchy.</summary>
+    private static void ASkeletonAppendedAfterTheObjectsPlacesEachInstanceAgainstItsOwnBones()
+    {
+        var prefab = Resources.Load<GameObject>("prefabs/rigged")!;
+        var first = UnityEngine.Object.Instantiate(prefab, Vector3.zero, Quaternion.identity);
+        var second = UnityEngine.Object.Instantiate(prefab, new Vector3(10, 0, 0), Quaternion.identity);
+        var firstSkin = first.GetComponentInChildren<SkinnedMeshRenderer>()!;
+        var secondSkin = second.GetComponentInChildren<SkinnedMeshRenderer>()!;
+        Expect.That(firstSkin.bones.Length == 2 && firstSkin.rootBone == firstSkin.bones[0], "the renderer names the skeleton's bones and its root");
+        Expect.That(firstSkin.bones[1].parent == firstSkin.bones[0], "a bone is a child of the bone before it in the skeleton");
+        Expect.That(firstSkin.bones[0].IsChildOf(first.transform), "the bones are children of the animator's object");
+        Expect.That(SkinSupport.Placed(firstSkin) is { } placed && SkinSupport.PlacedAtWorld(placed.Matrix, 1, 2, 8),
+            "the mesh is placed at the root bone's matrix times its bind pose");
+        Expect.That(SkinSupport.Placed(secondSkin) is { } moved && SkinSupport.PlacedAtWorld(moved.Matrix, 11, 2, 8),
+            "a copy is placed by the bones of its own hierarchy");
+        Expect.That(secondSkin.bones[0] != firstSkin.bones[0] && secondSkin.bones[0].IsChildOf(second.transform), "a copy's bones are its own objects");
+        Console.WriteLine("PASS: a skeleton the plan appends after a prefab's objects places the renderer, and each copy, by its own bones");
     }
 
     private static JsonArray Floats(params float[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
@@ -64,18 +86,20 @@ internal static class SkinnedPrefabTests
         foreach (var index in new[] { 0, 1, 2 }) writer.Write(index);
     }
 
-    private static JsonObject Skinned(int mesh) => new()
+    private static JsonObject Skinned(int mesh, int[]? bones = null, int rootBone = 0) => new()
     {
         ["type"] = "SkinnedMeshRenderer", ["enabled"] = true, ["receive_shadows"] = true, ["dynamic_occludee"] = true, ["static_shadow_caster"] = false,
         ["shadow_casting_mode"] = 1, ["motion_vector_mode"] = 1, ["light_probe_usage"] = 1, ["reflection_probe_usage"] = 1,
         ["rendering_layer_mask"] = 1, ["renderer_priority"] = 0, ["sorting_layer_id"] = 0, ["sorting_order"] = 0, ["materials"] = new JsonArray(),
-        ["quality"] = 0, ["update_when_offscreen"] = false, ["mesh"] = mesh, ["bones"] = new JsonArray(0), ["root_bone"] = 0,
+        ["quality"] = 0, ["update_when_offscreen"] = false, ["mesh"] = mesh, ["bones"] = new JsonArray((bones ?? [0]).Select(b => (JsonNode)JsonValue.Create(b)!).ToArray()), ["root_bone"] = rootBone,
     };
 
-    private static JsonObject Obj(string name, int? parent, params JsonNode[] components) => new()
+    private static JsonObject Obj(string name, int? parent, params JsonNode[] components) => At(name, parent, new Vector3(0, 0, 0), components);
+
+    private static JsonObject At(string name, int? parent, Vector3 position, params JsonNode[] components) => new()
     {
         ["name"] = name, ["tag"] = "Untagged", ["layer"] = 0, ["active"] = true, ["parent"] = parent, ["template"] = true,
-        ["position"] = Floats(0, 0, 0), ["rotation"] = Floats(0, 0, 0, 1), ["scale"] = Floats(1, 1, 1), ["rect"] = null,
+        ["position"] = Floats(position.x, position.y, position.z), ["rotation"] = Floats(0, 0, 0, 1), ["scale"] = Floats(1, 1, 1), ["rect"] = null,
         ["components"] = new JsonArray(components),
     };
 
@@ -90,6 +114,29 @@ internal static class SkinnedPrefabTests
         File.WriteAllText(Path.Combine(directory, file + ".json"), plan.ToJsonString());
     }
 
+    /// <summary>The prefab the importer builds for a unit whose avatar has Hips and Spine: the animator's object <c>Rig</c> and the renderer's
+    /// object <c>Body</c>, then the two bones appended as children of <c>Rig</c> and <c>Hips</c>.</summary>
+    private static void SaveRigged(string directory)
+    {
+        var plan = new JsonObject
+        {
+            ["scene"] = "rigged",
+            ["objects"] = new JsonArray(
+                Obj("Rig", null), Obj("Body", 0, Skinned(RiggedMesh, [2, 3], 2)),
+                At("Hips", 0, new Vector3(1, 2, 3)), At("Spine", 2, new Vector3(0, 1, 0))),
+            ["assets"] = new JsonArray(), ["sprites"] = new JsonArray(), ["textures"] = new JsonArray(), ["fonts"] = new JsonArray(), ["axes"] = new JsonArray(),
+        };
+        File.WriteAllText(Path.Combine(directory, "rigged.json"), plan.ToJsonString());
+    }
+
+    private static JsonObject RiggedMeshAsset()
+    {
+        var asset = MeshAsset("resources/0.bin", Channel("blend weights", 4), Channel("blend indices", 4));
+        asset["bind_poses"] = new JsonArray(
+            Floats(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1), Floats(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1));
+        return asset;
+    }
+
     private static string WritePlan(string directory)
     {
         Directory.CreateDirectory(Path.Combine(directory, "resources"));
@@ -97,16 +144,20 @@ internal static class SkinnedPrefabTests
         WriteResource(Path.Combine(directory, "resources", "1.bin"), 2);
         SavePrefab(directory, "good", GoodMesh);
         SavePrefab(directory, "bad", BadMesh);
+        SaveRigged(directory);
         var assets = new JsonArray
         {
             MeshAsset("resources/0.bin", Channel("blend weights", 4), Channel("blend indices", 4)),
             MeshAsset("resources/1.bin", Channel("blend weights", 2), Channel("blend indices", 2)),
+            RiggedMeshAsset(),
             new JsonObject { ["type"] = "Prefab", ["name"] = "Good", ["plan"] = "good.json" },
             new JsonObject { ["type"] = "Prefab", ["name"] = "Bad", ["plan"] = "bad.json" },
+            new JsonObject { ["type"] = "Prefab", ["name"] = "Rigged", ["plan"] = "rigged.json" },
         };
         var entries = new JsonArray(
             new JsonObject { ["path"] = "prefabs/good", ["class"] = "GameObject", ["asset"] = GoodPrefab },
-            new JsonObject { ["path"] = "prefabs/bad", ["class"] = "GameObject", ["asset"] = BadPrefab });
+            new JsonObject { ["path"] = "prefabs/bad", ["class"] = "GameObject", ["asset"] = BadPrefab },
+            new JsonObject { ["path"] = "prefabs/rigged", ["class"] = "GameObject", ["asset"] = RiggedPrefab });
         return PlanHarness.WriteJson(directory, entries, assets);
     }
 }

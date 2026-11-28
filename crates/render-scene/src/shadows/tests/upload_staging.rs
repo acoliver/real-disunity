@@ -1,6 +1,5 @@
 //! Frames that edit many scattered instances and move the camera every frame, as a moving
-//! frame with walking units does. The ignored probes are informational: run them serially
-//! with `--ignored --nocapture`.
+//! frame with walking units does.
 use super::*;
 use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
@@ -269,68 +268,4 @@ fn staging(context: &GpuContext) -> [u64; 3] {
         statistics.uploaded_bytes,
         statistics.chunks_created,
     ]
-}
-
-fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
-/// Prints a digest of every frame of a fixed edited, moving sequence, for comparing two builds.
-#[test]
-#[ignore = "informational upload staging image probe"]
-fn upload_staging_probe_images() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let mut flight = Flight::new(
-        &context,
-        4_096,
-        Viewport {
-            width: 320,
-            height: 192,
-        },
-    );
-    for frame in 0..16 {
-        flight.frame(&context, frame, 17, 3);
-        let image = flight.image(&context, frame);
-        println!(
-            "UPLOAD_PROBE_IMAGE frame={frame} fnv={:016x}",
-            fnv(&image.pixels)
-        );
-    }
-}
-
-/// Prints the CPU time per moving frame and its upload counts.
-#[test]
-#[ignore = "informational upload staging CPU timing probe"]
-fn upload_staging_probe_timing() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let viewport = Viewport {
-        width: 640,
-        height: 360,
-    };
-    let mut flight = Flight::new(&context, 16_384, viewport);
-    for frame in 0..16 {
-        flight.frame(&context, frame, 17, 3);
-    }
-    let before = staging(&context);
-    let mut times: Vec<f64> = (16..80)
-        .map(|frame| flight.frame(&context, frame, 17, 3).as_secs_f64() * 1e3)
-        .collect();
-    let after = staging(&context);
-    times.sort_by(f64::total_cmp);
-    println!(
-        "UPLOAD_PROBE_TIMING frames=64 median_ms={:.3} p10_ms={:.3} p90_ms={:.3}",
-        (times[31] + times[32]) * 0.5,
-        times[6],
-        times[57]
-    );
-    println!(
-        "UPLOAD_PROBE_STAGING uploads_in_64_frames={} bytes_in_64_frames={} chunks_created_in_64_frames={}",
-        after[0] - before[0],
-        after[1] - before[1],
-        after[2] - before[2]
-    );
 }

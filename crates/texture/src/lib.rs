@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod tga;
+
 const DDS_MAGIC: [u8; 4] = *b"DDS ";
 const DDS_HEADER_BYTES: usize = 128;
 const DDS_DX10_HEADER_BYTES: usize = 20;
@@ -493,6 +495,26 @@ pub enum TextureError {
     InvalidMipTable,
     #[error("texture data is truncated")]
     TruncatedData,
+    #[error("TGA header, image ID or colour map is truncated")]
+    TgaTruncatedHeader,
+    #[error("TGA image type {0} is colour-mapped, which is unsupported")]
+    TgaColorMapped(u8),
+    #[error("TGA image type {0} is unsupported")]
+    TgaUnsupportedImageType(u8),
+    #[error("TGA colour map type {0} is invalid")]
+    TgaInvalidColorMapType(u8),
+    #[error("TGA image type {image_type} does not support {bits_per_pixel} bits per pixel")]
+    TgaUnsupportedBitsPerPixel { image_type: u8, bits_per_pixel: u8 },
+    #[error("TGA width or height is zero")]
+    TgaZeroDimensions,
+    #[error("TGA pixel data is truncated")]
+    TgaTruncatedPixelData,
+    #[error("TGA RLE packet overruns the image")]
+    TgaRlePacketOverrun,
+    #[error("TGA has {0} trailing bytes that are not a TGA 2.0 extension or footer")]
+    TgaTrailingData(usize),
+    #[error("TGA 2.0 footer offsets are invalid")]
+    TgaInvalidFooter,
 }
 
 #[cfg(test)]

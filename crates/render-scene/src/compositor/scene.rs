@@ -370,10 +370,9 @@ fn prepare_scene_draw<'a, 'b>(
     gpu.prepare_dynamic(encoder, pipelines)?;
     let frame = renderer.prepare_uniform(*frame)?;
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
+    renderer.publish_game_terrain(gpu, &frame, color.size());
     gpu.prepare_sky(device, encoder, &frame)?;
     gpu.prepare_terrain_pages(device, encoder, &frame, color.size())?;
-    // After the pages, so the lent material reads the page table this frame draws with.
-    renderer.publish_game_terrain(gpu, &frame, color.size());
     let screen = renderer.geometry_for_depth(depth_mode);
     prepare_terrain(gpu, &frame, pipelines, screen.as_ref())?;
     Ok(SceneDraw {

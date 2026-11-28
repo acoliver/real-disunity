@@ -60,14 +60,6 @@ pub(crate) fn cached_source(source: &str) -> String {
     ) + SAMPLING
 }
 
-/// The stock terrain material for `surface`, as a game pass composes it with the engine's other
-/// WGSL: the footprint functions and the material at a point over the palette blend, over the
-/// layered source composer for a layered surface, or over the baked page sampler for a pages
-/// surface.
-pub(crate) fn material_source(surface: Surface) -> String {
-    compose(surface, crate::shader::TERRAIN_MATERIAL_WGSL)
-}
-
 pub(crate) fn layered_source(source: &str) -> String {
     let mut shared = LAYERED.to_owned();
     // The layered composer declares bindings 0 to 2, 5 to 11, 15 and 16 of set 0.
@@ -83,14 +75,14 @@ pub(crate) fn layered_source(source: &str) -> String {
         );
     }
     // Layered draws use their source composer exclusively. Omitting the unused
-    // conventional palettes leaves room for decals within the baseline stage limit. The blend
-    // runs to the terrain's vertex stage, or to the end of a material source without one.
+    // conventional palettes leaves room for decals within the baseline stage limit.
     let start = source
         .find("fn blend_surfaces(")
         .expect("terrain blend function");
     let end = source[start..]
         .find("\nstruct TerrainVertexInput")
-        .map_or(source.len(), |offset| start + offset);
+        .map(|offset| start + offset)
+        .expect("terrain vertex entry");
     let source = format!(
         "{}fn blend_surfaces(grid: vec2<f32>, world_xy: vec2<f32>, world_xy_dx: vec2<f32>, world_xy_dy: vec2<f32>, centre_surface: u32) -> BlendedSurface {{ let sample = compose_layered(world_xy, world_xy_dx, world_xy_dy); return BlendedSurface(clamp(sample.albedo, vec3<f32>(0.0), vec3<f32>(1.0)), sample.normal, clamp(sample.roughness, 0.0, 1.0), clamp(sample.metallic, 0.0, 1.0)); }}\n{}",
         &source[..start],

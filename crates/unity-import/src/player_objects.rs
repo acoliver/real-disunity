@@ -11,6 +11,7 @@ use worldrunner_unity_serialized::{
     ClassId, ObjectInfo, SerializedError, SerializedFile,
     animator::{AnimationClip, Animator, AnimatorOverrideController},
     animator_controller::AnimatorController,
+    avatar::Avatar,
     camera::Camera,
     classes::{GameObject, MonoBehaviour, MonoScript, RectTransform, Transform},
     font::Font,
@@ -408,7 +409,7 @@ const fn layout<T: Layout + std::fmt::Debug>() -> (ClassId, Check) {
 }
 
 /// The classes with layouts, each with the check [`decode_census`] runs on its objects.
-const LAYOUTS: [(ClassId, Check); 38] = [
+const LAYOUTS: [(ClassId, Check); 39] = [
     layout::<GameObject>(),
     layout::<Transform>(),
     layout::<RectTransform>(),
@@ -447,6 +448,7 @@ const LAYOUTS: [(ClassId, Check); 38] = [
     layout::<AnimatorController>(),
     layout::<AnimatorOverrideController>(),
     layout::<AnimationClip>(),
+    layout::<Avatar>(),
 ];
 const FAILURES_KEPT: usize = 5;
 

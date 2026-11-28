@@ -5,9 +5,10 @@
 //! `AnimatorController` or an `AnimatorOverrideController`. A controller plans with the clips
 //! it lists and an override controller with its base controller and the clip pairs it replaces;
 //! a clip plans as its name only, since the engine plays no animation yet. Each distinct
-//! controller and clip plans once, whoever references it. An avatar is not planned: an animator
-//! that names one lists it. A controller or clip reference the plan cannot hold binds null and
-//! is listed.
+//! controller and clip plans once, whoever references it. An avatar is not an asset of the plan:
+//! a skinned renderer with no bones takes its skeleton from the avatar of its animator while the
+//! prefab or scene is planned (see `player_plan`). A controller or clip reference the plan cannot
+//! hold binds null and is listed.
 
 use serde::Serialize;
 use worldrunner_unity_serialized::{
@@ -39,11 +40,6 @@ pub(crate) fn plan_animator(
     resolve: impl FnOnce(PPtr) -> Result<usize, String>,
     differences: &mut Vec<String>,
 ) -> PlanComponent {
-    if !animator.avatar.is_null() {
-        differences.push(format!(
-            "{owner}: Animator avatar references an Avatar asset, which plans cannot build yet"
-        ));
-    }
     let controller = if animator.controller.is_null() {
         None
     } else {

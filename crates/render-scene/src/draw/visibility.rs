@@ -535,9 +535,6 @@ mod group_tests;
 #[cfg(test)]
 mod pin_tests;
 
-#[cfg(test)]
-mod timing_probe;
-
 pub(super) fn has_relief(instances: &Instances, meshes: &[MeshSelection]) -> bool {
     instances.batches.iter().any(|(key, batch)| {
         batch.has_instances()

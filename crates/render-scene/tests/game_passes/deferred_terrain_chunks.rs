@@ -2,22 +2,25 @@
 //! after the depth prepass: the vertex stage, the program over the material the frame lends, and
 //! one prepared draw per chunk.
 use super::common;
+use std::sync::Arc;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
     StorageAccess,
 };
-use worldrunner_render_program::module::StageDeclarations;
+use worldrunner_render_program::module::{
+    StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
+};
 use worldrunner_render_program::runtime::{
     GraphicsProgram, Import, ImportedDraw, ImportedGeometry, ImportedIndices, ImportedVertexInput,
     PreparedProgramDraw, ProgramRuntime,
 };
 use worldrunner_render_program::state::RenderState;
 use worldrunner_render_scene::{
-    compositor::{FrameTerrainHandle, FrameTerrainMaterial, PassTarget},
+    compositor::{FrameSceneGroup, FrameTerrainHandle, FrameTerrainMaterial, PassTarget},
     draw::TerrainChunkDraw,
     geometry::{VERTEX_STRIDE, vertex_attributes},
-    shader::{SCENE_LIGHTING_WGSL, TERRAIN_SURFACE_WGSL},
+    shader::{SCENE_DECALS_WGSL, SCENE_LIGHTING_WGSL, TERRAIN_SURFACE_WGSL},
     wgpu::{self, util::DeviceExt},
 };
 
@@ -87,35 +90,61 @@ pub(super) fn fragment(at: (u32, u32), name: &str, kind: ResourceKind) -> Resour
     }
 }
 
-/// A chunk program over `runtime` whose fragment stage is `fragment`, shading with `material`.
-/// Its fragment stage declares the frame uniform, the material's own bindings and `extra`.
+/// Where a chunk program reads set 0 from.
+pub(super) enum SetZero<'a> {
+    /// The game's own copy of the frame uniform at binding 0, and these further bindings.
+    Imported(Vec<ResourceBinding>),
+    /// The stock frame group, with the frame uniform and the scene's decals, which the program
+    /// lends and the pass binds; the source gains the decal projection.
+    Lent(&'a FrameSceneGroup),
+}
+
+/// A chunk program over `runtime` whose fragment stage is `fragment`, shading with `material`
+/// and reading set 0 from `set_zero`.
 pub(super) fn program(
     runtime: &ProgramRuntime,
     material: &FrameTerrainMaterial,
     fragment_wgsl: &str,
-    extra: Vec<ResourceBinding>,
+    set_zero: SetZero<'_>,
 ) -> GraphicsProgram {
-    let mut resources = vec![fragment(
-        (0, 0),
-        "scene.frame",
-        ResourceKind::Uniform { min_size: 16 },
-    )];
+    let mut resources = Vec::new();
+    let (source, external) = match set_zero {
+        SetZero::Imported(extra) => {
+            resources.push(fragment(
+                (0, 0),
+                "scene.frame",
+                ResourceKind::Uniform { min_size: 16 },
+            ));
+            resources.extend(extra);
+            (terrain_source(material, fragment_wgsl), Vec::new())
+        }
+        SetZero::Lent(group) => (
+            terrain_source(material, &format!("{SCENE_DECALS_WGSL}\n{fragment_wgsl}")),
+            vec![group.set().clone()],
+        ),
+    };
     resources.extend(material.bindings.iter().cloned());
-    resources.extend(extra);
-    common::graphics(
-        runtime,
-        &terrain_source(material, fragment_wgsl),
-        "vs",
-        "fs",
-        StageDeclarations {
-            resources: ResourceLayout::new(vec![planes_binding()]),
-            constants: Vec::new(),
-        },
-        StageDeclarations {
-            resources: ResourceLayout::new(resources),
-            constants: Vec::new(),
-        },
-    )
+    let stage = |entry: &str, kind, resources| {
+        StageProgram::new(
+            StageModule {
+                source: StageSource::Wgsl(Arc::from(source.as_str())),
+                entry_point: entry.to_owned(),
+                kind,
+            },
+            StageDeclarations {
+                resources: ResourceLayout::new(resources),
+                constants: Vec::new(),
+            },
+        )
+        .unwrap()
+    };
+    runtime
+        .graphics_program_in(
+            &stage("vs", StageKind::Vertex, vec![planes_binding()]),
+            &stage("fs", StageKind::Fragment, resources),
+            &external,
+        )
+        .unwrap()
 }
 
 /// The material the frame's terrain shades with.
@@ -128,11 +157,16 @@ pub(super) fn material(terrain: &FrameTerrainHandle) -> Result<FrameTerrainMater
         .ok_or_else(|| refusal(&"the terrain samples baked pages"))
 }
 
-/// `frame`, the game's copy of the frame uniform, then the imports of `material`.
-pub(super) fn material_imports(material: &FrameTerrainMaterial, frame: Import) -> Vec<Import> {
-    let mut imports = vec![frame];
-    imports.extend(material.imports.iter().cloned());
-    imports
+/// `frame`, the game's copy of the frame uniform when it imports one, then the imports of
+/// `material`.
+pub(super) fn material_imports(
+    material: &FrameTerrainMaterial,
+    frame: Option<Import>,
+) -> Vec<Import> {
+    frame
+        .into_iter()
+        .chain(material.imports.iter().cloned())
+        .collect()
 }
 
 pub(super) fn bytes(matrix: glam::Mat4) -> Vec<u8> {

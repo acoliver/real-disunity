@@ -4,6 +4,7 @@ use super::{
 };
 use glam::{Mat4, Vec3};
 use std::cell::RefCell;
+use std::rc::Rc;
 use worldrunner_render_plan::{RenderScene, SceneDecal, SceneDecalAxis, SceneDecalWriteMask};
 
 mod channels;
@@ -51,6 +52,9 @@ pub(super) struct Decals {
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
     previous: Vec<wgpu::Buffer>,
     pub slot: usize,
+    /// The frame group the latest [`Self::prepare`] made current, which a game pass binds when
+    /// it draws: shared with the lend, so the pass reads the group of the frame it draws in.
+    lent: Rc<RefCell<Option<wgpu::BindGroup>>>,
 }
 
 /// The buffers one frame bind group binds, so a group is built from one value.
@@ -145,6 +149,7 @@ impl Decals {
             buffers,
             previous,
             slot: 0,
+            lent: Rc::default(),
         };
         decals.replace(
             prepared
@@ -202,6 +207,12 @@ impl Decals {
         self.palettes.borrow()[self.slot].group.clone()
     }
 
+    /// The layout of the frame groups, and the cell that holds the group the latest preparation
+    /// made current.
+    pub(super) fn lend(&self) -> (wgpu::BindGroupLayout, Rc<RefCell<Option<wgpu::BindGroup>>>) {
+        (self.layout.clone(), self.lent.clone())
+    }
+
     pub fn prepare(&self, frame: &crate::frame::FrameUniform, buffer: &wgpu::Buffer) -> Vec<u8> {
         let selected = selected(
             &self.entries,
@@ -245,6 +256,7 @@ impl Decals {
             );
             palette.materials.clone_from(&self.materials);
         }
+        *self.lent.borrow_mut() = Some(palette.group.clone());
         self.bytes(&selected, &self.materials)
     }
 

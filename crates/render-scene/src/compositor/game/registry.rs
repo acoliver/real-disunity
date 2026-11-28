@@ -3,6 +3,7 @@
 use super::camera::FrameCameraHandle;
 use super::engine::EngineConstants;
 use super::environment::FrameEnvironmentHandle;
+use super::frame_group::FrameSceneGroupHandle;
 use super::occlusion::FrameOcclusionHandle;
 use super::replacement::StockReplacement;
 use super::resources::GameResources;
@@ -64,6 +65,8 @@ pub struct GameBuild<'a> {
     pub scene_textures: FrameSceneTexturesHandle,
     /// The scene's resident meshes, lent wherever the textures are.
     pub scene_meshes: FrameSceneMeshesHandle,
+    /// The frame group the stock surfaces bind at set 0, lent wherever the textures are.
+    pub frame_group: FrameSceneGroupHandle,
     /// The constants of this generation: placeholder texels, the split-sum BRDF table and the
     /// full-screen triangle.
     pub engine: EngineConstants,
@@ -310,6 +313,7 @@ impl GamePasses {
                 environment: renderer.game.environment.clone(),
                 scene_textures: renderer.game_textures.clone(),
                 scene_meshes: renderer.game.meshes.clone(),
+                frame_group: renderer.game.frame_group.clone(),
                 engine: engine.charged_to(&resources),
                 snapshots: renderer.game.snapshots.clone(),
             };
@@ -355,6 +359,8 @@ pub(crate) struct Installed {
     pub(crate) environment: FrameEnvironmentHandle,
     /// Where every route lends the scene's resident meshes to the features of this generation.
     pub(crate) meshes: FrameSceneMeshesHandle,
+    /// Where every route lends the stock frame group to the features of this generation.
+    pub(crate) frame_group: FrameSceneGroupHandle,
     /// The engine constants of this generation, which every route lends the scene's textures
     /// and terrain to.
     pub(crate) engine: Option<EngineConstants>,

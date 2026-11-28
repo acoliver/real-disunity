@@ -3,7 +3,7 @@
 //! frame's depth and the prepass normals, as the stock terrain's metadata fragment writes them.
 //! It completes the depth prefix that shadow depth fitting reduces, so the game's terrain is
 //! what the cascades are fitted to.
-use super::deferred_terrain_chunks::{self as chunks, ChunkPass, fragment, refusal};
+use super::deferred_terrain_chunks::{self as chunks, ChunkPass, SetZero, fragment, refusal};
 use std::rc::Rc;
 use std::sync::Mutex;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -152,7 +152,7 @@ impl PreparedFeature for Prefix {
             .import_buffer(EngineSemantic::named("scene.frame"), parts.frame)
             .map_err(|error| refusal(&error))?;
         let material = chunks::material(&parts.terrain)?;
-        let mut imports = chunks::material_imports(&material, frame);
+        let mut imports = chunks::material_imports(&material, Some(frame));
         imports.push(
             parts
                 .resources
@@ -173,7 +173,12 @@ impl PreparedFeature for Prefix {
                 "deferred.view",
                 ResourceKind::Uniform { min_size: 64 },
             );
-            chunks::program(runtime, &material, PREFIX_WGSL, vec![view])
+            chunks::program(
+                runtime,
+                &material,
+                PREFIX_WGSL,
+                SetZero::Imported(vec![view]),
+            )
         });
         let mut pass = ChunkPass {
             runtime,

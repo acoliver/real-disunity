@@ -75,16 +75,19 @@
 //!   of 16 to 9. The host writes the same for a camera, from the camera's half height and the
 //!   aspect of the projection, and for an orthographic projection the two sizes come from its x
 //!   and y scales. No scanned stage reads the first three components.
-//! * `_ProjectionParams` (3,522) holds +1, the near-plane distance, the far-plane distance and
+//! * `_ProjectionParams` (3,522) holds -1, the near-plane distance, the far-plane distance and
 //!   its reciprocal ([`view_layer`]). The captured frames of the original hold
-//!   (1, 0.3, 209.9977, 0.004762) for its main camera and (1, 0.3, 1000, 0.001) for another. The
+//!   (1, 0.3, 209.9977, 0.004762) for its main camera and (1, 0.3, 1000, 0.001) for another; the
+//!   first component is the sign of the original's own row order, and this engine's is the
+//!   other (below). The
 //!   host derives both distances from the z row of the projection the view draws with, so a view
 //!   a script gave an explicit projection holds them too, and the far plane carries the rounding
 //!   of the matrix (a far plane of 210 gives 209.9977 in both). `LakeShader`'s vertex stage puts
 //!   `(0.5 (x + w), 0.5 (y * _ProjectionParams.x + w))` in its screen position and the fragment
-//!   samples the depth texture there. Play draws positive clip y into the high rows (see
-//!   [`clip_from_gl`](super::camera::clip_from_gl)), so the fragment addresses its own texel
-//!   only with +1.
+//!   samples the depth texture there. [`clip_from_gl`](super::camera::clip_from_gl) negates y
+//!   ahead of the player's stages, which negate it again, so the y such a stage computes from
+//!   `unity_MatrixVP` has the opposite sign of the row it lands in, and the fragment addresses
+//!   its own texel only with -1 (`tests/camera_screen_gpu.rs`, as a blit does).
 //!   `Mohawk/Transparent/WaterShader` ends its view-space reflection ray at
 //!   `z = -_ProjectionParams.y` when it would pass the near plane, so the second component is
 //!   the near distance. A projection with no finite near or far plane leaves the name missing.
@@ -282,7 +285,7 @@ pub fn view_layer(
     if let Some((near, far)) = clip_planes(projection) {
         layer.values.set(
             PROJECTION_PARAMS,
-            PropertyValue::Vector([1.0, near, far, far.recip()]),
+            PropertyValue::Vector([-1.0, near, far, far.recip()]),
         );
     }
     if let Some([width, height]) = size.map(|size| size.map(pixels)) {

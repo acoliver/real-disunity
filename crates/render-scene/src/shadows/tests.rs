@@ -36,7 +36,6 @@ mod subresources;
 mod terms;
 mod terrain;
 mod terrain_receiver_images;
-mod timing_probe;
 mod toggle;
 mod upload_staging;
 mod validation;

@@ -2,7 +2,7 @@
 use super::*;
 use crate::device::DeviceRequest;
 use crate::offscreen::OffscreenTarget;
-use worldrunner_render_post::{PassId, TimingMode, TimingSupport};
+use worldrunner_render_post::{FrameTiming, PassId, TimingMode, TimingSupport};
 
 #[test]
 fn ordinary_material_gpu_sampling_cost() {
@@ -41,7 +41,7 @@ fn report_sampling_time(context: &GpuContext, source: &RenderScene) {
     let target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
     let mut opaque_ns = Vec::new();
     for frame in 0..40 {
-        let timing = timing_probe::timed_frame(
+        let timing = timed_frame(
             &mut renderer,
             &mut scheduler,
             context,
@@ -68,4 +68,39 @@ fn report_sampling_time(context: &GpuContext, source: &RenderScene) {
             opaque_ns.len()
         );
     }
+}
+
+fn timed_frame(
+    renderer: &mut ShadowedScene,
+    scheduler: &mut crate::compositor::FrameRenderer,
+    context: &GpuContext,
+    view: &SceneView,
+    target: &OffscreenTarget,
+    frame: u64,
+) -> FrameTiming {
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    scheduler.begin_timing(frame).unwrap();
+    renderer
+        .encode_with(
+            context,
+            view,
+            (&target.color_attachment(), &target.depth_attachment()),
+            &mut encoder,
+            scheduler,
+        )
+        .unwrap();
+    scheduler.finish_timing(&mut encoder).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .unwrap();
+    let mut timings =
+        crate::test_support::take_timings(context.device(), 1, || scheduler.take_timings());
+    let timing = timings.pop().expect("required frame timestamp result");
+    assert_eq!(timing.frame_id, frame);
+    timing
 }

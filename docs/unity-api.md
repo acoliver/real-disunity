@@ -426,7 +426,7 @@ The 3D types are defined so that scripts that mention them compile, and they beh
   The engine's `Mesh` holds no blend shapes and nothing deforms the shared mesh yet, so the host draws it in its bind pose: `BakeMesh(Mesh)` and `BakeMesh(Mesh, false)` copy it into the target (the target is emptied without a shared mesh).
   `BakeMesh` throws `NotSupportedException` naming the member, and leaves the target as it was, for a renderer with bones, for a nonzero blend shape weight and for `useScale: true`.
   A copy of the shared mesh is not the baked mesh of a renderer with bones, because the bones pose it and its bounds change with the pose, so the engine refuses where it cannot skin.
-  A scene plan carries no bones for a skinned renderer yet, so a renderer a player plans copies its mesh and does not throw; the throw appears when the importer plans the bones.
+  A player's plan gives a skinned renderer bones, from the prefab or from the avatar of its animator, so a renderer a player plans throws like any renderer with bones; a renderer the plan leaves without bones copies its mesh.
   A clone keeps the mesh and settings and points `rootBone` and `bones` at the clones of the original's where those are in the cloned hierarchy
 - `ParticleSystem`: A native component that requires a `ParticleSystemRenderer`, which `AddComponent` adds first.
   The engine does not simulate (the engine's choice for now): the system tracks `isPlaying`, `isPaused`, `isStopped`, `isEmitting` and `time`, stores every module value, and emits no particle, so `Emit(int)` adds nothing and `particleCount` is 0.
@@ -807,7 +807,7 @@ The encoding is version 19.
   `Update`, `Rebind`, `StartPlayback`, `StartRecording`, `MatchTarget`, the IK members (`SetIKPosition`, `SetLookAtWeight` and the rest) and `SetBoneLocalRotation` throw `NotSupportedException`.
   A player's resource plan builds its animators with their planned settings and controller, and controllers with the clips they list (`animationClips`); states, parameters and transitions are not built (the engine's choice, until something plays clips).
   `AnimatorOverrideController` stores clip overrides on the clips its base controller lists; a planned override with no replacement keeps the original clip.
-  Avatars are not planned, so a planned animator's `avatar` is null.
+  Avatars are not planned as assets, so a planned animator's `avatar` is null; the importer reads the avatar of an animator to build the bones of the skinned renderers below it that name none (see `docs/unity-projects.md`).
   `StateMachineBehaviour` messages are never sent.
   No avatar exists, so `Avatar.isValid` is false.
 - `AnimationClip`, `AnimationEvent`: A clip made by code stores `frameRate`, `wrapMode`, `localBounds`, `legacy`, events (kept in time order) and the curves set on it; `length` is the span of its curve keys.

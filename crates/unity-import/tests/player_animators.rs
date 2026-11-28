@@ -324,7 +324,7 @@ fn an_animator_with_no_controller_plans_null_and_lists_nothing() {
 }
 
 #[test]
-fn an_avatar_and_a_controller_the_plan_cannot_hold_are_listed_and_bind_null() {
+fn a_controller_the_plan_cannot_hold_is_listed_and_binds_null_and_an_avatar_adds_no_line() {
     let (dir, plan) = plan();
     let components = prefab_components(&dir, &plan, "Lost");
     assert_eq!(components[0]["controller"], Json::Null);
@@ -337,7 +337,6 @@ fn an_avatar_and_a_controller_the_plan_cannot_hold_are_listed_and_bind_null() {
     assert_eq!(
         lost,
         vec![
-            "prefab Lost: Lost: Animator avatar references an Avatar asset, which plans cannot build yet",
             "prefab Lost: Lost: Animator controller references object 701 of file 0, which the plan does not hold",
         ]
     );

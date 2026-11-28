@@ -262,6 +262,15 @@ impl FrameEncoding<'_> {
         frame: (Option<u64>, bool, &[crate::compositor::terms::TermCapture]),
         scene: &mut crate::shadows::ShadowedScene,
     ) -> Result<Option<crate::shadows::sdsm::AdoptedFit>, crate::shadows::ShadowError> {
+        let attachments = crate::compositor::ColorDepth {
+            color: attachments.0,
+            depth: attachments.1,
+        };
+        let frame = crate::shadows::sdsm::HostFrame {
+            source_frame: frame.0,
+            same_frame_capture: frame.1,
+            terms: frame.2,
+        };
         scene.render_depth_fitted_host(context, view, attachments, frame, self.0)
     }
     pub fn encode_shadowed(

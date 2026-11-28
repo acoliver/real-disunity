@@ -59,8 +59,15 @@ fn render_one_capture(
         .render_depth_fitted_host(
             context,
             &view(),
-            (&target.color_attachment(), &target.depth_attachment()),
-            (Some(0), false, &[]),
+            crate::compositor::ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: Some(0),
+                same_frame_capture: false,
+                terms: &[],
+            },
             scheduler,
         )
         .unwrap()

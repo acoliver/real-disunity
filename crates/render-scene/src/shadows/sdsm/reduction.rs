@@ -3,6 +3,13 @@ use crate::frame::metadata::{FrameProduct, MetadataMeaning, MetadataSampling};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus, capture::WriteKey};
 use worldrunner_render_post::AttachmentView;
 
+/// A frame product and the attachment that holds it.
+#[derive(Clone, Copy)]
+pub struct ProductSource<'a> {
+    pub product: FrameProduct,
+    pub attachment: &'a AttachmentView,
+}
+
 /// Compute resources bind only the shared metre-depth and coverage products.
 #[derive(Debug)]
 pub struct DepthReducer {
@@ -27,8 +34,8 @@ impl DepthReducer {
 
     pub fn new(
         device: &wgpu::Device,
-        depth: (FrameProduct, &AttachmentView),
-        coverage: (FrameProduct, &AttachmentView),
+        depth: ProductSource<'_>,
+        coverage: ProductSource<'_>,
     ) -> Result<Self, SdsmError> {
         validate_sources(depth, coverage)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -67,11 +74,11 @@ impl DepthReducer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(depth.1.view()),
+                    resource: wgpu::BindingResource::TextureView(depth.attachment.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(coverage.1.view()),
+                    resource: wgpu::BindingResource::TextureView(coverage.attachment.view()),
                 },
             ],
         });
@@ -80,7 +87,7 @@ impl DepthReducer {
             reduce: pipeline("reduce"),
             group,
             result,
-            size: depth.1.size(),
+            size: depth.attachment.size(),
             timing: None,
         })
     }
@@ -153,26 +160,26 @@ fn reduction_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 fn validate_sources(
-    depth: (FrameProduct, &AttachmentView),
-    coverage: (FrameProduct, &AttachmentView),
+    depth: ProductSource<'_>,
+    coverage: ProductSource<'_>,
 ) -> Result<(), SdsmError> {
-    if depth.0 != FrameProduct::linear_depth(0)
-        || coverage.0 != FrameProduct::normals()
-        || depth.0.meaning() != MetadataMeaning::ConservativeDepthMeters
-        || coverage.0.meaning() != MetadataMeaning::ViewNormalCoverage
-        || depth.0.sampling() != MetadataSampling::PixelCenter
-        || coverage.0.sampling() != MetadataSampling::PixelCenter
-        || depth.0.resource() != depth.1.resource()
-        || coverage.0.resource() != coverage.1.resource()
-        || depth.1.size() != coverage.1.size()
-        || depth.1.format() != wgpu::TextureFormat::R32Float
-        || coverage.1.format() != wgpu::TextureFormat::Rgba16Float
+    if depth.product != FrameProduct::linear_depth(0)
+        || coverage.product != FrameProduct::normals()
+        || depth.product.meaning() != MetadataMeaning::ConservativeDepthMeters
+        || coverage.product.meaning() != MetadataMeaning::ViewNormalCoverage
+        || depth.product.sampling() != MetadataSampling::PixelCenter
+        || coverage.product.sampling() != MetadataSampling::PixelCenter
+        || depth.product.resource() != depth.attachment.resource()
+        || coverage.product.resource() != coverage.attachment.resource()
+        || depth.attachment.size() != coverage.attachment.size()
+        || depth.attachment.format() != wgpu::TextureFormat::R32Float
+        || coverage.attachment.format() != wgpu::TextureFormat::Rgba16Float
     {
         return Err(SdsmError::Metadata);
     }
-    for (product, attachment) in [depth, coverage] {
-        let texture = attachment.texture();
-        if texture.sample_count() != product.sampling().samples()
+    for source in [depth, coverage] {
+        let texture = source.attachment.texture();
+        if texture.sample_count() != source.product.sampling().samples()
             || !texture
                 .usage()
                 .contains(wgpu::TextureUsages::TEXTURE_BINDING)

@@ -143,11 +143,6 @@ impl TargetDeclaration {
         mips.map(move |mip| self.mip(layer, mip))
     }
 
-    /// Every layer of the target, for a pass that reads the whole array.
-    pub fn all_layers(&self) -> impl Iterator<Item = ResourceRef> + '_ {
-        (0..self.layers).map(|layer| self.layer(layer))
-    }
-
     pub(super) fn extent_in(&self, frame: [u32; 2]) -> [u32; 2] {
         match self.extent {
             TargetExtent::Frame => frame,

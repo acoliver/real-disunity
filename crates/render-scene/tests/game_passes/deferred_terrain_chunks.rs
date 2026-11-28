@@ -147,14 +147,16 @@ pub(super) fn program(
         .unwrap()
 }
 
-/// The material the frame's terrain shades with.
-pub(super) fn material(terrain: &FrameTerrainHandle) -> Result<FrameTerrainMaterial, FrameError> {
-    terrain
+/// The material the frame's terrain shades with; `None` for a paged terrain whose root page is
+/// not resident yet, which the stock terrain does not draw either.
+pub(super) fn material(
+    terrain: &FrameTerrainHandle,
+) -> Result<Option<FrameTerrainMaterial>, FrameError> {
+    Ok(terrain
         .surface()
         .map_err(|error| refusal(&format!("the terrain surface: {error}")))?
         .expect("the scene has terrain")
-        .material
-        .ok_or_else(|| refusal(&"the terrain samples baked pages"))
+        .material)
 }
 
 /// `frame`, the game's copy of the frame uniform when it imports one, then the imports of

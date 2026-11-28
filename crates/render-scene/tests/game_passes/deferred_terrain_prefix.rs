@@ -151,7 +151,10 @@ impl PreparedFeature for Prefix {
             .resources
             .import_buffer(EngineSemantic::named("scene.frame"), parts.frame)
             .map_err(|error| refusal(&error))?;
-        let material = chunks::material(&parts.terrain)?;
+        let Some(material) = chunks::material(&parts.terrain)? else {
+            parts.state.lock().unwrap().draws.clear();
+            return Ok(());
+        };
         let mut imports = chunks::material_imports(&material, Some(frame));
         imports.push(
             parts

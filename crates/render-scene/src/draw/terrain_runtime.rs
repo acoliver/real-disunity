@@ -94,14 +94,56 @@ impl SceneGpu {
     /// Records whether a game feature draws the terrain surface. The renderer sets it from its
     /// game inventory whenever it takes the scene's inputs, so every pass of a frame agrees.
     pub(crate) fn set_terrain_surface_replaced(&self, replaced: bool) {
-        self.terrain_surface_replaced.set(replaced);
+        let mut surface = self.terrain_surface.get();
+        surface.replaced = replaced;
+        self.terrain_surface.set(surface);
+    }
+
+    /// Records whether a game feature reads the terrain material, which the renderer sets with
+    /// [`Self::set_terrain_surface_replaced`]. A replaced surface that a game reads stages its
+    /// material pages for the game; one that no game reads stages none.
+    pub(crate) fn set_terrain_material_read(&self, read: bool) {
+        let mut surface = self.terrain_surface.get();
+        surface.material_read = read;
+        self.terrain_surface.set(surface);
     }
 
     /// Whether the camera passes draw the terrain: the opaque colour pass, the depth prepass,
     /// the metadata prefixes and the capture terms. The shadow casters draw it whatever a game
     /// draws.
     pub(crate) fn draws_terrain_in_camera_passes(&self) -> bool {
-        !self.terrain_surface_replaced.get()
+        !self.terrain_surface.get().replaced
+    }
+
+    /// Whether the frame stages the terrain's material pages: the camera passes draw the
+    /// terrain, or a game reads its material.
+    pub(crate) fn stages_terrain_pages(&self) -> bool {
+        let surface = self.terrain_surface.get();
+        !surface.replaced || surface.material_read
+    }
+
+    /// The surface source a game shades the terrain with in the frame being prepared, and the
+    /// imports of its material set; `None` without terrain, for a paged terrain whose pages the
+    /// frame does not stage, and while the root page is not resident, when the stock terrain
+    /// skips the surface too. Call it after the frame prepares its pages.
+    pub(crate) fn terrain_material_lend(
+        &self,
+    ) -> Option<(
+        crate::terrain::program::Surface,
+        Vec<worldrunner_render_program::runtime::Import>,
+    )> {
+        let terrain = self.terrain.as_ref()?;
+        let slot = match &terrain.pages {
+            None => None,
+            Some(_) if !self.stages_terrain_pages() => return None,
+            Some(pages) => Some(pages.borrow().draw_slot()?),
+        };
+        let surface =
+            crate::terrain::program::Surface::new(terrain.layered.is_some(), slot.is_some());
+        let pages = slot.map(|slot| terrain_pages(terrain, Some(slot)));
+        let imports =
+            crate::terrain::prepared::material_imports(surface, &terrain.resources, pages.as_ref());
+        Some((surface, imports))
     }
 
     /// What the stock terrain binds its surface and material from, and the surface source it
@@ -190,6 +232,15 @@ impl SceneGpu {
             instances: 1,
         }
     }
+}
+
+/// What the game inventory asks of the terrain surface in this generation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TerrainSurfaceUse {
+    /// A game feature draws the surface, so the camera passes do not.
+    replaced: bool,
+    /// A game feature reads the surface's material.
+    material_read: bool,
 }
 
 /// The page cache and the page table of `slot` that a pages surface's material set reads.

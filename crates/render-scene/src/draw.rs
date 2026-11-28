@@ -364,8 +364,8 @@ pub struct SceneGpu {
     /// The instance mirror and pipelines every view's compaction gathers with.
     gather: compaction::Shared,
     terrain: Option<GpuTerrain>,
-    /// Whether a game feature draws the terrain surface; set by the renderer each frame.
-    terrain_surface_replaced: Cell<bool>,
+    /// Whether a game feature draws or reads the terrain surface; set by the renderer each frame.
+    terrain_surface: Cell<terrain_runtime::TerrainSurfaceUse>,
     pub(crate) overlay: Option<std::rc::Rc<overlay::OverlayGpu>>,
     dynamic: crate::dynamic::DynamicGpu,
     player: programs::PlayerWork,
@@ -494,7 +494,7 @@ impl SceneGpu {
             selection_threads: visibility::selection_threads(),
             gather: compaction::Shared::default(),
             terrain,
-            terrain_surface_replaced: Cell::new(false),
+            terrain_surface: Cell::default(),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
             dynamic: crate::dynamic::DynamicGpu::default(),
             player: programs::PlayerWork::default(),

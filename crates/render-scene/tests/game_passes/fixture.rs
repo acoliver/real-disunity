@@ -2,12 +2,12 @@
 use std::time::Duration;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
-    MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode, SceneEffects,
-    SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject,
-    SceneParts, SceneResources, SceneRotation, SceneTerrain, SceneTerrainAppearance,
-    SceneTerrainParts, SceneTerrainSurface, SceneTexture, SceneTransform, SceneVertex,
-    SceneWaterBody, SceneWaterSettings, SceneWaterSurface, TerrainLodPolicy,
-    TerrainStreamingPolicy, TexelFormat, TextureColorSpace, TextureHandle,
+    MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode, SceneGeometry,
+    SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts,
+    SceneResources, SceneRotation, SceneTerrain, SceneTerrainAppearance, SceneTerrainParts,
+    SceneTerrainSurface, SceneTexture, SceneTransform, SceneVertex, SceneWaterBody,
+    SceneWaterSettings, SceneWaterSurface, TerrainLodPolicy, TerrainStreamingPolicy, TexelFormat,
+    TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_post::{
     AttachmentView, FrameConfig, FrameError, Readback, ResourceRef, ToneMap,
@@ -192,28 +192,6 @@ pub fn streamed_terrain_scene() -> RenderScene {
         origin_north_millimeters: -2000,
         sample_spacing_millimeters: 1000,
         heights_millimeters: vec![0; 25],
-        surface_indices: vec![0; 25],
-        surfaces: source.surfaces().to_vec(),
-        lod_policy: TerrainLodPolicy::FullResolution,
-    })
-    .unwrap()
-    .with_streaming_policy(Some(TerrainStreamingPolicy::new(2, 9, 4, 1000).unwrap()));
-    flat.with_terrain(Some(std::sync::Arc::new(terrain)))
-        .unwrap()
-}
-
-/// [`streamed_terrain_scene`] with the ground rising 300 mm per metre to the east: a plane, so
-/// every vertex and every pixel of it has the same normal.
-pub fn sloped_terrain_scene() -> RenderScene {
-    let flat = streamed_terrain_scene();
-    let source = flat.terrain().unwrap();
-    let terrain = SceneTerrain::new(SceneTerrainParts {
-        columns: 5,
-        rows: 5,
-        origin_east_millimeters: -2000,
-        origin_north_millimeters: -2000,
-        sample_spacing_millimeters: 1000,
-        heights_millimeters: (0..25).map(|sample| (sample % 5) * 300).collect(),
         surface_indices: vec![0; 25],
         surfaces: source.surfaces().to_vec(),
         lod_policy: TerrainLodPolicy::FullResolution,
@@ -442,12 +420,6 @@ impl Rig {
             )
             .unwrap();
         output
-    }
-
-    /// Lights the frames the rig draws from now on with `effects`, seen from `camera`.
-    pub fn light(&mut self, camera: &SceneView, effects: &SceneEffects) {
-        self.frame = FrameUniform::new(camera, Some(effects)).unwrap();
-        self.gpu.set_frame(self.context.queue(), self.frame);
     }
 
     /// Draws one frame in the host's frame `slot`, as seen from `height_millimeters`, submits it

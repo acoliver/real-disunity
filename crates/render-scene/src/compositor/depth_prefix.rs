@@ -235,9 +235,8 @@ impl FrameRenderer {
         // own terrain preparation (`StreamingSelectionConflict`) before it can publish.
         // The same call lends the resident textures and meshes, which are scene content, not a
         // product of the frame, so the prefix's game passes may sample them.
-        // After the pages, so the lent material reads the page table the prefix draws with.
-        gpu.prepare_depth_prefix_pages(device, encoder, frame, prefix.source.size)?;
         self.publish_game_terrain(gpu, frame, prefix.source.size);
+        gpu.prepare_depth_prefix_pages(device, encoder, frame, prefix.source.size)?;
         let mut passes = prefix.schedule.passes.clone();
         let mut views = prefix.views.clone();
         let mut requested = Vec::new();

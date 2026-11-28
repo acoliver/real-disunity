@@ -54,6 +54,8 @@ pub enum SerializedError {
         chunk: usize,
         reason: &'static str,
     },
+    #[error("the avatar is not laid out as the reader understands, at byte {offset}: {reason}")]
+    InvalidAvatar { offset: usize, reason: &'static str },
     #[error("byte {value} at offset {offset} is not a boolean")]
     InvalidBool { offset: usize, value: u8 },
     #[error("the {what} is {value}, which is not a known value")]

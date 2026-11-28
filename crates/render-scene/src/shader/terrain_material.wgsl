@@ -291,4 +291,3 @@ fn blend_surfaces(
     result.metalness = sample.metalness;
     return result;
 }
-

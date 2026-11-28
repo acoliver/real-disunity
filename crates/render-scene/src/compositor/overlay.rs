@@ -20,7 +20,6 @@ impl super::FrameRenderer {
     pub(crate) fn prepare_scene_inputs(&mut self, device: &wgpu::Device, scene: &SceneGpu) {
         self.prepare_metadata_depth(device, scene);
         scene.set_terrain_surface_replaced(self.game.replaces.terrain_surface);
-        scene.set_terrain_material_read(self.game.reads_terrain_material);
         self.bind_water_inputs(&scene.water_inputs, scene.pass_counters.water.clone());
         self.overlay.geometry.clone_from(&scene.overlay);
         self.overlay.counter = Some(scene.pass_counters.ui.clone());

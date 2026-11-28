@@ -349,17 +349,6 @@ impl SceneGpu {
             })
     }
 
-    /// The layout of the frame group the stock surface passes bind at set 0, and the cell that
-    /// holds this frame's group once the frame is committed, for a game pass to bind the same.
-    pub(crate) fn lend_frame_group(
-        &self,
-    ) -> (
-        wgpu::BindGroupLayout,
-        std::rc::Rc<std::cell::RefCell<Option<wgpu::BindGroup>>>,
-    ) {
-        self.decals.lend()
-    }
-
     pub(super) fn drawing_frame_group(&self) -> wgpu::BindGroup {
         if self.drawing_in_transaction() {
             self.decals.group()

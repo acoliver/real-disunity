@@ -27,9 +27,8 @@
 //! [`GamePassSpec::sampling_frame`], so that frame validation orders the pass after the filter
 //! that produces it and the frame computes it even when no stock receiver samples it.
 //! It can also sample the installed specular environment cube ([`FrameEnvironmentHandle`]), a
-//! retained texture that needs no declaration, the scene's resident textures
-//! ([`FrameSceneTexturesHandle`]), and the frame group the stock surfaces bind at set 0, with
-//! the frame uniform and the scene's decals ([`FrameSceneGroupHandle`]).
+//! retained texture that needs no declaration, and the scene's resident textures
+//! ([`FrameSceneTexturesHandle`]).
 //!
 //! The feature owns no GPU resource. The buffers, textures and samplers its passes read are
 //! declared to [`GameResources`], which the generation creates and owns, and its programs, sets
@@ -56,7 +55,6 @@ mod declared_textures;
 mod declaring;
 mod engine;
 mod environment;
-mod frame_group;
 mod frame_start;
 mod lent;
 mod level_import;
@@ -93,8 +91,6 @@ pub use engine::TerrainMaterialChannel;
 pub use environment::EnvironmentConsumer;
 pub use environment::FrameEnvironment;
 pub use environment::FrameEnvironmentHandle;
-pub use frame_group::FrameSceneGroup;
-pub use frame_group::FrameSceneGroupHandle;
 pub use lent::FrameInputError;
 pub use level_import::LevelAccess;
 pub use occlusion::FrameOcclusion;
@@ -149,8 +145,6 @@ pub use targets::TargetLifetime;
 pub(crate) use targets::TargetStore;
 pub use terrain::FrameTerrainError;
 pub use terrain::FrameTerrainHandle;
-pub use terrain::FrameTerrainMaterial;
-pub use terrain::FrameTerrainSurface;
 #[cfg(test)]
 pub(crate) use terrain::probe as terrain_probe;
 

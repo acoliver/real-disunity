@@ -9,12 +9,12 @@ use worldrunner_render_gpu::{
 use worldrunner_render_post::FrameError;
 
 impl SceneGpu {
-    /// The page cache, present only when the camera passes draw the terrain or a game reads its
-    /// material. A replaced terrain that no game reads stages no pages.
+    /// The page cache, present only when the camera passes draw the terrain. A replaced
+    /// terrain stages no pages.
     pub(super) fn camera_pages(
         &self,
     ) -> Option<&std::cell::RefCell<crate::terrain::pages::scene::ScenePages>> {
-        if !self.stages_terrain_pages() {
+        if !self.draws_terrain_in_camera_passes() {
             return None;
         }
         self.terrain
@@ -146,7 +146,7 @@ impl SceneGpu {
     }
 
     /// Stages terrain material pages for this view and raster extent in the current submission.
-    /// A replaced terrain that no game reads stages no pages.
+    /// A replaced terrain stages no pages.
     ///
     /// # Errors
     /// Returns the preparation error if the terrain upload cannot be recorded.
@@ -183,7 +183,7 @@ impl SceneGpu {
         self.terrain
             .as_ref()
             .is_some_and(|terrain| terrain.pages.is_some())
-            && self.stages_terrain_pages()
+            && self.draws_terrain_in_camera_passes()
     }
 
     pub(crate) fn resident_frame(&self) -> crate::frame::FrameUniform {

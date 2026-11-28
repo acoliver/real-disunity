@@ -64,9 +64,11 @@ fn capture(layout: ReceiverLayout, bias: f32, terrain: bool) -> String {
     )
 }
 
-fn terrain_displacement(source: &str) -> String {
-    // Keep the material footprint's plane solve, including its grazing-angle bounds.
-    let solve = function(source, "terrain_quad_footprint")
+/// The material footprint's plane solve from `terrain`, including its grazing-angle bounds, as
+/// `scene_receiver_displacement(fragment, axis, plane) -> vec3<f32>`: the scene displacement
+/// between a receiver's pixel and its neighbour along `axis` on the plane of normal `plane`.
+fn receiver_solve(terrain: &str) -> String {
+    function(terrain, "terrain_quad_footprint")
         .anchored(
             "scene_metadata::receiver::shader::terrain_displacement",
             1,
@@ -84,26 +86,53 @@ fn terrain_displacement(source: &str) -> String {
             1,
             "clamp(displacement.xy * direction, vec2<f32>(-1e4), vec2<f32>(1e4))",
             "clamp(displacement * direction, vec3<f32>(-1e4), vec3<f32>(1e4))",
-        );
-    format!("{solve}\n{}", include_str!("terrain.wgsl"))
+        )
 }
 
-pub(super) fn terrain_local(source: &str) -> String {
-    let entry = "fn fs_terrain(input: TerrainVertexOutput) -> @location(0) vec4<f32> {";
-    assert_eq!(source.matches(entry).count(), 1);
-    let mut prepared = source.anchored(
-        "scene_metadata::receiver::shader::terrain_local",
-        1,
-        entry,
-        &format!("{entry}\n    scene_prepare_terrain_receiver(input);"),
-    );
+fn terrain_displacement(source: &str) -> String {
+    format!(
+        "{}\n{}",
+        receiver_solve(source),
+        include_str!("terrain.wgsl")
+    )
+}
+
+/// The receivers' hardware derivatives of the position in `source` replaced by the private
+/// `scene_receiver_dx` and `scene_receiver_dy`, as [`terrain_local`] replaces them.
+fn receiver_derivatives(source: &str, label: &'static str) -> String {
+    let mut prepared = source.to_owned();
     for axis in ['x', 'y'] {
         let hardware = format!(
             "bitcast<vec3<f32>>(select(bitcast<vec3<u32>>(dpd{axis}(position) + dpd{axis}(normal) * shadow.bias.y), bitcast<vec3<u32>>(dpd{axis}(position)), shadow.bias.y == 0.0))"
         );
         assert_eq!(prepared.matches(&hardware).count(), 2);
-        prepared = prepared.anchored("scene_metadata::receiver::shader::terrain_local", 2, &hardware, &format!("bitcast<vec3<f32>>(select(bitcast<vec3<u32>>(scene_receiver_d{axis} + dpd{axis}(normal) * shadow.bias.y), bitcast<vec3<u32>>(scene_receiver_d{axis}), shadow.bias.y == 0.0))"));
+        prepared = prepared.anchored(label, 2, &hardware, &format!("bitcast<vec3<f32>>(select(bitcast<vec3<u32>>(scene_receiver_d{axis} + dpd{axis}(normal) * shadow.bias.y), bitcast<vec3<u32>>(scene_receiver_d{axis}), shadow.bias.y == 0.0))"));
     }
+    prepared
+}
+
+/// `source` with its receivers' derivatives taken from the private `scene_receiver_dx` and
+/// `scene_receiver_dy`, which the caller sets, and `scene_receiver_displacement` from `terrain`
+/// to set them with.
+pub(super) fn deferred(source: &str, terrain: &str) -> String {
+    format!(
+        "{}\nvar<private> scene_receiver_dx: vec3<f32>;\nvar<private> scene_receiver_dy: vec3<f32>;\n{}",
+        receiver_derivatives(source, "scene_metadata::receiver::shader::deferred"),
+        receiver_solve(terrain)
+    )
+}
+
+pub(super) fn terrain_local(source: &str) -> String {
+    let entry = "fn fs_terrain(input: TerrainVertexOutput) -> @location(0) vec4<f32> {";
+    assert_eq!(source.matches(entry).count(), 1);
+    let prepared = source.anchored(
+        "scene_metadata::receiver::shader::terrain_local",
+        1,
+        entry,
+        &format!("{entry}\n    scene_prepare_terrain_receiver(input);"),
+    );
+    let prepared =
+        receiver_derivatives(&prepared, "scene_metadata::receiver::shader::terrain_local");
     format!("{prepared}\n{}", terrain_displacement(source))
 }
 

@@ -202,6 +202,28 @@ pub fn streamed_terrain_scene() -> RenderScene {
         .unwrap()
 }
 
+/// [`streamed_terrain_scene`] with the ground rising 300 mm per metre to the east: a plane, so
+/// every vertex and every pixel of it has the same normal.
+pub fn sloped_terrain_scene() -> RenderScene {
+    let flat = streamed_terrain_scene();
+    let source = flat.terrain().unwrap();
+    let terrain = SceneTerrain::new(SceneTerrainParts {
+        columns: 5,
+        rows: 5,
+        origin_east_millimeters: -2000,
+        origin_north_millimeters: -2000,
+        sample_spacing_millimeters: 1000,
+        heights_millimeters: (0..25).map(|sample| (sample % 5) * 300).collect(),
+        surface_indices: vec![0; 25],
+        surfaces: source.surfaces().to_vec(),
+        lod_policy: TerrainLodPolicy::FullResolution,
+    })
+    .unwrap()
+    .with_streaming_policy(Some(TerrainStreamingPolicy::new(2, 9, 4, 1000).unwrap()));
+    flat.with_terrain(Some(std::sync::Arc::new(terrain)))
+        .unwrap()
+}
+
 /// Straight down from five metres, so depth is linear in height: the ground plane is at
 /// `(5 - 0.1) / (10 - 0.1)`.
 pub fn view(size: [u32; 2]) -> SceneView {

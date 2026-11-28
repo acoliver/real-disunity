@@ -360,6 +360,14 @@ pub fn effects() -> SceneEffects {
 
 /// The sunlit effects of the shadowed scene, with `ssao`.
 pub(super) fn effects_with(ssao: Option<worldrunner_render_plan::SceneSsao>) -> SceneEffects {
+    effects_with_shadows(ssao, SceneShadowCascades::new(vec![4_000], 0).unwrap())
+}
+
+/// The sunlit effects of the shadowed scene, with `ssao` and the cascade policy `shadows`.
+pub(super) fn effects_with_shadows(
+    ssao: Option<worldrunner_render_plan::SceneSsao>,
+    shadows: SceneShadowCascades,
+) -> SceneEffects {
     SceneEffects::new(SceneEffectsParts {
         water: None,
         sky: SceneSky::ProceduralHemisphere {
@@ -382,7 +390,7 @@ pub(super) fn effects_with(ssao: Option<worldrunner_render_plan::SceneSsao>) -> 
             sky_irradiance_micro: 100_000,
             ground_irradiance_micro: 100_000,
         },
-        shadows: SceneShadowCascades::new(vec![4_000], 0).unwrap(),
+        shadows,
         ssao,
         camera: SceneCamera {
             vertical_fov_millidegrees: 60_000,

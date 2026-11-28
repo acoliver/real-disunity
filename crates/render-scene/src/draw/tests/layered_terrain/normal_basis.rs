@@ -11,21 +11,17 @@ fn with_strength(scene: &RenderScene, strength: f32) -> RenderScene {
 }
 
 /// The stock terrain source with its strength-scaled normal replaced by `normal`, inside
-/// `terrain_material` and up to the decal projection that consumes it.
+/// `terrain_point_material` and up to the material it returns.
 fn reference_source(normal: &str) -> String {
     let source = crate::shader::TERRAIN_WGSL;
     let from = "    let strength = bitcast<f32>(terrain.surfaces[0].normal_strength_bits";
-    let to = "    let projected = scene_project_decals(input.world_position, geometric, 2u,";
+    let to = "    return TerrainPointMaterial(footprint_normal, geometric,";
     assert_eq!(
         source.matches(from).count(),
         1,
         "one strength-scaled normal"
     );
-    assert_eq!(
-        source.matches(to).count(),
-        1,
-        "one terrain decal projection"
-    );
+    assert_eq!(source.matches(to).count(), 1, "one terrain point material");
     let start = source.find(from).unwrap();
     let end = start + source[start..].find(to).unwrap();
     format!("{}{normal}\n\n{}", &source[..start], &source[end..])

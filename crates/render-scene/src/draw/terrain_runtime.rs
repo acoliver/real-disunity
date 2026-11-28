@@ -104,6 +104,20 @@ impl SceneGpu {
         !self.terrain_surface_replaced.get()
     }
 
+    /// What the stock terrain binds its surface and material from, and the surface source it
+    /// draws with.
+    pub(crate) fn terrain_resources(
+        &self,
+    ) -> Option<(
+        std::sync::Arc<crate::terrain::prepared::Resources>,
+        crate::terrain::program::Surface,
+    )> {
+        let surface = self.terrain_surface()?;
+        self.terrain
+            .as_ref()
+            .map(|terrain| (terrain.resources.clone(), surface))
+    }
+
     /// The surface source the scene's terrain is drawn with.
     pub(crate) fn terrain_surface(&self) -> Option<crate::terrain::program::Surface> {
         self.terrain.as_ref().map(|terrain| {

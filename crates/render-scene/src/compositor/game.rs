@@ -145,6 +145,8 @@ pub use targets::TargetLifetime;
 pub(crate) use targets::TargetStore;
 pub use terrain::FrameTerrainError;
 pub use terrain::FrameTerrainHandle;
+pub use terrain::FrameTerrainMaterial;
+pub use terrain::FrameTerrainSurface;
 #[cfg(test)]
 pub(crate) use terrain::probe as terrain_probe;
 

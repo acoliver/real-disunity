@@ -38,6 +38,18 @@ impl ImportTable {
     pub fn get(&self, semantic: &EngineSemantic) -> Option<&ImportedResource> {
         self.entries.get(semantic)
     }
+
+    /// Every resource of the table with the semantic it fills, in semantic order.
+    #[must_use]
+    pub fn imports(&self) -> Vec<Import> {
+        self.entries
+            .iter()
+            .map(|(semantic, resource)| Import {
+                semantic: semantic.clone(),
+                resource: resource.clone(),
+            })
+            .collect()
+    }
 }
 
 /// A bind group built once for one set of a program, for any number of draws to bind.

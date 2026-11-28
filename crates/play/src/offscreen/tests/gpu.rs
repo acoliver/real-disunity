@@ -73,6 +73,8 @@ impl ShaderSupply for Synthetic {
             // player stage does: by the built-in matrices, or as the clip position itself.
             "player_placed_blit" => player_placed_blit("_MainTex"),
             "player_clip_blit" => player_clip_blit("_MainTex"),
+            // A blit pass that samples at its screen position, as the game's ambient occlusion does.
+            "screen_blit" => super::blit_screen_gpu::screen_blit_passes("_MainTex"),
             // The same pass sampling a texture the material sets, as a blit's own pass does.
             "placed_primary" => placed_blit("_PrimaryTex"),
             // A 2D slot that is not the blit source, so a property can set it.

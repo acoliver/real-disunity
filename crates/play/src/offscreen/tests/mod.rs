@@ -8,6 +8,7 @@ mod bake_parts;
 mod blit_material_gpu;
 mod blit_matrices_gpu;
 mod blit_rows_gpu;
+mod blit_screen_gpu;
 mod block_sources;
 mod bounds;
 mod builtins;

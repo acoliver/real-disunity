@@ -215,6 +215,14 @@ pub fn draw_layer(local_to_world: &[f32; 16]) -> PropertyLayer {
 /// world-to-object and world-to-clip matrices. A blit has no renderer and no camera, so no other
 /// layer holds them, and without them a vertex stage that multiplies its position by one packs a
 /// zero matrix and puts every vertex at the origin.
+///
+/// `_ProjectionParams` holds -1 in its first component and 0 in the others, which are clip-plane
+/// distances a blit does not have. A stage that maps its clip position to a texture coordinate as
+/// `(x + w, y * _ProjectionParams.x + w) / 2` (Old World's ambient occlusion does, and ignores the
+/// quad's own coordinates) addresses its own texel only with -1: the quad's clip y is the stage's
+/// own, the compiled stage negates it on the way out, and the target stores its rows bottom first
+/// (see [`clip_from_gl`](super::camera::clip_from_gl)). Without the value every texel samples the
+/// middle row.
 #[must_use]
 pub fn blit_layer() -> PropertyLayer {
     let mut layer = PropertyLayer::default();
@@ -223,6 +231,10 @@ pub fn blit_layer() -> PropertyLayer {
             .values
             .set(name, PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()));
     }
+    layer.values.set(
+        PROJECTION_PARAMS,
+        PropertyValue::Vector([-1.0, 0.0, 0.0, 0.0]),
+    );
     layer
 }
 

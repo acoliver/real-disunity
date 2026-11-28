@@ -106,6 +106,11 @@ pub const TERRAIN_SURFACE_WGSL: &str = include_str!("shader/terrain_surface.wgsl
 /// [`FrameTerrainMaterial`](crate::compositor::FrameTerrainMaterial) there.
 pub const TERRAIN_MATERIAL_WGSL: &str = include_str!("shader/terrain_material.wgsl");
 
+/// The scene's decal projection, `scene_project_decals`, over the decal block, arrays and
+/// sampler of the frame group the stock surface passes bind at group 0, bindings 1 to 5. It reads
+/// the `frame` uniform [`SCENE_LIGHTING_WGSL`] declares at binding 0.
+pub const SCENE_DECALS_WGSL: &str = decals_wgsl!("shader/");
+
 const SHADOWED_LIGHTING_WGSL: &str = concat!(
     worldrunner_render_shadow::shadow_wgsl!(),
     worldrunner_render_lighting::lighting_wgsl!(),

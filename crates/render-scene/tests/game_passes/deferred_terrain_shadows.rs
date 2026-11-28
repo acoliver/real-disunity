@@ -124,7 +124,7 @@ fn shadowed_frame(rig: &mut Rig, scene: &mut ShadowedScene) -> Vec<[u8; 4]> {
 
 /// How many pixels the shadows darken: those at least 16 codes darker in the shadowed frame
 /// than in the same view of the scene drawn by the unshadowed route.
-fn shadowed_pixels(rig: &mut Rig, shadowed: &[[u8; 4]]) -> usize {
+pub(super) fn shadowed_pixels(rig: &mut Rig, shadowed: &[[u8; 4]]) -> usize {
     rig.light(&camera(), &effects_with(None));
     let mut unshadowed = Vec::new();
     for _ in 0..FRAMES {

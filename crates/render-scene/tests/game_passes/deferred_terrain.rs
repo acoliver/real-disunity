@@ -5,10 +5,12 @@
 //! lent terrain surface and palette material).
 //! After Opaque its lighting pass samples that G-buffer through the reads the frame resolved for
 //! it and lights each pixel with the engine's lighting WGSL and the frame's own uniform, as the
-//! stock terrain pass lights its fragments. The frame is compared with the stock forward frame pixel by pixel, and the two are
-//! written beside each other with their difference for a reader to see.
+//! stock terrain pass lights its fragments. In a frame with a depth prepass it also draws the
+//! terrain's depth after the prepass, where the stock prepass would have drawn it.
 use super::common;
+use super::deferred_terrain_chunks::{self as chunks, ChunkPass, refusal};
 use super::deferred_terrain_lighting::{self as lighting, READS};
+use super::deferred_terrain_prefix as prefix;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -16,14 +18,9 @@ use worldrunner_render_post::{
     AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
     GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
 };
-use worldrunner_render_program::binding::{
-    BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
-    StorageAccess,
-};
-use worldrunner_render_program::module::StageDeclarations;
+use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::{
-    GraphicsProgram, Import, ImportedDraw, ImportedGeometry, ImportedIndices, ImportedVertexInput,
-    PreparedProgramDraw, ProgramRuntime,
+    GraphicsProgram, Import, ImportedDraw, ImportedGeometry, PreparedProgramDraw, ProgramRuntime,
 };
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::{
@@ -33,11 +30,8 @@ use worldrunner_render_scene::{
         GameFeatureFactory, GamePassSpec, GameResources, GameTargets, PassTarget, SampledMatch,
         StockReplacement, TargetDeclaration, TargetExtent,
     },
-    draw::TerrainChunkDraw,
     frame::FRAME_UNIFORM_BYTES,
-    geometry::{VERTEX_STRIDE, vertex_attributes},
-    shader::{SCENE_LIGHTING_WGSL, TERRAIN_MATERIAL_WGSL, TERRAIN_SURFACE_WGSL},
-    wgpu::{self, util::DeviceExt},
+    wgpu,
 };
 
 const GBUFFER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
@@ -52,31 +46,11 @@ const TARGETS: [wgpu::TextureFormat; 4] = [wgpu::TextureFormat::Rgba32Float; 4];
 /// The size of the stock receivers' shadow uniform, which the game copies each frame.
 const SHADOW_UNIFORM_BYTES: usize = 352;
 
-/// The G-buffer, appended to the engine's lighting, terrain surface and terrain material WGSL:
-/// the stock terrain's material at each pixel (albedo, the normal-mapped normal, roughness and
+/// The G-buffer's fragment stage, appended to the chunk program source: the stock terrain's
+/// material at each pixel (albedo, the normal-mapped normal, roughness and
 /// metalness), the normal of the triangle the pixel lies on, and the scene position, packed into
 /// the targets of [`TARGETS`].
 const GBUFFER_WGSL: &str = "
-struct In {
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(3) c0: vec4<f32>,
-    @location(4) c1: vec4<f32>,
-    @location(5) c2: vec4<f32>,
-    @location(6) c3: vec4<f32>,
-    @location(10) plane: u32,
-}
-struct Varying {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) normal: vec3<f32>,
-    @location(1) position: vec3<f32>,
-    @location(2) @interpolate(flat) plane: u32,
-    @location(3) skirt: vec2<f32>,
-}
-@vertex fn vs(v: In, @builtin(vertex_index) index: u32) -> Varying {
-    let clip = mat4x4<f32>(v.c0, v.c1, v.c2, v.c3) * vec4<f32>(v.position, 1.0);
-    return Varying(clip, normalize(v.normal), v.position, v.plane, terrain_skirt_axis(v.plane, index));
-}
 struct Out {
     @location(0) albedo_roughness: vec4<f32>,
     @location(1) normal_metalness: vec4<f32>,
@@ -84,7 +58,7 @@ struct Out {
     @location(3) position: vec4<f32>,
 }
 @fragment fn fs(v: Varying) -> Out {
-    let point = terrain_point_material(TerrainPoint(v.clip, v.position, v.normal, v.plane, v.skirt));
+    let point = terrain_point_material(point_of(v));
     return Out(
         vec4<f32>(point.albedo, point.roughness),
         vec4<f32>(point.normal, point.metalness),
@@ -99,6 +73,8 @@ pub(super) struct Seen {
     pub(super) chunks: Vec<usize>,
     pub(super) lighting_builds: u32,
     pub(super) matches: Vec<SampledMatch>,
+    /// How many cascades each shadowed lighting pass was lent.
+    pub(super) cascades: Vec<usize>,
 }
 
 pub(super) type Shared = Arc<Mutex<Seen>>;
@@ -148,25 +124,22 @@ impl GameFeatureFactory for DeferredTerrain {
             .collect()
     }
 
+    /// The pass after the depth prepass that draws the terrain's depth, which the stock prepass
+    /// does not draw while the game replaces the terrain surface.
+    fn build_depth_prefix(
+        &self,
+        context: &GameBuild<'_>,
+    ) -> Result<Option<Box<dyn FrameFeature>>, FrameError> {
+        Ok(Some(prefix::build(context)))
+    }
+
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let runtime = ProgramRuntime::new(
             context.context.device().clone(),
             context.context.submission().clone(),
             AllocationBudget(1 << 24),
         );
-        let gbuffer = common::graphics(
-            &runtime,
-            &format!(
-                "{SCENE_LIGHTING_WGSL}\n{TERRAIN_SURFACE_WGSL}\n{TERRAIN_MATERIAL_WGSL}\n{GBUFFER_WGSL}"
-            ),
-            "vs",
-            "fs",
-            StageDeclarations {
-                resources: ResourceLayout::new(vec![planes_binding()]),
-                constants: Vec::new(),
-            },
-            gbuffer_declarations(),
-        );
+        let gbuffer = chunks::program(&runtime, GBUFFER_WGSL, Vec::new());
         let buffers = Buffers {
             frame: uniform(&context.resources, "deferred frame", FRAME_UNIFORM_BYTES),
             shadow: uniform(&context.resources, "deferred shadow", SHADOW_UNIFORM_BYTES),
@@ -281,88 +254,6 @@ struct GameFrame {
     parts: Rc<Parts>,
 }
 
-/// The lent terrain plane data, which both stages of the G-buffer program read.
-fn planes_binding() -> ResourceBinding {
-    ResourceBinding {
-        at: BindingAddress {
-            set: 1,
-            binding: 23,
-        },
-        source: BindingSource::Engine(EngineSemantic::named("terrain.planes")),
-        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-        kind: ResourceKind::Storage {
-            access: StorageAccess::ReadOnly,
-            min_size: 16,
-        },
-    }
-}
-
-/// A fragment binding of the G-buffer program at `at`, sourced from `name`.
-fn fragment(at: (u32, u32), name: &str, kind: ResourceKind) -> ResourceBinding {
-    ResourceBinding {
-        at: BindingAddress {
-            set: at.0,
-            binding: at.1,
-        },
-        source: BindingSource::Engine(EngineSemantic::named(name)),
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        kind,
-    }
-}
-
-/// The G-buffer program's fragment bindings: the frame uniform, and the lent terrain surface and
-/// palette material where the engine's terrain WGSL declares them.
-fn gbuffer_declarations() -> StageDeclarations {
-    let array = |sample| ResourceKind::Texture {
-        dimension: wgpu::TextureViewDimension::D2Array,
-        sample,
-        multisampled: false,
-    };
-    let filterable = wgpu::TextureSampleType::Float { filterable: true };
-    let resources = vec![
-        fragment(
-            (0, 0),
-            "scene.frame",
-            ResourceKind::Uniform { min_size: 16 },
-        ),
-        fragment(
-            (1, 0),
-            "terrain.block",
-            ResourceKind::Uniform { min_size: 16 },
-        ),
-        fragment(
-            (1, 1),
-            "terrain.type_grid",
-            ResourceKind::Texture {
-                dimension: wgpu::TextureViewDimension::D2,
-                sample: wgpu::TextureSampleType::Uint,
-                multisampled: false,
-            },
-        ),
-        fragment((1, 2), "terrain.albedo", array(filterable)),
-        fragment((1, 3), "terrain.normal_map", array(filterable)),
-        fragment((1, 4), "terrain.rough_metal", array(filterable)),
-        fragment(
-            (1, 5),
-            "terrain.sampler",
-            ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering),
-        ),
-        planes_binding(),
-    ];
-    StageDeclarations {
-        resources: ResourceLayout::new(resources),
-        constants: Vec::new(),
-    }
-}
-
-fn bytes(matrix: glam::Mat4) -> Vec<u8> {
-    matrix
-        .to_cols_array()
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
-        .collect()
-}
-
 impl GameFrame {
     fn raster(&self) -> Result<RasterState, FrameError> {
         Ok(RasterState {
@@ -377,118 +268,51 @@ impl GameFrame {
         self.parts
             .shadows
             .as_ref()
-            .map(|handle| handle.current().map_err(|error| refusal(&error)))
+            .map(|handle| {
+                handle
+                    .current()
+                    .map_err(|error| refusal(&format!("the frame shadows: {error}")))
+            })
             .transpose()
     }
 
-    /// Copies the frame's uniform and the reconstruction transform into the game's buffers.
-    fn write_uniforms(
+    /// Copies the frame's uniform into the game's buffer.
+    fn write_frame_uniform(
         &self,
         context: &mut PrepareContext<'_>,
         camera: &FrameCamera,
     ) -> Result<(), FrameError> {
-        let resources = &self.parts.resources;
-        let buffers = &self.parts.buffers;
-        resources
-            .write(context, buffers.frame, 0, &camera.uniform)
-            .map_err(|error| refusal(&error))?;
-        if let Some(shadows) = self.shadows()? {
-            assert_eq!(shadows.uniform.len(), SHADOW_UNIFORM_BYTES);
-            resources
-                .write(context, buffers.shadow, 0, &shadows.uniform)
-                .map_err(|error| refusal(&error))?;
-        }
-        Ok(())
+        self.parts
+            .resources
+            .write(context, self.parts.buffers.frame, 0, &camera.uniform)
+            .map_err(|error| refusal(&error))
     }
 
-    fn chunk_draw(
-        &self,
-        state: &mut State,
-        (target, raster, imports): (&PassTarget, RasterState, &[Import]),
-        (chunk, transform, device): (&TerrainChunkDraw, glam::Mat4, &wgpu::Device),
-    ) -> Result<PreparedProgramDraw, FrameError> {
-        let buffers = chunk.buffers();
-        let mut instance_bytes = bytes(transform);
-        instance_bytes.extend(chunk.plane_index().to_le_bytes());
-        instance_bytes.extend([0; 12]);
-        let instance = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("deferred terrain instance"),
-            contents: &instance_bytes,
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let attributes = vertex_attributes();
-        let vertices = ImportedVertexInput {
-            buffer: buffers.vertices.clone(),
-            stride: VERTEX_STRIDE,
-            step: wgpu::VertexStepMode::Vertex,
-            attributes: vec![attributes[0], attributes[1]],
+    /// Copies the stock receivers' uniform into the game's buffer, for a shadowed game.
+    fn write_shadow_uniform(&self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
+        let Some(shadows) = self.shadows()? else {
+            return Ok(());
         };
-        let instance = ImportedVertexInput {
-            buffer: instance,
-            stride: 80,
-            step: wgpu::VertexStepMode::Instance,
-            attributes: wgpu::vertex_attr_array![3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 10 => Uint32]
-                .to_vec(),
-        };
-        let draw = state
-            .runtime
-            .prepare_imported_draw(
-                &ImportedDraw {
-                    program: &self.parts.gbuffer,
-                    state: &target.render_state(raster),
-                    vertex_inputs: &[vertices, instance],
-                    bindings: &[],
-                    imports,
-                    sets: &[],
-                    geometry: &ImportedGeometry::Indexed(ImportedIndices {
-                        buffer: buffers.indices.clone(),
-                        format: wgpu::IndexFormat::Uint32,
-                        first: 0,
-                        count: buffers.index_count,
-                        base_vertex: 0,
-                    }),
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    instances: 0..1,
-                    owners: &[],
-                },
-                target.signature().unwrap(),
-            )
-            .map_err(|error| common::program_error("deferred terrain", &error))?;
-        target.admit("deferred terrain", &draw)?;
-        Ok(draw)
+        assert_eq!(shadows.uniform.len(), SHADOW_UNIFORM_BYTES);
+        let lent = shadows.cascades.len();
+        self.parts.seen.lock().unwrap().cascades.push(lent);
+        self.parts
+            .resources
+            .write(context, self.parts.buffers.shadow, 0, &shadows.uniform)
+            .map_err(|error| refusal(&error))
     }
 
-    /// The frame uniform, and the lent terrain surface and palette material.
+    /// The game's frame uniform, then the lent terrain surface and palette material.
     fn material_imports(&self) -> Result<Vec<Import>, FrameError> {
-        let surface = self
+        let frame = self
             .parts
-            .terrain
-            .surface()
-            .map_err(|error| refusal(&error))?
-            .expect("the scene has terrain");
-        let material = surface
-            .material
-            .expect("the terrain blends a palette of surfaces");
-        let array = |name: &str, (texture, view): (wgpu::Texture, wgpu::TextureView)| {
-            Import::texture_array(EngineSemantic::named(name), texture, view)
-        };
-        let (grid, grid_view) = material.type_grid;
-        Ok(vec![
-            self.parts
-                .resources
-                .import_buffer(
-                    EngineSemantic::named("scene.frame"),
-                    self.parts.buffers.frame,
-                )
-                .map_err(|error| refusal(&error))?,
-            Import::buffer(EngineSemantic::named("terrain.block"), surface.uniform),
-            Import::buffer(EngineSemantic::named("terrain.planes"), surface.planes),
-            Import::texture(EngineSemantic::named("terrain.type_grid"), grid, grid_view),
-            array("terrain.albedo", material.albedo),
-            array("terrain.normal_map", material.normal),
-            array("terrain.rough_metal", material.rough_metal),
-            Import::sampler(EngineSemantic::named("terrain.sampler"), material.sampler),
-        ])
+            .resources
+            .import_buffer(
+                EngineSemantic::named("scene.frame"),
+                self.parts.buffers.frame,
+            )
+            .map_err(|error| refusal(&error))?;
+        chunks::material_imports(&self.parts.terrain, frame)
     }
 
     /// Prepares a draw of every lent chunk into the G-buffer.
@@ -506,20 +330,17 @@ impl GameFrame {
             .flatten()
             .unwrap_or_default();
         self.parts.seen.lock().unwrap().chunks.push(chunks.len());
-        let transform = camera.view_projection;
         let target = PassTarget::of(context, GBUFFER)?;
-        let raster = self.raster()?;
         let imports = self.material_imports()?;
-        state.chunks = chunks
-            .iter()
-            .map(|chunk| {
-                self.chunk_draw(
-                    state,
-                    (&target, raster, &imports),
-                    (chunk, transform, context.device()),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut pass = ChunkPass {
+            runtime: &mut state.runtime,
+            program: &self.parts.gbuffer,
+            target: &target,
+            state: target.render_state(self.raster()?),
+            imports: &imports,
+        };
+        let draws = pass.draws(context.device(), &chunks, camera.view_projection)?;
+        state.chunks = draws;
         Ok(())
     }
 
@@ -640,12 +461,21 @@ impl GameFrame {
 }
 
 impl PreparedFeature for GameFrame {
+    /// Prepares the passes the frame being prepared records. A depth-fitted capture records the
+    /// G-buffer in the depth prefix its cascades are fitted to, before there are cascades to
+    /// lend, and the lighting pass in the fitted suffix.
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let camera = self.parts.camera.current()?;
-        self.write_uniforms(context, &camera)?;
+        self.write_frame_uniform(context, &camera)?;
         let mut state = self.parts.state.lock().unwrap();
-        self.prepare_chunks(context, &camera, &mut state)?;
-        self.prepare_light(context, &camera, &mut state)
+        if records(context, GBUFFER) {
+            self.prepare_chunks(context, &camera, &mut state)?;
+        }
+        if records(context, LIGHTING) {
+            self.write_shadow_uniform(context)?;
+            self.prepare_light(context, &camera, &mut state)?;
+        }
+        Ok(())
     }
 
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
@@ -660,9 +490,8 @@ impl PreparedFeature for GameFrame {
     }
 }
 
-fn refusal(error: &dyn std::fmt::Display) -> FrameError {
-    FrameError::FeaturePreparation {
-        feature: "deferred terrain",
-        reason: error.to_string(),
-    }
+/// Whether the frame being prepared records `entry`: it plans it, and a geometry prefix the frame
+/// already submitted did not record it.
+fn records(context: &PrepareContext<'_>, entry: PassEntry) -> bool {
+    context.pass(entry).is_ok() && !context.completed_in_prefix(entry)
 }

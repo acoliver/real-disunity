@@ -2,12 +2,12 @@
 use std::time::Duration;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
-    MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode, SceneGeometry,
-    SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts,
-    SceneResources, SceneRotation, SceneTerrain, SceneTerrainAppearance, SceneTerrainParts,
-    SceneTerrainSurface, SceneTexture, SceneTransform, SceneVertex, SceneWaterBody,
-    SceneWaterSettings, SceneWaterSurface, TerrainLodPolicy, TerrainStreamingPolicy, TexelFormat,
-    TextureColorSpace, TextureHandle,
+    MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode, SceneEffects,
+    SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject,
+    SceneParts, SceneResources, SceneRotation, SceneTerrain, SceneTerrainAppearance,
+    SceneTerrainParts, SceneTerrainSurface, SceneTexture, SceneTransform, SceneVertex,
+    SceneWaterBody, SceneWaterSettings, SceneWaterSurface, TerrainLodPolicy,
+    TerrainStreamingPolicy, TexelFormat, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_post::{
     AttachmentView, FrameConfig, FrameError, Readback, ResourceRef, ToneMap,
@@ -420,6 +420,12 @@ impl Rig {
             )
             .unwrap();
         output
+    }
+
+    /// Lights the frames the rig draws from now on with `effects`, seen from `camera`.
+    pub fn light(&mut self, camera: &SceneView, effects: &SceneEffects) {
+        self.frame = FrameUniform::new(camera, Some(effects)).unwrap();
+        self.gpu.set_frame(self.context.queue(), self.frame);
     }
 
     /// Draws one frame in the host's frame `slot`, as seen from `height_millimeters`, submits it

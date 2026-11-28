@@ -72,6 +72,21 @@ pub const TERRAIN_WGSL: &str = concat!(
     include_str!("shader/terrain.wgsl")
 );
 
+/// The lighting the stock surface passes share, without any geometry or material of theirs:
+/// `scene_surface_lighting`, `apply_height_fog` and `apply_exposure` over the frame uniform
+/// `frame` at group 0, binding 0, unshadowed. A game pass appends its own entry points, binds
+/// [`FrameCamera::uniform`](crate::compositor::FrameCamera::uniform) at group 0, binding 0, and
+/// specializes with [`FrameCamera::lighting_constants`](crate::compositor::FrameCamera), so it
+/// lights what it shades as the stock terrain lights its fragments.
+pub const SCENE_LIGHTING_WGSL: &str = concat!(
+    worldrunner_render_lighting::lighting_wgsl!(),
+    worldrunner_render_post::post_wgsl!(),
+    include_str!("shader/lighting.wgsl"),
+    include_str!("shader/ambient_visibility.wgsl"),
+    include_str!("shader/camera_rays.wgsl"),
+    include_str!("shader/unshadowed.wgsl")
+);
+
 /// Vertex entry point for the terrain pipeline.
 pub const TERRAIN_VERTEX_ENTRY_POINT: &str = "vs_terrain";
 

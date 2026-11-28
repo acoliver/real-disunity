@@ -13,10 +13,14 @@ mod composition;
 mod compute;
 #[path = "game_passes/declaring.rs"]
 mod declaring;
+#[path = "game_passes/deferred_terrain.rs"]
+mod deferred_terrain;
 #[path = "game_passes/environment.rs"]
 mod environment;
 #[path = "game_passes/fixture.rs"]
 mod fixture;
+#[path = "game_passes/frame_diff.rs"]
+mod frame_diff;
 #[path = "game_passes/kept_reads.rs"]
 mod kept_reads;
 #[path = "game_passes/layers.rs"]

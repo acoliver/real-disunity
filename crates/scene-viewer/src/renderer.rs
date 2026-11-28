@@ -3,6 +3,7 @@ mod budget_tests;
 mod texture_tiers;
 
 use std::sync::{Arc, mpsc};
+use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::shadows::ShadowedTarget;
 
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
@@ -602,11 +603,7 @@ impl Resident {
         view: &SceneView,
         targets: &crate::presentation::Targets,
         mut scheduler: worldrunner_render_scene::compositor::FrameEncoding<'_>,
-        frame: (
-            Option<u64>,
-            bool,
-            &[worldrunner_render_scene::compositor::terms::TermCapture],
-        ),
+        frame: worldrunner_render_scene::shadows::sdsm::HostFrame<'_>,
     ) -> Result<bool, ViewerError> {
         let Self::Shadowed(scene) = self else {
             return Ok(false);
@@ -617,7 +614,13 @@ impl Resident {
         let (color, depth) = targets
             .scene_attachments()
             .map_err(worldrunner_render_scene::shadows::ShadowError::from)?;
-        scheduler.render_depth_fitted(context, view, (color, depth), frame, scene)?;
+        scheduler.render_depth_fitted(
+            context,
+            view,
+            worldrunner_render_scene::compositor::ColorDepth { color, depth },
+            frame,
+            scene,
+        )?;
         Ok(true)
     }
     fn render(
@@ -633,13 +636,22 @@ impl Resident {
             .map_err(worldrunner_render_scene::shadows::ShadowError::from)?;
         match self {
             Resident::Shadowed(renderer) => {
-                scheduler.encode_shadowed(context, view, (color, depth), encoder, renderer)?;
+                scheduler.encode_shadowed(
+                    context,
+                    view,
+                    worldrunner_render_scene::compositor::ColorDepth { color, depth },
+                    encoder,
+                    renderer,
+                )?;
             }
             Resident::Plain(plain) => {
                 scheduler.encode_scene(
                     context.device(),
                     encoder,
-                    (&mut plain.gpu, &plain.pipelines),
+                    PrefixScene {
+                        gpu: &mut plain.gpu,
+                        pipelines: &plain.pipelines,
+                    },
                     worldrunner_render_scene::compositor::ColorDepth { color, depth },
                     FrameUniform::new(view, plain.effects.as_ref())?,
                 )?;

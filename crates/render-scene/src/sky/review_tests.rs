@@ -1,4 +1,5 @@
 use super::scene_tests;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use crate::{
     device::GpuContext,
@@ -68,7 +69,10 @@ fn render(context: &GpuContext, scene: &RenderScene, samples: u32) -> Vec<u8> {
         .encode_scene(
             device,
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

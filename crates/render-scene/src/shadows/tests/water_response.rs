@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::ShadowedTarget;
@@ -79,7 +80,16 @@ fn water_capture(context: &GpuContext, response: Option<SceneWaterShadowResponse
     .unwrap();
     let mut encoder = context.submission().begin(context.device()).unwrap();
     renderer
-        .encode_with(context, &view, (&color, &depth), &mut encoder, &mut frame)
+        .encode_with(
+            context,
+            &view,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &mut encoder,
+            &mut frame,
+        )
         .unwrap();
     encoder.finish().submit().unwrap();
     let snapshot = &frame.water.as_ref().unwrap().snapshots[0];

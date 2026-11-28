@@ -1,5 +1,7 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::offscreen::OffscreenTarget;
+use crate::shadows::sdsm::HostFrame;
 use crate::shadows::sdsm::{AdoptedFit, AdoptionPolicy, SdsmSettings};
 
 #[test]
@@ -104,8 +106,15 @@ fn gpu_fixed_clock_contraction_ignores_host_delay_and_resets_on_rewind() {
             .render_depth_fitted(
                 &context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(frame), false, &[]),
+                ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
+                HostFrame {
+                    source_frame: Some(frame),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut renderer,
             )
             .unwrap();

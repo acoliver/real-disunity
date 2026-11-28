@@ -7,6 +7,7 @@
 //! offset, which the tests compute on the CPU.
 use super::super::foliage::cutout_texture;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use glam::Mat3;
 use worldrunner_render_plan::SceneTransform;
@@ -148,7 +149,10 @@ impl Card {
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &self.color,
                     depth: &self.depth,

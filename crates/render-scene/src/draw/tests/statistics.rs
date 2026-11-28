@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use crate::{
     draw::{DrawCount, ObjectDraws, ObjectRecording},
@@ -24,7 +25,10 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment(),
@@ -152,7 +156,10 @@ fn decal_statistics_apply_visibility_and_shader_capacity_at_submission() {
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment(),

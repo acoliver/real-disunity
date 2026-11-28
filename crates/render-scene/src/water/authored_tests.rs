@@ -131,6 +131,7 @@ fn check_normal(bytes: &[u8], samples: u32, sample: u32, time: f32) {
     }
 }
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -214,7 +215,7 @@ fn encode(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

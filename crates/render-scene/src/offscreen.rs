@@ -275,7 +275,10 @@ impl OffscreenTarget {
                     .encode_scene(
                         context.device(),
                         encoder,
-                        (scene, pipelines),
+                        crate::compositor::PrefixScene {
+                            gpu: scene,
+                            pipelines,
+                        },
                         crate::compositor::ColorDepth {
                             color: &color,
                             depth: &depth,

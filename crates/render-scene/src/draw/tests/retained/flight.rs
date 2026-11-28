@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::flight::{Admission, FrameAdmission};
 use worldrunner_render_post::BufferReadback;
@@ -129,7 +130,7 @@ fn encode_frame(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment(),

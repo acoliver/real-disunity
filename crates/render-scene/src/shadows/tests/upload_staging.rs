@@ -2,6 +2,7 @@
 //! frame with walking units does. The ignored probes are informational: run them serially
 //! with `--ignored --nocapture`.
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::instances::InstanceHandle;
 use crate::offscreen::OffscreenTarget;
@@ -165,10 +166,10 @@ impl Flight {
             .encode_with(
                 context,
                 &moving_view(frame, self.viewport),
-                (
-                    &self.target.color_attachment(),
-                    &self.target.depth_attachment(),
-                ),
+                ColorDepth {
+                    color: &self.target.color_attachment(),
+                    depth: &self.target.depth_attachment(),
+                },
                 &mut encoder,
                 &mut self.scheduler,
             )

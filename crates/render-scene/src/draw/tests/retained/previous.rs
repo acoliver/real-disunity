@@ -1,5 +1,6 @@
 //! Velocity pipelines keep each instance's previous-frame transform beside the current one.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
@@ -91,7 +92,10 @@ impl Fixture {
             .encode_scene(
                 self.context.device(),
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

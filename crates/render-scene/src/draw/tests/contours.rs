@@ -1,6 +1,7 @@
 //! Visible-ID differentials through the stock sorted executor, with exact sample readback.
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{
     SceneContourStyle, SceneContours, TexelFormat, TextureFilter, TextureSampler,
@@ -219,7 +220,10 @@ impl Rig {
             .encode_scene(
                 device,
                 encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

@@ -4,6 +4,7 @@ mod omission;
 
 use super::super::rig::{self, BLACK, Fixture, GREEN, Image, RED};
 use super::{BLUE, CYAN, YELLOW, admit_scene_draw, build, check_offscreen_stages, player, timed};
+use crate::compositor::PrefixScene;
 use crate::compositor::prepare_stock_scene;
 use worldrunner_render_post::contracts::RasterId;
 use worldrunner_render_post::{
@@ -81,7 +82,10 @@ fn encode_composed(
         renderer,
         device,
         encoder,
-        (&mut fixture.gpu, &fixture.pipelines),
+        PrefixScene {
+            gpu: &mut fixture.gpu,
+            pipelines: &fixture.pipelines,
+        },
         crate::compositor::ColorDepth {
             color: &color,
             depth: &depth,

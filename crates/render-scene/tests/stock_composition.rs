@@ -230,7 +230,10 @@ impl Frame {
             &mut self.renderer,
             device,
             encoder,
-            (&mut self.gpu, &self.pipelines),
+            PrefixScene {
+                gpu: &mut self.gpu,
+                pipelines: &self.pipelines,
+            },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &self.color,
                 depth: &self.depth,
@@ -728,7 +731,10 @@ fn gpu_a_prefix_contribution_is_encoded_with_the_prefix_and_found_completed_by_t
                 &mut frame.renderer,
                 &device,
                 encoder,
-                (&mut frame.gpu, &frame.pipelines),
+                PrefixScene {
+                    gpu: &mut frame.gpu,
+                    pipelines: &frame.pipelines,
+                },
                 worldrunner_render_scene::compositor::ColorDepth {
                     color: &frame.color,
                     depth: &frame.depth,

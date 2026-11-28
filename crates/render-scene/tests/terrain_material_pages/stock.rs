@@ -4,6 +4,7 @@ use worldrunner_render_post::PassId;
 use worldrunner_render_post::PassSlot;
 use worldrunner_render_post::TimingMode;
 use worldrunner_render_scene::compositor::FrameRenderer;
+use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::device::DeviceRequest;
 use worldrunner_render_scene::draw::PreparedScene;
 
@@ -41,7 +42,10 @@ fn terrain_pages_disabled_preserves_exact_pixels_and_stock_pass_ids() {
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 worldrunner_render_scene::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),

@@ -214,7 +214,10 @@ fn encode_suffix(
         &mut scene.frame,
         device,
         encoder,
-        (&mut scene.gpu, &scene.pipelines),
+        PrefixScene {
+            gpu: &mut scene.gpu,
+            pipelines: &scene.pipelines,
+        },
         worldrunner_render_scene::compositor::ColorDepth {
             color: &color,
             depth: &depth,

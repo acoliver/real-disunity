@@ -6,6 +6,7 @@
 //! pass wrote are compared (at least 200 of them). Residuals are read back from the frame renderer's velocity target.
 use super::foliage::foliage_scene;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, FrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use glam::{Mat4, Vec3, Vec4};
@@ -219,7 +220,10 @@ fn velocity_after(
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -503,7 +507,10 @@ fn output_after(
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

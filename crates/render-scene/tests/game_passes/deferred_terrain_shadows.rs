@@ -13,6 +13,7 @@ use worldrunner_render_plan::{
     TerrainStreamingPolicy,
 };
 use worldrunner_render_post::{AttachmentView, ResourceRef};
+use worldrunner_render_scene::compositor::ColorDepth;
 use worldrunner_render_scene::compositor::{GamePasses, SampledMatch};
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::shadows::{DirectionalShadowSettings, ShadowedScene, ShadowedTarget};
@@ -105,7 +106,10 @@ fn shadowed_frame(rig: &mut Rig, scene: &mut ShadowedScene) -> Vec<[u8; 4]> {
             renderer.encoding().encode_shadowed(
                 context,
                 &camera(),
-                (&color, &depth),
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
                 encoder,
                 scene,
             )

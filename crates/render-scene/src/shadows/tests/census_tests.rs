@@ -3,6 +3,7 @@ use super::{
     context,
     fixture::{scene, settings, view},
 };
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::{SceneView, offscreen::OffscreenTarget, test_support::SceneTestSession};
@@ -36,7 +37,10 @@ fn encode_frame(
     renderer.encode_with(
         context,
         camera,
-        (&target.color_attachment(), &target.depth_attachment()),
+        ColorDepth {
+            color: &target.color_attachment(),
+            depth: &target.depth_attachment(),
+        },
         encoder,
         scheduler,
     )

@@ -5,6 +5,7 @@
 //! of them are hidden, so each batch selects several short ranges with holes between them.
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::draw::InstanceHandle;
 use crate::offscreen::{OffscreenTarget, RgbaImage};
 use crate::test_support::upload_scene;
@@ -137,7 +138,7 @@ impl Rig {
                 renderer.encoding().encode_scene(
                     context.device(),
                     encoder,
-                    (gpu, pipelines),
+                    PrefixScene { gpu, pipelines },
                     crate::compositor::ColorDepth {
                         color: &target.color_attachment(),
                         depth: &target.depth_attachment(),

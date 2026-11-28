@@ -1,5 +1,6 @@
 use super::*;
 use crate::Viewport;
+use crate::compositor::ColorDepth;
 use crate::compositor::terms::{CaptureTerm, TermCapture};
 use crate::offscreen::LinearRgbaImage;
 use crate::offscreen::OffscreenTarget;
@@ -28,7 +29,10 @@ fn sun_visibility_capture_matches_cpu_occluder_projection_across_edge() {
             renderer.encode_with(
                 &context,
                 &view,
-                (&target.color_attachment(), &target.depth_attachment()),
+                ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
                 encoder,
                 &mut scheduler,
             )?;

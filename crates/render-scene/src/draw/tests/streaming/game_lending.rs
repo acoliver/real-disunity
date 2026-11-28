@@ -1,5 +1,6 @@
 //! The resident route lends its streamed terrain to the game's features.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 
 #[test]
@@ -25,7 +26,10 @@ fn resident_frames_lend_their_streamed_terrain_to_game_features() {
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),

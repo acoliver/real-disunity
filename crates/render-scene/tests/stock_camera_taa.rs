@@ -108,7 +108,10 @@ impl CameraTaaFrame {
             .encode_scene(
                 &device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 worldrunner_render_scene::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -188,7 +191,10 @@ impl CameraTaaFrame {
             &mut self.renderer,
             device,
             encoder,
-            (&mut self.gpu, &self.pipelines),
+            PrefixScene {
+                gpu: &mut self.gpu,
+                pipelines: &self.pipelines,
+            },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

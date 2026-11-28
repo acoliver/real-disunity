@@ -50,11 +50,11 @@ impl Renderer {
             view,
             &self.presentation.targets,
             self.presentation.scheduler.encoding(),
-            (
-                Some(self.streaming.captures.next_frame()),
-                capture_requested,
-                retained.map_or(&[], capture::Products::terms),
-            ),
+            worldrunner_render_scene::shadows::sdsm::HostFrame {
+                source_frame: Some(self.streaming.captures.next_frame()),
+                same_frame_capture: capture_requested,
+                terms: retained.map_or(&[], capture::Products::terms),
+            },
         )
     }
 }

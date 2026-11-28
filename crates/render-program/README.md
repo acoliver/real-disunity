@@ -505,7 +505,7 @@ scene_gpu.admit_programs(admitted);
 renderer.encoding().encode_scene(
     &device,
     &mut frame,
-    (&mut scene_gpu, &pipelines),
+    worldrunner_render_scene::compositor::PrefixScene { gpu: &mut scene_gpu, pipelines: &pipelines },
     worldrunner_render_scene::compositor::ColorDepth { color: &color, depth: &depth },
     uniform,
 )?;

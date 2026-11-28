@@ -12,8 +12,10 @@ use super::shadowed::effects_with_shadows;
 use std::sync::Arc;
 use worldrunner_render_plan::{RenderScene, SceneShadowCascades};
 use worldrunner_render_post::{AttachmentView, ResourceRef};
+use worldrunner_render_scene::compositor::ColorDepth;
 use worldrunner_render_scene::compositor::GamePasses;
 use worldrunner_render_scene::draw::PreparedScene;
+use worldrunner_render_scene::shadows::sdsm::HostFrame;
 use worldrunner_render_scene::shadows::{
     DirectionalShadowSettings, ShadowedScene, ShadowedTarget,
     sdsm::{AdoptedFit, AdoptionPolicy, RangeFit, SdsmSettings},
@@ -84,8 +86,15 @@ fn frames(rig: &mut Rig, scene: &RenderScene) -> (Vec<[u8; 4]>, AdoptedFit) {
             .render_depth_fitted(
                 &rig.context,
                 &camera(),
-                (&color, &depth),
-                (Some(frame), true, &[]),
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                HostFrame {
+                    source_frame: Some(frame),
+                    same_frame_capture: true,
+                    terms: &[],
+                },
                 &mut shadowed,
             )
             .unwrap_or_else(|error| panic!("frame {frame}: {error:?}"))

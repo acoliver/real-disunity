@@ -12,6 +12,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_post::{
     AttachmentView, FrameConfig, FrameError, Readback, ResourceRef, ToneMap,
 };
+use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::{
     CameraPose, SceneView, Viewport,
@@ -390,7 +391,10 @@ impl Rig {
         self.renderer.encoding().encode_scene(
             self.context.device(),
             encoder,
-            (&mut self.gpu, &self.pipelines),
+            PrefixScene {
+                gpu: &mut self.gpu,
+                pipelines: &self.pipelines,
+            },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

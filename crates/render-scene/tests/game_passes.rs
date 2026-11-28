@@ -15,6 +15,8 @@ mod compute;
 mod declaring;
 #[path = "game_passes/deferred_terrain.rs"]
 mod deferred_terrain;
+#[path = "game_passes/deferred_terrain_frames.rs"]
+mod deferred_terrain_frames;
 #[path = "game_passes/environment.rs"]
 mod environment;
 #[path = "game_passes/fixture.rs"]

@@ -9,9 +9,6 @@
 //! fragments. The frame is compared with the stock forward frame pixel by pixel, and the two are
 //! written beside each other with their difference for a reader to see.
 use super::common::{self, texture_binding, uniform_binding};
-use super::fixture::{Rig, SIZE, streamed_terrain_scene, view};
-use super::frame_diff::{difference, write_side_by_side};
-use super::shadowed::effects_with;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -35,8 +32,8 @@ use worldrunner_render_scene::{
     compositor::{
         ColorOutput, DepthAccess, FrameCamera, FrameCameraHandle, FrameSceneTexturesHandle,
         FrameTerrainHandle, GameBuffer, GameBufferDeclaration, GameBufferUsage, GameBuild,
-        GameFeatureFactory, GamePassSpec, GamePasses, GameResources, GameSampler, GameTargets,
-        PassTarget, SampledMatch, StockReplacement, TargetDeclaration, TargetExtent,
+        GameFeatureFactory, GamePassSpec, GameResources, GameSampler, GameTargets, PassTarget,
+        SampledMatch, StockReplacement, TargetDeclaration, TargetExtent,
     },
     draw::TerrainChunkDraw,
     frame::FRAME_UNIFORM_BYTES,
@@ -139,15 +136,15 @@ struct Reconstruct { scene_from_clip: mat4x4<f32> }
 
 /// What the game saw in the frames it prepared.
 #[derive(Default)]
-struct Seen {
-    chunks: Vec<usize>,
-    lighting_builds: u32,
-    matches: Vec<SampledMatch>,
+pub(super) struct Seen {
+    pub(super) chunks: Vec<usize>,
+    pub(super) lighting_builds: u32,
+    pub(super) matches: Vec<SampledMatch>,
 }
 
-type Shared = Arc<Mutex<Seen>>;
+pub(super) type Shared = Arc<Mutex<Seen>>;
 
-struct DeferredTerrain {
+pub(super) struct DeferredTerrain {
     seen: Shared,
     /// The albedo, normal and packed roughness/metalness maps of the terrain's one surface.
     maps: [TextureHandle; 3],
@@ -156,7 +153,7 @@ struct DeferredTerrain {
 impl DeferredTerrain {
     /// The game for `scene`, whose terrain has one surface of the neutral appearance and a
     /// material with all three maps.
-    fn for_scene(scene: &RenderScene, seen: Shared) -> Self {
+    pub(super) fn for_scene(scene: &RenderScene, seen: Shared) -> Self {
         let surfaces = scene.terrain().unwrap().surfaces();
         assert_eq!(surfaces.len(), 1, "one surface");
         assert_eq!(surfaces[0].appearance(), SceneTerrainAppearance::NEUTRAL);
@@ -676,67 +673,4 @@ fn refusal(error: &dyn std::fmt::Display) -> FrameError {
         feature: "deferred terrain",
         reason: error.to_string(),
     }
-}
-
-fn lit(rig: &mut Rig) {
-    rig.light(&view(SIZE), &effects_with(None));
-}
-
-/// Renders three frames, so the streamed selection refines past its root, and returns the last.
-fn three_frames(rig: &mut Rig) -> Vec<[u8; 4]> {
-    let mut image = Vec::new();
-    for _ in 0..3 {
-        image = rig.render().unwrap();
-    }
-    image
-}
-
-#[test]
-fn the_game_lights_the_lent_terrain_from_its_own_g_buffer_as_the_stock_pass_does() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let scene = streamed_terrain_scene();
-    let mut stock = Rig::new(&scene, SIZE, |_| {});
-    lit(&mut stock);
-    let seen = Shared::default();
-    let game_factory = Arc::new(DeferredTerrain::for_scene(&scene, seen.clone()));
-    let mut game = Rig::new(&scene, SIZE, |settings| {
-        settings.game_passes = GamePasses::new().with(game_factory);
-    });
-    lit(&mut game);
-    let stock_image = three_frames(&mut stock);
-    let game_image = three_frames(&mut game);
-    assert_eq!(
-        game.gpu.statistics().passes.terrain.calls,
-        0,
-        "no stock terrain draw"
-    );
-    {
-        let seen = seen.lock().unwrap();
-        assert!(
-            seen.chunks.iter().all(|&chunks| chunks > 0),
-            "{:?}",
-            seen.chunks
-        );
-        assert_eq!(seen.lighting_builds, 1, "the lighting draw is kept");
-        assert_eq!(seen.matches, vec![SampledMatch::Current; 2]);
-    }
-    let centre = Rig::pixel(&game_image, SIZE[0] as usize / 2, SIZE[1] as usize / 2);
-    assert!(
-        centre[..3].iter().any(|&code| code > 0) && centre[..3].iter().any(|&code| code < 255),
-        "the terrain is lit, neither black nor clipped: {centre:?}"
-    );
-    let found = difference(&stock_image, &game_image);
-    let path = write_side_by_side("deferred_terrain", &stock_image, &game_image);
-    println!(
-        "deferred terrain: {} of {} pixels differ, by at most {} codes; stock | game | 8x difference in {}",
-        found.differing,
-        stock_image.len(),
-        found.max,
-        path.display()
-    );
-    assert_eq!(
-        (found.differing, found.max),
-        (0, 0),
-        "the game's frame is the stock frame"
-    );
 }

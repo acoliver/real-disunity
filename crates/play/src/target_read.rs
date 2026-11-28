@@ -41,11 +41,14 @@ impl TargetRead {
         })
     }
 
-    /// Refuses a read that repeats the frame and record, or the file, of one in `held`.
+    /// Refuses a read that repeats the frame and record of one in `held`, or that would write a
+    /// file one in `held` writes: its colour or its depth file is the other's colour or depth
+    /// file, in either order. Paths are compared as written.
     ///
     /// # Errors
     /// Names what is given twice.
     pub fn check_new(&self, held: &[Self]) -> Result<(), String> {
+        let mine = self.files();
         for other in held {
             if (other.frame, other.record) == (self.frame, self.record) {
                 return Err(format!(
@@ -53,11 +56,17 @@ impl TargetRead {
                     self.frame, self.record
                 ));
             }
-            if other.file == self.file || other.depth_file() == self.file {
-                return Err(format!("{} is given twice", self.file.display()));
+            let theirs = other.files();
+            if let Some(file) = mine.iter().find(|file| theirs.contains(file)) {
+                return Err(format!("{} is given twice", file.display()));
             }
         }
         Ok(())
+    }
+
+    /// The colour file and the depth file the read writes.
+    fn files(&self) -> [PathBuf; 2] {
+        [self.file.clone(), self.depth_file()]
     }
 
     /// Refuses a read of a frame that the run of `frames` frames does not play.

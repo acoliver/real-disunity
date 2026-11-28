@@ -71,6 +71,43 @@ fn a_record_or_a_file_given_twice_is_refused() {
     assert!(twice("1:3:b.png").is_none());
 }
 
+#[test]
+fn a_colour_file_that_is_another_reads_depth_file_is_refused_in_either_order() {
+    let pair = |first: &str, second: &str| {
+        parsed(&[
+            "--player",
+            "Game_Data",
+            "--read-target",
+            first,
+            "--read-target",
+            second,
+        ])
+        .err()
+    };
+    for (first, second) in [
+        ("1:0:a.png", "1:1:a.depth.png"),
+        ("1:1:a.depth.png", "1:0:a.png"),
+    ] {
+        let error = pair(first, second).expect("one file written twice");
+        assert!(
+            error.contains("--read-target")
+                && error.contains(second)
+                && error.contains("a.depth.png is given twice"),
+            "{first} then {second}: {error}"
+        );
+    }
+    for (first, second) in [
+        ("1:0:a.png", "1:1:b.png"),
+        ("1:0:a.png", "1:1:out/a.png"),
+        ("1:0:a.depth.png", "1:1:b.depth.png"),
+    ] {
+        assert!(
+            pair(first, second).is_none(),
+            "{first} and {second} write different files"
+        );
+    }
+}
+
 fn read_checked(args: &[&str]) -> Result<(), String> {
     check_reads(&parsed(args).expect("parses"))
 }

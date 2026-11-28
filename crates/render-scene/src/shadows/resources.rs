@@ -46,6 +46,7 @@ const SHADOWED_TERRAIN_WGSL: &str = concat!(
     include_str!("../shader/camera_rays.wgsl"),
     include_str!("../shader/shadows.wgsl"),
     include_str!("../shader/terrain_surface.wgsl"),
+    include_str!("../shader/terrain_material.wgsl"),
     include_str!("../shader/terrain.wgsl")
 );
 

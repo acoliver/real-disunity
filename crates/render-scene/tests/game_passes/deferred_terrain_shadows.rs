@@ -159,7 +159,7 @@ fn the_game_lights_a_ridge_with_the_stock_shadows_as_the_stock_receivers_do() {
         "the ridge shadows the terrain beside it in the stock frame: {darkened} pixels"
     );
     let seen = Shared::default();
-    let factory = Arc::new(DeferredTerrain::for_scene(&scene, seen.clone()).shadowed());
+    let factory = Arc::new(DeferredTerrain::new(seen.clone()).shadowed());
     let mut game = Rig::new(&scene, SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(factory);
     });

@@ -70,6 +70,7 @@ pub const TERRAIN_WGSL: &str = concat!(
     include_str!("shader/camera_rays.wgsl"),
     include_str!("shader/unshadowed.wgsl"),
     include_str!("shader/terrain_surface.wgsl"),
+    include_str!("shader/terrain_material.wgsl"),
     include_str!("shader/terrain.wgsl")
 );
 
@@ -96,6 +97,15 @@ pub const SCENE_LIGHTING_WGSL: &str = concat!(
 /// [`plane_index`](crate::draw::TerrainChunkDraw::plane_index).
 pub const TERRAIN_SURFACE_WGSL: &str = include_str!("shader/terrain_surface.wgsl");
 
+/// The stock terrain's material over [`TERRAIN_SURFACE_WGSL`]: the surface type grid, the
+/// albedo, normal and roughness-metalness arrays and their sampler at group 1, bindings 1 to 5,
+/// `terrain_quad_footprint`, the scene footprint of a pixel on a plane that the material
+/// gradients use, and `blend_surfaces`, which blends the surfaces around a point with their
+/// tint, rotation and UV scale as the stock terrain does for its fragments. It reads `frame`, so
+/// a pass declares the frame uniform first, as [`SCENE_LIGHTING_WGSL`] does. A game binds
+/// [`FrameTerrainMaterial`](crate::compositor::FrameTerrainMaterial) there.
+pub const TERRAIN_MATERIAL_WGSL: &str = include_str!("shader/terrain_material.wgsl");
+
 const SHADOWED_LIGHTING_WGSL: &str = concat!(
     worldrunner_render_shadow::shadow_wgsl!(),
     worldrunner_render_lighting::lighting_wgsl!(),
@@ -120,7 +130,7 @@ pub fn scene_shadowed_lighting_source() -> &'static str {
     SOURCE.get_or_init(|| {
         crate::scene_metadata::receiver::deferred_source(
             SHADOWED_LIGHTING_WGSL,
-            include_str!("shader/terrain.wgsl"),
+            include_str!("shader/terrain_material.wgsl"),
         )
     })
 }

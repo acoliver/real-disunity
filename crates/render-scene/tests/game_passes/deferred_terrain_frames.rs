@@ -6,8 +6,11 @@ use super::frame_diff::{Difference, difference, write_side_by_side};
 use super::shadowed::effects_with;
 use std::sync::Arc;
 use worldrunner_render_plan::{
-    RenderScene, SceneAtmosphere, SceneCamera, SceneEffects, SceneFogDensity,
-    SceneFogDensityPolicy, SceneHeightFog,
+    MaterialHandle, RenderScene, SceneAlphaMode, SceneAtmosphere, SceneCamera, SceneEffects,
+    SceneFogDensity, SceneFogDensityPolicy, SceneGeometry, SceneHeightFog, SceneMaterial,
+    SceneMaterialParts, SceneParts, SceneResources, SceneTerrain, SceneTerrainAppearance,
+    SceneTerrainParts, SceneTerrainSurface, SceneTexture, TerrainLodPolicy, TerrainStreamingPolicy,
+    TexelFormat, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_scene::compositor::{GamePasses, SampledMatch};
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
@@ -37,7 +40,7 @@ fn compare(
     let mut stock = Rig::new(scene, SIZE, |_| {});
     stock.light(camera, effects);
     let seen = Shared::default();
-    let factory = Arc::new(DeferredTerrain::for_scene(scene, seen.clone()));
+    let factory = Arc::new(DeferredTerrain::new(seen.clone()));
     let mut game = Rig::new(scene, SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(factory);
     });
@@ -167,6 +170,110 @@ fn the_game_lights_a_fogged_slope_under_a_perspective_camera_as_the_stock_pass_d
     assert!(
         shades.len() >= 16,
         "the fog varies the terrain from pixel to pixel: {} shades",
+        shades.len()
+    );
+    assert_identical(&compared);
+}
+
+/// A 4×4 linear map whose texel at column `x`, row `y` is `texel(x, y)`.
+fn map(texel: impl Fn(u8, u8) -> [u8; 4]) -> SceneTexture {
+    let bytes: Vec<u8> = (0..4)
+        .flat_map(|y| (0..4).map(move |x| (x, y)))
+        .flat_map(|(x, y)| texel(x, y))
+        .collect();
+    SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Linear,
+        width: 4,
+        height: 4,
+        mips: 1,
+        bytes: bytes.into(),
+    }
+}
+
+/// A material of the maps at `first`, `first + 1` and `first + 2`.
+fn mapped_material(first: u32) -> SceneMaterial {
+    SceneMaterial::new(SceneMaterialParts {
+        albedo: TextureHandle::from_raw(first),
+        normal: Some(TextureHandle::from_raw(first + 1)),
+        roughness_metallic: Some(TextureHandle::from_raw(first + 2)),
+        ambient_occlusion: None,
+        self_illumination: None,
+        roughness_micro: 1_000_000,
+        metalness_micro: 0,
+        alpha_mode: SceneAlphaMode::Opaque,
+        double_sided: false,
+    })
+    .unwrap()
+}
+
+/// [`sloped_terrain_scene`]'s slope with two surfaces, split along the diagonal from the
+/// south-east to the north-west corner. Each has its own albedo, normal and roughness-metalness
+/// maps with a pattern across their 4×4 texels; the second is tinted, rotated by 30 degrees and
+/// blurred over 400 mm into the first.
+fn two_surface_scene() -> RenderScene {
+    let textures = vec![
+        map(|x, y| [200 - 30 * x, 150 + 20 * y, 90, 255]),
+        map(|x, y| [128 + 20 * x, 128 - 15 * y, 255, 255]),
+        map(|x, y| [0, 120 + 30 * x, 20 * y, 255]),
+        map(|x, y| [70 + 40 * ((x + y) % 2), 140, 200 - 25 * y, 255]),
+        map(|x, y| [128 - 18 * y, 128 + 22 * x, 255, 255]),
+        map(|x, y| [0, 230 - 35 * y, 40 * x, 255]),
+    ];
+    let surfaces = vec![
+        SceneTerrainSurface::new(MaterialHandle::from_raw(0), SceneTerrainAppearance::NEUTRAL),
+        SceneTerrainSurface::new(
+            MaterialHandle::from_raw(1),
+            SceneTerrainAppearance {
+                layered: None,
+                blur_radius_millimeters: 400,
+                tint_percent: [90, 100, 120],
+                rotation_arcminutes: 1_800,
+            },
+        ),
+    ];
+    let terrain = SceneTerrain::new(SceneTerrainParts {
+        columns: 5,
+        rows: 5,
+        origin_east_millimeters: -2000,
+        origin_north_millimeters: -2000,
+        sample_spacing_millimeters: 1000,
+        heights_millimeters: (0..25).map(|sample| (sample % 5) * 300).collect(),
+        surface_indices: (0..25)
+            .map(|sample| u8::from(sample % 5 + sample / 5 >= 5))
+            .collect(),
+        surfaces,
+        lod_policy: TerrainLodPolicy::FullResolution,
+    })
+    .unwrap()
+    .with_streaming_policy(Some(TerrainStreamingPolicy::new(2, 9, 4, 1000).unwrap()));
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(textures, vec![mapped_material(0), mapped_material(3)])
+            .unwrap(),
+        geometry: SceneGeometry::new(Vec::new(), Vec::new()).unwrap(),
+        terrain: Some(terrain),
+        effects: None,
+    })
+    .unwrap()
+}
+
+#[test]
+fn the_game_blends_two_mapped_surfaces_as_the_stock_terrain_does() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let compared = compare(
+        "deferred_terrain_surfaces",
+        &two_surface_scene(),
+        (&oblique(SIZE), &effects_with(None)),
+    );
+    let shades: std::collections::BTreeSet<[u8; 4]> = compared
+        .game
+        .iter()
+        .copied()
+        .filter(|pixel| lit(*pixel))
+        .collect();
+    assert!(
+        shades.len() >= 64,
+        "the maps and the blend vary the terrain from pixel to pixel: {} shades",
         shades.len()
     );
     assert_identical(&compared);

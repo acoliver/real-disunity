@@ -72,8 +72,6 @@ pub use game::FrameSnapshotError;
 pub use game::FrameSnapshotHandle;
 pub use game::FrameSnapshots;
 pub use game::FrameTerrainError;
-pub use game::FrameTerrainHandle;
-pub use game::FrameTerrainSurface;
 pub use game::FrameWaterNormalError;
 pub use game::GameBlockDestination;
 pub use game::GameBuffer;
@@ -116,6 +114,7 @@ pub use game::join_pass;
 pub use game::prepass_writes_frame_depth;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
+pub use game::{FrameTerrainHandle, FrameTerrainMaterial, FrameTerrainSurface};
 use output::FrameOutput;
 pub use output::FrameProfile;
 pub(crate) use stock_plan::SceneInputs;

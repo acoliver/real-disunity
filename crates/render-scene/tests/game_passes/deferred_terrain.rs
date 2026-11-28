@@ -1,19 +1,17 @@
 //! The terrain surface lit by a game's own passes. The game declares the terrain surface, so the
 //! stock terrain draws stop. Before Opaque it draws the chunks the frame's stock selection lends
-//! into a G-buffer of its own (albedo, normal, roughness and metalness) and into the frame's depth,
-//! sampling the resident maps of the terrain's material as the stock terrain does for a single
-//! neutral surface.
-//! After Opaque its lighting pass samples that G-buffer and the depth through the reads the frame
-//! resolved for it, rebuilds each pixel's scene position from the depth and lights it with the
-//! engine's lighting WGSL and the frame's own uniform, as the stock terrain pass lights its
-//! fragments. The frame is compared with the stock forward frame pixel by pixel, and the two are
+//! into a G-buffer of its own and into the frame's depth, with the material the stock terrain
+//! lights a point with (`terrain_point_material` of the engine's terrain material WGSL, over the
+//! lent terrain surface and palette material).
+//! After Opaque its lighting pass samples that G-buffer through the reads the frame resolved for
+//! it and lights each pixel with the engine's lighting WGSL and the frame's own uniform, as the
+//! stock terrain pass lights its fragments. The frame is compared with the stock forward frame pixel by pixel, and the two are
 //! written beside each other with their difference for a reader to see.
-use super::common::{self, texture_binding};
+use super::common;
 use super::deferred_terrain_lighting::{self as lighting, READS};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
-use worldrunner_render_plan::{RenderScene, SceneTerrainAppearance, TextureHandle};
 use worldrunner_render_post::{
     AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
     GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
@@ -30,46 +28,35 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::{
     compositor::{
-        ColorOutput, DepthAccess, FrameCamera, FrameCameraHandle, FrameSceneTexturesHandle,
-        FrameShadowHandle, FrameShadows, FrameTerrainHandle, GameBuffer, GameBufferDeclaration,
-        GameBufferUsage, GameBuild, GameFeatureFactory, GamePassSpec, GameResources, GameSampler,
-        GameTargets, PassTarget, SampledMatch, StockReplacement, TargetDeclaration, TargetExtent,
+        ColorOutput, DepthAccess, FrameCamera, FrameCameraHandle, FrameShadowHandle, FrameShadows,
+        FrameTerrainHandle, GameBuffer, GameBufferDeclaration, GameBufferUsage, GameBuild,
+        GameFeatureFactory, GamePassSpec, GameResources, GameTargets, PassTarget, SampledMatch,
+        StockReplacement, TargetDeclaration, TargetExtent,
     },
     draw::TerrainChunkDraw,
     frame::FRAME_UNIFORM_BYTES,
     geometry::{VERTEX_STRIDE, vertex_attributes},
-    shader::TERRAIN_SURFACE_WGSL,
+    shader::{SCENE_LIGHTING_WGSL, TERRAIN_MATERIAL_WGSL, TERRAIN_SURFACE_WGSL},
     wgpu::{self, util::DeviceExt},
 };
 
 const GBUFFER: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 0);
 const LIGHTING: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
-/// The G-buffer targets in attachment order: albedo, shading normal, surface (roughness and
-/// metalness), the normal of the triangle the pixel lies on, which the shadowed receivers solve
+/// The G-buffer targets in attachment order: albedo with roughness, the shading normal with
+/// metalness, the normal of the triangle the pixel lies on, which the shadowed receivers solve
 /// their displacements on, and the scene position. The lighting pass reads them in the same
-/// order. The normals and the position are stored at full precision, as the forward pass holds
-/// them when it lights the fragment.
-const TARGETS: [wgpu::TextureFormat; 5] = [
-    wgpu::TextureFormat::Rgba8Unorm,
-    wgpu::TextureFormat::Rgba32Float,
-    wgpu::TextureFormat::Rgba8Unorm,
-    wgpu::TextureFormat::Rgba32Float,
-    wgpu::TextureFormat::Rgba32Float,
-];
+/// order. Every value is stored at full precision, as the forward pass holds them when it lights
+/// the fragment: with mapped, blended surfaces an 8-bit albedo and surface moved 50 pixels by one
+/// code. Four `Rgba32Float` targets are the 64 bytes per sample a pass may write.
+const TARGETS: [wgpu::TextureFormat; 4] = [wgpu::TextureFormat::Rgba32Float; 4];
 /// The size of the stock receivers' shadow uniform, which the game copies each frame.
 const SHADOW_UNIFORM_BYTES: usize = 352;
 
-/// The G-buffer of a single neutral terrain surface, appended to the engine's terrain surface
-/// WGSL: its albedo, its tangent-space normal map applied in the east/north frame of the
-/// heightfield's normal at the pixel, roughness and metalness from the green and blue of its
-/// packed map, and the normal of the triangle the pixel lies on, as the stock terrain reads them.
-/// The maps are sampled at the scene position in metres; the fixture's maps are one texel, so the
-/// comparison does not test the terrain's UV scale or rotation.
+/// The G-buffer, appended to the engine's lighting, terrain surface and terrain material WGSL:
+/// the stock terrain's material at each pixel (albedo, the normal-mapped normal, roughness and
+/// metalness), the normal of the triangle the pixel lies on, and the scene position, packed into
+/// the targets of [`TARGETS`].
 const GBUFFER_WGSL: &str = "
-@group(0) @binding(0) var albedo_map: texture_2d<f32>;
-@group(0) @binding(1) var normal_map: texture_2d<f32>;
-@group(0) @binding(2) var rough_metal_map: texture_2d<f32>;
-@group(0) @binding(3) var material_sampler: sampler;
 struct In {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -91,28 +78,17 @@ struct Varying {
     return Varying(clip, normalize(v.normal), v.position, v.plane, terrain_skirt_axis(v.plane, index));
 }
 struct Out {
-    @location(0) albedo: vec4<f32>,
-    @location(1) normal: vec4<f32>,
-    @location(2) surface: vec4<f32>,
-    @location(3) facet: vec4<f32>,
-    @location(4) position: vec4<f32>,
+    @location(0) albedo_roughness: vec4<f32>,
+    @location(1) normal_metalness: vec4<f32>,
+    @location(2) facet: vec4<f32>,
+    @location(3) position: vec4<f32>,
 }
 @fragment fn fs(v: Varying) -> Out {
-    let uv = v.position.xy;
-    let albedo = textureSampleLevel(albedo_map, material_sampler, uv, 0.0).rgb;
-    let packed = textureSampleLevel(normal_map, material_sampler, uv, 0.0).rg * 2.0 - 1.0;
-    let mapped = vec3<f32>(packed, sqrt(max(0.0, 1.0 - dot(packed, packed))));
-    let rough_metal = textureSampleLevel(rough_metal_map, material_sampler, uv, 0.0);
-    let geometric = terrain_pixel_normal(v.position.xy, v.skirt, v.normal);
-    let tangent = normalize(vec3<f32>(geometric.z, 0.0, -geometric.x));
-    let bitangent = cross(geometric, tangent);
-    let normal = normalize(tangent * mapped.x + bitangent * mapped.y + geometric * mapped.z);
-    let facet = normalize(terrain_face_normal(v.position.xy, v.plane, v.skirt));
+    let point = terrain_point_material(TerrainPoint(v.clip, v.position, v.normal, v.plane, v.skirt));
     return Out(
-        vec4<f32>(albedo, 1.0),
-        vec4<f32>(normal, 1.0),
-        vec4<f32>(0.0, rough_metal.g, rough_metal.b, 1.0),
-        vec4<f32>(facet, 1.0),
+        vec4<f32>(point.albedo, point.roughness),
+        vec4<f32>(point.normal, point.metalness),
+        vec4<f32>(point.facet, 1.0),
         vec4<f32>(v.position, 1.0),
     );
 }";
@@ -129,28 +105,16 @@ pub(super) type Shared = Arc<Mutex<Seen>>;
 
 pub(super) struct DeferredTerrain {
     seen: Shared,
-    /// The albedo, normal and packed roughness/metalness maps of the terrain's one surface.
-    maps: [TextureHandle; 3],
     /// Whether the lighting pass is shadowed by the stock cascades.
     shadowed: bool,
 }
 
 impl DeferredTerrain {
-    /// The game for `scene`, whose terrain has one surface of the neutral appearance and a
-    /// material with all three maps.
-    pub(super) fn for_scene(scene: &RenderScene, seen: Shared) -> Self {
-        let surfaces = scene.terrain().unwrap().surfaces();
-        assert_eq!(surfaces.len(), 1, "one surface");
-        assert_eq!(surfaces[0].appearance(), SceneTerrainAppearance::NEUTRAL);
-        let material = &scene.resources().materials()[surfaces[0].material().raw() as usize];
+    /// The game, reporting what it saw to `seen`.
+    pub(super) fn new(seen: Shared) -> Self {
         Self {
             seen,
             shadowed: false,
-            maps: [
-                material.albedo(),
-                material.normal().unwrap(),
-                material.roughness_metallic().unwrap(),
-            ],
         }
     }
 
@@ -192,7 +156,9 @@ impl GameFeatureFactory for DeferredTerrain {
         );
         let gbuffer = common::graphics(
             &runtime,
-            &format!("{TERRAIN_SURFACE_WGSL}\n{GBUFFER_WGSL}"),
+            &format!(
+                "{SCENE_LIGHTING_WGSL}\n{TERRAIN_SURFACE_WGSL}\n{TERRAIN_MATERIAL_WGSL}\n{GBUFFER_WGSL}"
+            ),
             "vs",
             "fs",
             StageDeclarations {
@@ -204,20 +170,13 @@ impl GameFeatureFactory for DeferredTerrain {
         let buffers = Buffers {
             frame: uniform(&context.resources, "deferred frame", FRAME_UNIFORM_BYTES),
             shadow: uniform(&context.resources, "deferred shadow", SHADOW_UNIFORM_BYTES),
-            sampler: context.resources.declare_sampler(&wgpu::SamplerDescriptor {
-                address_mode_u: wgpu::AddressMode::Repeat,
-                address_mode_v: wgpu::AddressMode::Repeat,
-                ..Default::default()
-            }),
         };
         Ok(Box::new(Game {
             targets: context.targets.clone(),
             parts: Rc::new(Parts {
                 camera: context.camera.clone(),
                 terrain: context.terrain.clone(),
-                textures: context.scene_textures.clone(),
                 shadows: self.shadowed.then(|| context.shadows.clone()),
-                maps: self.maps,
                 resources: context.resources.clone(),
                 buffers,
                 seen: self.seen.clone(),
@@ -245,21 +204,18 @@ fn uniform(resources: &GameResources, label: &str, bytes: usize) -> GameBuffer {
         .unwrap()
 }
 
-/// The game's uniforms: the frame's own uniform, copied each frame, and the transform that
-/// rebuilds a scene position from the depth.
+/// The game's uniforms, copied each frame: the frame's own uniform and the stock shadow
+/// receivers' uniform.
 struct Buffers {
     frame: GameBuffer,
     shadow: GameBuffer,
-    sampler: GameSampler,
 }
 
 struct Parts {
     camera: FrameCameraHandle,
     terrain: FrameTerrainHandle,
-    textures: FrameSceneTexturesHandle,
     /// The stock cascades, for a shadowed game.
     shadows: Option<FrameShadowHandle>,
-    maps: [TextureHandle; 3],
     resources: GameResources,
     buffers: Buffers,
     seen: Shared,
@@ -325,13 +281,6 @@ struct GameFrame {
     parts: Rc<Parts>,
 }
 
-/// The semantics of the G-buffer program's material maps, in binding order.
-const MAPS: [&str; 3] = [
-    "terrain.albedo_map",
-    "terrain.normal_map",
-    "terrain.rough_metal_map",
-];
-
 /// The lent terrain plane data, which both stages of the G-buffer program read.
 fn planes_binding() -> ResourceBinding {
     ResourceBinding {
@@ -348,30 +297,58 @@ fn planes_binding() -> ResourceBinding {
     }
 }
 
+/// A fragment binding of the G-buffer program at `at`, sourced from `name`.
+fn fragment(at: (u32, u32), name: &str, kind: ResourceKind) -> ResourceBinding {
+    ResourceBinding {
+        at: BindingAddress {
+            set: at.0,
+            binding: at.1,
+        },
+        source: BindingSource::Engine(EngineSemantic::named(name)),
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        kind,
+    }
+}
+
+/// The G-buffer program's fragment bindings: the frame uniform, and the lent terrain surface and
+/// palette material where the engine's terrain WGSL declares them.
 fn gbuffer_declarations() -> StageDeclarations {
-    let mut resources: Vec<_> = (0..)
-        .zip(MAPS)
-        .map(|(binding, name)| {
-            texture_binding(
-                binding,
-                name,
-                wgpu::TextureSampleType::Float { filterable: true },
-            )
-        })
-        .collect();
-    resources.push(ResourceBinding {
-        at: BindingAddress { set: 0, binding: 3 },
-        source: BindingSource::Engine(EngineSemantic::named("terrain.material_sampler")),
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        kind: ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering),
-    });
-    resources.push(ResourceBinding {
-        at: BindingAddress { set: 1, binding: 0 },
-        source: BindingSource::Engine(EngineSemantic::named("terrain.block")),
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        kind: ResourceKind::Uniform { min_size: 16 },
-    });
-    resources.push(planes_binding());
+    let array = |sample| ResourceKind::Texture {
+        dimension: wgpu::TextureViewDimension::D2Array,
+        sample,
+        multisampled: false,
+    };
+    let filterable = wgpu::TextureSampleType::Float { filterable: true };
+    let resources = vec![
+        fragment(
+            (0, 0),
+            "scene.frame",
+            ResourceKind::Uniform { min_size: 16 },
+        ),
+        fragment(
+            (1, 0),
+            "terrain.block",
+            ResourceKind::Uniform { min_size: 16 },
+        ),
+        fragment(
+            (1, 1),
+            "terrain.type_grid",
+            ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Uint,
+                multisampled: false,
+            },
+        ),
+        fragment((1, 2), "terrain.albedo", array(filterable)),
+        fragment((1, 3), "terrain.normal_map", array(filterable)),
+        fragment((1, 4), "terrain.rough_metal", array(filterable)),
+        fragment(
+            (1, 5),
+            "terrain.sampler",
+            ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering),
+        ),
+        planes_binding(),
+    ];
     StageDeclarations {
         resources: ResourceLayout::new(resources),
         constants: Vec::new(),
@@ -481,43 +458,37 @@ impl GameFrame {
         Ok(draw)
     }
 
-    /// The terrain material's resident maps and the game's sampler.
+    /// The frame uniform, and the lent terrain surface and palette material.
     fn material_imports(&self) -> Result<Vec<Import>, FrameError> {
-        let textures = self
-            .parts
-            .textures
-            .current()
-            .map_err(|error| refusal(&error))?;
-        let mut imports = MAPS
-            .iter()
-            .zip(self.parts.maps)
-            .map(|(name, handle)| textures.import(EngineSemantic::named(*name), handle))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| refusal(&error))?;
         let surface = self
             .parts
             .terrain
             .surface()
             .map_err(|error| refusal(&error))?
             .expect("the scene has terrain");
-        imports.push(Import::buffer(
-            EngineSemantic::named("terrain.block"),
-            surface.uniform,
-        ));
-        imports.push(Import::buffer(
-            EngineSemantic::named("terrain.planes"),
-            surface.planes,
-        ));
-        imports.push(
+        let material = surface
+            .material
+            .expect("the terrain blends a palette of surfaces");
+        let array = |name: &str, (texture, view): (wgpu::Texture, wgpu::TextureView)| {
+            Import::texture_array(EngineSemantic::named(name), texture, view)
+        };
+        let (grid, grid_view) = material.type_grid;
+        Ok(vec![
             self.parts
                 .resources
-                .import_sampler(
-                    EngineSemantic::named("terrain.material_sampler"),
-                    self.parts.buffers.sampler,
+                .import_buffer(
+                    EngineSemantic::named("scene.frame"),
+                    self.parts.buffers.frame,
                 )
                 .map_err(|error| refusal(&error))?,
-        );
-        Ok(imports)
+            Import::buffer(EngineSemantic::named("terrain.block"), surface.uniform),
+            Import::buffer(EngineSemantic::named("terrain.planes"), surface.planes),
+            Import::texture(EngineSemantic::named("terrain.type_grid"), grid, grid_view),
+            array("terrain.albedo", material.albedo),
+            array("terrain.normal_map", material.normal),
+            array("terrain.rough_metal", material.rough_metal),
+            Import::sampler(EngineSemantic::named("terrain.sampler"), material.sampler),
+        ])
     }
 
     /// Prepares a draw of every lent chunk into the G-buffer.

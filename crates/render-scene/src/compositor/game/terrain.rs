@@ -70,6 +70,46 @@ pub struct FrameTerrainHandle(
 pub struct FrameTerrainSurface {
     pub uniform: wgpu::Buffer,
     pub planes: wgpu::Buffer,
+    /// The palette material, or `None` for a terrain whose surfaces are composed from layers or
+    /// baked into pages, which the stock terrain samples through other bindings.
+    pub material: Option<FrameTerrainMaterial>,
+}
+
+/// The palette material the stock terrain blends its surfaces from, as
+/// [`TERRAIN_MATERIAL_WGSL`](crate::shader::TERRAIN_MATERIAL_WGSL) declares it at group 1: the
+/// surface type grid at binding 1, the albedo, normal and roughness-metalness arrays at bindings
+/// 2 to 4, one layer per surface, and their sampler at binding 5. Each texture is lent with the
+/// view the stock terrain binds. They are the renderer's own: bind them in the frame that lent
+/// them and never write them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FrameTerrainMaterial {
+    pub type_grid: (wgpu::Texture, wgpu::TextureView),
+    pub albedo: (wgpu::Texture, wgpu::TextureView),
+    pub normal: (wgpu::Texture, wgpu::TextureView),
+    pub rough_metal: (wgpu::Texture, wgpu::TextureView),
+    pub sampler: wgpu::Sampler,
+}
+
+/// The surface of `gpu`'s terrain, with its palette material when it draws with one.
+fn lend_surface(gpu: &SceneGpu) -> Option<FrameTerrainSurface> {
+    let (resources, surface) = gpu.terrain_resources()?;
+    let palette = !surface.layered() && !surface.pages();
+    let material = match (palette, resources.palettes.as_slice()) {
+        (true, [albedo, normal, rough_metal]) => Some(FrameTerrainMaterial {
+            type_grid: (resources.grid.clone(), resources.grid_view.clone()),
+            albedo: albedo.clone(),
+            normal: normal.clone(),
+            rough_metal: rough_metal.clone(),
+            sampler: resources.sampler.clone(),
+        }),
+        _ => None,
+    };
+    Some(FrameTerrainSurface {
+        uniform: resources.uniform.clone(),
+        planes: resources.planes.clone(),
+        material,
+    })
 }
 
 impl FrameTerrainHandle {
@@ -102,10 +142,7 @@ impl FrameTerrainHandle {
         frame: &crate::frame::FrameUniform,
         viewport: [u32; 2],
     ) {
-        self.1.publish_with(|| {
-            gpu.terrain_surface_buffers()
-                .map(|(uniform, planes)| FrameTerrainSurface { uniform, planes })
-        });
+        self.1.publish_with(|| lend_surface(gpu));
         self.0.publish_with(|| {
             let lent = lend(gpu, frame, viewport);
             #[cfg(test)]

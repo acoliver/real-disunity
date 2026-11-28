@@ -84,7 +84,10 @@ fn timed_frame(
         .encode_with(
             context,
             view,
-            (&target.color_attachment(), &target.depth_attachment()),
+            ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
             &mut encoder,
             scheduler,
         )

@@ -29,6 +29,10 @@ use worldrunner_unity_serialized::{
     ui::{Canvas, CanvasRenderer},
 };
 
+mod skeletons;
+
+use skeletons::Skeletons;
+
 use crate::{
     PlayerError,
     components::RectTransform,
@@ -198,6 +202,8 @@ pub(crate) struct PlayerPlanner<'t> {
     objects: Vec<Found>,
     /// The plan entry each planned object's path ID resolves to.
     index: BTreeMap<i64, Target>,
+    /// The bones added for skinned renderers that name none.
+    skeletons: Skeletons,
     pub(crate) differences: Vec<String>,
 }
 
@@ -209,19 +215,23 @@ impl<'t> PlayerPlanner<'t> {
             template,
             objects: Vec::new(),
             index: BTreeMap::new(),
+            skeletons: Skeletons::default(),
             differences: Vec::new(),
         }
     }
 
-    /// Plans every object added so far, in the order they were added.
+    /// Plans every object added so far, in the order they were added, then the bones planned for
+    /// skinned renderers that name none.
     pub(crate) fn plan_objects(
         &mut self,
         src: &mut impl PlanSource,
         layouts: &ScriptLayouts,
     ) -> Result<Vec<PlanObject>, PlayerError> {
-        (0..self.objects.len())
+        let mut planned = (0..self.objects.len())
             .map(|i| self.plan_object(src, i, layouts))
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        planned.append(&mut self.skeletons.objects);
+        Ok(planned)
     }
 
     /// Adds an object and its children, depth first, parents before children.
@@ -496,7 +506,8 @@ impl<'t> PlayerPlanner<'t> {
                     src.files().local(&self.path, component)?.decode(id)?;
                 let slots =
                     self.material_slots(src, owner, "SkinnedMeshRenderer", &skinned.renderer);
-                let skin = self.planned_skin(src, owner, &skinned);
+                let object = self.planned_component(component).map(|[object, _]| object);
+                let skin = self.planned_skin(src, owner, &skinned, object)?;
                 plan_skinned_mesh_renderer(owner, &skinned, skin, slots, &mut self.differences)
             }
             other => PlanComponent::Unsupported {
@@ -505,14 +516,19 @@ impl<'t> PlayerPlanner<'t> {
         })
     }
 
-    /// The mesh, bones and root bone of a skinned renderer in the plan. A mesh the plan cannot
-    /// hold and a bone outside the planned hierarchy are `None` and listed.
+    /// The mesh, bones and root bone of the skinned renderer on object `object` in the plan. A
+    /// mesh the plan cannot hold and a bone outside the planned hierarchy are `None` and listed.
+    /// A renderer that names no bones takes its mesh's bones from the avatar of its animator.
+    ///
+    /// # Errors
+    /// Fails when a file cannot be read or an animator does not decode.
     fn planned_skin(
         &mut self,
         src: &mut impl PlanSource,
         owner: &str,
         skinned: &SkinnedMeshRenderer,
-    ) -> PlannedSkin {
+        object: Option<usize>,
+    ) -> Result<PlannedSkin, PlayerError> {
         let mesh = (!skinned.mesh.is_null())
             .then(|| src.asset(&self.path, skinned.mesh))
             .and_then(|found| {
@@ -523,17 +539,25 @@ impl<'t> PlayerPlanner<'t> {
                     })
                     .ok()
             });
-        let bones = skinned
+        let mut bones: Vec<_> = skinned
             .bones
             .iter()
             .enumerate()
             .map(|(slot, bone)| self.bone(owner, &format!("bone {slot}"), *bone))
             .collect();
-        PlannedSkin {
+        let mut root_bone = self.bone(owner, "root bone", skinned.root_bone);
+        if bones.is_empty()
+            && let Some(object) = object
+            && let Some(found) = self.skeleton_bones(src, owner, skinned.mesh, object)?
+        {
+            bones = found.bones;
+            root_bone = root_bone.or(found.root_bone);
+        }
+        Ok(PlannedSkin {
             mesh,
             bones,
-            root_bone: self.bone(owner, "root bone", skinned.root_bone),
-        }
+            root_bone,
+        })
     }
 
     /// The object index of the planned transform a bone reference names; `None` for an empty

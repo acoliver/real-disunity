@@ -12,6 +12,7 @@
 
 pub mod animator;
 pub mod animator_controller;
+pub mod avatar;
 pub mod camera;
 mod class;
 pub mod classes;

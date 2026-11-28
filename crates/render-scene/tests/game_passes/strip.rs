@@ -22,7 +22,7 @@ use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::{
     compositor::{
         ColorOutput, DepthAccess, FrameCameraHandle, GameBuild, GameFeatureFactory, GamePassSpec,
-        GameTargets, PassTarget, StockReplacement, TargetDeclaration, TargetExtent,
+        GameTargets, PassTarget, SampledMatch, StockReplacement, TargetDeclaration, TargetExtent,
     },
     wgpu,
 };
@@ -99,6 +99,88 @@ pub struct Knobs {
     pub counts: Counts,
     /// The program runtime's counters after the latest preparation.
     pub stats: Option<worldrunner_render_program::runtime::RuntimeStats>,
+    /// The 10-bit red code of a texture with the first target's format and extent, which the
+    /// factory makes when it builds, for a light draw to bind as binding 0 in the target's place.
+    pub substitute_red: Option<u32>,
+    /// When a light draw binds the substitute.
+    pub substitute: Substitute,
+    /// What the light pass said of the kept light draw, in each preparation that checked one.
+    pub matches: Vec<SampledMatch>,
+    /// Light draws prepared.
+    pub light_builds: u32,
+}
+
+/// When the light draw binds the substitute in place of the first target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Substitute {
+    #[default]
+    Never,
+    /// The next preparation replaces the kept light draw by one that binds the substitute, then
+    /// asks the light pass whether the kept draw still matches.
+    Kept,
+    /// As [`Self::Kept`], and that preparation records the kept draw without asking.
+    KeptUnchecked,
+    /// Every light draw the feature prepares binds the substitute.
+    Always,
+}
+
+/// The light draw's bindings of the targets, each mapped to the layer the light pass reads.
+fn binds() -> Vec<(EngineSemantic, ResourceRef)> {
+    NAMES
+        .iter()
+        .zip(0..)
+        .map(|(name, index)| {
+            (
+                EngineSemantic::named(format!("strip.g{index}")),
+                ResourceRef::new(name),
+            )
+        })
+        .collect()
+}
+
+/// A texture of the first target's format and `size` whose every texel has red `red` out of
+/// 1023 and an opaque alpha, written before any frame reads it.
+fn substitute_texture(build: &GameBuild<'_>, red: u32) -> wgpu::Texture {
+    let [width, height] = build.frame.size;
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = build
+        .context
+        .device()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("strip0 substitute"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMATS[0],
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+    let texel = (red & 0x3ff) | (3 << 30);
+    let texels = usize::try_from(width * height).unwrap();
+    let data: Vec<u8> = std::iter::repeat_n(texel.to_le_bytes(), texels)
+        .flatten()
+        .collect();
+    build.context.queue().write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * width),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    texture
 }
 
 pub type Shared = Arc<Mutex<Knobs>>;
@@ -164,6 +246,12 @@ impl GameFeatureFactory for StripGame {
                 strip,
                 light,
                 draws: None,
+                substitute: self
+                    .knobs
+                    .lock()
+                    .unwrap()
+                    .substitute_red
+                    .map(|red| substitute_texture(context, red)),
             })),
         }))
     }
@@ -202,6 +290,7 @@ struct Parts {
     strip: GraphicsProgram,
     light: GraphicsProgram,
     draws: Option<Draws>,
+    substitute: Option<wgpu::Texture>,
 }
 
 struct Draws {
@@ -281,12 +370,29 @@ impl StripFrame {
         })
     }
 
-    fn prepare_draws(&self, context: &PrepareContext<'_>) -> Result<Draws, FrameError> {
+    fn prepare_draws(
+        &self,
+        context: &PrepareContext<'_>,
+        substitute: bool,
+    ) -> Result<Draws, FrameError> {
+        let strip = self.prepare_strip(context)?;
+        let light_target = PassTarget::of(context, self.light_entry())?;
+        let light = self.prepare_light(&light_target, substitute)?;
+        Ok(Draws { strip, light })
+    }
+
+    fn light_entry(&self) -> PassEntry {
+        light_entry(self.knobs.lock().unwrap().light_after_opaque)
+    }
+
+    fn prepare_strip(
+        &self,
+        context: &PrepareContext<'_>,
+    ) -> Result<Option<PreparedProgramDraw>, FrameError> {
         let knobs = self.knobs.lock().unwrap();
         let mut guard = self.parts.lock().unwrap();
         let parts = &mut *guard;
         let raster = self.raster()?;
-        let light_target = PassTarget::of(context, light_entry(knobs.light_after_opaque))?;
         let strip = if knobs.skip_strip {
             None
         } else {
@@ -343,11 +449,31 @@ impl StripFrame {
             strip_target.admit("strip", &draw)?;
             Some(draw)
         };
+        Ok(strip)
+    }
+
+    /// The light draw, sampling the four targets, or the substitute in place of the first when
+    /// `substitute` is set.
+    fn prepare_light(
+        &self,
+        light_target: &PassTarget,
+        substitute: bool,
+    ) -> Result<PreparedProgramDraw, FrameError> {
+        let raster = self.raster()?;
+        let mut guard = self.parts.lock().unwrap();
+        let parts = &mut *guard;
         let imports: Vec<Import> = NAMES
             .iter()
             .zip(0..)
             .map(|(name, index)| {
-                let texture = self.targets.texture(name)?;
+                let texture = if substitute && index == 0 {
+                    parts
+                        .substitute
+                        .clone()
+                        .expect("the factory built a substitute")
+                } else {
+                    self.targets.texture(name)?
+                };
                 let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                 Ok(Import::texture(
                     EngineSemantic::named(format!("strip.g{index}")),
@@ -376,17 +502,71 @@ impl StripFrame {
             )
             .map_err(|error| common::program_error("light", &error))?;
         light_target.admit("light", &light)?;
-        Ok(Draws { strip, light })
+        drop(guard);
+        self.knobs.lock().unwrap().light_builds += 1;
+        Ok(light)
+    }
+
+    /// Whether the light pass still samples, in this frame, what the kept light draw binds. What
+    /// the pass says is reported in the knobs.
+    fn kept_light_is_current(
+        &self,
+        context: &PrepareContext<'_>,
+        light_target: &PassTarget,
+    ) -> Result<bool, FrameError> {
+        let found = {
+            let parts = self.parts.lock().unwrap();
+            let draws = parts.draws.as_ref().expect("a kept draw");
+            light_target.sampled_match(("light", &draws.light), context, &binds())?
+        };
+        self.knobs.lock().unwrap().matches.push(found);
+        Ok(found == SampledMatch::Current)
+    }
+
+    /// Replaces the kept light draw by one that binds the substitute, as a cache that kept a draw
+    /// of another backing would hold, when the test asks for it.
+    fn keep_substitute(&self, light_target: &PassTarget) -> Result<(), FrameError> {
+        if self.parts.lock().unwrap().draws.is_none() {
+            return Ok(());
+        }
+        let light = self.prepare_light(light_target, true)?;
+        self.parts
+            .lock()
+            .unwrap()
+            .draws
+            .as_mut()
+            .expect("a kept draw")
+            .light = light;
+        Ok(())
     }
 }
 
 impl PreparedFeature for StripFrame {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.knobs.lock().unwrap().counts.prepares += 1;
+        let substitute = {
+            let mut knobs = self.knobs.lock().unwrap();
+            knobs.counts.prepares += 1;
+            let substitute = knobs.substitute;
+            // Replacing the kept draw happens once; binding the substitute in every draw lasts.
+            if substitute != Substitute::Always {
+                knobs.substitute = Substitute::Never;
+            }
+            substitute
+        };
+        let light_target = PassTarget::of(context, self.light_entry())?;
+        if matches!(substitute, Substitute::Kept | Substitute::KeptUnchecked) {
+            self.keep_substitute(&light_target)?;
+        }
         // The draws are prepared once, when the feature first sees its passes, and recorded in
-        // every later frame: a steady state builds nothing.
-        if self.parts.lock().unwrap().draws.is_none() {
-            let draws = self.prepare_draws(context)?;
+        // every later frame while the light pass still samples what they bind: a steady state
+        // builds nothing, and a kept draw of another backing or range is prepared again.
+        let kept = self.parts.lock().unwrap().draws.is_some();
+        let reuse = kept
+            && (substitute == Substitute::KeptUnchecked
+                || self.kept_light_is_current(context, &light_target)?);
+        if !reuse {
+            let draws = self.prepare_draws(context, substitute == Substitute::Always)?;
+            light_target.admit_reads(("light", &draws.light), context, &binds())?;
             self.parts.lock().unwrap().draws = Some(draws);
         }
         let stats = self.parts.lock().unwrap().runtime.stats();

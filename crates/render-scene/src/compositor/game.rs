@@ -15,6 +15,12 @@
 //! program draws against them, and in `draw` records them into the pass. The frame executor is
 //! the one that runs stock passes: nothing here schedules anything of its own.
 //!
+//! A pass that samples targets an earlier pass wrote resolves each declared read, in every
+//! frame, to the texture and subresources the frame holds for it. A feature that keeps a
+//! prepared draw across frames asks [`PassTarget::sampled_match`] in each `prepare` whether the
+//! draw still binds exactly those, keeps it when it does, prepares it again when it binds
+//! another backing or range, and admits the draw it records with [`PassTarget::admit_reads`].
+//!
 //! Besides the frame camera, a feature can sample stock products of the frame it draws in: the
 //! directional shadow cascades ([`FrameShadowHandle`]) and the screen-space ambient occlusion
 //! ([`FrameOcclusionHandle`]). A pass that samples the occlusion declares it with
@@ -58,6 +64,7 @@ mod plan;
 mod registry;
 mod replacement;
 mod resources;
+mod sampled;
 mod scene_meshes;
 mod scene_textures;
 mod shadows;
@@ -112,6 +119,7 @@ pub use resources::GameResourceError;
 pub use resources::GameResources;
 pub use resources::GameSampler;
 pub use resources::GameTexture;
+pub use sampled::SampledMatch;
 pub use scene_meshes::FrameSceneMeshError;
 pub use scene_meshes::FrameSceneMeshes;
 pub use scene_meshes::FrameSceneMeshesHandle;

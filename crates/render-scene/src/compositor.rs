@@ -97,6 +97,7 @@ pub use game::LevelAccess;
 pub use game::OcclusionDepth;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
+pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
 pub use game::ShadowCascade;
 pub use game::SnapshotImage;

@@ -206,7 +206,7 @@ impl PassTarget {
     }
 }
 
-fn refusal(program: &'static str, entry: PassEntry, why: &str) -> FrameError {
+pub(super) fn refusal(program: &'static str, entry: PassEntry, why: &str) -> FrameError {
     FrameError::FeaturePreparation {
         feature: program,
         reason: format!("pass {entry}: {why}"),

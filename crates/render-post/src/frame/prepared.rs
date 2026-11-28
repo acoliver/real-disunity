@@ -309,14 +309,16 @@ impl PrepareContext<'_> {
     }
 
     /// Opens the features' preparation of the validated `plan`, after the passes of its geometry
-    /// prefix that `completed` names.
+    /// prefix that `completed` names, with what each pass samples as `raster` compiled it.
     pub(crate) fn open_preparation_of(
         &mut self,
         plan: &crate::FramePlan<'_>,
         completed: &[crate::PassEntry],
+        raster: &crate::contracts::StockRaster,
     ) {
         self.set_views(plan.views);
         self.set_passes(plan.passes);
+        self.sampled = raster.sampled_reads().to_vec();
         self.set_completed_prefix(completed);
         self.open_preparation();
     }

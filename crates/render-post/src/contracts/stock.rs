@@ -7,8 +7,8 @@ use super::{
 };
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, PassDeclaration,
-    ResourceRef, StageId,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
+    PassDeclaration, ResourceRef, StageId,
     frame::{EntryFeatures, Textures},
 };
 
@@ -172,6 +172,26 @@ impl<'a> Frame<'a> {
     }
 }
 
+impl Frame<'_> {
+    /// The sampled uses of a pass whose features are `features`, at the version each read
+    /// subresource holds, with the declared subresource of each.
+    fn sampled<'f>(
+        &mut self,
+        registry: &ResourceRegistry,
+        features: impl Iterator<Item = &'f FeaturePass>,
+    ) -> Result<(Vec<ResourceUse>, Vec<crate::SampledRead>), ContractError> {
+        let mut uses = Vec::new();
+        let mut sampled = Vec::new();
+        for resource in features.flat_map(|feature| &feature.reads) {
+            let held = self.held(*resource);
+            let view = held.checked_view(registry, *resource, held.current())?;
+            sampled.push(crate::SampledRead::new(*resource, view.clone()));
+            uses.push(ResourceUse::read(view, UseKind::Sampled));
+        }
+        Ok((uses, sampled))
+    }
+}
+
 pub(crate) fn compile(
     device: &wgpu::Device,
     passes: &[PassDeclaration],
@@ -183,13 +203,10 @@ pub(crate) fn compile(
     let prepared = frame.prepared_writes(registry, views)?;
     let entries = EntryFeatures::new(passes, features);
     let mut raster = Vec::with_capacity(passes.len());
+    let mut reads = Vec::with_capacity(passes.len());
     for (index, pass) in passes.iter().enumerate() {
-        let mut uses = Vec::new();
-        for resource in entries.of_pass(index).flat_map(|feature| &feature.reads) {
-            let held = frame.held(*resource);
-            let view = held.checked_view(registry, *resource, held.current())?;
-            uses.push(ResourceUse::read(view, UseKind::Sampled));
-        }
+        let (mut uses, sampled) = frame.sampled(registry, entries.of_pass(index))?;
+        reads.push(sampled);
         let id = RasterId::new(
             StageId::new("stock geometry", 0),
             u32::try_from(index).expect("bounded pass count"),
@@ -236,5 +253,6 @@ pub(crate) fn compile(
     Ok(super::raster::StockRaster {
         passes: raster,
         prepared,
+        reads,
     })
 }

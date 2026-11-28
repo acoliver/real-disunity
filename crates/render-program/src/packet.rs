@@ -315,6 +315,11 @@ impl RecordableDraw {
 pub struct PreparedProgramDraw {
     pub(crate) pins: Pins,
     pub(crate) draw: RecordableDraw,
+    /// The textures the draw's imports lent, with the semantic each sources.
+    pub(crate) textures: Vec<(
+        crate::binding::EngineSemantic,
+        crate::import::ImportedTexture,
+    )>,
 }
 
 impl std::fmt::Debug for PreparedProgramDraw {
@@ -384,6 +389,7 @@ impl ProgramRuntime {
         Ok(PreparedProgramDraw {
             pins: Pins::new(&self.authority, shares),
             draw,
+            textures: Vec::new(),
         })
     }
 

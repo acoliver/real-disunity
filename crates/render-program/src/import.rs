@@ -444,6 +444,7 @@ impl ProgramRuntime {
         Ok(PreparedProgramDraw {
             pins: Pins::borrowing(&self.authority, shares, held_by(draw.owners, draw.sets)),
             draw: recordable,
+            textures: lent_textures(draw.imports),
         })
     }
 }
@@ -468,5 +469,37 @@ pub(crate) fn prepared_geometry(geometry: &ImportedGeometry) -> PreparedGeometry
             count: indices.count,
             base_vertex: indices.base_vertex,
         },
+    }
+}
+
+/// The textures `imports` lend, with the semantic each sources, in import order.
+fn lent_textures(imports: &[Import]) -> Vec<(EngineSemantic, ImportedTexture)> {
+    imports
+        .iter()
+        .filter_map(|import| match &import.resource {
+            ImportedResource::Texture(texture) => Some((import.semantic.clone(), texture.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+impl PreparedProgramDraw {
+    /// The texture an import lent to the binding sourced from `semantic`, as the draw was
+    /// prepared with it: the texture, the view's dimension and the range it covers. `None` when
+    /// no import lent a texture for `semantic`, which includes a binding a prepared set supplies.
+    /// A pass that checks what a kept draw samples compares this with what the frame resolved.
+    #[must_use]
+    pub fn imported_texture(&self, semantic: &EngineSemantic) -> Option<&ImportedTexture> {
+        self.textures
+            .iter()
+            .find(|(lent, _)| lent == semantic)
+            .map(|(_, texture)| texture)
+    }
+
+    /// Every texture the draw's imports lent, with the semantic each sources, in import order.
+    pub fn imported_textures(&self) -> impl Iterator<Item = (&EngineSemantic, &ImportedTexture)> {
+        self.textures
+            .iter()
+            .map(|(semantic, texture)| (semantic, texture))
     }
 }

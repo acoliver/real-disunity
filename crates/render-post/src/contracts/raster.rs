@@ -225,8 +225,14 @@ pub(crate) struct StockRaster {
     pub(super) passes: Vec<StockPass>,
     /// The copy writes the frame's preparation makes before the first pass.
     pub(super) prepared: Vec<ResourceUse>,
+    /// What each pass samples, at the pass's index, with the subresource each read declares.
+    pub(super) reads: Vec<Vec<crate::SampledRead>>,
 }
 impl StockRaster {
+    /// What each pass samples, at the pass's index in the frame's passes.
+    pub(crate) fn sampled_reads(&self) -> &[Vec<crate::SampledRead>] {
+        &self.reads
+    }
     /// The version each prepared write makes, in the order of the frame's views.
     #[cfg(test)]
     pub(crate) fn prepared_versions(&self) -> Vec<u32> {

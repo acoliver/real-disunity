@@ -249,8 +249,8 @@ pub use frame::{
     ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass, FrameError,
     FrameFeature, FrameOperations, FramePlan, GamePlace, OperationsGroup, OperationsOutput,
     PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedAccess, PreparedCommands,
-    PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite, ResourceRef, StorageWrite,
-    validate_frame,
+    PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite, ResourceRef, SampledRead,
+    StorageWrite, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

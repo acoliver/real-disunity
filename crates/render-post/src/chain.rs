@@ -496,7 +496,7 @@ impl<F: StageFactory> PostChain<F> {
             }
         }
         let mut context = crate::PrepareContext::new(device, encoder)?;
-        context.open_preparation_of(plan, completed);
+        context.open_preparation_of(plan, completed, raster);
         context.open_compute_passes(declarations);
         for feature in borrowed.iter_mut() {
             feature.prepared.prepare(&mut context)?;

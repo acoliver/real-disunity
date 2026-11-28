@@ -17,6 +17,8 @@ mod declaring;
 mod environment;
 #[path = "game_passes/fixture.rs"]
 mod fixture;
+#[path = "game_passes/kept_reads.rs"]
+mod kept_reads;
 #[path = "game_passes/layers.rs"]
 mod layers;
 #[path = "game_passes/lent.rs"]

@@ -61,6 +61,8 @@ pub struct PrepareContext<'a> {
     pub(super) prepared_written: Vec<ResourceRef>,
     /// The compute passes the frame records and the work staged for each.
     pub(super) compute: super::ComputeStaging,
+    /// What each pass samples, at the pass's index in `passes`, from the frame's checked compile.
+    pub(super) sampled: Vec<Vec<super::SampledRead>>,
 }
 impl<'a> PrepareContext<'a> {
     pub fn new(
@@ -79,6 +81,7 @@ impl<'a> PrepareContext<'a> {
             preparing: false,
             prepared_written: Vec::new(),
             compute: super::ComputeStaging::default(),
+            sampled: Vec::new(),
         })
     }
     /// Whether a validated geometry prefix already encoded this entry in the same frame.

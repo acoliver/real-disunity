@@ -15,10 +15,18 @@ mod compute;
 mod declaring;
 #[path = "game_passes/deferred_terrain.rs"]
 mod deferred_terrain;
+#[path = "game_passes/deferred_terrain_chunks.rs"]
+mod deferred_terrain_chunks;
+#[path = "game_passes/deferred_terrain_fitted.rs"]
+mod deferred_terrain_fitted;
 #[path = "game_passes/deferred_terrain_frames.rs"]
 mod deferred_terrain_frames;
+#[path = "game_passes/deferred_terrain_layered.rs"]
+mod deferred_terrain_layered;
 #[path = "game_passes/deferred_terrain_lighting.rs"]
 mod deferred_terrain_lighting;
+#[path = "game_passes/deferred_terrain_prefix.rs"]
+mod deferred_terrain_prefix;
 #[path = "game_passes/deferred_terrain_shadows.rs"]
 mod deferred_terrain_shadows;
 #[path = "game_passes/environment.rs"]

@@ -70,16 +70,7 @@ fn fitted_color(context: &GpuContext, independent: bool) -> Vec<u8> {
             }),
         )
         .unwrap();
-    let color = AttachmentView::new(
-        ResourceRef::new("scene color"),
-        frame.targets().scene().texture(),
-    )
-    .unwrap();
-    let depth = AttachmentView::new(
-        ResourceRef::new("scene depth"),
-        frame.targets().depth().texture(),
-    )
-    .unwrap();
+    let (color, depth) = scene_attachments(&frame);
     let metadata = frame
         .ssao
         .as_ref()
@@ -90,8 +81,15 @@ fn fitted_color(context: &GpuContext, independent: bool) -> Vec<u8> {
         .render_depth_fitted_host(
             context,
             &view(),
-            (&color, &depth),
-            (Some(0), false, &[]),
+            crate::compositor::ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: Some(0),
+                same_frame_capture: false,
+                terms: &[],
+            },
             &mut frame,
         )
         .unwrap()
@@ -222,6 +220,15 @@ fn read_ids(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     bytes
 }
 
+/// The frame's scene colour and depth targets as attachments.
+fn scene_attachments(frame: &FrameRenderer) -> (AttachmentView, AttachmentView) {
+    let attachment = |name, texture| AttachmentView::new(ResourceRef::new(name), texture).unwrap();
+    (
+        attachment("scene color", frame.targets().scene().texture()),
+        attachment("scene depth", frame.targets().depth().texture()),
+    )
+}
+
 /// Renders the depth-fitting-only frame. `computed` gives it the metadata such frames had
 /// before: neutral occlusion computed by the kernel and filter over the whole depth hierarchy.
 fn depth_fitted_frame(context: &GpuContext, source: &RenderScene, computed: bool) -> Fitted {
@@ -275,16 +282,7 @@ fn depth_fitted_frame(context: &GpuContext, source: &RenderScene, computed: bool
             }),
         )
         .unwrap();
-    let color = AttachmentView::new(
-        ResourceRef::new("scene color"),
-        frame.targets().scene().texture(),
-    )
-    .unwrap();
-    let depth = AttachmentView::new(
-        ResourceRef::new("scene depth"),
-        frame.targets().depth().texture(),
-    )
-    .unwrap();
+    let (color, depth) = scene_attachments(&frame);
     let terms = [CaptureTerm::AmbientDiffuse, CaptureTerm::DirectDiffuse]
         .map(|term| TermCapture::new(context.device(), size, term));
     crate::scene_metadata::EXECUTED_PASSES.with_borrow_mut(Vec::clear);
@@ -292,8 +290,15 @@ fn depth_fitted_frame(context: &GpuContext, source: &RenderScene, computed: bool
         .render_depth_fitted_host(
             context,
             &view(),
-            (&color, &depth),
-            (Some(0), true, &terms),
+            crate::compositor::ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: Some(0),
+                same_frame_capture: true,
+                terms: &terms,
+            },
             &mut frame,
         )
         .unwrap()

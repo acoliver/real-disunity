@@ -23,6 +23,13 @@ pub(super) struct CascadeViews {
     pub filter_texels: f32,
 }
 
+/// The scene geometry cascade casters are fitted to and the effects that declare the cascades.
+#[derive(Clone, Copy)]
+pub(super) struct CascadeScene<'a> {
+    pub gpu: &'a SceneGpu,
+    pub effects: &'a SceneEffects,
+}
+
 /// Texels added to a slice hull beyond the filter footprint, for rounding.
 const SLICE_SAFETY_TEXELS: f32 = 2.0;
 
@@ -56,7 +63,7 @@ impl CascadeViews {
     /// Cascades refitted to a depth range. Casters are fitted once, against the final splits:
     /// the refitted ones when there are receivers, otherwise the declared ones.
     pub fn fitted(
-        scene: (&SceneGpu, &SceneEffects),
+        scene: CascadeScene<'_>,
         view: &SceneView,
         settings: DirectionalShadowSettings,
         sun: Vec3,
@@ -65,7 +72,7 @@ impl CascadeViews {
             worldrunner_render_shadow::RangeFit,
         ),
     ) -> Result<Self, ShadowError> {
-        let (gpu, effects) = scene;
+        let CascadeScene { gpu, effects } = scene;
         let mut value = Self::declared(view, effects, settings, sun)?;
         value.apply_depth_fit(view, fitting)?;
         value.fit_casters(gpu, view, settings, sun)?;

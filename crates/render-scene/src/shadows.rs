@@ -445,7 +445,7 @@ impl ShadowedScene {
         } = scene;
         match fitting {
             Some(fitting) => cascades::CascadeViews::fitted(
-                (gpu, effects),
+                cascades::CascadeScene { gpu, effects },
                 view,
                 settings,
                 sun,

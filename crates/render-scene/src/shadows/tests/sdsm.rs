@@ -8,7 +8,7 @@ use super::*;
 use crate::draw::PreparedScene;
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::ShadowedTarget;
-use crate::shadows::cascades::CascadeViews;
+use crate::shadows::cascades::{CascadeScene, CascadeViews};
 use worldrunner_render_shadow::{DepthRange, RangeFit};
 pub(super) fn policy() -> RangeFit {
     RangeFit {
@@ -100,7 +100,10 @@ fn fitted_cascades_equal_declared_cascades_refitted() {
             .refit_depth(&renderer.gpu, &view(), settings(), sun, fitting)
             .unwrap();
         let fitted = CascadeViews::fitted(
-            (&renderer.gpu, source.effects().unwrap()),
+            CascadeScene {
+                gpu: &renderer.gpu,
+                effects: source.effects().unwrap(),
+            },
             &view(),
             settings(),
             sun,
@@ -310,8 +313,15 @@ fn adopted_stock_fit(
         .render_depth_fitted_host(
             context,
             view,
-            (&target.color_attachment(), &target.depth_attachment()),
-            (Some(10), false, &[]),
+            crate::compositor::ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: Some(10),
+                same_frame_capture: false,
+                terms: &[],
+            },
             scheduler,
         )
         .unwrap();
@@ -332,8 +342,15 @@ fn adopted_stock_fit(
                 .render_depth_fitted_host(
                     context,
                     view,
-                    (&target.color_attachment(), &target.depth_attachment()),
-                    (Some(11), false, &[]),
+                    crate::compositor::ColorDepth {
+                        color: &target.color_attachment(),
+                        depth: &target.depth_attachment()
+                    },
+                    crate::shadows::sdsm::HostFrame {
+                        source_frame: Some(11),
+                        same_frame_capture: false,
+                        terms: &[]
+                    },
                     scheduler
                 )
                 .unwrap()
@@ -343,8 +360,15 @@ fn adopted_stock_fit(
             .render_depth_fitted_host(
                 context,
                 view,
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(12), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(12),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 scheduler,
             )
             .unwrap()
@@ -415,8 +439,15 @@ fn gpu_stock_sdsm_capture_reuses_hdr_ssao_and_reflection_metadata() {
             .render_depth_fitted_host(
                 &context,
                 &view(),
-                (&color, &depth),
-                (Some(3), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(3),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut frame,
             )
             .unwrap();

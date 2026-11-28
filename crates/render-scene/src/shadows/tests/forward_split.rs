@@ -53,8 +53,15 @@ fn fitted_frame(context: &GpuContext, adoption: AdoptionPolicy) -> Vec<PassSlot>
             .render_depth_fitted_host(
                 context,
                 &view(),
-                (&color, &depth),
-                (Some(3), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(3),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut frame,
             )
             .unwrap();

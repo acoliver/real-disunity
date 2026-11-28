@@ -106,8 +106,12 @@ impl CaptureRig {
             .render_depth_fitted_host(
                 context,
                 view,
-                (color, depth),
-                (Some(source_frame), false, &[]),
+                crate::compositor::ColorDepth { color, depth },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(source_frame),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 frame,
             )
             .unwrap()

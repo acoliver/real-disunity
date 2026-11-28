@@ -18,7 +18,7 @@
 //! rendering a changed layer count.
 //!
 //! ```no_run
-//! use worldrunner_render_scene::{compositor::FrameRenderer, device::GpuContext, shadows::{ShadowedScene, ShadowError, sdsm::*}, SceneView};
+//! use worldrunner_render_scene::{compositor::{ColorDepth, FrameRenderer}, device::GpuContext, shadows::{ShadowedScene, ShadowError, sdsm::*}, SceneView};
 //! use worldrunner_render_post::AttachmentView;
 //! # fn frame(context: &GpuContext, renderer: &mut ShadowedScene, scheduler: &mut FrameRenderer,
 //! # view: &SceneView, color: &AttachmentView, depth: &AttachmentView) -> Result<(), ShadowError> {
@@ -27,11 +27,11 @@
 //!     policy: AdoptionPolicy::Interactive { latency_frames: 2, contraction_frames: 4 }, range,
 //! }))?;
 //! // Nonwaiting readback polling; `None` takes the next frame identity.
-//! renderer.render_depth_fitted_host(context, view, (color, depth), (None, false, &[]), scheduler)?;
+//! renderer.render_depth_fitted_host(context, view, ColorDepth { color, depth }, HostFrame { source_frame: None, same_frame_capture: false, terms: &[] }, scheduler)?;
 //! renderer.set_depth_fitting(context, Some(SdsmSettings {
 //!     policy: AdoptionPolicy::SameFrameCapture, range,
 //! }))?;
-//! let fit = renderer.render_depth_fitted_host(context, view, (color, depth), (Some(42), false, &[]), scheduler)?;
+//! let fit = renderer.render_depth_fitted_host(context, view, ColorDepth { color, depth }, HostFrame { source_frame: Some(42), same_frame_capture: false, terms: &[] }, scheduler)?;
 //! assert_eq!(fit.unwrap().source_frame, 42); // Waits for this frame's reduction.
 //! renderer.set_depth_fitting(context, None)?; // Restores the original pass plan.
 //! # Ok(())
@@ -43,7 +43,25 @@ pub(super) mod scene;
 pub use controller::DepthFitting;
 mod reduction;
 pub use capture::{CaptureInput, DepthContinuation, DepthPrefix};
-pub use reduction::{DepthReducer, PendingReduction};
+pub use reduction::{DepthReducer, PendingReduction, ProductSource};
+
+/// The depth and coverage products one depth fitting reduces.
+#[derive(Clone, Copy)]
+pub struct ReductionSources<'a> {
+    pub depth: &'a worldrunner_render_post::AttachmentView,
+    pub coverage: &'a worldrunner_render_post::AttachmentView,
+}
+
+/// One frame of a depth-fitted host render.
+#[derive(Clone, Copy)]
+pub struct HostFrame<'a> {
+    /// The frame identity; `None` takes the next automatic identity.
+    pub source_frame: Option<u64>,
+    /// Fits this frame with its own evidence instead of the configured adoption policy.
+    pub same_frame_capture: bool,
+    /// Opaque terms replayed in the fitted frame's drawing transaction.
+    pub terms: &'a [crate::compositor::terms::TermCapture],
+}
 
 use std::collections::BTreeMap;
 use worldrunner_render_shadow::RangeFilter;

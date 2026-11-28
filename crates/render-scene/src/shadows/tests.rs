@@ -608,7 +608,15 @@ fn render_views(
     attachments: (&AttachmentView, &AttachmentView),
 ) -> Result<(), ShadowError> {
     if let Some(fitting) = &renderer.depth_fitting {
-        let frame = (Some(fitting.next_frame), false, &[][..]);
+        let frame = crate::shadows::sdsm::HostFrame {
+            source_frame: Some(fitting.next_frame),
+            same_frame_capture: false,
+            terms: &[],
+        };
+        let attachments = crate::compositor::ColorDepth {
+            color: attachments.0,
+            depth: attachments.1,
+        };
         renderer.render_depth_fitted_host(context, view, attachments, frame, scheduler)?;
         return Ok(());
     }

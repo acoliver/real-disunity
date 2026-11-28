@@ -73,8 +73,15 @@ fn same_frame_capture_declares_velocity_attachment() {
         .render_depth_fitted_host(
             &context,
             &view,
-            (&color, &depth),
-            (Some(0), false, &[]),
+            crate::compositor::ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: Some(0),
+                same_frame_capture: false,
+                terms: &[],
+            },
             &mut scheduler,
         )
         .unwrap()

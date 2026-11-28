@@ -1,7 +1,7 @@
 //! Stock geometry uses the shared metadata shaders before depth-driven fitting.
 use super::{
-    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, PendingReduction, SdsmError,
-    SdsmSettings,
+    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, HostFrame, PendingReduction,
+    ReductionSources, SdsmError, SdsmSettings,
 };
 use crate::{
     compositor::ColorDepth,
@@ -91,8 +91,8 @@ impl ShadowedScene {
         &mut self,
         context: &GpuContext,
         view: &SceneView,
-        attachments: (&AttachmentView, &AttachmentView),
-        frame: (Option<u64>, bool, &[crate::compositor::terms::TermCapture]),
+        attachments: ColorDepth<'_>,
+        frame: HostFrame<'_>,
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<Option<AdoptedFit>, ShadowError> {
         let mut state = self
@@ -100,12 +100,12 @@ impl ShadowedScene {
             .take()
             .ok_or(ShadowError::UnsupportedFeature("depth fitting is disabled"))?;
         let policy = state.settings.policy;
-        if frame.1 {
+        if frame.same_frame_capture {
             state.settings.policy = AdoptionPolicy::SameFrameCapture;
         }
         let work = FrameWork {
-            source_frame: frame.0.unwrap_or(state.next_frame),
-            terms: frame.2,
+            source_frame: frame.source_frame.unwrap_or(state.next_frame),
+            terms: frame.terms,
             scheduler: &mut *scheduler,
         };
         let result = self.render_sdsm(context, view, attachments, work, &mut state);
@@ -120,7 +120,7 @@ impl ShadowedScene {
         &mut self,
         context: &GpuContext,
         view: &SceneView,
-        attachments: (&AttachmentView, &AttachmentView),
+        attachments: ColorDepth<'_>,
         work: FrameWork<'_>,
         state: &mut SceneDepthFitting,
     ) -> Result<Option<AdoptedFit>, ShadowError> {
@@ -129,8 +129,8 @@ impl ShadowedScene {
             terms,
             scheduler,
         } = work;
-        self.prepare_sdsm_producers(context, attachments.1, source_frame, state, scheduler)?;
-        let metadata = state.bind(context, scheduler, attachments.0.size())?;
+        self.prepare_sdsm_producers(context, attachments.depth, source_frame, state, scheduler)?;
+        let metadata = state.bind(context, scheduler, attachments.color.size())?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(&self.effects))?)?;
         let input = RenderInput {
             context,
@@ -219,15 +219,15 @@ impl ShadowedScene {
         suffix.extend(scheduler.capture_contour_keys(
             input.context.device(),
             &self.gpu,
-            input.attachments.1,
+            input.attachments.depth,
         )?);
         let celestial = self
             .gpu
-            .capture_celestial_textures(input.context.device(), input.attachments.0.size());
+            .capture_celestial_textures(input.context.device(), input.attachments.color.size());
         suffix.extend(scheduler.capture_texture_keys(&celestial.iter().collect::<Vec<_>>())?);
         suffix.extend(scheduler.capture_texture_keys(&[
-            input.attachments.0.texture(),
-            input.attachments.1.texture(),
+            input.attachments.color.texture(),
+            input.attachments.depth.texture(),
             self.map.depth.texture(),
         ])?);
         for term in input.terms {
@@ -235,7 +235,7 @@ impl ShadowedScene {
         }
         let prefix = Self::capture_prefix_keys(scheduler, scene_keys)?;
         let metadata = Self::capture_metadata_keys(input, scheduler)?;
-        let scene_depth = scheduler.capture_texture_keys(&[input.attachments.1.texture()])?[0];
+        let scene_depth = scheduler.capture_texture_keys(&[input.attachments.depth.texture()])?[0];
         Ok(capture_writes(prefix, suffix, metadata, scene_depth, key).map_err(SdsmError::from)?)
     }
 
@@ -332,11 +332,7 @@ impl ShadowedScene {
                         fit: state.settings.range,
                     }),
                 };
-                let attachments = ColorDepth {
-                    color: input.attachments.0,
-                    depth: input.attachments.1,
-                };
-                self.encode_fitted(context, frozen, attachments, encoder, fitted)?;
+                self.encode_fitted(context, frozen, input.attachments, encoder, fitted)?;
                 self.encode_term_captures(context.device(), encoder, input.terms, scheduler)?;
                 adopted = Some(fit);
                 Ok::<_, ShadowError>(())
@@ -385,10 +381,6 @@ impl ShadowedScene {
                     input.source_frame,
                     fitting.reducer().write_key(),
                 )?);
-                let attachments = ColorDepth {
-                    color: input.attachments.0,
-                    depth: input.attachments.1,
-                };
                 let fitting = FitInput {
                     scheduler: &mut *scheduler,
                     fitting: current.map(|fit| CascadeFitting {
@@ -396,7 +388,7 @@ impl ShadowedScene {
                         fit: state.settings.range,
                     }),
                 };
-                self.encode_fitted(context, input.view, attachments, encoder, fitting)?;
+                self.encode_fitted(context, input.view, input.attachments, encoder, fitting)?;
                 self.encode_term_captures(context.device(), encoder, input.terms, scheduler)?;
                 Ok::<_, ShadowError>(())
             })
@@ -418,7 +410,7 @@ struct FrameWork<'a> {
 struct RenderInput<'a> {
     context: &'a GpuContext,
     view: &'a SceneView,
-    attachments: (&'a AttachmentView, &'a AttachmentView),
+    attachments: ColorDepth<'a>,
     source_frame: u64,
     frame: FrameUniform,
     metadata: crate::scene_metadata::SceneMetadata,
@@ -471,7 +463,13 @@ impl SceneDepthFitting {
         let depth = FrameProduct::linear_depth(0).attachment(metadata.passes.depth_levels()[0])?;
         let normals = FrameProduct::normals().attachment(&metadata.normals)?;
         if let Some(fitting) = &mut self.fitting {
-            if fitting.rebind(context.device(), (&depth, &normals))? {
+            if fitting.rebind(
+                context.device(),
+                ReductionSources {
+                    depth: &depth,
+                    coverage: &normals,
+                },
+            )? {
                 self.pending.clear();
                 self.current = None;
             }
@@ -479,7 +477,10 @@ impl SceneDepthFitting {
             self.fitting = Some(DepthFitting::new(
                 context.device(),
                 self.settings,
-                (&depth, &normals),
+                ReductionSources {
+                    depth: &depth,
+                    coverage: &normals,
+                },
             )?);
         }
         Ok(metadata)

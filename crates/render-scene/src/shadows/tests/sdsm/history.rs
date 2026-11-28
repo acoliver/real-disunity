@@ -35,8 +35,15 @@ fn gpu_capture_preserves_interactive_contraction_history_and_immediate_expansion
             .render_depth_fitted_host(
                 &context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(frame), capture, &[]),
+                crate::compositor::ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(frame),
+                    same_frame_capture: capture,
+                    terms: &[],
+                },
                 &mut scheduler,
             )
             .unwrap();

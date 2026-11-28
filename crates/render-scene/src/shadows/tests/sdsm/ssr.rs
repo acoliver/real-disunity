@@ -122,8 +122,15 @@ fn render_frames(context: &GpuContext, source: &RenderScene) {
             .render_depth_fitted_host(
                 context,
                 &view,
-                (&color, &depth),
-                (Some(source_frame), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(source_frame),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut frame,
             )
             .unwrap();

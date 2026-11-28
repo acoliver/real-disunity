@@ -30,8 +30,15 @@ fn gpu_sdsm_capture_rejects_changed_layer_count_before_encoding() {
         .render_depth_fitted_host(
             &context,
             &view(),
-            (&target.color_attachment(), &target.depth_attachment()),
-            (Some(0), false, &[]),
+            crate::compositor::ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: Some(0),
+                same_frame_capture: false,
+                terms: &[],
+            },
             &mut scheduler,
         )
         .unwrap_err();
@@ -50,8 +57,15 @@ fn gpu_sdsm_capture_rejects_changed_layer_count_before_encoding() {
             .render_depth_fitted_host(
                 &context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(0), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment()
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(0),
+                    same_frame_capture: false,
+                    terms: &[]
+                },
                 &mut scheduler
             )
             .unwrap()
@@ -90,8 +104,15 @@ fn gpu_sdsm_capture_includes_cold_and_invalidated_terrain_pages() {
             .render_depth_fitted_host(
                 &context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(frame), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(frame),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut scheduler,
             )
             .unwrap()
@@ -137,8 +158,15 @@ fn gpu_sdsm_capture_reuses_page_uploads_across_segments() {
             .render_depth_fitted_host(
                 &context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
-                (Some(frame), false, &[]),
+                crate::compositor::ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
+                crate::shadows::sdsm::HostFrame {
+                    source_frame: Some(frame),
+                    same_frame_capture: false,
+                    terms: &[],
+                },
                 &mut scheduler,
             )
             .unwrap()

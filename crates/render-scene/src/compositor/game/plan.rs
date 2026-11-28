@@ -534,21 +534,6 @@ pub(super) fn new_views(
     Ok(fresh)
 }
 
-/// The declaration of a feature that draws in `entry` of a planned pass list, taking the formats
-/// and sample count of the attachments the entry is opened with. A feature that draws into a
-/// stock entry, such as Opaque with its velocity attachment, declares exactly what the stock
-/// plan opened and need not know the colour layout.
-///
-/// # Errors
-/// [`FrameError::MissingPass`] when the list has no such entry.
-pub fn join_pass(passes: &[PassDeclaration], entry: PassEntry) -> Result<FeaturePass, FrameError> {
-    let pass = passes
-        .iter()
-        .find(|pass| pass.entry() == entry)
-        .ok_or(FrameError::MissingPass(entry))?;
-    feature_pass(pass)
-}
-
 fn feature_pass(pass: &PassDeclaration) -> Result<FeaturePass, FrameError> {
     let samples = pass
         .color

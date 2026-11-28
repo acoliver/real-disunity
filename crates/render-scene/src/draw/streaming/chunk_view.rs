@@ -41,9 +41,18 @@ pub struct TerrainChunkDraw {
     pub chunk: TerrainChunk,
     neighbors: [Vec<TerrainChunkNeighbor>; 4],
     buffers: TerrainChunkBuffers,
+    plane_index: u32,
 }
 
 impl TerrainChunkDraw {
+    /// The chunk's entry in the lent terrain plane data, the `plane_index` that
+    /// `terrain_face_normal` and `terrain_skirt_axis` of
+    /// [`TERRAIN_SURFACE_WGSL`](crate::shader::TERRAIN_SURFACE_WGSL) take for its fragments and
+    /// vertices.
+    pub fn plane_index(&self) -> u32 {
+        self.plane_index
+    }
+
     /// The chunk's resident vertex and index buffers.
     pub fn buffers(&self) -> &TerrainChunkBuffers {
         &self.buffers
@@ -127,6 +136,7 @@ impl Streaming {
                     indices: lod.indices.clone(),
                     index_count: lod.index_count,
                 },
+                plane_index: self.plane_chunks[chunk],
             })
             .collect()
         }))

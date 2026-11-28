@@ -110,6 +110,16 @@ fn named(name: &str) -> EngineSemantic {
     EngineSemantic::named(name)
 }
 
+/// The resources the material set of `surface` is filled from, with `pages` for a pages surface,
+/// for a game pass that binds the stock terrain material.
+pub(crate) fn material_imports(
+    surface: Surface,
+    resources: &Resources,
+    pages: Option<&Pages>,
+) -> Vec<Import> {
+    imports(surface, resources, pages).imports()
+}
+
 /// The resources each binding of a surface's material set is filled from.
 fn imports(surface: Surface, resources: &Resources, pages: Option<&Pages>) -> ImportTable {
     let table = ImportTable::new()

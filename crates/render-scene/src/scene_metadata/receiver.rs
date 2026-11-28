@@ -113,6 +113,9 @@ pub(crate) fn producer_sources(
 pub(crate) fn terrain_local_source(source: &str) -> String {
     shader::terrain_local(source)
 }
+pub(crate) fn deferred_source(source: &str, terrain: &str) -> String {
+    shader::deferred(source, terrain)
+}
 pub(crate) fn consumer_source(source: &str, layout: ReceiverLayout, terrain: bool) -> String {
     shader::consumer(source, layout, terrain)
 }

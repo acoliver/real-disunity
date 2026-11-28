@@ -65,14 +65,12 @@ pub use game::FrameSceneMeshes;
 pub use game::FrameSceneMeshesHandle;
 pub use game::FrameSceneTextureError;
 pub use game::FrameSceneTextures;
-pub use game::FrameSceneTexturesHandle;
 pub use game::FrameShadowHandle;
 pub use game::FrameShadows;
 pub use game::FrameSnapshotError;
 pub use game::FrameSnapshotHandle;
 pub use game::FrameSnapshots;
 pub use game::FrameTerrainError;
-pub use game::FrameTerrainHandle;
 pub use game::FrameWaterNormalError;
 pub use game::GameBlockDestination;
 pub use game::GameBuffer;
@@ -111,10 +109,11 @@ pub use game::TerrainMaterialArrayError;
 pub use game::TerrainMaterialChannel;
 #[cfg(test)]
 pub(crate) use game::declaring_stock;
-pub use game::join_pass;
 pub use game::prepass_writes_frame_depth;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
+pub use game::{FrameSceneGroup, FrameSceneGroupHandle, FrameSceneTexturesHandle};
+pub use game::{FrameTerrainHandle, FrameTerrainMaterial, FrameTerrainSurface};
 use output::FrameOutput;
 pub use output::FrameProfile;
 pub(crate) use stock_plan::SceneInputs;

@@ -26,6 +26,15 @@ pub struct FrameCamera {
     pub front_face: wgpu::FrontFace,
     /// The admitted frame slot being encoded.
     pub frame_slot: usize,
+    /// The frame's uniform, byte for byte as the stock surface passes bind it: the `frame` that
+    /// [`SCENE_LIGHTING_WGSL`](crate::shader::SCENE_LIGHTING_WGSL) declares at group 0, binding
+    /// 0. A game that copies it into a uniform buffer of its own lights with the frame's sun,
+    /// ambient, fog and exposure.
+    pub uniform: [u8; crate::frame::FRAME_UNIFORM_BYTES],
+    /// The override constants, by name, that the frame's stock surface pipelines are specialized
+    /// with for the frame's specular convention. A program built from
+    /// [`SCENE_LIGHTING_WGSL`](crate::shader::SCENE_LIGHTING_WGSL) with them lights as they do.
+    pub lighting_constants: [(&'static str, f64); 7],
 }
 
 impl FrameCamera {
@@ -42,6 +51,10 @@ impl FrameCamera {
             raster_viewport: frame.raster_viewport,
             front_face: frame.front_face(),
             frame_slot,
+            uniform: frame.to_bytes(),
+            lighting_constants: crate::renderer::specular_constants(
+                frame.specular_convention.shader_options(),
+            ),
         }
     }
 }

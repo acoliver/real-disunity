@@ -73,6 +73,7 @@ pub use game::FrameSnapshotHandle;
 pub use game::FrameSnapshots;
 pub use game::FrameTerrainError;
 pub use game::FrameTerrainHandle;
+pub use game::FrameTerrainSurface;
 pub use game::FrameWaterNormalError;
 pub use game::GameBlockDestination;
 pub use game::GameBuffer;

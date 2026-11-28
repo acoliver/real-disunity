@@ -56,7 +56,21 @@ impl From<FrameTerrainError> for FrameError {
 pub struct FrameTerrainHandle(
     /// The frame's chunks, `None` without terrain, or why it cannot lend them.
     Lent<Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError>>,
+    /// The scene terrain's surface, `None` without terrain.
+    Lent<Option<FrameTerrainSurface>>,
 );
+
+/// The buffers the stock terrain reads its surface from, as
+/// [`TERRAIN_SURFACE_WGSL`](crate::shader::TERRAIN_SURFACE_WGSL) declares them: the terrain
+/// uniform at group 1, binding 0, and the plane data at group 1, binding 23. A game pass that
+/// binds them shades the lent chunks with the stock terrain's normals. They are the renderer's
+/// own: bind them in the frame that lent them and never write them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FrameTerrainSurface {
+    pub uniform: wgpu::Buffer,
+    pub planes: wgpu::Buffer,
+}
 
 impl FrameTerrainHandle {
     /// The chunks of the frame now being prepared; `None` when the scene has no terrain.
@@ -67,6 +81,14 @@ impl FrameTerrainHandle {
     /// frame's chunks are never returned.
     pub fn current(&self) -> Result<Option<Rc<[TerrainChunkDraw]>>, FrameTerrainError> {
         self.0.current()?
+    }
+
+    /// The surface of the frame's terrain; `None` when the scene has no terrain.
+    ///
+    /// # Errors
+    /// [`FrameTerrainError`] outside a frame and in a frame whose route prepared no terrain.
+    pub fn surface(&self) -> Result<Option<FrameTerrainSurface>, FrameTerrainError> {
+        Ok(self.1.current()?)
     }
 
     /// Records what `gpu` prepared for this frame's view. Outside a frame nothing is lent.
@@ -80,6 +102,10 @@ impl FrameTerrainHandle {
         frame: &crate::frame::FrameUniform,
         viewport: [u32; 2],
     ) {
+        self.1.publish_with(|| {
+            gpu.terrain_surface_buffers()
+                .map(|(uniform, planes)| FrameTerrainSurface { uniform, planes })
+        });
         self.0.publish_with(|| {
             let lent = lend(gpu, frame, viewport);
             #[cfg(test)]

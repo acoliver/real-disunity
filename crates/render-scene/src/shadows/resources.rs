@@ -45,6 +45,7 @@ const SHADOWED_TERRAIN_WGSL: &str = concat!(
     crate::shader::decals_wgsl!("../shader/"),
     include_str!("../shader/camera_rays.wgsl"),
     include_str!("../shader/shadows.wgsl"),
+    include_str!("../shader/terrain_surface.wgsl"),
     include_str!("../shader/terrain.wgsl")
 );
 

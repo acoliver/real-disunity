@@ -69,6 +69,7 @@ pub const TERRAIN_WGSL: &str = concat!(
     decals_wgsl!("shader/"),
     include_str!("shader/camera_rays.wgsl"),
     include_str!("shader/unshadowed.wgsl"),
+    include_str!("shader/terrain_surface.wgsl"),
     include_str!("shader/terrain.wgsl")
 );
 
@@ -86,6 +87,43 @@ pub const SCENE_LIGHTING_WGSL: &str = concat!(
     include_str!("shader/camera_rays.wgsl"),
     include_str!("shader/unshadowed.wgsl")
 );
+
+/// The terrain surface every terrain pass reads: the `Terrain` uniform at group 1, binding 0,
+/// the plane data at group 1, binding 23, `world_to_grid`, and the normals the stock terrain
+/// lights and shadows its fragments with, `terrain_pixel_normal` and `terrain_face_normal`, with
+/// `terrain_skirt_axis` for a vertex. A game pass that draws the lent chunks binds
+/// [`FrameTerrainSurface`](crate::compositor::FrameTerrainSurface) there and passes each chunk's
+/// [`plane_index`](crate::draw::TerrainChunkDraw::plane_index).
+pub const TERRAIN_SURFACE_WGSL: &str = include_str!("shader/terrain_surface.wgsl");
+
+const SHADOWED_LIGHTING_WGSL: &str = concat!(
+    worldrunner_render_shadow::shadow_wgsl!(),
+    worldrunner_render_lighting::lighting_wgsl!(),
+    worldrunner_render_post::post_wgsl!(),
+    include_str!("shader/lighting.wgsl"),
+    include_str!("shader/ambient_visibility.wgsl"),
+    include_str!("shader/camera_rays.wgsl"),
+    include_str!("shader/shadows.wgsl")
+);
+
+/// [`SCENE_LIGHTING_WGSL`] shadowed by the stock cascades as the stock terrain receivers are:
+/// the game binds [`FrameShadows::uniform`](crate::compositor::FrameShadows::uniform),
+/// [`FrameShadows::depth`](crate::compositor::FrameShadows::depth) and
+/// [`FrameShadows::sampler`](crate::compositor::FrameShadows::sampler) at group 2, bindings 0
+/// to 2. The receivers read the scene displacement to the next pixel along x and y from the
+/// private `scene_receiver_dx` and `scene_receiver_dy`, which the caller sets before it lights a
+/// point, with `scene_receiver_displacement(fragment, axis, plane)`: `fragment` is the point's
+/// pixel centre, depth and the reciprocal of its clip `w`, and `plane` is the normal of the
+/// triangle it lies on, as the stock terrain sets them for its fragments.
+pub fn scene_shadowed_lighting_source() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        crate::scene_metadata::receiver::deferred_source(
+            SHADOWED_LIGHTING_WGSL,
+            include_str!("shader/terrain.wgsl"),
+        )
+    })
+}
 
 /// Vertex entry point for the terrain pipeline.
 pub const TERRAIN_VERTEX_ENTRY_POINT: &str = "vs_terrain";

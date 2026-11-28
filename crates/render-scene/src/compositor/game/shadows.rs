@@ -82,6 +82,10 @@ pub struct FrameShadows {
     /// How much of the shadow the stock receivers apply: their direct light is multiplied by
     /// `mix(1, visibility, strength)`. The receiver uniform stores `1 - strength`.
     pub strength: f32,
+    /// The receiver uniform of the frame, byte for byte as the stock receivers bind it: the
+    /// `shadow` that [`scene_shadowed_lighting_source`](crate::shader::scene_shadowed_lighting_source)
+    /// declares at group 2, binding 0, encoded from the values above and the frame's filter.
+    pub uniform: Vec<u8>,
 }
 
 /// Where a game reads the stock shadow cascades of the frame in flight. The shadowed route

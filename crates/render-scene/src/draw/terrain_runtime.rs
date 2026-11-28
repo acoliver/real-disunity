@@ -104,6 +104,16 @@ impl SceneGpu {
         !self.terrain_surface_replaced.get()
     }
 
+    /// The terrain uniform and plane data the stock terrain binds at group 1, bindings 0 and 23.
+    pub(crate) fn terrain_surface_buffers(&self) -> Option<(wgpu::Buffer, wgpu::Buffer)> {
+        self.terrain.as_ref().map(|terrain| {
+            (
+                terrain.resources.uniform.clone(),
+                terrain.resources.planes.clone(),
+            )
+        })
+    }
+
     /// The surface source the scene's terrain is drawn with.
     pub(crate) fn terrain_surface(&self) -> Option<crate::terrain::program::Surface> {
         self.terrain.as_ref().map(|terrain| {

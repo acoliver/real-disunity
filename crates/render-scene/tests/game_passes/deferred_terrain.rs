@@ -140,6 +140,10 @@ impl GameFeatureFactory for DeferredTerrain {
         StockReplacement::TERRAIN_SURFACE
     }
 
+    fn reads_terrain_material(&self) -> bool {
+        true
+    }
+
     fn resource_budget(&self) -> AllocationBudget {
         AllocationBudget(1 << 16)
     }
@@ -365,7 +369,10 @@ impl GameFrame {
             .unwrap_or_default();
         self.parts.seen.lock().unwrap().chunks.push(chunks.len());
         let target = PassTarget::of(context, GBUFFER)?;
-        let material = chunks::material(&self.parts.terrain)?;
+        let Some(material) = chunks::material(&self.parts.terrain)? else {
+            state.chunks.clear();
+            return Ok(());
+        };
         let group = self
             .parts
             .frame_group

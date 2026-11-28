@@ -60,11 +60,11 @@ pub(crate) fn cached_source(source: &str) -> String {
     ) + SAMPLING
 }
 
-/// The stock terrain material for `surface`, a surface that samples no baked pages, as a game
-/// pass composes it with the engine's other WGSL: the footprint functions and the material at a
-/// point over the palette blend, or over the layered source composer for a layered surface.
+/// The stock terrain material for `surface`, as a game pass composes it with the engine's other
+/// WGSL: the footprint functions and the material at a point over the palette blend, over the
+/// layered source composer for a layered surface, or over the baked page sampler for a pages
+/// surface.
 pub(crate) fn material_source(surface: Surface) -> String {
-    debug_assert!(!surface.pages(), "a page surface samples the page cache");
     compose(surface, crate::shader::TERRAIN_MATERIAL_WGSL)
 }
 

@@ -118,6 +118,15 @@ pub trait GameFeatureFactory: Send + Sync {
         StockReplacement::NONE
     }
 
+    /// Whether this contribution's passes shade with the terrain material the frame lends
+    /// ([`FrameTerrainSurface::material`](super::FrameTerrainSurface::material)). The default
+    /// reads none. A terrain baked into material pages stages its pages for a surface a game
+    /// replaces only when a factory reads the material; otherwise the frame bakes, uploads and
+    /// waits for none.
+    fn reads_terrain_material(&self) -> bool {
+        false
+    }
+
     /// Builds the feature for one generation. It plans its passes with
     /// [`GameTargets::plan_pass`] and draws in them like any other frame feature.
     ///
@@ -221,6 +230,13 @@ impl GamePasses {
             })
     }
 
+    /// Whether any factory of the inventory shades with the lent terrain material.
+    pub(crate) fn reads_terrain_material(&self) -> bool {
+        self.factories
+            .iter()
+            .any(|factory| factory.reads_terrain_material())
+    }
+
     /// Whether a game pass factory draws the stock terrain surface itself.
     pub fn replaces_stock_terrain(&self) -> bool {
         self.stock_replacement().terrain_surface
@@ -283,6 +299,7 @@ impl GamePasses {
             return Ok(());
         }
         renderer.game.replaces = self.stock_replacement();
+        renderer.game.reads_terrain_material = self.reads_terrain_material();
         let frame = renderer.targets().config();
         let store = Arc::new(TargetStore::build(
             context.device(),
@@ -346,6 +363,8 @@ pub(crate) struct Installed {
     /// installed. The stock water registers after that, so a game that draws the water leaves
     /// the chain with no stock water feature.
     pub(crate) replaces: StockReplacement,
+    /// Whether any factory of the inventory reads the lent terrain material.
+    pub(crate) reads_terrain_material: bool,
     /// How many features the factories registered on the chain.
     pub(crate) features: usize,
     /// The textures behind the declared targets: made from the previous generation's, and handed

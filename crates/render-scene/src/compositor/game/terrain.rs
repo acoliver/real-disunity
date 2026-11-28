@@ -72,14 +72,17 @@ pub struct FrameTerrainHandle(
 pub struct FrameTerrainSurface {
     pub uniform: wgpu::Buffer,
     pub planes: wgpu::Buffer,
-    /// The material the stock terrain shades its surfaces with, or `None` for a terrain whose
-    /// surfaces are baked into pages, which the stock terrain samples from a page cache.
+    /// The material the stock terrain shades its surfaces with this frame. `None` for a terrain
+    /// whose surfaces are baked into pages while the frame has no resident root page, when the
+    /// stock terrain draws no surface either, and when no factory declares
+    /// [`GameFeatureFactory::reads_terrain_material`](super::GameFeatureFactory::reads_terrain_material)
+    /// for a surface the game replaces, whose pages the frame then does not stage.
     pub material: Option<FrameTerrainMaterial>,
 }
 
 /// The material the stock terrain shades a point of its surface with, whichever source its
-/// surfaces come from: a palette of arrays blended through the surface type grid, or layers
-/// composed by the layered source. A game pass appends `wgsl` to the engine's lighting and
+/// surfaces come from: a palette of arrays blended through the surface type grid, layers
+/// composed by the layered source, or baked material pages read through the frame's page table. A game pass appends `wgsl` to the engine's lighting and
 /// terrain surface WGSL and calls `terrain_point_material`; it declares `bindings`, the
 /// material's group 1, and imports `imports`, which fill them. The resources are the renderer's
 /// own: bind them in the frame that lent them and never write them.
@@ -93,14 +96,16 @@ pub struct FrameTerrainMaterial {
     pub imports: Vec<Import>,
 }
 
-/// The surface of `gpu`'s terrain, with the material it shades with unless it samples pages.
+/// The surface of `gpu`'s terrain, with the material it shades with this frame.
 fn lend_surface(gpu: &SceneGpu) -> Option<FrameTerrainSurface> {
-    let (resources, surface) = gpu.terrain_resources()?;
-    let material = (!surface.pages()).then(|| FrameTerrainMaterial {
-        wgsl: crate::terrain::program::source::material_source(surface),
-        bindings: crate::terrain::program::material_bindings(surface),
-        imports: crate::terrain::prepared::material_imports(surface, &resources),
-    });
+    let (resources, _) = gpu.terrain_resources()?;
+    let material = gpu
+        .terrain_material_lend()
+        .map(|(surface, imports)| FrameTerrainMaterial {
+            wgsl: crate::terrain::program::source::material_source(surface),
+            bindings: crate::terrain::program::material_bindings(surface),
+            imports,
+        });
     Some(FrameTerrainSurface {
         uniform: resources.uniform.clone(),
         planes: resources.planes.clone(),
@@ -162,8 +167,8 @@ fn lend(
 
 impl crate::compositor::FrameRenderer {
     /// Lends the frame's prepared terrain, and the scene's resident textures, to the game's
-    /// features, when there are any. Call it after the route prepares the frame's terrain, with
-    /// the same frame and raster extent.
+    /// features, when there are any. Call it after the route prepares the frame's terrain and
+    /// its material pages, with the same frame and raster extent.
     pub(crate) fn publish_game_terrain(
         &self,
         gpu: &SceneGpu,

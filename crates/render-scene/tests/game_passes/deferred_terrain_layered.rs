@@ -2,7 +2,8 @@
 //! instead of palette arrays: two layers with their own albedo-metallic, normal-roughness and
 //! height maps, split by a type grid with bilinear splats. The game shades its G-buffer with the
 //! material WGSL the frame lends, which composes the layers as the stock terrain does, and the
-//! frame is compared with the stock forward frame pixel by pixel.
+//! frame is compared with the stock forward frame pixel by pixel. The same layers baked into
+//! material pages are compared the same way, shaded from the pages the frame lends.
 use super::deferred_terrain::{DeferredTerrain, Seen, Shared};
 use super::fixture::{Rig, SIZE};
 use super::frame_diff::{difference, write_side_by_side};
@@ -12,8 +13,9 @@ use worldrunner_render_plan::{
     MaterialHandle, RenderScene, SceneAlphaMode, SceneCamera, SceneGeometry, SceneMaterial,
     SceneMaterialParts, SceneNormalEncoding, SceneParts, SceneResources, SceneTerrain,
     SceneTerrainAppearance, SceneTerrainParts, SceneTerrainSurface, SceneTexture, TerrainLayer,
-    TerrainLayeredSource, TerrainLodPolicy, TerrainSplatFilter, TerrainStreamingPolicy,
-    TerrainTypeGrid, TexelFormat, TextureAnisotropy, TextureColorSpace, TextureHandle,
+    TerrainLayeredSource, TerrainLodPolicy, TerrainPagePolicy, TerrainPageSettings,
+    TerrainPageSettingsParts, TerrainSplatFilter, TerrainStreamingPolicy, TerrainTypeGrid,
+    TexelFormat, TextureAnisotropy, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_scene::compositor::{GamePasses, SampledMatch};
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
@@ -142,15 +144,22 @@ fn frames(rig: &mut Rig) -> Vec<[u8; 4]> {
     image
 }
 
-#[test]
-fn the_game_composes_layered_surfaces_as_the_stock_terrain_does() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let scene = layered_scene();
-    let mut stock = Rig::new(&scene, SIZE, |_| {});
+/// What one comparison found: the game's frame, its distinct terrain shades, and the material
+/// pages the stock and the game renderers held resident at the end.
+struct Compared {
+    image: Vec<[u8; 4]>,
+    shades: usize,
+    resident: [usize; 2],
+}
+
+/// Compares the game's frame of `scene` with the stock frame and writes them beside each other
+/// as `name`.
+fn compare(name: &str, scene: &RenderScene) -> Compared {
+    let mut stock = Rig::new(scene, SIZE, |_| {});
     let stock_image = frames(&mut stock);
     let seen = Shared::default();
     let factory = Arc::new(DeferredTerrain::new(seen.clone()));
-    let mut game = Rig::new(&scene, SIZE, |settings| {
+    let mut game = Rig::new(scene, SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(factory);
     });
     let game_image = frames(&mut game);
@@ -161,24 +170,19 @@ fn the_game_composes_layered_surfaces_as_the_stock_terrain_does() {
     );
 
     let found = difference(&stock_image, &game_image);
-    let path = write_side_by_side("deferred_terrain_layered", &stock_image, &game_image);
+    let path = write_side_by_side(name, &stock_image, &game_image);
     let shades: std::collections::BTreeSet<[u8; 4]> = game_image
         .iter()
         .copied()
         .filter(|pixel| pixel[..3] != [0, 0, 0])
         .collect();
     println!(
-        "deferred terrain layered: {} shades; {} of {} pixels differ, by at most {} codes; stock | game | 8x difference in {}",
+        "{name}: {} shades; {} of {} pixels differ, by at most {} codes; stock | game | 8x difference in {}",
         shades.len(),
         found.differing,
         stock_image.len(),
         found.max,
         path.display()
-    );
-    assert!(
-        shades.len() >= 64,
-        "the layers and their splats vary the terrain from pixel to pixel: {} shades",
-        shades.len()
     );
     let seen: Seen = std::mem::take(&mut *seen.lock().unwrap());
     assert!(
@@ -191,5 +195,68 @@ fn the_game_composes_layered_surfaces_as_the_stock_terrain_does() {
         (found.differing, found.max),
         (0, 0),
         "the game's frame is the stock frame"
+    );
+    Compared {
+        shades: shades.len(),
+        resident: [&stock, &game].map(|rig| rig.gpu.statistics().terrain_pages.resident),
+        image: game_image,
+    }
+}
+
+/// [`layered_scene`] with its layers baked into material pages: a root page and its four
+/// children, 2×2 texels inside a border of 2, uploading every page in one frame.
+fn paged_scene() -> RenderScene {
+    let source = layered_scene();
+    let mut parts = TerrainPageSettingsParts {
+        interior: [2; 2],
+        border: 2,
+        filter_radius: 1,
+        maximum_depth: 1,
+        split_threshold_millipixels: 100,
+        merge_threshold_millipixels: 50,
+        maximum_selected_pages: 4,
+        resident_bytes: 10_000_000,
+        upload_bytes_per_frame: 1_000_000,
+    };
+    parts.upload_bytes_per_frame = 5 * TerrainPageSettings::new(parts).unwrap().page_bytes();
+    let policy =
+        TerrainPagePolicy::new(TerrainPageSettings::new(parts).unwrap(), 5, 20_000_000).unwrap();
+    let terrain = source
+        .terrain()
+        .unwrap()
+        .clone()
+        .with_page_policy(Some(policy))
+        .unwrap();
+    source.with_terrain(Some(Arc::new(terrain))).unwrap()
+}
+
+#[test]
+fn the_game_composes_layered_surfaces_as_the_stock_terrain_does() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let shades = compare("deferred_terrain_layered", &layered_scene()).shades;
+    assert!(
+        shades >= 64,
+        "the layers and their splats vary the terrain from pixel to pixel: {shades} shades"
+    );
+}
+
+#[test]
+fn the_game_shades_the_baked_material_pages_as_the_stock_terrain_does() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let paged = compare("deferred_terrain_pages", &paged_scene());
+    let [stock, game] = paged.resident;
+    assert!(
+        stock > 0 && game == stock,
+        "the game stages the pages the stock terrain does: {stock} and {game} resident"
+    );
+    assert!(
+        paged.shades >= 16,
+        "the baked pages vary the terrain from pixel to pixel: {} shades",
+        paged.shades
+    );
+    let composed = compare("deferred_terrain_layered", &layered_scene());
+    assert_ne!(
+        paged.image, composed.image,
+        "the frame is shaded from the baked pages, not from the composed layers"
     );
 }

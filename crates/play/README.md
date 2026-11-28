@@ -157,6 +157,8 @@ The path is `PlayerLaunch::globals` to `PreparedPlayer::globals` to `PlayerGpu::
 `play --player DATA --screen FRAME:FILE.png` runs the window's driver without a window.
 `play_player_windowless` makes the viewer's `SharedGpu` (`SharedGpu::headless`, so there is no event loop and no display), builds `PlayerGpu` on its device with `window_gpu` and `SharedDevice`, and plays the scene in `RetainedHost::windowless` with the same `PlayerRetainedDriver` and `WindowScript` that `play_player_window` runs, so there is one path from the world to a captured frame.
 The loop calls `WindowlessRetained::frame` and `poll` until the script closes the session, and fails when no frame is submitted for five minutes or a capture does not arrive in that time.
+
+The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
 The viewer renders at a fixed time (`RenderClock::Fixed`), so a frame does not depend on the wall clock.
 
 Frame N is the image after game frame N.

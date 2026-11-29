@@ -23,8 +23,11 @@ fn rebuilds_after(
 fn unchanged_views_reuse_their_selection_until_an_input_changes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(
         context.device(),
         context.submission(),

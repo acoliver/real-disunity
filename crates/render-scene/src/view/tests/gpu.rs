@@ -71,7 +71,7 @@ fn required_gpu_landmarks_match_camera_queries_and_resize() {
     eprintln!("resolved camera GPU: {:?}", context.adapter().get_info());
     let pipelines = ScenePipelines::new(
         context.device(),
-        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
     )
     .unwrap();
     let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -133,7 +133,7 @@ fn required_gpu_shared_resolver_matches_pixels_for_lenses_and_handedness() {
     eprintln!("shared resolver GPU: {:?}", context.adapter().get_info());
     let pipelines = ScenePipelines::new(
         context.device(),
-        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
     )
     .unwrap();
     let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();

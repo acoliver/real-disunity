@@ -9,19 +9,18 @@ fn prepare(
     context: &GpuContext,
     gpu: &mut SceneGpu,
     pipelines: &ScenePipelines,
-    renderer: &mut crate::compositor::FrameRenderer,
-    target: &OffscreenTarget,
+    scheduler: &mut SceneScheduler,
 ) -> PreparedFrame {
     context
         .submission()
         .prepare(context.device(), |encoder, _| {
-            renderer.encoding().encode_scene(
+            scheduler.renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
                 PrefixScene { gpu, pipelines },
                 crate::compositor::ColorDepth {
-                    color: &target.color_attachment(),
-                    depth: &target.depth_attachment(),
+                    color: &scheduler.color,
+                    depth: &scheduler.depth,
                 },
                 frame_from(pose()),
             )
@@ -34,16 +33,18 @@ fn cancelling_resident_uploads_preserves_pending_edits_until_submission() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    let target = retained_target(&context);
-    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
+    let mut scheduler = SceneScheduler::new(&context, retained_target(&context).viewport());
     let handle = gpu.instance_handles().next().unwrap();
     gpu.set_instance_transform(handle, moved(1234)).unwrap();
     let pending = pending_ranges(&gpu);
-    let frame = prepare(&context, &mut gpu, &pipelines, &mut renderer, &target);
+    let frame = prepare(&context, &mut gpu, &pipelines, &mut scheduler);
     assert_eq!(gpu.current_frame(), None);
     assert_eq!(
         gpu.instances
@@ -57,7 +58,7 @@ fn cancelling_resident_uploads_preserves_pending_edits_until_submission() {
     assert_busy(&context, &mut gpu, &pipelines);
     frame.cancel();
     assert_eq!(gpu.current_frame(), None);
-    let frame = prepare(&context, &mut gpu, &pipelines, &mut renderer, &target);
+    let frame = prepare(&context, &mut gpu, &pipelines, &mut scheduler);
     drop(frame);
     assert_eq!(
         gpu.instances
@@ -68,7 +69,7 @@ fn cancelling_resident_uploads_preserves_pending_edits_until_submission() {
             .pending_ranges(),
         pending
     );
-    let submitted = prepare(&context, &mut gpu, &pipelines, &mut renderer, &target)
+    let submitted = prepare(&context, &mut gpu, &pipelines, &mut scheduler)
         .submit()
         .unwrap();
     assert!(gpu.current_frame().is_some());
@@ -81,7 +82,7 @@ fn cancelling_resident_uploads_preserves_pending_edits_until_submission() {
             .pending_ranges()
             .is_empty()
     );
-    let next = prepare(&context, &mut gpu, &pipelines, &mut renderer, &target);
+    let next = prepare(&context, &mut gpu, &pipelines, &mut scheduler);
     next.cancel();
     context
         .device()
@@ -133,13 +134,16 @@ fn cancelled_camera_does_not_change_a_later_resident_draw() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let mut target = retained_target(&context);
-    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
-    prepare(&context, &mut gpu, &pipelines, &mut renderer, &target)
+    let mut scheduler = SceneScheduler::new(&context, target.viewport());
+    prepare(&context, &mut gpu, &pipelines, &mut scheduler)
         .submit()
         .unwrap();
     let expected = target.render(&context, &mut gpu, &pipelines).unwrap();
@@ -150,7 +154,7 @@ fn cancelled_camera_does_not_change_a_later_resident_draw() {
     let cancelled = context
         .submission()
         .prepare(context.device(), |encoder, _| {
-            renderer.encoding().encode_scene(
+            scheduler.renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
                 PrefixScene {
@@ -158,8 +162,8 @@ fn cancelled_camera_does_not_change_a_later_resident_draw() {
                     pipelines: &pipelines,
                 },
                 crate::compositor::ColorDepth {
-                    color: &target.color_attachment(),
-                    depth: &target.depth_attachment(),
+                    color: &scheduler.color,
+                    depth: &scheduler.depth,
                 },
                 camera,
             )
@@ -224,13 +228,15 @@ fn owned_statistics_can_be_retained_across_publication() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    let target = retained_target(&context);
-    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
-    let prepared = prepare(&context, &mut gpu, &pipelines, &mut renderer, &target);
+    let mut scheduler = SceneScheduler::new(&context, retained_target(&context).viewport());
+    let prepared = prepare(&context, &mut gpu, &pipelines, &mut scheduler);
     let previous = gpu.view_stats();
     let shadow = gpu.shadow_view_stats();
     prepared.submit().unwrap();
@@ -278,8 +284,11 @@ fn abandoned_standalone_draw_does_not_publish_selection() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     gpu.set_frame(context.queue(), frame_from(pose()));
@@ -325,8 +334,11 @@ fn foreign_raw_draw_does_not_publish_with_another_encoders_submission() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     gpu.set_frame(context.queue(), frame_from(pose()));

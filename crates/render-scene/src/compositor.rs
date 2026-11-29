@@ -116,7 +116,6 @@ pub(crate) use game::declaring_stock;
 pub use game::prepass_writes_frame_depth;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
-use output::FrameOutput;
 pub use output::FrameProfile;
 pub(crate) use stock_plan::SceneInputs;
 pub(crate) use stock_plan::ShadowSchedule;
@@ -129,7 +128,6 @@ use worldrunner_render_post::AttachmentDeclaration;
 use worldrunner_render_post::AttachmentLoad;
 use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::BorrowedFeature;
-use worldrunner_render_post::CopyOutput;
 use worldrunner_render_post::FrameConfig;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::MsaaSamples;
@@ -139,11 +137,24 @@ use worldrunner_render_post::PostError;
 use worldrunner_render_post::PostResolve;
 use worldrunner_render_post::Resources;
 
+/// What a constructor decides for a renderer; [`FrameRenderer::assemble`] fills in the rest.
+struct Assembly {
+    contour_format: wgpu::TextureFormatFeatures,
+    output_format: wgpu::TextureFormat,
+    config: FrameConfig,
+    factory: worldrunner_render_post::ToneMapOutput,
+    post: worldrunner_render_post::HdrPostSettings,
+    ssao_requested: Option<worldrunner_render_plan::SceneSsao>,
+    ssr_requested: Option<worldrunner_render_plan::SceneSsr>,
+    ssao: Option<crate::scene_metadata::SceneMetadata>,
+    depth: worldrunner_render_post::SceneDepth,
+}
+
 /// Retained executor for transaction-bound composition. Submission belongs to the host.
 /// Select an admitted slot before preparation and reuse it only after completion.
 /// Encoding requires the authority-owned encoder. Cancellation discards publication.
 pub struct FrameRenderer {
-    chain: PostChain<FrameOutput>,
+    chain: PostChain<worldrunner_render_post::ToneMapOutput>,
     contours: crate::contours::Targets,
     contour_format: wgpu::TextureFormatFeatures,
     overlay: overlay::OverlayStage,
@@ -212,29 +223,51 @@ impl FrameRenderer {
         self.frame_slot = slot;
         self.snapshot_ready.borrow_mut()[slot] = crate::water::planning::SnapshotRequest::default();
     }
+    /// A pass scheduler for callers that draw into attachments of their own.
+    ///
+    /// Its output is the HDR tone stage at the unit exposure `Clamp` curve, over a 1x1
+    /// `Rgba16Float` scene, so the exposure of a frame it prepares must be `1.0`. A caller that
+    /// draws through the renderer's scene attachments builds one with [`Self::hdr`].
     pub fn new(device: &wgpu::Device) -> Self {
-        Self::with_output(
-            device,
-            FrameConfig::new([1, 1], crate::offscreen::OffscreenTarget::COLOR_FORMAT, 1),
+        let factory = worldrunner_render_post::ToneMapOutput::new(
             crate::offscreen::OffscreenTarget::COLOR_FORMAT,
+            1.0,
+            worldrunner_render_post::ToneMap::Clamp,
+        )
+        .expect("unit exposure with a display curve");
+        Self::assemble(
+            device,
+            Assembly {
+                contour_format: crate::contours::FORMAT
+                    .guaranteed_format_features(device.features()),
+                output_format: crate::offscreen::OffscreenTarget::COLOR_FORMAT,
+                config: FrameConfig::new(
+                    [1, 1],
+                    crate::offscreen::OffscreenTarget::SCENE_FORMAT,
+                    1,
+                ),
+                factory,
+                post: worldrunner_render_post::HdrPostSettings::default(),
+                ssao_requested: None,
+                ssr_requested: None,
+                ssao: None,
+                depth: worldrunner_render_post::SceneDepth::Independent,
+            },
         )
         .expect("stock frame contract")
     }
-    pub fn with_output(
-        device: &wgpu::Device,
-        config: FrameConfig,
-        output_format: wgpu::TextureFormat,
-    ) -> Result<Self, worldrunner_render_post::PostError> {
+    /// The renderer every constructor shares: the frame's state at rest around its post chain.
+    fn assemble(device: &wgpu::Device, parts: Assembly) -> Result<Self, PostError> {
         Ok(Self {
             contours: crate::contours::Targets::default(),
-            contour_format: crate::contours::FORMAT.guaranteed_format_features(device.features()),
+            contour_format: parts.contour_format,
             overlay: overlay::OverlayStage::default(),
-            output_format,
+            output_format: parts.output_format,
             environment_conventions: [None; 2],
-            ssao: None,
+            ssao: parts.ssao,
             ssr: None,
-            ssao_requested: None,
-            ssr_requested: None,
+            ssao_requested: parts.ssao_requested,
+            ssr_requested: parts.ssr_requested,
             plan_cache: std::rc::Rc::default(),
             game: game::Installed::default(),
             game_camera: FrameCameraHandle::default(),
@@ -246,7 +279,7 @@ impl FrameRenderer {
             snapshot_ready: std::rc::Rc::default(),
             frame_slot: 0,
             clear_color: wgpu::Color::BLACK,
-            post_requested: worldrunner_render_post::HdrPostSettings::default(),
+            post_requested: parts.post,
             elapsed_seconds: 0.0,
             selected_time: None,
             receiver_gradients: ReceiverGradientReservation::Opposing,
@@ -259,10 +292,10 @@ impl FrameRenderer {
             temporal: std::rc::Rc::default(),
             chain: PostChain::new(
                 device,
-                config,
+                parts.config,
                 Resources::default(),
-                FrameOutput::Copy(CopyOutput::new(device, output_format)),
-                worldrunner_render_post::SceneDepth::Independent,
+                parts.factory,
+                parts.depth,
             )?,
         })
     }
@@ -506,20 +539,19 @@ impl FrameRenderer {
     ) -> Result<(), PostError> {
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
             .map_err(FrameError::from)?;
-        if let FrameOutput::Hdr(factory) = self.chain.factory() {
-            factory.prepare_effects(
-                encoder,
-                self.frame_slot,
-                self.frame_delta,
-                self.exposure_reset.get(),
-            )?;
-            self.prepare_taa(factory, encoder)?;
-            let reset = self.exposure_reset.clone();
-            publication::encode(encoder, &reset.clone(), move || {
-                reset.set(false);
-            })
-            .map_err(FrameError::from)?;
-        }
+        let factory = self.chain.factory();
+        factory.prepare_effects(
+            encoder,
+            self.frame_slot,
+            self.frame_delta,
+            self.exposure_reset.get(),
+        )?;
+        self.prepare_taa(factory, encoder)?;
+        let reset = self.exposure_reset.clone();
+        publication::encode(encoder, &reset.clone(), move || {
+            reset.set(false);
+        })
+        .map_err(FrameError::from)?;
         self.encode_resolve(encoder);
         self.chain.encode(encoder, output);
         self.overlay.encode(encoder, output);

@@ -4,7 +4,7 @@
 use crate::compositor::PrefixScene;
 use glam::Vec3;
 use worldrunner_render_plan::simulation::SpriteTextures;
-use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef};
+use worldrunner_render_post::{AttachmentView, ResourceRef};
 use worldrunner_world_simulation::presentation::extraction::{
     WorldRenderPlan, append_ui, extract_world,
 };
@@ -140,10 +140,13 @@ fn compositor(
     contribution: &WorldSceneContribution,
 ) -> Vec<u8> {
     let size = [SIZE, SIZE];
-    let mut renderer = FrameRenderer::with_output(
-        context.device(),
-        FrameConfig::new(size, SPRITE, samples),
+    let mut renderer = FrameRenderer::hdr(
+        context,
+        size,
         SPRITE,
+        samples,
+        worldrunner_render_post::ToneMap::Clamp,
+        None,
     )
     .unwrap();
     let [r, g, b, a] = contribution.clear;
@@ -174,27 +177,29 @@ fn compositor(
             FrameUniform::unlit(&contribution.view),
         )
         .unwrap();
-    renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
-    Readback::new(
+    let mut output = crate::offscreen::OffscreenTarget::new(
         context.device(),
-        FrameConfig::new(size, SPRITE, 1),
-        1_000_000,
+        crate::view::Viewport {
+            width: size[0],
+            height: size[1],
+        },
     )
-    .unwrap()
-    .read(
-        context.device(),
-        context.submission(),
-        renderer.targets().texture(),
-    )
-    .unwrap()
+    .unwrap();
+    renderer
+        .encode_output(&mut encoder, output.color_view())
+        .unwrap();
+    output.encode_readback(&mut encoder).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    output.read_encoded(context, submission).unwrap().pixels
 }
 
 pub(super) fn captures(context: &GpuContext, name: &str, frame: &WorldSceneContribution) {
     for samples in [1, 4] {
-        let pipelines =
-            ScenePipelines::new(context.device(), ScenePipelineOptions::new(SPRITE, samples))
-                .unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, samples),
+        )
+        .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
         gpu.set_dynamic_contribution(
             context.device(),

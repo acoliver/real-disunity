@@ -119,10 +119,15 @@ fn shown(
             .set_ui_overlay(device, context.submission(), overlay, targets)
             .unwrap();
     }
-    let config =
-        worldrunner_render_post::FrameConfig::new([SIDE, SIDE], OffscreenTarget::COLOR_FORMAT, 1);
-    let mut renderer =
-        FrameRenderer::with_output(device, config, OffscreenTarget::COLOR_FORMAT).unwrap();
+    let mut renderer = FrameRenderer::hdr(
+        context,
+        [SIDE, SIDE],
+        OffscreenTarget::COLOR_FORMAT,
+        1,
+        worldrunner_render_post::ToneMap::Clamp,
+        None,
+    )
+    .unwrap();
     renderer.prepare_scene_inputs(device, &scene);
     renderer.overlay.prepare_depth(device, None, &frame());
     let mut target = OffscreenTarget::new(

@@ -11,17 +11,21 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 3);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let mut target = target(&context);
     let handles: Vec<_> = gpu.instance_handles().collect();
     gpu.set_instance_visible(handles[1], false).unwrap();
     let frame = frame_from(pose());
-    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
+    let mut scheduler = SceneScheduler::new(&context, target.viewport());
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    renderer
+    scheduler
+        .renderer
         .encoding()
         .encode_scene(
             context.device(),
@@ -31,8 +35,8 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
                 pipelines: &pipelines,
             },
             crate::compositor::ColorDepth {
-                color: &target.color_attachment(),
-                depth: &target.depth_attachment(),
+                color: &scheduler.color,
+                depth: &scheduler.depth,
             },
             frame,
         )
@@ -95,8 +99,11 @@ fn draw_statistics_classify_impostors_and_count_lod_material_slots() {
     use worldrunner_render_plan::SceneFadeDirection;
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let impostor = super::fade_handoff::handoff_scene(true, true, &[SceneFadeDirection::Keep]);
     let cases = [
         (

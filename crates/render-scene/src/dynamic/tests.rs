@@ -21,7 +21,7 @@ impl Fixture {
             .expect("actual GPU required");
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
         )
         .unwrap();
         let gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();

@@ -230,8 +230,8 @@ fn gpu_stock_sdsm_capture_and_interactive_latency_render_the_adopted_fit() {
     let source = scene(&[[0, 0, 1_000]], 600_000, None);
     let view = view();
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
-    let mut renderer = shadowed(&context, &source, settings()).unwrap();
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let mut renderer = shadowed_hdr(&context, &source, settings()).unwrap();
+    let mut scheduler = HdrScheduler::new(&context, &source, &view);
     let mut outputs = Vec::new();
     for adoption in [
         AdoptionPolicy::SameFrameCapture,
@@ -249,14 +249,7 @@ fn gpu_stock_sdsm_capture_and_interactive_latency_render_the_adopted_fit() {
                 }),
             )
             .unwrap();
-        let fit = adopted_stock_fit(
-            &mut renderer,
-            &mut scheduler,
-            &context,
-            &view,
-            &target,
-            adoption,
-        );
+        let fit = adopted_stock_fit(&mut renderer, &mut scheduler, (&context, &view), adoption);
         assert_eq!(fit.source_frame, 10);
         assert_eq!(
             fit.adopted_frame,
@@ -269,11 +262,10 @@ fn gpu_stock_sdsm_capture_and_interactive_latency_render_the_adopted_fit() {
         assert!(
             matches!(fit.depth, DepthRange::Receivers { near, far } if near > 0.1 && far < 100.0)
         );
-        let actual = target.read_rgba8(&context).unwrap();
+        let actual = scheduler.read(&context, &mut target);
         assert_fitted_pixels(
             (&mut renderer, &mut scheduler),
-            &context,
-            &view,
+            (&context, &view),
             &mut target,
             fit,
             &actual,
@@ -290,8 +282,7 @@ fn gpu_stock_sdsm_capture_and_interactive_latency_render_the_adopted_fit() {
     let baseline = capture_scene(&context, &source, &view).unwrap();
     assert_shadow(&outputs[0], &baseline, Vec3::new(-0.75, 0.0, 0.0));
     renderer.set_depth_fitting(&context, None).unwrap();
-    render_target(&mut renderer, &mut scheduler, &context, &view, &target).unwrap();
-    let disabled = target.read_rgba8(&context).unwrap();
+    let disabled = scheduler.render(&mut renderer, &context, &view, &mut target);
     assert_eq!(
         disabled.pixels,
         capture_scene_shadowed(&context, &source, &view, settings())
@@ -302,10 +293,8 @@ fn gpu_stock_sdsm_capture_and_interactive_latency_render_the_adopted_fit() {
 
 fn adopted_stock_fit(
     renderer: &mut ShadowedScene,
-    scheduler: &mut crate::compositor::FrameRenderer,
-    context: &GpuContext,
-    view: &SceneView,
-    target: &OffscreenTarget,
+    scheduler: &mut HdrScheduler,
+    (context, view): (&GpuContext, &SceneView),
     adoption: crate::shadows::sdsm::AdoptionPolicy,
 ) -> crate::shadows::sdsm::AdoptedFit {
     use crate::shadows::sdsm::AdoptionPolicy;
@@ -314,15 +303,15 @@ fn adopted_stock_fit(
             context,
             view,
             crate::compositor::ColorDepth {
-                color: &target.color_attachment(),
-                depth: &target.depth_attachment(),
+                color: &scheduler.color,
+                depth: &scheduler.depth,
             },
             crate::shadows::sdsm::HostFrame {
                 source_frame: Some(10),
                 same_frame_capture: false,
                 terms: &[],
             },
-            scheduler,
+            &mut scheduler.frame,
         )
         .unwrap();
     if adoption == AdoptionPolicy::SameFrameCapture {
@@ -343,15 +332,15 @@ fn adopted_stock_fit(
                     context,
                     view,
                     crate::compositor::ColorDepth {
-                        color: &target.color_attachment(),
-                        depth: &target.depth_attachment()
+                        color: &scheduler.color,
+                        depth: &scheduler.depth
                     },
                     crate::shadows::sdsm::HostFrame {
                         source_frame: Some(11),
                         same_frame_capture: false,
                         terms: &[]
                     },
-                    scheduler
+                    &mut scheduler.frame
                 )
                 .unwrap()
                 .is_none()
@@ -361,15 +350,15 @@ fn adopted_stock_fit(
                 context,
                 view,
                 crate::compositor::ColorDepth {
-                    color: &target.color_attachment(),
-                    depth: &target.depth_attachment(),
+                    color: &scheduler.color,
+                    depth: &scheduler.depth,
                 },
                 crate::shadows::sdsm::HostFrame {
                     source_frame: Some(12),
                     same_frame_capture: false,
                     terms: &[],
                 },
-                scheduler,
+                &mut scheduler.frame,
             )
             .unwrap()
             .unwrap()
@@ -377,9 +366,8 @@ fn adopted_stock_fit(
 }
 
 fn assert_fitted_pixels(
-    (renderer, scheduler): (&mut ShadowedScene, &mut crate::compositor::FrameRenderer),
-    context: &GpuContext,
-    view: &SceneView,
+    (renderer, scheduler): (&mut ShadowedScene, &mut HdrScheduler),
+    (context, view): (&GpuContext, &SceneView),
     target: &mut OffscreenTarget,
     fit: crate::shadows::sdsm::AdoptedFit,
     actual: &RgbaImage,
@@ -389,16 +377,23 @@ fn assert_fitted_pixels(
         .prepare(context.device(), |encoder, _| {
             encode_depth_fitted(
                 renderer,
-                scheduler,
+                &mut scheduler.frame,
                 (context, view),
-                (&target.color_attachment(), &target.depth_attachment()),
+                (&scheduler.color, &scheduler.depth),
                 encoder,
                 (fit, policy()),
-            )
+            )?;
+            scheduler
+                .frame
+                .encode_output(encoder, target.color_view())?;
+            target.encode_readback(encoder)?;
+            Ok::<_, ShadowError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
-    assert_eq!(actual.pixels, target.read_rgba8(context).unwrap().pixels);
+    let image = target
+        .read_encoded(context, prepared.submit().unwrap())
+        .unwrap();
+    assert_eq!(actual.pixels, image.pixels);
 }
 
 #[test]

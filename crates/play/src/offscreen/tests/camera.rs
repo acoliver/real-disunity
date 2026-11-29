@@ -122,16 +122,18 @@ fn depth_runs_from_w_at_the_near_plane_to_0_at_the_far_plane() {
 }
 
 #[test]
-fn the_projection_times_the_view_is_the_view_projection() {
-    // A shader that pairs `glstate_matrix_projection` with the view must land where
-    // `unity_MatrixVP` does, or it would draw with another clip Y or depth direction.
+fn the_projection_times_the_view_is_the_view_projection_with_opengl_clip_y() {
+    // `glstate_matrix_projection` keeps the reversed depth of `unity_MatrixVP` and only undoes
+    // its Y negation: a shader that builds its screen coordinate from the clip position it gets
+    // through this matrix expects OpenGL's Y.
     let rotation = Quat::from_rotation_y(0.4) * Quat::from_rotation_x(-0.7);
     let view = view(perspective_90(), Vec3::new(1.0, 2.0, 3.0), rotation);
     let layer = camera_layer(&view, [16, 9]);
     let point = [4.0, -1.0, 9.0, 1.0];
-    let through_view = transform(&matrix(&layer, VIEW), point);
-    assert_close(
-        &transform(&matrix(&layer, PROJECTION), through_view),
-        &transform(&matrix(&layer, VIEW_PROJECTION), point),
+    let through_view = transform(
+        &matrix(&layer, PROJECTION),
+        transform(&matrix(&layer, VIEW), point),
     );
+    let [x, y, z, w] = transform(&matrix(&layer, VIEW_PROJECTION), point);
+    assert_close(&through_view, &[x, -y, z, w]);
 }

@@ -406,8 +406,7 @@ mod tests {
             .push_error_scope(wgpu::ErrorFilter::Validation);
         let scene = crate::renderer::ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba16Float,
-            1,
+            crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
         )
         .unwrap();
         let family = scene.object_context().family();

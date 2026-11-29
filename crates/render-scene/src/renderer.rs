@@ -106,97 +106,64 @@ pub struct ScenePipelines {
     specialization: specular::Specialization,
 }
 
+/// What one set of [`ScenePipelines`] is built for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScenePipelineOptions {
+    /// Format of the colour target the pipelines draw into.
+    pub color_format: TextureFormat,
+    /// Sample count of the colour and depth attachments.
+    pub samples: u32,
+    /// Whether the draws read the ambient-occlusion layout of a scene with SSAO and no SSR.
+    /// Refused unless `color_format` is `Rgba16Float`.
+    pub ssao: bool,
+    /// Whether object and terrain draws also write the object-motion residual to a second
+    /// `Rg16Float` colour target, for a frame renderer with TAA resident.
+    ///
+    /// The pass drawing with such pipelines must bind the frame renderer's velocity attachment,
+    /// which [`crate::compositor::FrameEncoding::encode_scene`] does; other passes cannot use
+    /// them. With `ssao` set, the SSAO metadata prepass keeps its own pipelines and writes no
+    /// velocity.
+    pub taa_velocity: bool,
+}
+
+impl ScenePipelineOptions {
+    /// Pipelines for `color_format` and `samples` with neither SSAO nor velocity.
+    #[must_use]
+    pub const fn new(color_format: TextureFormat, samples: u32) -> Self {
+        Self {
+            color_format,
+            samples,
+            ssao: false,
+            taa_velocity: false,
+        }
+    }
+}
+
 impl ScenePipelines {
-    /// Builds shared layouts and terrain pipelines for one colour target format and sample
-    /// count, refused when the device cannot render that pair.
+    /// Builds shared layouts and terrain pipelines for `options`, refused when the device cannot
+    /// render its colour format and sample count, or when SSAO is asked for in a format other
+    /// than `Rgba16Float`.
     ///
     /// Material variants are shared and compiled on demand. Relief variants
     /// must not add shader compilation cost to scenes that never use them.
     pub fn new(
         device: &Device,
-        color_format: TextureFormat,
-        samples: u32,
+        options: ScenePipelineOptions,
     ) -> Result<Self, worldrunner_render_post::PostError> {
-        worldrunner_render_post::FrameConfig::new([1, 1], color_format, samples)
-            .validate_device(device)?;
-        Ok(Self::with_environment(
-            device,
-            SceneTarget {
-                format: color_format,
-                samples,
-            },
-            ENVIRONMENT_WGSL,
-            TERRAIN_WGSL,
-            None,
-        ))
-    }
-
-    /// Pipelines whose object and terrain draws also write the object-motion residual to a
-    /// second `Rg16Float` colour target, for a frame renderer with TAA resident.
-    ///
-    /// The pass drawing with them must bind the frame renderer's velocity attachment, which
-    /// [`crate::compositor::FrameEncoding::encode_scene`] does; other passes cannot use these pipelines.
-    pub fn with_taa_velocity(
-        device: &Device,
-        color_format: TextureFormat,
-        samples: u32,
-    ) -> Result<Self, worldrunner_render_post::PostError> {
-        worldrunner_render_post::FrameConfig::new([1, 1], color_format, samples)
-            .validate_device(device)?;
-        Ok(Self::with_environment(
-            device,
-            SceneTarget {
-                format: color_format,
-                samples,
-            },
-            &crate::velocity::object_source(ENVIRONMENT_WGSL),
-            &crate::velocity::terrain_source(TERRAIN_WGSL),
-            None,
-        ))
-    }
-
-    /// Whether these pipelines write the velocity target.
-    #[must_use]
-    pub const fn writes_velocity(&self) -> bool {
-        self.velocity
-    }
-
-    pub fn with_ssao(
-        device: &Device,
-        format: TextureFormat,
-        samples: u32,
-    ) -> Result<Self, worldrunner_render_post::PostError> {
-        Self::ambient(device, (format, samples), false)
-    }
-
-    /// [`Self::with_ssao`] pipelines whose object and terrain draws also write the object-motion
-    /// residual, for a frame renderer with TAA resident and SSAO without SSR.
-    ///
-    /// The SSAO metadata prepass keeps its own pipelines and writes no velocity. The pass drawing
-    /// with these pipelines must bind the frame renderer's velocity attachment, which
-    /// [`crate::compositor::FrameEncoding::encode_scene`] does.
-    pub fn with_ssao_taa_velocity(
-        device: &Device,
-        format: TextureFormat,
-        samples: u32,
-    ) -> Result<Self, worldrunner_render_post::PostError> {
-        Self::ambient(device, (format, samples), true)
-    }
-
-    fn ambient(
-        device: &Device,
-        (format, samples): (TextureFormat, u32),
-        velocity: bool,
-    ) -> Result<Self, worldrunner_render_post::PostError> {
-        if format != TextureFormat::Rgba16Float {
+        let ScenePipelineOptions {
+            color_format,
+            samples,
+            ssao,
+            taa_velocity,
+        } = options;
+        if ssao && color_format != TextureFormat::Rgba16Float {
             return Err(worldrunner_render_post::PostError::UnsupportedProfile(
                 "SSAO requires HDR",
             ));
         }
-        worldrunner_render_post::FrameConfig::new([1, 1], format, samples)
+        worldrunner_render_post::FrameConfig::new([1, 1], color_format, samples)
             .validate_device(device)?;
-        let layout = crate::ssao::ambient_layout(device);
-        let (object, terrain) = if velocity {
+        let (object, terrain) = if taa_velocity {
             (
                 crate::velocity::object_source(ENVIRONMENT_WGSL),
                 crate::velocity::terrain_source(TERRAIN_WGSL),
@@ -204,14 +171,30 @@ impl ScenePipelines {
         } else {
             (ENVIRONMENT_WGSL.to_owned(), TERRAIN_WGSL.to_owned())
         };
+        let target = SceneTarget {
+            format: color_format,
+            samples,
+        };
+        if !ssao {
+            return Ok(Self::with_environment(
+                device, target, &object, &terrain, None,
+            ));
+        }
+        let layout = crate::ssao::ambient_layout(device);
         Ok(Self::with_screen_space(
             device,
-            SceneTarget { format, samples },
+            target,
             &crate::ssao::ambient_source(&object),
             &crate::ssao::ambient_source(&terrain),
             None,
             Some(&layout),
         ))
+    }
+
+    /// Whether these pipelines write the velocity target.
+    #[must_use]
+    pub const fn writes_velocity(&self) -> bool {
+        self.velocity
     }
 
     pub(crate) fn with_environment(

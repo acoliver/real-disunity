@@ -843,7 +843,7 @@ bias remains in world metres.
 `FrameRenderer::hdr` compiles a fixed scene-exposure profile into the retained
 post executor. Its scene target is `Rgba16Float`; choose one or four samples.
 Object, masked and terrain receiver pipelines must use the same colour attachment
-and sample count (`ScenePipelines::new` or `ShadowedScene::new` with a `ShadowedTarget`).
+and sample count (`ScenePipelines::new` with a `ScenePipelineOptions` or `ShadowedScene::new` with a `ShadowedTarget`).
 Shadow depth arrays stay single-sample. `FrameTargets::depth` supplies the matching
 camera depth attachment. Resizing builds colour, depth and output bindings before
 replacing the live generation; a rejected extent leaves the old generation usable.
@@ -908,7 +908,7 @@ whether the history is valid. `TemporalView::to_bytes` is a separate 176-byte bl
 uploads for the frame slot. Draw into `targets().depth()` while TAA is resident. The 336-byte scene block keeps its layout, so with jitter on only its first sixty-four
 bytes change.
 
-Velocity pipelines (`ScenePipelines::with_taa_velocity`) also write the motion of moving instances. Each instance batch keeps a previous-transform buffer with the instance-buffer layout, bound as a third vertex buffer at locations 12 to 15 of velocity variants only. An edited slot uses its last completed colour transform as previous; added or reused slots start equal to current. After a completed frame, an untouched slot converges to previous equal to current. A submitted metadata prefix may upload current and previous GPU bytes, while its refused colour suffix leaves the CPU history and reset obligations pending for the retry. Cancelling an unsubmitted preparation changes neither GPU buffer. Billboards and impostors do not yet follow their transform.
+Velocity pipelines (`ScenePipelines::new` with `ScenePipelineOptions::taa_velocity` set) also write the motion of moving instances. Each instance batch keeps a previous-transform buffer with the instance-buffer layout, bound as a third vertex buffer at locations 12 to 15 of velocity variants only. An edited slot uses its last completed colour transform as previous; added or reused slots start equal to current. After a completed frame, an untouched slot converges to previous equal to current. A submitted metadata prefix may upload current and previous GPU bytes, while its refused colour suffix leaves the CPU history and reset obligations pending for the retry. Cancelling an unsubmitted preparation changes neither GPU buffer. Billboards and impostors do not yet follow their transform.
 
 Object-motion passes reject skinned geometry with `ProgramError::UnsupportedState`,
 because it has no previous-pose representation. [The skinning regression](src/draw/tests/skinning.rs)
@@ -939,7 +939,7 @@ also discards depth-fitting evidence, contraction filters and retained cascade m
 and `render_depth_fitted_host`.
 Exposure adaptation has its separate `reset_exposure()` operation.
 
-Velocity. `ScenePipelines::with_taa_velocity` builds pipelines whose object and terrain draws also
+Velocity. `ScenePipelines::new` with `ScenePipelineOptions::taa_velocity` set builds pipelines whose object and terrain draws also
 write the wind residual to the `Rg16Float` velocity attachment that `FrameTargets` allocates only
 while TAA is resident (enabling TAA with `ConfiguredFrameRenderer::reconfigure` allocates it and
 dropping TAA releases it). Every other pipeline drawn into the opaque pass lists the attachment
@@ -954,7 +954,7 @@ reflection targets, which costs 3 x 8 + 4 = 28 bytes per sample on an HDR target
 compares that with the device's `max_color_attachment_bytes_per_sample` (32 by default); when it
 does not fit the pipelines keep three targets and the resolve uses the camera reprojection. The SSR
 attachments are inserted ahead of the velocity attachment so the locations line up in both cases.
-SSAO-only scenes on `ScenePipelines::with_ssao` do not write velocity.
+SSAO-only scenes (`ScenePipelineOptions::ssao` set, `taa_velocity` clear) do not write velocity.
 
 Jitter alone makes the image shimmer. Enable it only with the resolve, or in tests.
 

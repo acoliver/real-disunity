@@ -5,6 +5,7 @@ use crate::draw::PreparedScene;
 use crate::draw::{
     EffectEnabled, ObjectDraws, ObjectRecording, PassExecution, PassInstallation, ReceiverBinding,
 };
+use crate::renderer::ScenePipelineOptions;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
 use worldrunner_render_post::ToneMap;
@@ -63,8 +64,11 @@ fn unshadowed(
     source: &RenderScene,
     frame: &mut FrameRenderer,
 ) -> crate::draw::SsaoStatistics {
-    let pipelines =
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), source, &pipelines).unwrap();
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),
@@ -201,9 +205,12 @@ fn skipped_frame(context: &GpuContext, resident: &mut ShadowedScene, frame: &mut
     } else {
         crate::renderer::depth::DepthMode::Independent
     };
-    let pipelines = ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, 1)
-        .unwrap()
-        .for_depth(depth_mode);
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap()
+    .for_depth(depth_mode);
     let mut pass = PassDeclaration::new(PassSlot::Opaque);
     pass.color = Some(frame.color_attachment(color.resource(), &color));
     pass.depth = Some(crate::compositor::attachment(

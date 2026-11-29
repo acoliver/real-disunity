@@ -1,5 +1,6 @@
 use super::tests::{context, read};
 use crate::compositor::PrefixScene;
+use crate::renderer::ScenePipelineOptions;
 use crate::test_support::upload_scene;
 use crate::{compositor::FrameRenderer, renderer::ScenePipelines};
 use worldrunner_render_plan::*;
@@ -47,9 +48,20 @@ fn render(reflections: Option<bool>, velocity: bool, capture: bool) -> Vec<u8> {
     )
     .unwrap();
     let pipelines = if velocity {
-        ScenePipelines::with_taa_velocity(device, wgpu::TextureFormat::Rgba16Float, 1).unwrap()
+        ScenePipelines::new(
+            device,
+            ScenePipelineOptions {
+                taa_velocity: true,
+                ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+            },
+        )
+        .unwrap()
     } else {
-        ScenePipelines::new(device, wgpu::TextureFormat::Rgba16Float, 1).unwrap()
+        ScenePipelines::new(
+            device,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+        )
+        .unwrap()
     };
     let mut gpu = upload_scene(device, context.submission(), &scene, &pipelines).unwrap();
     let color = AttachmentView::new(

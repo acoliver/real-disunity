@@ -131,9 +131,16 @@ fn pipelines(
 ) -> ScenePipelines {
     let device = context.device();
     if feature == Feature::Ssao && variant.feature_on {
-        ScenePipelines::with_ssao(device, HDR, samples.count()).unwrap()
+        ScenePipelines::new(
+            device,
+            ScenePipelineOptions {
+                ssao: true,
+                ..ScenePipelineOptions::new(HDR, samples.count())
+            },
+        )
+        .unwrap()
     } else {
-        ScenePipelines::new(device, HDR, samples.count()).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(HDR, samples.count())).unwrap()
     }
 }
 

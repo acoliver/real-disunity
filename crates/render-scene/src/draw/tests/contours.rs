@@ -165,9 +165,20 @@ impl Rig {
     fn new(context: &GpuContext, source: &RenderScene, samples: u32) -> Self {
         let device = context.device();
         let pipelines = if source.effects().unwrap().ssao().is_some() {
-            ScenePipelines::with_ssao(device, TextureFormat::Rgba16Float, samples).unwrap()
+            ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    ssao: true,
+                    ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, samples)
+                },
+            )
+            .unwrap()
         } else {
-            ScenePipelines::new(device, TextureFormat::Rgba16Float, samples).unwrap()
+            ScenePipelines::new(
+                device,
+                ScenePipelineOptions::new(TextureFormat::Rgba16Float, samples),
+            )
+            .unwrap()
         };
         let renderer = FrameRenderer::hdr(
             context,

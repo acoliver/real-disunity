@@ -3,6 +3,7 @@ use crate::draw::{
     ScenePipelines,
     tests::{COLOR_FORMAT, context, frame_from, pose},
 };
+use crate::renderer::ScenePipelineOptions;
 use crate::test_support::upload_scene;
 use crate::view::CameraPose;
 use glam::Vec3;
@@ -64,7 +65,8 @@ fn modifier_only_replace_updates_each_slot_without_rebuilding_palettes() {
     let context = context();
     let d = decal();
     let scene = source(false, false).with_decals(vec![d]).unwrap();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let frame = frame_from(pose());
     let mut before = Vec::new();
@@ -120,7 +122,8 @@ fn camera_moves_between_decals_of_different_materials_keep_each_slots_palette() 
     far.material = MaterialHandle::from_raw(2);
     far.transform.position_millimeters[0] = 1_000_000;
     let scene = scene.with_decals(vec![near, far]).unwrap();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let sees_near = frame_from(pose());
     let sees_far = frame_from(CameraPose {

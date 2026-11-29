@@ -170,9 +170,11 @@ fn resident(
     let reservation = presentation
         .prepare_scene(context, &prepared(scene))
         .unwrap();
-    let pipelines =
-        worldrunner_render_scene::renderer::ScenePipelines::new(context.device(), COLOR, 1)
-            .unwrap();
+    let pipelines = worldrunner_render_scene::renderer::ScenePipelines::new(
+        context.device(),
+        worldrunner_render_scene::renderer::ScenePipelineOptions::new(COLOR, 1),
+    )
+    .unwrap();
     let mut gpu = worldrunner_render_scene::draw::SceneGpu::upload(
         context.device(),
         context.submission(),

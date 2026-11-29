@@ -20,8 +20,15 @@ fn scenes() -> [RenderScene; 3] {
 fn sequence(context: &GpuContext, independent: bool, shadows: bool) -> Vec<Vec<Vec<u8>>> {
     let sources = scenes();
     let device = context.device();
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut renderer = FrameRenderer::hdr(
         context,
         SIZE,
@@ -97,8 +104,15 @@ fn gpu_relief_ordinary_relief_retains_depth_without_draining_or_rebudgeting() {
     let context = context();
     let device = context.device();
     let [ordinary, relief, _] = scenes();
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut settings = RendererConfiguration::new(SIZE, COLOR_FORMAT, ToneMap::Reinhard);
     settings.frame.format = TextureFormat::Rgba16Float;
     let effects = ordinary.effects().unwrap();

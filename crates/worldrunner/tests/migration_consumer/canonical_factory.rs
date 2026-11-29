@@ -8,6 +8,7 @@ use worldrunner::scene::gpu::{
     SceneView, compositor::PrefixScene, draw::SceneGpu, dynamic::DynamicQuad, frame::FrameUniform,
     offscreen::OffscreenTarget, renderer::ScenePipelines,
 };
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -104,7 +105,8 @@ impl Fixture {
             worldrunner_render_post::SceneDepth::Independent,
         )
         .unwrap();
-        let pipelines = ScenePipelines::new(context.device(), FORMAT, 1).unwrap();
+        let pipelines =
+            ScenePipelines::new(context.device(), ScenePipelineOptions::new(FORMAT, 1)).unwrap();
         let mut scene =
             SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
         scene

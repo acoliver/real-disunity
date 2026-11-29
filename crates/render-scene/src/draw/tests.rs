@@ -13,6 +13,7 @@ mod fade_empty;
 use super::{DrawError, SceneGpu};
 use crate::device::GpuContext;
 use crate::frame::FrameUniform;
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::{DEPTH_FORMAT, ScenePipelines, depth_texture};
 use crate::test_support::upload_scene;
 use crate::view::{CameraPose, SceneView, Viewport};
@@ -632,7 +633,8 @@ fn render_from(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> V
 fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform) -> Vec<u8> {
     let device = context.device();
     let queue = context.queue();
-    let pipelines = ScenePipelines::new(device, COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(device, context.submission(), scene, &pipelines)
         .expect("the fixture scene uploads");
     gpu.set_frame(queue, *frame);

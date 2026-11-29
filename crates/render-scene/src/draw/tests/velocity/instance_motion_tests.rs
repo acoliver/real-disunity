@@ -51,17 +51,31 @@ impl Moving {
             (
                 still(),
                 effects(),
-                ScenePipelines::new(device, HDR, samples.count()).unwrap(),
+                ScenePipelines::new(device, ScenePipelineOptions::new(HDR, samples.count()))
+                    .unwrap(),
             )
         } else if previous == Previous::Occluded {
             let (scene, effects) = super::screen_space::with_occlusion(&still());
-            let pipelines =
-                ScenePipelines::with_ssao_taa_velocity(device, HDR, samples.count()).unwrap();
+            let pipelines = ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    ssao: true,
+                    taa_velocity: true,
+                    ..ScenePipelineOptions::new(HDR, samples.count())
+                },
+            )
+            .unwrap();
             (scene, effects, pipelines)
         } else {
             let (scene, effects) = with_taa(&still());
-            let pipelines =
-                ScenePipelines::with_taa_velocity(device, HDR, samples.count()).unwrap();
+            let pipelines = ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    taa_velocity: true,
+                    ..ScenePipelineOptions::new(HDR, samples.count())
+                },
+            )
+            .unwrap();
             (scene, effects, pipelines)
         };
         let gpu = upload_scene(device, context.submission(), &scene, &pipelines).unwrap();

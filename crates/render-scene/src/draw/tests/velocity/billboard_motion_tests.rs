@@ -97,12 +97,20 @@ impl Card {
             (
                 self::scene(mask),
                 effects(),
-                ScenePipelines::new(device, HDR, samples.count()).unwrap(),
+                ScenePipelines::new(device, ScenePipelineOptions::new(HDR, samples.count()))
+                    .unwrap(),
             )
         } else {
             let (scene, effects) = with_taa(&self::scene(mask));
             let pipelines = if basis == Basis::Previous {
-                ScenePipelines::with_taa_velocity(device, HDR, samples.count()).unwrap()
+                ScenePipelines::new(
+                    device,
+                    ScenePipelineOptions {
+                        taa_velocity: true,
+                        ..ScenePipelineOptions::new(HDR, samples.count())
+                    },
+                )
+                .unwrap()
             } else {
                 ScenePipelines::with_environment(
                     device,

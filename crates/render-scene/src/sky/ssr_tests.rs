@@ -1,5 +1,6 @@
 use super::scene_tests::{base_effects, quad, scene, view};
 use crate::compositor::PrefixScene;
+use crate::renderer::ScenePipelineOptions;
 use crate::test_support::upload_scene;
 use crate::{compositor::FrameRenderer, device::GpuContext, renderer::ScenePipelines};
 use worldrunner_render_plan::*;
@@ -59,9 +60,20 @@ fn render(reflections: bool, velocity: bool) -> Vec<u8> {
         source.effects(),
     )
     .unwrap();
-    let upload = ScenePipelines::new(device, wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let upload = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let selected = if velocity {
-        ScenePipelines::with_taa_velocity(device, wgpu::TextureFormat::Rgba16Float, 1).unwrap()
+        ScenePipelines::new(
+            device,
+            ScenePipelineOptions {
+                taa_velocity: true,
+                ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+            },
+        )
+        .unwrap()
     } else {
         upload.clone()
     };

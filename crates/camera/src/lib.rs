@@ -6,8 +6,8 @@ mod controller_view;
 mod handedness;
 mod resolved;
 pub use resolved::{
-    CameraLens, CameraPose, CameraState, DepthConvention, ResolvedView, ScreenRay, ViewError,
-    resolve,
+    CameraLens, CameraPose, CameraState, DepthConvention, Projection, ResolvedView, ScreenRay,
+    ViewError, resolve,
 };
 pub mod profile;
 pub use handedness::ViewHandedness;

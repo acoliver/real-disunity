@@ -41,9 +41,16 @@
 //! * `unity_MatrixVP` is [`clip_from_gl`](super::camera::clip_from_gl) times the OpenGL
 //!   projection times the view. The projection is the engine layer's; the clip space is the one
 //!   `render-program`'s conventions tests measured, with depth reversed: near is w and far is 0
-//!   (see the module documentation of [`offscreen`](super) for the evidence). The projection
-//!   builtins `glstate_matrix_projection` and `_ZBufferParams` are not supplied (see "Left
-//!   missing"), so a shader that reads them gets zero.
+//!   (see the module documentation of [`offscreen`](super) for the evidence).
+//! * `glstate_matrix_projection` is that same clip space times the projection, so that it times
+//!   `unity_MatrixV` is `unity_MatrixVP`. Its words name the projection matrix, and the shaders
+//!   that read it pair it with the camera's view: Old World's
+//!   `Mohawk/Projectors/FogOfWarProjectionShader` takes a full-screen quad through the inverse of
+//!   the camera's projection, which the game sets as `_GlobalCameraProjectionInverse`, and
+//!   multiplies the view-space corner by this matrix for its clip position. Unset, the matrix is
+//!   zero, every corner has w = 0 and the pass rasterized nothing (RomeTurn42 frame 119, board
+//!   thread 396). The projection is the one `unity_MatrixVP` adjusts for the graphics API, so the
+//!   two cannot disagree about which way clip Y and depth point.
 //! * `_WorldSpaceCameraPos` is the translation of the inverse of the view, with 0 in the fourth
 //!   component for a member of three floats to ignore.
 //! * `_MainLightPosition` and `_MainLightColor` (four floats each) come from the main light of the
@@ -124,7 +131,7 @@
 //!   authored speeds, so no rate follows; `_ZBufferParams` turns two depths into
 //!   `1 / (z * depth + w)`, subtracts them and divides by authored values, which fixes `z / w`
 //!   for the depth range but not the scale.
-//! * `glstate_matrix_projection` (109), `unity_MatrixInvV` (5), `unity_MatrixInvVP` (4),
+//! * `unity_MatrixInvV` (5), `unity_MatrixInvVP` (4),
 //!   `unity_CameraProjection` (4), `unity_CameraInvProjection` (2), `unity_WorldToCamera` (4)
 //!   and `unity_CameraToWorld` (2): the words name the matrix, and each is too rare to be
 //!   evidence that the engine sets it in the way the common ones are set. The projection ones
@@ -159,6 +166,7 @@ pub const OBJECT_TO_WORLD: &str = "unity_ObjectToWorld";
 pub const WORLD_TO_OBJECT: &str = "unity_WorldToObject";
 pub const VIEW: &str = "unity_MatrixV";
 pub const VIEW_PROJECTION: &str = "unity_MatrixVP";
+pub const PROJECTION: &str = "glstate_matrix_projection";
 pub const CAMERA_POSITION: &str = "_WorldSpaceCameraPos";
 pub const MAIN_LIGHT_POSITION: &str = "_MainLightPosition";
 pub const MAIN_LIGHT_COLOR: &str = "_MainLightColor";
@@ -264,7 +272,8 @@ pub fn view_layer(
     size: Option<[u32; 2]>,
     camera_half_height: Option<f32>,
 ) -> PropertyLayer {
-    let view_projection = clip_from_gl() * *projection * *world_to_camera;
+    let clip_projection = clip_from_gl() * *projection;
+    let view_projection = clip_projection * *world_to_camera;
     let position: Vec4 = world_to_camera.inverse().w_axis;
     let mut layer = PropertyLayer::default();
     layer
@@ -273,6 +282,10 @@ pub fn view_layer(
     layer.values.set(
         VIEW_PROJECTION,
         PropertyValue::Matrix(view_projection.to_cols_array()),
+    );
+    layer.values.set(
+        PROJECTION,
+        PropertyValue::Matrix(clip_projection.to_cols_array()),
     );
     layer.values.set(
         CAMERA_POSITION,

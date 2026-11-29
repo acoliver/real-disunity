@@ -3,7 +3,7 @@
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_world_simulation::presentation::{Camera, Projection};
 
-use super::super::builtins::{VIEW_PROJECTION, camera_layer};
+use super::super::builtins::{PROJECTION, VIEW, VIEW_PROJECTION, camera_layer};
 use super::support::{IDENTITY, assert_close, matrix, transform};
 use worldrunner_world_simulation::graphics::CameraView;
 
@@ -119,4 +119,19 @@ fn depth_runs_from_w_at_the_near_plane_to_0_at_the_far_plane() {
     };
     assert_close(&[depth([1.0, 2.0, 4.0])], &[1.0]);
     assert_close(&[depth([1.0, 2.0, 103.0])], &[0.0]);
+}
+
+#[test]
+fn the_projection_times_the_view_is_the_view_projection() {
+    // A shader that pairs `glstate_matrix_projection` with the view must land where
+    // `unity_MatrixVP` does, or it would draw with another clip Y or depth direction.
+    let rotation = Quat::from_rotation_y(0.4) * Quat::from_rotation_x(-0.7);
+    let view = view(perspective_90(), Vec3::new(1.0, 2.0, 3.0), rotation);
+    let layer = camera_layer(&view, [16, 9]);
+    let point = [4.0, -1.0, 9.0, 1.0];
+    let through_view = transform(&matrix(&layer, VIEW), point);
+    assert_close(
+        &transform(&matrix(&layer, PROJECTION), through_view),
+        &transform(&matrix(&layer, VIEW_PROJECTION), point),
+    );
 }

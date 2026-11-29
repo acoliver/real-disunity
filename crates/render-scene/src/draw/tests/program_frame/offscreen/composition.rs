@@ -6,6 +6,7 @@ use super::super::rig::{self, BLACK, Fixture, GREEN, Image, RED};
 use super::{BLUE, CYAN, YELLOW, admit_scene_draw, build, check_offscreen_stages, player, timed};
 use crate::compositor::PrefixScene;
 use crate::compositor::prepare_stock_scene;
+use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::contracts::RasterId;
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, BorrowedFeature, DrawContext, FeatureDeclaration, FeaturePass,
@@ -110,7 +111,10 @@ fn encode_composed(
         .encode_frame(
             device,
             encoder,
-            (&passes, &views),
+            PassPlan {
+                passes: &passes,
+                views: &views,
+            },
             Some(&operations),
             &mut [
                 BorrowedFeature {
@@ -122,7 +126,10 @@ fn encode_composed(
                     prepared: caller,
                 },
             ],
-            &(uniform, None),
+            FrameInput {
+                uniform,
+                shadow: None,
+            },
         )
         .unwrap();
     ids

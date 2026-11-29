@@ -222,10 +222,8 @@ impl ScenePipelines {
                 object: source,
                 terrain: terrain_source,
             },
-            (
-                &specular::ShadowLayouts::shared(shadow_layout),
-                screen_layout,
-            ),
+            &specular::ShadowLayouts::shared(shadow_layout),
+            screen_layout,
             specular::Options {
                 specular: [0; 7],
                 front_face: FrontFace::Ccw,
@@ -239,11 +237,11 @@ impl ScenePipelines {
         device: &Device,
         target: SceneTarget,
         sources: ForwardSources<'_>,
-        layouts: (&specular::ShadowLayouts, Option<&BindGroupLayout>),
+        shadow_layout: &specular::ShadowLayouts,
+        screen_layout: Option<&BindGroupLayout>,
         options: specular::Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
-        let (shadow_layout, screen_layout) = layouts;
         let ForwardSources {
             object: source,
             terrain: terrain_source,
@@ -293,7 +291,8 @@ impl ScenePipelines {
             specialization: specular::Specialization::new(
                 device,
                 sources,
-                (shadow_layout, screen_layout),
+                shadow_layout,
+                screen_layout,
                 options,
                 family,
             ),
@@ -367,95 +366,6 @@ pub(crate) fn vertex_buffers<'a>(
     ]
 }
 
-#[cfg(test)]
-/// Builds the one pipeline a single material state requires.
-///
-/// Only `cull_mode` and the fragment entry point vary with the key. Everything
-/// else is shared deliberately: a variant that quietly differed in depth
-/// comparison or colour write mask would shade correctly and composite wrongly,
-/// which is far harder to see than a shader that fails to compile.
-pub(crate) fn build(
-    device: &Device,
-    key: PipelineKey,
-    layout: &PipelineLayout,
-    buffers: &[Option<VertexBufferLayout<'_>>],
-    target: ObjectTarget,
-    fragment: FragmentState<'_>,
-) -> RenderPipeline {
-    build_variant(
-        device,
-        layout,
-        buffers,
-        fragment,
-        ObjectState {
-            key,
-            samples: target.samples,
-            front_face: target.front_face,
-            depth_write: true,
-            depth: target.depth,
-            vertex_entry: shader::VERTEX_ENTRY_POINT,
-        },
-    )
-}
-
-/// The sample count, winding and depth mode one object pipeline is built for.
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub(crate) struct ObjectTarget {
-    pub(crate) samples: u32,
-    pub(crate) front_face: FrontFace,
-    pub(crate) depth: DepthMode,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub(super) struct ObjectState {
-    key: PipelineKey,
-    samples: u32,
-    front_face: FrontFace,
-    depth_write: bool,
-    vertex_entry: &'static str,
-    depth: DepthMode,
-}
-
-#[cfg(test)]
-pub(super) fn build_variant(
-    device: &Device,
-    layout: &PipelineLayout,
-    buffers: &[Option<VertexBufferLayout<'_>>],
-    fragment: FragmentState<'_>,
-    state: ObjectState,
-) -> RenderPipeline {
-    device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some("environment"),
-        layout: Some(layout),
-        vertex: VertexState {
-            module: fragment.module,
-            entry_point: Some(state.vertex_entry),
-            compilation_options: PipelineCompilationOptions::default(),
-            buffers,
-        },
-        primitive: PrimitiveState {
-            topology: PrimitiveTopology::TriangleList,
-            strip_index_format: None,
-            front_face: state.front_face,
-            cull_mode: state.key.cull_mode(),
-            unclipped_depth: false,
-            polygon_mode: PolygonMode::Fill,
-            conservative: false,
-        },
-        depth_stencil: Some(state.depth.state(state.depth_write)),
-        multisample: MultisampleState {
-            count: state.samples,
-            alpha_to_coverage_enabled: state.key.alpha_to_coverage(state.samples),
-            ..Default::default()
-        },
-        fragment: Some(fragment),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
 /// Creates a depth attachment sized to a viewport.
 ///
 /// The depth buffer is not reused across viewport sizes: it must match the
@@ -480,6 +390,12 @@ pub fn depth_texture(device: &Device, viewport: Viewport) -> Texture {
 }
 
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::ObjectTarget;
+#[cfg(test)]
+pub(crate) use test_hooks::build;
+#[cfg(test)]
 mod tests;
 
 fn scene_shader(device: &Device, label: &str, source: &str) -> wgpu::ShaderModule {
@@ -500,15 +416,15 @@ fn color_targets(format: TextureFormat) -> [Option<ColorTargetState>; 1] {
 /// The override constants of the celestial programs: the sky lighting values for `options` and
 /// `lighting`, and the mirrored raster for a clockwise frame.
 pub(crate) fn celestial_constants(
-    (options, front_face): ([u32; 7], FrontFace),
+    raster: crate::sky::lighting::Raster,
     lighting: worldrunner_render_plan::SceneCelestialLighting,
 ) -> Vec<(&'static str, f64)> {
-    let mut constants = crate::sky::lighting::constants(options, lighting);
-    specular::raster_constants(&mut constants, front_face);
+    let mut constants = crate::sky::lighting::constants(raster.options, lighting);
+    specular::raster_constants(&mut constants, raster.front_face);
     constants
 }
 pub(crate) fn celestial_source(
-    composition: (bool, bool, bool),
+    composition: crate::sky::lighting::Composition,
     lighting: worldrunner_render_plan::SceneCelestialLighting,
     anchored: bool,
 ) -> String {

@@ -15,7 +15,7 @@ use crate::ssao::passes::ScreenFeature;
 use crate::ssr::{ReflectionFeature, Ssr};
 use crate::water::{
     Water,
-    planning::SnapshotFrame,
+    planning::{SnapshotFrame, SnapshotPlan},
     snapshots::{SnapshotFeature, Snapshots},
 };
 use std::cell::RefCell;
@@ -62,7 +62,8 @@ pub(crate) struct Environment<'s> {
     pub water: Option<&'s Water>,
     pub velocity: Option<wgpu::Texture>,
     /// The screen-space settings the renderer was configured with.
-    pub requested: (Option<SceneSsao>, Option<SceneSsr>),
+    pub ssao_requested: Option<SceneSsao>,
+    pub ssr_requested: Option<SceneSsr>,
     /// Whether depth-tested overlay geometry reads the post-water depth.
     pub overlay_depth: bool,
     /// Whether a shadow binding accompanies the frame.
@@ -226,7 +227,7 @@ pub(crate) fn plan_frame<'s>(
             };
             cache
                 .frames
-                .store(&mut cache.counters, probe, (schedule, views))
+                .store(&mut cache.counters, probe, schedule, views)
         } else {
             cache.counters.uncached();
             (Rc::new(schedule), Rc::new(views))
@@ -283,7 +284,7 @@ fn identity(
 ) -> Identity {
     let Allocations { owned, snapshots } = allocations;
     let bank = shape::snapshot_bank(environment, snapshots);
-    Identity::new(environment, authored, (owned, &bank))
+    Identity::new(environment, authored, owned, &bank)
 }
 
 /// Plans the frame from the caller's passes in the order the contributors add theirs, then
@@ -330,28 +331,27 @@ fn derive<'s>(
         .chain(&screen_declaration)
         .chain(&reflection_declaration)
         .collect();
-    let (request, snapshot) = snapshots::plan(
+    let SnapshotPlan { request, drawing } = snapshots::plan(
         device,
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
         },
-        &(
-            environment.config,
-            environment.frame,
-            environment.slot,
-            environment.water.is_some(),
-        ),
+        SnapshotFrame {
+            config: environment.config,
+            uniform: &environment.frame,
+            slot: environment.slot,
+        },
+        environment.water.is_some(),
         PassPlanMut::new(&mut passes, &mut views),
         FrameFeatures {
             own: &declared,
             retained: &retained,
         },
     )?;
-    let (mut snapshot_declaration, snapshot) = match snapshot {
-        Some((declaration, feature)) => (Some(declaration), Some(feature)),
-        None => (None, None),
-    };
+    let (mut snapshot_declaration, snapshot) = drawing
+        .map(|drawing| (drawing.declaration, drawing.feature))
+        .unzip();
     schedule_screen_reads(
         environment.ssao,
         screen_declaration.as_mut(),

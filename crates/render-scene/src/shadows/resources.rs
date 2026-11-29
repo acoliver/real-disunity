@@ -2,11 +2,15 @@
 #[path = "card_rejection_test_support.rs"]
 mod card_rejection_test_support;
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
 use crate::geometry::{instance_attributes, vertex_attributes};
 #[cfg(test)]
 use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;
 use crate::shader::{ENVIRONMENT_WGSL, ForwardSourceSet, ForwardSources};
+#[cfg(test)]
+pub(super) use test_hooks::{depth_pipelines, uniform_bytes};
 use worldrunner_render_gpu::resource::upload_buffer;
 use worldrunner_render_gpu::submission::{FrameOwner, Publications};
 #[cfg(test)]
@@ -113,37 +117,6 @@ pub(super) fn object_caster_from(
     )
 }
 
-#[cfg(test)]
-pub(super) fn depth_pipelines(
-    device: &wgpu::Device,
-    pipelines: &ScenePipelines,
-    settings: DirectionalShadowSettings,
-    sampling: worldrunner_render_plan::SceneShadowSampling,
-) -> [wgpu::RenderPipeline; crate::pipeline::PipelineKey::ALL.len()] {
-    let configuration = caster_configuration(settings, sampling);
-    let module = depth_shader(device);
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("shadow caster"),
-        bind_group_layouts: &[
-            Some(pipelines.frame_layout()),
-            Some(pipelines.material_layout()),
-        ],
-        immediate_size: 0,
-    });
-    let vertices = vertex_attributes();
-    let instances = instance_attributes();
-    let buffers = crate::renderer::vertex_buffers(&vertices, &instances);
-    // Relief is deliberately flat in directional maps, so its pipelines are identical.
-    let objects: [_; 8] = std::array::from_fn(|index| {
-        let key = PipelineKey::ALL[(index / 4) * 16 + index % 4];
-        object_depth_pipeline(device, key, &layout, &module, &buffers, configuration)
-    });
-    std::array::from_fn(|index| {
-        let key = PipelineKey::ALL[index];
-        objects[usize::from(key.sampling.is_impostor()) * 4 + index % 4].clone()
-    })
-}
-
 /// The caster policy of `settings` with the slope bias of the scene's shadow sampling.
 pub(super) fn caster_configuration(
     settings: DirectionalShadowSettings,
@@ -169,57 +142,6 @@ pub(super) fn terrain_caster(
         context.submission(),
         pipelines.frame_layout(),
     )
-}
-
-#[cfg(test)]
-fn object_depth_pipeline(
-    device: &wgpu::Device,
-    key: PipelineKey,
-    layout: &wgpu::PipelineLayout,
-    module: &wgpu::ShaderModule,
-    buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
-    configuration: worldrunner_render_shadow::DirectionalShadowConfig,
-) -> wgpu::RenderPipeline {
-    worldrunner_render_shadow::create_depth_pipeline(
-        device,
-        DepthPipelineDescriptor {
-            label: Some("environment"),
-            layout,
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vs_shadow"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers,
-            },
-            primitive: wgpu::PrimitiveState {
-                cull_mode: key.cull_mode(),
-                ..Default::default()
-            },
-            compare: configuration.caster_compare,
-            bias: configuration.caster_bias,
-            fragment: Some(DepthFragmentState {
-                module,
-                entry_point: Some(if key.masked {
-                    "fs_depth_masked"
-                } else {
-                    "fs_depth_opaque"
-                }),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &key.fragment_constants(1),
-                    ..Default::default()
-                },
-            }),
-        },
-    )
-}
-
-#[cfg(test)]
-fn depth_shader(device: &wgpu::Device) -> wgpu::ShaderModule {
-    let source = depth_source();
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("shadow caster"),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    })
 }
 
 pub(crate) fn depth_source() -> String {
@@ -266,14 +188,12 @@ impl ShadowMap {
     ) -> crate::scene_metadata::receiver::SetTwo {
         scheduler.shadow_groups(
             device,
-            (
-                &self.group,
-                crate::scene_metadata::receiver::ShadowInputs {
-                    uniform: &self.uniform,
-                    depth: self.depth.receiver_view(),
-                    sampler: &self.sampler,
-                },
-            ),
+            &self.group,
+            &crate::scene_metadata::receiver::ShadowInputs {
+                uniform: &self.uniform,
+                depth: self.depth.receiver_view(),
+                sampler: &self.sampler,
+            },
             card_depth,
         )
     }
@@ -378,18 +298,6 @@ fn shadow_depth_map(
     )
 }
 
-#[cfg(test)]
-pub(super) fn uniform_bytes(
-    cascades: &super::cascades::CascadeViews,
-    settings: DirectionalShadowSettings,
-) -> Vec<u8> {
-    uniform_bytes_with_sampling(
-        cascades,
-        settings,
-        worldrunner_render_plan::SceneShadowSampling::default(),
-    )
-}
-
 pub(super) fn slope_bias(sampling: worldrunner_render_plan::SceneShadowSampling) -> f32 {
     micro_unit(sampling.caster_slope_bias_micro)
 }
@@ -464,10 +372,11 @@ pub(super) fn depth_frames(
 pub(super) fn receiver_pipelines(
     context: &crate::device::GpuContext,
     scene: &worldrunner_render_plan::RenderScene,
-    target: (wgpu::TextureFormat, u32, bool),
+    target: crate::renderer::SceneTarget,
+    velocity: bool,
     shadow_layout: &wgpu::BindGroupLayout,
 ) -> Result<ScenePipelines, super::ShadowError> {
-    let (format, samples, velocity) = target;
+    let format = target.format;
     let screen_layout = scene
         .effects()
         .and_then(|effects| effects.ssao())
@@ -487,7 +396,7 @@ pub(super) fn receiver_pipelines(
     let reflection_layout = reflection.then(|| crate::ssr::forward::layout(context.device()));
     let mut pipelines = ScenePipelines::with_screen_space(
         context.device(),
-        crate::renderer::SceneTarget { format, samples },
+        target,
         &sources.object,
         &sources.terrain,
         Some(shadow_layout),

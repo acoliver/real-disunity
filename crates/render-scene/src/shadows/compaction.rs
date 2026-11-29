@@ -1,4 +1,5 @@
 use super::ShadowFeature;
+use crate::draw::ShadowCascade;
 
 impl ShadowFeature<'_> {
     /// Selects the camera and every cascade that draws this frame at once, so their
@@ -13,7 +14,10 @@ impl ShadowFeature<'_> {
                     .enumerate()
                     .filter(|(index, _)| self.refresh[*index])
                     .map(|(index, &matrix)| {
-                        Some((u32::try_from(index).expect("four cascades"), matrix))
+                        Some(ShadowCascade {
+                            index: u32::try_from(index).expect("four cascades"),
+                            matrix,
+                        })
                     }),
             );
         }
@@ -31,8 +35,11 @@ impl ShadowFeature<'_> {
         for (index, &matrix) in self.cascades.matrices.iter().enumerate() {
             if self.refresh[index] {
                 let index = u32::try_from(index).expect("four cascades");
-                self.gpu
-                    .prepare_view_compaction(context, Some((index, matrix)), &self.frame);
+                self.gpu.prepare_view_compaction(
+                    context,
+                    Some(ShadowCascade { index, matrix }),
+                    &self.frame,
+                );
             }
         }
     }

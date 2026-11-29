@@ -23,7 +23,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use glam::Mat4;
 use wgpu::Buffer;
 use worldrunner_render_gpu::census::MemoryCensus;
 use worldrunner_render_gpu::census::ResourceClass;
@@ -36,6 +35,7 @@ use super::ObjectDraws;
 use super::ObjectRecording;
 use super::SceneGpu;
 use super::selection_reuse::Key as SelectionKey;
+use super::selection_reuse::ShadowCascade;
 use super::selection_reuse::{self};
 use super::visibility::SelectedRange;
 use crate::geometry::INSTANCE_BYTES;
@@ -166,18 +166,6 @@ pub(super) struct Compaction {
     pub observed: Observed,
 }
 
-/// What tests can see of a view's compaction.
-#[cfg(test)]
-#[derive(Debug, Default)]
-pub(super) struct Observed {
-    /// Selected ranges gathered so far.
-    pub staged: std::cell::Cell<usize>,
-    /// Draws of the view that used the compacted groups.
-    pub compacted_draws: std::cell::Cell<usize>,
-    /// Forces the ranged path, as the reference for pixel comparisons.
-    pub ranged_only: std::cell::Cell<bool>,
-}
-
 impl Compaction {
     /// What a draw or preparation in `transaction` finds: that transaction's own preparation,
     /// otherwise the committed state.
@@ -200,40 +188,30 @@ impl Compaction {
         let resident = self.state_in(Publications::current().as_ref());
         (resident.key == Some(key)).then_some(resident)
     }
-
-    /// Capacity in bytes of the committed view buffer.
-    #[cfg(test)]
-    pub fn committed_capacity(&self) -> u64 {
-        self.committed
-            .borrow()
-            .buffers
-            .as_ref()
-            .map_or(0, |buffers| buffers.current.size())
-    }
 }
 
 /// The view whose selection is recorded: its shadow cascade, if any, and the frame's uniform.
 #[derive(Clone, Copy)]
 pub(super) struct SelectionView<'a> {
     /// The shadow cascade's index and matrix; `None` for the camera.
-    pub shadow_matrix: Option<(u32, Mat4)>,
+    pub cascade: Option<ShadowCascade>,
     pub frame: &'a FrameUniform,
 }
 
 impl SceneGpu {
-    fn compaction_key(&self, shadow_matrix: Option<(u32, Mat4)>, frame: &FrameUniform) -> Key {
-        self.compaction_key_at(self.instances.stamp(), shadow_matrix, frame)
+    fn compaction_key(&self, cascade: Option<ShadowCascade>, frame: &FrameUniform) -> Key {
+        self.compaction_key_at(self.instances.stamp(), cascade, frame)
     }
 
     /// `compaction_key` for a caller that already read the placements' `stamp`.
     fn compaction_key_at(
         &self,
         stamp: Stamp,
-        shadow_matrix: Option<(u32, Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) -> Key {
         Key {
-            selection: self.selection_key_at(stamp.edits, shadow_matrix, frame),
+            selection: self.selection_key_at(stamp.edits, cascade, frame),
             content: stamp.content,
             previous: self.instances.track_previous,
             skin: stamp.skinned,
@@ -245,7 +223,7 @@ impl SceneGpu {
     pub(crate) fn select_stale_views(
         &self,
         context: &PrepareContext<'_>,
-        views: &[Option<(u32, Mat4)>],
+        views: &[Option<ShadowCascade>],
         frame: &FrameUniform,
     ) {
         let owner = context.publications();
@@ -253,10 +231,10 @@ impl SceneGpu {
         let stale: Vec<_> = views
             .iter()
             .copied()
-            .filter(|&shadow_matrix| {
-                let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
+            .filter(|&cascade| {
+                let compaction = &self.views[selection_reuse::view_index(cascade)].compaction;
                 compaction.state_in(Some(&owner)).key
-                    != Some(self.compaction_key_at(stamp, shadow_matrix, frame))
+                    != Some(self.compaction_key_at(stamp, cascade, frame))
             })
             .collect();
         self.select_views(&stale, frame);
@@ -268,17 +246,17 @@ impl SceneGpu {
     pub(crate) fn prepare_view_compaction(
         &self,
         context: &mut PrepareContext<'_>,
-        shadow_matrix: Option<(u32, Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) {
-        let key = self.compaction_key(shadow_matrix, frame);
-        let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
+        let key = self.compaction_key(cascade, frame);
+        let compaction = &self.views[selection_reuse::view_index(cascade)].compaction;
         let owner = context.publications();
         let latest = compaction.state_in(Some(&owner));
         if latest.key == Some(key) {
             return;
         }
-        let selection = self.select_objects(shadow_matrix, frame);
+        let selection = self.select_objects(cascade, frame);
         let mut work = compaction.workspace.borrow_mut();
         if !work.arrange(&selection.ranges) || !self.gather_sources(work.keys(), key.previous) {
             return;
@@ -293,13 +271,9 @@ impl SceneGpu {
         let buffers = if needs.records == 0 {
             latest.buffers.clone()
         } else if let Some(buffers) =
-            Self::gather_buffers((context.device(), &self.instances.census), &latest, needs)
+            Self::gather_buffers(context.device(), &self.instances.census, &latest, needs)
         {
-            self.stage_gather(
-                context,
-                (compaction, &mut work),
-                (&buffers, needs, key.content),
-            );
+            self.stage_gather(context, compaction, &mut work, &buffers, needs, key.content);
             #[cfg(test)]
             compaction
                 .observed
@@ -348,7 +322,8 @@ impl SceneGpu {
     /// Reuses the latest buffers while they hold what `needs` asks, otherwise allocates new
     /// ones; a grown buffer is never an in-place copy target.
     fn gather_buffers(
-        (device, census): (&wgpu::Device, &MemoryCensus),
+        device: &wgpu::Device,
+        census: &MemoryCensus,
         latest: &Resident,
         needs: Needs,
     ) -> Option<Buffers> {
@@ -362,8 +337,11 @@ impl SceneGpu {
     fn stage_gather(
         &self,
         context: &mut PrepareContext<'_>,
-        (compaction, work): (&Compaction, &mut Workspace),
-        (buffers, needs, generation): (&Buffers, Needs, u64),
+        compaction: &Compaction,
+        work: &mut Workspace,
+        buffers: &Buffers,
+        needs: Needs,
+        generation: u64,
     ) {
         let halves = mirror::Halves {
             previous: needs.previous,
@@ -372,7 +350,7 @@ impl SceneGpu {
         let mirror =
             self.gather
                 .mirror
-                .prepare(context, &self.instances, work.keys(), (halves, generation));
+                .prepare(context, &self.instances, work.keys(), halves, generation);
         let mut bases = mirror.layout.bases(work.keys().len());
         let runs = work.runs(|key| bases.base(key));
         let bindings = gather::Bindings {
@@ -387,7 +365,8 @@ impl SceneGpu {
         };
         self.gather.dispatch(
             context,
-            (&compaction.scratch, &self.instances.census),
+            &compaction.scratch,
+            &self.instances.census,
             runs,
             &bindings,
         );
@@ -402,12 +381,9 @@ impl SceneGpu {
         view: SelectionView<'_>,
         ranges: &[SelectedRange],
     ) -> ObjectDraws {
-        let SelectionView {
-            shadow_matrix,
-            frame,
-        } = view;
-        let key = self.compaction_key(shadow_matrix, frame);
-        let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
+        let SelectionView { cascade, frame } = view;
+        let key = self.compaction_key(cascade, frame);
+        let compaction = &self.views[selection_reuse::view_index(cascade)].compaction;
         let Some(resident) = compaction.usable(key) else {
             let mut drawn = ObjectDraws::new(ObjectRecording::Ranged);
             for range in ranges {
@@ -440,192 +416,11 @@ impl SceneGpu {
     }
 }
 
-/// Bytes of the committed buffers compaction holds, by kind.
 #[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CompactionBytes {
-    /// The mirror and its previous-transform half.
-    pub mirror: u64,
-    /// Every view's gathered records and previous transforms.
-    pub views: u64,
-    /// Every view's run list.
-    pub runs: u64,
-    /// The skin halves of the mirror and of every view's buffers.
-    pub skin: u64,
-}
-
+mod test_hooks;
 #[cfg(test)]
-impl CompactionBytes {
-    pub fn total(self) -> u64 {
-        self.mirror + self.views + self.runs + self.skin
-    }
-}
-
+pub(super) use test_hooks::Observed;
 #[cfg(test)]
-impl SceneGpu {
-    /// Sizes of the committed mirror, view buffers and run lists.
-    pub(crate) fn compaction_bytes(&self) -> CompactionBytes {
-        let pair = |current: &Buffer, previous: Option<&Buffer>| {
-            current.size() + previous.map_or(0, Buffer::size)
-        };
-        let size = |buffer: &Option<Rc<Tracked<Buffer>>>| buffer.as_deref().map_or(0, |b| b.size());
-        let committed = self.gather.mirror.committed.borrow();
-        let mirror = committed.buffers.as_ref().map_or(0, |buffers| {
-            pair(&buffers.current, buffers.previous.as_deref().map(|b| &**b))
-        });
-        let mut skin = committed
-            .buffers
-            .as_ref()
-            .map_or(0, |buffers| size(&buffers.skin));
-        let mut views = 0;
-        for view in &self.views {
-            let resident = view.compaction.committed.borrow();
-            if let Some(buffers) = resident.buffers.as_ref() {
-                views += pair(&buffers.current, buffers.previous.as_deref().map(|b| &**b));
-                skin += size(&buffers.skin);
-            }
-        }
-        let runs = self
-            .views
-            .iter()
-            .map(|view| view.compaction.scratch.borrow().bytes())
-            .sum();
-        CompactionBytes {
-            mirror,
-            views,
-            runs,
-            skin,
-        }
-    }
-
-    /// The key the committed gather of `view` was staged for, as text.
-    pub(crate) fn committed_compaction_key(&self, view: usize) -> Option<String> {
-        let key = self.views[view].compaction.committed.borrow().key;
-        key.map(|key| format!("{key:?}"))
-    }
-
-    /// Where the lists a view's gathers reuse live and how much each holds.
-    pub(crate) fn scratch_buffers(&self, view: usize) -> Vec<(usize, usize)> {
-        let compaction = &self.views[view].compaction;
-        let mut buffers = compaction.workspace.borrow().buffers().to_vec();
-        buffers.push(compaction.scratch.borrow().bytes_buffer());
-        buffers
-    }
-
-    /// How many batches `gather_sources` checked one by one.
-    pub(crate) fn source_checks(&self) -> usize {
-        self.gather.source_checks.get()
-    }
-
-    /// How many times the gather mirror checked batch ranges one by one.
-    pub(crate) fn mirror_scans(&self) -> usize {
-        self.gather.mirror.scans()
-    }
-
-    /// How many batch ranges those checks started from: the keys the mirror was not known to hold.
-    pub(crate) fn mirror_checked(&self) -> usize {
-        self.gather.mirror.checked()
-    }
-
-    /// The committed gather mirror, for comparison.
-    #[cfg(test)]
-    pub(crate) fn committed_mirror(&self) -> mirror::Snapshot {
-        self.gather.mirror.snapshot()
-    }
-
-    /// Selected ranges and (batch, LOD) groups of the view's last published selection.
-    pub(crate) fn published_ranges_and_groups(&self, view: usize) -> (usize, usize) {
-        let selection = self.views[view].published.borrow();
-        let groups = Plan::new(&selection.ranges).map_or(0, |plan| plan.groups.len());
-        (selection.ranges.len(), groups)
-    }
-
-    /// The committed view buffers of `view` and, for each range of its last published
-    /// selection, the batch buffers and offsets a plain buffer copy of that range would use.
-    pub(crate) fn committed_gather(&self, view: usize) -> CommittedGather {
-        let resident = self.views[view].compaction.committed.borrow().clone();
-        let buffers = resident.buffers.expect("committed view buffers");
-        let plan = Plan::new(&self.views[view].published.borrow().ranges).expect("compactable");
-        let copies = plan
-            .copies
-            .iter()
-            .map(|copy| {
-                let batch = &self.instances.batches[&copy.key];
-                GatherCopy {
-                    current: batch
-                        .buffer
-                        .as_deref()
-                        .cloned()
-                        .expect("flushed instance buffer"),
-                    previous: batch.previous.as_deref().cloned(),
-                    source: u64::from(copy.source.start) * STRIDE,
-                    destination: u64::from(copy.destination) * STRIDE,
-                    bytes: u64::from(copy.source.end - copy.source.start) * STRIDE,
-                    skin: batch.skin.as_ref().map(|stream| SkinCopy {
-                        buffer: stream
-                            .buffer
-                            .as_deref()
-                            .cloned()
-                            .expect("flushed skin stream"),
-                        source: u64::from(copy.source.start) * SKIN_STRIDE,
-                        destination: u64::from(copy.destination) * SKIN_STRIDE,
-                        bytes: u64::from(copy.source.end - copy.source.start) * SKIN_STRIDE,
-                    }),
-                }
-            })
-            .collect();
-        CommittedGather {
-            current: Buffer::clone(&buffers.current),
-            previous: buffers.previous.as_deref().map(|b| Buffer::clone(b)),
-            skin: buffers.skin.as_deref().map(|b| Buffer::clone(b)),
-            bytes: u64::from(plan.total) * STRIDE,
-            skin_bytes: u64::from(plan.total) * SKIN_STRIDE,
-            keys: plan
-                .groups
-                .iter()
-                .map(|group| (group.key, group.lod))
-                .collect(),
-            copies,
-        }
-    }
-}
-
-/// What a test needs to rebuild a view's gather with plain buffer copies.
-#[cfg(test)]
-pub(crate) struct CommittedGather {
-    pub current: Buffer,
-    pub previous: Option<Buffer>,
-    /// The view's skin descriptors, present while the scene has skinned batches.
-    pub skin: Option<Buffer>,
-    /// Bytes of the view buffer the gather wrote.
-    pub bytes: u64,
-    /// Bytes of the view's skin buffer the gather wrote.
-    pub skin_bytes: u64,
-    /// (batch, LOD) of every group, in view buffer order.
-    pub keys: Vec<(BatchKey, usize)>,
-    pub copies: Vec<GatherCopy>,
-}
-
-/// One selected range as a buffer copy from its batch buffers.
-#[cfg(test)]
-pub(crate) struct GatherCopy {
-    pub current: Buffer,
-    pub previous: Option<Buffer>,
-    pub source: u64,
-    pub destination: u64,
-    pub bytes: u64,
-    /// The same range of the batch's skin stream, for a skinned batch.
-    pub skin: Option<SkinCopy>,
-}
-
-/// One selected range as a buffer copy from its batch's skin stream.
-#[cfg(test)]
-pub(crate) struct SkinCopy {
-    pub buffer: Buffer,
-    pub source: u64,
-    pub destination: u64,
-    pub bytes: u64,
-}
-
+pub(crate) use test_hooks::{CommittedGather, CompactionBytes};
 #[cfg(test)]
 mod tests;

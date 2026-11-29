@@ -184,9 +184,9 @@ pub(super) fn install(
     device: &wgpu::Device,
     config: FrameConfig,
     screen: &mut SceneMetadata,
-    options: (bool, bool),
+    application_ao: bool,
+    velocity: bool,
 ) -> [wgpu::TextureView; 2] {
-    let (application_ao, velocity) = options;
     let maps = crate::water::receivers::empty_environment(device);
     let group = group(device, screen, &maps, 1_000_000);
     let sources = velocity_sources(ForwardSources::STOCK, velocity, application_ao);

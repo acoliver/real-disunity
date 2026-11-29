@@ -1,5 +1,6 @@
 //! A cached caller binding must keep the retained-content permission of its current view.
 use super::support::{Counting, Feature, declaring};
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{
     CameraPose, SceneView, Viewport,
     compositor::{FrameRenderer, attachment},
@@ -106,10 +107,16 @@ fn attempt(
         renderer.encode_frame(
             device,
             encoder,
-            (&[pass], &views),
+            PassPlan {
+                passes: &[pass],
+                views: &views,
+            },
             None,
             &mut features,
-            &(prepared, None),
+            FrameInput {
+                uniform: prepared,
+                shadow: None,
+            },
         )
     }) {
         Ok(transaction) => {

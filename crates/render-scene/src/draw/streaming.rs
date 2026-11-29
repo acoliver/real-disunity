@@ -6,6 +6,8 @@ pub use chunk_view::{
     TerrainChunkBuffers, TerrainChunkDraw, TerrainChunkEdge, TerrainChunkNeighbor,
     TerrainChunkViewError,
 };
+#[cfg(test)]
+use test_hooks::record_preparation;
 mod culling;
 mod meshes;
 mod observations;
@@ -333,12 +335,14 @@ impl Streaming {
         &self,
         pass: &mut P,
         pipeline: &worldrunner_render_program::runtime::PreparedPipeline,
-        (terrain, frame): (&super::GpuTerrain, &crate::frame::FrameUniform),
+        terrain: &super::GpuTerrain,
+        frame: &crate::frame::FrameUniform,
     ) -> super::DrawCount {
         self.record_prepared(
             pass,
             pipeline,
-            (terrain, Some(frame.camera_position)),
+            terrain,
+            Some(frame.camera_position),
             self.camera_keep(frame),
         )
     }
@@ -360,7 +364,7 @@ impl Streaming {
         keep: impl Fn([glam::Vec3; 2]) -> bool,
     ) -> super::DrawCount {
         let scene = self.scene.terrain().expect("terrain");
-        self.record_prepared(pass, pipeline, (terrain, None), |chunk| {
+        self.record_prepared(pass, pipeline, terrain, None, |chunk| {
             keep(crate::terrain::streaming::chunk_bounds(scene, *chunk))
         })
     }
@@ -369,7 +373,8 @@ impl Streaming {
         &self,
         pass: &mut P,
         pipeline: &worldrunner_render_program::runtime::PreparedPipeline,
-        (terrain, eye): (&super::GpuTerrain, Option<glam::Vec3>),
+        terrain: &super::GpuTerrain,
+        eye: Option<glam::Vec3>,
         keep: impl Fn(&TerrainChunk) -> bool,
     ) -> super::DrawCount {
         let mut count = super::DrawCount::default();
@@ -426,22 +431,6 @@ fn release(geometry: &ChunkGeometry, committed: &Residents) {
         committed
             .iter()
             .any(|(key, lod)| key == chunk && lod.vertices == *vertices)
-    });
-}
-
-#[cfg(test)]
-fn record_preparation(prepared: &Prepared, uploads: usize) {
-    super::STREAMING_PREPARATIONS.with_borrow_mut(|observations| {
-        if let Some(observations) = observations {
-            observations.push(super::StreamingPreparation {
-                buffers: prepared
-                    .residents
-                    .iter()
-                    .map(|(_, lod)| (lod.vertices.clone(), lod.indices.clone()))
-                    .collect(),
-                uploads,
-            });
-        }
     });
 }
 

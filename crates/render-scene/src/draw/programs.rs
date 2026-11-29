@@ -4,6 +4,8 @@ use worldrunner_render_program::offscreen::AdmittedOffscreen;
 use worldrunner_render_program::runtime::AdmittedPrograms;
 
 use super::SceneGpu;
+#[cfg(test)]
+mod test_hooks;
 
 /// Work for the player's programs that waits for the next frame: draws that join the opaque pass,
 /// and offscreen operations that the frame encodes before its own.
@@ -50,12 +52,6 @@ impl SceneGpu {
     /// took.
     pub fn admit_offscreen(&mut self, offscreen: AdmittedOffscreen) {
         self.player.offscreen = Some(offscreen);
-    }
-
-    /// Whether admitted offscreen operations are waiting for a frame.
-    #[cfg(test)]
-    pub(crate) fn has_offscreen(&self) -> bool {
-        self.player.offscreen.is_some()
     }
 
     /// The admitted offscreen operations no frame has taken yet.

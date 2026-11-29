@@ -36,7 +36,7 @@ fn a_feature_refuses_a_frame_of_another_authority_over_the_same_queue() {
     let other = SubmissionAuthority::new(context.queue().clone());
     assert!(!other.same_authority(context.submission()));
     let foreign = other.begin(context.device()).unwrap();
-    let refused = water.feature(&foreign, &frame(), (0.0, 1), None, DepthMode::Independent);
+    let refused = water.feature(&foreign, &frame(), 0.0, 1, None, DepthMode::Independent);
     assert!(
         matches!(
             refused,
@@ -49,7 +49,7 @@ fn a_feature_refuses_a_frame_of_another_authority_over_the_same_queue() {
     let own = context.submission().begin(context.device()).unwrap();
     assert!(
         water
-            .feature(&own, &frame(), (0.0, 1), None, DepthMode::Independent,)
+            .feature(&own, &frame(), 0.0, 1, None, DepthMode::Independent,)
             .is_ok(),
         "the installing authority's own frame is accepted"
     );
@@ -70,7 +70,7 @@ fn each_feature_prepares_one_draw_per_body_and_reuses_built_programs() {
     let before = stats();
     let encoder = context.submission().begin(context.device()).unwrap();
     let first = water
-        .feature(&encoder, &frame(), (0.0, 1), None, DepthMode::Independent)
+        .feature(&encoder, &frame(), 0.0, 1, None, DepthMode::Independent)
         .unwrap();
     let after_first = stats();
     assert_eq!(
@@ -86,7 +86,7 @@ fn each_feature_prepares_one_draw_per_body_and_reuses_built_programs() {
     assert_eq!(after_first.modules_built - before.modules_built, 1);
     assert_eq!(after_first.pipelines_built - before.pipelines_built, 1);
     let second = water
-        .feature(&encoder, &frame(), (0.0, 2), None, DepthMode::Independent)
+        .feature(&encoder, &frame(), 0.0, 2, None, DepthMode::Independent)
         .unwrap();
     let after_second = stats();
     assert_eq!(after_second.draws_prepared - after_first.draws_prepared, 2);
@@ -161,14 +161,14 @@ fn an_endpoint_text_for_a_body_without_coordinates_is_refused() {
         mapped_at_creation: false,
     });
     assert!(matches!(
-        crate::water::program::vertex_inputs((&vertices, None), true),
+        crate::water::program::vertex_inputs(&vertices, None, true),
         Err(ProgramError::VertexBufferCount {
             expected: 2,
             found: 1
         })
     ));
     assert_eq!(
-        crate::water::program::vertex_inputs((&vertices, None), false)
+        crate::water::program::vertex_inputs(&vertices, None, false)
             .unwrap()
             .len(),
         1,

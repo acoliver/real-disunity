@@ -18,7 +18,7 @@ impl<'a> PassPlanMut<'a> {
 
 /// The passes and views of a planned frame, read without changing them.
 #[derive(Clone, Copy)]
-pub(crate) struct PassPlan<'a> {
+pub struct PassPlan<'a> {
     pub passes: &'a [PassDeclaration],
     pub views: &'a [AttachmentView],
 }

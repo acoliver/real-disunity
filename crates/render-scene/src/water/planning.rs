@@ -195,6 +195,19 @@ pub(crate) fn snapshot_executor(
     )))
 }
 
+/// The feature that draws the snapshots a frame asks for: its declaration and its executor.
+pub(crate) struct SnapshotDrawing {
+    pub declaration: FeatureDeclaration,
+    pub feature: SnapshotFeature,
+}
+
+/// What the snapshots the declared reads ask for come to: the request, and the feature that
+/// draws them when the request asks for any.
+pub(crate) struct SnapshotPlan {
+    pub request: SnapshotRequest,
+    pub drawing: Option<SnapshotDrawing>,
+}
+
 /// Plans the snapshots the declared `reads` ask for: their passes and views, the declaration of
 /// the feature that draws them and its executor.
 ///
@@ -207,16 +220,13 @@ pub(crate) fn snapshot_feature(
     plan: PassPlanMut<'_>,
     reads: &[ResourceRef],
     water: bool,
-) -> Result<
-    (
-        SnapshotRequest,
-        Option<(FeatureDeclaration, SnapshotFeature)>,
-    ),
-    FrameError,
-> {
+) -> Result<SnapshotPlan, FrameError> {
     let request = snapshot_request(reads, water);
     if !request.any() {
-        return Ok((request, None));
+        return Ok(SnapshotPlan {
+            request,
+            drawing: None,
+        });
     }
     let PassPlanMut { passes, views } = plan;
     let (color, depth) = sources(PassPlan { passes, views }, input.config, request)?;
@@ -234,5 +244,11 @@ pub(crate) fn snapshot_feature(
         feature
             .snapshots
             .schedule(passes, views, request, color.as_ref(), depth.as_ref())?;
-    Ok((request, Some((declaration, feature))))
+    Ok(SnapshotPlan {
+        request,
+        drawing: Some(SnapshotDrawing {
+            declaration,
+            feature,
+        }),
+    })
 }

@@ -4,6 +4,8 @@ use crate::terrain::pages::scene::ScenePages;
 use wgpu::BindGroup;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::PreparedPipeline;
+#[cfg(test)]
+mod test_hooks;
 
 impl SceneGpu {
     /// The prepared pipeline the terrain draws with in `pipelines`, made the first time a pass
@@ -83,14 +85,6 @@ impl SceneGpu {
         self.prepare_terrain(pipelines, &self.drawing_uniform())
     }
 
-    /// How many prepared pipelines and sets the terrain keeps.
-    #[cfg(test)]
-    pub(crate) fn kept_terrain(&self) -> (usize, usize) {
-        self.terrain
-            .as_ref()
-            .map_or((0, 0), |terrain| terrain.prepared.kept())
-    }
-
     /// Records whether a game feature draws the terrain surface. The renderer sets it from its
     /// game inventory whenever it takes the scene's inputs, so every pass of a frame agrees.
     pub(crate) fn set_terrain_surface_replaced(&self, replaced: bool) {
@@ -149,7 +143,7 @@ impl SceneGpu {
             pass.set_bind_group(2, shadow);
         }
         let count = if let Some(streaming) = &terrain.streaming {
-            streaming.draw_prepared(pass, &pipeline, (terrain, &self.drawing_uniform()))
+            streaming.draw_prepared(pass, &pipeline, terrain, &self.drawing_uniform())
         } else {
             Self::draw_terrain_mesh(pass, &pipeline, terrain)
         };
@@ -168,7 +162,9 @@ impl SceneGpu {
         terrain.prepared.draw_mesh(
             pass,
             pipeline,
-            (&lod.vertices, &lod.indices, lod.index_count),
+            &lod.vertices,
+            &lod.indices,
+            lod.index_count,
             &terrain.instances,
         );
         DrawCount {

@@ -1,6 +1,8 @@
 //! Scene-owned page preparation. Sources supply decoded linear material layers.
 mod capture;
 pub(super) mod table;
+#[cfg(test)]
+mod test_hooks;
 use super::{
     composition::{LayerSample, compose_page},
     mip_gpu::PageWriter,
@@ -58,16 +60,6 @@ impl std::fmt::Debug for ScenePages {
     }
 }
 impl ScenePages {
-    #[cfg(test)]
-    pub fn new(
-        device: &wgpu::Device,
-        authority: &SubmissionAuthority,
-        source: TerrainPageSource,
-        bounds: [f32; 4],
-    ) -> Result<Self, ConfigurationError<DriverAllocationError>> {
-        Self::with_layered(device, authority, source, bounds, None)
-    }
-
     pub fn with_layered(
         device: &wgpu::Device,
         authority: &SubmissionAuthority,

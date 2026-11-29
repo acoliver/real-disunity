@@ -1,5 +1,9 @@
 use crate::shader::rewrite::ShaderRewrite;
 use std::fmt::Write;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(super) use test_hooks::{configured_resolve_source, resolve_source, sampled_resolve_source};
 /// A negative cutoff disables rejection while retaining its magnitude for LOD.
 pub(super) fn roughness_cutoff(settings: &worldrunner_render_plan::SceneSsr) -> f32 {
     let cutoff = scalar(settings.roughness_cutoff_micro) / 1_000_000.0;
@@ -127,10 +131,6 @@ pub(super) fn group(
         entries: &entries,
     })
 }
-#[cfg(test)]
-pub(super) fn resolve_source(levels: usize) -> String {
-    resolve_source_variant(levels, false)
-}
 
 fn resolve_source_variant(levels: usize, banked: bool) -> String {
     let mut source = format!(
@@ -250,11 +250,6 @@ pub(super) fn configured_reduce_source(
     }
 }
 
-#[cfg(test)]
-pub(super) fn sampled_resolve_source(levels: usize, samples: u32, water: bool) -> String {
-    sampled_resolve_source_variant(levels, samples, water, false)
-}
-
 fn sampled_resolve_source_variant(
     levels: usize,
     samples: u32,
@@ -359,20 +354,6 @@ pub(super) fn controls(settings: &worldrunner_render_plan::SceneSsr) -> [f32; 12
             .roughness_pass_behind
             .map_or(1.0, |c| scalar(c.roughness_end_micro) / 1_000_000.0),
     ]
-}
-
-#[cfg(test)]
-pub(super) fn configured_resolve_source(
-    levels: usize,
-    samples: u32,
-    water: bool,
-    ao: bool,
-    ao_input: (
-        worldrunner_render_plan::SceneSsaoReceiver,
-        wgpu::TextureFormat,
-    ),
-) -> String {
-    configured_resolve_source_variant(levels, samples, water, ao, ao_input, false)
 }
 
 /// The number of bindings a resolve source declares after its reflection levels: the forward

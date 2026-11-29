@@ -226,7 +226,8 @@ pub(crate) fn select_with_retired(
         terrain,
         bounds,
         &desired,
-        (matrix, viewport),
+        matrix,
+        viewport,
         current.len() + retired,
         &mut plan,
     );
@@ -237,7 +238,8 @@ fn refine(
     terrain: &SceneTerrain,
     bounds: &TerrainHeightBounds,
     desired: &[TerrainChunk],
-    (matrix, viewport): (Mat4, [u32; 2]),
+    matrix: Mat4,
+    viewport: [u32; 2],
     occupied: usize,
     plan: &mut Plan<'_>,
 ) {

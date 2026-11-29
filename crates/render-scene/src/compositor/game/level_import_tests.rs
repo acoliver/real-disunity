@@ -233,13 +233,13 @@ fn a_target_declared_with_a_usage_its_format_cannot_have_is_refused_by_name() {
             .with_usage(wgpu::TextureUsages::STORAGE_BINDING)
     };
     let refused = declare("probe.srgb", wgpu::TextureFormat::Rgba8UnormSrgb)
-        .validate((&limits, wgpu::Features::empty()), [8, 4])
+        .validate([8, 4], &limits, wgpu::Features::empty())
         .expect_err("an sRGB format has no storage binding")
         .to_string();
     assert!(refused.contains("probe.srgb"), "{refused}");
     assert!(refused.contains("STORAGE_BINDING"), "{refused}");
     declare("probe.float", wgpu::TextureFormat::R32Float)
-        .validate((&limits, wgpu::Features::empty()), [8, 4])
+        .validate([8, 4], &limits, wgpu::Features::empty())
         .expect("R32Float is a storage image");
 }
 

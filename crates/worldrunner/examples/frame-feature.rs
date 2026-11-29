@@ -1,4 +1,5 @@
 //! External feature registration, snapshot sampling and caller-owned submission.
+use gpu::compositor::{FrameInput, PassPlan};
 use gpu::wgpu;
 use worldrunner::scene::{
     gpu,
@@ -142,10 +143,16 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     renderer.encode_frame(
         device,
         &mut encoder,
-        (&passes, &views),
+        PassPlan {
+            passes: &passes,
+            views: &views,
+        },
         None,
         &mut [],
-        &(frame, None),
+        FrameInput {
+            uniform: frame,
+            shadow: None,
+        },
     )?;
     renderer.encode_output(&mut encoder, target.color_view())?;
     target.encode_readback(&mut encoder)?;

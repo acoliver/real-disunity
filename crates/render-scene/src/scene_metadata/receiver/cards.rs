@@ -1,6 +1,10 @@
 //! Card rejection is only reordered in the paired receiver consumer.
 use super::shader::function;
 use crate::shader::rewrite::ShaderRewrite;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::reference;
 
 pub(super) fn source(source: &str) -> String {
     let body = function(source, "scene_card_shade");
@@ -57,19 +61,4 @@ fn normal_inputs(source: &str) -> String {
     }
     preparation.push_str(&cotangent);
     preparation
-}
-
-#[cfg(test)]
-pub(crate) fn reference(source: &str) -> String {
-    let body = function(source, "scene_card_shade");
-    let baseline = include_str!("../../shader/card_rejection_reference.wgsl")
-        .trim_end()
-        .anchored("scene_metadata::receiver::cards::reference", 1, "var input = original;", "scene_receiver_pixel = vec2<i32>(original.clip_position.xy);\n    var input = original;")
-        .anchored("scene_metadata::receiver::cards::reference", 1, "scene_prepare_card_shadow(input.world_position, -projected.normal)", "scene_receiver_back_card(input.world_position, -projected.normal)");
-    source.anchored(
-        "scene_metadata::receiver::cards::reference",
-        1,
-        body,
-        &baseline,
-    )
 }

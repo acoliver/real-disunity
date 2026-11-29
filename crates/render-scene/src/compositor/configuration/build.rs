@@ -41,12 +41,8 @@ fn output(
     settings: &RendererConfiguration,
     history: Option<&ToneMapOutput>,
 ) -> Result<ToneMapOutput, PostError> {
-    let (exposure, tone) = settings.hdr;
-    ToneMapOutput::new(settings.output_format, exposure, tone)?.with_retained_effects(
-        context.device(),
-        settings.post,
-        history,
-    )
+    ToneMapOutput::new(settings.output_format, settings.exposure, settings.tone_map)?
+        .with_retained_effects(context.device(), settings.post, history)
 }
 
 fn new_renderer(

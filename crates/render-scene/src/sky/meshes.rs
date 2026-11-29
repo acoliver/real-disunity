@@ -1,6 +1,11 @@
 //! Camera-relative celestial meshes reuse scene vertices, materials and lighting.
+use super::lighting::{Composition, Raster};
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_render_plan::{SceneCelestialMesh, SceneRotation};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::Recorder;
 
 pub(crate) const VERTEX: &str = r"
 @vertex fn vs_celestial(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
@@ -112,14 +117,6 @@ pub(crate) struct Meshes {
     #[cfg(test)]
     pub(crate) recorder: std::cell::Cell<Recorder>,
 }
-/// How a test has `draw_geometry` record the bodies.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Recorder {
-    #[default]
-    Live,
-    Nothing,
-}
 impl Meshes {
     pub fn new(
         device: &wgpu::Device,
@@ -201,10 +198,14 @@ impl Meshes {
     /// The selection a body draws with: the frame's specular options and winding, and the
     /// body's lighting and anchoring.
     fn selection(
-        (options, front_face): ([u32; 7], wgpu::FrontFace),
+        raster: Raster,
         lighting: worldrunner_render_plan::SceneCelestialLighting,
         anchored: bool,
     ) -> [u32; 12] {
+        let Raster {
+            options,
+            front_face,
+        } = raster;
         let values = lighting.contributions_micro();
         [
             options[0],
@@ -225,17 +226,21 @@ impl Meshes {
     /// first use on the scene's object family.
     fn context(
         &self,
-        raster: ([u32; 7], wgpu::FrontFace),
+        raster: Raster,
         lighting: worldrunner_render_plan::SceneCelestialLighting,
         anchored: bool,
     ) -> crate::object::program::Context {
-        let front_face = raster.1;
+        let front_face = raster.front_face;
         let key = Self::selection(raster, lighting, anchored);
         self.contexts
             .borrow_mut()
             .entry(key)
             .or_insert_with(|| {
-                let composition = (self.physical, self.separate, self.object_exposure);
+                let composition = Composition {
+                    physical: self.physical,
+                    separate: self.separate,
+                    object_exposure: self.object_exposure,
+                };
                 crate::object::program::Context::new(
                     crate::object::program::Description {
                         device: self.device.clone(),
@@ -258,11 +263,11 @@ impl Meshes {
             .clone()
     }
     /// The specular options and winding the bodies of a frame `state` draw with.
-    fn raster(state: &crate::frame::FrameUniform) -> ([u32; 7], wgpu::FrontFace) {
-        (
-            state.specular_convention.shader_options(),
-            state.front_face(),
-        )
+    fn raster(state: &crate::frame::FrameUniform) -> Raster {
+        Raster {
+            options: state.specular_convention.shader_options(),
+            front_face: state.front_face(),
+        }
     }
     /// Prepares the pipeline of every body for the frame `state` before the pass that draws
     /// them opens, where a refusal is still an error rather than a lost body.
@@ -280,7 +285,8 @@ impl Meshes {
             objects
                 .pipeline(
                     &context,
-                    (draw.key.index(), draw.material_index),
+                    draw.key.index(),
+                    draw.material_index,
                     crate::object::layout::GeometryLayout::Static,
                 )
                 .map_err(
@@ -328,7 +334,8 @@ impl Meshes {
             let pipeline = objects
                 .pipeline(
                     &context,
-                    (draw.key.index(), draw.material_index),
+                    draw.key.index(),
+                    draw.material_index,
                     crate::object::layout::GeometryLayout::Static,
                 )
                 .expect("the celestial pass prepares its bodies before it opens");
@@ -351,13 +358,6 @@ impl Meshes {
                 .draw(pass, &geometry)
                 .expect("the geometry was made for the objects' vertex layout");
         }
-    }
-}
-#[cfg(test)]
-impl Meshes {
-    /// The bodies `draw_geometry` records.
-    pub(crate) fn draw_count(&self) -> usize {
-        self.draws.len()
     }
 }
 #[cfg(test)]
@@ -419,10 +419,10 @@ mod tests {
                 for visibility in 0..2 {
                     for occlusion in 0..2 {
                         let celestial = meshes.context(
-                            (
-                                [roughness, visibility, occlusion, 0, 0, 0, 0],
-                                wgpu::FrontFace::Ccw,
-                            ),
+                            Raster {
+                                options: [roughness, visibility, occlusion, 0, 0, 0, 0],
+                                front_face: wgpu::FrontFace::Ccw,
+                            },
                             worldrunner_render_plan::SceneCelestialLighting::NEUTRAL,
                             false,
                         );

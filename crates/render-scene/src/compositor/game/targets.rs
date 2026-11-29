@@ -167,8 +167,9 @@ impl TargetDeclaration {
     /// The refusal of a declaration the device cannot allocate, naming the target.
     pub(super) fn validate(
         &self,
-        (limits, features): (&wgpu::Limits, wgpu::Features),
         frame: [u32; 2],
+        limits: &wgpu::Limits,
+        features: wgpu::Features,
     ) -> Result<(), PostError> {
         let refuse = |why: &str| {
             Err(PostError::Allocation(format!(
@@ -328,7 +329,7 @@ impl Backing {
     }
 
     /// The flag of `mip` of `layer`, or `None` past the texture's layers or mips.
-    fn index(&self, (layer, mip): (u32, u32)) -> Option<usize> {
+    fn index(&self, layer: u32, mip: u32) -> Option<usize> {
         let mips = self.declaration.mips;
         (layer < self.declaration.layers && mip < mips).then(|| (layer * mips + mip) as usize)
     }
@@ -337,7 +338,7 @@ impl Backing {
     /// for and shared by every frame after.
     fn attachment(&self, resource: ResourceRef) -> Result<AttachmentView, FrameError> {
         let index = self
-            .index((resource.layer, resource.mip))
+            .index(resource.layer, resource.mip)
             .ok_or(FrameError::AttachmentView(resource))?;
         let mut views = self.views.lock().unwrap_or_else(PoisonError::into_inner);
         let held = match &mut views.attachments[index] {
@@ -378,25 +379,25 @@ impl Backing {
         frame_start::remember(self, frame, self.subresources().clone());
     }
 
-    fn is_written(&self, subresource: (u32, u32)) -> bool {
+    fn is_written(&self, layer: u32, mip: u32) -> bool {
         self.persistent()
             && self
-                .index(subresource)
+                .index(layer, mip)
                 .is_some_and(|index| self.state()[index])
     }
 
     /// Whether a submitted frame had written every mip of `layer` when the frame started.
     fn is_layer_written(&self, layer: u32) -> bool {
         layer < self.declaration.layers
-            && (0..self.declaration.mips).all(|mip| self.is_written((layer, mip)))
+            && (0..self.declaration.mips).all(|mip| self.is_written(layer, mip))
     }
 
     /// Records what a submitted frame left in mips of layers of this persistent backing:
     /// contents a pass can read without writing them first, or nothing.
-    pub(super) fn record(&self, subresources: &[((u32, u32), bool)]) {
-        let indices: Vec<_> = subresources
+    pub(super) fn record(&self, writes: &[SubresourceWrite]) {
+        let indices: Vec<_> = writes
             .iter()
-            .map(|(subresource, stored)| (self.index(*subresource), *stored))
+            .map(|write| (self.index(write.layer, write.mip), write.stored))
             .collect();
         let mut written = self.subresources();
         for (index, stored) in indices {
@@ -564,7 +565,7 @@ impl TargetStore {
             .backing(resource.name)
             .ok_or(FrameError::AttachmentView(resource))?;
         let view = backing.attachment(resource)?;
-        Ok(if backing.is_written((resource.layer, resource.mip)) {
+        Ok(if backing.is_written(resource.layer, resource.mip) {
             view.with_retained_contents()
         } else if backing.initialized() {
             view.with_initialized_allocation()
@@ -578,9 +579,9 @@ impl TargetStore {
             .is_some_and(|backing| backing.is_layer_written(layer))
     }
 
-    fn mip_written(&self, name: &str, subresource: (u32, u32)) -> bool {
+    fn mip_written(&self, name: &str, layer: u32, mip: u32) -> bool {
         self.backing(name)
-            .is_some_and(|backing| backing.is_written(subresource))
+            .is_some_and(|backing| backing.is_written(layer, mip))
     }
 
     /// The number of mips of the target `name`, or `None` for a name no declaration made.
@@ -622,11 +623,11 @@ impl TargetStore {
             let backing = &self.backings[index];
             match effects.last_mut() {
                 Some(effect) if Arc::ptr_eq(&effect.backing, backing) => {
-                    effect.written.push(((layer, mip), stored));
+                    effect.written.push(SubresourceWrite { layer, mip, stored });
                 }
                 _ => effects.push(FrameEffect {
                     backing: backing.clone(),
-                    written: vec![((layer, mip), stored)],
+                    written: vec![SubresourceWrite { layer, mip, stored }],
                 }),
             }
         }
@@ -634,11 +635,18 @@ impl TargetStore {
     }
 }
 
+/// Whether the last write to one mip of one layer of a persistent backing stored its contents.
+pub(super) struct SubresourceWrite {
+    pub(super) layer: u32,
+    pub(super) mip: u32,
+    pub(super) stored: bool,
+}
+
 /// What one frame leaves in one persistent backing: for each (layer, mip) it wrote, whether the
 /// last write stored its contents.
 pub(super) struct FrameEffect {
     pub(super) backing: Arc<Backing>,
-    pub(super) written: Vec<((u32, u32), bool)>,
+    pub(super) written: Vec<SubresourceWrite>,
 }
 
 impl FrameEffect {
@@ -792,7 +800,7 @@ impl GameTargets {
     /// Whether a submitted frame had written `mip` of `layer` of the persistent target `name`
     /// when the frame being planned started, as [`Self::is_written`] answers.
     pub fn is_mip_written(&self, name: &'static str, layer: u32, mip: u32) -> bool {
-        self.store.mip_written(name, (layer, mip))
+        self.store.mip_written(name, layer, mip)
     }
 
     /// The backing of the declared target `name`.

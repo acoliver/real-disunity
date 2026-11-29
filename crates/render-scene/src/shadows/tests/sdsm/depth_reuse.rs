@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::draw::PreparedScene;
 use crate::renderer::depth::DepthMode;
 use crate::shadows::ShadowedTarget;
@@ -546,7 +547,10 @@ fn encode_with_declared_reader(context: &GpuContext, reads: &[ResourceRef]) -> D
     let result = frame.encode_frame(
         context.device(),
         &mut encoder,
-        (&[opaque, after], &[color, output]),
+        PassPlan {
+            passes: &[opaque, after],
+            views: &[color, output],
+        },
         None,
         &mut [BorrowedFeature {
             declaration: FeatureDeclaration {
@@ -555,10 +559,10 @@ fn encode_with_declared_reader(context: &GpuContext, reads: &[ResourceRef]) -> D
             },
             prepared: &mut reader,
         }],
-        &(
-            crate::frame::FrameUniform::new(&view(), None).unwrap(),
-            None,
-        ),
+        FrameInput {
+            uniform: crate::frame::FrameUniform::new(&view(), None).unwrap(),
+            shadow: None,
+        },
     );
     drop(encoder);
     let passes = crate::scene_metadata::EXECUTED_PASSES.with_borrow(Clone::clone);

@@ -378,7 +378,11 @@ fn celestial_forward_assemblies_validate_and_expose_their_entry_points() {
     ];
     let mut variants = Vec::new();
     for bits in 0..8_u8 {
-        let composition = (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0);
+        let composition = crate::sky::lighting::Composition {
+            physical: bits & 4 != 0,
+            separate: bits & 2 != 0,
+            object_exposure: bits & 1 != 0,
+        };
         for (selected, lighting) in lightings.into_iter().enumerate() {
             for anchored in [false, true] {
                 variants.push((composition, selected, lighting, anchored));

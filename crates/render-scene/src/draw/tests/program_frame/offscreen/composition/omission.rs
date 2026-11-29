@@ -5,6 +5,7 @@ use super::super::{SCENE_FORMAT, ScenePipelines, admit_scene_draw, build, player
 use super::attachments;
 use crate::compositor::PrefixScene;
 use crate::compositor::prepare_stock_scene;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::renderer::ScenePipelineOptions;
 use worldrunner_render_post::BorrowedFeature;
 
@@ -53,13 +54,19 @@ fn encode_without_forwarding(
         .encode_frame(
             device,
             encoder,
-            (&passes, &views),
+            PassPlan {
+                passes: &passes,
+                views: &views,
+            },
             None,
             &mut [BorrowedFeature {
                 declaration,
                 prepared: &mut stock,
             }],
-            &(uniform, None),
+            FrameInput {
+                uniform,
+                shadow: None,
+            },
         )
         .unwrap();
     drop(omitted);

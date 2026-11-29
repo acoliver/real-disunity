@@ -8,6 +8,21 @@ const NAMES: [&str; 3] = [
     "CELESTIAL_EMISSION",
 ];
 
+/// How a celestial body's colour is composed, chosen by the scene's lighting model.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Composition {
+    pub physical: bool,
+    pub separate: bool,
+    pub object_exposure: bool,
+}
+
+/// The specular options and winding the celestial bodies of one frame draw with.
+#[derive(Clone, Copy)]
+pub(crate) struct Raster {
+    pub options: [u32; 7],
+    pub front_face: wgpu::FrontFace,
+}
+
 pub(crate) fn constants(
     options: [u32; 7],
     lighting: SceneCelestialLighting,
@@ -55,8 +70,12 @@ pub(crate) fn source(source: String, lighting: SceneCelestialLighting) -> String
     source
 }
 
-pub(crate) fn composition_source(source: String, composition: (bool, bool, bool)) -> String {
-    let (physical, separate, object_exposure) = composition;
+pub(crate) fn composition_source(source: String, composition: Composition) -> String {
+    let Composition {
+        physical,
+        separate,
+        object_exposure,
+    } = composition;
     if separate {
         source.anchored("sky::lighting::composition_source", 2, "return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);",
             "return vec4<f32>(colour * scene_surface_transmission(input.world_position) * albedo_sample.a, albedo_sample.a);")

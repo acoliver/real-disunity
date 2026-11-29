@@ -1,6 +1,9 @@
 //! Stock-only operations, without allocation-changing access to the renderer.
 use super::{ConfiguredFrameRenderer, FrameRenderer};
+use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, FrameError, PostError};
+#[cfg(test)]
+mod test_hooks;
 
 /// Restricted stock composition. It runs the stock frame and the features the configuration
 /// inventoried in [`RendererConfiguration::game_passes`](super::RendererConfiguration::game_passes);
@@ -135,10 +138,6 @@ impl ConfiguredFrameRenderer {
     pub fn projection_jitter(&self) -> Option<worldrunner_render_post::ProjectionJitter> {
         self.state.current().projection_jitter()
     }
-    #[cfg(test)]
-    pub(crate) fn force_material_mip_bias(&self, bias: Option<f32>) {
-        self.state.current().force_material_mip_bias(bias);
-    }
     /// Discards the previous-frame camera, for camera cuts; the jitter sequence restarts.
     pub fn reset_temporal_history(&self) {
         self.state.current().reset_temporal_history();
@@ -214,7 +213,10 @@ impl FrameEncoding<'_> {
         self.0.encode_frame(
             device,
             encoder,
-            (&passes, &views),
+            PassPlan {
+                passes: &passes,
+                views: &views,
+            },
             offscreen
                 .as_ref()
                 .map(|work| work as &dyn worldrunner_render_post::FrameOperations),
@@ -222,7 +224,10 @@ impl FrameEncoding<'_> {
                 declaration,
                 prepared: &mut stock,
             }],
-            &(frame, None),
+            FrameInput {
+                uniform: frame,
+                shadow: None,
+            },
         )
     }
     /// The pass that shows a game screen named `resource` in the renderer's scene colour format.

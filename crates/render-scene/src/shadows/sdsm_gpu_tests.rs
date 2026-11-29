@@ -120,7 +120,8 @@ fn gpu_same_frame_capture_waits_for_metres_before_suffix_and_publishes_on_submit
     let prefix = reducer
         .begin_capture(
             &context,
-            (writes(), WriteKey::Readback(1)),
+            writes(),
+            WriteKey::Readback(1),
             input(),
             state.ticket(8),
             |_, _, ()| Ok::<_, SdsmError>(()),
@@ -164,7 +165,8 @@ fn gpu_empty_invalid_cancelled_and_resized_prefixes_have_distinct_outcomes() {
         let prefix = reducer
             .begin_capture(
                 &context,
-                (writes(), WriteKey::Readback(1)),
+                writes(),
+                WriteKey::Readback(1),
                 input(),
                 state().ticket(8),
                 |_, _, ()| Ok::<_, SdsmError>(()),
@@ -207,7 +209,8 @@ fn gpu_cancelled_and_resized_prefixes_cannot_refit() {
     let prefix = reducer
         .begin_capture(
             &context,
-            (writes(), WriteKey::Readback(1)),
+            writes(),
+            WriteKey::Readback(1),
             input(),
             state.ticket(8),
             |_, _, ()| Ok::<_, SdsmError>(()),
@@ -219,7 +222,8 @@ fn gpu_cancelled_and_resized_prefixes_cannot_refit() {
     let prefix = reducer
         .begin_capture(
             &context,
-            (writes(), WriteKey::Readback(1)),
+            writes(),
+            WriteKey::Readback(1),
             input(),
             state.ticket(8),
             |_, _, ()| Ok::<_, SdsmError>(()),
@@ -278,7 +282,8 @@ fn gpu_device_loss_stops_capture_before_fit() {
     let prefix = reducer
         .begin_capture(
             &context,
-            (writes(), WriteKey::Readback(1)),
+            writes(),
+            WriteKey::Readback(1),
             input(),
             state().ticket(8),
             |_, _, ()| Ok::<_, SdsmError>(()),

@@ -55,9 +55,9 @@ impl SceneGpu {
                             .collect()
                     },
                 );
-                for pair in pairs {
+                for (index, material) in pairs {
                     self.objects
-                        .pipeline(&context, pair, geometry)
+                        .pipeline(&context, index, material, geometry)
                         .map_err(|error| FrameError::FeaturePreparation {
                             feature: "contour IDs",
                             reason: error.to_string(),

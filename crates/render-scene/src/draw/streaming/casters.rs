@@ -222,7 +222,8 @@ impl super::Streaming {
         &self,
         pass: &mut P,
         pipeline: &worldrunner_render_program::runtime::PreparedPipeline,
-        (terrain, index): (&crate::draw::GpuTerrain, u32),
+        terrain: &crate::draw::GpuTerrain,
+        index: u32,
         keep: impl Fn([glam::Vec3; 2]) -> bool,
     ) -> Option<crate::draw::DrawCount> {
         #[cfg(test)]

@@ -29,7 +29,11 @@ use super::{SKIN_STRIDE, STRIDE};
 use crate::instances::{Ascending, BatchKey, InstanceBatch, Instances};
 use verified::Verified;
 
+#[cfg(test)]
+mod test_hooks;
 mod verified;
+#[cfg(test)]
+pub(crate) use test_hooks::Snapshot;
 
 /// The record range of one batch in the mirror.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,51 +193,6 @@ pub(super) struct Mirror {
     checked: std::cell::Cell<usize>,
 }
 
-/// What a test can compare of a mirror state: its layout, what each range holds, and which
-/// buffers back it.
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Snapshot {
-    layout: Layout,
-    held: BTreeMap<BatchKey, Held>,
-    buffers: Option<[Option<usize>; 3]>,
-}
-
-#[cfg(test)]
-impl Snapshot {
-    /// Batches whose ranges hold content.
-    pub fn batches(&self) -> usize {
-        self.held.len()
-    }
-}
-
-#[cfg(test)]
-impl Mirror {
-    pub fn scans(&self) -> usize {
-        self.scans.get()
-    }
-
-    pub fn checked(&self) -> usize {
-        self.checked.get()
-    }
-
-    pub fn snapshot(&self) -> Snapshot {
-        let committed = Rc::clone(&self.committed.borrow());
-        let identity = |buffer: &Rc<Tracked<Buffer>>| Rc::as_ptr(buffer) as usize;
-        Snapshot {
-            layout: committed.layout.clone(),
-            held: committed.held.clone(),
-            buffers: committed.buffers.as_ref().map(|buffers| {
-                [
-                    Some(identity(&buffers.current)),
-                    buffers.previous.as_ref().map(identity),
-                    buffers.skin.as_ref().map(identity),
-                ]
-            }),
-        }
-    }
-}
-
 /// Records a batch's buffer can hold.
 fn reserved(buffer: &Buffer) -> u32 {
     u32::try_from(buffer.size() / STRIDE).expect("instance batch records fit u32")
@@ -263,7 +222,8 @@ impl Mirror {
         context: &mut PrepareContext<'_>,
         instances: &Instances,
         keys: &[BatchKey],
-        (halves, generation): (Halves, u64),
+        halves: Halves,
+        generation: u64,
     ) -> Rc<State> {
         debug_assert_eq!(generation, instances.content_generation());
         let owner = context.publications();
@@ -280,8 +240,11 @@ impl Mirror {
             Self::brought_up_to_date(
                 context,
                 found,
-                (instances, keys, &unremembered),
-                (halves, generation),
+                instances,
+                keys,
+                &unremembered,
+                halves,
+                generation,
             )
         };
         *self.drawing.borrow_mut() = Some((owner, Rc::clone(&state)));
@@ -298,13 +261,18 @@ impl Mirror {
     fn brought_up_to_date(
         context: &mut PrepareContext<'_>,
         found: Rc<State>,
-        (instances, keys, unremembered): (&Instances, &[BatchKey], &[BatchKey]),
-        (halves, generation): (Halves, u64),
+        instances: &Instances,
+        keys: &[BatchKey],
+        unremembered: &[BatchKey],
+        halves: Halves,
+        generation: u64,
     ) -> Rc<State> {
         let mut state = Self::laid_out(
             context.device(),
             found,
-            (instances, keys, unremembered),
+            instances,
+            keys,
+            unremembered,
             halves,
         );
         let unchecked = state.verified.missing(generation, halves, keys);
@@ -323,7 +291,7 @@ impl Mirror {
             // The state is shared with the committed one and with earlier publications, so
             // the first edit of a transaction copies it.
             let editable = Rc::make_mut(&mut state);
-            Self::refresh(context, editable, (key, batch), wanted);
+            Self::refresh(context, editable, key, batch, wanted);
         }
         state.verified.remember(generation, halves, &unchecked);
         state
@@ -334,7 +302,9 @@ impl Mirror {
     fn laid_out(
         device: &wgpu::Device,
         state: Rc<State>,
-        (instances, keys, unremembered): (&Instances, &[BatchKey], &[BatchKey]),
+        instances: &Instances,
+        keys: &[BatchKey],
+        unremembered: &[BatchKey],
         halves: Halves,
     ) -> Rc<State> {
         let batches = &instances.batches;
@@ -444,7 +414,8 @@ impl Mirror {
     fn refresh(
         context: &mut PrepareContext<'_>,
         state: &mut State,
-        (key, batch): (BatchKey, &InstanceBatch),
+        key: BatchKey,
+        batch: &InstanceBatch,
         held: Held,
     ) {
         let (previous, skin) = (held.previous, held.skin);

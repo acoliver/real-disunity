@@ -2,6 +2,8 @@ use super::{MeshSelection, Vec3};
 use crate::instances::fade::{Distances, Fade};
 use crate::instances::slot_bounds::Slot;
 use worldrunner_render_plan::MaterialHandle;
+#[cfg(test)]
+mod test_hooks;
 
 /// Which of a batch's materials can fade a placement out, which decides whether a placement
 /// need measure its distances at all: a material fades fragments out only within a band,
@@ -89,42 +91,5 @@ impl MeshSelection {
         } else {
             fade(material).empty(band, distances)
         }
-    }
-}
-
-#[cfg(test)]
-impl MeshSelection {
-    /// `fade_empty` for one placement whose inputs are computed on the spot.
-    pub(super) fn fade_empty_alone(
-        &self,
-        fades: &[Fade],
-        object: worldrunner_render_plan::SceneObject,
-        lod: usize,
-        eye: Vec3,
-    ) -> bool {
-        use crate::instances::fade::Anchor;
-        let mut references = Vec::new();
-        for reference in fades.iter().filter_map(|fade| fade.reference()) {
-            if !references.contains(&reference) {
-                references.push(reference);
-            }
-        }
-        let anchors: Vec<_> = references
-            .iter()
-            .map(|&reference| Anchor::referenced(object.transform(), reference))
-            .collect();
-        let slot = Slot {
-            ceilings: &[],
-            fade: crate::instances::slot_bounds::SlotFade {
-                band: object.fade().map(crate::geometry::fade_band_meters),
-                origin: crate::geometry::millimeters_to_meters(
-                    object.transform().position_millimeters,
-                )
-                .to_array(),
-            },
-            references: &references,
-            anchors: &anchors,
-        };
-        self.fade_empty(fades, object.material(), &slot, lod, eye)
     }
 }

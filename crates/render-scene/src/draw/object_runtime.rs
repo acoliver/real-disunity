@@ -31,7 +31,7 @@ use worldrunner_render_program::runtime::{
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
-use super::{DrawnObjects, SceneGpu, SelectionPublication};
+use super::{DrawnObjects, SceneGpu, SelectionPublication, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::program::Context;
@@ -332,13 +332,6 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
         }
         self.scratch.clear();
     }
-
-    /// Sends pipeline index `i` to the pipeline of key `i ^ mask`.
-    #[cfg(test)]
-    pub(super) fn with_mask(mut self, mask: usize) -> Self {
-        self.recorder.mask = mask;
-        self
-    }
 }
 
 impl<P: ?Sized> Drop for PreparedSink<'_, P> {
@@ -361,7 +354,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         if set_pipeline || set_material {
             let pipeline = self
                 .objects
-                .pipeline(self.context, (index, draw.material), draw.geometry)
+                .pipeline(self.context, index, draw.material, draw.geometry)
                 .expect("the object program prepares against the layouts of its context");
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
@@ -458,26 +451,6 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
     }
 }
 
-/// Collects the pipeline index of every draw, after a mask, without recording anything.
-#[cfg(test)]
-struct KeySink {
-    mask: usize,
-    keys: std::collections::BTreeSet<usize>,
-}
-
-#[cfg(test)]
-impl DrawSink for KeySink {
-    fn instances(&mut self, _: &Buffer, _: Option<&Buffer>, _: Option<&Buffer>) {}
-
-    fn vertices(&mut self, _: &Buffer) {}
-
-    fn indices(&mut self, _: &Buffer) {}
-
-    fn draw(&mut self, draw: Draw) {
-        self.keys.insert(draw.pipeline ^ self.mask);
-    }
-}
-
 impl SceneGpu {
     /// Records the scene's objects through the program runtime. The frame
     /// group is bound here; the shadow and screen groups are the pass's, bound before this.
@@ -493,7 +466,7 @@ impl SceneGpu {
         let objects = self.record_selection(
             &mut sink,
             SelectionView {
-                shadow_matrix: None,
+                cascade: None,
                 frame: &view.frame,
             },
             &view.selection.ranges,
@@ -509,7 +482,7 @@ impl SceneGpu {
         pass: &mut P,
         frame_group: &wgpu::BindGroup,
         context: &Context,
-        cascade: (u32, glam::Mat4),
+        cascade: ShadowCascade,
     ) -> SelectionPublication {
         let shadow = Some(cascade);
         let view = self.begin_objects(pass, frame_group, shadow);
@@ -518,7 +491,7 @@ impl SceneGpu {
         let objects = self.record_selection(
             &mut sink,
             SelectionView {
-                shadow_matrix: shadow,
+                cascade: shadow,
                 frame: &view.frame,
             },
             &view.selection.ranges,

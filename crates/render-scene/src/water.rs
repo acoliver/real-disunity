@@ -243,11 +243,11 @@ impl Water {
         &self,
         encoder: &wgpu::CommandEncoder,
         frame: &FrameUniform,
-        timing: (f32, usize),
+        time: f32,
+        slot: usize,
         shadow: Option<&wgpu::BindGroup>,
         depth: DepthMode,
     ) -> Result<WaterFeature, worldrunner_render_program::error::ProgramError> {
-        let (time, slot) = timing;
         let snapshots = &self.snapshots[slot];
         let mut water = self.clone();
         water.depth = depth;
@@ -259,7 +259,7 @@ impl Water {
             base[3],
             terms::mask(&self.settings),
         ];
-        let draws = water.body_draws((options, shadow.is_some()), slot, encoder)?;
+        let draws = water.body_draws(options, shadow.is_some(), slot, encoder)?;
         Ok(WaterFeature {
             water,
             snapshots: snapshots.clone(),
@@ -275,7 +275,8 @@ impl Water {
     /// `slot`. A body draws with the frame's options and its own vertex seed key.
     fn body_draws(
         &self,
-        (options, shadows): ([u32; 5], bool),
+        options: [u32; 5],
+        shadows: bool,
         slot: usize,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<
@@ -304,12 +305,15 @@ impl Water {
                     sampler: &self.sampler,
                     surface: self.surface_inputs[index].each_ref().map(Option::as_ref),
                     surface_sampler: &self.surface_samplers[index],
-                    vertices: (&body.buffer, body.vertices),
+                    vertices: &body.buffer,
+                    vertex_count: body.vertices,
                     seed: body.seed.as_ref(),
                 };
                 programs
                     .prepare(
-                        ((key, shadows), self.depth, self.samples),
+                        (key, shadows),
+                        self.depth,
+                        self.samples,
                         &inputs,
                         &owner,
                         encoder,

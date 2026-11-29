@@ -202,13 +202,13 @@ fn validate_effects(
 /// renderer.encode_frame(
 ///     device,
 ///     encoder,
-///     (&passes, &views),
+///     PassPlan { passes: &passes, views: &views },
 ///     offscreen.as_ref().map(|work| work as &dyn FrameOperations),
 ///     &mut [
 ///         BorrowedFeature { declaration, prepared: &mut stock },
 ///         BorrowedFeature { declaration: caller_declaration, prepared: &mut caller },
 ///     ],
-///     &(uniform, None),
+///     FrameInput { uniform, shadow: None },
 /// )?;
 /// ```
 pub struct StockSceneFeature<'a> {

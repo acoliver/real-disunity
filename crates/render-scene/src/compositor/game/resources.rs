@@ -120,6 +120,12 @@ pub enum GameResourceError {
     /// A readback of the texture or target `label` that cannot be made or delivered.
     #[error("readback of {label}: {reason}")]
     Readback { label: String, reason: String },
+    /// A window readback of the target `label` that cannot be declared, asked for or delivered.
+    #[error("window readback of {label}: {error}")]
+    Window {
+        label: String,
+        error: WindowReadbackError,
+    },
     /// An import of one level of the texture or target `label` that cannot be made.
     #[error("import of a level of {label}: {reason}")]
     Import { label: String, reason: String },
@@ -643,7 +649,10 @@ impl GameResources {
 
 #[path = "resource_work.rs"]
 mod work;
-pub use work::{GameBlockDestination, GameLevel, GameReadback};
+pub use work::{
+    GameBlockDestination, GameLevel, GameReadback, GameWindowDeclaration, GameWindowRead,
+    GameWindowReadback, GameWindowRequest, MAX_WINDOW_SLOTS, WINDOW_FORMATS, WindowReadbackError,
+};
 
 /// The index of the entry just pushed into a list of `len`.
 fn index(len: usize) -> u32 {

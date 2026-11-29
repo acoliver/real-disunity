@@ -11,7 +11,8 @@
 //! as they were before those passes ran. Work recorded into a frame that is cancelled is queued
 //! again for the next frame.
 //!
-//! Readbacks are diagnostics. Each copies one level into a staging buffer of its own, admitted
+//! Readbacks are diagnostics. A game that needs a small window of a target every frame declares a
+//! ring of staging slots instead (the `window` module). Each of these copies one level into a staging buffer of its own, admitted
 //! against the factory's budget with everything else the store holds, through the program
 //! runtime's readback; nothing waits for it. [`GameResources::take_read_back`] delivers the
 //! bytes once the frame has been submitted and completed and the host has polled the device.
@@ -68,6 +69,8 @@ enum Work {
     },
     /// The readback of this number in [`WorkQueue::reads`].
     Read(u32),
+    /// The window in this slot of this ring in [`WorkQueue::windows`].
+    Window { ring: u32, slot: u32 },
 }
 
 /// Where a readback is.
@@ -104,6 +107,8 @@ pub(super) struct WorkQueue {
     reads: BTreeMap<u32, Read>,
     /// The number of the next readback.
     next_read: u32,
+    /// The rings of window readbacks, by number; they live as long as the store.
+    windows: Vec<window::WindowRing>,
 }
 
 impl WorkQueue {
@@ -116,15 +121,22 @@ impl WorkQueue {
                 TransactionStatus::Preparing => self.recorded.push((frame, work)),
                 TransactionStatus::Submitted => {}
                 TransactionStatus::Cancelled => {
-                    if let Work::Read(index) = work
-                        && let Some(read) = self.reads.get_mut(&index)
-                    {
-                        read.state = match std::mem::replace(&mut read.state, ReadState::Taken) {
-                            ReadState::Recorded { texture, level, .. } => {
-                                ReadState::Queued { texture, level }
+                    match &work {
+                        Work::Read(index) => {
+                            if let Some(read) = self.reads.get_mut(index) {
+                                read.state =
+                                    match std::mem::replace(&mut read.state, ReadState::Taken) {
+                                        ReadState::Recorded { texture, level, .. } => {
+                                            ReadState::Queued { texture, level }
+                                        }
+                                        other => other,
+                                    };
                             }
-                            other => other,
-                        };
+                        }
+                        Work::Window { ring, slot } => {
+                            self.windows[*ring as usize].requeue(*slot as usize);
+                        }
+                        Work::Transfer { .. } => {}
                     }
                     again.push(work);
                 }
@@ -374,6 +386,9 @@ impl GameResources {
                         reason: error.to_string(),
                     }),
                 Work::Read(index) => Ok(self.record_read(encoder, &frame, index)),
+                Work::Window { ring, slot } => {
+                    Ok(Some(self.record_window(encoder, &frame, ring, slot)))
+                }
             };
             match recorded {
                 Ok(Some(work)) => self
@@ -453,6 +468,13 @@ impl GameResources {
         recorded.then_some(Work::Read(index))
     }
 }
+
+#[path = "window_readback.rs"]
+mod window;
+pub use window::{
+    GameWindowDeclaration, GameWindowRead, GameWindowReadback, GameWindowRequest, MAX_WINDOW_SLOTS,
+    WINDOW_FORMATS, WindowReadbackError,
+};
 
 #[cfg(test)]
 #[path = "resource_work_tests.rs"]

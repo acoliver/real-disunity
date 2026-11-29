@@ -23,7 +23,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use glam::Mat4;
 use wgpu::Buffer;
 use worldrunner_render_gpu::census::MemoryCensus;
 use worldrunner_render_gpu::census::ResourceClass;
@@ -36,6 +35,7 @@ use super::ObjectDraws;
 use super::ObjectRecording;
 use super::SceneGpu;
 use super::selection_reuse::Key as SelectionKey;
+use super::selection_reuse::ShadowCascade;
 use super::selection_reuse::{self};
 use super::visibility::SelectedRange;
 use crate::geometry::INSTANCE_BYTES;
@@ -216,24 +216,24 @@ impl Compaction {
 #[derive(Clone, Copy)]
 pub(super) struct SelectionView<'a> {
     /// The shadow cascade's index and matrix; `None` for the camera.
-    pub shadow_matrix: Option<(u32, Mat4)>,
+    pub cascade: Option<ShadowCascade>,
     pub frame: &'a FrameUniform,
 }
 
 impl SceneGpu {
-    fn compaction_key(&self, shadow_matrix: Option<(u32, Mat4)>, frame: &FrameUniform) -> Key {
-        self.compaction_key_at(self.instances.stamp(), shadow_matrix, frame)
+    fn compaction_key(&self, cascade: Option<ShadowCascade>, frame: &FrameUniform) -> Key {
+        self.compaction_key_at(self.instances.stamp(), cascade, frame)
     }
 
     /// `compaction_key` for a caller that already read the placements' `stamp`.
     fn compaction_key_at(
         &self,
         stamp: Stamp,
-        shadow_matrix: Option<(u32, Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) -> Key {
         Key {
-            selection: self.selection_key_at(stamp.edits, shadow_matrix, frame),
+            selection: self.selection_key_at(stamp.edits, cascade, frame),
             content: stamp.content,
             previous: self.instances.track_previous,
             skin: stamp.skinned,
@@ -245,7 +245,7 @@ impl SceneGpu {
     pub(crate) fn select_stale_views(
         &self,
         context: &PrepareContext<'_>,
-        views: &[Option<(u32, Mat4)>],
+        views: &[Option<ShadowCascade>],
         frame: &FrameUniform,
     ) {
         let owner = context.publications();
@@ -253,10 +253,10 @@ impl SceneGpu {
         let stale: Vec<_> = views
             .iter()
             .copied()
-            .filter(|&shadow_matrix| {
-                let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
+            .filter(|&cascade| {
+                let compaction = &self.views[selection_reuse::view_index(cascade)].compaction;
                 compaction.state_in(Some(&owner)).key
-                    != Some(self.compaction_key_at(stamp, shadow_matrix, frame))
+                    != Some(self.compaction_key_at(stamp, cascade, frame))
             })
             .collect();
         self.select_views(&stale, frame);
@@ -268,17 +268,17 @@ impl SceneGpu {
     pub(crate) fn prepare_view_compaction(
         &self,
         context: &mut PrepareContext<'_>,
-        shadow_matrix: Option<(u32, Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) {
-        let key = self.compaction_key(shadow_matrix, frame);
-        let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
+        let key = self.compaction_key(cascade, frame);
+        let compaction = &self.views[selection_reuse::view_index(cascade)].compaction;
         let owner = context.publications();
         let latest = compaction.state_in(Some(&owner));
         if latest.key == Some(key) {
             return;
         }
-        let selection = self.select_objects(shadow_matrix, frame);
+        let selection = self.select_objects(cascade, frame);
         let mut work = compaction.workspace.borrow_mut();
         if !work.arrange(&selection.ranges) || !self.gather_sources(work.keys(), key.previous) {
             return;
@@ -293,13 +293,9 @@ impl SceneGpu {
         let buffers = if needs.records == 0 {
             latest.buffers.clone()
         } else if let Some(buffers) =
-            Self::gather_buffers((context.device(), &self.instances.census), &latest, needs)
+            Self::gather_buffers(context.device(), &self.instances.census, &latest, needs)
         {
-            self.stage_gather(
-                context,
-                (compaction, &mut work),
-                (&buffers, needs, key.content),
-            );
+            self.stage_gather(context, compaction, &mut work, &buffers, needs, key.content);
             #[cfg(test)]
             compaction
                 .observed
@@ -348,7 +344,8 @@ impl SceneGpu {
     /// Reuses the latest buffers while they hold what `needs` asks, otherwise allocates new
     /// ones; a grown buffer is never an in-place copy target.
     fn gather_buffers(
-        (device, census): (&wgpu::Device, &MemoryCensus),
+        device: &wgpu::Device,
+        census: &MemoryCensus,
         latest: &Resident,
         needs: Needs,
     ) -> Option<Buffers> {
@@ -362,8 +359,11 @@ impl SceneGpu {
     fn stage_gather(
         &self,
         context: &mut PrepareContext<'_>,
-        (compaction, work): (&Compaction, &mut Workspace),
-        (buffers, needs, generation): (&Buffers, Needs, u64),
+        compaction: &Compaction,
+        work: &mut Workspace,
+        buffers: &Buffers,
+        needs: Needs,
+        generation: u64,
     ) {
         let halves = mirror::Halves {
             previous: needs.previous,
@@ -372,7 +372,7 @@ impl SceneGpu {
         let mirror =
             self.gather
                 .mirror
-                .prepare(context, &self.instances, work.keys(), (halves, generation));
+                .prepare(context, &self.instances, work.keys(), halves, generation);
         let mut bases = mirror.layout.bases(work.keys().len());
         let runs = work.runs(|key| bases.base(key));
         let bindings = gather::Bindings {
@@ -387,7 +387,8 @@ impl SceneGpu {
         };
         self.gather.dispatch(
             context,
-            (&compaction.scratch, &self.instances.census),
+            &compaction.scratch,
+            &self.instances.census,
             runs,
             &bindings,
         );
@@ -402,12 +403,9 @@ impl SceneGpu {
         view: SelectionView<'_>,
         ranges: &[SelectedRange],
     ) -> ObjectDraws {
-        let SelectionView {
-            shadow_matrix,
-            frame,
-        } = view;
-        let key = self.compaction_key(shadow_matrix, frame);
-        let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
+        let SelectionView { cascade, frame } = view;
+        let key = self.compaction_key(cascade, frame);
+        let compaction = &self.views[selection_reuse::view_index(cascade)].compaction;
         let Some(resident) = compaction.usable(key) else {
             let mut drawn = ObjectDraws::new(ObjectRecording::Ranged);
             for range in ranges {

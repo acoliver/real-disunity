@@ -77,7 +77,8 @@ pub(super) struct BodyInputs<'a> {
     /// Normal, flow and wind fields; a missing one reads the BRDF table, as the fixed group does.
     pub surface: [Option<&'a wgpu::TextureView>; 3],
     pub surface_sampler: &'a wgpu::Sampler,
-    pub vertices: (&'a wgpu::Buffer, u32),
+    pub vertices: &'a wgpu::Buffer,
+    pub vertex_count: u32,
     /// The endpoint coordinates, drawn as a second vertex buffer when the key's text reads them.
     pub seed: Option<&'a wgpu::Buffer>,
 }
@@ -119,15 +120,15 @@ impl Programs {
         if let Some(program) = self.by_key.get(&key) {
             return Ok(program.clone());
         }
-        let (source, options) = self.source(key);
-        let program = build(&self.runtime, &self.shadow_layout, (options, key.1), source)?;
+        let (source, options) = self.source(key.0, key.1);
+        let program = build(&self.runtime, &self.shadow_layout, options, key.1, source)?;
         self.by_key.insert(key, program.clone());
         Ok(program)
     }
 
     /// The text of `key` and the options it is compiled with: what the program's module is
     /// built from.
-    fn source(&self, (options, shadows): Key) -> (Arc<str>, [u32; 5]) {
+    fn source(&self, options: [u32; 5], shadows: bool) -> (Arc<str>, [u32; 5]) {
         if let Some((source, options)) = self.sources.get(&(options, shadows)) {
             return (text(source, *options, shadows), *options);
         }
@@ -144,7 +145,9 @@ impl Programs {
     /// `encoder` is not a frame of this runtime's authority (`ForeignAuthority`).
     pub(super) fn prepare(
         &mut self,
-        (key, depth, samples): (Key, DepthMode, u32),
+        key: Key,
+        depth: DepthMode,
+        samples: u32,
         inputs: &BodyInputs<'_>,
         owner: &Keepalive,
         encoder: &wgpu::CommandEncoder,
@@ -165,7 +168,7 @@ impl Programs {
             },
         );
         let endpoint = key.0[4] & super::endpoint::SPECIALIZATION != 0;
-        let vertex_inputs = vertex_inputs((inputs.vertices.0, inputs.seed), endpoint)?;
+        let vertex_inputs = vertex_inputs(inputs.vertices, inputs.seed, endpoint)?;
         // The runtime gives a binding the text never reads no slot and refuses an import for
         // it. Water's own text reads all of set 0, so every input is lent and an unread one is
         // the runtime's `UnusedImport`. A substituted test text may read fewer, and only there
@@ -194,7 +197,7 @@ impl Programs {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 geometry: &ImportedGeometry::Vertices {
                     first: 0,
-                    count: inputs.vertices.1,
+                    count: inputs.vertex_count,
                 },
                 instances: 0..1,
                 owners: std::slice::from_ref(owner),
@@ -349,7 +352,8 @@ fn shadow_bindings() -> ResourceLayout {
 fn build(
     runtime: &ProgramRuntime,
     shadow_layout: &wgpu::BindGroupLayout,
-    (options, shadows): Key,
+    options: [u32; 5],
+    shadows: bool,
     source: Arc<str>,
 ) -> Result<GraphicsProgram, ProgramError> {
     let declarations = || StageDeclarations {
@@ -388,7 +392,8 @@ fn build(
 /// `GeometryLayoutMismatch` when a vertex buffer slot has no layout, and `VertexBufferCount`
 /// when the text reads endpoint coordinates the body does not have.
 pub(super) fn vertex_inputs(
-    (vertices, seed): (&wgpu::Buffer, Option<&wgpu::Buffer>),
+    vertices: &wgpu::Buffer,
+    seed: Option<&wgpu::Buffer>,
     endpoint: bool,
 ) -> Result<Vec<ImportedVertexInput>, ProgramError> {
     let buffers = [Some(vertices), seed.filter(|_| endpoint)];

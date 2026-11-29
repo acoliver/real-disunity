@@ -335,7 +335,8 @@ impl PreparedFeature for Game {
         ];
         let vertices = resources.vertex_input(
             handles.vertices,
-            (8, wgpu::VertexStepMode::Vertex),
+            8,
+            wgpu::VertexStepMode::Vertex,
             wgpu::vertex_attr_array![0 => Float32x2].to_vec(),
         )?;
         let target = PassTarget::of(context, parts.entry)?;

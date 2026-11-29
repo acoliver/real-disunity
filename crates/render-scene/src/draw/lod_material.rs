@@ -14,7 +14,7 @@ use crate::object::layout::GeometryLayout;
 
 use super::{
     DrawnObjects, FRAME_GROUP, FrameUniform, ObjectDraws, SceneGpu, SelectionPublication,
-    selection_reuse,
+    selection_reuse::{self, ShadowCascade},
     visibility::{SelectedRange, Selection},
 };
 #[cfg(test)]
@@ -163,7 +163,7 @@ impl SceneGpu {
         &self,
         pass: &mut P,
         frame_group: &BindGroup,
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
     ) -> ObjectView {
         let owner = worldrunner_render_gpu::submission::Publications::current();
         assert!(
@@ -181,10 +181,10 @@ impl SceneGpu {
             })
             .or_else(|| self.frame.get())
             .expect("set a frame before drawing");
-        let published = self.views[selection_reuse::view_index(shadow_matrix)]
+        let published = self.views[selection_reuse::view_index(cascade)]
             .published
             .clone();
-        let selection = self.select_objects(shadow_matrix, &frame);
+        let selection = self.select_objects(cascade, &frame);
         pass.set_bind_group(FRAME_GROUP, frame_group);
         ObjectView {
             frame,
@@ -198,10 +198,10 @@ impl SceneGpu {
     pub(super) fn end_objects(
         &self,
         view: ObjectView,
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
         objects: ObjectDraws,
     ) -> DrawnObjects {
-        if let Some((index, _)) = shadow_matrix {
+        if let Some(ShadowCascade { index, .. }) = cascade {
             self.pass_counters.shadows[index as usize].record(objects.total());
         }
         DrawnObjects {
@@ -242,11 +242,11 @@ impl SceneGpu {
         let (_, mesh, _) = range.key;
         let lod = &self.meshes[mesh].lods[range.lod];
         sink.vertices(lod.vertices.buffer());
-        self.record_lod_slots(sink, range, (range.lod, lod.vertices.base_vertex()), drawn);
+        self.record_lod_slots(sink, range, range.lod, lod.vertices.base_vertex(), drawn);
         if let Some(vertices) = &lod.transition {
             sink.vertices(vertices.buffer());
             // The complement belongs to the preceding level, including its materials.
-            self.record_lod_slots(sink, range, (range.lod - 1, vertices.base_vertex()), drawn);
+            self.record_lod_slots(sink, range, range.lod - 1, vertices.base_vertex(), drawn);
         }
     }
 
@@ -254,7 +254,8 @@ impl SceneGpu {
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
-        (level, base_vertex): (usize, i32),
+        level: usize,
+        base_vertex: i32,
         drawn: &mut ObjectDraws,
     ) {
         let instances = u64::from(range.slots.end - range.slots.start);

@@ -3,6 +3,7 @@
 //! banks while it plans the first frame, so the allocations the first frame was bound to are
 //! not the ones the following frames meet unless the plan is stored for the banks it uses.
 use super::*;
+use crate::compositor::{FrameInput, PassPlan};
 use std::{cell::RefCell, rc::Rc};
 use worldrunner_render_post::{
     AttachmentLoad, BorrowedFeature, DrawContext, FeatureDeclaration, FrameError, PassDeclaration,
@@ -159,6 +160,15 @@ fn reads_snapshot() -> FeatureDeclaration {
     feature
 }
 
+/// Writes the caller feature's tint, whose red channel differs on every frame.
+fn write_tint(queue: &wgpu::Queue, tint: &wgpu::Buffer, red: f32) {
+    let bytes: Vec<u8> = [red, 0.125, 0.0625, 1.0]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    queue.write_buffer(tint, 0, &bytes);
+}
+
 fn caller_views(device: &wgpu::Device, format: wgpu::TextureFormat) -> [AttachmentView; 2] {
     let color_texture = caller_texture(
         device,
@@ -225,11 +235,7 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
         (0.75, 0x3a00),
     ];
     for (index, (red, bits)) in frames.into_iter().enumerate() {
-        let tint_bytes: Vec<u8> = [red, 0.125, 0.0625, 1.0]
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect();
-        context.queue().write_buffer(&tint, 0, &tint_bytes);
+        write_tint(context.queue(), &tint, red);
         let bound = Rc::new(RefCell::new(None));
         let mut sampler = Sampler(bound.clone());
         let mut encoder = context.submission().begin(device).unwrap();
@@ -237,7 +243,10 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
             .encode_frame(
                 device,
                 &mut encoder,
-                (&passes, &views),
+                PassPlan {
+                    passes: &passes,
+                    views: &views,
+                },
                 None,
                 &mut [
                     BorrowedFeature {
@@ -249,7 +258,10 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
                         prepared: &mut sampler,
                     },
                 ],
-                &(frame, None),
+                FrameInput {
+                    uniform: frame,
+                    shadow: None,
+                },
             )
             .unwrap();
         encoder.finish().submit().unwrap();

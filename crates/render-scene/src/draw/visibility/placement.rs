@@ -161,7 +161,8 @@ pub(super) fn refresh(
     }
     let shape = BatchShape::new(mesh, instances, material);
     batch.bounds.borrow_mut().refresh(
-        (shape.reliefs(), &shape.levels),
+        shape.reliefs(),
+        &shape.levels,
         batch
             .slots()
             .iter()

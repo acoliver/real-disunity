@@ -50,10 +50,16 @@ fn gpu_production_water_trace_and_resolve_share_registered_metadata() {
             .encode_frame(
                 context.device(),
                 &mut encoder,
-                (&[opaque], &[color, depth]),
+                PassPlan {
+                    passes: &[opaque],
+                    views: &[color, depth],
+                },
                 None,
                 &mut [],
-                &(frame(), None),
+                FrameInput {
+                    uniform: frame(),
+                    shadow: None,
+                },
             )
             .unwrap();
         encoder.finish().submit().unwrap();
@@ -63,6 +69,7 @@ fn gpu_production_water_trace_and_resolve_share_registered_metadata() {
 }
 
 use super::*;
+use crate::compositor::FrameInput;
 
 #[path = "reconstruction_depth_fixture.rs"]
 pub(super) mod raw_depth;

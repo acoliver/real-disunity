@@ -300,7 +300,8 @@ impl ScreenPasses {
         device: &wgpu::Device,
         size: [u32; 2],
         uniform: &wgpu::Buffer,
-        (depth, normals): (&wgpu::Texture, &wgpu::Texture),
+        depth: &wgpu::Texture,
+        normals: &wgpu::Texture,
         settings: worldrunner_render_plan::SceneSsao,
         neutral: Option<wgpu::Texture>,
     ) -> Self {

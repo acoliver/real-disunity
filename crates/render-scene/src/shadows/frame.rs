@@ -1,5 +1,5 @@
-use crate::compositor::ColorDepth;
 use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::{ColorDepth, FrameInput, PassPlan};
 
 use super::{
     BorrowedFeature, CascadeFitting, CasterScene, DirectionalShadowSettings, FrameUniform,
@@ -267,7 +267,10 @@ impl ShadowFrameResources<'_> {
         scheduler.encode_frame(
             context.device(),
             encoder,
-            (&schedule.passes, &schedule.views),
+            PassPlan {
+                passes: &schedule.passes,
+                views: &schedule.views,
+            },
             offscreen
                 .as_ref()
                 .map(|work| work as &dyn worldrunner_render_post::FrameOperations),
@@ -275,7 +278,10 @@ impl ShadowFrameResources<'_> {
                 declaration: schedule.declaration,
                 prepared: &mut feature,
             }],
-            &(scene.frame, Some(&map.group)),
+            FrameInput {
+                uniform: scene.frame,
+                shadow: Some(&map.group),
+            },
         )?;
         Ok(())
     }
@@ -441,15 +447,18 @@ impl ShadowFeature<'_> {
             pass,
             group,
             self.object_caster,
-            (index, matrix),
+            crate::draw::ShadowCascade { index, matrix },
         ));
         let caster = self
             .terrain_caster
             .pipeline()
             .expect("the terrain caster is prepared before its passes");
-        let terrain = self
-            .gpu
-            .draw_terrain_depth(pass, (&caster, group), (index, matrix));
+        let terrain = self.gpu.draw_terrain_depth(
+            pass,
+            &caster,
+            group,
+            crate::draw::ShadowCascade { index, matrix },
+        );
         self.gpu.pass_counters.shadows[index as usize].add_recorded(terrain);
     }
 

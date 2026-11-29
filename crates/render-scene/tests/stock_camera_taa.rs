@@ -8,6 +8,7 @@ use worldrunner_render_plan::{RenderScene, SceneAntiAlias, SceneEffects};
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FramePlan, ResourceRef, ToneMap, color_texture,
 };
+use worldrunner_render_scene::compositor::{FrameInput, PassPlan};
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
@@ -217,13 +218,19 @@ impl CameraTaaFrame {
             .encode_frame(
                 device,
                 encoder,
-                (&passes, &views),
+                PassPlan {
+                    passes: &passes,
+                    views: &views,
+                },
                 offscreen.as_ref().map(|work| work as _),
                 &mut [BorrowedFeature {
                     declaration,
                     prepared: &mut stock,
                 }],
-                &(frame, None),
+                FrameInput {
+                    uniform: frame,
+                    shadow: None,
+                },
             )
             .unwrap();
     }

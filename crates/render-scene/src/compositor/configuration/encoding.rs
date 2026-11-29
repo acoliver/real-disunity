@@ -1,5 +1,6 @@
 //! Stock-only operations, without allocation-changing access to the renderer.
 use super::{ConfiguredFrameRenderer, FrameRenderer};
+use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, FrameError, PostError};
 
 /// Restricted stock composition. It runs the stock frame and the features the configuration
@@ -214,7 +215,10 @@ impl FrameEncoding<'_> {
         self.0.encode_frame(
             device,
             encoder,
-            (&passes, &views),
+            PassPlan {
+                passes: &passes,
+                views: &views,
+            },
             offscreen
                 .as_ref()
                 .map(|work| work as &dyn worldrunner_render_post::FrameOperations),
@@ -222,7 +226,10 @@ impl FrameEncoding<'_> {
                 declaration,
                 prepared: &mut stock,
             }],
-            &(frame, None),
+            FrameInput {
+                uniform: frame,
+                shadow: None,
+            },
         )
     }
     /// The pass that shows a game screen named `resource` in the renderer's scene colour format.

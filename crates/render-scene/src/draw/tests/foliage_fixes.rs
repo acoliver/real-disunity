@@ -251,7 +251,8 @@ fn upload_contact_materials(
         objects
             .pipeline(
                 layouts.object_context(),
-                (0, material),
+                0,
+                material,
                 crate::object::layout::GeometryLayout::Static,
             )
             .unwrap_or_else(|error| panic!("material {material} prepares: {error}"));

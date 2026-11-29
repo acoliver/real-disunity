@@ -199,7 +199,8 @@ impl Game {
         let vertices = resources
             .vertex_input(
                 parts.vertices,
-                (8, wgpu::VertexStepMode::Vertex),
+                8,
+                wgpu::VertexStepMode::Vertex,
                 wgpu::vertex_attr_array![0 => Float32x2].to_vec(),
             )
             .unwrap();

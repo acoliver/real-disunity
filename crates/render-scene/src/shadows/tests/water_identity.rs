@@ -1,5 +1,6 @@
 use super::*;
 use crate::compositor::ColorDepth;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 
@@ -357,10 +358,16 @@ fn submit_binary(
         .encode_frame(
             context.device(),
             encoder,
-            (&[pass], &[color, depth]),
+            PassPlan {
+                passes: &[pass],
+                views: &[color, depth],
+            },
             None,
             &mut [],
-            &(uniform, Some(shadow)),
+            FrameInput {
+                uniform,
+                shadow: Some(shadow),
+            },
         )
         .unwrap();
 }

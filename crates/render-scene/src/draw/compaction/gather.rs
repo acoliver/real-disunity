@@ -181,7 +181,8 @@ impl Shared {
     pub(super) fn dispatch(
         &self,
         context: &mut PrepareContext<'_>,
-        (scratch, census): (&RefCell<Scratch>, &MemoryCensus),
+        scratch: &RefCell<Scratch>,
+        census: &MemoryCensus,
         runs: &[Run],
         bindings: &Bindings<'_>,
     ) {

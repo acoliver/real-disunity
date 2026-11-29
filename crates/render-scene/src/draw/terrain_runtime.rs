@@ -149,7 +149,7 @@ impl SceneGpu {
             pass.set_bind_group(2, shadow);
         }
         let count = if let Some(streaming) = &terrain.streaming {
-            streaming.draw_prepared(pass, &pipeline, (terrain, &self.drawing_uniform()))
+            streaming.draw_prepared(pass, &pipeline, terrain, &self.drawing_uniform())
         } else {
             Self::draw_terrain_mesh(pass, &pipeline, terrain)
         };
@@ -168,7 +168,9 @@ impl SceneGpu {
         terrain.prepared.draw_mesh(
             pass,
             pipeline,
-            (&lod.vertices, &lod.indices, lod.index_count),
+            &lod.vertices,
+            &lod.indices,
+            lod.index_count,
             &terrain.instances,
         );
         DrawCount {

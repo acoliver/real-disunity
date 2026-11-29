@@ -22,9 +22,10 @@ pub struct RendererConfiguration {
     pub frame: FrameConfig,
     pub clear_color: wgpu::Color,
     pub output_format: wgpu::TextureFormat,
-    /// The fixed exposure and the display curve the output stage applies to the
-    /// `Rgba16Float` frame.
-    pub hdr: (f64, ToneMap),
+    /// The fixed exposure the output stage applies to the `Rgba16Float` frame.
+    pub exposure: f64,
+    /// The display curve the output stage applies to the `Rgba16Float` frame.
+    pub tone_map: ToneMap,
     pub post: HdrPostSettings,
     pub ssao: Option<worldrunner_render_plan::SceneSsao>,
     pub ssr: Option<worldrunner_render_plan::SceneSsr>,
@@ -60,7 +61,8 @@ impl RendererConfiguration {
             frame: FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
             clear_color: wgpu::Color::BLACK,
             output_format,
-            hdr: (1.0, tone_map),
+            exposure: 1.0,
+            tone_map,
             post: HdrPostSettings::default(),
             ssao: None,
             ssr: None,
@@ -162,7 +164,8 @@ impl RendererConfiguration {
         }
         self.game_passes.validate(
             self.frame.size,
-            (&context.device().limits(), context.device().features()),
+            &context.device().limits(),
+            context.device().features(),
         )?;
         if self.contour_ids {
             crate::contours::validate_format(
@@ -173,7 +176,7 @@ impl RendererConfiguration {
             )?;
         }
         self.post.validate_frame(self.frame)?;
-        ToneMapOutput::new(self.output_format, self.hdr.0, self.hdr.1)?;
+        ToneMapOutput::new(self.output_format, self.exposure, self.tone_map)?;
         if self.frame.format != wgpu::TextureFormat::Rgba16Float {
             return Err(PostError::CopySourceFormat(self.frame.format));
         }

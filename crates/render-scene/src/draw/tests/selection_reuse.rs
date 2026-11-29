@@ -272,7 +272,7 @@ fn prepared_pair_lists_look_up_nothing_until_the_pairs_change() {
     let built = pipelines.object_runtime_stats();
     for &(index, material, geometry) in &*gpu.drawn_pairs() {
         gpu.objects
-            .pipeline(objects, (index, material), geometry)
+            .pipeline(objects, index, material, geometry)
             .unwrap();
     }
     assert_eq!(pipelines.object_runtime_stats(), built);
@@ -304,7 +304,7 @@ fn prepared_pair_lists_look_up_nothing_until_the_pairs_change() {
     for &(index, material, geometry) in &*gpu.drawn_pairs() {
         let built = pipelines.object_runtime_stats();
         gpu.objects
-            .pipeline(objects, (index, material), geometry)
+            .pipeline(objects, index, material, geometry)
             .unwrap();
         assert_eq!(pipelines.object_runtime_stats(), built, "already prepared");
     }

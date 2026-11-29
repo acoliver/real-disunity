@@ -1,5 +1,6 @@
 //! Scene-authored resolves use the retained frame executor and the existing edge fixture.
 use super::taa_end_to_end_tests::{OUTPUT, SIZE, Scene, Target, context, frame, texture};
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{compositor::FrameRenderer, device::GpuContext, post_taa_tests::effects};
 use worldrunner_render_plan::{SceneAntiAlias, SceneSmaaPreset};
 use worldrunner_render_post::{
@@ -69,10 +70,16 @@ impl<'a> Rig<'a> {
                 renderer.encode_frame(
                     device,
                     encoder,
-                    (&[], &[]),
+                    PassPlan {
+                        passes: &[],
+                        views: &[],
+                    },
                     None,
                     &mut [],
-                    &(prepared, None),
+                    FrameInput {
+                        uniform: prepared,
+                        shadow: None,
+                    },
                 )?;
                 renderer.encode_output(encoder, &view).unwrap();
                 Ok::<_, FrameError>(())

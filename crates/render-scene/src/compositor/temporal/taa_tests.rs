@@ -1,6 +1,7 @@
 //! The TAA block is built on the CPU from the camera data and follows the reset rules.
 use super::uniform;
 use crate::compositor::FrameRenderer;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{
     device::GpuContext,
     frame::{FrameUniform, temporal::TemporalView},
@@ -211,10 +212,16 @@ fn begin(
             renderer.encode_frame(
                 context.device(),
                 encoder,
-                (&[], &[]),
+                PassPlan {
+                    passes: &[],
+                    views: &[],
+                },
                 None,
                 &mut [],
-                &(prepared, None),
+                FrameInput {
+                    uniform: prepared,
+                    shadow: None,
+                },
             )
         })
         .unwrap()
@@ -308,10 +315,16 @@ fn a_frame_without_temporal_data_clears_the_pending_block() {
             renderer.encode_frame(
                 context.device(),
                 encoder,
-                (&[], &[]),
+                PassPlan {
+                    passes: &[],
+                    views: &[],
+                },
                 None,
                 &mut [],
-                &(plain, None),
+                FrameInput {
+                    uniform: plain,
+                    shadow: None,
+                },
             )
         })
         .unwrap()

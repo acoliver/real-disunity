@@ -52,6 +52,13 @@ pub struct ResidentPages {
     source_allocations: AllocationSet,
 }
 
+/// The products a resident set carries per slot and what its source adds to the budget.
+struct SourceProducts {
+    products: u32,
+    composition_bytes: u64,
+    allocations: AllocationSet,
+}
+
 impl ResidentPages {
     pub(in crate::terrain::pages) fn queue(&self) -> &wgpu::Queue {
         self.authority.queue()
@@ -70,7 +77,11 @@ impl ResidentPages {
             settings,
             slots,
             budget,
-            (2, 0, AllocationSet::default()),
+            SourceProducts {
+                products: 2,
+                composition_bytes: 0,
+                allocations: AllocationSet::default(),
+            },
         )
     }
 
@@ -88,7 +99,11 @@ impl ResidentPages {
             settings,
             slots,
             budget,
-            (3, source.input_bytes(), source.allocations()),
+            SourceProducts {
+                products: 3,
+                composition_bytes: source.input_bytes(),
+                allocations: source.allocations(),
+            },
         )
     }
 
@@ -98,9 +113,13 @@ impl ResidentPages {
         settings: TerrainPageSettings,
         slots: u32,
         budget: AllocationBudget,
-        format: (u32, u64, AllocationSet),
+        source: SourceProducts,
     ) -> Result<Self, ConfigurationError<DriverAllocationError>> {
-        let (products, composition_bytes, source_allocations) = format;
+        let SourceProducts {
+            products,
+            composition_bytes,
+            allocations: source_allocations,
+        } = source;
         let configuration = Configuration::new(
             authority,
             None,

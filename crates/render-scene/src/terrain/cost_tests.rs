@@ -400,8 +400,12 @@ fn the_shadow_caster_prepares_before_its_passes_records_two_plus_four_per_chunk_
         let mut recorded = Recorded::default();
         let drawn = rig.gpu.draw_terrain_depth(
             &mut recorded,
-            (&pipeline, &casting.frames[index].1),
-            (u32::try_from(index).unwrap(), casting.matrices[index]),
+            &pipeline,
+            &casting.frames[index].1,
+            crate::draw::ShadowCascade {
+                index: u32::try_from(index).unwrap(),
+                matrix: casting.matrices[index],
+            },
         );
         if drawn.calls > 0 {
             assert_eq!(
@@ -421,8 +425,12 @@ fn the_shadow_caster_prepares_before_its_passes_records_two_plus_four_per_chunk_
             render_map(&context, |pass| {
                 rig.gpu.draw_terrain_depth(
                     pass,
-                    (&pipeline, &casting.frames[index].1),
-                    (u32::try_from(index).unwrap(), casting.matrices[index]),
+                    &pipeline,
+                    &casting.frames[index].1,
+                    crate::draw::ShadowCascade {
+                        index: u32::try_from(index).unwrap(),
+                        matrix: casting.matrices[index],
+                    },
                 );
             });
         }

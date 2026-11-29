@@ -247,11 +247,12 @@ impl GamePasses {
     pub(crate) fn validate(
         &self,
         frame: [u32; 2],
-        device: (&wgpu::Limits, wgpu::Features),
+        limits: &wgpu::Limits,
+        features: wgpu::Features,
     ) -> Result<(), PostError> {
         let declarations = self.declarations();
         for (index, declaration) in declarations.iter().enumerate() {
-            declaration.validate(device, frame)?;
+            declaration.validate(frame, limits, features)?;
             if declarations[..index]
                 .iter()
                 .any(|other| other.name == declaration.name)

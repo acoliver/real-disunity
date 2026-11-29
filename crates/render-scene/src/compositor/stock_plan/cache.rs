@@ -161,9 +161,9 @@ impl<T: PartialEq> Slots<T> {
         &mut self,
         counters: &mut Counters,
         probe: Probe,
-        built: (T, Vec<AttachmentView>),
+        schedule: T,
+        views: Vec<AttachmentView>,
     ) -> (Rc<T>, Rc<Vec<AttachmentView>>) {
-        let (schedule, views) = built;
         let views = Rc::new(views);
         counters.resolved();
         let binding = Binding {

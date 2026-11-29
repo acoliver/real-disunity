@@ -272,7 +272,7 @@ pub(super) fn preflight_effects(
     settings.ssr = effects.ssr().copied();
     settings.depth_fitting = effects.depth_fitting().copied();
     settings.water = effects.water_bodies().to_vec();
-    settings.hdr.0 = f64::from(effects.grading().exposure_micro) / 1_000_000.0;
+    settings.exposure = f64::from(effects.grading().exposure_micro) / 1_000_000.0;
     Ok(settings)
 }
 

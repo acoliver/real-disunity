@@ -222,10 +222,8 @@ impl ScenePipelines {
                 object: source,
                 terrain: terrain_source,
             },
-            (
-                &specular::ShadowLayouts::shared(shadow_layout),
-                screen_layout,
-            ),
+            &specular::ShadowLayouts::shared(shadow_layout),
+            screen_layout,
             specular::Options {
                 specular: [0; 7],
                 front_face: FrontFace::Ccw,
@@ -239,11 +237,11 @@ impl ScenePipelines {
         device: &Device,
         target: SceneTarget,
         sources: ForwardSources<'_>,
-        layouts: (&specular::ShadowLayouts, Option<&BindGroupLayout>),
+        shadow_layout: &specular::ShadowLayouts,
+        screen_layout: Option<&BindGroupLayout>,
         options: specular::Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
-        let (shadow_layout, screen_layout) = layouts;
         let ForwardSources {
             object: source,
             terrain: terrain_source,
@@ -293,7 +291,8 @@ impl ScenePipelines {
             specialization: specular::Specialization::new(
                 device,
                 sources,
-                (shadow_layout, screen_layout),
+                shadow_layout,
+                screen_layout,
                 options,
                 family,
             ),
@@ -500,15 +499,15 @@ fn color_targets(format: TextureFormat) -> [Option<ColorTargetState>; 1] {
 /// The override constants of the celestial programs: the sky lighting values for `options` and
 /// `lighting`, and the mirrored raster for a clockwise frame.
 pub(crate) fn celestial_constants(
-    (options, front_face): ([u32; 7], FrontFace),
+    raster: crate::sky::lighting::Raster,
     lighting: worldrunner_render_plan::SceneCelestialLighting,
 ) -> Vec<(&'static str, f64)> {
-    let mut constants = crate::sky::lighting::constants(options, lighting);
-    specular::raster_constants(&mut constants, front_face);
+    let mut constants = crate::sky::lighting::constants(raster.options, lighting);
+    specular::raster_constants(&mut constants, raster.front_face);
     constants
 }
 pub(crate) fn celestial_source(
-    composition: (bool, bool, bool),
+    composition: crate::sky::lighting::Composition,
     lighting: worldrunner_render_plan::SceneCelestialLighting,
     anchored: bool,
 ) -> String {

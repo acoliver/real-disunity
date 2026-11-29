@@ -114,7 +114,8 @@ impl TerrainMaterialChannel {
 fn resolve<'a>(
     sources: &'a SceneSources,
     terrain: &SceneTerrain,
-    (channel, layers): (TerrainMaterialChannel, &[u8]),
+    channel: TerrainMaterialChannel,
+    layers: &[u8],
 ) -> Result<(Vec<&'a wgpu::Texture>, LayerShape), TerrainMaterialArrayError> {
     let mut textures: Vec<&wgpu::Texture> = Vec::with_capacity(layers.len());
     let mut shared = None;
@@ -228,7 +229,7 @@ impl EngineConstants {
         {
             at
         } else {
-            let array = self.build_array(&sources, terrain, (channel, layers), charge)?;
+            let array = self.build_array(&sources, terrain, channel, layers, charge)?;
             arrays.push(array);
             arrays.len() - 1
         };
@@ -236,7 +237,7 @@ impl EngineConstants {
         array.charge_to(charge)?;
         let frame = context.publications();
         if array.copies.is_needed_in(&frame) {
-            let (textures, _) = resolve(&sources, terrain, (channel, layers))?;
+            let (textures, _) = resolve(&sources, terrain, channel, layers)?;
             stage_copies(context, &textures, &array.texture);
             array.copies.stage_in(frame);
         }
@@ -252,7 +253,8 @@ impl EngineConstants {
         &self,
         sources: &SceneSources,
         terrain: &SceneTerrain,
-        (channel, layers): (TerrainMaterialChannel, &[u8]),
+        channel: TerrainMaterialChannel,
+        layers: &[u8],
         charge: &GameResources,
     ) -> Result<MaterialArray, TerrainMaterialArrayError> {
         let limit = self.device.limits().max_texture_array_layers;
@@ -265,7 +267,7 @@ impl EngineConstants {
                 limit,
             });
         }
-        let (_, shape) = resolve(sources, terrain, (channel, layers))?;
+        let (_, shape) = resolve(sources, terrain, channel, layers)?;
         let count = u32::try_from(layers.len()).expect("the count is within the device limit");
         let descriptor = wgpu::TextureDescriptor {
             label: Some(ARRAY_LABEL),

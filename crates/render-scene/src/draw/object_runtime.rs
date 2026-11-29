@@ -31,7 +31,7 @@ use worldrunner_render_program::runtime::{
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
-use super::{DrawnObjects, SceneGpu, SelectionPublication};
+use super::{DrawnObjects, SceneGpu, SelectionPublication, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::program::Context;
@@ -361,7 +361,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         if set_pipeline || set_material {
             let pipeline = self
                 .objects
-                .pipeline(self.context, (index, draw.material), draw.geometry)
+                .pipeline(self.context, index, draw.material, draw.geometry)
                 .expect("the object program prepares against the layouts of its context");
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
@@ -493,7 +493,7 @@ impl SceneGpu {
         let objects = self.record_selection(
             &mut sink,
             SelectionView {
-                shadow_matrix: None,
+                cascade: None,
                 frame: &view.frame,
             },
             &view.selection.ranges,
@@ -509,7 +509,7 @@ impl SceneGpu {
         pass: &mut P,
         frame_group: &wgpu::BindGroup,
         context: &Context,
-        cascade: (u32, glam::Mat4),
+        cascade: ShadowCascade,
     ) -> SelectionPublication {
         let shadow = Some(cascade);
         let view = self.begin_objects(pass, frame_group, shadow);
@@ -518,7 +518,7 @@ impl SceneGpu {
         let objects = self.record_selection(
             &mut sink,
             SelectionView {
-                shadow_matrix: shadow,
+                cascade: shadow,
                 frame: &view.frame,
             },
             &view.selection.ranges,

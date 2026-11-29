@@ -260,7 +260,8 @@ impl ShadowedScene {
         let pipelines = resources::receiver_pipelines(
             context,
             scene,
-            (format, samples, velocity),
+            crate::renderer::SceneTarget { format, samples },
+            velocity,
             &shadow_layout,
         )?;
         let object_caster = resources::object_caster(&pipelines, settings, sampling);

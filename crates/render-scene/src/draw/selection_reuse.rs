@@ -10,6 +10,14 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use super::visibility::Selection;
 use super::{FrameUniform, SceneGpu};
 
+/// A shadow cascade a view is selected for: its position among the scene's cascades and the
+/// matrix of its shadow map.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ShadowCascade {
+    pub index: u32,
+    pub matrix: glam::Mat4,
+}
+
 /// Index of the camera in `SceneGpu::views`; shadow cascade `n` is at `n + 1`.
 pub(super) const CAMERA: usize = 0;
 
@@ -60,51 +68,51 @@ pub(super) struct CasterFits {
     pub computed: std::cell::Cell<usize>,
 }
 
-pub(super) fn view_index(shadow_matrix: Option<(u32, glam::Mat4)>) -> usize {
-    shadow_matrix.map_or(CAMERA, |(index, _)| index as usize + 1)
+pub(super) fn view_index(cascade: Option<ShadowCascade>) -> usize {
+    cascade.map_or(CAMERA, |cascade| cascade.index as usize + 1)
 }
 
 impl SceneGpu {
-    fn view_matrix(shadow_matrix: Option<(u32, glam::Mat4)>, frame: &FrameUniform) -> glam::Mat4 {
-        shadow_matrix.map_or(frame.selection_view_projection(), |(_, matrix)| matrix)
+    fn view_matrix(cascade: Option<ShadowCascade>, frame: &FrameUniform) -> glam::Mat4 {
+        cascade.map_or(frame.selection_view_projection(), |cascade| cascade.matrix)
     }
 
     /// Identifies the inputs of the selection `select_objects` returns for the same arguments.
     pub(super) fn selection_key(
         &self,
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) -> Key {
-        self.selection_key_at(self.instances.edits(), shadow_matrix, frame)
+        self.selection_key_at(self.instances.edits(), cascade, frame)
     }
 
     /// `selection_key` for a caller that already read the placements' edit count.
     pub(super) fn selection_key_at(
         &self,
         edits: u64,
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) -> Key {
         let mut key = Key::new(
             edits,
-            Self::view_matrix(shadow_matrix, frame),
+            Self::view_matrix(cascade, frame),
             frame,
-            shadow_matrix.is_some(),
+            cascade.is_some(),
         );
-        key.slice = self.slice_generation(shadow_matrix);
+        key.slice = self.slice_generation(cascade);
         key
     }
 
     /// The generation of the slice hull `view_slice` returns, which is all a key needs of it.
-    fn slice_generation(&self, shadow_matrix: Option<(u32, glam::Mat4)>) -> u64 {
-        let Some((_, matrix)) = shadow_matrix else {
+    fn slice_generation(&self, cascade: Option<ShadowCascade>) -> u64 {
+        let Some(ShadowCascade { matrix, .. }) = cascade else {
             return 0;
         };
         #[cfg(test)]
         if super::slice_hull::UNCULLED.get() {
             return 0;
         }
-        self.views[view_index(shadow_matrix)]
+        self.views[view_index(cascade)]
             .slice
             .generation_for(matrix)
             .unwrap_or(0)
@@ -112,26 +120,24 @@ impl SceneGpu {
 
     fn view_slice(
         &self,
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
     ) -> Option<(super::slice_hull::SliceHull, u64)> {
-        let (_, matrix) = shadow_matrix?;
+        let ShadowCascade { matrix, .. } = cascade?;
         #[cfg(test)]
         if super::slice_hull::UNCULLED.get() {
             return None;
         }
-        self.views[view_index(shadow_matrix)]
-            .slice
-            .for_matrix(matrix)
+        self.views[view_index(cascade)].slice.for_matrix(matrix)
     }
 
-    /// Selects the camera view, or a cascade when `shadow_matrix` is given.
+    /// Selects the camera view, or a cascade when `cascade` is given.
     pub(super) fn select_objects(
         &self,
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
         frame: &FrameUniform,
     ) -> Rc<Selection> {
-        self.select_views(&[shadow_matrix], frame);
-        self.views[view_index(shadow_matrix)]
+        self.select_views(&[cascade], frame);
+        self.views[view_index(cascade)]
             .built
             .borrow()
             .as_ref()
@@ -144,11 +150,11 @@ impl SceneGpu {
     /// placements and fill a shared memo of each placement's level for the frame's eye, and each
     /// writes only its own selection, so their results do not depend on one another or on the
     /// order they run in.
-    pub(super) fn select_views(&self, views: &[Option<(u32, glam::Mat4)>], frame: &FrameUniform) {
+    pub(super) fn select_views(&self, views: &[Option<ShadowCascade>], frame: &FrameUniform) {
         let mut jobs: Vec<(usize, Key, glam::Mat4, Selection)> = Vec::new();
-        for &shadow_matrix in views {
-            let index = view_index(shadow_matrix);
-            let key = self.selection_key(shadow_matrix, frame);
+        for &cascade in views {
+            let index = view_index(cascade);
+            let key = self.selection_key(cascade, frame);
             let view = &self.views[index];
             if jobs.iter().any(|(queued, ..)| *queued == index)
                 || view
@@ -168,13 +174,8 @@ impl SceneGpu {
                     .map_or(0, |(_, built)| built.ranges.len()),
             );
             selection.casters_only = key.casters_only;
-            selection.slice = self.view_slice(shadow_matrix).map(|(hull, _)| hull);
-            jobs.push((
-                index,
-                key,
-                Self::view_matrix(shadow_matrix, frame),
-                selection,
-            ));
+            selection.slice = self.view_slice(cascade).map(|(hull, _)| hull);
+            jobs.push((index, key, Self::view_matrix(cascade, frame), selection));
         }
         if jobs.is_empty() {
             return;
@@ -182,7 +183,8 @@ impl SceneGpu {
         super::visibility::with_placements(
             &self.instances,
             &self.mesh_selection,
-            (frame.camera_position_millimeters, frame.camera_position),
+            frame.camera_position_millimeters,
+            frame.camera_position,
             &self.placement_rows,
             |placements| {
                 let mut views: Vec<_> = jobs

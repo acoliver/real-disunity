@@ -344,9 +344,11 @@ impl SceneGpu {
     pub(crate) fn draw_terrain_depth<P: PassCommands>(
         &self,
         pass: &mut P,
-        (pipeline, frame): (&PreparedPipeline, &wgpu::BindGroup),
-        (index, matrix): (u32, Mat4),
+        pipeline: &PreparedPipeline,
+        frame: &wgpu::BindGroup,
+        cascade: super::ShadowCascade,
     ) -> DrawCount {
+        let super::ShadowCascade { index, matrix } = cascade;
         let Some(keep) = self.terrain_caster_selection(index, matrix) else {
             return DrawCount::default();
         };
@@ -356,7 +358,7 @@ impl SceneGpu {
         let Some(streaming) = &terrain.streaming else {
             return Self::draw_terrain_mesh(pass, pipeline, terrain);
         };
-        if let Some(count) = streaming.draw_caster_chunks(pass, pipeline, (terrain, index), &keep) {
+        if let Some(count) = streaming.draw_caster_chunks(pass, pipeline, terrain, index, &keep) {
             return count;
         }
         streaming.draw_prepared_where(pass, pipeline, terrain, keep)

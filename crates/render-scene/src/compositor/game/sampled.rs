@@ -38,7 +38,8 @@ impl PassTarget {
     /// [`TargetDeclaration::layer`]: super::TargetDeclaration::layer
     pub fn sampled_match(
         &self,
-        (program, draw): (&'static str, &PreparedProgramDraw),
+        program: &'static str,
+        draw: &PreparedProgramDraw,
         context: &PrepareContext<'_>,
         binds: &[(EngineSemantic, ResourceRef)],
     ) -> Result<SampledMatch, FrameError> {
@@ -77,11 +78,12 @@ impl PassTarget {
     /// and the entry for a [`SampledMatch::Stale`] draw.
     pub fn admit_reads(
         &self,
-        (program, draw): (&'static str, &PreparedProgramDraw),
+        program: &'static str,
+        draw: &PreparedProgramDraw,
         context: &PrepareContext<'_>,
         binds: &[(EngineSemantic, ResourceRef)],
     ) -> Result<(), FrameError> {
-        match self.sampled_match((program, draw), context, binds)? {
+        match self.sampled_match(program, draw, context, binds)? {
             SampledMatch::Current => Ok(()),
             SampledMatch::Stale => Err(refusal(
                 program,

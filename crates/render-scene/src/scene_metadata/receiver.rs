@@ -304,7 +304,9 @@ impl crate::compositor::FrameRenderer {
                 screen,
                 gpu,
                 self.receiver_gradients,
-                (layout, bias, capture),
+                layout,
+                bias,
+                capture,
             )?;
             #[cfg(test)]
             poison_receiver_payload(screen, self.receiver_reference);
@@ -366,7 +368,8 @@ impl crate::compositor::FrameRenderer {
     pub(crate) fn shadow_groups(
         &self,
         device: &wgpu::Device,
-        (fallback, map): (&wgpu::BindGroup, ShadowInputs<'_>),
+        fallback: &wgpu::BindGroup,
+        map: &ShadowInputs<'_>,
         card_depth: Option<&worldrunner_render_post::AttachmentView>,
     ) -> SetTwo {
         let Some(receiver) = self
@@ -387,7 +390,7 @@ impl crate::compositor::FrameRenderer {
                 ..Default::default()
             })
         });
-        bindings::set_two(device, receiver, &map, view.as_ref())
+        bindings::set_two(device, receiver, map, view.as_ref())
     }
 }
 
@@ -406,7 +409,9 @@ fn prepare_receiver_payload(
     screen: &mut super::SceneMetadata,
     gpu: &crate::draw::SceneGpu,
     reservation: ReceiverGradientReservation,
-    (layout, bias, capture): (ReceiverLayout, f32, ReceiverCapture),
+    layout: ReceiverLayout,
+    bias: f32,
+    capture: ReceiverCapture,
 ) -> Result<(), worldrunner_render_post::FrameError> {
     let output = ReceiverPayload::output_for(screen);
     let colors = admission::metadata_colors(output);

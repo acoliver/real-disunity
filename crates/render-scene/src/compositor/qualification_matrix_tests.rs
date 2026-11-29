@@ -20,6 +20,7 @@ use super::{
     qualification_timing::{Envelope, FrameEnvelope, MEASURED_FRAMES, WARM_FRAMES, summarize},
     taa_end_to_end_tests::OUTPUT,
 };
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{
     compositor::{ConfiguredFrameRenderer, RendererConfiguration},
     device::{GpuContext, REQUIRED_FEATURES},
@@ -236,10 +237,16 @@ impl<'a> Harness<'a> {
                 renderer.encode_frame(
                     device,
                     encoder,
-                    (&[], &[]),
+                    PassPlan {
+                        passes: &[],
+                        views: &[],
+                    },
                     None,
                     &mut [],
-                    &(prepared, None),
+                    FrameInput {
+                        uniform: prepared,
+                        shadow: None,
+                    },
                 )?;
                 renderer.encode_output(encoder, &view).unwrap();
                 if let Some(e) = envelope {

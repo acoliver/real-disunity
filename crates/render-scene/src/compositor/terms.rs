@@ -238,7 +238,10 @@ fn split_term_sources(
     term: CaptureTerm,
     card: Option<usize>,
 ) -> ForwardSourceSet {
-    let (mesh_value, terrain_value) = values(term);
+    let TermValues {
+        mesh: mesh_value,
+        terrain: terrain_value,
+    } = values(term);
     // Card shadow coordinates and gradients were prepared before coverage rejection.
     let card_value = if term == CaptureTerm::SunVisibility {
         "vec3<f32>(direct_sunlight_visibility(raw))"
@@ -277,20 +280,30 @@ fn split_term_sources(
     }
 }
 
-fn values(term: CaptureTerm) -> (&'static str, &'static str) {
+/// The expression a capture term replaces the final colour with, as written in each program.
+struct TermValues {
+    mesh: &'static str,
+    terrain: &'static str,
+}
+
+fn values(term: CaptureTerm) -> TermValues {
+    let shared = |value| TermValues {
+        mesh: value,
+        terrain: value,
+    };
     match term {
-        CaptureTerm::Albedo => ("albedo_sample.rgb", "projected.albedo"),
-        CaptureTerm::DirectDiffuse => ("lighting.direct_diffuse", "lighting.direct_diffuse"),
-        CaptureTerm::AmbientDiffuse => ("lighting.ambient_diffuse", "lighting.ambient_diffuse"),
-        CaptureTerm::EnvironmentSpecular => (
-            "lighting.environment_specular",
-            "lighting.environment_specular",
-        ),
-        CaptureTerm::SunSpecular => ("lighting.sun_specular", "lighting.sun_specular"),
-        CaptureTerm::SunVisibility => (
-            "vec3<f32>(sunlight_visibility(input.world_position, normal))",
-            "vec3<f32>(sunlight_visibility(input.world_position, projected.normal))",
-        ),
+        CaptureTerm::Albedo => TermValues {
+            mesh: "albedo_sample.rgb",
+            terrain: "projected.albedo",
+        },
+        CaptureTerm::DirectDiffuse => shared("lighting.direct_diffuse"),
+        CaptureTerm::AmbientDiffuse => shared("lighting.ambient_diffuse"),
+        CaptureTerm::EnvironmentSpecular => shared("lighting.environment_specular"),
+        CaptureTerm::SunSpecular => shared("lighting.sun_specular"),
+        CaptureTerm::SunVisibility => TermValues {
+            mesh: "vec3<f32>(sunlight_visibility(input.world_position, normal))",
+            terrain: "vec3<f32>(sunlight_visibility(input.world_position, projected.normal))",
+        },
     }
 }
 

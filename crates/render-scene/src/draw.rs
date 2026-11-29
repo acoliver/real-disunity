@@ -724,6 +724,7 @@ mod prepared;
 mod resources;
 mod selection_reuse;
 mod slice_hull;
+pub(crate) use selection_reuse::ShadowCascade;
 pub(crate) use slice_hull::SliceHull;
 #[cfg(test)]
 pub(crate) use slice_hull::UNCULLED as UNCULLED_CASCADES;

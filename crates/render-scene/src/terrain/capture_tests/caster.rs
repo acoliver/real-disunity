@@ -158,8 +158,12 @@ fn capture_map(
     let scene = render_map(context, |pass| {
         scene_count = rig.gpu.draw_terrain_depth(
             pass,
-            (&pipeline, &casting.frames[index].1),
-            (u32::try_from(index).unwrap(), casting.matrices[index]),
+            &pipeline,
+            &casting.frames[index].1,
+            crate::draw::ShadowCascade {
+                index: u32::try_from(index).unwrap(),
+                matrix: casting.matrices[index],
+            },
         );
     });
     let untouched = render_map(context, |_| {});

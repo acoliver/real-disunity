@@ -52,7 +52,8 @@ fn frame(
     with_placements(
         instances,
         meshes,
-        (views.eye_millimeters, views.fade_eye),
+        views.eye_millimeters,
+        views.fade_eye,
         &std::cell::RefCell::default(),
         |placements| {
             for (matrix, selection) in &mut selections {

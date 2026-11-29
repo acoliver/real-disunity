@@ -333,12 +333,14 @@ impl Streaming {
         &self,
         pass: &mut P,
         pipeline: &worldrunner_render_program::runtime::PreparedPipeline,
-        (terrain, frame): (&super::GpuTerrain, &crate::frame::FrameUniform),
+        terrain: &super::GpuTerrain,
+        frame: &crate::frame::FrameUniform,
     ) -> super::DrawCount {
         self.record_prepared(
             pass,
             pipeline,
-            (terrain, Some(frame.camera_position)),
+            terrain,
+            Some(frame.camera_position),
             self.camera_keep(frame),
         )
     }
@@ -360,7 +362,7 @@ impl Streaming {
         keep: impl Fn([glam::Vec3; 2]) -> bool,
     ) -> super::DrawCount {
         let scene = self.scene.terrain().expect("terrain");
-        self.record_prepared(pass, pipeline, (terrain, None), |chunk| {
+        self.record_prepared(pass, pipeline, terrain, None, |chunk| {
             keep(crate::terrain::streaming::chunk_bounds(scene, *chunk))
         })
     }
@@ -369,7 +371,8 @@ impl Streaming {
         &self,
         pass: &mut P,
         pipeline: &worldrunner_render_program::runtime::PreparedPipeline,
-        (terrain, eye): (&super::GpuTerrain, Option<glam::Vec3>),
+        terrain: &super::GpuTerrain,
+        eye: Option<glam::Vec3>,
         keep: impl Fn(&TerrainChunk) -> bool,
     ) -> super::DrawCount {
         let mut count = super::DrawCount::default();

@@ -131,7 +131,11 @@ fn independent_families() {
                         .unwrap(),
                     ] {
                         let source = crate::renderer::celestial_source(
-                            (physical, separate, exposure),
+                            crate::sky::lighting::Composition {
+                                physical,
+                                separate,
+                                object_exposure: exposure,
+                            },
                             lighting,
                             anchored,
                         );

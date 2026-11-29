@@ -266,14 +266,12 @@ impl ShadowMap {
     ) -> crate::scene_metadata::receiver::SetTwo {
         scheduler.shadow_groups(
             device,
-            (
-                &self.group,
-                crate::scene_metadata::receiver::ShadowInputs {
-                    uniform: &self.uniform,
-                    depth: self.depth.receiver_view(),
-                    sampler: &self.sampler,
-                },
-            ),
+            &self.group,
+            &crate::scene_metadata::receiver::ShadowInputs {
+                uniform: &self.uniform,
+                depth: self.depth.receiver_view(),
+                sampler: &self.sampler,
+            },
             card_depth,
         )
     }
@@ -464,10 +462,11 @@ pub(super) fn depth_frames(
 pub(super) fn receiver_pipelines(
     context: &crate::device::GpuContext,
     scene: &worldrunner_render_plan::RenderScene,
-    target: (wgpu::TextureFormat, u32, bool),
+    target: crate::renderer::SceneTarget,
+    velocity: bool,
     shadow_layout: &wgpu::BindGroupLayout,
 ) -> Result<ScenePipelines, super::ShadowError> {
-    let (format, samples, velocity) = target;
+    let format = target.format;
     let screen_layout = scene
         .effects()
         .and_then(|effects| effects.ssao())
@@ -487,7 +486,7 @@ pub(super) fn receiver_pipelines(
     let reflection_layout = reflection.then(|| crate::ssr::forward::layout(context.device()));
     let mut pipelines = ScenePipelines::with_screen_space(
         context.device(),
-        crate::renderer::SceneTarget { format, samples },
+        target,
         &sources.object,
         &sources.terrain,
         Some(shadow_layout),

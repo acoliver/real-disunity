@@ -106,12 +106,7 @@ impl SceneMetadata {
         let (pipelines, group) = geometry::pipelines(device, &uniform, MetadataOutput::Normal);
         let (normals, depth) = source_textures(device, size)?;
         let passes = crate::ssao::passes::ScreenPasses::new(
-            device,
-            size,
-            &uniform,
-            (&depth, &normals),
-            settings,
-            neutral,
+            device, size, &uniform, &depth, &normals, settings, neutral,
         );
         let ambient =
             crate::ssao::receiver::group(device, &passes.filtered, &uniform, settings.receiver);

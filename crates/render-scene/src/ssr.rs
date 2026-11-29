@@ -218,12 +218,8 @@ impl Ssr {
             ));
         }
         let velocity = crate::velocity::reflection_writes_velocity(device, config.format, velocity);
-        let environment = forward::install(
-            device,
-            config,
-            screen,
-            (settings.depth_relative_ao, velocity),
-        );
+        let environment =
+            forward::install(device, config, screen, settings.depth_relative_ao, velocity);
         metadata::install_merged_pipelines(device, screen);
 
         let material = metadata::material_texture(device, config.size, screen)?;

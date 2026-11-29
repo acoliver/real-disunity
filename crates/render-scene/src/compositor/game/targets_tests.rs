@@ -8,11 +8,9 @@ const BC4: wgpu::TextureFormat = wgpu::TextureFormat::Bc4RUnorm;
 fn validate(declaration: &TargetDeclaration, frame: [u32; 2]) -> Result<(), String> {
     declaration
         .validate(
-            (
-                &wgpu::Limits::default(),
-                wgpu::Features::TEXTURE_COMPRESSION_BC,
-            ),
             frame,
+            &wgpu::Limits::default(),
+            wgpu::Features::TEXTURE_COMPRESSION_BC,
         )
         .map_err(|error| match error {
             PostError::Allocation(reason) => reason,

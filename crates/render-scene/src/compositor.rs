@@ -15,6 +15,7 @@ mod depth_prefix;
 pub(crate) mod depth_reuse;
 mod environment;
 pub(crate) mod forward_order;
+mod frame_input;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
@@ -32,6 +33,8 @@ mod output;
 mod overlay;
 mod overlay_depth;
 pub(crate) mod pass_plan;
+pub use frame_input::FrameInput;
+pub use pass_plan::PassPlan;
 #[cfg(test)]
 pub(crate) mod plan_trace;
 mod programs;
@@ -596,7 +599,8 @@ impl FrameRenderer {
                 water.feature(
                     encoder,
                     frame,
-                    (self.elapsed_seconds, self.frame_slot),
+                    self.elapsed_seconds,
+                    self.frame_slot,
                     shadow,
                     depth,
                 )
@@ -624,24 +628,23 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        plan: (&[PassDeclaration], &[AttachmentView]),
+        plan: PassPlan<'_>,
         head: Option<&dyn worldrunner_render_post::FrameOperations>,
         features: &mut [BorrowedFeature<'_>],
-        input: &(crate::frame::FrameUniform, Option<&wgpu::BindGroup>),
+        input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
         let config = self.targets().config();
-        let (frame, shadow) = *input;
+        let FrameInput {
+            uniform: frame,
+            shadow,
+        } = input;
         self.game_camera
             .set(&FrameCamera::of(&frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
-        let authored_plan = pass_plan::PassPlan {
-            passes: plan.0,
-            views: plan.1,
-        };
-        let listed = self.with_prefix_prepass(encoder, authored_plan)?;
-        let pass_plan::PassPlan { passes, views } = listed
+        let listed = self.with_prefix_prepass(encoder, plan)?;
+        let PassPlan { passes, views } = listed
             .as_ref()
-            .map_or(authored_plan, depth_prefix::ListedPlan::as_plan);
+            .map_or(plan, depth_prefix::ListedPlan::as_plan);
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
         self.publish_game_inputs();
         let depth_mode = if passes
@@ -667,7 +670,8 @@ impl FrameRenderer {
             ssr: self.ssr.as_ref(),
             water: self.game.replaces.stock_water(self.water.as_ref()),
             velocity: self.chain.targets().velocity_texture().cloned(),
-            requested: (self.ssao_requested, self.ssr_requested),
+            ssao_requested: self.ssao_requested,
+            ssr_requested: self.ssr_requested,
             overlay_depth: self.overlay.needs_depth(),
             shadow: shadow.is_some(),
         };

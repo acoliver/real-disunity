@@ -16,18 +16,18 @@ impl SceneGpu {
             &(impl std::ops::Index<usize, Output = wgpu::RenderPipeline> + ?Sized),
             &[BindGroup],
         ),
-        shadow_matrix: Option<(u32, glam::Mat4)>,
+        cascade: Option<ShadowCascade>,
     ) -> DrawnObjects {
-        let view = self.begin_objects(pass, frame_group, shadow_matrix);
+        let view = self.begin_objects(pass, frame_group, cascade);
         let mut sink = FixedSink::new(pass, pipelines, materials);
         let objects = self.record_selection(
             &mut sink,
             super::super::compaction::SelectionView {
-                shadow_matrix,
+                cascade,
                 frame: &view.frame,
             },
             &view.selection.ranges,
         );
-        self.end_objects(view, shadow_matrix, objects)
+        self.end_objects(view, cascade, objects)
     }
 }

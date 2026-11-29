@@ -71,7 +71,8 @@ impl SlotBounds {
     /// one per relief scale, and its inputs laid out by `shape`.
     pub fn refresh<'a, P: 'a>(
         &mut self,
-        (reliefs, shape): (&[u32], &Shape),
+        reliefs: &[u32],
+        shape: &Shape,
         live: impl Iterator<Item = (usize, &'a P)>,
         mut fill: impl FnMut(&P, &mut [[Vec3; 2]], SlotMut<'_>),
     ) {

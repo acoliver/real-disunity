@@ -21,7 +21,7 @@ impl SceneGpu {
         self.record_selection(
             &mut sink,
             SelectionView {
-                shadow_matrix: None,
+                cascade: None,
                 frame: &frame,
             },
             &selection.ranges,
@@ -45,7 +45,7 @@ impl SceneGpu {
         let objects = self.record_selection(
             &mut sink,
             SelectionView {
-                shadow_matrix: None,
+                cascade: None,
                 frame: &view.frame,
             },
             &view.selection.ranges,

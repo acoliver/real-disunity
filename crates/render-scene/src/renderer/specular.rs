@@ -85,7 +85,8 @@ impl Specialization {
     pub fn new(
         device: &wgpu::Device,
         sources: ForwardSources<'_>,
-        (shadow, screen): (&ShadowLayouts, Option<&wgpu::BindGroupLayout>),
+        shadow: &ShadowLayouts,
+        screen: Option<&wgpu::BindGroupLayout>,
         options: Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
@@ -158,7 +159,8 @@ impl ScenePipelines {
                 object: source,
                 terrain: &terrain,
             },
-            (&layouts, spec.screen.as_ref()),
+            &layouts,
+            spec.screen.as_ref(),
             spec.options,
             &spec.family,
         );
@@ -241,7 +243,8 @@ impl ScenePipelines {
                 object: &sources[0],
                 terrain: &sources[1],
             },
-            (&ShadowLayouts::shared(Some(&layout)), spec.screen.as_ref()),
+            &ShadowLayouts::shared(Some(&layout)),
+            spec.screen.as_ref(),
             spec.options,
             &spec.family,
         );
@@ -290,7 +293,8 @@ impl ScenePipelines {
                 object: &source,
                 terrain: &terrain,
             },
-            (&spec.shadow, spec.screen.as_ref()),
+            &spec.shadow,
+            spec.screen.as_ref(),
             spec.options,
             &spec.family,
         );
@@ -312,7 +316,8 @@ impl ScenePipelines {
                 object: &source,
                 terrain: &spec.terrain,
             },
-            (&spec.shadow, spec.screen.as_ref()),
+            &spec.shadow,
+            spec.screen.as_ref(),
             spec.options,
             &spec.family,
         );
@@ -348,7 +353,8 @@ impl ScenePipelines {
                         object: &spec.source,
                         terrain: &spec.terrain,
                     },
-                    (&spec.shadow, spec.screen.as_ref()),
+                    &spec.shadow,
+                    spec.screen.as_ref(),
                     options,
                     &spec.family,
                 );
@@ -393,7 +399,8 @@ impl ScenePipelines {
                         object: &source,
                         terrain: &terrain,
                     },
-                    (&spec.shadow, Some(&layout)),
+                    &spec.shadow,
+                    Some(&layout),
                     spec.options,
                     &spec.family,
                 );
@@ -458,7 +465,8 @@ impl ScenePipelines {
                         object: &spec.source,
                         terrain: &spec.terrain,
                     },
-                    (&spec.shadow, spec.screen.as_ref()),
+                    &spec.shadow,
+                    spec.screen.as_ref(),
                     options,
                     &spec.family,
                 );

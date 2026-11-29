@@ -9,6 +9,7 @@ use crate::compositor::{
     ConfiguredFrameRenderer, GameBuild, GameFeatureFactory, GamePasses, RendererConfiguration,
     SnapshotReads, StockReplacement, attachment, declaring_stock,
 };
+use crate::compositor::{FrameInput, PassPlan};
 use crate::device::GpuContext;
 use std::sync::Arc;
 use worldrunner_render_gpu::{
@@ -196,13 +197,19 @@ fn gpu_declared_water_lists_the_snapshot_banks_once_a_caller_feature_has_read_th
         .encode_frame(
             device,
             &mut encoder,
-            (&[opaque, output], &views),
+            PassPlan {
+                passes: &[opaque, output],
+                views: &views,
+            },
             None,
             &mut [BorrowedFeature {
                 declaration: reads_snapshot(),
                 prepared: &mut idle,
             }],
-            &(uniform, None),
+            FrameInput {
+                uniform,
+                shadow: None,
+            },
         )
         .unwrap();
     encoder.finish().submit().unwrap();

@@ -156,7 +156,8 @@ fn fade_cull_disabled(_: &Instances) -> bool {
 pub(in crate::draw) fn with_placements<R>(
     instances: &Instances,
     meshes: &[MeshSelection],
-    (eye_millimeters, fade_eye): ([i64; 3], Vec3),
+    eye_millimeters: [i64; 3],
+    fade_eye: Vec3,
     rows: &RefCell<PlacementRows>,
     select: impl FnOnce(&Placements<'_>) -> R,
 ) -> R {
@@ -232,7 +233,7 @@ impl Selection {
                     .iter()
                     .zip(tree.boxes().chunks_exact(tree.stride()));
                 for (&slot, boxes) in members {
-                    if self.admits_slot(batch, (slot, boxes), view, Passed::default()) {
+                    if self.admits_slot(batch, slot, boxes, view, Passed::default()) {
                         chosen.push_level(placements, batch, slot);
                     }
                 }
@@ -273,7 +274,8 @@ impl Selection {
     fn admits_slot(
         &self,
         batch: &IndexedBatch<'_>,
-        (slot, boxes): (u32, &[[Vec3; 2]]),
+        slot: u32,
+        boxes: &[[Vec3; 2]],
         view: ViewTests<'_>,
         passed: Passed,
     ) -> bool {
@@ -320,7 +322,7 @@ impl Selection {
                 }
                 Node::Leaf { slots, boxes, .. } => {
                     for (&slot, boxes) in slots.iter().zip(boxes.chunks_exact(tree.stride())) {
-                        if self.admits_slot(batch, (slot, boxes), view, passed) {
+                        if self.admits_slot(batch, slot, boxes, view, passed) {
                             admitted.insert(slot);
                         }
                     }
@@ -502,7 +504,8 @@ impl Selection {
         with_placements(
             instances,
             meshes,
-            (eye_millimeters, fade_eye),
+            eye_millimeters,
+            fade_eye,
             &RefCell::default(),
             |placements| placements.select_each(&mut [(matrix, self)], 1),
         );

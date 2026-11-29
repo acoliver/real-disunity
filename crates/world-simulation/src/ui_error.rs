@@ -20,6 +20,8 @@ pub enum UiError {
     UnbalancedStack,
     #[error("invalid text effect parameters")]
     InvalidTextEffect,
+    #[error("text effects cannot be combined with a placement that changes scale")]
+    PlacementTextEffect,
     #[error("distance field exceeds side, spread or scratch limits")]
     DistanceFieldLimit,
     #[error("distance text requires an invertible affine quad and UV mapping")]

@@ -2,6 +2,7 @@
 //! Submission order is painter order. Images are caller-owned immutable generations;
 //! glyph coverage is shared with the borrowed `FontBook` and owned by finished snapshots.
 mod images;
+mod placement;
 mod shapes;
 mod slices;
 mod text;
@@ -15,13 +16,22 @@ use super::{
 use glam::{UVec2, Vec2};
 use std::{ops::Range, sync::Arc};
 
+/// One modifier-stack entry: the colour and alpha multiplied down from the root
+/// and the accumulated placement.
+#[derive(Clone, Copy)]
+struct StackEntry {
+    color: [f32; 4],
+    alpha: f32,
+    placement: placement::Placed,
+}
+
 pub struct UiDrawList<'fonts> {
     fonts: &'fonts FontBook,
     viewport: UVec2,
     order: UiOrder,
     limits: UiDrawLimits,
     clips: Vec<UiRect>,
-    modifiers: Vec<UiColorModifier>,
+    stack: Vec<StackEntry>,
     presentation: UiPresentation,
     characters: usize,
     atlas_pixels: usize,
@@ -54,7 +64,11 @@ impl<'fonts> UiDrawList<'fonts> {
                 origin: Vec2::ZERO,
                 size: viewport.as_vec2(),
             }],
-            modifiers: vec![UiColorModifier::default()],
+            stack: vec![StackEntry {
+                color: [1.; 4],
+                alpha: 1.,
+                placement: placement::Placed::IDENTITY,
+            }],
             presentation: UiPresentation::default(),
             characters: 0,
             atlas_pixels: 0,
@@ -62,7 +76,7 @@ impl<'fonts> UiDrawList<'fonts> {
         })
     }
     pub fn push_clip(&mut self, rect: UiRect) -> Result<(), UiError> {
-        rect.validate()?;
+        let rect = self.place_clip(rect)?;
         if self.clips.len() >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
@@ -73,7 +87,7 @@ impl<'fonts> UiDrawList<'fonts> {
     /// Push a clip bounded only by the viewport, independently of the active clip.
     /// Popping restores the previous clip, including any ancestor intersections.
     pub fn push_clip_replace(&mut self, rect: UiRect) -> Result<(), UiError> {
-        rect.validate()?;
+        let rect = self.place_clip(rect)?;
         if self.clips.len() >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
@@ -89,39 +103,40 @@ impl<'fonts> UiDrawList<'fonts> {
     }
     pub fn set_color(&mut self, color: [f32; 4]) -> Result<(), UiError> {
         check_color(color)?;
-        self.modifiers.last_mut().expect("root modifier").color = color;
+        self.stack.last_mut().expect("root modifier").color = color;
         Ok(())
     }
     pub fn set_alpha(&mut self, alpha: f32) -> Result<(), UiError> {
         check_color([alpha; 4])?;
-        self.modifiers.last_mut().expect("root modifier").alpha = alpha;
+        self.stack.last_mut().expect("root modifier").alpha = alpha;
         Ok(())
     }
     pub fn push_modifier(&mut self, modifier: UiColorModifier) -> Result<(), UiError> {
         check_color(modifier.color)?;
         check_color([modifier.alpha; 4])?;
-        if self.modifiers.len() >= self.limits.max_stack_depth {
+        if self.stack.len() >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
-        let current = self.modifiers.last().expect("root modifier");
-        self.modifiers.push(UiColorModifier {
+        let current = *self.stack.last().expect("root modifier");
+        self.stack.push(StackEntry {
             color: multiply(current.color, modifier.color),
             alpha: current.alpha * modifier.alpha,
+            placement: current.placement,
         });
         Ok(())
     }
     pub fn pop_modifier(&mut self) -> Result<(), UiError> {
-        if self.modifiers.len() == 1 {
+        if self.stack.len() == 1 {
             return Err(UiError::StackUnderflow);
         }
-        self.modifiers.pop();
+        self.stack.pop();
         Ok(())
     }
     pub fn draw_range(&self) -> Range<usize> {
         self.order.first_hierarchy..self.order.first_hierarchy + self.presentation.draws.len()
     }
     pub fn finish(self) -> Result<UiPresentation, UiError> {
-        if self.clips.len() != 1 || self.modifiers.len() != 1 {
+        if self.clips.len() != 1 || self.stack.len() != 1 {
             return Err(UiError::UnbalancedStack);
         }
         Ok(self.presentation)
@@ -142,12 +157,12 @@ impl<'fonts> UiDrawList<'fonts> {
     }
     fn hidden(&self, destination: UiRect) -> bool {
         let clip = self.clip();
-        destination.empty() || clip[2] == 0 || clip[3] == 0
+        self.is_placement_hidden() || destination.empty() || clip[2] == 0 || clip[3] == 0
     }
     fn effective(&self, color: [f32; 4]) -> [f32; 4] {
-        let modifier = self.modifiers.last().expect("root modifier");
-        let mut color = multiply(color, modifier.color);
-        color[3] *= modifier.alpha;
+        let entry = self.stack.last().expect("root modifier");
+        let mut color = multiply(color, entry.color);
+        color[3] *= entry.alpha;
         color
     }
     fn check_count(&self, count: usize) -> Result<(), UiError> {
@@ -187,6 +202,7 @@ impl<'fonts> UiDrawList<'fonts> {
         if points.iter().any(|p| !p.is_finite()) {
             return Err(UiError::InvalidRect);
         }
+        let points = self.place_points(points);
         let corners = points.map(|p| [p.x, height - p.y, 0.]);
         if corners.iter().flatten().any(|v| !v.is_finite()) {
             return Err(UiError::InvalidRect);

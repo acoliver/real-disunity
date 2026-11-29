@@ -40,6 +40,7 @@ impl UiDrawList<'_> {
     ) -> Result<(), UiError> {
         placement.destination.validate()?;
         validate_effect(effect)?;
+        self.check_text_effect_placement(effect != UiTextEffect::None)?;
         if self.hidden(placement.destination) {
             return Ok(());
         }

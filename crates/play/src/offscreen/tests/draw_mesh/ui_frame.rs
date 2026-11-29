@@ -170,6 +170,31 @@ fn a_material_draw_fills_its_run_with_the_programs_colour() {
     );
 }
 
+#[test]
+fn a_draw_at_its_canvas_planes_depth_still_fills_its_run() {
+    // Old World's top-bar numbers sit at depth 100, the plane of their camera canvas.
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let mut near = quad(Some(material(&world, red)), None, [0., 0., 4., 3.]);
+    let mut far = quad(Some(material(&world, red)), None, [4., 0., 4., 3.]);
+    for corner in &mut near.corners {
+        corner[2] = -100.;
+    }
+    for corner in &mut far.corners {
+        corner[2] = 100.;
+    }
+    let (plan, layers) = plan(vec![near, far]);
+
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+
+    assert!(atlas.is([0, 0, 8, 3], RED), "the run");
+    assert!(
+        atlas.outcome.report.failures.is_empty(),
+        "{:?}",
+        atlas.outcome.report.failures
+    );
+}
+
 /// `count` runs that each cover the whole viewport, in the colours of `materials` in turn, with a
 /// default draw between them.
 fn full_screen_runs(materials: &[UiMaterial], count: usize) -> (UiPresentation, UiLayers) {

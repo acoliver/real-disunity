@@ -128,11 +128,13 @@ impl UiFrame {
 }
 
 /// The records of one run: the view that maps its rectangle of the viewport to its rectangle of
-/// the atlas, and one draw for each span.
+/// the atlas, and one draw for each span. The view drops depth: the atlas has none to test, and
+/// a draw's corners carry the depth of its canvas's plane (100 for a camera canvas at that
+/// plane distance), which a depth range would clip away.
 fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
     let [x, y, width, height] = glam::UVec4::from(run.bounds).as_vec4().to_array();
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
-        * Mat4::from_scale(Vec3::new(2.0 / width, 2.0 / height, -1.0))
+        * Mat4::from_scale(Vec3::new(2.0 / width, 2.0 / height, 0.0))
         * Mat4::from_translation(Vec3::new(-x, -y, 0.0));
     let mut work = vec![
         OffscreenWork::SetViewProjection {

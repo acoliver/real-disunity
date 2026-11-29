@@ -246,12 +246,7 @@ impl ReceiverFrame {
             },
         )
         .unwrap();
-        let pipelines = if reflection {
-            ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1)
-        } else {
-            ScenePipelines::with_ssao(device, TextureFormat::Rgba16Float, 1)
-        }
-        .unwrap();
+        let pipelines = ScenePipelines::new(device, ssao_pipelines(reflection)).unwrap();
         let gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
         let mut shadowed = shadowed;
         if matches!(reference, Some(ReceiverReference::LateCardRejection)) {
@@ -642,8 +637,7 @@ fn gpu_receiver_payload_allocation_tracks_live_receivers_samples_and_reservation
     let context = context();
     let device = context.device();
     let source = sloped(true);
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(device, ssao_pipelines(true)).unwrap();
     let gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
     assert!(gpu.has_transmission());
     let mut plain = FrameRenderer::new(device);
@@ -732,5 +726,14 @@ fn gpu_receiver_payload_allocation_tracks_live_receivers_samples_and_reservation
             .prepare_receiver_gradients(device, &empty, 0.012)
             .unwrap();
         assert!(renderer.ssao.as_ref().unwrap().receiver.is_none());
+    }
+}
+
+/// HDR pipelines with SSAO, writing TAA velocity when `taa_velocity` is set (the reflection frame).
+fn ssao_pipelines(taa_velocity: bool) -> ScenePipelineOptions {
+    ScenePipelineOptions {
+        ssao: true,
+        taa_velocity,
+        ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
+use crate::renderer::ScenePipelineOptions;
 use crate::test_support::upload_scene;
 use crate::{
     device::GpuContext,
@@ -212,7 +213,11 @@ pub(super) fn render_at(
     view: &SceneView,
 ) -> Capture {
     let device = context.device();
-    let pipelines = ScenePipelines::new(device, wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
     let mut frame = FrameUniform::new(view, source.effects()).unwrap();
     frame.exposure = exposure;
@@ -463,8 +468,11 @@ fn dome_without_an_atmosphere_is_rejected_on_upload() {
         effects: Some(base_effects(true)),
     })
     .unwrap();
-    let pipelines =
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let error = PreparedScene::new(&source)
         .and_then(|prepared| {
             SceneGpu::upload(

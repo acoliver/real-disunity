@@ -1,6 +1,7 @@
 //! The overlay draws render textures the host owns. Each test makes a small texture on the shared
 //! device, offers it as a `UiTarget` and reads the pixels the overlay pass writes.
 use super::FrameRenderer;
+use crate::renderer::ScenePipelineOptions;
 use crate::{
     Viewport,
     device::GpuContext,
@@ -107,7 +108,11 @@ fn shown(
     offers: &[&[UiTarget]],
 ) -> Vec<[u8; 4]> {
     let device = context.device();
-    let pipelines = ScenePipelines::new(device, OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
     let mut scene = SceneGpu::empty(device, context.submission(), &pipelines).unwrap();
     for targets in offers {
         scene

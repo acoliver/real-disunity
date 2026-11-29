@@ -244,8 +244,7 @@ fn configured_authored_maps_tile_scroll_and_differ_between_bodies() {
         let (bodies, source) = authored_scene();
         let pipelines = crate::renderer::ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba16Float,
-            samples,
+            crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
         )
         .unwrap();
         let mut gpu =
@@ -296,8 +295,7 @@ fn configured_environment_survives_extent_replacement() {
         let source = scene(vec![body.clone()], vec![]);
         let pipelines = crate::renderer::ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba16Float,
-            samples,
+            crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
         )
         .unwrap();
         let mut gpu =

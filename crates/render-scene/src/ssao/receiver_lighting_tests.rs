@@ -198,10 +198,12 @@ fn gpu_mesh_terrain_receiver_agree_for_ambient_and_specular_occlusion() {
 fn gpu_receiver_variant_preserves_nearest_keys_and_reuses_gather() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = crate::renderer::ScenePipelines::with_ssao(
+    let pipelines = crate::renderer::ScenePipelines::new(
         context.device(),
-        wgpu::TextureFormat::Rgba16Float,
-        1,
+        crate::renderer::ScenePipelineOptions {
+            ssao: true,
+            ..crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+        },
     )
     .unwrap();
     let id = |selected: &crate::renderer::ScenePipelines| selected.object_context().id();

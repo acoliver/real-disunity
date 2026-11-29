@@ -14,6 +14,7 @@ use worldrunner_render_post::{
 };
 use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::draw::PreparedScene;
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
     CameraPose, SceneView, Viewport,
     compositor::{ConfiguredFrameRenderer, RendererConfiguration},
@@ -260,7 +261,7 @@ impl Rig {
         configure: impl FnOnce(&mut RendererConfiguration),
     ) -> Self {
         Self::with_pipelines(scene, (size, view(size)), features, configure, |device| {
-            ScenePipelines::new(device, SCENE_FORMAT, 1).unwrap()
+            ScenePipelines::new(device, ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap()
         })
     }
 
@@ -278,7 +279,9 @@ impl Rig {
                 settings.hdr = (1.0, ToneMap::Reinhard);
                 configure(settings);
             },
-            |device| ScenePipelines::new(device, SCENE_FORMAT, 1).unwrap(),
+            |device| {
+                ScenePipelines::new(device, ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap()
+            },
         )
     }
 
@@ -309,7 +312,16 @@ impl Rig {
                 settings.ssao = Some(ssao);
                 configure(settings);
             },
-            |device| ScenePipelines::with_ssao(device, SCENE_FORMAT, 1).unwrap(),
+            |device| {
+                ScenePipelines::new(
+                    device,
+                    ScenePipelineOptions {
+                        ssao: true,
+                        ..ScenePipelineOptions::new(SCENE_FORMAT, 1)
+                    },
+                )
+                .unwrap()
+            },
         )
     }
 

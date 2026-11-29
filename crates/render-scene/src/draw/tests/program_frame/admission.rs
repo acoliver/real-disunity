@@ -21,7 +21,7 @@ const HDR: TextureFormat = TextureFormat::Rgba16Float;
 
 fn stock() -> Fixture {
     Fixture::new(settings(), |device| {
-        ScenePipelines::new(device, SCENE_FORMAT, 1).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap()
     })
 }
 
@@ -84,7 +84,7 @@ fn a_multisampled_scene_refuses_programs_by_name() {
     let mut settings = settings();
     settings.frame = FrameConfig::new([TARGET; 2], SCENE_FORMAT, 4);
     let fixture = Fixture::new(settings, |device| {
-        ScenePipelines::new(device, SCENE_FORMAT, 4).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(SCENE_FORMAT, 4)).unwrap()
     });
     expect_unsupported(fixture, "player programs with multisampling");
 }
@@ -104,7 +104,7 @@ fn a_temporally_reconstructed_scene_refuses_programs_by_name() {
     };
     // Plain pipelines write no velocity; the jitter alone makes the frame temporal.
     let fixture = Fixture::new(settings, |device| {
-        ScenePipelines::new(device, HDR, 1).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(HDR, 1)).unwrap()
     });
     expect_unsupported(fixture, "player programs with temporal reconstruction");
 }
@@ -118,7 +118,16 @@ fn a_scene_with_screen_space_passes_refuses_programs_by_name() {
     let fixture = Fixture::with_scene(
         &super::super::ssao::source(1_000_000, true, 255),
         settings,
-        |device| ScenePipelines::with_ssao(device, HDR, 1).unwrap(),
+        |device| {
+            ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    ssao: true,
+                    ..ScenePipelineOptions::new(HDR, 1)
+                },
+            )
+            .unwrap()
+        },
     );
     expect_unsupported(fixture, "player programs with screen-space passes");
 }

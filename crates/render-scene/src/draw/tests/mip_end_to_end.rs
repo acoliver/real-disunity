@@ -64,7 +64,7 @@ impl<'a> Harness<'a> {
         let device = context.device();
         let renderer =
             ConfiguredFrameRenderer::new(context, settings, AllocationBudget(1 << 28)).unwrap();
-        let pipelines = ScenePipelines::new(device, HDR, 1).unwrap();
+        let pipelines = ScenePipelines::new(device, ScenePipelineOptions::new(HDR, 1)).unwrap();
         let mut gpu = upload_scene(
             device,
             context.submission(),

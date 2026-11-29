@@ -167,8 +167,11 @@ impl<'a> Rig<'a> {
             AllocationBudget(64 * 1024 * 1024),
         )
         .unwrap();
-        let pipelines =
-            ScenePipelines::new(context.device(), TextureFormat::Rgba16Float, 1).unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+        )
+        .unwrap();
         let gpu =
             upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
         Self {

@@ -192,7 +192,9 @@ fn compositor(
 
 pub(super) fn captures(context: &GpuContext, name: &str, frame: &WorldSceneContribution) {
     for samples in [1, 4] {
-        let pipelines = ScenePipelines::new(context.device(), SPRITE, samples).unwrap();
+        let pipelines =
+            ScenePipelines::new(context.device(), ScenePipelineOptions::new(SPRITE, samples))
+                .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
         gpu.set_dynamic_contribution(
             context.device(),

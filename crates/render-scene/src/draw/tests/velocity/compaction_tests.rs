@@ -38,11 +38,19 @@ impl Rig {
     fn of(source: &RenderScene) -> Self {
         let context = context();
         let (scene, effects) = with_taa(source);
-        let pipelines = ScenePipelines::with_taa_velocity(context.device(), HDR, 1).unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions {
+                taa_velocity: true,
+                ..ScenePipelineOptions::new(HDR, 1)
+            },
+        )
+        .unwrap();
         let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
         let (renderer, color, depth) = taa_target(&context, &effects, MsaaSamples::X1);
         Self {
-            colour_only: ScenePipelines::new(context.device(), HDR, 1).unwrap(),
+            colour_only: ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1))
+                .unwrap(),
             context,
             gpu,
             pipelines,

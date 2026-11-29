@@ -1,5 +1,6 @@
 use super::scene_tests::*;
 use super::*;
+use crate::renderer::ScenePipelineOptions;
 use crate::test_support::upload_scene;
 use crate::view::{CameraPose, OrthographicLens, SceneView, Viewport};
 use crate::{device::GpuContext, frame::FrameUniform, renderer::ScenePipelines};
@@ -187,8 +188,11 @@ fn regression_b4_resident_frame_fog_controls_objects_sky_and_discs() {
         MaterialHandle::from_raw(0),
     );
     let source = custom(sky, quad(), vec![object]);
-    let pipelines =
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let mut frame =

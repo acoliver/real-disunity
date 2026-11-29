@@ -8,10 +8,11 @@
 //!
 //! ```no_run
 //! use worldrunner_render_scene::{device::GpuContext, draw::SceneGpu, dynamic::DynamicQuad,
-//!     frame::FrameUniform, offscreen::{OffscreenTarget, RgbaImage}, renderer::ScenePipelines, SceneView};
+//!     frame::FrameUniform, offscreen::{OffscreenTarget, RgbaImage}, renderer::{ScenePipelineOptions, ScenePipelines}, SceneView};
 //!
 //! fn capture(context: &GpuContext, view: &SceneView) -> Result<RgbaImage, Box<dyn std::error::Error>> {
-//!     let pipelines = ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1)?;
+//!     let pipelines = ScenePipelines::new(
+//!         context.device(), ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1))?;
 //!     let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines)?;
 //!     gpu.set_dynamic_quads(context.device(), context.submission(), &pipelines, &[DynamicQuad {
 //!         position: [1.0, 0.0, 0.0], tint: [1.0, 0.0, 0.0, 1.0], ..DynamicQuad::default()

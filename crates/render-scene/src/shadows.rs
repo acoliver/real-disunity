@@ -170,7 +170,7 @@ pub struct ShadowedTarget<'a> {
     /// Sample count of the colour and depth attachments.
     pub samples: u32,
     /// Whether the receivers also write the object-motion residual for a frame renderer with
-    /// TAA resident, as [`ScenePipelines::with_taa_velocity`] does.
+    /// TAA resident, as [`ScenePipelineOptions::taa_velocity`](crate::renderer::ScenePipelineOptions::taa_velocity) does.
     pub velocity: bool,
     /// The preceding retained generation, or `None` for a scene uploaded whole.
     pub previous: Option<&'a SceneGpu>,

@@ -37,9 +37,12 @@ pub struct PlanTextureSlot {
 /// What the plan holds of a material. `shader` is the asset index of the planned shader, or
 /// `None` when the material has none or it did not plan. `render_queue` is the material's own
 /// queue, -1 for the shader's. A material saves its color and vector properties in one list; a
-/// property its shader declares as a vector is planned in `vectors`, and every other saved
-/// property in `colors`, which the engine converts to the project's color space as a game's own
-/// colors are (a linear project sends the linear color). `vectors` is left out when empty.
+/// property its shader declares as a color is planned in `colors`, which the engine converts to
+/// the project's color space as a game's own colors are (a linear project sends the linear
+/// color). Every other saved property is planned in `vectors` and sent as saved: one the shader
+/// declares as a vector, and one it reads without declaring it, such as the clip box of Old
+/// World's `Mohawk/Projectors/ProjectorShader`, whose `_ClipMinimum` (-0.5, -0.6, -0.5) would
+/// otherwise reach the shader as (-0.039, -0.046, -0.039). `vectors` is left out when empty.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PlanMaterial {
     pub name: String,
@@ -56,27 +59,27 @@ pub struct PlanMaterial {
     pub textures: Vec<PlanTextureSlot>,
 }
 
-/// `ShaderPropertyType` of a vector property in a shader's declaration.
-const VECTOR_PROPERTY: i32 = 1;
+/// `ShaderPropertyType` of a color property in a shader's declaration.
+const COLOR_PROPERTY: i32 = 0;
 
-/// The names of the properties `shader` declares as vectors.
-pub(crate) fn declared_vectors(shader: &Shader) -> BTreeSet<String> {
+/// The names of the properties `shader` declares as colors.
+pub(crate) fn declared_colors(shader: &Shader) -> BTreeSet<String> {
     shader
         .parsed
         .properties
         .iter()
-        .filter(|property| property.kind == VECTOR_PROPERTY)
+        .filter(|property| property.kind == COLOR_PROPERTY)
         .map(|property| property.name.clone())
         .collect()
 }
 
 impl PlanMaterial {
-    /// Moves each saved property named in `declared`, the vectors the material's shader declares,
-    /// from `colors` to `vectors`. A material stores a color and a vector in one list, so
-    /// without the shader's declaration they cannot be told apart.
-    pub(crate) fn separate_vectors(&mut self, declared: &BTreeSet<String>) {
+    /// Keeps in `colors` each saved property named in `declared`, the colors the material's
+    /// shader declares, and moves every other one to `vectors`. A material stores a color and a
+    /// vector in one list, so only the shader's declaration makes a saved value a color.
+    pub(crate) fn separate_colors(&mut self, declared: &BTreeSet<String>) {
         let saved = std::mem::take(&mut self.colors);
-        (self.vectors, self.colors) = saved
+        (self.colors, self.vectors) = saved
             .into_iter()
             .partition(|(name, _)| declared.contains(name));
     }

@@ -263,6 +263,17 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
 /// color and `_Scale` as a vector. The material saves both, and `_Extra`, which its shader does not
 /// declare, in its one color list.
 fn planned_tinted() -> ResourcesPlan {
+    let colors = [
+        ("_Tint", [0.5, 0.0625, 0.375, 0.75]),
+        ("_Scale", [2.0, 3.0, 0.5, 0.25]),
+        ("_Extra", [0.125, 0.25, 0.375, 0.5]),
+    ];
+    planned_single(&colors, &[("_Tint", 0), ("_Scale", 1), ("_Cutoff", 2)])
+}
+
+/// The resources plan of one material "Tinted" that saves `colors` in its color list, with a
+/// shader that declares `declared` (name and property type).
+fn planned_single(colors: &[(&str, [f32; 4])], declared: &[(&str, i32)]) -> ResourcesPlan {
     let dir = tempfile::tempdir().unwrap();
     let mut manager = ObjectWriter::new(false);
     manager
@@ -277,15 +288,7 @@ fn planned_tinted() -> ResourcesPlan {
         vec![object(1, ClassId::RESOURCE_MANAGER, manager.finish())],
         &["resources.assets"],
     );
-    let colors = [
-        ("_Tint", [0.5, 0.0625, 0.375, 0.75]),
-        ("_Scale", [2.0, 3.0, 0.5, 0.25]),
-        ("_Extra", [0.125, 0.25, 0.375, 0.5]),
-    ];
-    let declared = declaring(
-        "Test/Tinted",
-        &[("_Tint", 0), ("_Scale", 1), ("_Cutoff", 2)],
-    );
+    let declared = declaring("Test/Tinted", declared);
     write_file(
         dir.path(),
         "resources.assets",
@@ -294,7 +297,7 @@ fn planned_tinted() -> ResourcesPlan {
             object(
                 10,
                 ClassId::MATERIAL,
-                material_with_colors("Tinted", ptr(0, 2), &[], &colors),
+                material_with_colors("Tinted", ptr(0, 2), &[], colors),
             ),
         ],
         &[],
@@ -346,7 +349,8 @@ fn plans_a_material_once_with_every_property_its_shader_and_its_texture() {
             "keywords": ["_A", "_B"], "tags": [["RenderType", "Opaque"]],
             "disabled_passes": ["ShadowCaster"],
             "floats": [["_Cutoff", 0.5]], "ints": [["_Mode", 2]],
-            "colors": [["_Color", [1.0, 0.5, 0.25, 1.0]]],
+            "colors": [],
+            "vectors": [["_Color", [1.0, 0.5, 0.25, 1.0]]],
             "textures": [
                 {"name": "_MainTex", "texture": albedo, "scale": [2.0, 3.0], "offset": [0.5, 0.25]},
                 {"name": "_Bump", "texture": null, "scale": [2.0, 3.0], "offset": [0.5, 0.25]},
@@ -587,28 +591,55 @@ fn materials_of_a_scene_that_bind_one_texture_share_its_entry() {
 }
 
 #[test]
-fn a_property_its_shader_declares_as_a_vector_is_planned_apart_from_the_colors() {
+fn only_a_property_its_shader_declares_as_a_color_is_planned_as_a_color() {
     let plan = planned_tinted();
     let tinted = as_json(&plan, material_named(&plan, "Tinted"));
     assert_eq!(
         tinted["colors"],
-        json!([
-            ["_Tint", [0.5, 0.0625, 0.375, 0.75]],
-            ["_Extra", [0.125, 0.25, 0.375, 0.5]]
-        ]),
-        "a color the shader declares, and one it does not declare, stay colors"
+        json!([["_Tint", [0.5, 0.0625, 0.375, 0.75]]]),
+        "only the color the shader declares is a color"
     );
     assert_eq!(
         tinted["vectors"],
-        json!([["_Scale", [2.0, 3.0, 0.5, 0.25]]])
+        json!([
+            ["_Scale", [2.0, 3.0, 0.5, 0.25]],
+            ["_Extra", [0.125, 0.25, 0.375, 0.5]]
+        ]),
+        "a declared vector and an undeclared value are vectors, in saved order"
     );
 }
 
 #[test]
-fn a_material_with_no_vector_property_plans_no_vectors_key() {
-    let (_dir, plan) = planned_resources();
-    let lit = as_json(&plan, material_named(&plan, "Lit"));
-    assert!(lit.get("vectors").is_none(), "{lit}");
+fn a_value_the_shader_reads_without_declaring_it_is_planned_as_saved() {
+    // Old World's HexGridEdgeProjectorMaterial saves its projector clip box in the color list,
+    // and Mohawk/Projectors/ProjectorShader reads it without declaring it. Planned as a color it
+    // reached the shader through the color-space conversion: 0.5 as 0.214, -0.5 as -0.039.
+    let colors = [
+        ("_ClipMaximum", [0.5, 0.5, 0.5, 0.0]),
+        ("_ClipMinimum", [-0.5, -0.625, -0.5, 0.0]),
+        ("_Tint", [0.0, 0.0, 0.0, 0.25]),
+    ];
+    let plan = planned_single(&colors, &[("_Tint", 0), ("_TextureScroll", 1)]);
+    let projector = as_json(&plan, material_named(&plan, "Tinted"));
+    assert_eq!(
+        projector["colors"],
+        json!([["_Tint", [0.0, 0.0, 0.0, 0.25]]])
+    );
+    assert_eq!(
+        projector["vectors"],
+        json!([
+            ["_ClipMaximum", [0.5, 0.5, 0.5, 0.0]],
+            ["_ClipMinimum", [-0.5, -0.625, -0.5, 0.0]]
+        ])
+    );
+}
+
+#[test]
+fn a_material_whose_saved_values_are_all_declared_colors_plans_no_vectors_key() {
+    let colors = [("_Tint", [0.5, 0.0625, 0.375, 0.75])];
+    let plan = planned_single(&colors, &[("_Tint", 0)]);
+    let tinted = as_json(&plan, material_named(&plan, "Tinted"));
+    assert!(tinted.get("vectors").is_none(), "{tinted}");
 }
 
 #[test]

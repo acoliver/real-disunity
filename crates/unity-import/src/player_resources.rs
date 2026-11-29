@@ -339,15 +339,15 @@ impl Registry {
             .map(|index| json!({ "$asset": index }))
     }
 
-    /// The properties the shader `pptr` of a material in `owner` declares as vectors, which the
+    /// The properties the shader `pptr` of a material in `owner` declares as colors, which the
     /// registry holds once the material's plan has admitted the shader; none for no shader or
     /// one that did not decode.
-    pub(crate) fn declared_vectors(&mut self, owner: &Path, pptr: PPtr) -> BTreeSet<String> {
+    pub(crate) fn declared_colors(&mut self, owner: &Path, pptr: PPtr) -> BTreeSet<String> {
         let Ok(file) = self.files.referenced_file(owner, pptr) else {
             return BTreeSet::new();
         };
         match self.shaders.get(&(file, pptr.path_id)) {
-            Some(Ok(decl)) => decl.vectors.clone(),
+            Some(Ok(decl)) => decl.colors.clone(),
             _ => BTreeSet::new(),
         }
     }
@@ -545,7 +545,7 @@ impl ResourcePlanner {
                     |pptr| registry.asset_index(file, pptr),
                     &mut self.differences,
                 );
-                planned.separate_vectors(&registry.declared_vectors(file, material.shader));
+                planned.separate_colors(&registry.declared_colors(file, material.shader));
                 ResourceAsset::Material { material: planned }
             }
             Err(error) => {

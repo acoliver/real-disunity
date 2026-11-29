@@ -2,6 +2,7 @@
 use super::decals::source;
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_post::{
     AntiAliasing, AttachmentView, FrameError, MsaaSamples, PostResolve, ResourceRef, ToneMap,
@@ -90,7 +91,10 @@ fn encode_scene_refuses_a_host_depth_that_is_not_the_frame_depth_before_changing
     let result = taa.encoding().encode_scene(
         context.device(),
         &mut encoder,
-        (&mut gpu, &pipelines),
+        PrefixScene {
+            gpu: &mut gpu,
+            pipelines: &pipelines,
+        },
         crate::compositor::ColorDepth {
             color: &color,
             depth: &depth,

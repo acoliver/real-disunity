@@ -208,7 +208,10 @@ fn render(
             context
                 .submission()
                 .prepare(device, |encoder, _| {
-                    let scene = (&mut gpu, &pipelines);
+                    let scene = crate::compositor::PrefixScene {
+                        gpu: &mut gpu,
+                        pipelines: &pipelines,
+                    };
                     renderer.encoding().encode_scene(
                         device,
                         encoder,

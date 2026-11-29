@@ -1,5 +1,6 @@
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::draw::{
     EffectEnabled, ObjectDraws, ObjectRecording, PassExecution, PassInstallation, ReceiverBinding,
@@ -81,7 +82,10 @@ fn unshadowed(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

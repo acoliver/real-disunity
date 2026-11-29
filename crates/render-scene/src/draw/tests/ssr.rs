@@ -1,5 +1,6 @@
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::SceneSsr;
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef, ToneMap};
@@ -86,7 +87,10 @@ fn capture(context: &GpuContext, request: Option<SceneSsr>, samples: u32) -> Vec
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

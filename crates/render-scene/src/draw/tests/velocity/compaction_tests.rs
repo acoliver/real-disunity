@@ -4,6 +4,7 @@
 //! edit, so the frame after an edit must gather them again for the residual to settle to zero.
 use super::super::compaction::{cards, pose_at, unlit};
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 
 struct Rig {
@@ -84,7 +85,10 @@ impl Rig {
             .encode_scene(
                 self.context.device(),
                 &mut encoder,
-                (&mut self.gpu, pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &self.color,
                     depth: &self.depth,

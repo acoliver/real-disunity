@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::submission::{
     PrepareError, PreparedFrame, SubmitError, TransactionError,
@@ -17,7 +18,7 @@ fn prepare(
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (gpu, pipelines),
+                PrefixScene { gpu, pipelines },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),
@@ -150,7 +151,10 @@ fn cancelled_camera_does_not_change_a_later_resident_draw() {
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),

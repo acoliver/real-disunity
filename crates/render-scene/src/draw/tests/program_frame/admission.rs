@@ -3,6 +3,7 @@
 use super::super::*;
 use super::rig::{ARENA, BLACK as BLACK_PIXEL, Fixture, RED as RED_PIXEL, engine_scene, view};
 use super::{COLOR_FORMAT, DEPTH_FORMAT, settings};
+use crate::compositor::ColorDepth;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::draw::DrawCount;
 use crate::draw::PreparedScene;
@@ -231,7 +232,10 @@ fn programs_admitted_to_a_shadowed_scene_are_refused_by_name() {
     let encoded = shadowed.encode_with(
         &fixture.context,
         &view(),
-        (&target.color_attachment(), &target.depth_attachment()),
+        ColorDepth {
+            color: &target.color_attachment(),
+            depth: &target.depth_attachment(),
+        },
         &mut recording,
         &mut scheduler,
     );

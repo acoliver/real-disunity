@@ -6,6 +6,7 @@ mod observations;
 mod order;
 mod replacement;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::offscreen::OffscreenTarget;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::TerrainStreamingPolicy;
@@ -221,7 +222,10 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),
@@ -232,7 +236,10 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),
@@ -247,7 +254,10 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
                 renderer.encoding().encode_scene(
                     context.device(),
                     encoder,
-                    (&mut gpu, &pipelines),
+                    PrefixScene {
+                        gpu: &mut gpu,
+                        pipelines: &pipelines
+                    },
                     crate::compositor::ColorDepth {
                         color: &target.color_attachment(),
                         depth: &target.depth_attachment()

@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::offscreen::OffscreenTarget;
 use worldrunner_render_post::{BufferReadback, FrameError as ScheduleError};
 
@@ -47,10 +48,9 @@ fn rejected_shadow_contract_preserves_uniforms_and_published_frame() {
         renderer.encode_with(
             &context,
             &view(),
-            (&color, &target.depth_attachment()),
+            ColorDepth { color: &color, depth: &target.depth_attachment() },
             &mut encoder,
-            &mut scheduler,
-        ),
+            &mut scheduler),
         Err(ShadowError::Schedule(ScheduleError::AttachmentContract(entry)))
             if entry == PassEntry::new(PassSlot::Opaque)
     ));
@@ -123,7 +123,10 @@ fn rejected_cascade_reconfiguration_keeps_the_old_array_and_uniforms() {
             .encode_with(
                 &context,
                 &view(),
-                (&color, &target.depth_attachment()),
+                ColorDepth {
+                    color: &color,
+                    depth: &target.depth_attachment()
+                },
                 &mut encoder,
                 &mut scheduler
             )

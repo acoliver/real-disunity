@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::offscreen::OffscreenTarget;
 use crate::test_support::upload_scene;
 use worldrunner_render_post::{BufferReadback, FrameError as ScheduleError};
@@ -202,7 +203,10 @@ fn stock_adapters_render_only_selected_mip_and_layer() {
                     &mut shadow_scheduler,
                     &context,
                     &view(),
-                    (&color_view, &depth_view),
+                    crate::compositor::ColorDepth {
+                        color: &color_view,
+                        depth: &depth_view,
+                    },
                 )
                 .unwrap();
             } else {
@@ -212,7 +216,10 @@ fn stock_adapters_render_only_selected_mip_and_layer() {
                     .encode_scene(
                         context.device(),
                         &mut encoder,
-                        (&mut gpu, &pipelines),
+                        PrefixScene {
+                            gpu: &mut gpu,
+                            pipelines: &pipelines,
+                        },
                         crate::compositor::ColorDepth {
                             color: &color_view,
                             depth: &depth_view,

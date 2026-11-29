@@ -25,6 +25,7 @@
 
 use super::meshes::Recorder;
 use super::scene_tests::{atmosphere, material, read, textures};
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use crate::{
     device::GpuContext,
@@ -319,7 +320,7 @@ pub(super) fn render(
                 .encode_scene(
                     device,
                     encoder,
-                    (gpu, pipelines),
+                    PrefixScene { gpu, pipelines },
                     crate::compositor::ColorDepth {
                         color: &color_view,
                         depth: &depth_view,

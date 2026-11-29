@@ -3,6 +3,7 @@ use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, simulation::SpriteTextures,
 };
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef};
+use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::{
     compositor::FrameRenderer,
     device::{DeviceRequest, GpuContext},
@@ -131,7 +132,7 @@ fn capture_with_stages(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

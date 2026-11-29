@@ -3,6 +3,7 @@
 //! suffix that the forward order sorts; an unfitted frame is one sorted list. Both ran in
 //! these orders when the suffix was sorted by the `PassSlot` enum, and must still.
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::compositor::FrameRenderer;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
 use worldrunner_render_gpu::submission::PrepareError;
@@ -116,7 +117,16 @@ fn gpu_unfitted_frame_runs_one_list_in_slot_order() {
         let prepared = context
             .submission()
             .prepare(context.device(), |encoder, _| {
-                resident.encode_with(&context, &view(), (&color, &depth), encoder, &mut frame)
+                resident.encode_with(
+                    &context,
+                    &view(),
+                    ColorDepth {
+                        color: &color,
+                        depth: &depth,
+                    },
+                    encoder,
+                    &mut frame,
+                )
             })
             .map_err(PrepareError::into_error)
             .unwrap();

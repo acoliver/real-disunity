@@ -3,6 +3,7 @@
 use super::super::super::rig::{Fixture, RED};
 use super::super::{SCENE_FORMAT, ScenePipelines, admit_scene_draw, build, player, settings};
 use super::attachments;
+use crate::compositor::PrefixScene;
 use crate::compositor::prepare_stock_scene;
 use worldrunner_render_post::BorrowedFeature;
 
@@ -23,7 +24,10 @@ fn encode_without_forwarding(
         fixture.renderer.renderer_mut(),
         device,
         encoder,
-        (&mut fixture.gpu, &fixture.pipelines),
+        PrefixScene {
+            gpu: &mut fixture.gpu,
+            pipelines: &fixture.pipelines,
+        },
         crate::compositor::ColorDepth {
             color: &color,
             depth: &depth,

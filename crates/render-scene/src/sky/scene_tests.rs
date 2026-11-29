@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::test_support::upload_scene;
 use crate::{
@@ -227,7 +228,10 @@ pub(super) fn render_at(
             .encode_scene(
                 device,
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -438,7 +442,7 @@ pub(super) fn draw(
         .encode_scene(
             device,
             encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &color.unwrap(),
                 depth: &depth.unwrap(),

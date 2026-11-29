@@ -29,6 +29,7 @@ fn gpu_depth_gather_runs_in_mesh_and_terrain_forward_draws() {
 
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{SceneSsao, TexelFormat};
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef, ToneMap};
@@ -72,7 +73,7 @@ fn encode_profile(
     let result = renderer.encoding().encode_scene(
         context.device(),
         &mut encoder,
-        (gpu, pipelines),
+        PrefixScene { gpu, pipelines },
         crate::compositor::ColorDepth {
             color: &color,
             depth: &depth,
@@ -245,7 +246,10 @@ pub(super) fn capture_metadata(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

@@ -48,7 +48,7 @@ use crate::offscreen::OffscreenTarget;
 use crate::shadows::ShadowedTarget;
 use glam::{Vec3, Vec4};
 use worldrunner_render_plan::*;
-use worldrunner_render_post::{PassEntry, PassSlot, ResourceRef};
+use worldrunner_render_post::{AttachmentView, PassEntry, PassSlot, ResourceRef};
 
 use super::*;
 use crate::lit_model_tests;
@@ -568,7 +568,10 @@ fn render_target(
         scheduler,
         context,
         view,
-        (&target.color_attachment(), &target.depth_attachment()),
+        crate::compositor::ColorDepth {
+            color: &target.color_attachment(),
+            depth: &target.depth_attachment(),
+        },
     )
 }
 
@@ -604,17 +607,13 @@ fn render_views(
     scheduler: &mut crate::compositor::FrameRenderer,
     context: &GpuContext,
     view: &SceneView,
-    attachments: (&AttachmentView, &AttachmentView),
+    attachments: crate::compositor::ColorDepth<'_>,
 ) -> Result<(), ShadowError> {
     if let Some(fitting) = &renderer.depth_fitting {
         let frame = crate::shadows::sdsm::HostFrame {
             source_frame: Some(fitting.next_frame),
             same_frame_capture: false,
             terms: &[],
-        };
-        let attachments = crate::compositor::ColorDepth {
-            color: attachments.0,
-            depth: attachments.1,
         };
         renderer.render_depth_fitted_host(context, view, attachments, frame, scheduler)?;
         return Ok(());

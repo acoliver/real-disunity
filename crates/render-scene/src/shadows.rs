@@ -8,7 +8,7 @@
 //! same scheduler, including planar water receivers.
 //!
 //! ```no_run
-//! use worldrunner_render_scene::{device::GpuContext, offscreen::OffscreenTarget, shadows::*};
+//! use worldrunner_render_scene::{compositor::ColorDepth, device::GpuContext, offscreen::OffscreenTarget, shadows::*};
 //! # fn frame(context: &GpuContext, scene: &worldrunner_render_plan::RenderScene,
 //! #          view: &worldrunner_render_scene::SceneView) -> Result<(), ShadowError> {
 //! let settings = DirectionalShadowSettings {
@@ -30,7 +30,7 @@
 //! let mut scheduler = worldrunner_render_scene::compositor::FrameRenderer::new(context.device());
 //! let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
 //! let prepared = context.submission().prepare(context.device(), |encoder, _| {
-//!     let attachments = (&target.color_attachment(), &target.depth_attachment());
+//!     let attachments = ColorDepth { color: &target.color_attachment(), depth: &target.depth_attachment() };
 //!     renderer.encode_with(context, view, attachments, encoder, &mut scheduler)?;
 //!     target.encode_readback(encoder)?;
 //!     Ok::<_, ShadowError>(())
@@ -108,7 +108,7 @@ pub use worldrunner_render_shadow::CascadeRefreshPolicy;
 pub use settings::{DirectionalShadowSettings, MAX_SHADOW_RESOLUTION};
 
 use worldrunner_render_plan::{RenderScene, SceneEffects};
-use worldrunner_render_post::{AttachmentView, BorrowedFeature};
+use worldrunner_render_post::BorrowedFeature;
 
 use crate::compositor::ColorDepth;
 use crate::device::GpuContext;
@@ -408,14 +408,10 @@ impl ShadowedScene {
         &mut self,
         context: &GpuContext,
         view: &SceneView,
-        attachments: (&AttachmentView, &AttachmentView),
+        attachments: ColorDepth<'_>,
         encoder: &mut wgpu::CommandEncoder,
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<(), ShadowError> {
-        let attachments = ColorDepth {
-            color: attachments.0,
-            depth: attachments.1,
-        };
         let input = frame::FitInput {
             scheduler,
             fitting: None,
@@ -545,7 +541,10 @@ pub fn capture_scene_shadowed(
             renderer.encode_with(
                 context,
                 view,
-                (&target.color_attachment(), &target.depth_attachment()),
+                ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
                 encoder,
                 &mut scheduler,
             )?;

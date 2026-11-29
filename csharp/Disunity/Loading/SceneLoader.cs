@@ -239,7 +239,12 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             var p = value.Floats("position");
             var r = value.Floats("rotation");
             var s = value.Floats("scale");
-            created.transform.localPosition = new Vector3(p[0], p[1], p[2]);
+            // A rectangle is placed by the anchored position it was just given; its serialized x and y only repeat
+            // where the editor last laid it out, so only z is taken.
+            var local = created.transform.localPosition;
+            created.transform.localPosition = created.transform is RectTransform && value.GetProperty("rect").ValueKind != JsonValueKind.Null
+                ? new Vector3(local.x, local.y, p[2])
+                : new Vector3(p[0], p[1], p[2]);
             created.transform.localRotation = new Quaternion(r[0], r[1], r[2], r[3]);
             created.transform.localScale = new Vector3(s[0], s[1], s[2]);
             if (!value.Bool("active")) created.SetActive(false);

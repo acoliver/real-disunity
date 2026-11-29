@@ -403,6 +403,8 @@ RectTransformMemberTests.Run();
 RectDimensionMessageTests.Run();
 RectDimensionCloneTests.Run();
 RectDimensionDeliveryTests.Run();
+HierarchyMessageTests.Run();
+RectLayoutPositionTests.Run();
 DestroyedRectTests.Run();
 CanvasMemberTests.Run();
 SortingLayerTests.Run();

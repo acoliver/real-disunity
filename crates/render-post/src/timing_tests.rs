@@ -9,6 +9,119 @@ fn raw_counter_pairs_reject_unusable_values_but_allow_resolution_limited_interva
     assert_eq!(ticks_to_ns(10, 13, 2.0), Some(6.0));
 }
 
+fn pairs(ticks: &[(u64, u64)]) -> Vec<(PassId, u64, u64)> {
+    (0..)
+        .zip(ticks)
+        .map(|(level, &(begin, end))| (PassId::Stage(StageId::new("stage", level)), begin, end))
+        .collect()
+}
+
+fn exclusive(ticks: &[(u64, u64)], period: f64) -> Vec<Option<f64>> {
+    pass_timings(&pairs(ticks), period)
+        .iter()
+        .map(|pass| pass.exclusive_ns)
+        .collect()
+}
+
+#[test]
+fn sequential_passes_have_exclusive_time_equal_to_their_span() {
+    let timings = pass_timings(&pairs(&[(10, 14), (14, 20), (25, 26)]), 2.0);
+    assert_eq!(
+        timings.iter().map(|p| p.duration_ns).collect::<Vec<_>>(),
+        [Some(8.0), Some(12.0), Some(2.0)]
+    );
+    assert!(timings.iter().all(|p| p.exclusive_ns == p.duration_ns));
+}
+
+#[test]
+fn passes_that_begin_early_and_end_in_order_split_the_covered_time_between_them() {
+    // The tile-renderer pattern: every vertex stage starts at once and fragments finish in turn.
+    let ticks = [(100, 130), (101, 150), (102, 151), (103, 200)];
+    let timings = pass_timings(&pairs(&ticks), 1.0);
+    assert_eq!(
+        timings.iter().map(|p| p.duration_ns).collect::<Vec<_>>(),
+        [Some(30.0), Some(49.0), Some(49.0), Some(97.0)]
+    );
+    assert_eq!(
+        timings.iter().map(|p| p.exclusive_ns).collect::<Vec<_>>(),
+        [Some(30.0), Some(20.0), Some(1.0), Some(49.0)]
+    );
+    let frame = FrameTiming {
+        frame_id: 1,
+        passes: timings,
+    };
+    assert_eq!(frame.exclusive_total_ns().to_bits(), 100.0_f64.to_bits());
+}
+
+#[test]
+fn a_pass_nested_inside_an_earlier_one_adds_no_exclusive_time() {
+    assert_eq!(
+        exclusive(&[(10, 100), (20, 50), (60, 100)], 1.0),
+        [Some(90.0), Some(0.0), Some(0.0)]
+    );
+}
+
+#[test]
+fn a_gap_between_passes_is_not_attributed_to_either() {
+    let ticks = [(10, 20), (50, 60)];
+    assert_eq!(exclusive(&ticks, 1.0), [Some(10.0), Some(10.0)]);
+    let frame = FrameTiming {
+        frame_id: 1,
+        passes: pass_timings(&pairs(&ticks), 1.0),
+    };
+    assert_eq!(frame.exclusive_total_ns().to_bits(), 20.0_f64.to_bits());
+}
+
+#[test]
+fn an_invalid_pair_has_no_exclusive_time_and_does_not_move_the_covered_end() {
+    // The all-zero and reversed pairs would, if counted, raise the covered end past the last pass.
+    let timings = pass_timings(&pairs(&[(10, 20), (0, 0), (500, 40), (15, 30)]), 1.0);
+    assert_eq!(
+        timings.iter().map(|p| p.duration_ns).collect::<Vec<_>>(),
+        [Some(10.0), None, None, Some(15.0)]
+    );
+    assert_eq!(
+        timings.iter().map(|p| p.exclusive_ns).collect::<Vec<_>>(),
+        [Some(10.0), None, None, Some(10.0)]
+    );
+    let frame = FrameTiming {
+        frame_id: 1,
+        passes: timings,
+    };
+    assert_eq!(frame.exclusive_total_ns().to_bits(), 20.0_f64.to_bits());
+}
+
+#[test]
+fn a_resolution_limited_pair_inside_covered_time_is_zero_and_zero_period_gives_zero() {
+    assert_eq!(
+        exclusive(&[(10, 30), (15, 15)], 1.0),
+        [Some(20.0), Some(0.0)]
+    );
+    assert_eq!(
+        exclusive(&[(10, 30), (20, 40)], 0.0),
+        [Some(0.0), Some(0.0)]
+    );
+    assert_eq!(
+        pass_timings(&pairs(&[(10, 30)]), 0.0)[0].duration_ns,
+        Some(0.0)
+    );
+}
+
+#[test]
+fn exclusive_time_is_converted_once_from_exact_ticks() {
+    let past_f32_precision = 1_u64 << 40;
+    assert_eq!(
+        exclusive(
+            &[
+                (past_f32_precision, past_f32_precision + 3),
+                (past_f32_precision + 1, past_f32_precision + 7)
+            ],
+            1.0
+        ),
+        [Some(3.0), Some(4.0)]
+    );
+}
+
 #[test]
 fn gpu_overfull_pass_lists_drop_whole_samples_and_release_timing_admission() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);

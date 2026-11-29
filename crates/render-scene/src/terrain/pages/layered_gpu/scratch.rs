@@ -62,7 +62,10 @@ impl LayeredScratch {
         let (output, producers) = source.operations_in(
             device,
             &mut self.registry,
-            (&positions.0, positions.1),
+            super::PageSamples {
+                positions: &positions.0,
+                footprint: positions.1,
+            },
             &self.views,
         )?;
         self.writer.encode_prepared(

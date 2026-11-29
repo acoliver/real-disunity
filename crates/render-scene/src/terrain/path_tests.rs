@@ -14,6 +14,7 @@ use crate::draw::terrain_paths;
 use crate::dynamic::capture_tests::{CONFIGS, SIZE, build, context};
 use crate::renderer::ScenePipelines;
 use crate::scene_metadata::{MetadataOutput, SceneMetadata};
+use crate::terrain::program::RuntimeTarget;
 
 fn assert_prepares(name: &str, context: &GpuContext, pipelines: &ScenePipelines) {
     let terrain = pipelines.terrain_context();
@@ -21,13 +22,17 @@ fn assert_prepares(name: &str, context: &GpuContext, pipelines: &ScenePipelines)
         if surface.layered() && !pipelines.layered_terrain_supported() {
             continue;
         }
-        terrain
-            .family()
-            .with((context.device(), context.submission()), |runtime| {
+        terrain.family().with(
+            RuntimeTarget {
+                device: context.device(),
+                authority: context.submission(),
+            },
+            |runtime| {
                 terrain
                     .program(runtime, surface)
                     .unwrap_or_else(|error| panic!("{name} {surface:?}: {error}"));
-            });
+            },
+        );
     }
 }
 

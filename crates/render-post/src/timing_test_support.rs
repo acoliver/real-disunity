@@ -123,6 +123,7 @@ fn frame(durations: &[Option<f64>]) -> FrameTiming {
             .map(|(level, duration_ns)| crate::PassTiming {
                 pass_id: PassId::Stage(crate::StageId::new("stage", level)),
                 duration_ns: *duration_ns,
+                exclusive_ns: *duration_ns,
             })
             .collect(),
     }

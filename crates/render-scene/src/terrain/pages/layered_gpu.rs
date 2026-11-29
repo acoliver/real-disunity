@@ -62,6 +62,14 @@ pub const LAYERED_WGSL: &str = concat!(
     include_str!("layered_bake.wgsl")
 );
 
+/// The world positions a composition kernel evaluates and the footprint it filters them over.
+#[derive(Clone, Copy)]
+struct PageSamples<'a> {
+    positions: &'a [[f32; 2]],
+    /// The world extent one sample covers along each axis; zero evaluates points.
+    footprint: [f32; 2],
+}
+
 /// Immutable texture texels and authored parameters, never precomposed samples.
 /// Images retain independent extents and their declared transfer function.
 #[derive(Debug)]
@@ -116,7 +124,10 @@ impl LayeredGpuSource {
             device,
             cache.queue(),
             &mut registry,
-            (&positions.0, positions.1),
+            PageSamples {
+                positions: &positions.0,
+                footprint: positions.1,
+            },
         )?;
         writer.encode_prepared(
             device,
@@ -167,7 +178,15 @@ impl LayeredGpuSource {
         registry: &mut ResourceRegistry,
         positions: &[[f32; 2]],
     ) -> Result<(BufferView, Vec<TypedOperation>), LayeredGpuError> {
-        self.operations_for(device, queue, registry, (positions, [0.0; 2]))
+        self.operations_for(
+            device,
+            queue,
+            registry,
+            PageSamples {
+                positions,
+                footprint: [0.0; 2],
+            },
+        )
     }
 
     fn operations_for(
@@ -175,9 +194,9 @@ impl LayeredGpuSource {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         registry: &mut ResourceRegistry,
-        samples: (&[[f32; 2]], [f32; 2]),
+        samples: PageSamples<'_>,
     ) -> Result<(BufferView, Vec<TypedOperation>), LayeredGpuError> {
-        let positions = samples.0;
+        let positions = samples.positions;
         self.validate_positions(device, positions.len() as u64)?;
         assert!(!positions.is_empty() && positions.iter().flatten().all(|v| v.is_finite()));
         let mut views = self.import_source(device, queue, registry)?;
@@ -195,10 +214,13 @@ impl LayeredGpuSource {
         &self,
         device: &wgpu::Device,
         registry: &mut ResourceRegistry,
-        samples: (&[[f32; 2]], [f32; 2]),
+        samples: PageSamples<'_>,
         views: &[BufferView],
     ) -> Result<(BufferView, Vec<TypedOperation>), ContractError> {
-        let (positions, footprint) = samples;
+        let PageSamples {
+            positions,
+            footprint,
+        } = samples;
         let position_bytes: Vec<_> = footprint
             .iter()
             .chain(positions.iter().flatten())

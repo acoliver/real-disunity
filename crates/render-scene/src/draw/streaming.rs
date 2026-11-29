@@ -15,7 +15,7 @@ mod residents;
 #[cfg(test)]
 pub(in crate::draw) mod schedule_tests;
 use super::{GpuLod, SceneGpu};
-use crate::terrain::prepared::ChunkGeometry;
+use crate::terrain::prepared::{ChunkGeometry, ChunkRecord};
 use crate::terrain::streaming::{
     TerrainChunk, TerrainHeightBounds, TerrainSelection, select_with_retired,
 };
@@ -316,8 +316,11 @@ impl Streaming {
         self.with_residents(Some(owner), |residents, _| {
             for (chunk, lod) in residents {
                 self.geometry.prepare(
-                    (*chunk, self.plane_chunks[chunk]),
-                    (&lod.vertices, &lod.indices, lod.index_count),
+                    ChunkRecord {
+                        chunk: *chunk,
+                        record: self.plane_chunks[chunk],
+                    },
+                    lod,
                     &terrain.instances,
                 );
             }
@@ -375,8 +378,11 @@ impl Streaming {
                 self.geometry.draw(
                     pass,
                     pipeline,
-                    (*chunk, self.plane_chunks[chunk]),
-                    (&lod.vertices, &lod.indices, lod.index_count),
+                    ChunkRecord {
+                        chunk: *chunk,
+                        record: self.plane_chunks[chunk],
+                    },
+                    lod,
                     &terrain.instances,
                 );
                 count.draw(1);

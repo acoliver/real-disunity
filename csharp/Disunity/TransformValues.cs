@@ -5,14 +5,23 @@ namespace UnityEngine;
 
 public partial class Transform
 {
+    /// <summary>The local position, rotation and scale. A rectangle laid out inside another rectangle takes its x and y
+    /// from its anchors, pivot and anchored position, as the layout places it, so its local position, matrices and
+    /// corners move when the anchored position or the parent's size changes.</summary>
     private unsafe DisunityTransform ReadLocal()
     {
         DisunityTransform value;
         DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
+        if (this is RectTransform rect && rect.LayoutPosition() is { } xy) (value.x, value.y) = (xy.x, xy.y);
         return value;
     }
+    /// <summary>Stores the local values. For a rectangle laid out inside another rectangle, a new x or y sets the
+    /// anchored position that puts it there; writing back the place it already has leaves the anchored position alone,
+    /// so setting only the rotation, scale or z never moves it.</summary>
     private unsafe void WriteLocal(DisunityTransform value)
     {
+        if (this is RectTransform rect && rect.LayoutPosition() is { } placed && (placed.x != value.x || placed.y != value.y))
+            rect.PlaceAt(new Vector2(value.x, value.y));
         DisunityHost.ThrowIfError(NativeBindings.disunity_transform_write(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
         MarkChanged();
     }

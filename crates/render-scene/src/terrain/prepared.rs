@@ -11,6 +11,7 @@
 
 #[cfg(test)]
 mod test_hooks;
+use crate::terrain::program::RuntimeTarget;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -216,11 +217,13 @@ impl PreparedTerrain {
             .retain(|_, (owner, _)| owner.alive());
         self.sets.borrow_mut().retain(|_, (owner, _)| owner.alive());
         let context = request.context;
-        let made = context
-            .family()
-            .with((context.device(), request.authority), |runtime| {
-                self.prepare(runtime, request)
-            })?;
+        let made = context.family().with(
+            RuntimeTarget {
+                device: context.device(),
+                authority: request.authority,
+            },
+            |runtime| self.prepare(runtime, request),
+        )?;
         let made = Rc::new(made);
         self.pipelines
             .borrow_mut()
@@ -298,6 +301,14 @@ impl PreparedTerrain {
     }
 }
 
+/// A chunk and where it sits in the shared instance buffer.
+#[derive(Clone, Copy)]
+pub(crate) struct ChunkRecord {
+    pub chunk: TerrainChunk,
+    /// The chunk's record in the instance buffer.
+    pub record: u32,
+}
+
 impl ChunkGeometry {
     /// Makes the geometry of one chunk if it has none for these buffers: its record `record` of
     /// the shared instance buffer is selected by the instance range, so no slice of the buffer
@@ -305,11 +316,16 @@ impl ChunkGeometry {
     /// that uploads them.
     pub(crate) fn prepare(
         &self,
-        chunk: (TerrainChunk, u32),
-        (vertices, indices, index_count): (&Buffer, &Buffer, u32),
+        chunk: ChunkRecord,
+        lod: &crate::draw::GpuLod,
         instances: &Buffer,
     ) {
-        let (chunk, record) = chunk;
+        let ChunkRecord { chunk, record } = chunk;
+        let crate::draw::GpuLod {
+            vertices,
+            indices,
+            index_count,
+        } = lod;
         let mut chunks = self.chunks.borrow_mut();
         if chunks
             .get(&chunk)
@@ -324,7 +340,7 @@ impl ChunkGeometry {
                 buffer: indices.clone(),
                 format: wgpu::IndexFormat::Uint32,
                 first: 0,
-                count: index_count,
+                count: *index_count,
                 base_vertex: 0,
             }),
             record..record + 1,
@@ -339,14 +355,14 @@ impl ChunkGeometry {
         &self,
         pass: &mut P,
         pipeline: &PreparedPipeline,
-        chunk: (TerrainChunk, u32),
-        lod: (&Buffer, &Buffer, u32),
+        chunk: ChunkRecord,
+        lod: &crate::draw::GpuLod,
         instances: &Buffer,
     ) {
         self.prepare(chunk, lod, instances);
         let chunks = self.chunks.borrow();
         pipeline
-            .draw(pass, &chunks[&chunk.0].1)
+            .draw(pass, &chunks[&chunk.chunk].1)
             .expect("the chunk was made for the terrain's vertex layout");
     }
 

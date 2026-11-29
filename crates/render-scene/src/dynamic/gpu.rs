@@ -51,9 +51,23 @@ pub(crate) struct SceneStaging<'a> {
     pub authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
 }
 
+/// A texture and its default view.
+#[derive(Clone, Copy)]
+struct ViewedTexture<'a> {
+    texture: &'a Texture,
+    view: &'a TextureView,
+}
+
+/// The textures quads sample and the default view of each, entry for entry.
+#[derive(Clone, Copy)]
+struct TextureTable<'a> {
+    textures: &'a [Texture],
+    views: &'a [TextureView],
+}
+
 struct QuadBindings<'a> {
-    placeholder: (&'a Texture, &'a TextureView),
-    textures: (&'a [Texture], &'a [TextureView]),
+    placeholder: ViewedTexture<'a>,
+    textures: TextureTable<'a>,
     samplers: &'a [Sampler],
     sampler: &'a Sampler,
     indices: &'a Buffer,
@@ -194,8 +208,14 @@ impl DynamicGpu {
             QuadTarget::Overlay(layout) => (None, Some(layout)),
         };
         let material_bindings = QuadBindings {
-            placeholder: (bindings.placeholder, &placeholder),
-            textures: (&textures, &views),
+            placeholder: ViewedTexture {
+                texture: bindings.placeholder,
+                view: &placeholder,
+            },
+            textures: TextureTable {
+                textures: &textures,
+                views: &views,
+            },
             samplers: &samplers,
             sampler: bindings.sampler,
             indices: &indices,
@@ -495,9 +515,15 @@ impl QuadDraw {
                 push_f32(&mut tints, channel);
             }
         }
-        let (albedo, albedo_view) = quad.texture.map_or(bindings.placeholder, |index| {
-            (&bindings.textures.0[index], &bindings.textures.1[index])
-        });
+        let ViewedTexture {
+            texture: albedo,
+            view: albedo_view,
+        } = quad
+            .texture
+            .map_or(bindings.placeholder, |index| ViewedTexture {
+                texture: &bindings.textures.textures[index],
+                view: &bindings.textures.views[index],
+            });
         let sampler = quad
             .texture
             .map_or(bindings.sampler, |index| &bindings.samplers[index]);
@@ -540,7 +566,12 @@ impl QuadDraw {
             index_count: if quad.triangle_uv.is_some() { 3 } else { 6 },
         };
         let material = bindings.overlay_layout.map(|layout| {
-            overlay_material(device, queue, layout, (&resources, bindings.placeholder.1))
+            overlay_material(
+                device,
+                queue,
+                layout,
+                (&resources, bindings.placeholder.view),
+            )
         });
         Self {
             resources: Arc::new(resources),

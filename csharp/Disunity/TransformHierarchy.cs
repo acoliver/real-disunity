@@ -41,6 +41,9 @@ public partial class Transform
     {
         var target = parent?.gameObject.NativeHandle ?? 0;
         var moved = DisunityHost.ParentHandle(gameObject) != target;
+        var from = moved ? this.parent?.gameObject : null;
+        // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
+        Vector3? keep = moved && worldPositionStays && this is RectTransform ? position : null;
         DisunityAdvance work;
         try { DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &work)); }
         catch (DisunityException error) when (worldPositionStays && error.Reason == DisunityErrorReason.SingularParent)
@@ -49,10 +52,12 @@ public partial class Transform
             // changes nothing, so the engine's choice is to keep the local values, as worldPositionStays false does.
             DisunityHost.ThrowIfError(NativeParent(target, false, &work));
         }
+        if (keep is { } world && parent is RectTransform) position = world;
         MarkChanged();
         RectDimensionMessages.MarkChanged();
         if (moved) gameObject.SiblingKey = DisunityHost.NextSiblingKey();
         DisunityHost.Drain(work);
+        if (moved) HierarchyMessages.Moved(gameObject, from, parent?.gameObject);
     }
 
     private unsafe DisunityResult NativeParent(ulong target, bool keepWorld, DisunityAdvance* work) =>

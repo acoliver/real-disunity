@@ -12,6 +12,12 @@ use worldrunner_render_post::{
     },
 };
 
+/// A reserved page and the composed material texels that fill it.
+pub(in crate::terrain::pages) struct ComposedPage<'a> {
+    pub pending: PendingPage,
+    pub image: &'a MaterialImage,
+}
+
 /// Capture segments share physical upload identities. The prefix completes before
 /// the suffix reuses these budgeted scratch buffers.
 pub(in crate::terrain::pages) struct CaptureUploads {
@@ -99,9 +105,9 @@ impl CaptureUploads {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         cache: &ResidentPages,
-        input: (PendingPage, &MaterialImage),
+        input: ComposedPage<'_>,
     ) -> Result<(), FrameError> {
-        let (pending, image) = input;
+        let ComposedPage { pending, image } = input;
         let (buffer, allocation) = &self.buffers[self.next];
         self.next += 1;
         let source = self

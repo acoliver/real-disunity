@@ -263,10 +263,10 @@ pub enum DrawError {
 
 /// One terrain level held as the buffer pair a draw needs.
 #[derive(Clone, Debug)]
-struct GpuLod {
-    vertices: Buffer,
-    indices: Buffer,
-    index_count: u32,
+pub(crate) struct GpuLod {
+    pub(crate) vertices: Buffer,
+    pub(crate) indices: Buffer,
+    pub(crate) index_count: u32,
 }
 
 /// The terrain surface, as the one draw it has become.

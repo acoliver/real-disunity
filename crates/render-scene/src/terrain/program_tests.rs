@@ -2,6 +2,7 @@
 
 use super::program::{Screen, Surface, material_bindings};
 use crate::dynamic::capture_tests::{CONFIGS, build, context};
+use crate::terrain::program::RuntimeTarget;
 use worldrunner_render_program::runtime::GraphicsProgram;
 
 pub(super) const SURFACES: [Surface; 4] = [
@@ -47,9 +48,12 @@ fn terrain_programs_register_and_prepare_against_the_declared_layouts() {
             if surface.layered() && !built.pipelines.layered_terrain_supported() {
                 continue;
             }
-            terrain
-                .family()
-                .with((context.device(), authority), |runtime| {
+            terrain.family().with(
+                RuntimeTarget {
+                    device: context.device(),
+                    authority,
+                },
+                |runtime| {
                     let program = terrain
                         .program(runtime, surface)
                         .unwrap_or_else(|error| panic!("{} {surface:?}: {error}", config.name));
@@ -58,7 +62,8 @@ fn terrain_programs_register_and_prepare_against_the_declared_layouts() {
                         Some(&0),
                         "the frame group is lent"
                     );
-                });
+                },
+            );
         }
     }
 }
@@ -73,9 +78,12 @@ fn derived_terrain_bindings_equal_the_declared_binding_table_for_each_surface_so
         if surface.layered() && !built.pipelines.layered_terrain_supported() {
             continue;
         }
-        terrain
-            .family()
-            .with((context.device(), context.submission()), |runtime| {
+        terrain.family().with(
+            RuntimeTarget {
+                device: context.device(),
+                authority: context.submission(),
+            },
+            |runtime| {
                 let program = terrain.program(runtime, surface).unwrap();
                 let mut derived = set_one(&program);
                 derived.sort_unstable();
@@ -86,7 +94,8 @@ fn derived_terrain_bindings_equal_the_declared_binding_table_for_each_surface_so
                     .collect();
                 declared.sort_unstable();
                 assert_eq!(declared, expected(surface), "{surface:?} declarations");
-            });
+            },
+        );
     }
 }
 
@@ -162,9 +171,12 @@ fn receiver_terrain_programs_load_payload_in_every_surface_and_depth_policy() {
                 .for_depth(depth);
             let terrain = selected.terrain_context();
             for surface in SURFACES {
-                terrain
-                    .family()
-                    .with((context.device(), context.submission()), |runtime| {
+                terrain.family().with(
+                    RuntimeTarget {
+                        device: context.device(),
+                        authority: context.submission(),
+                    },
+                    |runtime| {
                         let program = terrain.program(runtime, surface).unwrap();
                         let mut bindings: Vec<_> = program
                             .fragment()
@@ -177,7 +189,8 @@ fn receiver_terrain_programs_load_payload_in_every_surface_and_depth_policy() {
                         bindings.sort_unstable();
                         assert_eq!(bindings, vec![0, 1, 2, 3, 4], "{surface:?} {depth:?}");
                         assert!(program.external_sets().contains(&2));
-                    });
+                    },
+                );
             }
         }
     }

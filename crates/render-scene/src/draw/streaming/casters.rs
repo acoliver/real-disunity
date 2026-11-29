@@ -7,7 +7,7 @@
 //! mesh worker and uploaded here. Until then the cascade casts the camera's chunks.
 use super::meshes::MeshBuilds;
 use super::{GpuLod, upload_built};
-use crate::terrain::prepared::ChunkGeometry;
+use crate::terrain::prepared::{ChunkGeometry, ChunkRecord};
 use crate::terrain::streaming::{TerrainChunk, caster_leaves};
 use glam::Mat4;
 use std::collections::{BTreeMap, BTreeSet};
@@ -250,8 +250,10 @@ impl super::Streaming {
                 }
                 let mut count = crate::draw::DrawCount::default();
                 for (chunk, (lod, geometry)) in draws {
-                    let record = (chunk, self.plane_chunks[&chunk]);
-                    let lod = (&lod.vertices, &lod.indices, lod.index_count);
+                    let record = ChunkRecord {
+                        chunk,
+                        record: self.plane_chunks[&chunk],
+                    };
                     geometry.draw(pass, pipeline, record, lod, &terrain.instances);
                     count.draw(1);
                 }

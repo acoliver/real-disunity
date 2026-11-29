@@ -316,12 +316,18 @@ public partial class Transform : Component, System.Collections.IEnumerable
         get
         {
             gameObject.ThrowIfDestroyed();
+            if (this is RectTransform { parent: RectTransform }) return localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
             var state = Read();
             return new Vector3(state.x, state.y, state.z);
         }
         set
         {
             gameObject.ThrowIfDestroyed();
+            if (this is RectTransform { parent: RectTransform parent })
+            {
+                localPosition = parent.worldToLocalMatrix.MultiplyPoint3x4(value);
+                return;
+            }
             unsafe { DisunityHost.ThrowIfError(NativeBindings.disunity_transform_set_position(DisunityHost.WorldHandle, gameObject.NativeHandle, value.x, value.y, value.z)); }
             MarkChanged();
         }

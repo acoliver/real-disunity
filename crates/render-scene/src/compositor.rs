@@ -1,6 +1,7 @@
 //! Stock composition uses the same feature and attachment boundary as external draws.
 mod capture;
 mod contours;
+pub(crate) use contours::{ContourEncoding, ContourScene};
 #[cfg(test)]
 mod overlay_target_gpu_tests;
 #[cfg(test)]

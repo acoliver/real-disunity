@@ -82,6 +82,7 @@ public static partial class DisunityHost
         ThrowIfError(NativeBindings.disunity_clone_activate(WorldHandle, root, &work));
         Drain(work);
         RectDimensionMessages.MarkChanged();
+        HierarchyMessages.Children(parent?.gameObject);
         return (T)remap[original];
     }
 

@@ -19,16 +19,11 @@ All checks operate on the current checkout, with no baseline of accepted excepti
 
 No CI command runs a test marked `#[ignore]`: `ci-gpu`, `ci-gpu-shard` and `ci-gpu-csharp` leave ignored tests out, and the CPU profiles never ran them. The attribute is for two kinds of test, and its reason says which:
 
-- **A measurement or probe** that prints numbers for a person to read, such as a timing comparison, and asserts at most that its numbers are finite. It is run by hand on the machine being measured. The current probes and their commands; each names the test exactly, because a plain filter such as `qualification_matrix` also matches the other probe in that module:
+- **A measurement or probe** that prints numbers for a person to read, such as a timing comparison, and asserts at most that its numbers are finite. It is run by hand on the machine being measured. The one current probe and its command, which names the test exactly:
 
   | Probe | Command |
   | --- | --- |
   | `qualification_matrix` | `cargo test -p worldrunner-render-scene --lib -- --exact compositor::temporal::qualification_matrix::qualification_matrix --ignored --nocapture --test-threads=1` |
-  | `qualification_stage_timings` | `cargo test -p worldrunner-render-scene --lib -- --exact compositor::temporal::qualification_matrix::stage_timings::qualification_stage_timings --ignored --nocapture --test-threads=1` |
-  | `cascade_refresh_gpu_timing_comparison` | `cargo test -p worldrunner-render-scene --lib -- --exact shadows::tests::timing_probe::cascade_refresh_gpu_timing_comparison --ignored --nocapture --test-threads=1` |
-  | `smaa_and_fxaa_stage_timestamps` | `cargo test -p worldrunner-render-post --lib -- --exact chain::aa_tests::smaa_gpu_tests::smaa_and_fxaa_stage_timestamps --ignored --nocapture --test-threads=1` |
-  | `gaussian_bloom_stage_timestamps` | `cargo test -p worldrunner-render-post --lib -- --exact chain::bloom_tests::gaussian_benchmark::gaussian_bloom_stage_timestamps --ignored --nocapture --test-threads=1` |
-  | `time_one_large_batch_on_a_large_scene` | `cargo test -p worldrunner-scene-viewer --lib -- --exact retained::objects::tests::time_one_large_batch_on_a_large_scene --ignored --nocapture --test-threads=1` |
 
   On Linux without a GPU, prefix the command with the lavapipe selection shown under [Running the CI profiles locally](#running-the-ci-profiles-locally); timings from lavapipe describe the CPU rasterizer, not a GPU.
 - **A test written ahead of the code it checks**, which is known to fail until that code lands. Its reason names the issue or step that will make it pass, CI does not run it, and the change that makes it pass removes the `#[ignore]` in the same commit.

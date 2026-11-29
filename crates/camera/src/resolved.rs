@@ -4,11 +4,14 @@
 //! swizzle occurs here. Matrices multiply column vectors, use non-reversed 0..1 depth,
 //! and screen queries use top-left pixel coordinates at continuous pixel edges.
 
-use glam::{DVec3, Mat4, Vec2, Vec3};
+use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
 
 use crate::{ViewConvention, Viewport};
 
 mod matrices;
+mod queries;
+
+pub use queries::Projection;
 
 /// Eye and explicit forward/up directions. The resolver orthonormalizes the basis.
 /// A planar camera must supply an up direction independent of its forward direction.
@@ -197,6 +200,10 @@ impl ResolvedView {
             return Err(ViewError::InvalidWorldPoint);
         }
         let ndc = homogeneous_point(self.view_projection, point)?;
+        self.ndc_to_screen(ndc)
+    }
+
+    fn ndc_to_screen(&self, ndc: Vec3) -> Result<Vec3, ViewError> {
         let size = self.viewport_size();
         let screen = Vec3::new(
             (ndc.x + 1.0) * 0.5 * size.x,
@@ -302,11 +309,16 @@ impl ScreenRay {
     }
 }
 
-fn homogeneous_point(matrix: Mat4, point: Vec3) -> Result<Vec3, ViewError> {
+fn homogeneous_clip(matrix: Mat4, point: Vec3) -> Result<Vec4, ViewError> {
     let clip = matrix * point.extend(1.0);
     if !clip.is_finite() || clip.w == 0.0 {
         return Err(ViewError::PointAtInfinity);
     }
+    Ok(clip)
+}
+
+fn homogeneous_point(matrix: Mat4, point: Vec3) -> Result<Vec3, ViewError> {
+    let clip = homogeneous_clip(matrix, point)?;
     let point = clip.truncate() / clip.w;
     if !point.is_finite() {
         return Err(ViewError::PointAtInfinity);

@@ -3,7 +3,11 @@ use super::LogicalSchedule;
 use super::cache::{Key, Lookup, PlanCache, Probe};
 use super::shape::{self, Identity, Shape};
 use crate::compositor::{
-    FrameOutput, forward_order, game::reconcile_loads, overlay::OverlayStage, snapshots,
+    FrameOutput, forward_order,
+    game::reconcile_loads,
+    overlay::OverlayStage,
+    pass_plan::{PassPlan, PassPlanMut},
+    snapshots::{self, FrameFeatures, SnapshotState},
 };
 use crate::frame::FrameUniform;
 use crate::scene_metadata::SceneMetadata;
@@ -11,6 +15,7 @@ use crate::ssao::passes::ScreenFeature;
 use crate::ssr::{ReflectionFeature, Ssr};
 use crate::water::{
     Water,
+    planning::SnapshotFrame,
     snapshots::{SnapshotFeature, Snapshots},
 };
 use std::cell::RefCell;
@@ -27,6 +32,21 @@ pub(crate) struct Authored<'a> {
     pub passes: &'a [PassDeclaration],
     pub views: &'a [AttachmentView],
     pub features: &'a [FeatureDeclaration],
+}
+
+/// A planned frame: its logical schedule and the views its attachments select.
+#[derive(Clone, Copy)]
+struct Planned<'a> {
+    schedule: &'a LogicalSchedule,
+    views: &'a [AttachmentView],
+}
+
+/// The allocations a binding table is resolved against.
+#[derive(Clone, Copy)]
+struct Allocations<'a> {
+    owned: &'a shape::Owned<'a>,
+    /// The frame slot's snapshot bank, once the renderer has allocated it.
+    snapshots: Option<&'a [Snapshots; 3]>,
 }
 
 /// The renderer state a stock plan reads. It decides the schedule through the settings and
@@ -159,10 +179,21 @@ pub(crate) fn plan_frame<'s>(
             snapshots,
             environment,
             authored,
-            (&schedule, &views),
+            Planned {
+                schedule: &schedule,
+                views: &views,
+            },
         );
         chain.adopt_planned_features(&schedule.retained);
-        let executors = executors(device, snapshots, environment, (&schedule, &views))?;
+        let executors = executors(
+            device,
+            snapshots,
+            environment,
+            Planned {
+                schedule: &schedule,
+                views: &views,
+            },
+        )?;
         cache.borrow_mut().counters.reused(binding);
         StockFrame {
             schedule,
@@ -186,7 +217,10 @@ pub(crate) fn plan_frame<'s>(
                 identity: identity(
                     environment,
                     authored,
-                    (&shape::owned(environment), snapshots.as_ref()),
+                    Allocations {
+                        owned: &shape::owned(environment),
+                        snapshots: snapshots.as_ref(),
+                    },
                 ),
                 key: probe.key,
             };
@@ -229,18 +263,25 @@ pub(super) fn probe(
                 .collect(),
             shadow: environment.shadow,
         },
-        identity: identity(environment, authored, (&owned, snapshots)),
+        identity: identity(
+            environment,
+            authored,
+            Allocations {
+                owned: &owned,
+                snapshots,
+            },
+        ),
     }
 }
 
-/// The allocations a binding table is resolved against, which include the frame slot's snapshot
-/// bank once the renderer has allocated it.
+/// The identity of the allocations a binding table is resolved against, which include the frame
+/// slot's snapshot bank once the renderer has allocated it.
 fn identity(
     environment: &Environment<'_>,
     authored: &Authored<'_>,
-    allocations: (&shape::Owned<'_>, Option<&[Snapshots; 3]>),
+    allocations: Allocations<'_>,
 ) -> Identity {
-    let (owned, snapshots) = allocations;
+    let Allocations { owned, snapshots } = allocations;
     let bank = shape::snapshot_bank(environment, snapshots);
     Identity::new(environment, authored, (owned, &bank))
 }
@@ -288,15 +329,21 @@ fn derive<'s>(
         .collect();
     let (request, snapshot) = snapshots::plan(
         device,
-        (snapshots, environment.overlay_depth),
+        SnapshotState {
+            banks: snapshots,
+            overlay_depth: environment.overlay_depth,
+        },
         &(
             environment.config,
             environment.frame,
             environment.slot,
             environment.water.is_some(),
         ),
-        (&mut passes, &mut views),
-        (&declared, &retained),
+        PassPlanMut::new(&mut passes, &mut views),
+        FrameFeatures {
+            own: &declared,
+            retained: &retained,
+        },
     )?;
     let (mut snapshot_declaration, snapshot) = match snapshot {
         Some((declaration, feature)) => (Some(declaration), Some(feature)),
@@ -311,7 +358,7 @@ fn derive<'s>(
             snapshot_declaration.as_ref(),
         ],
         &retained,
-        (&mut passes, &mut views),
+        PassPlanMut::new(&mut passes, &mut views),
     )?;
     let mut features = authored.features.to_vec();
     // An Opaque entry may repeat with its own colour layout, so each feature pass takes the
@@ -356,7 +403,7 @@ fn schedule_screen_reads(
     authored: &[FeatureDeclaration],
     planned: [Option<&FeatureDeclaration>; 2],
     retained: &[FeatureDeclaration],
-    plan: (&mut Vec<PassDeclaration>, &mut Vec<AttachmentView>),
+    plan: PassPlanMut<'_>,
 ) -> Result<(), FrameError> {
     let (Some(ssao), Some(screen)) = (ssao, screen) else {
         return Ok(());
@@ -365,7 +412,8 @@ fn schedule_screen_reads(
         .iter()
         .chain(planned.into_iter().flatten())
         .chain(retained);
-    crate::ssao::passes::schedule_declared_reads(ssao, plan, screen, others)
+    let PassPlanMut { passes, views } = plan;
+    crate::ssao::passes::schedule_declared_reads(ssao, (passes, views), screen, others)
 }
 
 fn take_planned_colour_layout(declaration: &mut FeatureDeclaration, passes: &[PassDeclaration]) {
@@ -391,9 +439,9 @@ fn executors<'s>(
     device: &wgpu::Device,
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'s>,
-    planned: (&LogicalSchedule, &[AttachmentView]),
+    planned: Planned<'_>,
 ) -> Result<Executors<'s>, FrameError> {
-    let (schedule, views) = planned;
+    let Planned { schedule, views } = planned;
     let water = environment
         .water
         .map(|water| crate::ssr::water::Inputs::new(water, environment.slot));
@@ -413,8 +461,15 @@ fn executors<'s>(
         snapshot: crate::water::planning::snapshot_executor(
             device,
             snapshots,
-            (environment.config, &environment.frame, environment.slot),
-            (&schedule.passes, views),
+            SnapshotFrame {
+                config: environment.config,
+                uniform: &environment.frame,
+                slot: environment.slot,
+            },
+            PassPlan {
+                passes: &schedule.passes,
+                views,
+            },
             schedule.request,
         )?,
     })
@@ -430,17 +485,17 @@ fn verify(
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'_>,
     authored: &Authored<'_>,
-    cached: (&Rc<LogicalSchedule>, &Rc<Vec<AttachmentView>>),
+    cached: Planned<'_>,
 ) {
     let fresh = derive(device, chain, snapshots, environment, authored)
         .unwrap_or_else(|error| panic!("a cached plan stands where a fresh build fails: {error}"));
     assert_eq!(
-        fresh.schedule, **cached.0,
+        fresh.schedule, *cached.schedule,
         "the cached logical schedule differs from a fresh build"
     );
     assert_eq!(
         shape::identities(&fresh.views),
-        shape::identities(cached.1),
+        shape::identities(cached.views),
         "the cached binding table differs from a fresh build"
     );
 }

@@ -15,6 +15,7 @@ use super::{DEPTH_FORMAT, ScenePipelines, depth_texture};
 use crate::device::GpuContext;
 use crate::frame::FRAME_UNIFORM_BYTES;
 use crate::pipeline::PipelineKey;
+use crate::renderer::ScenePipelineOptions;
 use crate::view::Viewport;
 
 /// The colour format the governed capture target uses.
@@ -38,7 +39,7 @@ fn every_pipeline_variant_compiles_against_the_declared_layout() {
     let device = context.device();
 
     let (pipelines, error) = validation_error(device, || {
-        ScenePipelines::new(device, COLOR_FORMAT, 1).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap()
     });
 
     assert!(
@@ -68,7 +69,8 @@ fn the_frame_layout_the_pipelines_expose_accepts_the_frame_uniform() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let pipelines = ScenePipelines::new(device, COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
 
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("frame"),

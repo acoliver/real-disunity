@@ -1,6 +1,7 @@
 //! One shadowed frame captured for comparison: the scene colour and the metadata prepass depth,
 //! and the terrain, caster, impostor card and water scene the route tests draw.
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::compositor::{FeatureTarget, FrameRenderer, StockReplacement, declaring_stock};
 use worldrunner_render_post::{FrameConfig, Readback, ToneMap};
 
@@ -91,7 +92,16 @@ pub(super) fn capture_drawing(
     .unwrap();
     let mut output = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    renderer.encode_with(context, view, (&color, &depth), &mut encoder, &mut frame)?;
+    renderer.encode_with(
+        context,
+        view,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &mut encoder,
+        &mut frame,
+    )?;
     frame
         .encode_output(&mut encoder, output.color_view())
         .unwrap();

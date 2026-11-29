@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::offscreen::OffscreenTarget;
 
 #[test]
@@ -47,7 +48,10 @@ fn gpu_shadow_capture_requested_while_disabled_waits_for_enabled_submission() {
         .encode_with(
             &context,
             &camera,
-            (&target.color_attachment(), &target.depth_attachment()),
+            ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
             &mut abandoned,
             &mut scheduler,
         )

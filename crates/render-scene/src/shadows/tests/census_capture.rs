@@ -3,6 +3,7 @@ use super::{
     context,
     fixture::{scene, settings, view},
 };
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::{
@@ -96,7 +97,10 @@ fn initialize(
             scheduler.encoding().encode_shadowed(
                 context,
                 camera,
-                (&color, &depth),
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
                 encoder,
                 renderer,
             )

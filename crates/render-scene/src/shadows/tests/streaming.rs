@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::ShadowedTarget;
@@ -243,7 +244,10 @@ fn streamed_ssao_ssr_prepass_depth_equals_forward_depth_in_shadowed_frame() {
             resident.encode_with(
                 &context,
                 &view(),
-                (&color, &attachment),
+                ColorDepth {
+                    color: &color,
+                    depth: &attachment,
+                },
                 encoder,
                 &mut frame,
             )

@@ -3,6 +3,7 @@ use crate::device::GpuContext;
 use crate::draw::SceneGpu;
 use crate::frame::FrameUniform;
 use crate::offscreen::{OffscreenTarget, RgbaImage};
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::ScenePipelines;
 use crate::{CameraPose, OrthographicLens, SceneView, Viewport};
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
@@ -18,8 +19,11 @@ impl Fixture {
     fn new() -> Self {
         let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty())
             .expect("actual GPU required");
-        let pipelines =
-            ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+        )
+        .unwrap();
         let gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
         let viewport = Viewport {
             width: 128,

@@ -1,7 +1,8 @@
 //! The projection, screen and orthographic parameters of a view, against values worked out from
 //! the camera settings or the projection the script set.
 //!
-//! The Old World player's frames hold `_ProjectionParams` as (1, near, far, 1 / far),
+//! The Old World player's frames hold `_ProjectionParams` as (1, near, far, 1 / far), which the
+//! engine gives as (-1, near, far, 1 / far) for its own row order (`builtins.rs`),
 //! `_ScreenParams` as (width, height, 1 + 1 / width, 1 + 1 / height) and `unity_OrthoParams` as
 //! (half width, half height, 0, kind) with the half height of 5 and the half width of 5 times the
 //! 16 by 9 aspect on its perspective camera (board 237, post 6904).
@@ -78,7 +79,7 @@ fn a_perspective_camera_render_carries_its_planes_screen_and_orthographic_size()
         ..Camera::default()
     };
     let found = camera_render(settings, [16, 8]);
-    assert_near(found.projection, [1.0, 0.3, 210.0, 1.0 / 210.0]);
+    assert_near(found.projection, [-1.0, 0.3, 210.0, 1.0 / 210.0]);
     assert_near(found.screen, [16.0, 8.0, 1.0 + 1.0 / 16.0, 1.0 + 1.0 / 8.0]);
     // The camera keeps its orthographic half height of 5 while it draws in perspective: the half
     // width is 5 times the aspect of 2 and the kind is 0.
@@ -95,7 +96,7 @@ fn an_orthographic_camera_render_carries_its_planes_screen_and_half_sizes() {
         ..Camera::default()
     };
     let found = camera_render(settings, [8, 4]);
-    assert_near(found.projection, [1.0, 0.5, 100.0, 0.01]);
+    assert_near(found.projection, [-1.0, 0.5, 100.0, 0.01]);
     assert_near(found.screen, [8.0, 4.0, 1.125, 1.25]);
     assert_near(found.ortho, [4.0, 2.0, 0.0, 1.0]);
 }
@@ -128,7 +129,7 @@ fn a_list_drawn_with_an_explicit_perspective_projection_takes_its_planes_from_th
         ..Camera::default()
     };
     let found = explicit_projection(&settings);
-    assert_near(found.projection, [1.0, 0.3, 1000.0, 0.001]);
+    assert_near(found.projection, [-1.0, 0.3, 1000.0, 0.001]);
     assert_near(found.screen, [8.0, 8.0, 1.125, 1.125]);
     // The camera the script set up holds the orthographic half height 5, which a perspective
     // matrix does not carry; the aspect of the matrix is 1.
@@ -145,6 +146,6 @@ fn a_list_drawn_with_an_explicit_orthographic_projection_takes_its_half_sizes_fr
         ..Camera::default()
     };
     let found = explicit_projection(&settings);
-    assert_near(found.projection, [1.0, 0.5, 50.0, 0.02]);
+    assert_near(found.projection, [-1.0, 0.5, 50.0, 0.02]);
     assert_near(found.ortho, [3.0, 3.0, 0.0, 1.0]);
 }

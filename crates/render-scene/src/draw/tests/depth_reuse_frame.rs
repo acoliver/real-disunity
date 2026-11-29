@@ -1,5 +1,7 @@
 //! Stock scheduling, temporal identity and immutable products across water, resize and slots.
 use super::*;
+use crate::compositor::ColorDepth;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
@@ -46,8 +48,15 @@ pub(super) fn source() -> RenderScene {
 fn sequence(context: &GpuContext, independent: bool, shadows: bool) -> Vec<Vec<Vec<u8>>> {
     let source = source();
     let device = context.device();
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut renderer = FrameRenderer::hdr(
         context,
         SIZE,
@@ -199,7 +208,16 @@ fn draw_frame_with_view(
         .prepare(device, |encoder, _| {
             if let Some(shadowed) = &mut shadowed {
                 shadowed
-                    .encode_with(context, &view, (&color, &depth), encoder, renderer)
+                    .encode_with(
+                        context,
+                        &view,
+                        ColorDepth {
+                            color: &color,
+                            depth: &depth,
+                        },
+                        encoder,
+                        renderer,
+                    )
                     .unwrap();
             } else {
                 renderer
@@ -207,7 +225,7 @@ fn draw_frame_with_view(
                     .encode_scene(
                         device,
                         encoder,
-                        (gpu, pipelines),
+                        PrefixScene { gpu, pipelines },
                         crate::compositor::ColorDepth {
                             color: &color,
                             depth: &depth,

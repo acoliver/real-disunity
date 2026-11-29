@@ -437,7 +437,3 @@ fn qualification_matrix() {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "qualification_stage_timings_tests.rs"]
-mod stage_timings;

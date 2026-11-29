@@ -57,6 +57,10 @@ pub struct RendererView {
     /// was destroyed.
     pub materials: Vec<Option<MaterialId>>,
     pub render_queue: Option<i32>,
+    /// The renderer's sorting layer id and its order within that layer, which order the
+    /// renderers of one queue for a list that sorts by sorting layer.
+    pub sorting_layer: i32,
+    pub sorting_order: i32,
     /// The values that override every slot's material.
     pub property_block: Option<ShaderProperties>,
     /// The values that override one slot's material, by slot index. A slot's draws read its own
@@ -416,6 +420,8 @@ fn renderer_view(
             })
             .collect(),
         render_queue: renderer.render_queue,
+        sorting_layer: renderer.sorting_layer,
+        sorting_order: renderer.sorting_order,
         property_block: renderer.property_block.clone(),
         slot_blocks: renderer.slot_blocks.clone(),
     }

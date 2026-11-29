@@ -4,6 +4,7 @@
 //! instance transform between frames. The camera is fixed, so the previous unjittered
 //! view-projection is the current one and only the instance motion contributes.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::SceneTransform;
 
@@ -50,17 +51,31 @@ impl Moving {
             (
                 still(),
                 effects(),
-                ScenePipelines::new(device, HDR, samples.count()).unwrap(),
+                ScenePipelines::new(device, ScenePipelineOptions::new(HDR, samples.count()))
+                    .unwrap(),
             )
         } else if previous == Previous::Occluded {
             let (scene, effects) = super::screen_space::with_occlusion(&still());
-            let pipelines =
-                ScenePipelines::with_ssao_taa_velocity(device, HDR, samples.count()).unwrap();
+            let pipelines = ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    ssao: true,
+                    taa_velocity: true,
+                    ..ScenePipelineOptions::new(HDR, samples.count())
+                },
+            )
+            .unwrap();
             (scene, effects, pipelines)
         } else {
             let (scene, effects) = with_taa(&still());
-            let pipelines =
-                ScenePipelines::with_taa_velocity(device, HDR, samples.count()).unwrap();
+            let pipelines = ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    taa_velocity: true,
+                    ..ScenePipelineOptions::new(HDR, samples.count())
+                },
+            )
+            .unwrap();
             (scene, effects, pipelines)
         };
         let gpu = upload_scene(device, context.submission(), &scene, &pipelines).unwrap();
@@ -116,7 +131,10 @@ impl Moving {
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &self.color,
                     depth: &self.depth,

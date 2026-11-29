@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::draw::TerrainGeometryStatistics;
 use crate::test_support::upload_scene;
 
@@ -48,7 +49,8 @@ fn observed(gpu: &SceneGpu) -> crate::draw::TerrainStreamingStatistics {
 fn geometry_observations_publish_streaming_then_settled_and_camera_leaf_identity() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu = upload_scene(
         context.device(),
         context.submission(),
@@ -86,7 +88,8 @@ fn geometry_observations_publish_streaming_then_settled_and_camera_leaf_identity
 fn geometry_observations_budget_limit_and_cancellation_preserve_submission() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu = upload_scene(
         context.device(),
         context.submission(),
@@ -108,7 +111,10 @@ fn geometry_observations_budget_limit_and_cancellation_preserve_submission() {
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment(),

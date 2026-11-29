@@ -5,6 +5,7 @@
 //! it prepared for the runtime that drew it first, so each draw has to find or make what its own
 //! runtime needs, whatever drew the scene before it.
 
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{RenderScene, SceneSsr};
@@ -16,6 +17,7 @@ use crate::device::GpuContext;
 use crate::draw::SceneGpu;
 use crate::dynamic::capture_tests::{Built, CONFIGS, SIZE, build, context, supported};
 use crate::frame::FrameUniform;
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::ScenePipelines;
 
 /// Plain, ambient occlusion and reflection target sets: the three kinds of screen group.
@@ -136,7 +138,10 @@ fn render(
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut *gpu, pipelines),
+                PrefixScene {
+                    gpu: &mut *gpu,
+                    pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -176,7 +181,8 @@ fn through_reconfiguration(source: Source) {
         scenes::pose(),
         scene.effects().expect("the scene has effects"),
     );
-    let pipelines = ScenePipelines::new(context.device(), HDR, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     gpu.set_frame(context.queue(), frame);
     if source.pages() {

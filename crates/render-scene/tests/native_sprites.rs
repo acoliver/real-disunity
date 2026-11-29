@@ -3,6 +3,8 @@ use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, simulation::SpriteTextures,
 };
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef};
+use worldrunner_render_scene::compositor::PrefixScene;
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
     compositor::FrameRenderer,
     device::{DeviceRequest, GpuContext},
@@ -131,7 +133,7 @@ fn capture_with_stages(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,
@@ -175,8 +177,7 @@ fn native_sprites_share_srgb_alpha_msaa_resize_and_unload() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -262,8 +263,7 @@ fn glyph_coverage_and_tint_alpha_reach_the_shared_srgb_target() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -296,8 +296,7 @@ fn native_global_lights_multiply_exact_gpu_pixels() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -517,8 +516,7 @@ fn per_texture_sampling_has_exact_pixels_and_default_output() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -557,8 +555,7 @@ fn texture_samplers_are_independent_within_one_frame() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -609,8 +606,7 @@ fn feature_off_pixels_and_stage_ids_remain_identical() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -665,8 +661,7 @@ fn authored_bilinear_selects_one_mip_and_unspecified_preserves_linear_mips() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            samples,
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();

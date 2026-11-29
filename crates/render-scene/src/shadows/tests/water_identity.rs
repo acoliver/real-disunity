@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 
@@ -301,7 +302,16 @@ fn submit(
         submit_binary(context, &renderer, view, frame, &mut encoder, shadow);
     } else {
         renderer
-            .encode_with(context, view, (&color, &depth), &mut encoder, frame)
+            .encode_with(
+                context,
+                view,
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                &mut encoder,
+                frame,
+            )
             .unwrap();
     }
     frame.encode_resolve(&mut encoder);

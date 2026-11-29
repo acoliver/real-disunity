@@ -9,6 +9,7 @@ use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FramePlan, ResourceRef, ToneMap, color_texture,
 };
 use worldrunner_render_scene::draw::PreparedScene;
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
     SceneView,
     compositor::{FrameRenderer, PrefixContribution, PrefixScene, prepare_stock_scene},
@@ -43,9 +44,14 @@ impl CameraTaaFrame {
             Some(&effects),
         )
         .unwrap();
-        let pipelines =
-            ScenePipelines::with_ssao(context.device(), wgpu::TextureFormat::Rgba16Float, 1)
-                .unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions {
+                ssao: true,
+                ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+            },
+        )
+        .unwrap();
         let gpu = SceneGpu::upload(
             context.device(),
             context.submission(),
@@ -108,7 +114,10 @@ impl CameraTaaFrame {
             .encode_scene(
                 &device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 worldrunner_render_scene::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -188,7 +197,10 @@ impl CameraTaaFrame {
             &mut self.renderer,
             device,
             encoder,
-            (&mut self.gpu, &self.pipelines),
+            PrefixScene {
+                gpu: &mut self.gpu,
+                pipelines: &self.pipelines,
+            },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,
@@ -293,16 +305,28 @@ fn public_stock_depth_prefix_drops_completed_velocity_for_plain_pipelines() {
     let device = context.device().clone();
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut frame = CameraTaaFrame::new(context);
-    frame.pipelines =
-        ScenePipelines::with_ssao_taa_velocity(&device, wgpu::TextureFormat::Rgba16Float, 1)
-            .unwrap();
+    frame.pipelines = ScenePipelines::new(
+        &device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     assert!(frame.pipelines.writes_velocity());
     frame.complete_velocity_frame(&view(0));
     assert_eq!(frame.renderer.projection_jitter_index(), 1);
     assert!(frame.renderer.has_temporal_history());
     let velocity = frame.renderer.targets().velocity_texture().unwrap().clone();
-    frame.pipelines =
-        ScenePipelines::with_ssao(&device, wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    frame.pipelines = ScenePipelines::new(
+        &device,
+        ScenePipelineOptions {
+            ssao: true,
+            ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     assert!(!frame.pipelines.writes_velocity());
     for camera in [view(1_500), view(0)] {
         let jitter = frame.renderer.projection_jitter_index();

@@ -25,6 +25,8 @@
 
 use super::meshes::Recorder;
 use super::scene_tests::{atmosphere, material, read, textures};
+use crate::compositor::PrefixScene;
+use crate::renderer::ScenePipelineOptions;
 use crate::test_support::upload_scene;
 use crate::{
     device::GpuContext,
@@ -319,7 +321,7 @@ pub(super) fn render(
                 .encode_scene(
                     device,
                     encoder,
-                    (gpu, pipelines),
+                    PrefixScene { gpu, pipelines },
                     crate::compositor::ColorDepth {
                         color: &color_view,
                         depth: &depth_view,
@@ -365,7 +367,11 @@ pub(super) fn render(
 fn compare(context: &GpuContext, case: &Case) -> Image {
     let device = context.device();
     let source = scene(case);
-    let pipelines = ScenePipelines::new(device, wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
     assert_eq!(
         gpu.celestial_meshes()

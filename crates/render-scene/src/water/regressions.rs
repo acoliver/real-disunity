@@ -1,4 +1,6 @@
+use super::planning::SnapshotFrame;
 use super::*;
+use crate::compositor::pass_plan::PassPlanMut;
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 pub(super) struct Probe(pub(super) usize);
@@ -214,7 +216,7 @@ fn independent_readers_omit_unused_attachments_and_producers() {
                 &context,
                 renderer.targets().config(),
                 &frame,
-                (&mut passes, &mut views),
+                PassPlanMut::new(&mut passes, &mut views),
                 name,
             );
 
@@ -231,14 +233,18 @@ fn assert_only_producer(
     context: &GpuContext,
     config: FrameConfig,
     frame: &FrameUniform,
-    plan: (&mut Vec<PassDeclaration>, &mut Vec<AttachmentView>),
+    plan: PassPlanMut<'_>,
     name: &'static str,
 ) {
     let mut snapshots = None;
     let (_, feature) = planning::snapshot_feature(
         context.device(),
         &mut snapshots,
-        (config, frame, 0),
+        SnapshotFrame {
+            config,
+            uniform: frame,
+            slot: 0,
+        },
         plan,
         &[ResourceRef::new(name)],
         false,

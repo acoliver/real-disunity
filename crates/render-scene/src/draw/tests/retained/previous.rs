@@ -1,5 +1,6 @@
 //! Velocity pipelines keep each instance's previous-frame transform beside the current one.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
@@ -28,7 +29,14 @@ fn fixture() -> Fixture {
         effects: Some(effects),
     })
     .unwrap();
-    let pipelines = ScenePipelines::with_taa_velocity(context.device(), HDR, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(HDR, 1)
+        },
+    )
+    .unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let renderer = crate::compositor::FrameRenderer::hdr(
         &context,
@@ -91,7 +99,10 @@ impl Fixture {
             .encode_scene(
                 self.context.device(),
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -256,7 +267,14 @@ fn instance_buffers_count_in_the_authority_census_until_the_scene_drops() {
     let authority =
         worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines = ScenePipelines::with_taa_velocity(context.device(), HDR, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(HDR, 1)
+        },
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), &authority, &source, &pipelines).unwrap();
     gpu.flush_instances(context.device(), &authority).unwrap();
     let expected: u64 = gpu
@@ -287,7 +305,8 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     let authority =
         worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
     let source = super::super::decals::source(false, true);
-    let pipelines = ScenePipelines::new(context.device(), HDR, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let gpu = upload_scene(context.device(), &authority, &source, &pipelines).unwrap();
     let textures: u64 = gpu
         .retained

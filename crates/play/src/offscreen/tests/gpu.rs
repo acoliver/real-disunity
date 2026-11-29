@@ -280,9 +280,11 @@ pub(super) fn gpu_with_budget(budget: u64) -> Gpu {
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .expect("the offscreen tests need a GPU adapter");
-    // Block compression where offered, as the player asks for it.
+    // Block compression and a 32-bit depth format with stencil where offered, as the player asks
+    // for them.
     let requirements = DeviceRequirements {
-        optional_features: wgpu::Features::TEXTURE_COMPRESSION_BC,
+        optional_features: wgpu::Features::TEXTURE_COMPRESSION_BC
+            | wgpu::Features::DEPTH32FLOAT_STENCIL8,
         ..DeviceRequirements::default()
     };
     let (device, queue, _) = pollster::block_on(request_device(&adapter, &requirements)).unwrap();

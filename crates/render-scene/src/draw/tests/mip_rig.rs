@@ -5,6 +5,7 @@
 //! 32x32 renderer (bias +0.0), both drawing the same scene at the same camera. The textures have a constant colour per mip level.
 use super::mip_bias::LEVELS;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -54,7 +55,8 @@ pub(super) fn center(
     scene: &RenderScene,
     frame: &FrameUniform,
 ) -> [f32; 3] {
-    let pipelines = ScenePipelines::new(context.device(), HDR, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), scene, &pipelines).unwrap();
     // The resident scene has no post effects of its own; it adopts the renderer's requested ones.
     gpu.post = renderer.configuration().post;
@@ -74,7 +76,10 @@ pub(super) fn center(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

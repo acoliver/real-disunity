@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::compositor::FrameRenderer;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
@@ -43,7 +44,16 @@ pub(super) fn encode(
     )
     .unwrap();
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    let result = resident.encode_with(context, &view(), (&color, &depth), &mut encoder, frame);
+    let result = resident.encode_with(
+        context,
+        &view(),
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &mut encoder,
+        frame,
+    );
     encoder.finish().submit().unwrap();
     context
         .device()

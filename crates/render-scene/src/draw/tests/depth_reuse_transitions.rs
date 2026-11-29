@@ -1,5 +1,6 @@
 //! Relief frames keep independent metadata, then restore sharing on a later ordinary frame.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
@@ -19,8 +20,15 @@ fn scenes() -> [RenderScene; 3] {
 fn sequence(context: &GpuContext, independent: bool, shadows: bool) -> Vec<Vec<Vec<u8>>> {
     let sources = scenes();
     let device = context.device();
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut renderer = FrameRenderer::hdr(
         context,
         SIZE,
@@ -96,8 +104,15 @@ fn gpu_relief_ordinary_relief_retains_depth_without_draining_or_rebudgeting() {
     let context = context();
     let device = context.device();
     let [ordinary, relief, _] = scenes();
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut settings = RendererConfiguration::new(SIZE, COLOR_FORMAT, ToneMap::Reinhard);
     settings.frame.format = TextureFormat::Rgba16Float;
     let effects = ordinary.effects().unwrap();
@@ -155,7 +170,10 @@ fn gpu_relief_ordinary_relief_retains_depth_without_draining_or_rebudgeting() {
             .encode_scene(
                 device,
                 &mut encoder,
-                (gpu, &pipelines),
+                PrefixScene {
+                    gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &scene_depth,

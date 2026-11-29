@@ -1,12 +1,12 @@
 use worldrunner::scene::{
-    gpu::{compositor, draw::SceneGpu, frame::FrameUniform, renderer::ScenePipelines, wgpu},
+    gpu::{compositor, frame::FrameUniform, wgpu},
     post::{AttachmentView, FrameError, ResourceRef},
 };
 
 pub fn encode(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
-    scene: (&mut SceneGpu, &ScenePipelines),
+    scene: compositor::PrefixScene<'_>,
     attachments: (&wgpu::TextureView, &wgpu::TextureView),
     frame: &FrameUniform,
 ) -> Result<(), FrameError> {

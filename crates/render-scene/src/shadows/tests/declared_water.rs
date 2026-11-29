@@ -6,6 +6,7 @@
 //! cascades the water never touches.
 use super::shadowed_capture::{Captured, captured, frame_declaring, source};
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::compositor::StockReplacement;
 
 /// Encodes one frame of `source` for each choice in turn, each on a renderer of its own over one
@@ -38,7 +39,10 @@ fn run(context: &GpuContext, source: &RenderScene, games: &[StockReplacement]) -
             .encode_with(
                 context,
                 &view,
-                (&color, &depth),
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
                 &mut encoder,
                 &mut renderer,
             )

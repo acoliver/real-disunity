@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use std::{cell::Cell, rc::Rc};
 use worldrunner_render_post::{
@@ -50,7 +51,8 @@ fn stock_growth_survives_later_preparation_failure_without_encoder_commands() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let target = OffscreenTarget::new(
@@ -87,7 +89,10 @@ fn stock_growth_survives_later_preparation_failure_without_encoder_commands() {
         renderer.encoding().encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines
+            },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment()
@@ -117,7 +122,8 @@ fn published_slots_leave_the_dirty_set() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 4);
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let target = OffscreenTarget::new(
@@ -136,7 +142,10 @@ fn published_slots_leave_the_dirty_set() {
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (gpu, &pipelines),
+                PrefixScene {
+                    gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),
@@ -176,7 +185,8 @@ fn invalid_plain_contract_does_not_publish_frame_or_consume_uploads() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 1);
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let target = OffscreenTarget::new(
@@ -204,7 +214,7 @@ fn invalid_plain_contract_does_not_publish_frame_or_consume_uploads() {
     let before = buffer_bytes(&context, &gpu.frame_buffer, gpu.frame_buffer.size());
     let mut encoder = context.submission().begin(context.device()).unwrap();
     assert!(matches!(
-        renderer.encoding().encode_scene(context.device(), &mut encoder, (&mut gpu, &pipelines), crate::compositor::ColorDepth { color: &color, depth: &target.depth_attachment() }, frame_from(pose())),
+        renderer.encoding().encode_scene(context.device(), &mut encoder, PrefixScene { gpu: &mut gpu, pipelines: &pipelines }, crate::compositor::ColorDepth { color: &color, depth: &target.depth_attachment() }, frame_from(pose())),
         Err(FrameError::AttachmentContract(entry)) if entry == PassEntry::new(PassSlot::Opaque)
     ));
     assert_eq!(gpu.frame.get(), None);
@@ -229,7 +239,7 @@ fn assert_retry(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment(),
@@ -285,7 +295,7 @@ fn discard_failed_frame(
         renderer.encoding().encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment()

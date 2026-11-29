@@ -37,7 +37,11 @@ pub(super) fn rig_configured(
     configure(&mut settings);
     let renderer =
         ConfiguredFrameRenderer::new(context, settings, AllocationBudget(64 << 20)).unwrap();
-    let pipelines = ScenePipelines::new(context.device(), TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     Rig {
         context,

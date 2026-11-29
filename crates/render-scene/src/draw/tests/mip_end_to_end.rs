@@ -12,6 +12,7 @@
 use super::mip_bias::masked_scene;
 use super::mip_textures::{smooth, stripes};
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -63,7 +64,7 @@ impl<'a> Harness<'a> {
         let device = context.device();
         let renderer =
             ConfiguredFrameRenderer::new(context, settings, AllocationBudget(1 << 28)).unwrap();
-        let pipelines = ScenePipelines::new(device, HDR, 1).unwrap();
+        let pipelines = ScenePipelines::new(device, ScenePipelineOptions::new(HDR, 1)).unwrap();
         let mut gpu = upload_scene(
             device,
             context.submission(),
@@ -138,7 +139,10 @@ impl<'a> Harness<'a> {
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

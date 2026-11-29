@@ -1,5 +1,5 @@
 use super::offscreen::encode_player_work;
-use super::{FrameRenderer, attachment, attachment_resource};
+use super::{FrameRenderer, PrefixScene, attachment, attachment_resource};
 use std::borrow::Cow;
 use worldrunner_render_post::{
     AttachmentView, FeatureDeclaration, FrameError, FramePlan, PassDeclaration, PassSlot,
@@ -329,23 +329,12 @@ pub fn prepare_stock_scene<'a>(
     renderer: &mut FrameRenderer,
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
-    scene: (
-        &'a mut crate::draw::SceneGpu,
-        &crate::renderer::ScenePipelines,
-    ),
+    scene: PrefixScene<'a>,
     attachments: ColorDepth<'_>,
     frame: crate::frame::FrameUniform,
 ) -> Result<StockSceneFeature<'a>, FrameError> {
-    let (gpu, pipelines) = scene;
-    let scene = SceneRefs { gpu, pipelines };
     let draw = prepare_scene_draw(renderer, device, encoder, scene, attachments, &frame)?;
     finish_stock_scene(renderer, device, encoder, draw)
-}
-
-/// The scene's GPU state, mutable, and the pipelines its draws select from.
-struct SceneRefs<'a, 'p> {
-    gpu: &'a mut crate::draw::SceneGpu,
-    pipelines: &'p crate::renderer::ScenePipelines,
 }
 
 /// The scene colour and depth attachments of one frame.
@@ -359,11 +348,11 @@ fn prepare_scene_draw<'a, 'b>(
     renderer: &mut FrameRenderer,
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
-    scene: SceneRefs<'a, '_>,
+    scene: PrefixScene<'a>,
     attachments: ColorDepth<'b>,
     frame: &crate::frame::FrameUniform,
 ) -> Result<SceneDraw<'a, 'b>, FrameError> {
-    let SceneRefs { gpu, pipelines } = scene;
+    let PrefixScene { gpu, pipelines } = scene;
     let ColorDepth { color, depth } = attachments;
     renderer.validate_taa_depth(depth)?;
     validate_effects(renderer, gpu, pipelines)?;

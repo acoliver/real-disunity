@@ -30,6 +30,7 @@ pub(super) const MESH: u64 = 100;
 
 mod shadow;
 mod shadows_only;
+mod sorting_order;
 
 /// A renderer of mesh `MESH + number` at `position` on `layer`, one slot for each material, that
 /// casts shadows.
@@ -624,7 +625,7 @@ fn a_draw_carries_the_view_the_script_set_up_and_the_targets_it_bound() {
     );
     assert_eq!(
         values.get("_ProjectionParams"),
-        Some(&PropertyValue::Vector([1.0, 1.0, -1.0, -1.0]))
+        Some(&PropertyValue::Vector([-1.0, 1.0, -1.0, -1.0]))
     );
     assert_eq!(
         values.get("_ScreenParams"),

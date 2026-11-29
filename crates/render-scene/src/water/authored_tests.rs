@@ -131,6 +131,7 @@ fn check_normal(bytes: &[u8], samples: u32, sample: u32, time: f32) {
     }
 }
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -214,7 +215,7 @@ fn encode(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,
@@ -243,8 +244,7 @@ fn configured_authored_maps_tile_scroll_and_differ_between_bodies() {
         let (bodies, source) = authored_scene();
         let pipelines = crate::renderer::ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba16Float,
-            samples,
+            crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
         )
         .unwrap();
         let mut gpu =
@@ -295,8 +295,7 @@ fn configured_environment_survives_extent_replacement() {
         let source = scene(vec![body.clone()], vec![]);
         let pipelines = crate::renderer::ScenePipelines::new(
             context.device(),
-            wgpu::TextureFormat::Rgba16Float,
-            samples,
+            crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
         )
         .unwrap();
         let mut gpu =

@@ -7,6 +7,7 @@
 //! offset, which the tests compute on the CPU.
 use super::super::foliage::cutout_texture;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use glam::Mat3;
 use worldrunner_render_plan::SceneTransform;
@@ -96,12 +97,20 @@ impl Card {
             (
                 self::scene(mask),
                 effects(),
-                ScenePipelines::new(device, HDR, samples.count()).unwrap(),
+                ScenePipelines::new(device, ScenePipelineOptions::new(HDR, samples.count()))
+                    .unwrap(),
             )
         } else {
             let (scene, effects) = with_taa(&self::scene(mask));
             let pipelines = if basis == Basis::Previous {
-                ScenePipelines::with_taa_velocity(device, HDR, samples.count()).unwrap()
+                ScenePipelines::new(
+                    device,
+                    ScenePipelineOptions {
+                        taa_velocity: true,
+                        ..ScenePipelineOptions::new(HDR, samples.count())
+                    },
+                )
+                .unwrap()
             } else {
                 ScenePipelines::with_environment(
                     device,
@@ -148,7 +157,10 @@ impl Card {
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &self.color,
                     depth: &self.depth,

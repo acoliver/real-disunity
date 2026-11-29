@@ -1,6 +1,6 @@
 //! Stock-only operations, without allocation-changing access to the renderer.
 use super::{ConfiguredFrameRenderer, FrameRenderer};
-use worldrunner_render_post::{AttachmentView, BorrowedFeature, FrameError, PostError};
+use worldrunner_render_post::{BorrowedFeature, FrameError, PostError};
 
 /// Restricted stock composition. It runs the stock frame and the features the configuration
 /// inventoried in [`RendererConfiguration::game_passes`](super::RendererConfiguration::game_passes);
@@ -205,7 +205,7 @@ impl FrameEncoding<'_> {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        scene: (&mut crate::draw::SceneGpu, &crate::renderer::ScenePipelines),
+        scene: crate::compositor::PrefixScene<'_>,
         attachments: crate::compositor::ColorDepth<'_>,
         frame: crate::frame::FrameUniform,
     ) -> Result<(), FrameError> {
@@ -258,26 +258,17 @@ impl FrameEncoding<'_> {
         &mut self,
         context: &crate::device::GpuContext,
         view: &crate::SceneView,
-        attachments: (&AttachmentView, &AttachmentView),
-        frame: (Option<u64>, bool, &[crate::compositor::terms::TermCapture]),
+        attachments: crate::compositor::ColorDepth<'_>,
+        frame: crate::shadows::sdsm::HostFrame<'_>,
         scene: &mut crate::shadows::ShadowedScene,
     ) -> Result<Option<crate::shadows::sdsm::AdoptedFit>, crate::shadows::ShadowError> {
-        let attachments = crate::compositor::ColorDepth {
-            color: attachments.0,
-            depth: attachments.1,
-        };
-        let frame = crate::shadows::sdsm::HostFrame {
-            source_frame: frame.0,
-            same_frame_capture: frame.1,
-            terms: frame.2,
-        };
         scene.render_depth_fitted_host(context, view, attachments, frame, self.0)
     }
     pub fn encode_shadowed(
         &mut self,
         context: &crate::device::GpuContext,
         view: &crate::SceneView,
-        attachments: (&AttachmentView, &AttachmentView),
+        attachments: crate::compositor::ColorDepth<'_>,
         encoder: &mut wgpu::CommandEncoder,
         scene: &mut crate::shadows::ShadowedScene,
     ) -> Result<(), crate::shadows::ShadowError> {

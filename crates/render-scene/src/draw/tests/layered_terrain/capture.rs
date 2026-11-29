@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use crate::{compositor::FrameRenderer, offscreen::OffscreenTarget};
 use worldrunner_render_gpu::submission::capture::CaptureWrites;
@@ -10,7 +11,8 @@ fn layered_production_capture_bakes_cold_and_invalidated_pages() {
     let context = context();
     let device = context.device();
     let authority = SubmissionAuthority::new(context.queue().clone());
-    let pipelines = ScenePipelines::new(device, COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let scene = layered_scene(TerrainSplatFilter::Bilinear);
     let mut gpu = upload_scene(device, &authority, &scene, &pipelines).unwrap();
     gpu.set_frame(context.queue(), matching_frame());
@@ -72,7 +74,10 @@ fn capture(
             renderer.encoding().encode_scene(
                 device,
                 encoder,
-                (&mut *gpu, pipelines),
+                PrefixScene {
+                    gpu: &mut *gpu,
+                    pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -90,7 +95,10 @@ fn capture(
                 renderer.encoding().encode_scene(
                     device,
                     encoder,
-                    (&mut *gpu, pipelines),
+                    PrefixScene {
+                        gpu: &mut *gpu,
+                        pipelines,
+                    },
                     crate::compositor::ColorDepth {
                         color: &color,
                         depth: &depth,

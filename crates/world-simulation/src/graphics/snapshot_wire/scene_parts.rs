@@ -114,6 +114,8 @@ wire_struct!(RendererView {
     shadow_casting_mode,
     materials,
     render_queue,
+    sorting_layer,
+    sorting_order,
     property_block,
     slot_blocks
 });

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::scene_metadata::{MetadataOutput, SceneMetadata};
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{SceneDecal, SceneSsr, SceneTint};
@@ -137,7 +138,10 @@ fn draw_with(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,
@@ -181,8 +185,11 @@ fn products(
 
 /// A frame with reflections on: the prepass writes the normals and the material together.
 fn merged(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> Products {
-    let pipelines =
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let renderer = render(context, (&lit(scene, true), pose), &pipelines);
     let material = renderer.ssr.as_ref().unwrap().material_target();
     products(context, &renderer, Some(material))
@@ -192,8 +199,14 @@ fn merged(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> Produc
 /// reflection material pass drew. The target is the normals texture, cleared transparent.
 fn material_only(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> Products {
     let scene = lit(scene, false);
-    let pipelines =
-        ScenePipelines::with_ssao(context.device(), wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            ssao: true,
+            ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut renderer = FrameRenderer::hdr(
         context,
         SIZE,
@@ -221,8 +234,14 @@ fn material_only(context: &GpuContext, scene: &RenderScene, pose: CameraPose) ->
 /// A frame with the stock normal-only prepass.
 fn normals_only(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> Products {
     let scene = lit(scene, false);
-    let pipelines =
-        ScenePipelines::with_ssao(context.device(), wgpu::TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            ssao: true,
+            ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let renderer = render(context, (&scene, pose), &pipelines);
     products(context, &renderer, None)
 }
@@ -332,9 +351,18 @@ fn differential_frame(
     let (ssr, samples, reference) = config;
     let scene = lit(shot.0, ssr);
     let pipelines = if ssr {
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, samples)
+        ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
+        )
     } else {
-        ScenePipelines::with_ssao(context.device(), wgpu::TextureFormat::Rgba16Float, samples)
+        ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions {
+                ssao: true,
+                ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples)
+            },
+        )
     }
     .unwrap();
     let mut renderer = FrameRenderer::hdr(

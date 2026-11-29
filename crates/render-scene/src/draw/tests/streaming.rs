@@ -6,6 +6,7 @@ mod observations;
 mod order;
 mod replacement;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::offscreen::OffscreenTarget;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::TerrainStreamingPolicy;
@@ -37,7 +38,11 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     let context = context();
     let device = context.device();
     let source = streamed_scene();
-    let pipelines = ScenePipelines::new(device, OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
     let frame = frame_from(pose());
     gpu.set_frame(context.queue(), frame);
@@ -77,7 +82,8 @@ fn streaming_admits_contact_pages_and_capture_publications() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let scene = streamed_scene();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let frame = frame_from(pose());
     assert!(
@@ -142,7 +148,8 @@ fn withheld_completion_setup(budget: u32) -> (GpuContext, SceneGpu, FrameUniform
     let source = source
         .with_terrain(Some(std::sync::Arc::new(terrain)))
         .unwrap();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let near = frame_from(pose());
     let far_matrix = far_matrix();
@@ -208,7 +215,8 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = streamed_scene();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let target = target(&context);
@@ -221,7 +229,10 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),
@@ -232,7 +243,10 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
             renderer.encoding().encode_scene(
                 context.device(),
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &target.color_attachment(),
                     depth: &target.depth_attachment(),
@@ -247,7 +261,10 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
                 renderer.encoding().encode_scene(
                     context.device(),
                     encoder,
-                    (&mut gpu, &pipelines),
+                    PrefixScene {
+                        gpu: &mut gpu,
+                        pipelines: &pipelines
+                    },
                     crate::compositor::ColorDepth {
                         color: &target.color_attachment(),
                         depth: &target.depth_attachment()
@@ -269,7 +286,8 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
 fn streaming_allows_non_camera_resident_edits_without_replacing_chunks() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let source = streamed_scene();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
@@ -302,7 +320,8 @@ fn geometry_dependency_waits_for_submitted_chunks_and_rejects_other_sources() {
         .submit()
         .unwrap();
     assert!(gpu.terrain_geometry_ready(&request).unwrap());
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let other = upload_scene(
         context.device(),
         context.submission(),

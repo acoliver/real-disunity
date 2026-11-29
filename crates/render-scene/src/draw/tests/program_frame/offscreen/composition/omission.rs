@@ -3,7 +3,9 @@
 use super::super::super::rig::{Fixture, RED};
 use super::super::{SCENE_FORMAT, ScenePipelines, admit_scene_draw, build, player, settings};
 use super::attachments;
+use crate::compositor::PrefixScene;
 use crate::compositor::prepare_stock_scene;
+use crate::renderer::ScenePipelineOptions;
 use worldrunner_render_post::BorrowedFeature;
 
 #[derive(Clone, Copy)]
@@ -23,7 +25,10 @@ fn encode_without_forwarding(
         fixture.renderer.renderer_mut(),
         device,
         encoder,
-        (&mut fixture.gpu, &fixture.pipelines),
+        PrefixScene {
+            gpu: &mut fixture.gpu,
+            pipelines: &fixture.pipelines,
+        },
         crate::compositor::ColorDepth {
             color: &color,
             depth: &depth,
@@ -63,7 +68,7 @@ fn encode_without_forwarding(
 fn characterize_omission(omission: Omission) {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new(settings(), |device| {
-        ScenePipelines::new(device, SCENE_FORMAT, 1).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap()
     });
     let mut player = player(&mut fixture);
     let authority = fixture.context.submission().clone();

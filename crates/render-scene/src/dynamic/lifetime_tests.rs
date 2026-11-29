@@ -9,6 +9,7 @@ use super::DynamicQuad;
 use crate::device::GpuContext;
 use crate::draw::SceneGpu;
 use crate::frame::FrameUniform;
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::ScenePipelines;
 use crate::{CameraPose, OrthographicLens, SceneView, Viewport};
 
@@ -23,8 +24,11 @@ struct Staged {
 fn staged(quads: &[DynamicQuad]) -> Staged {
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty())
         .expect("actual GPU required");
-    let pipelines =
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba8UnormSrgb, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1),
+    )
+    .unwrap();
     let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     let view = SceneView::orthographic(
         CameraPose {
@@ -137,8 +141,11 @@ fn a_submitted_frame_holds_the_quads_until_the_gpu_has_completed_it() {
 fn quads_staged_for_one_pass_are_prepared_for_another_before_its_pass_opens() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut staged = staged(&two_groups());
-    let hdr =
-        ScenePipelines::new(staged.context.device(), wgpu::TextureFormat::Rgba16Float, 4).unwrap();
+    let hdr = ScenePipelines::new(
+        staged.context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 4),
+    )
+    .unwrap();
     let frame = staged
         .context
         .submission()

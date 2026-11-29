@@ -13,6 +13,7 @@ mod block_sources;
 mod bounds;
 mod builtins;
 mod camera;
+mod camera_screen_gpu;
 mod causes;
 mod compute_census;
 mod cube_volume_assets;

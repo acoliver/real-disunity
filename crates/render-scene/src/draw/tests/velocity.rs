@@ -6,6 +6,7 @@
 //! pass wrote are compared (at least 200 of them). Residuals are read back from the frame renderer's velocity target.
 use super::foliage::foliage_scene;
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, FrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use glam::{Mat4, Vec3, Vec4};
@@ -208,7 +209,14 @@ fn velocity_after(
     frames: &[(f32, CameraPose)],
 ) -> Vec<[f32; 2]> {
     let (scene, effects) = with_taa(scene);
-    let pipelines = ScenePipelines::with_taa_velocity(context.device(), HDR, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(HDR, 1)
+        },
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let (mut renderer, color, depth) = taa_target(context, &effects, MsaaSamples::X1);
     for &(seconds, pose) in frames {
@@ -219,7 +227,10 @@ fn velocity_after(
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -387,7 +398,7 @@ fn a_renderer_without_taa_allocates_no_velocity_target_and_refuses_velocity_pipe
     .unwrap();
     assert!(plain.targets().velocity_texture().is_none());
     assert!(
-        !ScenePipelines::new(context.device(), HDR, 1)
+        !ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1))
             .unwrap()
             .writes_velocity()
     );
@@ -468,9 +479,16 @@ fn output_after(
         None => (scene.clone(), effects(), PostResolve::None),
     };
     let pipelines = if taa == Some(true) {
-        ScenePipelines::with_taa_velocity(device, HDR, samples.count()).unwrap()
+        ScenePipelines::new(
+            device,
+            ScenePipelineOptions {
+                taa_velocity: true,
+                ..ScenePipelineOptions::new(HDR, samples.count())
+            },
+        )
+        .unwrap()
     } else {
-        ScenePipelines::new(device, HDR, samples.count()).unwrap()
+        ScenePipelines::new(device, ScenePipelineOptions::new(HDR, samples.count())).unwrap()
     };
     let mut gpu = upload_scene(device, context.submission(), &scene, &pipelines).unwrap();
     let mut renderer = FrameRenderer::hdr_antialiased(
@@ -503,7 +521,10 @@ fn output_after(
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

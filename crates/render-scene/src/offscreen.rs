@@ -17,6 +17,7 @@ use worldrunner_render_post::{FrameConfig, Readback, ReadbackError, color_textur
 use crate::device::GpuContext;
 use crate::draw::{DrawError, SceneGpu};
 use crate::frame::{FrameError, FrameUniform};
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::{ScenePipelines, depth_texture};
 use crate::view::{SceneView, Viewport};
 
@@ -275,7 +276,10 @@ impl OffscreenTarget {
                     .encode_scene(
                         context.device(),
                         encoder,
-                        (scene, pipelines),
+                        crate::compositor::PrefixScene {
+                            gpu: scene,
+                            pipelines,
+                        },
                         crate::compositor::ColorDepth {
                             color: &color,
                             depth: &depth,
@@ -400,7 +404,10 @@ pub fn capture_scene(
     // Reject oversized targets before uploading any scene resources.
     let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
     let frame = FrameUniform::new(view, scene.effects())?;
-    let pipelines = ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1)?;
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )?;
     let mut gpu = SceneGpu::upload(
         context.device(),
         context.submission(),

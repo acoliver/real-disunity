@@ -3,6 +3,7 @@
 //! two patches of that program to draw.
 
 use super::super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -299,7 +300,10 @@ impl Fixture {
         self.renderer.encoding().encode_scene(
             self.context.device(),
             encoder,
-            (&mut self.gpu, &self.pipelines),
+            PrefixScene {
+                gpu: &mut self.gpu,
+                pipelines: &self.pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

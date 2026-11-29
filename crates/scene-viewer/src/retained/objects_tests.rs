@@ -159,30 +159,6 @@ fn terrain_replacement_after_object_edits_keeps_the_edited_objects() {
     assert_eq!(host.scene().geometry().objects(), table(&host).as_slice());
 }
 
-/// Prints the cost of one stream-sized batch on a large scene. Run with `--ignored --nocapture`
-/// in a release build; it asserts only that the batch applied.
-#[test]
-#[ignore = "timing probe for #444; prints, does not assert a duration"]
-fn time_one_large_batch_on_a_large_scene() {
-    let source = crate::renderer::retained_tests::source();
-    let objects = (0..300_000).map(object_at).collect();
-    let scene = source
-        .with_objects_and_effects(objects, source.effects().cloned())
-        .unwrap();
-    let mut host =
-        RetainedHost::with_preparation_limit(scene, crate::tests::options(), 64).unwrap();
-    let mut edits: Vec<_> = (0..50_000)
-        .map(|id| SceneObjectEdit::Remove(ObjectId(id)))
-        .collect();
-    edits.extend((0..50_000_i64).map(|x| add(1_000_000 + x.unsigned_abs(), x)));
-    let start = std::time::Instant::now();
-    host.apply(RetainedUpdate::Objects(edits)).unwrap();
-    println!(
-        "apply of 100000 edits on 300000 objects: {:?}",
-        start.elapsed()
-    );
-}
-
 #[test]
 fn supplier_rejects_in_place_object_edits_before_startup() {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {

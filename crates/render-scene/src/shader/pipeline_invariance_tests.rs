@@ -171,11 +171,36 @@ fn live_unlit_program_sources_are_non_invariant() {
     let context = crate::device::GpuContext::shared_for_test().unwrap();
     let format = wgpu::TextureFormat::Rgba16Float;
     for pipelines in [
-        crate::renderer::ScenePipelines::new(context.device(), format, 1).unwrap(),
-        crate::renderer::ScenePipelines::with_taa_velocity(context.device(), format, 1).unwrap(),
-        crate::renderer::ScenePipelines::with_ssao(context.device(), format, 1).unwrap(),
-        crate::renderer::ScenePipelines::with_ssao_taa_velocity(context.device(), format, 1)
-            .unwrap(),
+        crate::renderer::ScenePipelines::new(
+            context.device(),
+            crate::renderer::ScenePipelineOptions::new(format, 1),
+        )
+        .unwrap(),
+        crate::renderer::ScenePipelines::new(
+            context.device(),
+            crate::renderer::ScenePipelineOptions {
+                taa_velocity: true,
+                ..crate::renderer::ScenePipelineOptions::new(format, 1)
+            },
+        )
+        .unwrap(),
+        crate::renderer::ScenePipelines::new(
+            context.device(),
+            crate::renderer::ScenePipelineOptions {
+                ssao: true,
+                ..crate::renderer::ScenePipelineOptions::new(format, 1)
+            },
+        )
+        .unwrap(),
+        crate::renderer::ScenePipelines::new(
+            context.device(),
+            crate::renderer::ScenePipelineOptions {
+                ssao: true,
+                taa_velocity: true,
+                ..crate::renderer::ScenePipelineOptions::new(format, 1)
+            },
+        )
+        .unwrap(),
     ] {
         check(pipelines.unlit_source(), &["vs_unlit"], false);
     }

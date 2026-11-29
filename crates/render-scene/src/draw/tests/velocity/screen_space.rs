@@ -3,6 +3,8 @@
 //! The shadow receivers and the reflection forward pipelines are rewritten variants of the plain
 //! object pipelines, so their residual is compared against the same CPU model.
 use super::*;
+use crate::compositor::ColorDepth;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::shadows::{DirectionalShadowSettings, ShadowedScene};
@@ -128,7 +130,10 @@ fn shadowed_velocity_with(
             .encode_with(
                 context,
                 &view_from(pose),
-                (&color, &depth),
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
                 &mut encoder,
                 &mut renderer,
             )
@@ -145,7 +150,8 @@ fn reflective_velocity_after(
     frames: &[(f32, CameraPose)],
 ) -> Vec<[f32; 2]> {
     let (scene, effects) = with_reflections(scene);
-    let pipelines = ScenePipelines::new(context.device(), HDR, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let (mut renderer, color, depth) = taa_target(context, &effects, MsaaSamples::X1);
     for &(seconds, pose) in frames {
@@ -156,7 +162,10 @@ fn reflective_velocity_after(
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -177,7 +186,15 @@ fn occluded_velocity_after(
     frames: &[(f32, CameraPose)],
 ) -> Vec<[f32; 2]> {
     let (scene, effects) = with_occlusion(scene);
-    let pipelines = ScenePipelines::with_ssao_taa_velocity(context.device(), HDR, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(HDR, 1)
+        },
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let (mut renderer, color, depth) = taa_target(context, &effects, MsaaSamples::X1);
     for &(seconds, pose) in frames {
@@ -188,7 +205,10 @@ fn occluded_velocity_after(
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

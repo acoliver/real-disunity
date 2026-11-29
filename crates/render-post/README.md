@@ -309,7 +309,7 @@ previously kept `Rgba32Float`, and its flat-region contract now reads "within on
 format. A resolve followed by an upscale still writes `Rgba32Float` between the
 resolve and the upscale.
 
-Measured with the ignored probe `chain::aa_tests::smaa_gpu_tests::smaa_and_fxaa_stage_timestamps` on an
+Measured with the former timing probe `smaa_and_fxaa_stage_timestamps` (since removed) on an
 AMD Radeon 780M (RADV, Mesa 26.0.8) at 1920x1080, median of 5 timestamp-query samples per
 stage, on a synthetic frame of diagonal edges. The first column is the `Rgba32Float`
 intermediate with two point-loaded texels in the blend, the second the `Rgba16Float`
@@ -388,7 +388,7 @@ At 1920x1080 the CMAA2 storage is about 14.6 MB of buffers (edges and list heads
 candidates 2.1 MB, blend items 8.3 MB). There is no second image. These are counted in the post
 allocation report. Without a CMAA2 resolve none of it is allocated.
 
-Measured with the ignored probe `chain::aa_tests::smaa_gpu_tests::smaa_and_fxaa_stage_timestamps` on an
+Measured with the former timing probe `smaa_and_fxaa_stage_timestamps` (since removed) on an
 AMD Radeon 780M (RADV) at 1920x1080, median of 5 timestamp-query samples per stage, with the
 total including the `tone` stage (about 0.9 to 1.2 ms, the same work for every resolve). Times are in ms. The "disc"
 frame is a sparse disc edge and the "stripes" frame is dense stripes. Run-to-run noise is about
@@ -479,7 +479,7 @@ keeps the AMD notice.
 per-channel bound of 0.00001, a few f32 ulps. Chain tests then check each resolve, resize, the
 upscale ordering and the 8-bit sRGB result.
 
-Measured with the ignored probe `chain::aa_tests::smaa_gpu_tests::smaa_and_fxaa_stage_timestamps` on an
+Measured with the former timing probe `smaa_and_fxaa_stage_timestamps` (since removed) on an
 AMD Radeon 780M (RADV, Mesa 26.0.8) at 1920x1080, median of 5 timestamp-query samples, on a
 synthetic frame of diagonal edges, sharpness 0.5:
 
@@ -681,7 +681,7 @@ Device: AMD Radeon 780M, Mesa 26.0.8 RADV. Quality cells use a 4x4 supersampled 
 
 At 0.77 on 1920x1080 the bound needs `Temporal` at or below 6.35 ms; the matrix run measured 10.36 ms.
 
-**Per-stage breakdown at 1920x1080.** `qualification_stage_timings` reports the median GPU time of every timed pass over 30 warm-up and 120 measured frames. Scene rasterisation, clears and texture copies have no timing slot (the measured temporal versions still copied the output-sized history, which `temporal upscale` now writes itself) and sit in the gap between the whole-frame median and the sum of the stage medians.
+**Per-stage breakdown at 1920x1080.** The former `qualification_stage_timings` probe (since removed) reported the median GPU time of every timed pass over 30 warm-up and 120 measured frames. Scene rasterisation, clears and texture copies have no timing slot (the measured temporal versions still copied the output-sized history, which `temporal upscale` now writes itself) and sit in the gap between the whole-frame median and the sum of the stage medians.
 
 | Mode and scale | Stage medians, ms | Sum of stages | Whole frame median (p95) | Gap |
 |---|---|---|---|---|
@@ -699,14 +699,13 @@ The output-resolution `temporal upscale` pass costs about 5.0 ms at 1080p whethe
 
 **Not run yet.** G3 and G4 on the thin-feature fixtures at the matrix sizes, and G5 (reset, cancel and resize against a fresh renderer) at the matrix sizes. The matrix has no reset-every-frame mode, so G2 at the matrix sizes has no row either; the small-size ratios above (160x96 and 64x64) are the only G2 evidence. The small-size tests for these behaviours still pass. G6 is a report and the matrix table carries the full-resolution TAA numbers for it. G8 is carried over from the mip bias decision above.
 
-**Reproducing.** Both tests are `#[ignore]` and print tables:
+**Reproducing.** `qualification_matrix` is `#[ignore]` and prints its table:
 
 ```sh
-cargo test --locked -p worldrunner-render-scene --all-features qualification_matrix -- --ignored --nocapture --test-threads=1
-cargo test --locked -p worldrunner-render-scene --all-features qualification_stage_timings -- --ignored --nocapture --test-threads=1
+cargo test --locked -p worldrunner-render-scene --all-features --lib -- --exact compositor::temporal::qualification_matrix::qualification_matrix --ignored --nocapture --test-threads=1
 ```
 
-The `RD_QUAL_*` variables shrink the runs: `OUTPUTS` (`WxH,...`, matrix default `1920x1080,1452x921`), `SCALES` (millionths, default `500000,670000,770000`), `MODES` (`M1,...,M5`), `PAN` (output pixels per frame, default `0,0.3`), `FRAMES` (4), `WARM` (64), `FACTOR` (reference supersampling per axis, 4), `TIMING_WARM` (30) and `TIMING_FRAMES` (120). The stage breakdown defaults to `1920x1080`, scales `500000,770000` and modes `M3,M4,M5`. Select the Radeon with `VK_DRIVER_FILES` pointing at the RADV ICD. A device without `TIMESTAMP_QUERY` prints `unavailable` for cost, never zero.
+The `RD_QUAL_*` variables shrink the runs: `OUTPUTS` (`WxH,...`, matrix default `1920x1080,1452x921`), `SCALES` (millionths, default `500000,670000,770000`), `MODES` (`M1,...,M5`), `PAN` (output pixels per frame, default `0,0.3`), `FRAMES` (4), `WARM` (64), `FACTOR` (reference supersampling per axis, 4), `TIMING_WARM` (30) and `TIMING_FRAMES` (120). Select the Radeon with `VK_DRIVER_FILES` pointing at the RADV ICD. A device without `TIMESTAMP_QUERY` prints `unavailable` for cost, never zero.
 
 #### Reactive and composition mask
 
@@ -930,14 +929,7 @@ reconfiguration use the existing transactional `PostChain` replacement path.
 Every pass has a stable timestamp identity: `gaussian_bright` at level zero,
 `gaussian_downsample` at subsequent levels, and `gaussian_horizontal` /
 `gaussian_vertical` at each logical level. Enable the existing chain timing API
-to collect these individually. The explicit synthetic probe renders a
-1600x900 frame with radii 44, 32, 20, 12 and 6, discards five warm-up samples
-and reports per-pass medians over twenty samples:
-
-```sh
-WGPU_BACKEND=vulkan cargo test -p worldrunner-render-post --lib \
-  gaussian_bloom_stage_timestamps -- --ignored --nocapture --test-threads=1
-```
+to collect these individually.
 
 The shader reads taps directly from the storage buffer. Passing the tap array to
 a helper by value and indexing it dynamically produced the same output but cost
@@ -1068,13 +1060,13 @@ texel, and from the minimum-depth sample when the target is multisampled, where 
 `texture_multisampled_2d` and its sample count must equal the depth's). Zero means camera
 reprojection alone, so a cleared target needs no special case. With `velocity: None` the resolve binds
 a 1x1 zero texture of the same sample count, which is what a scene without velocity pipelines gets:
-object passes of `render-scene` write the wind residual only when built with `with_taa_velocity`
+object passes of `render-scene` write the wind residual only when built with `ScenePipelineOptions::taa_velocity`
 (`ShadowedTarget::velocity` for shadow receivers; SSR scenes write it when the colour budget fits), and
 output is unchanged from a build without the binding. The motion-adaptive
 weight reads the total displacement including the residual. The reference and GPU tests for this are in
 `taa_gpu_tests/velocity_tests.rs`.
 
-Measured at 1920x1080 on a Radeon 780M with `smaa_and_fxaa_stage_timestamps` (median of 5, stripes
+Measured at 1920x1080 on a Radeon 780M with the former `smaa_and_fxaa_stage_timestamps` probe (median of 5, stripes
 and disc scenes). The fullscreen `taa history` pass took 0.87 to 0.97 ms of a 2.99 to 3.18 ms timed
 TAA path (`taa resolve` 1.81 to 1.89 ms, `taa history`, `tone` 0.31 to 0.33 ms). The texture copy has
 no timestamp, so the probe also times 24 frames in one submission without queries: the whole chain

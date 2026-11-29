@@ -8,6 +8,7 @@ mod rebind;
 mod water_draws;
 
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::compositor::plan_trace::{self, SubmittedPlan, assert_pinned};
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
@@ -166,8 +167,11 @@ impl<'a> Rig<'a> {
             AllocationBudget(64 * 1024 * 1024),
         )
         .unwrap();
-        let pipelines =
-            ScenePipelines::new(context.device(), TextureFormat::Rgba16Float, 1).unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+        )
+        .unwrap();
         let gpu =
             upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
         Self {
@@ -222,7 +226,10 @@ impl<'a> Rig<'a> {
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

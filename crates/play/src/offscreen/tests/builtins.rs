@@ -356,7 +356,7 @@ fn the_projection_params_hold_the_screen_y_sign_and_the_near_plane() {
     for (settings, near) in [(perspective, 0.5), (orthographic, 0.3), (scripted, 2.0)] {
         let layer = camera_layer(&at(settings), [2, 1]);
         let found = vector(&layer, PROJECTION_PARAMS);
-        assert_close(&found[..1], &[1.0]);
+        assert_close(&found[..1], &[-1.0]);
         assert!(found[2] > found[1], "{found:?}");
         assert!(
             (found[1] - near).abs() <= 1.0e-5 * near.max(1.0),

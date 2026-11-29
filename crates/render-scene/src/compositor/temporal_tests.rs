@@ -18,14 +18,13 @@ fn context() -> GpuContext {
 }
 
 fn renderer(context: &GpuContext) -> FrameRenderer {
-    FrameRenderer::with_output(
-        context.device(),
-        worldrunner_render_post::FrameConfig::new(
-            SIZE,
-            crate::offscreen::OffscreenTarget::COLOR_FORMAT,
-            1,
-        ),
+    FrameRenderer::hdr(
+        context,
+        SIZE,
         crate::offscreen::OffscreenTarget::COLOR_FORMAT,
+        1,
+        worldrunner_render_post::ToneMap::Clamp,
+        None,
     )
     .unwrap()
 }

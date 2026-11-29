@@ -18,7 +18,7 @@
 //! that all pass the cutoff, the masked and opaque entry points draw the same image.
 //!
 //! Covered: one sample; neutral and non-neutral body lighting; anchored; separate surface
-//! composition; independent celestial exposure; a non-default specular convention; the
+//! composition; a celestial exposure multiplier; a non-default specular convention; the
 //! left-handed (clockwise) winding; opaque and masked materials. Not covered: four samples,
 //! physical (scattering) composition, and wind or any other vertex path celestial meshes do
 //! not have.

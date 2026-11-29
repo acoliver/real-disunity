@@ -283,6 +283,9 @@ impl OffscreenTarget {
     /// tone stage applies the frame's exposure while encoding into this target's colour. The
     /// pipelines, and the scene uploaded against them, must be built for [`Self::SCENE_FORMAT`];
     /// any other format fails with [`OffscreenError::SceneFormat`].
+    ///
+    /// A busy device refuses the capture before the scene's frame is read, so only a free device
+    /// requires the caller to have set one.
     pub fn render(
         &mut self,
         context: &GpuContext,
@@ -290,12 +293,13 @@ impl OffscreenTarget {
         pipelines: &ScenePipelines,
     ) -> Result<RgbaImage, OffscreenError> {
         self.wait_for_terrain_pages(context, scene)?;
-        let key = self.scheduler_key(scene, pipelines)?;
-        self.ensure_scheduler(context, key)?;
+        Self::check_scene_format(pipelines)?;
         let prepared = context
             .submission()
             .prepare(context.device(), |encoder, _| {
                 let frame = scene.resident_frame();
+                let key = self.frame_key(pipelines, &frame)?;
+                self.ensure_scheduler(context, key)?;
                 let renderer = self
                     .scheduler
                     .as_mut()
@@ -348,23 +352,33 @@ impl OffscreenTarget {
         self.render(context, scene, pipelines)
     }
 
-    /// What the capture renderer must be built for to draw `scene` with `pipelines`.
-    fn scheduler_key(
-        &self,
-        scene: &SceneGpu,
-        pipelines: &ScenePipelines,
-    ) -> Result<scheduler::SchedulerKey, OffscreenError> {
+    fn check_scene_format(pipelines: &ScenePipelines) -> Result<(), OffscreenError> {
         if pipelines.color_format != Self::SCENE_FORMAT {
             return Err(OffscreenError::SceneFormat {
                 expected: Self::SCENE_FORMAT,
                 actual: pipelines.color_format,
             });
         }
-        scheduler::SchedulerKey::new(
-            self.viewport(),
-            pipelines.samples,
-            scene.resident_frame().exposure,
-        )
+        Ok(())
+    }
+
+    /// What the capture renderer must be built for to draw `frame` with `pipelines`.
+    fn frame_key(
+        &self,
+        pipelines: &ScenePipelines,
+        frame: &FrameUniform,
+    ) -> Result<scheduler::SchedulerKey, OffscreenError> {
+        scheduler::SchedulerKey::new(self.viewport(), pipelines.samples, frame.exposure)
+    }
+
+    /// What the capture renderer must be built for to draw `scene` with `pipelines`.
+    fn scheduler_key(
+        &self,
+        scene: &SceneGpu,
+        pipelines: &ScenePipelines,
+    ) -> Result<scheduler::SchedulerKey, OffscreenError> {
+        Self::check_scene_format(pipelines)?;
+        self.frame_key(pipelines, &scene.resident_frame())
     }
 
     /// Keeps the cached capture renderer when it was built for `key`, and replaces it otherwise.

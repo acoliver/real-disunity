@@ -177,6 +177,8 @@ pub(super) fn scene(density: u32, enabled: bool, dome: bool) -> RenderScene {
     })
     .unwrap()
 }
+/// The scene colour and depth of a capture. The colour is the unexposed radiance the geometry
+/// wrote: the frame's exposure belongs to the tone stage, which a capture does not run.
 pub(super) struct Capture {
     pub(super) color: Vec<u8>,
     pub(super) depth: Vec<u8>,
@@ -221,13 +223,18 @@ pub(super) fn render_at(
     let mut gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
     let mut frame = FrameUniform::new(view, source.effects()).unwrap();
     frame.exposure = exposure;
-    capture(context, |encoder, color, depth| {
-        use worldrunner_render_post::{AttachmentView, ResourceRef};
-        let color =
-            AttachmentView::new(ResourceRef::new("acceptance color"), color.texture()).unwrap();
-        let depth =
-            AttachmentView::new(ResourceRef::new("acceptance depth"), depth.texture()).unwrap();
-        let mut renderer = crate::compositor::FrameRenderer::new(device);
+    let micro = exposure_micro(exposure);
+    let mut renderer = crate::offscreen::scheduler::renderer_for_exposure(
+        context,
+        Viewport {
+            width: 9,
+            height: 3,
+        },
+        micro,
+    )
+    .unwrap();
+    let (color, depth) = crate::offscreen::scheduler::scene_attachments(&renderer).unwrap();
+    capture_into(context, color.texture(), depth.texture(), |encoder| {
         renderer
             .encoding()
             .encode_scene(
@@ -245,6 +252,14 @@ pub(super) fn render_at(
             )
             .unwrap();
     })
+}
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the test exposures are small positive values"
+)]
+fn exposure_micro(exposure: f32) -> u32 {
+    (f64::from(exposure) * 1_000_000.0).round() as u32
 }
 pub(super) fn render_resident(
     context: &GpuContext,
@@ -266,6 +281,19 @@ pub(super) fn capture(
     let depth = target(device, wgpu::TextureFormat::Depth32Float);
     let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+    capture_into(context, &color, &depth, |encoder| {
+        encode(encoder, &color_view, &depth_view);
+    })
+}
+
+/// Records `encode` and reads back the given colour and depth textures.
+pub(super) fn capture_into(
+    context: &GpuContext,
+    color: &wgpu::Texture,
+    depth: &wgpu::Texture,
+    mut encode: impl FnMut(&mut wgpu::CommandEncoder),
+) -> Capture {
+    let device = context.device();
     let buffers = std::array::from_fn::<_, 2, _>(|_| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene acceptance readback"),
@@ -277,8 +305,8 @@ pub(super) fn capture(
     let prepared = context
         .submission()
         .prepare(device, |encoder, _| {
-            encode(encoder, &color_view, &depth_view);
-            for (index, texture) in [&color, &depth].into_iter().enumerate() {
+            encode(encoder);
+            for (index, texture) in [color, depth].into_iter().enumerate() {
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
                         texture,
@@ -311,7 +339,7 @@ pub(super) fn capture(
     }
 }
 #[test]
-fn full_scene_mesh_occlusion_fog_distance_and_single_exposure() {
+fn full_scene_mesh_occlusion_fog_distance_and_no_geometry_exposure() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().unwrap();
     let source = scene(100_000, true, false);
@@ -321,7 +349,7 @@ fn full_scene_mesh_occlusion_fog_distance_and_single_exposure() {
         let rgb = image.rgb(pixel);
         let transmittance = (-0.1 * distance).exp();
         assert!(
-            (rgb[0] - 2.0 * transmittance).abs() < 0.003,
+            (rgb[0] - transmittance).abs() < 0.003,
             "object {pixel}: {rgb:?}"
         );
         assert_eq!(
@@ -329,10 +357,13 @@ fn full_scene_mesh_occlusion_fog_distance_and_single_exposure() {
             0.0f32.to_bits(),
             "object occludes celestial green emission"
         );
-        assert!((rgb[2] - 2.0 * (1.0 - transmittance)).abs() < 0.003);
+        assert!((rgb[2] - (1.0 - transmittance)).abs() < 0.003);
         assert!(image.depth(pixel) < 1.0);
+        // The green mesh emits 1.0 at 10 m, so the unexposed radiance is the fog transmittance
+        // there: exp(-0.1 * 10) = 0.368 on the axis and at least exp(-0.1 * 10.09) = 0.365 at
+        // x = 1.333 m. The frame exposure of 2.0 is the tone stage's, not the geometry's.
         assert!(
-            unobstructed.rgb(pixel)[1] > 0.6,
+            unobstructed.rgb(pixel)[1] > 0.36,
             "celestial mesh covers the object pixel"
         );
         assert_eq!(unobstructed.depth(pixel).to_bits(), 1.0f32.to_bits());
@@ -343,19 +374,19 @@ fn full_scene_mesh_occlusion_fog_distance_and_single_exposure() {
     );
     assert_eq!(image.depth(0).to_bits(), 1.0f32.to_bits());
     assert!(
-        (image.rgb(0)[2] - 2.0 * (1.0 + (-2.0f32).exp())).abs() < 0.003,
+        (image.rgb(0)[2] - (1.0 + (-2.0f32).exp())).abs() < 0.003,
         "fogged sky behind objects"
     );
     assert!(
-        (image.rgb(4)[1] - 2.0 * (-1.0f32).exp()).abs() < 0.003,
+        (image.rgb(4)[1] - (-1.0f32).exp()).abs() < 0.003,
         "celestial exposure and fog"
     );
     let unit = render(&context, &source, 1.0);
     for pixel in [0, 3, 4, 5, 8] {
         for (twice, once) in image.rgb(pixel).into_iter().zip(unit.rgb(pixel)) {
             assert!(
-                (twice - 2.0 * once).abs() < 0.003,
-                "one exposure at pixel {pixel}"
+                (twice - once).abs() < 0.003,
+                "the geometry applies no exposure at pixel {pixel}: the tone stage owns it"
             );
         }
     }
@@ -366,7 +397,7 @@ fn dome_texture_is_linear_and_uses_the_existing_scene_upload() {
     let context = GpuContext::shared_for_test().unwrap();
     let image = render(&context, &scene(0, false, true), 2.0);
     for (actual, channel) in image.rgb(0).into_iter().zip([64u16, 128, 192]) {
-        assert!((actual - 2.0 * f32::from(channel) / 255.0).abs() < 0.002);
+        assert!((actual - f32::from(channel) / 255.0).abs() < 0.002);
     }
     assert_eq!(image.depth(0).to_bits(), 1.0f32.to_bits());
 }
@@ -526,7 +557,7 @@ fn dome_longitudes_poles_and_camera_translation_use_scene_z_up() {
             let image = render_at(&context, &source, 2.0, &camera);
             for (actual, channel) in image.rgb(4).into_iter().zip(expected) {
                 assert!(
-                    (actual - 2.0 * f32::from(channel) / 255.0).abs() < 0.002,
+                    (actual - f32::from(channel) / 255.0).abs() < 0.002,
                     "dome direction {direction:?}, eye {eye:?}: {:?}",
                     image.rgb(4)
                 );

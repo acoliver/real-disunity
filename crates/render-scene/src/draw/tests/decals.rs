@@ -3,7 +3,7 @@ use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use glam::Vec3;
 use worldrunner_render_plan::{SceneDecal, SceneDecalAxis, SceneDecalReceivers, TexelFormat};
-use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef};
+use worldrunner_render_post::{AttachmentView, ResourceRef};
 
 pub(super) fn texel(rgba: [u8; 4]) -> SceneTexture {
     SceneTexture::Texels {
@@ -93,7 +93,7 @@ pub(crate) fn source(slope: bool, terrain_receiver: bool) -> RenderScene {
 pub(super) fn capture(context: &GpuContext, scene: &RenderScene, samples: u32) -> Vec<u8> {
     let pipelines = ScenePipelines::new(
         context.device(),
-        ScenePipelineOptions::new(COLOR_FORMAT, samples),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, samples),
     )
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), scene, &pipelines).unwrap();
@@ -112,10 +112,15 @@ fn capture_gpu(
     samples: u32,
     unlit: bool,
 ) -> Vec<u8> {
-    let config = FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, samples);
-    let mut renderer =
-        crate::compositor::FrameRenderer::with_output(context.device(), config, COLOR_FORMAT)
-            .unwrap();
+    let mut renderer = crate::compositor::FrameRenderer::hdr(
+        context,
+        [TARGET, TARGET],
+        COLOR_FORMAT,
+        samples,
+        worldrunner_render_post::ToneMap::Clamp,
+        None,
+    )
+    .unwrap();
     capture_with_renderer(context, &mut renderer, (gpu, pipelines), unlit)
 }
 /// Draws one frame of `gpu` through `renderer`, so a test can configure the renderer first
@@ -153,20 +158,20 @@ pub(super) fn capture_with_renderer(
             frame,
         )
         .unwrap();
-    renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
-    Readback::new(
+    let mut output = crate::offscreen::OffscreenTarget::new(
         context.device(),
-        FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, 1),
-        1_000_000,
+        crate::view::Viewport {
+            width: TARGET,
+            height: TARGET,
+        },
     )
-    .unwrap()
-    .read(
-        context.device(),
-        context.submission(),
-        renderer.targets().texture(),
-    )
-    .unwrap()
+    .unwrap();
+    renderer
+        .encode_output(&mut encoder, output.color_view())
+        .unwrap();
+    output.encode_readback(&mut encoder).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    output.read_encoded(context, submission).unwrap().pixels
 }
 
 // Ray/plane intersection and scalar box distances are independent of the GPU encoder.
@@ -428,8 +433,11 @@ fn retained_transform_and_removal_change_pixels_without_unrelated_allocations() 
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let scene = source(false, true).with_decals(vec![decal()]).unwrap();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let mesh = gpu.meshes[0].lods[0].vertices.buffer().clone();
     let material = gpu.retained.material_uniforms[0].clone();
@@ -460,8 +468,11 @@ fn decal_edits_preserve_resident_terrain_pages() {
     let scene = super::layered_terrain::layered_scene(
         worldrunner_render_plan::TerrainSplatFilter::Bilinear,
     );
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     gpu.enable_terrain_pages(
         context.device(),
@@ -528,8 +539,11 @@ fn bounded_uploads_and_shared_palettes_survive_camera_edits_and_cancelled_frames
         })
         .collect();
     let scene = source(false, false).with_decals(placements).unwrap();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let frame = frame_from(pose());
     let bytes = gpu.decals.prepare(&frame, &gpu.frame_buffer);

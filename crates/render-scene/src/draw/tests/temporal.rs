@@ -3,13 +3,16 @@ use super::decals::{capture_with_renderer, source};
 use super::*;
 use crate::compositor::FrameRenderer;
 use crate::test_support::upload_scene;
-use worldrunner_render_post::{FrameConfig, ProjectionJitter};
+use worldrunner_render_post::ProjectionJitter;
 
 fn renderer(context: &GpuContext) -> FrameRenderer {
-    FrameRenderer::with_output(
-        context.device(),
-        FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, 1),
+    FrameRenderer::hdr(
+        context,
+        [TARGET, TARGET],
         COLOR_FORMAT,
+        1,
+        worldrunner_render_post::ToneMap::Clamp,
+        None,
     )
     .unwrap()
 }
@@ -19,8 +22,11 @@ fn jitter_explicitly_off_renders_the_bytes_of_a_renderer_without_the_setting() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let scene = source(false, false);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let mut absent = renderer(&context);
     let mut toggled = renderer(&context);
@@ -41,8 +47,11 @@ fn jitter_on_moves_the_drawn_scene_and_publishes_history_when_the_frame_is_submi
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let scene = source(false, false);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let mut plain = renderer(&context);
     let unjittered = capture_with_renderer(&context, &mut plain, (&mut gpu, &pipelines), true);

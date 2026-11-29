@@ -86,7 +86,7 @@ fn default_background_policy_keeps_reserved_uniform_bytes_zero() {
 }
 
 #[test]
-fn separate_surface_keeps_opacity_surface_fog_and_two_exposures_independent() {
+fn separate_surface_keeps_opacity_surface_fog_and_celestial_exposure_scales_its_surface() {
     use super::scene_tests;
     use worldrunner_render_plan::*;
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -118,10 +118,11 @@ fn separate_surface_keeps_opacity_surface_fog_and_two_exposures_independent() {
         ),
     })
     .unwrap();
+    // The capture holds unexposed radiance: the frame exposure (2.0) is applied later by the tone stage.
     let image = scene_tests::render(&context, &source, 2.0);
     let actual = image.rgb(4);
     let object = 128.0 / 255.0 * (-1.0_f64).exp() * 0.5;
-    let background = (2.0 * (-2.0_f64).exp() + 1.0 - (-2.0_f64).exp()) * 2.0;
+    let background = 2.0 * (-2.0_f64).exp() + 1.0 - (-2.0_f64).exp();
     assert!((f64::from(actual[1]) - object).abs() < 0.001);
     assert!((f64::from(actual[2]) - background).abs() < 0.003);
 }
@@ -149,6 +150,7 @@ fn independent_object_exposure_does_not_change_inherited_surface_fog_distance() 
         ),
     })
     .unwrap();
+    // The frame exposure (2.0) is applied later by the tone stage, so the capture is unexposed.
     let actual = scene_tests::render(&context, &selected, 2.0).rgb(4);
     let transmission = (-1.0_f64).exp();
     assert!((f64::from(actual[1]) - transmission * 0.5).abs() < 0.001);

@@ -1,8 +1,8 @@
 //! The frozen-plan entry of the frame renderer.
+use super::FrameRenderer;
 #[cfg(test)]
 use super::plan_trace;
-use super::{FrameOutput, FrameRenderer};
-use worldrunner_render_post::{BorrowedFeature, FrameError, FramePlan, PostChain};
+use worldrunner_render_post::{BorrowedFeature, FrameError, FramePlan, PostChain, ToneMapOutput};
 
 impl FrameRenderer {
     /// Encodes a complete frame plan exactly as given: the entries in the order listed, the
@@ -37,7 +37,7 @@ impl FrameRenderer {
 /// Encodes a complete plan exactly as given. Everything that adds, removes or orders entries has
 /// run by now: the stock builder for a stock frame, the caller for a frozen one.
 pub(super) fn encode_frozen_plan(
-    chain: &mut PostChain<FrameOutput>,
+    chain: &mut PostChain<ToneMapOutput>,
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     plan: &FramePlan<'_>,

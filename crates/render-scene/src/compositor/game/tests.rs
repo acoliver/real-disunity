@@ -367,7 +367,7 @@ mod resize_keeps_device_depth {
     use crate::device::GpuContext;
     use std::sync::Arc;
     use worldrunner_render_post::{
-        BuildContext, FeatureDeclaration, FrameConfig, FrameError, FrameFeature, PreparedFeature,
+        BuildContext, FeatureDeclaration, FrameError, FrameFeature, PreparedFeature,
     };
 
     struct DepthReader;
@@ -406,9 +406,15 @@ mod resize_keeps_device_depth {
         let context = GpuContext::shared_for_test().unwrap();
         let device = context.device();
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let mut renderer =
-            FrameRenderer::with_output(device, FrameConfig::new([8, 8], format, 1), format)
-                .unwrap();
+        let mut renderer = FrameRenderer::hdr(
+            &context,
+            [8, 8],
+            format,
+            1,
+            worldrunner_render_post::ToneMap::Clamp,
+            None,
+        )
+        .unwrap();
         GamePasses::new()
             .with(Arc::new(DepthReader))
             .install(&mut renderer, &context, None)

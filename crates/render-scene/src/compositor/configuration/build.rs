@@ -1,7 +1,7 @@
 //! Allocation of a complete stock renderer generation.
 use super::{RendererConfiguration, install_jitter};
+use crate::compositor::FrameRenderer;
 use crate::compositor::game::TargetStore;
-use crate::compositor::{FrameOutput, FrameRenderer};
 use crate::device::GpuContext;
 use worldrunner_render_post::{PostChain, PostError, Resources, ToneMapOutput};
 
@@ -40,21 +40,19 @@ fn output(
     context: &GpuContext,
     settings: &RendererConfiguration,
     history: Option<&ToneMapOutput>,
-) -> Result<FrameOutput, PostError> {
+) -> Result<ToneMapOutput, PostError> {
     let (exposure, tone) = settings.hdr;
-    Ok(FrameOutput::Hdr(
-        ToneMapOutput::new(settings.output_format, exposure, tone)?.with_retained_effects(
-            context.device(),
-            settings.post,
-            history,
-        )?,
-    ))
+    ToneMapOutput::new(settings.output_format, exposure, tone)?.with_retained_effects(
+        context.device(),
+        settings.post,
+        history,
+    )
 }
 
 fn new_renderer(
     context: &GpuContext,
     settings: &RendererConfiguration,
-    factory: FrameOutput,
+    factory: ToneMapOutput,
 ) -> Result<FrameRenderer, PostError> {
     let device = context.device();
     let metadata = settings.prepass_metadata();
@@ -101,8 +99,8 @@ fn new_renderer(
 fn scene_chain(
     context: &GpuContext,
     settings: &RendererConfiguration,
-    factory: FrameOutput,
-) -> Result<PostChain<FrameOutput>, PostError> {
+    factory: ToneMapOutput,
+) -> Result<PostChain<ToneMapOutput>, PostError> {
     let device = context.device();
     PostChain::new(
         device,

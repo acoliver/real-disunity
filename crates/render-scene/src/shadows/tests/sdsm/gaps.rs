@@ -82,8 +82,8 @@ fn gpu_sdsm_capture_includes_cold_and_invalidated_terrain_pages() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = super::super::terrain::terrain_scene(&scene(&[], 600_000, None), false, false);
-    let mut renderer = shadowed(&context, &source, settings()).unwrap();
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let mut renderer = shadowed_hdr(&context, &source, settings()).unwrap();
+    let mut scheduler = HdrScheduler::new(&context, &source, &view());
     enable_pages(&context, &mut renderer, 5);
     renderer
         .set_depth_fitting(
@@ -105,15 +105,15 @@ fn gpu_sdsm_capture_includes_cold_and_invalidated_terrain_pages() {
                 &context,
                 &view(),
                 crate::compositor::ColorDepth {
-                    color: &target.color_attachment(),
-                    depth: &target.depth_attachment(),
+                    color: &scheduler.color,
+                    depth: &scheduler.depth,
                 },
                 crate::shadows::sdsm::HostFrame {
                     source_frame: Some(frame),
                     same_frame_capture: false,
                     terms: &[],
                 },
-                &mut scheduler,
+                &mut scheduler.frame,
             )
             .unwrap()
             .unwrap();
@@ -121,11 +121,10 @@ fn gpu_sdsm_capture_includes_cold_and_invalidated_terrain_pages() {
             matches!(fit.depth, DepthRange::Receivers { near, far } if near > 0.1 && far < 100.0)
         );
         assert!(renderer.gpu.terrain_pages_ready());
-        let actual = target.read_rgba8(&context).unwrap();
+        let actual = scheduler.read(&context, &mut target);
         assert_fitted_pixels(
             (&mut renderer, &mut scheduler),
-            &context,
-            &view(),
+            (&context, &view()),
             &mut target,
             fit,
             &actual,

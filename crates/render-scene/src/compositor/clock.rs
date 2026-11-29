@@ -1,9 +1,9 @@
-use super::{FrameOutput, FrameRenderer};
+use super::FrameRenderer;
 use worldrunner_render_post::{FrameError, PostError};
 
 impl FrameRenderer {
     /// A fixed-exposure profile is immutable. Rebuild it when scene exposure changes.
-    /// Geometry stays unexposed only when this executor owns the post multiplier.
+    /// Geometry stays unexposed: the tone stage owns the post multiplier.
     pub fn prepare_uniform(
         &self,
         mut frame: crate::frame::FrameUniform,
@@ -11,12 +11,10 @@ impl FrameRenderer {
         if let Some(time) = self.animation_time {
             frame.animation_time_milliseconds = time;
         }
-        if let FrameOutput::Hdr(factory) = self.chain.factory() {
-            if !factory.matches_exposure(frame.exposure) {
-                return Err(FrameError::FixedExposureMismatch);
-            }
-            frame.exposure = 1.0;
+        if !self.chain.factory().matches_exposure(frame.exposure) {
+            return Err(FrameError::FixedExposureMismatch);
         }
+        frame.exposure = 1.0;
         Ok(self.jitter_frame(frame))
     }
 

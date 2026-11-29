@@ -3,7 +3,7 @@ use super::LogicalSchedule;
 use super::cache::{Key, Lookup, PlanCache, Probe};
 use super::shape::{self, Identity, Shape};
 use crate::compositor::{
-    FrameOutput, forward_order,
+    forward_order,
     game::reconcile_loads,
     overlay::OverlayStage,
     pass_plan::{PassPlan, PassPlanMut},
@@ -23,7 +23,7 @@ use std::rc::Rc;
 use worldrunner_render_plan::{SceneSsao, SceneSsr};
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration,
-    PassSlot, PostChain,
+    PassSlot, PostChain, ToneMapOutput,
 };
 
 /// What the caller authored: the base passes with the views they name, and the declarations of
@@ -73,7 +73,7 @@ pub(crate) struct Environment<'s> {
 /// the overlay's depth binding.
 pub(crate) struct Parts<'a> {
     pub cache: &'a RefCell<PlanCache>,
-    pub chain: &'a mut PostChain<FrameOutput>,
+    pub chain: &'a mut PostChain<ToneMapOutput>,
     pub snapshots: &'a mut Option<[Snapshots; 3]>,
     pub overlay: &'a mut OverlayStage,
 }
@@ -290,7 +290,7 @@ fn identity(
 /// orders it. This is where the stock plan is decided; the cache only remembers its result.
 fn derive<'s>(
     device: &wgpu::Device,
-    chain: &mut PostChain<FrameOutput>,
+    chain: &mut PostChain<ToneMapOutput>,
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'s>,
     authored: &Authored<'_>,
@@ -486,7 +486,7 @@ fn executors<'s>(
 #[cfg(any(test, debug_assertions))]
 fn verify(
     device: &wgpu::Device,
-    chain: &mut PostChain<FrameOutput>,
+    chain: &mut PostChain<ToneMapOutput>,
     snapshots: &mut Option<[Snapshots; 3]>,
     environment: &Environment<'_>,
     authored: &Authored<'_>,

@@ -148,16 +148,14 @@ fn independent_shadow_moves_and_resizes_without_relighting_or_reupload() {
         capture_scene(&context, &changed, &view()).unwrap(),
         baseline
     );
-    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    let mut renderer = shadowed_hdr(&context, &source, settings()).unwrap();
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
-    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
-    let initial = target.read_rgba8(&context).unwrap();
+    let mut scheduler = HdrScheduler::new(&context, &source, &view());
+    let initial = scheduler.render(&mut renderer, &context, &view(), &mut target);
     let handles: Vec<_> = renderer.scene_mut().instance_handles().collect();
     assert_projected_extent(&initial, &baseline, Vec3::new(0.6, 0.0, 0.8));
     renderer.set_effects(changed.effects().unwrap()).unwrap();
-    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
-    let updated = target.read_rgba8(&context).unwrap();
+    let updated = scheduler.render(&mut renderer, &context, &view(), &mut target);
     assert_projected_extent(&updated, &baseline, Vec3::new(-0.8, 0.0, 0.6));
     assert_lit(&updated, &baseline, Vec3::new(-0.75, 0.0, 0.0));
     assert_lit(&initial, &baseline, Vec3::new(4.0 / 3.0, 0.0, 0.0));
@@ -170,8 +168,10 @@ fn independent_shadow_moves_and_resizes_without_relighting_or_reupload() {
         updated
     );
     renderer.set_effects(source.effects().unwrap()).unwrap();
-    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
-    assert_eq!(target.read_rgba8(&context).unwrap(), initial);
+    assert_eq!(
+        scheduler.render(&mut renderer, &context, &view(), &mut target),
+        initial
+    );
 }
 
 fn assert_projected_extent(image: &RgbaImage, baseline: &RgbaImage, light: Vec3) {

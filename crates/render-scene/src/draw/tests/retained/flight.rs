@@ -122,7 +122,8 @@ fn encode_frame(
     let size = target.color_attachment().size();
     renderer.resize(context.device(), size).unwrap();
     let mut frame = frame_from(pose());
-    frame.exposure = if index == 0 { 1.0 } else { 2.0 };
+    // The renderer's tone stage owns exposure, so the frames differ in their clock instead.
+    frame.animation_time_milliseconds = if index == 0 { 0 } else { 1_000 };
     let mut expected_frame = frame;
     expected_frame.raster_viewport = size;
     let mut encoder = context.submission().begin(context.device()).unwrap();

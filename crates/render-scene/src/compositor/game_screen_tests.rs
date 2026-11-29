@@ -22,10 +22,13 @@ struct Rig {
 impl Rig {
     fn new() -> Self {
         let context = std::rc::Rc::new(GpuContext::shared_for_test().unwrap());
-        let mut renderer = super::FrameRenderer::with_output(
-            context.device(),
-            FrameConfig::new([SIZE, SIZE], wgpu::TextureFormat::Rgba16Float, 1),
+        let mut renderer = super::FrameRenderer::hdr(
+            &context,
+            [SIZE, SIZE],
             OUTPUT,
+            1,
+            worldrunner_render_post::ToneMap::Clamp,
+            None,
         )
         .unwrap();
         let format = renderer.targets().scene().texture().format();

@@ -116,6 +116,30 @@ fn context() -> GpuContext {
     GpuContext::shared_for_test().expect("GPU acceptance requires a real adapter with BC support")
 }
 
+/// A scheduler with its own scene colour and depth.
+///
+/// Scene pipelines built for [`crate::offscreen::OffscreenTarget::SCENE_FORMAT`] draw into
+/// these attachments, not into an `OffscreenTarget`'s colour.
+struct SceneScheduler {
+    renderer: crate::compositor::FrameRenderer,
+    color: worldrunner_render_post::AttachmentView,
+    depth: worldrunner_render_post::AttachmentView,
+}
+
+impl SceneScheduler {
+    fn new(context: &GpuContext, viewport: Viewport) -> Self {
+        let renderer =
+            crate::offscreen::scheduler::renderer_for_exposure(context, viewport, 1_000_000)
+                .unwrap();
+        let (color, depth) = crate::offscreen::scheduler::scene_attachments(&renderer).unwrap();
+        Self {
+            renderer,
+            color,
+            depth,
+        }
+    }
+}
+
 /// Builds a single-mip 4x4 BC1 DDS whose every texel decodes to `color0`.
 ///
 /// The block stores the requested `color0` against `color1 = 0x0000` with all

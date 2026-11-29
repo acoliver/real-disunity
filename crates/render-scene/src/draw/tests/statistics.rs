@@ -22,9 +22,10 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
     let handles: Vec<_> = gpu.instance_handles().collect();
     gpu.set_instance_visible(handles[1], false).unwrap();
     let frame = frame_from(pose());
-    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
+    let mut scheduler = SceneScheduler::new(&context, target.viewport());
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    renderer
+    scheduler
+        .renderer
         .encoding()
         .encode_scene(
             context.device(),
@@ -34,8 +35,8 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
                 pipelines: &pipelines,
             },
             crate::compositor::ColorDepth {
-                color: &target.color_attachment(),
-                depth: &target.depth_attachment(),
+                color: &scheduler.color,
+                depth: &scheduler.depth,
             },
             frame,
         )

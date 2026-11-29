@@ -4,7 +4,7 @@ mod encoding;
 use build::{Carried, allocate};
 mod retained;
 mod snapshots;
-use super::{FrameOutput, FrameRenderer};
+use super::FrameRenderer;
 use crate::device::GpuContext;
 pub use encoding::FrameEncoding;
 use retained::{ReflectionInputs, retain_reflection_inputs, retain_water_inputs};
@@ -650,10 +650,7 @@ impl ConfiguredFrameRenderer {
     }
 }
 fn history(renderer: &FrameRenderer) -> ToneMapOutput {
-    match renderer.chain.factory() {
-        FrameOutput::Hdr(factory) => factory.clone(),
-        FrameOutput::Copy(_) => unreachable!("a configured renderer builds an HDR output"),
-    }
+    renderer.chain.factory().clone()
 }
 /// Selects the jitter the settings imply: the default sequence under native TAA, the sequence
 /// derived from both extents under reduced temporal reconstruction, none otherwise.

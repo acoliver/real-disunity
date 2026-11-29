@@ -575,6 +575,92 @@ fn render_target(
     )
 }
 
+/// A scheduler with its own scene colour and depth, for a shadowed scene built for
+/// [`OffscreenTarget::SCENE_FORMAT`], the route [`capture_scene_shadowed`] takes. Its tone stage
+/// applies the scene's exposure while encoding into an [`OffscreenTarget`].
+struct HdrScheduler {
+    frame: crate::compositor::FrameRenderer,
+    color: AttachmentView,
+    depth: AttachmentView,
+}
+
+impl HdrScheduler {
+    fn new(context: &GpuContext, scene: &RenderScene, view: &SceneView) -> Self {
+        let frame = crate::offscreen::scheduler::renderer_for_exposure(
+            context,
+            view.viewport(),
+            scene.effects().unwrap().grading().exposure_micro,
+        )
+        .unwrap();
+        let (color, depth) = crate::offscreen::scheduler::scene_attachments(&frame).unwrap();
+        Self {
+            frame,
+            color,
+            depth,
+        }
+    }
+
+    /// Draws one frame and tone-maps it into `target`.
+    fn render(
+        &mut self,
+        renderer: &mut ShadowedScene,
+        context: &GpuContext,
+        view: &SceneView,
+        target: &mut OffscreenTarget,
+    ) -> RgbaImage {
+        let prepared = context
+            .submission()
+            .prepare(context.device(), |encoder, _| {
+                renderer.encode_with(
+                    context,
+                    view,
+                    crate::compositor::ColorDepth {
+                        color: &self.color,
+                        depth: &self.depth,
+                    },
+                    encoder,
+                    &mut self.frame,
+                )?;
+                self.frame.encode_output(encoder, target.color_view())?;
+                target.encode_readback(encoder)?;
+                Ok::<_, ShadowError>(())
+            })
+            .unwrap();
+        target
+            .read_encoded(context, prepared.submit().unwrap())
+            .unwrap()
+    }
+
+    /// Tone-maps the scene colour the last frame drew into `target`.
+    fn read(&self, context: &GpuContext, target: &mut OffscreenTarget) -> RgbaImage {
+        let prepared = context
+            .submission()
+            .prepare(context.device(), |encoder, _| {
+                self.frame.encode_output(encoder, target.color_view())?;
+                target.encode_readback(encoder)?;
+                Ok::<_, ShadowError>(())
+            })
+            .unwrap();
+        target
+            .read_encoded(context, prepared.submit().unwrap())
+            .unwrap()
+    }
+}
+
+/// A shadowed scene drawing in the HDR scene format.
+fn shadowed_hdr(
+    context: &GpuContext,
+    scene: &RenderScene,
+    settings: DirectionalShadowSettings,
+) -> Result<ShadowedScene, ShadowError> {
+    ShadowedScene::new(
+        context,
+        PreparedScene::new(scene)?,
+        settings,
+        ShadowedTarget::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+}
+
 /// Encodes one frame cascaded by completed depth evidence through the host's renderer.
 fn encode_depth_fitted(
     renderer: &mut ShadowedScene,

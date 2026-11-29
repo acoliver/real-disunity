@@ -1,4 +1,4 @@
-use super::{FrameOutput, FrameRenderer, depth_reuse, overlay};
+use super::{Assembly, FrameRenderer, depth_reuse};
 use crate::device::GpuContext;
 use worldrunner_render_post::{
     AntiAliasing, FrameConfig, HdrPostSettings, PostError, ToneMapOutput,
@@ -93,52 +93,31 @@ fn construct_renderer(
     setup: HdrSetup,
 ) -> Result<FrameRenderer, PostError> {
     let device = request.context.device();
-    let mut renderer = FrameRenderer {
-        contours: crate::contours::Targets::default(),
-        contour_format: request
-            .context
-            .adapter()
-            .get_texture_format_features(crate::contours::FORMAT),
-        overlay: overlay::OverlayStage::default(),
-        output_format: request.output_format,
-        environment_conventions: [None; 2],
-        ssao_requested: setup.ssao_requested,
-        ssr_requested: setup.ssr_requested,
-        plan_cache: std::rc::Rc::default(),
-        game: super::game::Installed::default(),
-        game_camera: super::FrameCameraHandle::default(),
-        game_terrain: super::FrameTerrainHandle::default(),
-        game_textures: super::game::FrameSceneTexturesHandle::default(),
-        ssr: None,
-        water: None,
-        water_state: std::rc::Rc::default(),
-        snapshots: None,
-        snapshot_ready: std::rc::Rc::default(),
-        frame_slot: 0,
-        clear_color: wgpu::Color::BLACK,
-        post_requested: setup.post,
-        elapsed_seconds: 0.0,
-        selected_time: None,
-        receiver_gradients: super::ReceiverGradientReservation::Opposing,
-        #[cfg(test)]
-        receiver_reference: None,
-        animation_time: None,
-        frame_delta: 0.0,
-        post_time: std::rc::Rc::new(std::cell::Cell::new(0.0)),
-        exposure_reset: std::rc::Rc::new(std::cell::Cell::new(false)),
-        temporal: std::rc::Rc::default(),
-        ssao: setup
-            .metadata
-            .map(|prepass| prepass.metadata(device, request.context.queue(), request.size))
-            .transpose()?,
-        chain: worldrunner_render_post::PostChain::new(
-            device,
-            setup.config,
-            worldrunner_render_post::Resources::default(),
-            FrameOutput::Hdr(setup.factory),
-            depth_reuse::allocation(device.features(), setup.config, setup.metadata.is_some()),
-        )?,
-    };
+    let ssao = setup
+        .metadata
+        .map(|prepass| prepass.metadata(device, request.context.queue(), request.size))
+        .transpose()?;
+    let mut renderer = FrameRenderer::assemble(
+        device,
+        Assembly {
+            contour_format: request
+                .context
+                .adapter()
+                .get_texture_format_features(crate::contours::FORMAT),
+            output_format: request.output_format,
+            config: setup.config,
+            factory: setup.factory,
+            post: setup.post,
+            ssao_requested: setup.ssao_requested,
+            ssr_requested: setup.ssr_requested,
+            ssao,
+            depth: depth_reuse::allocation(
+                device.features(),
+                setup.config,
+                setup.metadata.is_some(),
+            ),
+        },
+    )?;
     finish_renderer(&mut renderer, request, &setup.post, setup.config)?;
     Ok(renderer)
 }

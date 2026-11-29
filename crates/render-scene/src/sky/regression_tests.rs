@@ -24,7 +24,10 @@ fn physical_mesh_composition_preserves_depth_exposure_and_fog() {
     let twice = render(&context, &source, 2.0);
     assert!(unit.rgb(4).into_iter().all(f32::is_finite));
     for (actual, expected) in twice.rgb(4).into_iter().zip(unit.rgb(4)) {
-        assert!((actual - expected * 2.0).abs() < 0.005);
+        assert!(
+            (actual - expected).abs() < 0.005,
+            "the geometry applies no exposure: the tone stage owns it"
+        );
     }
     assert_eq!(unit.depth(4).to_bits(), 1.0_f32.to_bits());
     sky.meshes.clear();

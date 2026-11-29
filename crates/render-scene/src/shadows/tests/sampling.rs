@@ -249,7 +249,7 @@ fn gpu_retained_sampling_update_rekeys_caster_slope() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(&[[0, 0, 1_000]], 600_000, None);
-    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    let mut renderer = shadowed_hdr(&context, &source, settings()).unwrap();
     let original = capture_scene_shadowed(&context, &source, &view(), settings()).unwrap();
     let mut parts = fixture::effects_parts(600_000);
     parts.shadows = parts
@@ -264,13 +264,13 @@ fn gpu_retained_sampling_update_rekeys_caster_slope() {
         .set_effects(&SceneEffects::new(parts).unwrap())
         .unwrap();
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
-    let updated = render(&context, &mut renderer, &mut scheduler, &mut target);
+    let mut scheduler = HdrScheduler::new(&context, &source, &view());
+    let updated = scheduler.render(&mut renderer, &context, &view(), &mut target);
     assert_ne!(updated, original);
     assert_eq!(renderer.caster_slope_bits, 0.003_f32.to_bits());
     renderer.set_effects(source.effects().unwrap()).unwrap();
     assert_eq!(
-        render(&context, &mut renderer, &mut scheduler, &mut target),
+        scheduler.render(&mut renderer, &context, &view(), &mut target),
         original
     );
     assert_eq!(renderer.caster_slope_bits, 0.0_f32.to_bits());

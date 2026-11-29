@@ -110,9 +110,10 @@ fn geometry_observations_budget_limit_and_cancellation_preserve_submission() {
     let previous = gpu.statistics().terrain_geometry;
     assert!(!observed(&gpu).complete);
     assert!(observed(&gpu).drawn_coarse > 0);
-    let mut renderer = crate::compositor::FrameRenderer::new(context.device());
+    let mut scheduler = SceneScheduler::new(&context, target.viewport());
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    renderer
+    scheduler
+        .renderer
         .encoding()
         .encode_scene(
             context.device(),
@@ -122,8 +123,8 @@ fn geometry_observations_budget_limit_and_cancellation_preserve_submission() {
                 pipelines: &pipelines,
             },
             crate::compositor::ColorDepth {
-                color: &target.color_attachment(),
-                depth: &target.depth_attachment(),
+                color: &scheduler.color,
+                depth: &scheduler.depth,
             },
             frame,
         )

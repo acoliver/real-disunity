@@ -74,7 +74,9 @@ pub enum SceneCelestialComposition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneAtmosphere {
     pub celestial_composition: SceneCelestialComposition,
-    /// None uses scene exposure. Some selects an independent linear multiplier.
+    /// None draws celestial surfaces at unit scale. Some(m) scales them by m/1e6 before the
+    /// tone stage applies the scene exposure to the whole frame, so the scene exposure still
+    /// multiplies celestial surfaces on top of this value.
     pub celestial_exposure_micro: Option<u32>,
     pub background_depth_policy: SceneBackgroundDepthPolicy,
     /// None preserves the existing gradient or dome background.

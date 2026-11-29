@@ -2,7 +2,8 @@ use glam::Vec3;
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, simulation::SpriteTextures,
 };
-use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef};
+use worldrunner_render_post::{AttachmentView, ResourceRef};
+use worldrunner_render_scene::Viewport;
 use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
@@ -10,6 +11,7 @@ use worldrunner_render_scene::{
     device::{DeviceRequest, GpuContext},
     draw::SceneGpu,
     frame::FrameUniform,
+    offscreen::OffscreenTarget,
     renderer::ScenePipelines,
     simulation::WorldSceneContribution,
 };
@@ -98,11 +100,13 @@ fn capture_with_stages(
     samples: u32,
     contribution: &WorldSceneContribution,
 ) -> Capture {
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = FrameRenderer::with_output(
-        context.device(),
-        FrameConfig::new(size, format, samples),
-        format,
+    let mut renderer = FrameRenderer::hdr(
+        context,
+        size,
+        OffscreenTarget::COLOR_FORMAT,
+        samples,
+        worldrunner_render_post::ToneMap::Clamp,
+        None,
     )
     .unwrap();
     let support = renderer
@@ -141,10 +145,20 @@ fn capture_with_stages(
             FrameUniform::unlit(&contribution.view),
         )
         .unwrap();
-    renderer.encode_resolve(&mut encoder);
-    renderer.finish_timing(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
-    let image = read_image(context, &renderer, size);
+    let mut output = OffscreenTarget::new(
+        context.device(),
+        Viewport {
+            width: size[0],
+            height: size[1],
+        },
+    )
+    .unwrap();
+    renderer
+        .encode_output(&mut encoder, output.color_view())
+        .unwrap();
+    output.encode_readback(&mut encoder).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    let image = output.read_encoded(context, submission).unwrap().pixels;
     let expected = usize::from(support == worldrunner_render_post::TimingSupport::Supported);
     let passes =
         worldrunner_render_scene::test_support::take_timings(context.device(), expected, || {
@@ -155,21 +169,6 @@ fn capture_with_stages(
         .collect();
     Capture { image, passes }
 }
-fn read_image(context: &GpuContext, renderer: &FrameRenderer, size: [u32; 2]) -> Vec<u8> {
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    Readback::new(
-        context.device(),
-        FrameConfig::new(size, format, 1),
-        1_000_000,
-    )
-    .unwrap()
-    .read(
-        context.device(),
-        context.submission(),
-        renderer.targets().texture(),
-    )
-    .unwrap()
-}
 #[test]
 fn native_sprites_share_srgb_alpha_msaa_resize_and_unload() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -177,7 +176,7 @@ fn native_sprites_share_srgb_alpha_msaa_resize_and_unload() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -263,7 +262,7 @@ fn glyph_coverage_and_tint_alpha_reach_the_shared_srgb_target() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -296,7 +295,7 @@ fn native_global_lights_multiply_exact_gpu_pixels() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -516,7 +515,7 @@ fn per_texture_sampling_has_exact_pixels_and_default_output() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -555,7 +554,7 @@ fn texture_samplers_are_independent_within_one_frame() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -606,7 +605,7 @@ fn feature_off_pixels_and_stage_ids_remain_identical() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
@@ -661,7 +660,7 @@ fn authored_bilinear_selects_one_mip_and_unspecified_preserves_linear_mips() {
     for samples in [1, 4] {
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, samples),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, samples),
         )
         .unwrap();
         let mut gpu = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();

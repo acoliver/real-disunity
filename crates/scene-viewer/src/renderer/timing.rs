@@ -135,6 +135,7 @@ mod tests {
             passes: vec![crate::PassTiming {
                 pass_id,
                 duration_ns: None,
+                exclusive_ns: None,
             }],
         });
         assert_eq!(

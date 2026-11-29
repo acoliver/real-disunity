@@ -82,6 +82,7 @@ fn cameras_read_clear_lens_and_depth() {
             allow_msaa: true,
             allow_dynamic_resolution: false,
         },
+        target_texture: None,
         use_occlusion_culling: true,
     };
     assert_eq!(scene.camera(target(&scene)).unwrap(), expected);

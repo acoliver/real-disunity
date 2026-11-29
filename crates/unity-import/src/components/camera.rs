@@ -57,6 +57,10 @@ pub struct Camera {
     #[serde(flatten)]
     pub output: CameraOutput,
     pub use_occlusion_culling: bool,
+    /// The asset index of the render texture the camera draws into. Only a player plan holds
+    /// one; a scene plan refuses a camera with a target texture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_texture: Option<usize>,
 }
 
 impl Camera {
@@ -115,6 +119,7 @@ impl Scene {
             target_display: 0,
             output: CameraOutput::DEFAULT,
             use_occlusion_culling: true,
+            target_texture: None,
         })
     }
 

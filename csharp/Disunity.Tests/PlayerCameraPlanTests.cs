@@ -27,9 +27,11 @@ internal static class PlayerCameraPlanTests
         {
             PerspectiveCameraBuilds();
             OrthographicCameraKeepsItsLens();
+            TargetTextureIsThePlannedRenderTexture();
         }
         finally { DisunityHost.UnloadWorld(); }
         Console.WriteLine("PASS: a player plan builds a perspective camera with its field of view, mask, rect, display and flags");
+        Console.WriteLine("PASS: a plan camera that names a target texture draws into that planned render texture");
     }
 
     private static void PerspectiveCameraBuilds()
@@ -46,6 +48,22 @@ internal static class PlayerCameraPlanTests
         Ensure(camera.nearClipPlane == 0.5f && camera.farClipPlane == 500f && camera.depth == 2f, "clip planes and depth");
         Ensure(camera.targetDisplay == 1, $"target display {camera.targetDisplay}");
         Ensure(!camera.allowHDR && camera.allowMSAA && camera.allowDynamicResolution && !camera.useOcclusionCulling, "output flags and occlusion culling");
+    }
+
+    private static void TargetTextureIsThePlannedRenderTexture()
+    {
+        var target = new RenderTexture(64, 32, 0) { name = "Minimap Target" };
+        var camera = CameraJson(orthographic: false).TrimEnd().TrimEnd('}') + ""","target_texture":3}""";
+        var options = new SceneLoadOptions(typeof(PlayerCameraPlanTests).Assembly, _ => [])
+        {
+            ResourceAsset = index => index == 3 ? target : throw new InvalidOperationException($"asset {index} is not planned"),
+        };
+        using var loaded = DisunityHost.LoadScene(Plan(camera), options);
+        var drawn = loaded.Objects[0].GetComponent<Camera>()!;
+        Ensure(drawn.targetTexture == target, "the camera draws into the planned render texture");
+        using var plain = Load(CameraJson(orthographic: false));
+        Ensure(plain.Objects[0].GetComponent<Camera>()!.targetTexture is null, "a camera with no target texture draws to the screen");
+        EngineObject.Destroy(target);
     }
 
     private static void OrthographicCameraKeepsItsLens()

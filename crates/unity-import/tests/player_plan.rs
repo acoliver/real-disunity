@@ -480,6 +480,7 @@ fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
             allow_dynamic_resolution: true,
         },
         use_occlusion_culling: true,
+        target_texture: None,
     };
     assert_eq!(*camera, expected);
     let expected = Light3D {
@@ -539,16 +540,24 @@ fn camera_clear_flags_map_to_the_plan_and_skybox_does_not_fail() {
 }
 
 #[test]
-fn a_target_texture_is_left_out_and_listed() {
+fn a_scene_plan_lists_a_target_texture_it_cannot_hold_and_leaves_the_camera_on_the_screen() {
     let plan = plan_rig(
         camera_bytes(1, ptr(1, 77), 1),
         light_bytes(1, 0, null(), null()),
     )
     .unwrap();
-    assert_eq!(
-        plan.differences,
-        ["Rig: camera target texture is not built"]
+    let PlanComponent::Camera(camera) = &plan.objects[0].components[0] else {
+        panic!("the rig's camera: {:?}", plan.objects[0].components)
+    };
+    assert_eq!(camera.target_texture, None);
+    assert_eq!(plan.differences.len(), 1, "{:?}", plan.differences);
+    assert!(
+        plan.differences[0].starts_with("Rig: camera target texture "),
+        "{:?}",
+        plan.differences
     );
+    let json = serde_json::to_value(camera).unwrap();
+    assert!(json.get("target_texture").is_none(), "{json}");
 }
 
 #[test]

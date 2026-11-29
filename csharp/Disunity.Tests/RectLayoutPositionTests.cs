@@ -41,9 +41,32 @@ internal static class RectLayoutPositionTests
             var world = content.position;
             content.SetParent(holder, true);
             Same(world, content.position, "reparenting with the world position kept keeps the rectangle in place");
+            var anchored = content.anchoredPosition;
+            content.localRotation = Quaternion.Euler(0, 0, 10);
+            content.localScale = new Vector3(2, 2, 1);
+            Same2(anchored, content.anchoredPosition, "setting the rotation or scale keeps the anchored position");
+            LoadedRectKeepsItsAnchoredPosition();
             Console.WriteLine("PASS: a rectangle's local position, world position and corners follow its anchored position");
         }
         finally { DisunityHost.UnloadWorld(); }
+    }
+
+    /// <summary>A loaded rectangle keeps its serialized anchored position, whatever stale x and y its serialized local
+    /// position holds, and takes the serialized z.</summary>
+    private static void LoadedRectKeepsItsAnchoredPosition()
+    {
+        const string plan = """
+            {"scene":"level0","assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[],"differences":[],"objects":[
+            {"name":"Overlay","tag":"Untagged","layer":5,"active":true,"parent":null,"template":false,"position":[400,300,0],"rotation":[0,0,0,1],"scale":[1,1,1],
+             "rect":{"anchor_min":[0,0],"anchor_max":[0,0],"pivot":[0.5,0.5],"size_delta":[800,600],"anchored_position":[400,300]},"components":[
+            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":0,"sorting_order":0,"target_display":0}]},
+            {"name":"Score","tag":"Untagged","layer":5,"active":true,"parent":0,"template":false,"position":[-999,999,4],"rotation":[0,0,0,1],"scale":[1,1,1],
+             "rect":{"anchor_min":[0.5,1],"anchor_max":[0.5,1],"pivot":[0.5,1],"size_delta":[100,30],"anchored_position":[-120,-12]},"components":[]}]}
+            """;
+        using var loaded = DisunityHost.LoadScene(plan, new SceneLoadOptions(typeof(RectLayoutPositionTests).Assembly, _ => []));
+        var score = (RectTransform)loaded.Objects[1].transform;
+        Same2(new Vector2(-120, -12), score.anchoredPosition, "a loaded rectangle keeps its serialized anchored position");
+        Expect.Near(4, score.localPosition.z, "and takes its serialized z");
     }
 
     private static RectTransform Child(RectTransform parent)

@@ -172,6 +172,31 @@ fn the_headless_device_asks_for_the_storage_images_the_old_world_kernels_bind_wh
     );
 }
 
+/// The features the player's request is granted on an adapter that offers `offered`.
+fn granted(offered: wgpu::Features) -> wgpu::Features {
+    let budget = storage_budget::DEFAULT_BYTES;
+    let available = wgpu::Limits::default();
+    worldrunner_render_gpu::device::negotiate(
+        offered,
+        &available,
+        &device_requirements(budget, &available),
+    )
+    .unwrap()
+    .enabled_features
+}
+
+#[test]
+fn the_player_asks_for_a_32_bit_depth_format_with_stencil_where_offered() {
+    // A camera's 32-bit depth buffer has a stencil aspect only with this feature; Old World's
+    // main camera draws into one, and its hex grid tests the stencil its terrain writes.
+    let stencil = wgpu::Features::DEPTH32FLOAT_STENCIL8;
+    assert!(granted(stencil).contains(stencil));
+    assert!(
+        !granted(wgpu::Features::empty()).contains(stencil),
+        "an adapter without it still gets a device"
+    );
+}
+
 #[test]
 fn an_adapter_whose_buffers_are_smaller_than_the_budget_still_gets_a_device() {
     // The budget is a total, not a buffer: the device takes the adapter's largest buffer.

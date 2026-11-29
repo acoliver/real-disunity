@@ -98,8 +98,9 @@ fn storage_choice(adapter: &wgpu::Adapter, inputs: &PlayerStartupInputs) -> Choi
     storage_budget::choose(device_local, inputs.host_available_bytes)
 }
 
-/// The device the player asks for, headless or in a window: the default limits and block
-/// compression where offered, with buffers as large as the storage budget allows (the adapter's
+/// The device the player asks for, headless or in a window: the default limits, block
+/// compression and a 32-bit depth format with stencil where offered, with buffers as large as the
+/// storage budget allows (the adapter's
 /// own limit when that is less, since the budget does not need one buffer to hold it). It asks
 /// for the storage images in a stage that the scene's device asks for, [`storage_images_per_stage`],
 /// so a window's device and a headless one agree; two of the Old World's compute variants bind
@@ -110,9 +111,13 @@ pub(crate) fn device_requirements(budget: u64, available: &wgpu::Limits) -> Devi
     DeviceRequirements {
         // The player stores some textures block-compressed; a device without the feature leaves
         // them out by name. Unity filters its 32-bit float render textures; without
-        // FLOAT32_FILTERABLE they are read at the nearest texel instead.
+        // FLOAT32_FILTERABLE they are read at the nearest texel instead. A camera's 32-bit depth
+        // buffer has a stencil aspect only with DEPTH32FLOAT_STENCIL8; without it the draws'
+        // stencil tests and writes into that buffer are dropped (Old World's hex grid draws only
+        // where the terrain wrote its stencil value).
         optional_features: wgpu::Features::TEXTURE_COMPRESSION_BC
-            | wgpu::Features::FLOAT32_FILTERABLE,
+            | wgpu::Features::FLOAT32_FILTERABLE
+            | wgpu::Features::DEPTH32FLOAT_STENCIL8,
         required_limits: wgpu::Limits {
             max_buffer_size: budget
                 .max(default.max_buffer_size)

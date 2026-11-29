@@ -26,7 +26,7 @@ use crate::{
     player_compute::{decode_compute_shader, unplanned_reference as unplanned_compute_reference},
     player_files::PlayerFiles,
     player_materials::{
-        declared_vectors, decode_material, plan_material,
+        declared_colors, decode_material, plan_material,
         unplanned_reference as unplanned_material_reference,
     },
     player_plan::PlanSource,
@@ -57,9 +57,9 @@ pub(crate) struct ShaderDecl {
     /// with `/` separators, and the object's path id there.
     pub(crate) file: String,
     pub(crate) path_id: i64,
-    /// The properties the shader declares as vectors, which a material saves with its colors.
+    /// The properties the shader declares as colors, which a material saves with its vectors.
     /// The plan of the shader does not hold them; the plans of its materials use them.
-    pub(crate) vectors: BTreeSet<String>,
+    pub(crate) colors: BTreeSet<String>,
 }
 
 impl ShaderDecl {
@@ -145,7 +145,7 @@ pub(crate) fn decode_shader(
         .and_then(|open| open.decode(*path_id))
         .map_err(|error| error.to_string())?;
     let queue = shader_render_queue(&shader)?;
-    let vectors = declared_vectors(&shader);
+    let colors = declared_colors(&shader);
     let name = if shader.parsed.name.is_empty() {
         shader.name
     } else {
@@ -171,7 +171,7 @@ pub(crate) fn decode_shader(
         fallback: shader.parsed.fallback,
         file: file_name(&files.data_dir, file),
         path_id: *path_id,
-        vectors,
+        colors,
     })
 }
 
@@ -226,7 +226,7 @@ pub(crate) struct SceneSource {
     /// What the planned materials could not hold.
     pub(crate) differences: Vec<String>,
     /// The vector properties of each shader a material of the scene names, by shader.
-    vectors: BTreeMap<ObjectKey, BTreeSet<String>>,
+    colors: BTreeMap<ObjectKey, BTreeSet<String>>,
 }
 
 impl SceneSource {
@@ -237,23 +237,23 @@ impl SceneSource {
             assets: Vec::new(),
             planned: Vec::new(),
             differences: Vec::new(),
-            vectors: BTreeMap::new(),
+            colors: BTreeMap::new(),
         }
     }
 
-    /// The properties the shader `pptr` of a material in `owner` declares as vectors; none for no
-    /// shader or one that does not decode, whose material plans every property as a color.
-    fn declared_vectors(&mut self, owner: &Path, pptr: PPtr) -> BTreeSet<String> {
+    /// The properties the shader `pptr` of a material in `owner` declares as colors; none for no
+    /// shader or one that does not decode, whose material plans every property as a vector.
+    fn declared_colors(&mut self, owner: &Path, pptr: PPtr) -> BTreeSet<String> {
         let Ok(file) = self.files.referenced_file(owner, pptr) else {
             return BTreeSet::new();
         };
         let key = (file, pptr.path_id);
-        if !self.vectors.contains_key(&key) {
+        if !self.colors.contains_key(&key) {
             let declared = decode_shader(&mut self.files, &key)
-                .map_or_else(|_| BTreeSet::new(), |decl| decl.vectors);
-            self.vectors.insert(key.clone(), declared);
+                .map_or_else(|_| BTreeSet::new(), |decl| decl.colors);
+            self.colors.insert(key.clone(), declared);
         }
-        self.vectors[&key].clone()
+        self.colors[&key].clone()
     }
 
     pub(crate) fn files_mut(&mut self) -> &mut PlayerFiles {
@@ -298,7 +298,7 @@ impl SceneSource {
             |reference| self.material_reference(&key.0, reference),
             &mut found,
         );
-        planned.separate_vectors(&self.declared_vectors(&key.0, material.shader));
+        planned.separate_colors(&self.declared_colors(&key.0, material.shader));
         self.differences.append(&mut found);
         Ok(PlanAsset::Material { material: planned })
     }

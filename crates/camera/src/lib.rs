@@ -5,10 +5,12 @@ use std::time::Duration;
 mod controller_view;
 mod handedness;
 mod resolved;
+mod segment;
 pub use resolved::{
     CameraLens, CameraPose, CameraState, DepthConvention, Projection, ResolvedView, ScreenRay,
     ViewError, resolve,
 };
+pub use segment::{Segment, SegmentHit, TriangleHit};
 pub mod profile;
 pub use handedness::ViewHandedness;
 pub use profile::{

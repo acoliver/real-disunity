@@ -36,6 +36,19 @@ Camera construction uses f64 inputs and intermediate view/projection arithmetic,
 
 `screen_to_world` accepts finite continuous coordinates, including positions outside the viewport, with depth in `0..=1`. `contains_point` tests the six homogeneous clip planes. `screen_ray` unprojects the near/far planes and returns a unit forward ray originating on the near plane for either lens. Ray normalization and plane intersection use f64 intermediates so representable f32 clip distances and finite nonzero plane-normal scales do not overflow or underflow during normalization. `ScreenRay::intersect_plane` rejects parallel rays, nonfinite geometry and intersections behind the ray origin.
 
+## Segment queries
+
+`Segment::new(start, end)` takes two finite points in one world frame and returns `ViewError::InvalidWorldPoint` otherwise. A segment is finite: shapes beyond its end point are not hit, unlike `ScreenRay`. Each query returns the first point where the segment enters the shape, with `t` in `0..=1` along it.
+
+| Query | Contract |
+| --- | --- |
+| `intersect_sphere(center, radius)` | Solid sphere; surface contact counts. A start point inside gives `t = 0`. |
+| `intersect_aabb(min, max)` | Solid axis-aligned box (slab method); faces, edges and corners count. A start point inside gives `t = 0`. |
+| `intersect_triangle(a, b, c)` | Two-sided Moller-Trumbore; edges and corners count. Returns a `TriangleHit` with the winding normal `(b - a) x (c - a)` (vertices `a`, `b`, `c`) and a `front_face` flag, true when the segment travels against that normal. Parallel segments, including coplanar ones, and zero-area triangles do not hit. |
+| `closest_distance_to_point(point)` | Distance to the nearest point of the segment, ends included; suits conservative rejects. |
+
+A zero-length segment is a point: it hits a sphere or box when inside or on it (`t = 0`) and never hits a triangle. Shapes with non-finite coordinates, a negative radius or an inverted box are empty and return `None`.
+
 ## Controller adapters
 
 `FreeFlyCamera::camera_view` and `RtsCamera::camera_view` apply aspect, clip and FOV normalization and return a `CameraView` built by the common resolver. Inputs that cannot describe a finite invertible camera produce a NaN VP through this non-`Result` interface; `resolved_view(viewport, near, far)` returns the resolution error instead.

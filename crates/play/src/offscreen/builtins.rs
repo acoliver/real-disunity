@@ -18,6 +18,8 @@
 //! | `unity_MatrixV` | 2,785 fragment, 147 vertex |
 //! | `unity_MatrixVP` | 8,685 vertex, 39 fragment |
 //! | `_WorldSpaceCameraPos` (three floats) | 3,562 vertex, 2,809 fragment |
+//! | `unity_MatrixInvV` | 5 fragment |
+//! | `_ZBufferParams` (four floats) | 616 |
 //!
 //! Each holds what its words say: the matrix from the object to the world, its inverse, the
 //! world to camera matrix, the world to clip matrix and the camera's position in the world.
@@ -57,6 +59,19 @@
 //!   396).
 //! * `_WorldSpaceCameraPos` is the translation of the inverse of the view, with 0 in the fourth
 //!   component for a member of three floats to ignore.
+//! * `unity_MatrixInvV` is that inverse, left out when the view has none, as
+//!   `unity_WorldToObject` is for a singular object matrix. The captured `RomeTurn42` frame holds
+//!   exactly the inverse of its own `unity_MatrixV` at the same place the fog cloud draws, and
+//!   the cloud shader, the only one of the fifteen shaders at that frame
+//!   that reads it, takes its view ray's origin as the fourth column. With the identity it fell
+//!   back to, the ray started at the world origin instead of at the camera.
+//! * `_ZBufferParams` holds `(1 - f/n, f/n, 1/f - 1/n, 1/n)` for the projection's near plane `n`
+//!   and far plane `f`, the same two [`clip_planes`] gives `_ProjectionParams`. The captured
+//!   frame's `(-699, 700, -3.32857, 3.33334)` for planes 0.3 and 210 is exactly that, and the
+//!   game's own stages recover an eye distance as `1 / (depth * z + w)`, which reads 210 at the
+//!   stored depth 0 and 0.3 at 1. Play draws reversed depth (near maps to 1), so its `n` is the
+//!   projection's scale 1 rather than OpenGL's 0. A projection with no finite planes leaves it
+//!   missing, as it leaves `_ProjectionParams`.
 //! * `_MainLightPosition` and `_MainLightColor` (four floats each) come from the main light of the
 //!   snapshot's lights, the first directional one, the same light the retained scene follows
 //!   ([`add_main_light`]). The player's tables show the names in 3,340 and 2,604 variants; their
@@ -130,17 +145,14 @@
 //! leaves it zero. These are left to it, with the count of the player's 10,773 Vulkan variants
 //! that hold each (a variant holds a name once per buffer):
 //!
-//! * `_ZBufferParams` (616) and `_Time` (2,688): the names do not say what their four floats
-//!   hold, and the game's own arithmetic does not settle it. `_Time` is only multiplied by
-//!   authored speeds, so no rate follows; `_ZBufferParams` turns two depths into
-//!   `1 / (z * depth + w)`, subtracts them and divides by authored values, which fixes `z / w`
-//!   for the depth range but not the scale.
-//! * `unity_MatrixInvV` (5), `unity_MatrixInvVP` (4),
-//!   `unity_CameraProjection` (4), `unity_CameraInvProjection` (2), `unity_WorldToCamera` (4)
-//!   and `unity_CameraToWorld` (2): the words name the matrix, and each is too rare to be
-//!   evidence that the engine sets it in the way the common ones are set. The projection ones
-//!   would also need a choice between the engine layer's projection and the one adjusted for the
-//!   graphics API, which nothing here measures.
+//! * `_Time` (2,688): the name does not say what its four floats hold, and the game's own
+//!   arithmetic does not settle it. It is only multiplied by authored speeds, so no rate follows,
+//!   and the frame clock has no documented rate in this engine.
+//! * `unity_MatrixInvVP` (4), `unity_CameraProjection` (4), `unity_CameraInvProjection` (2),
+//!   `unity_WorldToCamera` (4) and `unity_CameraToWorld` (2): the words name the matrix, and each
+//!   is too rare to be evidence that the engine sets it in the way the common ones are set. The
+//!   projection ones would also need a choice between the engine layer's projection and the one
+//!   adjusted for the graphics API, which nothing here measures.
 //! * The other lighting and shadow values (the `LightShadows` buffer): they depend on shadow maps
 //!   and additional lights that no offscreen record carries.
 //!   `unity_SHAr` and the other spherical harmonics (1,040 variants) and `unity_SpecCube0_HDR`
@@ -169,6 +181,7 @@ use worldrunner_world_simulation::graphics::{CameraView, WorldLight};
 pub const OBJECT_TO_WORLD: &str = "unity_ObjectToWorld";
 pub const WORLD_TO_OBJECT: &str = "unity_WorldToObject";
 pub const VIEW: &str = "unity_MatrixV";
+pub const VIEW_INVERSE: &str = "unity_MatrixInvV";
 pub const VIEW_PROJECTION: &str = "unity_MatrixVP";
 pub const PROJECTION: &str = "glstate_matrix_projection";
 pub const CAMERA_POSITION: &str = "_WorldSpaceCameraPos";
@@ -176,6 +189,7 @@ pub const MAIN_LIGHT_POSITION: &str = "_MainLightPosition";
 pub const MAIN_LIGHT_COLOR: &str = "_MainLightColor";
 pub const ORTHO_PARAMS: &str = "unity_OrthoParams";
 pub const PROJECTION_PARAMS: &str = "_ProjectionParams";
+pub const Z_BUFFER_PARAMS: &str = "_ZBufferParams";
 pub const SCREEN_PARAMS: &str = "_ScreenParams";
 pub const WORLD_TRANSFORM_PARAMS: &str = "unity_WorldTransformParams";
 pub const SH_AR: &str = "unity_SHAr";
@@ -304,6 +318,21 @@ pub fn view_layer(
         layer.values.set(
             PROJECTION_PARAMS,
             PropertyValue::Vector([-1.0, near, far, far.recip()]),
+        );
+        layer.values.set(
+            Z_BUFFER_PARAMS,
+            PropertyValue::Vector([
+                1.0 - far / near,
+                far / near,
+                1.0 / far - 1.0 / near,
+                1.0 / near,
+            ]),
+        );
+    }
+    if world_to_camera.determinant().abs() > SINGULAR {
+        layer.values.set(
+            VIEW_INVERSE,
+            PropertyValue::Matrix(world_to_camera.inverse().to_cols_array()),
         );
     }
     if let Some([width, height]) = size.map(|size| size.map(pixels)) {

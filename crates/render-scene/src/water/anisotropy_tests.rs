@@ -108,7 +108,10 @@ fn render(context: &GpuContext, level: u16, grazing: bool, legacy: bool) -> Vec<
     encode_fixture(
         context,
         &mut renderer,
-        (&color, &depth),
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
         &frame(grazing),
         0.5,
     )

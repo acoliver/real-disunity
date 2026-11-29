@@ -206,7 +206,16 @@ fn production_absorption_matches_cpu_with_nonzero_scattering_at_every_supported_
         // Isolate absorption from the procedural normal's hemisphere weighting.
         frame.ambient_ground = frame.ambient_sky;
         frame.sun_irradiance = glam::Vec3::ZERO;
-        let encoder = encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5);
+        let encoder = encode_fixture(
+            &context,
+            &mut renderer,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &frame,
+            0.5,
+        );
         encoder.finish().submit().unwrap();
         let center = 16 * 32 + 16;
         let surface = read(&context, renderer.post_water_depth().unwrap().texture());
@@ -276,7 +285,16 @@ fn animation_changes_refraction_with_identical_scene_and_frame_slot() {
         for time in [0.0, 2.0] {
             renderer.select_frame_slot(0);
             renderer.set_frame_time(std::time::Duration::from_secs_f32(time));
-            let encoder = encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5);
+            let encoder = encode_fixture(
+                &context,
+                &mut renderer,
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                &frame,
+                0.5,
+            );
             encoder.finish().submit().unwrap();
             let snapshot = &renderer.snapshots.as_ref().unwrap()[0];
             upload_snapshot(&context, &snapshot.color, &colors, 8);

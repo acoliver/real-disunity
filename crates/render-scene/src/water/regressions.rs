@@ -279,7 +279,16 @@ fn malformed_water_plans_return_errors_before_preparation_or_uploads() {
     )
     .unwrap();
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
-    let encoder = encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5);
+    let encoder = encode_fixture(
+        &context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame,
+        0.5,
+    );
     encoder.finish().submit().unwrap();
     draw_water_slot(&context, &renderer, 0);
     let before = read(&context, renderer.targets().texture());

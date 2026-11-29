@@ -63,10 +63,19 @@ fn water_fog_composes_only_the_camera_segment_at_every_supported_sample_count() 
             )
             .unwrap(),
         );
-        encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5)
-            .finish()
-            .submit()
-            .unwrap();
+        encode_fixture(
+            &context,
+            &mut renderer,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &frame,
+            0.5,
+        )
+        .finish()
+        .submit()
+        .unwrap();
         let output = read(&context, renderer.targets().texture());
         let center = (16 * 32 + 16) * 8;
         // Opaque absorption leaves the fog colour 0.25 (mix of f32 values stored as half).
@@ -141,10 +150,19 @@ fn sh9_diffuse_reaches_water_scattering_at_every_supported_sample_count() {
         }
         frame.diffuse_environment =
             SceneDiffuseEnvironment::Sh9(SceneSh9::new(coefficients).unwrap());
-        encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5)
-            .finish()
-            .submit()
-            .unwrap();
+        encode_fixture(
+            &context,
+            &mut renderer,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &frame,
+            0.5,
+        )
+        .finish()
+        .submit()
+        .unwrap();
         let output = read(&context, renderer.targets().texture());
         let center = (16 * 32 + 16) * 8;
         for (channel, expected) in [0.125, 0.25, 0.0].into_iter().enumerate() {

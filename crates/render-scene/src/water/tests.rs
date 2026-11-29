@@ -56,7 +56,7 @@ mod vertex_seed_tests;
 mod wind_clock_tests;
 
 use super::*;
-use crate::{CameraPose, SceneView, Viewport, device::GpuContext};
+use crate::{CameraPose, SceneView, Viewport, compositor::ColorDepth, device::GpuContext};
 use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_post::{FrameConfig, Readback, ToneMap};
 
@@ -143,7 +143,16 @@ fn gpu_snapshots_preserve_opaque_hdr_for_overlapping_slots_at_every_supported_sa
             } else {
                 2.0
             }));
-            let encoder = encode_fixture(&context, &mut renderer, (&color, &depth), &frame, red);
+            let encoder = encode_fixture(
+                &context,
+                &mut renderer,
+                ColorDepth {
+                    color: &color,
+                    depth: &depth,
+                },
+                &frame,
+                red,
+            );
             submissions.push(encoder.finish().submit().unwrap());
         }
         wait(context.device());
@@ -165,11 +174,11 @@ fn gpu_snapshots_preserve_opaque_hdr_for_overlapping_slots_at_every_supported_sa
 fn encode_fixture(
     context: &GpuContext,
     renderer: &mut crate::compositor::FrameRenderer,
-    attachments: (&AttachmentView, &AttachmentView),
+    attachments: ColorDepth<'_>,
     frame: &FrameUniform,
     red: f64,
 ) -> worldrunner_render_gpu::submission::RecordingFrame {
-    let (color, depth) = attachments;
+    let ColorDepth { color, depth } = attachments;
     let mut pass = PassDeclaration::new(PassSlot::Opaque);
     let mut attachment = crate::compositor::attachment(color.resource(), color, false);
     attachment.load = AttachmentLoad::ClearColor(wgpu::Color {

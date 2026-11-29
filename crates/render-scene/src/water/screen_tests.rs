@@ -79,10 +79,19 @@ fn screen_renderer(
     )
     .unwrap();
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
-    encode_fixture(context, &mut renderer, (&color, &depth), &frame, 0.0)
-        .finish()
-        .submit()
-        .unwrap();
+    encode_fixture(
+        context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame,
+        0.0,
+    )
+    .finish()
+    .submit()
+    .unwrap();
     renderer
 }
 

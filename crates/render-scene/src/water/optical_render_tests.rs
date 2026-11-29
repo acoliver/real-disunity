@@ -27,7 +27,16 @@ fn renderer(
     .unwrap();
     renderer.select_frame_slot(1);
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
-    let encoder = encode_fixture(context, &mut renderer, (&color, &depth), &frame, 0.25);
+    let encoder = encode_fixture(
+        context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame,
+        0.25,
+    );
     encoder.finish().submit().unwrap();
     wait(context.device());
     renderer

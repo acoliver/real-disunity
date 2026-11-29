@@ -209,7 +209,10 @@ fn compare_occlusion(
         &screen.uniform,
         &legacy[0],
         raw,
-        (screen.settings.filter, screen.settings.receiver),
+        kernels::FilterPolicy {
+            filter: screen.settings.filter,
+            receiver: screen.settings.receiver,
+        },
         &mut filters,
     );
     for stage in filters {

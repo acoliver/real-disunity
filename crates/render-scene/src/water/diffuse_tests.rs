@@ -53,10 +53,19 @@ fn prepared_sun_water_diffuse_matches_independent_cpu() {
     ] {
         let mut frame = prepared_frame(true);
         frame.specular_convention.roughness = roughness;
-        encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5)
-            .finish()
-            .submit()
-            .unwrap();
+        encode_fixture(
+            &context,
+            &mut renderer,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &frame,
+            0.5,
+        )
+        .finish()
+        .submit()
+        .unwrap();
         let bytes = read(&context, renderer.targets().texture());
         for (channel, (albedo, sun)) in [(0.25f64, 0.5), (0.5, 1.0), (0.75, 2.0)]
             .into_iter()

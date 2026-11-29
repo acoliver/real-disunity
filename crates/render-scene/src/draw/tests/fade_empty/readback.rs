@@ -1,4 +1,5 @@
 use super::*;
+use crate::draw::compaction::SelectionView;
 use crate::draw::lod_material::FixedSink;
 use crate::draw::object_runtime::PreparedSink;
 use crate::pipeline::PipelineKey;
@@ -168,6 +169,10 @@ pub(super) fn capture(
         })
         .collect();
     let shadow = setup.shadow.as_ref().map(|_| (0, frame.view_projection));
+    let view = |shadow_matrix| SelectionView {
+        shadow_matrix,
+        frame: &frame,
+    };
     let mut selected = (*gpu.select_objects(shadow, &frame)).clone();
     if cull == Cull::ForceEmpty {
         selected.ranges.clear();
@@ -197,7 +202,7 @@ pub(super) fn capture(
         if let Some(pipelines) = &setup.shadow {
             let materials = gpu.objects.material_groups(device);
             let mut sink = FixedSink::new(&mut pass, pipelines, &materials);
-            gpu.record_selection(&mut sink, (shadow, &frame), &selected.ranges)
+            gpu.record_selection(&mut sink, view(shadow), &selected.ranges)
                 .total()
         } else {
             let mut scratch = gpu.sink_scratch.borrow_mut();
@@ -208,7 +213,7 @@ pub(super) fn capture(
                 &mut scratch,
             );
             let total = gpu
-                .record_selection(&mut sink, (None, &frame), &selected.ranges)
+                .record_selection(&mut sink, view(None), &selected.ranges)
                 .total();
             sink.finish();
             total

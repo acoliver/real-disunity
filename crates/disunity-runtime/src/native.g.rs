@@ -66,6 +66,12 @@ pub struct DisunityUiVertex {
     pub g: f32,
     pub b: f32,
     pub a: f32,
+    pub uv0_z: f32,
+    pub uv0_w: f32,
+    pub uv1_x: f32,
+    pub uv1_y: f32,
+    pub uv1_z: f32,
+    pub uv1_w: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

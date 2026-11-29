@@ -3,6 +3,8 @@
 mod geometry;
 mod output;
 pub(crate) mod receiver;
+#[cfg(test)]
+mod test_hooks;
 use crate::{frame::FrameUniform, renderer::ScenePipelines};
 pub(crate) use geometry::pipelines;
 #[cfg(test)]
@@ -12,6 +14,8 @@ pub(crate) use geometry::sources;
 #[cfg(test)]
 pub(crate) use output::single_fragment;
 pub(crate) use output::{MERGED_MARKER, MetadataOutput};
+#[cfg(test)]
+pub(crate) use test_hooks::record_pass;
 use worldrunner_render_plan::SceneSsao;
 use worldrunner_render_post::{FrameError, PrepareContext};
 
@@ -106,12 +110,7 @@ impl SceneMetadata {
         let (pipelines, group) = geometry::pipelines(device, &uniform, MetadataOutput::Normal);
         let (normals, depth) = source_textures(device, size)?;
         let passes = crate::ssao::passes::ScreenPasses::new(
-            device,
-            size,
-            &uniform,
-            (&depth, &normals),
-            settings,
-            neutral,
+            device, size, &uniform, &depth, &normals, settings, neutral,
         );
         let ambient =
             crate::ssao::receiver::group(device, &passes.filtered, &uniform, settings.receiver);
@@ -238,8 +237,4 @@ fn source_textures(
 #[cfg(test)]
 thread_local! {
     pub(crate) static EXECUTED_PASSES: std::cell::RefCell<Vec<worldrunner_render_post::PassSlot>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-#[cfg(test)]
-pub(crate) fn record_pass(slot: worldrunner_render_post::PassSlot) {
-    EXECUTED_PASSES.with_borrow_mut(|passes| passes.push(slot));
 }

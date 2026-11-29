@@ -47,7 +47,7 @@ fn camera_sources() -> Vec<String> {
     ]
     .into_iter()
     .map(|layout| {
-        let source = crate::shadows::receiver_sources(true, true, true).0;
+        let source = crate::shadows::receiver_sources(true, true, true).object;
         crate::scene_metadata::receiver::consumer_source(&source, layout, false)
     });
     sources

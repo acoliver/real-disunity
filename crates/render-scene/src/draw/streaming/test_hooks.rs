@@ -64,3 +64,18 @@ impl SceneGpu {
             .map_or_else(Vec::new, |streaming| streaming.geometry.buffers())
     }
 }
+
+pub(crate) fn record_preparation(prepared: &Prepared, uploads: usize) {
+    super::super::STREAMING_PREPARATIONS.with_borrow_mut(|observations| {
+        if let Some(observations) = observations {
+            observations.push(super::super::StreamingPreparation {
+                buffers: prepared
+                    .residents
+                    .iter()
+                    .map(|(_, lod)| (lod.vertices.clone(), lod.indices.clone()))
+                    .collect(),
+                uploads,
+            });
+        }
+    });
+}

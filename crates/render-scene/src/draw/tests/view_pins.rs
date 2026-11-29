@@ -4,7 +4,8 @@
 //! earlier pose, and a cascade changes its matrix.
 use super::compaction::{Rig, cards, pose_at, unlit};
 use super::*;
-use glam::{Mat4, Vec3};
+use crate::draw::ShadowCascade;
+use glam::Vec3;
 
 /// Numbers distinct texts in order of first appearance. A key's text holds matrix bits that
 /// libm differences can change between platforms, so the pins record which keys are equal.
@@ -30,7 +31,7 @@ fn fnv(text: &str) -> u64 {
 }
 
 /// A cascade whose map looks down at the cards, shifted sideways by `shift` metres.
-fn cascade(index: u32, shift: f32) -> (u32, Mat4) {
+fn cascade(index: u32, shift: f32) -> ShadowCascade {
     let projection = glam::camera::rh::proj::directx::orthographic(
         -4.0 + shift,
         4.0 + shift,
@@ -44,7 +45,10 @@ fn cascade(index: u32, shift: f32) -> (u32, Mat4) {
         Vec3::new(0.2, 0.3, -1.0).normalize(),
         Vec3::Z,
     );
-    (index, projection * view)
+    ShadowCascade {
+        index,
+        matrix: projection * view,
+    }
 }
 
 fn rebuilds(gpu: &SceneGpu) -> usize {

@@ -289,7 +289,13 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiVertex>("g").ToInt32() != 24) throw new InvalidOperationException("DisunityUiVertex.g offset");
         if (Marshal.OffsetOf<DisunityUiVertex>("b").ToInt32() != 28) throw new InvalidOperationException("DisunityUiVertex.b offset");
         if (Marshal.OffsetOf<DisunityUiVertex>("a").ToInt32() != 32) throw new InvalidOperationException("DisunityUiVertex.a offset");
-        if (Marshal.SizeOf<DisunityUiVertex>() != 36 || typeof(DisunityUiVertex).GetFields().Length != 9) throw new InvalidOperationException("DisunityUiVertex layout");
+        if (Marshal.OffsetOf<DisunityUiVertex>("uv0_z").ToInt32() != 36) throw new InvalidOperationException("DisunityUiVertex.uv0_z offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("uv0_w").ToInt32() != 40) throw new InvalidOperationException("DisunityUiVertex.uv0_w offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("uv1_x").ToInt32() != 44) throw new InvalidOperationException("DisunityUiVertex.uv1_x offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("uv1_y").ToInt32() != 48) throw new InvalidOperationException("DisunityUiVertex.uv1_y offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("uv1_z").ToInt32() != 52) throw new InvalidOperationException("DisunityUiVertex.uv1_z offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("uv1_w").ToInt32() != 56) throw new InvalidOperationException("DisunityUiVertex.uv1_w offset");
+        if (Marshal.SizeOf<DisunityUiVertex>() != 60 || typeof(DisunityUiVertex).GetFields().Length != 15) throw new InvalidOperationException("DisunityUiVertex layout");
         if (Marshal.OffsetOf<DisunityUiGraphicInfo>("texture").ToInt32() != 0) throw new InvalidOperationException("DisunityUiGraphicInfo.texture offset");
         if (Marshal.OffsetOf<DisunityUiGraphicInfo>("vertex_count").ToInt32() != 8) throw new InvalidOperationException("DisunityUiGraphicInfo.vertex_count offset");
         if (Marshal.OffsetOf<DisunityUiGraphicInfo>("index_count").ToInt32() != 12) throw new InvalidOperationException("DisunityUiGraphicInfo.index_count offset");
@@ -761,6 +767,30 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiDraw>("padding").ToInt32() != 156) throw new InvalidOperationException("DisunityUiDraw.padding offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("material").ToInt32() != 160) throw new InvalidOperationException("DisunityUiDraw.material offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("material_generation").ToInt32() != 168) throw new InvalidOperationException("DisunityUiDraw.material_generation offset");
-        if (Marshal.SizeOf<DisunityUiDraw>() != 176 || typeof(DisunityUiDraw).GetFields().Length != 40) throw new InvalidOperationException("DisunityUiDraw layout");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_0_uv0_z").ToInt32() != 176) throw new InvalidOperationException("DisunityUiDraw.corner_0_uv0_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_0_uv0_w").ToInt32() != 180) throw new InvalidOperationException("DisunityUiDraw.corner_0_uv0_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_0_uv1_x").ToInt32() != 184) throw new InvalidOperationException("DisunityUiDraw.corner_0_uv1_x offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_0_uv1_y").ToInt32() != 188) throw new InvalidOperationException("DisunityUiDraw.corner_0_uv1_y offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_0_uv1_z").ToInt32() != 192) throw new InvalidOperationException("DisunityUiDraw.corner_0_uv1_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_0_uv1_w").ToInt32() != 196) throw new InvalidOperationException("DisunityUiDraw.corner_0_uv1_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_1_uv0_z").ToInt32() != 200) throw new InvalidOperationException("DisunityUiDraw.corner_1_uv0_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_1_uv0_w").ToInt32() != 204) throw new InvalidOperationException("DisunityUiDraw.corner_1_uv0_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_1_uv1_x").ToInt32() != 208) throw new InvalidOperationException("DisunityUiDraw.corner_1_uv1_x offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_1_uv1_y").ToInt32() != 212) throw new InvalidOperationException("DisunityUiDraw.corner_1_uv1_y offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_1_uv1_z").ToInt32() != 216) throw new InvalidOperationException("DisunityUiDraw.corner_1_uv1_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_1_uv1_w").ToInt32() != 220) throw new InvalidOperationException("DisunityUiDraw.corner_1_uv1_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_2_uv0_z").ToInt32() != 224) throw new InvalidOperationException("DisunityUiDraw.corner_2_uv0_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_2_uv0_w").ToInt32() != 228) throw new InvalidOperationException("DisunityUiDraw.corner_2_uv0_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_2_uv1_x").ToInt32() != 232) throw new InvalidOperationException("DisunityUiDraw.corner_2_uv1_x offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_2_uv1_y").ToInt32() != 236) throw new InvalidOperationException("DisunityUiDraw.corner_2_uv1_y offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_2_uv1_z").ToInt32() != 240) throw new InvalidOperationException("DisunityUiDraw.corner_2_uv1_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_2_uv1_w").ToInt32() != 244) throw new InvalidOperationException("DisunityUiDraw.corner_2_uv1_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv0_z").ToInt32() != 248) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv0_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv0_w").ToInt32() != 252) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv0_w offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_x").ToInt32() != 256) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_x offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_y").ToInt32() != 260) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_y offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_z").ToInt32() != 264) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_z offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("corner_3_uv1_w").ToInt32() != 268) throw new InvalidOperationException("DisunityUiDraw.corner_3_uv1_w offset");
+        if (Marshal.SizeOf<DisunityUiDraw>() != 272 || typeof(DisunityUiDraw).GetFields().Length != 64) throw new InvalidOperationException("DisunityUiDraw layout");
     }
 }

@@ -54,7 +54,8 @@ struct Maps {
 fn capture(
     rig: &mut Rig<'_>,
     live: &crate::object::program::Context,
-    (cascade, group): ((u32, Mat4), &wgpu::BindGroup),
+    cascade: crate::draw::ShadowCascade,
+    group: &wgpu::BindGroup,
 ) -> Maps {
     let context = rig.context;
     let target = Target {
@@ -95,7 +96,10 @@ fn object_casters_write_the_depth_of_the_cascades_that_cover_cards() {
     let adapter = context.adapter().get_info().name;
     let mut compared = 0;
     for (index, (matrix, name, covers)) in cascades().into_iter().enumerate() {
-        let cascade = (u32::try_from(index).unwrap(), matrix);
+        let cascade = crate::draw::ShadowCascade {
+            index: u32::try_from(index).unwrap(),
+            matrix,
+        };
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
             context.queue(),
@@ -104,7 +108,7 @@ fn object_casters_write_the_depth_of_the_cascades_that_cover_cards() {
             &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
         );
         let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
-        let Maps { drawn, untouched } = capture(&mut rig, &live, (cascade, &group));
+        let Maps { drawn, untouched } = capture(&mut rig, &live, cascade, &group);
         if covers {
             assert!(drawn != untouched, "caster-{name}: no card reached the map");
         } else {
@@ -163,9 +167,14 @@ fn ribbon_map(
         &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
     );
     let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
-    capture(&mut rig, &live, ((0, matrix), &group))
-        .drawn
-        .swap_remove(0)
+    capture(
+        &mut rig,
+        &live,
+        crate::draw::ShadowCascade { index: 0, matrix },
+        &group,
+    )
+    .drawn
+    .swap_remove(0)
 }
 
 /// Skinned objects cast through the caster programs: at the rest pose the map is the rigid
@@ -218,10 +227,12 @@ fn recorded_casters(
         .flush_instances_encoded(device, &mut encoder)
         .unwrap();
     let mut tally = super::super::cost_tests::Tally::default();
-    drop(
-        rig.gpu
-            .draw_casters_prepared(&mut tally, &group, &live, (0, matrix)),
-    );
+    drop(rig.gpu.draw_casters_prepared(
+        &mut tally,
+        &group,
+        &live,
+        crate::draw::ShadowCascade { index: 0, matrix },
+    ));
     encoder.finish().submit().unwrap();
     tally.0
 }

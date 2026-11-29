@@ -18,6 +18,8 @@ pub struct UiGraphicQuad {
     pub uv_rect: [f32; 4],
     /// The renderer's colour times the quad's vertex colour times the inherited alpha.
     pub color: [f32; 4],
+    /// The extra texture coordinates of each corner, in the order of `corners`.
+    pub extra_uv: [super::UiExtraUv; 4],
 }
 
 /// What one canvas renderer draws.
@@ -101,16 +103,18 @@ fn graphic(
             let world = quad
                 .positions
                 .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p)));
-            let (world, uv_rect) =
-                match clip.map_or(Clipped::Whole, |c| c.clip(world, quad.uv_rect)) {
-                    Clipped::Whole => (world, quad.uv_rect),
-                    Clipped::Outside => return None,
-                    Clipped::Cut(world, uv_rect) => (world, uv_rect),
-                };
+            let (world, uv_rect, extra_uv) = match clip.map_or(Clipped::Whole, |c| {
+                c.clip(world, quad.uv_rect, quad.extra_uv)
+            }) {
+                Clipped::Whole => (world, quad.uv_rect, quad.extra_uv),
+                Clipped::Outside => return None,
+                Clipped::Cut(world, uv_rect, extra_uv) => (world, uv_rect, extra_uv),
+            };
             Some(UiGraphicQuad {
                 corners: world.map(|p| rect.drawn_world_point(p).to_array()),
                 uv_rect,
                 color: std::array::from_fn(|i| tint[i] * quad.color[i]),
+                extra_uv,
             })
         })
         .collect();
@@ -199,6 +203,7 @@ pub fn append_graphics(
                 corners: [a.position, b.position, c.position, c.position],
                 uv_rect: [a.uv[0], 1. - c.uv[1], c.uv[0], 1. - a.uv[1]],
                 color: a.color,
+                extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
             });
         }
         for quad in graphic.quads {

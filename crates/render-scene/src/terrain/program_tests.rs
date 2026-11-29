@@ -108,7 +108,7 @@ fn screen_groups_are_recognized_from_the_terrain_source_of_their_context() {
     assert_eq!(Screen::of(&ambient), Some(Screen::Ambient));
     assert_eq!(Screen::of(crate::shader::TERRAIN_WGSL), None);
     for output in [MetadataOutput::Normal, MetadataOutput::Merged] {
-        assert_eq!(Screen::of(&sources(output).1), Some(Screen::Camera));
+        assert_eq!(Screen::of(&sources(output).terrain), Some(Screen::Camera));
     }
     let replay = crate::ssr::forward::replay_source(&ambient, true);
     assert_eq!(Screen::of(&replay), Some(Screen::Reflection));
@@ -147,7 +147,8 @@ fn receiver_terrain_programs_load_payload_in_every_surface_and_depth_policy() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let layout = crate::shadows::water_layout(context.device());
-    let (object, terrain) = crate::shadows::receiver_sources(true, true, true);
+    let crate::shader::ForwardSourceSet { object, terrain } =
+        crate::shadows::receiver_sources(true, true, true);
     let screen = crate::ssr::forward::layout(context.device());
     let built = crate::renderer::ScenePipelines::with_screen_space(
         context.device(),

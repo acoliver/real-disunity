@@ -167,17 +167,6 @@ impl ReadbackLayout {
             width_bytes: host_size(width_bytes)?,
         })
     }
-
-    #[cfg(test)]
-    fn unpad(&self, bytes: &[u8]) -> Result<Vec<u8>, OffscreenError> {
-        worldrunner_render_post::unpad_rows(
-            self.bytes_per_row,
-            self.width_bytes,
-            self.viewport.height,
-            bytes,
-        )
-        .map_err(output_error)
-    }
 }
 
 /// Retained colour, depth and three independent staging slots for repeated captures.
@@ -463,15 +452,6 @@ impl OffscreenTarget {
     }
 }
 
-#[cfg(test)]
-fn wait_for_map(
-    deadline: Instant,
-    poll: impl FnOnce(Duration) -> Result<wgpu::PollStatus, wgpu::PollError>,
-    receive: impl FnOnce(Duration) -> Result<Result<(), wgpu::BufferAsyncError>, mpsc::RecvTimeoutError>,
-) -> Result<(), OffscreenError> {
-    worldrunner_render_post::wait_for_map(deadline, poll, receive).map_err(output_error)
-}
-
 fn output_error(error: ReadbackError) -> OffscreenError {
     match error {
         ReadbackError::Poll(error) => OffscreenError::Poll(error),
@@ -511,5 +491,9 @@ pub fn capture_scene(
     target.render(context, &mut gpu, &pipelines)
 }
 
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+use test_hooks::wait_for_map;
 #[cfg(test)]
 mod tests;

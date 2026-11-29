@@ -76,12 +76,12 @@ mod tests {
         sources.push(("shadow caster", crate::shadows::caster_source()));
         sources.push((
             "metadata prepass",
-            crate::scene_metadata::sources(crate::scene_metadata::MetadataOutput::Normal).0,
+            crate::scene_metadata::sources(crate::scene_metadata::MetadataOutput::Normal).object,
         ));
         for (ssao, reflection) in [(false, false), (true, false), (false, true), (true, true)] {
             sources.push((
                 "shadow receiver",
-                crate::shadows::receiver_sources(ssao, reflection, false).0,
+                crate::shadows::receiver_sources(ssao, reflection, false).object,
             ));
         }
         sources

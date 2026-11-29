@@ -227,7 +227,8 @@ impl PreparedObjects {
     pub(crate) fn pipeline(
         &self,
         context: &Context,
-        (index, material): (usize, usize),
+        index: usize,
+        material: usize,
         geometry: GeometryLayout,
     ) -> Result<Rc<PreparedPipeline>, ProgramError> {
         #[cfg(test)]
@@ -245,7 +246,7 @@ impl PreparedObjects {
                 device: context.device(),
                 authority: &self.authority,
             },
-            |runtime| self.prepare(runtime, context, (index, material), geometry),
+            |runtime| self.prepare(runtime, context, index, material, geometry),
         )?;
         let made = Rc::new(made);
         self.pipelines
@@ -276,8 +277,8 @@ impl PreparedObjects {
             return Ok(());
         }
         for &(index, material, geometry) in pairs.iter() {
-            let recorded = self.recorded_as(context, index, material);
-            self.pipeline(context, recorded, geometry)?;
+            let (recorded_index, recorded_material) = self.recorded_as(context, index, material);
+            self.pipeline(context, recorded_index, recorded_material, geometry)?;
         }
         let mut prepared = self.prepared.borrow_mut();
         prepared.retain(|list| list.id != id && list.context.alive());
@@ -319,7 +320,8 @@ impl PreparedObjects {
         &self,
         runtime: &mut ProgramRuntime,
         context: &Context,
-        (index, material): (usize, usize),
+        index: usize,
+        material: usize,
         geometry: GeometryLayout,
     ) -> Result<PreparedPipeline, ProgramError> {
         let key = PipelineKey::ALL[index];

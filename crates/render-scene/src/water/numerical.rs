@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 struct PerSample(wgpu::RenderPipeline);
@@ -107,7 +108,10 @@ fn production_snapshots_average_distinct_samples_and_select_nearest_depth() {
         .encode_frame(
             context.device(),
             &mut encoder,
-            (&[source, output], &[color, depth]),
+            PassPlan {
+                passes: &[source, output],
+                views: &[color, depth],
+            },
             None,
             &mut [
                 BorrowedFeature {
@@ -119,7 +123,10 @@ fn production_snapshots_average_distinct_samples_and_select_nearest_depth() {
                     prepared: &mut probe,
                 },
             ],
-            &(frame, None),
+            FrameInput {
+                uniform: frame,
+                shadow: None,
+            },
         )
         .unwrap();
     encoder.finish().submit().unwrap();

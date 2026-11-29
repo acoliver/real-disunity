@@ -10,6 +10,10 @@ use super::placement::{self, BatchShape, largest_relief};
 use super::{Bounds, MeshSelection};
 use crate::instances::slot_bounds::{Node, SlotBounds};
 use crate::instances::{InstanceHandle, Instances};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(in crate::draw) use test_hooks::caster_matrix;
 
 /// Caster bounds of a visible shadow-casting placement, before any view's relief stretch.
 pub(in crate::draw) fn caster_placement(
@@ -97,7 +101,9 @@ impl<'a> CasterScan<'a> {
             Batches { casters, all }
         });
         let near = fit_near(
-            (&batches.casters, roots, batches.all),
+            &batches.casters,
+            roots,
+            batches.all,
             receiver,
             terrain.map_or(0.0, |bounds| caster_near(bounds, receiver)),
             heap,
@@ -125,17 +131,6 @@ fn collect_roots(casters: &[Casters<'_>], roots: &mut Vec<Root>) -> Option<Bound
         }
     }
     all
-}
-
-/// The fit of one receiver against every caster, with nothing reused from another fit.
-#[cfg(test)]
-pub(in crate::draw) fn caster_matrix(
-    instances: &Instances,
-    meshes: &[MeshSelection],
-    terrain: Option<Bounds>,
-    receiver: Mat4,
-) -> Mat4 {
-    CasterScan::new(instances, meshes, &mut FitScratch::default()).matrix(terrain, receiver)
 }
 
 /// One batch's placements and refreshed bounds.
@@ -214,7 +209,9 @@ fn is_negative_zero(value: f32) -> bool {
 /// minimum after a `-0.0` reach takes its sign from the order of `f32::min` calls, so that case
 /// repeats the scan in batch and slot order.
 fn fit_near(
-    (casters, roots, all): (&[Casters<'_>], &[Root], Option<Bounds>),
+    casters: &[Casters<'_>],
+    roots: &[Root],
+    all: Option<Bounds>,
     receiver: Mat4,
     start: f32,
     heap: &mut BinaryHeap<Candidate>,
@@ -305,10 +302,8 @@ mod tests {
         let mut bounds = SlotBounds::default();
         let mut next = boxes.iter();
         bounds.refresh(
-            (
-                &[0.0_f32.to_bits()],
-                &crate::instances::slot_bounds::Shape::default(),
-            ),
+            &[0.0_f32.to_bits()],
+            &crate::instances::slot_bounds::Shape::default(),
             (0..boxes.len()).map(|slot| (slot, &transform)),
             |_, stored, _| stored[0] = *next.next().unwrap(),
         );
@@ -334,7 +329,9 @@ mod tests {
         let mut roots = Vec::new();
         let all = collect_roots(casters, &mut roots);
         fit_near(
-            (casters, &roots, all),
+            casters,
+            &roots,
+            all,
             receiver,
             start,
             &mut BinaryHeap::new(),

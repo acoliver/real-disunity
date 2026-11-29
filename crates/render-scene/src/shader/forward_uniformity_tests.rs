@@ -151,7 +151,7 @@ fn forward_term_captures_have_no_derivatives_after_card_rejection() {
             CaptureTerm::EnvironmentSpecular,
             CaptureTerm::SunSpecular,
         ] {
-            let object = term_sources(crate::shadows::capture_sources(shadowed), term).0;
+            let object = term_sources(crate::shadows::capture_sources(shadowed), term).object;
             let ambient = crate::ssao::ambient_source(&object);
             let reflection = crate::ssr::forward::replay_source(&ambient, false);
             for source in [object, ambient, reflection] {
@@ -174,14 +174,16 @@ fn forward_term_captures_have_no_derivatives_after_card_rejection() {
 #[test]
 fn forward_card_rejection_precedes_auxiliary_and_lighting_without_late_derivatives() {
     for shadowed in [false, true] {
-        let source = crate::shadows::capture_sources(shadowed).0;
+        let source = crate::shadows::capture_sources(shadowed).object;
         assert!(
             source.contains("fn scene_card_shade("),
             "staged card shading is missing"
         );
         assert!(check(source, "scene_card_shade"));
         let stock = crate::shadows::capture_sources(shadowed);
-        let (reflection, _) = crate::ssr::forward::velocity_sources(stock, true, true);
+        let crate::shader::ForwardSourceSet {
+            object: reflection, ..
+        } = crate::ssr::forward::velocity_sources(stock, true, true);
         for source in [
             source.to_owned(),
             crate::velocity::object_source(source),

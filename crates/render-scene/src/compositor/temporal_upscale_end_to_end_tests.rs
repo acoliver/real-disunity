@@ -15,6 +15,7 @@ use super::taa_end_to_end_tests::{
     Image, OUTPUT, SIZE, Scene, Target, context, decode_output, frame, mean_abs_error,
     supersampled, texture,
 };
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{
     compositor::{ConfiguredFrameRenderer, RendererConfiguration},
     device::GpuContext,
@@ -117,10 +118,16 @@ impl<'a> Rig<'a> {
                 renderer.encode_frame(
                     device,
                     encoder,
-                    (&[], &[]),
+                    PassPlan {
+                        passes: &[],
+                        views: &[],
+                    },
                     None,
                     &mut [],
-                    &(prepared, None),
+                    FrameInput {
+                        uniform: prepared,
+                        shadow: None,
+                    },
                 )?;
                 renderer.encode_output(encoder, &view).unwrap();
                 Ok::<_, FrameError>(())
@@ -159,10 +166,16 @@ impl<'a> Rig<'a> {
                 renderer.encode_frame(
                     device,
                     encoder,
-                    (&[], &[]),
+                    PassPlan {
+                        passes: &[],
+                        views: &[],
+                    },
                     None,
                     &mut [],
-                    &(prepared, None),
+                    FrameInput {
+                        uniform: prepared,
+                        shadow: None,
+                    },
                 )?;
                 renderer.encode_output(encoder, &view).unwrap();
                 Ok::<_, FrameError>(())

@@ -13,6 +13,7 @@ use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, FrameError, FramePlan,
     PassDeclaration, PassSlot, ResourceRef, color_texture,
 };
+use worldrunner_render_scene::compositor::{FrameInput, PassPlan};
 use worldrunner_render_scene::{
     compositor::{PrefixContribution, PrefixScene, prepare_stock_scene},
     device::GpuContext,
@@ -98,13 +99,19 @@ fn encode_suffix(
     scene.frame.encode_frame(
         context.device(),
         encoder,
-        (&passes, &views),
+        PassPlan {
+            passes: &passes,
+            views: &views,
+        },
         offscreen.as_ref().map(|work| work as _),
         &mut [BorrowedFeature {
             declaration,
             prepared: &mut stock,
         }],
-        &(frame, None),
+        FrameInput {
+            uniform: frame,
+            shadow: None,
+        },
     )
 }
 

@@ -1,5 +1,5 @@
 //! Qualifier coverage across paired source assemblies.
-use super::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
+use super::{ENVIRONMENT_WGSL, ForwardSourceSet, ForwardSources, TERRAIN_WGSL};
 
 fn assert_positions(source: &str, entries: &[&str], invariant: bool) {
     let module = naga::front::wgsl::parse_str(source).unwrap();
@@ -32,7 +32,7 @@ fn assert_positions(source: &str, entries: &[&str], invariant: bool) {
     }
 }
 
-fn assert_family((object, terrain): (String, String)) {
+fn assert_family(ForwardSourceSet { object, terrain }: ForwardSourceSet) {
     use worldrunner_render_plan::SceneSsaoReceiver::{DepthAwareGather, Nearest};
     let receivers: &[_] = if object.contains("fn screen_ao(") {
         &[Nearest, DepthAwareGather]
@@ -59,22 +59,28 @@ fn assert_family((object, terrain): (String, String)) {
 
 #[test]
 fn paired_assemblies_have_invariant_matching_position_dependency_graphs() {
-    let stock = (ENVIRONMENT_WGSL, TERRAIN_WGSL);
-    assert_family((stock.0.to_owned(), stock.1.to_owned()));
+    let stock = ForwardSources::STOCK;
+    assert_family(ForwardSourceSet {
+        object: stock.object.to_owned(),
+        terrain: stock.terrain.to_owned(),
+    });
     for velocity in [false, true] {
         let (object, terrain) = if velocity {
             (
-                crate::velocity::object_source(stock.0),
-                crate::velocity::terrain_source(stock.1),
+                crate::velocity::object_source(stock.object),
+                crate::velocity::terrain_source(stock.terrain),
             )
         } else {
-            (stock.0.to_owned(), stock.1.to_owned())
+            (stock.object.to_owned(), stock.terrain.to_owned())
         };
-        assert_family((object.clone(), terrain.clone()));
-        assert_family((
-            crate::ssao::ambient_source(&object),
-            crate::ssao::ambient_source(&terrain),
-        ));
+        assert_family(ForwardSourceSet {
+            object: object.clone(),
+            terrain: terrain.clone(),
+        });
+        assert_family(ForwardSourceSet {
+            object: crate::ssao::ambient_source(&object),
+            terrain: crate::ssao::ambient_source(&terrain),
+        });
         for ssao in [false, true] {
             for reflection in [false, true] {
                 assert_family(crate::shadows::receiver_sources(ssao, reflection, velocity));

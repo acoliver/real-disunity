@@ -59,7 +59,7 @@ fn the_metadata_prepass_draws_terrain_on_the_runtime_in_both_outputs() {
         let (prepass, _) = crate::scene_metadata::pipelines_from_sources(
             device,
             &screen.uniform,
-            &crate::scene_metadata::sources(output),
+            crate::scene_metadata::sources(output).as_sources(),
         );
         assert_prepares(name, &context, &prepass);
     }

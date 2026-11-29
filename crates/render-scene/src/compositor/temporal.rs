@@ -106,16 +106,6 @@ impl FrameRenderer {
         self.temporal.borrow().jitter
     }
 
-    #[cfg(test)]
-    pub(crate) fn force_material_mip_bias(&self, bias: Option<f32>) {
-        self.temporal.borrow_mut().mip_bias_override = bias;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn force_no_camera_term(&self, disabled: bool) {
-        self.temporal.borrow_mut().camera_term_disabled = disabled;
-    }
-
     /// Discards the previous-frame camera, for camera cuts and capture restarts.
     ///
     /// The next frame has no history and the jitter sequence restarts. Frames already prepared
@@ -277,3 +267,5 @@ mod qualification_timing;
 #[cfg(test)]
 #[path = "qualification_matrix_tests.rs"]
 mod qualification_matrix;
+#[cfg(test)]
+mod test_hooks;

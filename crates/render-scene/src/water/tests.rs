@@ -56,6 +56,7 @@ mod vertex_seed_tests;
 mod wind_clock_tests;
 
 use super::*;
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{CameraPose, SceneView, Viewport, compositor::ColorDepth, device::GpuContext};
 use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_post::{FrameConfig, Readback, ToneMap};
@@ -203,10 +204,16 @@ fn encode_fixture(
         .encode_frame(
             context.device(),
             &mut encoder,
-            (&[pass], &[color.clone(), depth.clone()]),
+            PassPlan {
+                passes: &[pass],
+                views: &[color.clone(), depth.clone()],
+            },
             None,
             &mut [],
-            &(*frame, None),
+            FrameInput {
+                uniform: *frame,
+                shadow: None,
+            },
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
@@ -395,7 +402,8 @@ fn draw_water_with(
         .feature(
             &encoder,
             &FrameUniform::new(&fixture_view(), None).unwrap(),
-            (2.0, slot),
+            2.0,
+            slot,
             shadow,
             depth,
         )

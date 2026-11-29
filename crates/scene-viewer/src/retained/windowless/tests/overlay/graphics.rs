@@ -3,7 +3,8 @@ mod ordering;
 mod scrolled;
 use super::*;
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiGeometry, UiLimits, UiVertex,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
+    UiVertex,
 };
 use worldrunner_world_simulation::{ComponentDesc, ObjectHandle, ParentSpace};
 
@@ -42,6 +43,7 @@ pub(super) fn graphic_world() -> (World, ObjectHandle) {
             position: [x, y, 0.],
             uv,
             color: [1.; 4],
+            extra_uv: UiExtraUv::default(),
         })
         .collect();
     let renderer = CanvasRenderer {

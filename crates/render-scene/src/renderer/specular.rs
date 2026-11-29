@@ -2,7 +2,12 @@ use super::ScenePipelines;
 #[cfg(test)]
 use crate::renderer::ScenePipelineOptions;
 use crate::scene_metadata::receiver::ReceiverLayout;
+use crate::shader::ForwardSources;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+use test_hooks::id;
 
 pub(crate) fn unlit_source(source: &str) -> std::borrow::Cow<'_, str> {
     super::DepthMode::Independent.vertex_source(source)
@@ -54,6 +59,15 @@ impl ShadowLayouts {
     }
 }
 
+/// What a specialization varies besides its shader sources: the specular option values, the
+/// winding and the depth mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Options {
+    pub(super) specular: [u32; 7],
+    pub(super) front_face: wgpu::FrontFace,
+    pub(super) depth: super::DepthMode,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Specialization {
     device: wgpu::Device,
@@ -62,7 +76,7 @@ pub(super) struct Specialization {
     terrain: Rc<str>,
     shadow: ShadowLayouts,
     screen: Option<wgpu::BindGroupLayout>,
-    options: ([u32; 7], wgpu::FrontFace, super::DepthMode),
+    options: Options,
     cache: Rc<RefCell<BTreeMap<RasterKey, ScenePipelines>>>,
     gather: Rc<RefCell<Option<ScenePipelines>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
@@ -74,16 +88,17 @@ pub(super) struct Specialization {
 impl Specialization {
     pub fn new(
         device: &wgpu::Device,
-        (source, terrain): (&str, &str),
-        (shadow, screen): (&ShadowLayouts, Option<&wgpu::BindGroupLayout>),
-        options: ([u32; 7], wgpu::FrontFace, super::DepthMode),
+        sources: ForwardSources<'_>,
+        shadow: &ShadowLayouts,
+        screen: Option<&wgpu::BindGroupLayout>,
+        options: Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
         Self {
             device: device.clone(),
-            source: source.into(),
-            unlit: super::unlit_source(source).as_ref().into(),
-            terrain: terrain.into(),
+            source: sources.object.into(),
+            unlit: super::unlit_source(sources.object).as_ref().into(),
+            terrain: sources.terrain.into(),
             shadow: shadow.clone(),
             screen: screen.cloned(),
             options,
@@ -144,151 +159,14 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            (source, &terrain),
-            (&layouts, spec.screen.as_ref()),
-            (spec.options, &spec.family),
-        );
-        selected.ssao = self.ssao;
-        selected
-    }
-
-    /// The card-reject sibling with a compare that holds for every fragment, so every relief
-    /// card quad is discarded. It shows the reject reaches the frame through the (2,5) binding.
-    #[cfg(test)]
-    pub(crate) fn for_forced_card_reject(&self, receiver: ReceiverLayout) -> Self {
-        let spec = &self.specialization;
-        let source = crate::scene_metadata::receiver::card_reject_source(&spec.source, receiver);
-        let forced = source.replace("f32(clamp(value, 0.0, 1.0) > stored)", "f32(stored >= 0.0)");
-        assert_ne!(forced, source, "the reject compare is present");
-        self.receiver_sibling(receiver, &forced, true)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_receiver_reference(
-        &self,
-        reference: crate::scene_metadata::receiver::ReceiverReference,
-        receiver: crate::scene_metadata::receiver::ReceiverLayout,
-    ) -> Self {
-        let spec = &self.specialization;
-        let sources = [&spec.source, &spec.terrain].map(|source| {
-            use crate::scene_metadata::receiver::ReceiverReference;
-            let source = if matches!(
-                reference,
-                ReceiverReference::HardwareProbeShared
-                    | ReceiverReference::HardwareProbeReuse
-                    | ReceiverReference::HardwareProbeIndependent
-            ) {
-                crate::scene_metadata::receiver::hardware_receiver_reference(source)
-            } else {
-                source.to_string()
-            };
-            let source = source.as_str();
-            assert!(!source.contains("scene_receiver_load("));
-            assert!(source.contains("dpdx(normal) * shadow.bias.y"));
-            if reference.probe() {
-                let source = crate::scene_metadata::receiver::probe_source(source);
-                if matches!(
-                    reference,
-                    crate::scene_metadata::receiver::ReceiverReference::BlackShared
-                ) {
-                    source.replace(
-                        "scene_probe_dx = receiver_dx; scene_probe_dy = receiver_dy;",
-                        "scene_probe_dx = vec3<f32>(0.0); scene_probe_dy = vec3<f32>(0.0);",
-                    )
-                } else if matches!(
-                    reference,
-                    crate::scene_metadata::receiver::ReceiverReference::OffsetProbeReuse
-                        | crate::scene_metadata::receiver::ReceiverReference::StoredOffsetProbeReuse
-                ) {
-                    source.replace(
-                        "scene_probe_dx = receiver_dx;",
-                        "scene_probe_dx = receiver_dx + vec3<f32>(0.25, 0.5, 1.0);",
-                    )
-                } else {
-                    source
-                }
-            } else if matches!(
-                reference,
-                crate::scene_metadata::receiver::ReceiverReference::MainArithmetic
-            ) {
-                crate::scene_metadata::receiver::main_receiver_positions(source)
-            } else {
-                source.to_string()
-            }
-        });
-        let layout = crate::scene_metadata::receiver::shadow_layout(&spec.device);
-        let mut selected = Self::with_constants(
-            &spec.device,
-            super::SceneTarget {
-                format: self.color_format,
-                samples: self.samples,
+            ForwardSources {
+                object: source,
+                terrain: &terrain,
             },
-            (&sources[0], &sources[1]),
-            (&ShadowLayouts::shared(Some(&layout)), spec.screen.as_ref()),
-            (spec.options, &spec.family),
-        );
-        selected.ssao = self.ssao;
-        if reference.local() {
-            selected
-        } else {
-            // References are the plain consumer the production frame must match.
-            let selected = selected.for_receiver_gradients(receiver, false);
-            if let crate::scene_metadata::receiver::ReceiverReference::UncoveredProbe {
-                family,
-                ..
-            } = reference
-            {
-                return selected.with_uncovered_probe(receiver, family);
-            }
-            if matches!(
-                reference,
-                crate::scene_metadata::receiver::ReceiverReference::LateCardRejection
-            ) {
-                selected.with_late_card_rejection()
-            } else {
-                selected
-            }
-        }
-    }
-
-    #[cfg(test)]
-    fn with_uncovered_probe(
-        &self,
-        receiver: crate::scene_metadata::receiver::ReceiverLayout,
-        family: crate::scene_metadata::receiver::poison::ConsumerFamily,
-    ) -> Self {
-        let spec = &self.specialization;
-        let source =
-            crate::scene_metadata::receiver::poison::source(&spec.source, receiver, family, false);
-        let terrain =
-            crate::scene_metadata::receiver::poison::source(&spec.terrain, receiver, family, true);
-        let mut selected = Self::with_constants(
-            &spec.device,
-            super::SceneTarget {
-                format: self.color_format,
-                samples: self.samples,
-            },
-            (&source, &terrain),
-            (&spec.shadow, spec.screen.as_ref()),
-            (spec.options, &spec.family),
-        );
-        selected.ssao = self.ssao;
-        selected
-    }
-
-    #[cfg(test)]
-    fn with_late_card_rejection(&self) -> Self {
-        let spec = &self.specialization;
-        let source = crate::scene_metadata::receiver::late_card_source(&spec.source);
-        let mut selected = Self::with_constants(
-            &spec.device,
-            super::SceneTarget {
-                format: self.color_format,
-                samples: self.samples,
-            },
-            (&source, &spec.terrain),
-            (&spec.shadow, spec.screen.as_ref()),
-            (spec.options, &spec.family),
+            &layouts,
+            spec.screen.as_ref(),
+            spec.options,
+            &spec.family,
         );
         selected.ssao = self.ssao;
         selected
@@ -300,10 +178,17 @@ impl ScenePipelines {
         }
         assert!(depth == super::DepthMode::Independent || self.samples == 1);
         let spec = &self.specialization;
-        let options = (spec.options.0, spec.options.1, depth);
+        let options = Options {
+            depth,
+            ..spec.options
+        };
         spec.cache
             .borrow_mut()
-            .entry((options.0, u8::from(options.1 == wgpu::FrontFace::Cw), depth))
+            .entry((
+                options.specular,
+                u8::from(options.front_face == wgpu::FrontFace::Cw),
+                depth,
+            ))
             .or_insert_with(|| {
                 let mut selected = Self::with_constants(
                     &spec.device,
@@ -311,9 +196,14 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    (&spec.source, &spec.terrain),
-                    (&spec.shadow, spec.screen.as_ref()),
-                    (options, &spec.family),
+                    ForwardSources {
+                        object: &spec.source,
+                        terrain: &spec.terrain,
+                    },
+                    &spec.shadow,
+                    spec.screen.as_ref(),
+                    options,
+                    &spec.family,
                 );
                 selected.ssao = self.ssao;
                 selected
@@ -352,9 +242,14 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    (&source, &terrain),
-                    (&spec.shadow, Some(&layout)),
-                    (spec.options, &spec.family),
+                    ForwardSources {
+                        object: &source,
+                        terrain: &terrain,
+                    },
+                    &spec.shadow,
+                    Some(&layout),
+                    spec.options,
+                    &spec.family,
                 );
                 selected.ssao = self.ssao;
                 selected
@@ -377,20 +272,16 @@ impl ScenePipelines {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_convention(
-        &self,
-        convention: worldrunner_render_plan::SceneSpecularConvention,
-    ) -> Self {
-        self.for_raster(convention, wgpu::FrontFace::Ccw)
-    }
-
     pub(crate) fn for_raster(
         &self,
         convention: worldrunner_render_plan::SceneSpecularConvention,
         front_face: wgpu::FrontFace,
     ) -> Self {
-        let options = (convention.shader_options(), front_face, self.depth);
+        let options = Options {
+            specular: convention.shader_options(),
+            front_face,
+            depth: self.depth,
+        };
         let spec = &self.specialization;
         if options == spec.options {
             return self.clone();
@@ -398,9 +289,9 @@ impl ScenePipelines {
         spec.cache
             .borrow_mut()
             .entry((
-                options.0,
+                options.specular,
                 u8::from(front_face == wgpu::FrontFace::Cw),
-                options.2,
+                options.depth,
             ))
             .or_insert_with(|| {
                 let mut selected = Self::with_constants(
@@ -409,22 +300,20 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    (&spec.source, &spec.terrain),
-                    (&spec.shadow, spec.screen.as_ref()),
-                    (options, &spec.family),
+                    ForwardSources {
+                        object: &spec.source,
+                        terrain: &spec.terrain,
+                    },
+                    &spec.shadow,
+                    spec.screen.as_ref(),
+                    options,
+                    &spec.family,
                 );
                 selected.ssao = self.ssao;
                 selected
             })
             .clone()
     }
-}
-
-/// Which object programs a selection draws with: two selections share their programs exactly when
-/// they share the context.
-#[cfg(test)]
-fn id(pipelines: &ScenePipelines) -> u64 {
-    pipelines.object_context().id()
 }
 
 #[cfg(test)]

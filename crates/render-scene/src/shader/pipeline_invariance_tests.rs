@@ -1,5 +1,5 @@
 //! Enumerate the final modules and active vertex entries of every stock geometry consumer.
-use super::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
+use super::{ENVIRONMENT_WGSL, ForwardSourceSet, TERRAIN_WGSL};
 
 fn check(source: &str, entries: &[&str], expected: bool) {
     let module = naga::front::wgsl::parse_str(source).unwrap();
@@ -35,7 +35,7 @@ fn check(source: &str, entries: &[&str], expected: bool) {
     }
 }
 
-fn family((object, terrain): (String, String), paired: bool) {
+fn family(ForwardSourceSet { object, terrain }: ForwardSourceSet, paired: bool) {
     use worldrunner_render_plan::SceneSsaoReceiver::{DepthAwareGather, Nearest};
     let receivers: &[_] = if object.contains("fn screen_ao(") {
         &[Nearest, DepthAwareGather]
@@ -58,22 +58,31 @@ fn family((object, terrain): (String, String), paired: bool) {
 }
 
 fn forward_families() {
-    family((ENVIRONMENT_WGSL.to_owned(), TERRAIN_WGSL.to_owned()), true);
+    family(
+        ForwardSourceSet {
+            object: ENVIRONMENT_WGSL.to_owned(),
+            terrain: TERRAIN_WGSL.to_owned(),
+        },
+        true,
+    );
     for velocity in [false, true] {
         let stock = if velocity {
-            (
-                crate::velocity::object_source(ENVIRONMENT_WGSL),
-                crate::velocity::terrain_source(TERRAIN_WGSL),
-            )
+            ForwardSourceSet {
+                object: crate::velocity::object_source(ENVIRONMENT_WGSL),
+                terrain: crate::velocity::terrain_source(TERRAIN_WGSL),
+            }
         } else {
-            (ENVIRONMENT_WGSL.to_owned(), TERRAIN_WGSL.to_owned())
+            ForwardSourceSet {
+                object: ENVIRONMENT_WGSL.to_owned(),
+                terrain: TERRAIN_WGSL.to_owned(),
+            }
         };
         family(stock.clone(), true);
         family(
-            (
-                crate::ssao::ambient_source(&stock.0),
-                crate::ssao::ambient_source(&stock.1),
-            ),
+            ForwardSourceSet {
+                object: crate::ssao::ambient_source(&stock.object),
+                terrain: crate::ssao::ambient_source(&stock.terrain),
+            },
             true,
         );
         for ssao in [false, true] {
@@ -122,7 +131,11 @@ fn independent_families() {
                         .unwrap(),
                     ] {
                         let source = crate::renderer::celestial_source(
-                            (physical, separate, exposure),
+                            crate::sky::lighting::Composition {
+                                physical,
+                                separate,
+                                object_exposure: exposure,
+                            },
                             lighting,
                             anchored,
                         );

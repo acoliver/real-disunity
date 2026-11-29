@@ -1,7 +1,7 @@
 //! What the persistent targets of a game report while a frame is in preparation. A fitted capture
 //! submits the frame in two segments, and the first one records what it wrote before the second
 //! one plans, so the second must still see the targets as the frame found them.
-use super::targets::FrameEffect;
+use super::targets::{FrameEffect, SubresourceWrite};
 use super::{ColorOutput, GamePassSpec, GameTargets, TargetDeclaration, TargetExtent, TargetStore};
 use crate::device::GpuContext;
 use std::sync::Arc;
@@ -51,7 +51,11 @@ impl Rig {
     fn stage_layer_zero(&self, frame: &mut Publications) {
         FrameEffect {
             backing: self.store.backing(KEPT).unwrap().clone(),
-            written: vec![((0, 0), true)],
+            written: vec![SubresourceWrite {
+                layer: 0,
+                mip: 0,
+                stored: true,
+            }],
         }
         .stage(frame);
     }

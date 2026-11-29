@@ -1,22 +1,14 @@
 use super::{GpuContext, Renderer, ViewerError};
 use crate::{GpuTiming, GpuTimingUnavailable, RetainedHost};
 use worldrunner_render_scene::device::DeviceRequest;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::adapter_timing;
 
 /// Stock geometry and output stages use pass-level timestamp writes.
 pub(crate) fn features() -> wgpu::Features {
     wgpu::Features::TIMESTAMP_QUERY
-}
-
-#[cfg(test)]
-pub(crate) fn adapter_timing(renderer: &Renderer) -> (wgpu::Features, wgpu::Backend) {
-    let context = &renderer.context;
-    let supported = context.adapter().features() & wgpu::Features::TIMESTAMP_QUERY;
-    let enabled = context.device().features() & wgpu::Features::TIMESTAMP_QUERY;
-    assert_eq!(
-        enabled, supported,
-        "requested supported timestamps must be enabled"
-    );
-    (supported, context.adapter().get_info().backend)
 }
 
 pub(super) async fn context(

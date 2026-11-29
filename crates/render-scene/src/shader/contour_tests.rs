@@ -58,7 +58,7 @@ fn contour_final_sources_keep_invariant_positions_and_unique_id_binding() {
         producers.push(crate::ssao::ambient_source(&stock));
         for ssao in [false, true] {
             for reflection in [false, true] {
-                producers.push(crate::shadows::receiver_sources(ssao, reflection, velocity).0);
+                producers.push(crate::shadows::receiver_sources(ssao, reflection, velocity).object);
             }
         }
     }

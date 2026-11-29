@@ -186,6 +186,40 @@ fn a_written_mesh_reads_back_with_its_texture() {
 }
 
 #[test]
+fn a_mesh_keeps_every_texture_coordinate_component_it_is_written_with() {
+    let scene = scene();
+    let mut vertices = quad();
+    for (index, vertex) in vertices.iter_mut().enumerate() {
+        let base = index as f32 * 8.;
+        vertex.uv0_z = base + 0.5;
+        vertex.uv0_w = base + 1.5;
+        vertex.uv1_x = base + 2.5;
+        vertex.uv1_y = base + 3.5;
+        vertex.uv1_z = base + 4.5;
+        vertex.uv1_w = base + 5.5;
+    }
+    assert_eq!(write(&scene, &vertices, &INDICES).code, 0);
+    let mut copy = [DisunityUiVertex::default(); 4];
+    let result = unsafe {
+        disunity_canvas_renderer_geometry_read(
+            scene.world,
+            scene.renderer,
+            &mut DisunityUiGraphicInfo::default(),
+            copy.as_mut_ptr(),
+            4,
+        )
+    };
+    assert_eq!(result.code, 0);
+    assert_eq!(copy.as_slice(), vertices.as_slice());
+    vertices[1].uv1_w = f32::INFINITY;
+    assert_ne!(
+        write(&scene, &vertices, &INDICES).code,
+        0,
+        "non-finite second coordinate"
+    );
+}
+
+#[test]
 fn writing_no_vertices_and_no_indices_clears_the_mesh() {
     let scene = scene();
     assert_eq!(write(&scene, &quad(), &INDICES).code, 0);

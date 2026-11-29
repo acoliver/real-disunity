@@ -1,6 +1,7 @@
 //! Variant assemblies rewrite their base at the anchors they name, and a base reworded at an
 //! anchor stops the assembly instead of returning the base unchanged.
 
+use crate::sky::lighting::Composition;
 use worldrunner_render_plan::{SceneCelestialLighting, SceneSsaoReceiver};
 
 const CENTRE_SURFACE: &str =
@@ -59,11 +60,16 @@ fn cached_terrain_pages_reject_a_reworded_blend() {
 
 #[test]
 fn anchored_celestial_vertex_drops_the_camera_offset() {
+    let composition = |physical, separate, object_exposure| Composition {
+        physical,
+        separate,
+        object_exposure,
+    };
     for composition in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
+        composition(false, false, false),
+        composition(true, false, false),
+        composition(false, true, false),
+        composition(false, false, true),
     ] {
         let lighting = SceneCelestialLighting::NEUTRAL;
         let free = crate::renderer::celestial_source(composition, lighting, false);

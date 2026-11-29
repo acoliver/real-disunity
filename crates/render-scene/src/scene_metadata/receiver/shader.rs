@@ -1,5 +1,6 @@
 use super::{ReceiverCapture, ReceiverLayout};
 use crate::scene_metadata::MetadataOutput;
+use crate::shader::ForwardSourceSet;
 use crate::shader::rewrite::ShaderRewrite;
 use std::fmt::Write;
 
@@ -112,11 +113,11 @@ pub(super) fn producer(
     layout: ReceiverLayout,
     bias: f32,
     evaluation: ReceiverCapture,
-) -> (String, String) {
+) -> ForwardSourceSet {
     assert!(
         evaluation != ReceiverCapture::Position || (layout == ReceiverLayout::Front && bias == 0.0)
     );
-    let (object, terrain) = crate::scene_metadata::geometry::sources(output);
+    let ForwardSourceSet { object, terrain } = crate::scene_metadata::geometry::sources(output);
     let merged = output == MetadataOutput::Merged;
     let first = if merged { 2 } else { 1 };
     let extra = fields(layout, first);
@@ -204,13 +205,13 @@ pub(super) fn producer(
         "scene_capture_receiver(input.world_position, projected.normal)",
         "scene_capture_receiver(input, projected.normal)",
     );
-    (
-        format!(
+    ForwardSourceSet {
+        object: format!(
             "{}\n{object_capture}",
             capture_before_coverage(&object, evaluation)
         ),
-        format!("{terrain}\n{terrain_capture}\n{displacement}"),
-    )
+        terrain: format!("{terrain}\n{terrain_capture}\n{displacement}"),
+    }
 }
 
 /// Captures the receiver before the object returns: merged objects return the metadata

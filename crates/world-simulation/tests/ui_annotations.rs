@@ -5,7 +5,7 @@ use worldrunner_camera::{
     CameraLens, CameraPose, CameraState, ResolvedView, ViewConvention, Viewport,
 };
 use worldrunner_world_simulation::ui::{
-    FontBook, TextRun, UiError, UiGeometry, UiLimits, UiVertex,
+    FontBook, TextRun, UiError, UiExtraUv, UiGeometry, UiLimits, UiVertex,
     annotations::{
         Annotation, AnnotationDepth, AnnotationPoint, AnnotationPrimitive, extract_annotations,
     },
@@ -82,6 +82,7 @@ fn valid_triangle_is_retained_by_geometry_extraction() {
         position,
         uv: [0.; 2],
         color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
     });
     let geometry = UiGeometry::new(vertices.to_vec(), vec![0, 1, 2]).unwrap();
     assert_eq!(geometry.quads().triangles, [vertices]);

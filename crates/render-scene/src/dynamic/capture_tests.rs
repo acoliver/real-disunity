@@ -170,11 +170,12 @@ pub(crate) fn build(device: &Device, config: &Config) -> Built {
         ),
         Kind::Reflection { velocity } => {
             let layout = crate::ssr::forward::layout(device);
-            let (object, terrain) = crate::ssr::forward::velocity_sources(
-                (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL),
-                velocity,
-                false,
-            );
+            let crate::shader::ForwardSourceSet { object, terrain } =
+                crate::ssr::forward::velocity_sources(
+                    crate::shader::ForwardSources::STOCK,
+                    velocity,
+                    false,
+                );
             let pipelines = ScenePipelines::with_screen_space(
                 device,
                 crate::renderer::SceneTarget {

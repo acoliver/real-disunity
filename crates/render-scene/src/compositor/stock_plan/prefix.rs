@@ -31,7 +31,8 @@ impl FrameRenderer {
             ssr: self.ssr.as_ref(),
             water: None,
             velocity: self.targets().velocity_texture().cloned(),
-            requested: (self.ssao_requested, self.ssr_requested),
+            ssao_requested: self.ssao_requested,
+            ssr_requested: self.ssr_requested,
             overlay_depth: false,
             shadow: false,
         };
@@ -65,8 +66,11 @@ impl FrameRenderer {
             cache.counters.reused(binding);
             return Ok(PrefixPlan { schedule, views });
         }
-        let built = self.derive_prefix(source)?;
-        let (schedule, views) = cache.prefixes.store(&mut cache.counters, probe, built);
+        let (built, built_views) = self.derive_prefix(source)?;
+        let (schedule, views) =
+            cache
+                .prefixes
+                .store(&mut cache.counters, probe, built, built_views);
         Ok(PrefixPlan { schedule, views })
     }
 

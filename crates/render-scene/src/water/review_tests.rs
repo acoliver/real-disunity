@@ -65,7 +65,8 @@ fn schedule_water(
         .feature(
             &encoder,
             &FrameUniform::new(&fixture_view(), None).unwrap(),
-            (0.0, 0),
+            0.0,
+            0,
             None,
             crate::renderer::depth::DepthMode::Independent,
         )

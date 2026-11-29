@@ -40,11 +40,12 @@ fn multisampled_masked_pipelines_support_velocity_and_reflection_targets() {
     program(&context, &velocity, key);
     let layout = crate::ssr::forward::layout(device);
     for writes_velocity in [false, true] {
-        let (object, terrain) = crate::ssr::forward::velocity_sources(
-            (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL),
-            writes_velocity,
-            false,
-        );
+        let crate::shader::ForwardSourceSet { object, terrain } =
+            crate::ssr::forward::velocity_sources(
+                crate::shader::ForwardSources::STOCK,
+                writes_velocity,
+                false,
+            );
         let pipelines = ScenePipelines::with_screen_space(
             device,
             crate::renderer::SceneTarget {

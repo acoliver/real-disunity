@@ -307,7 +307,8 @@ impl ShadowedScene {
             .reducer()
             .begin_capture(
                 context,
-                (contract, key),
+                contract,
+                key,
                 CaptureInput {
                     frame: *input.view,
                     source_frame: input.source_frame,

@@ -258,7 +258,10 @@ pub(super) fn pipelines(
 #[test]
 fn forward_helpers_preserve_pre_change_source_exactly() {
     let _session = crate::test_support::SceneTestSession::acquire();
-    let (shadowed, terrain) = crate::shadows::capture_sources(true);
+    let crate::shader::ForwardSources {
+        object: shadowed,
+        terrain,
+    } = crate::shadows::capture_sources(true);
     for source in [crate::shader::ENVIRONMENT_WGSL, shadowed] {
         for helper in [NORMAL, DECALS] {
             assert!(source.contains(helper), "forward helper source changed");
@@ -335,7 +338,10 @@ fn assert_exposes(label: &str, source: &str, required: &BTreeSet<String>) {
 
 #[test]
 fn forward_assemblies_validate_and_expose_their_entry_points() {
-    let (shadowed, shadowed_terrain) = crate::shadows::capture_sources(true);
+    let crate::shader::ForwardSources {
+        object: shadowed,
+        terrain: shadowed_terrain,
+    } = crate::shadows::capture_sources(true);
     let object = entry_points("stock object", crate::shader::ENVIRONMENT_WGSL);
     let terrain = entry_points("stock terrain", crate::shader::TERRAIN_WGSL);
     let lighting =
@@ -372,7 +378,11 @@ fn celestial_forward_assemblies_validate_and_expose_their_entry_points() {
     ];
     let mut variants = Vec::new();
     for bits in 0..8_u8 {
-        let composition = (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0);
+        let composition = crate::sky::lighting::Composition {
+            physical: bits & 4 != 0,
+            separate: bits & 2 != 0,
+            object_exposure: bits & 1 != 0,
+        };
         for (selected, lighting) in lightings.into_iter().enumerate() {
             for anchored in [false, true] {
                 variants.push((composition, selected, lighting, anchored));

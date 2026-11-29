@@ -7,6 +7,7 @@
 //! which equals the renderer's output stage for the fixed exposure of 1 used here, then encoded
 //! with the sRGB transfer function. Errors are measured on the 8-bit sRGB bytes the output
 //! stage writes (scaled to 0..=1), so they carry a quantisation floor of about 0.001.
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{
     compositor::FrameRenderer,
     device::GpuContext,
@@ -315,10 +316,16 @@ impl<'a> Rig<'a> {
                 renderer.encode_frame(
                     device,
                     encoder,
-                    (&[], &[]),
+                    PassPlan {
+                        passes: &[],
+                        views: &[],
+                    },
                     None,
                     &mut [],
-                    &(prepared, None),
+                    FrameInput {
+                        uniform: prepared,
+                        shadow: None,
+                    },
                 )?;
                 renderer.encode_output(encoder, &view).unwrap();
                 Ok::<_, FrameError>(())

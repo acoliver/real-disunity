@@ -70,7 +70,7 @@ use crate::geometry::{INSTANCE_STRIDE, VERTEX_STRIDE};
 use crate::pipeline::PipelineKey;
 #[cfg(test)]
 use crate::shader;
-use crate::shader::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
+use crate::shader::{ENVIRONMENT_WGSL, ForwardSources, TERRAIN_WGSL};
 use crate::upload::{frame_bind_group_layout, material_bind_group_layout};
 use crate::view::Viewport;
 
@@ -218,32 +218,36 @@ impl ScenePipelines {
         Self::with_constants(
             device,
             target,
-            (source, terrain_source),
-            (
-                &specular::ShadowLayouts::shared(shadow_layout),
-                screen_layout,
-            ),
-            (
-                ([0; 7], FrontFace::Ccw, DepthMode::Independent),
-                &crate::terrain::program::Family::default(),
-            ),
+            ForwardSources {
+                object: source,
+                terrain: terrain_source,
+            },
+            &specular::ShadowLayouts::shared(shadow_layout),
+            screen_layout,
+            specular::Options {
+                specular: [0; 7],
+                front_face: FrontFace::Ccw,
+                depth: DepthMode::Independent,
+            },
+            &crate::terrain::program::Family::default(),
         )
     }
 
     fn with_constants(
         device: &Device,
         target: SceneTarget,
-        sources: (&str, &str),
-        layouts: (&specular::ShadowLayouts, Option<&BindGroupLayout>),
-        (options, family): (
-            ([u32; 7], FrontFace, DepthMode),
-            &crate::terrain::program::Family,
-        ),
+        sources: ForwardSources<'_>,
+        shadow_layout: &specular::ShadowLayouts,
+        screen_layout: Option<&BindGroupLayout>,
+        options: specular::Options,
+        family: &crate::terrain::program::Family,
     ) -> Self {
-        let (shadow_layout, screen_layout) = layouts;
-        let (source, terrain_source) = sources;
-        let mut constants = specular::constants(options.0).to_vec();
-        specular::raster_constants(&mut constants, options.1);
+        let ForwardSources {
+            object: source,
+            terrain: terrain_source,
+        } = sources;
+        let mut constants = specular::constants(options.specular).to_vec();
+        specular::raster_constants(&mut constants, options.front_face);
         let SceneTarget {
             format: color_format,
             samples,
@@ -257,8 +261,8 @@ impl ScenePipelines {
                 terrain_source: terrain_source.into(),
                 colors: targets.iter().flatten().map(|t| t.format).collect(),
                 samples,
-                front_face: options.1,
-                depth: options.2,
+                front_face: options.front_face,
+                depth: options.depth,
                 constants: constants.clone(),
                 frame: frame_layout.clone(),
                 shadow: shadow_layout.terrain.clone(),
@@ -272,8 +276,8 @@ impl ScenePipelines {
                 source: source.into(),
                 colors: targets.iter().flatten().map(|t| t.format).collect(),
                 samples,
-                front_face: options.1,
-                depth: options.2,
+                front_face: options.front_face,
+                depth: options.depth,
                 previous_transforms: source.contains(crate::velocity::MARKER),
                 constants: constants.clone(),
                 frame: frame_layout.clone(),
@@ -286,8 +290,9 @@ impl ScenePipelines {
         Self {
             specialization: specular::Specialization::new(
                 device,
-                (source, terrain_source),
-                (shadow_layout, screen_layout),
+                sources,
+                shadow_layout,
+                screen_layout,
                 options,
                 family,
             ),
@@ -295,7 +300,7 @@ impl ScenePipelines {
             object_context,
             color_format,
             samples,
-            depth: options.2,
+            depth: options.depth,
             ssao: screen_layout.is_some(),
             velocity: source.contains(crate::velocity::MARKER),
             card_reject: source.contains("fn scene_receiver_hidden("),
@@ -361,86 +366,6 @@ pub(crate) fn vertex_buffers<'a>(
     ]
 }
 
-#[cfg(test)]
-/// Builds the one pipeline a single material state requires.
-///
-/// Only `cull_mode` and the fragment entry point vary with the key. Everything
-/// else is shared deliberately: a variant that quietly differed in depth
-/// comparison or colour write mask would shade correctly and composite wrongly,
-/// which is far harder to see than a shader that fails to compile.
-pub(crate) fn build(
-    device: &Device,
-    key: PipelineKey,
-    layout: &PipelineLayout,
-    buffers: &[Option<VertexBufferLayout<'_>>],
-    target: (u32, FrontFace, DepthMode),
-    fragment: FragmentState<'_>,
-) -> RenderPipeline {
-    build_variant(
-        device,
-        layout,
-        buffers,
-        fragment,
-        ObjectState {
-            key,
-            samples: target.0,
-            front_face: target.1,
-            depth_write: true,
-            depth: target.2,
-            vertex_entry: shader::VERTEX_ENTRY_POINT,
-        },
-    )
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub(super) struct ObjectState {
-    key: PipelineKey,
-    samples: u32,
-    front_face: FrontFace,
-    depth_write: bool,
-    vertex_entry: &'static str,
-    depth: DepthMode,
-}
-
-#[cfg(test)]
-pub(super) fn build_variant(
-    device: &Device,
-    layout: &PipelineLayout,
-    buffers: &[Option<VertexBufferLayout<'_>>],
-    fragment: FragmentState<'_>,
-    state: ObjectState,
-) -> RenderPipeline {
-    device.create_render_pipeline(&RenderPipelineDescriptor {
-        label: Some("environment"),
-        layout: Some(layout),
-        vertex: VertexState {
-            module: fragment.module,
-            entry_point: Some(state.vertex_entry),
-            compilation_options: PipelineCompilationOptions::default(),
-            buffers,
-        },
-        primitive: PrimitiveState {
-            topology: PrimitiveTopology::TriangleList,
-            strip_index_format: None,
-            front_face: state.front_face,
-            cull_mode: state.key.cull_mode(),
-            unclipped_depth: false,
-            polygon_mode: PolygonMode::Fill,
-            conservative: false,
-        },
-        depth_stencil: Some(state.depth.state(state.depth_write)),
-        multisample: MultisampleState {
-            count: state.samples,
-            alpha_to_coverage_enabled: state.key.alpha_to_coverage(state.samples),
-            ..Default::default()
-        },
-        fragment: Some(fragment),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
 /// Creates a depth attachment sized to a viewport.
 ///
 /// The depth buffer is not reused across viewport sizes: it must match the
@@ -465,6 +390,12 @@ pub fn depth_texture(device: &Device, viewport: Viewport) -> Texture {
 }
 
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::ObjectTarget;
+#[cfg(test)]
+pub(crate) use test_hooks::build;
+#[cfg(test)]
 mod tests;
 
 fn scene_shader(device: &Device, label: &str, source: &str) -> wgpu::ShaderModule {
@@ -485,15 +416,15 @@ fn color_targets(format: TextureFormat) -> [Option<ColorTargetState>; 1] {
 /// The override constants of the celestial programs: the sky lighting values for `options` and
 /// `lighting`, and the mirrored raster for a clockwise frame.
 pub(crate) fn celestial_constants(
-    (options, front_face): ([u32; 7], FrontFace),
+    raster: crate::sky::lighting::Raster,
     lighting: worldrunner_render_plan::SceneCelestialLighting,
 ) -> Vec<(&'static str, f64)> {
-    let mut constants = crate::sky::lighting::constants(options, lighting);
-    specular::raster_constants(&mut constants, front_face);
+    let mut constants = crate::sky::lighting::constants(raster.options, lighting);
+    specular::raster_constants(&mut constants, raster.front_face);
     constants
 }
 pub(crate) fn celestial_source(
-    composition: (bool, bool, bool),
+    composition: crate::sky::lighting::Composition,
     lighting: worldrunner_render_plan::SceneCelestialLighting,
     anchored: bool,
 ) -> String {

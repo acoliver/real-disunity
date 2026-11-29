@@ -1,6 +1,10 @@
 use crate::shader::rewrite::ShaderRewrite;
 use worldrunner_render_plan::{SceneDownsampleRounding, SceneSsr, SceneSsrPyramid};
 use worldrunner_render_post::{FrameConfig, FrameError};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(super) use test_hooks::resolve_source;
 
 pub(super) fn resolve_pipelines(
     device: &wgpu::Device,
@@ -239,17 +243,6 @@ pub(super) fn uniforms(
             })
         })
         .collect()
-}
-
-/// The resolve over `extents` of a `source` built for as many levels, counting the bindings
-/// after its reflection levels from the source.
-#[cfg(test)]
-pub(super) fn resolve_source(source: String, extents: &[[u32; 2]], samples: u32) -> String {
-    let first = extents.len() + 5;
-    let trailing = (first..first + super::gpu::trailing_bindings(true, true))
-        .take_while(|binding| source.contains(&format!("@binding({binding})")))
-        .count();
-    resolve_source_variant(source, extents, samples, false, trailing)
 }
 
 /// The shared-pyramid resolve over `extents`. `trailing` is the number of bindings `source`

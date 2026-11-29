@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::FrameInput;
 use worldrunner_render_plan::{SceneDownsampleRounding, SceneSsrPyramid};
 
 fn full(rounding: SceneDownsampleRounding) -> SceneSsr {
@@ -380,10 +381,16 @@ fn gpu_full_pyramid_runs_in_the_existing_frame_schedule() {
         .encode_frame(
             context.device(),
             &mut encoder,
-            (&[opaque], &[color, depth]),
+            PassPlan {
+                passes: &[opaque],
+                views: &[color, depth],
+            },
             None,
             &mut [],
-            &(frame(), None),
+            FrameInput {
+                uniform: frame(),
+                shadow: None,
+            },
         )
         .unwrap();
     encoder.finish().submit().unwrap();

@@ -1,6 +1,6 @@
 use super::UiTextField;
 use crate::ui::{
-    FontBook, RectLayout, UiError, UiGraphic, UiGraphicQuad, UiRouter,
+    FontBook, RectLayout, UiError, UiExtraUv, UiGraphic, UiGraphicQuad, UiRouter,
     contribution::{self, UiGraphicContribution, UiRenderPlan},
 };
 use crate::{World, WorldError};
@@ -191,5 +191,6 @@ fn quad(rect: &RectLayout, x: [f32; 2], color: [f32; 4]) -> UiGraphicQuad {
             .map(|p| rect.drawn_point(p.extend(0.)).to_array()),
         uv_rect: [0., 0., 1., 1.],
         color,
+        extra_uv: [UiExtraUv::default(); 4],
     }
 }

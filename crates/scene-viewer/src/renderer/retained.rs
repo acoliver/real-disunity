@@ -7,6 +7,8 @@ use worldrunner_render_scene::{
     SceneView,
     draw::{InstanceHandle, SceneGpu},
 };
+#[cfg(test)]
+mod test_hooks;
 
 pub(super) fn finish_admitted_frame(
     renderer: &mut Renderer,
@@ -165,13 +167,6 @@ impl Renderer {
         self.streaming.tiers.chosen
     }
 
-    #[cfg(test)]
-    pub(crate) fn stock_plan_statistics(
-        &self,
-    ) -> worldrunner_render_scene::compositor::StockPlanStatistics {
-        self.presentation.scheduler.stock_plan_statistics()
-    }
-
     /// Resident GPU bytes the device's census counts, by resource class.
     pub(crate) fn resident_bytes(&self) -> worldrunner_render_gpu::census::CensusSnapshot {
         self.context.submission().census().snapshot()
@@ -272,7 +267,7 @@ pub(super) fn preflight_effects(
     settings.ssr = effects.ssr().copied();
     settings.depth_fitting = effects.depth_fitting().copied();
     settings.water = effects.water_bodies().to_vec();
-    settings.hdr.0 = f64::from(effects.grading().exposure_micro) / 1_000_000.0;
+    settings.exposure = f64::from(effects.grading().exposure_micro) / 1_000_000.0;
     Ok(settings)
 }
 

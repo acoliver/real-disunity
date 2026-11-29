@@ -120,7 +120,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`glstate_matrix_projection` and `_ZBufferParams` are still not set (see `builtins`), so a shader that reads them gets zero.
+`_ZBufferParams` is still not set by the host (see `builtins`), so a shader that reads it gets zero unless the game sets it. `glstate_matrix_projection` is the projection with the reversed depth of `unity_MatrixVP` but OpenGL's clip Y (see `builtins` for the evidence).
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 

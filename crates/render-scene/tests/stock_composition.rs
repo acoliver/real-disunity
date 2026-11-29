@@ -21,6 +21,7 @@ use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FrameConfig, FrameError, FramePlan, PassDeclaration,
     PassEntry, PassSlot, Readback, ResourceRef, ToneMap, color_texture,
 };
+use worldrunner_render_scene::compositor::{FrameInput, PassPlan};
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
@@ -256,7 +257,10 @@ impl Frame {
         self.renderer.encode_frame(
             device,
             encoder,
-            (&passes, &views),
+            PassPlan {
+                passes: &passes,
+                views: &views,
+            },
             offscreen.as_ref().map(|work| work as _),
             &mut [
                 BorrowedFeature {
@@ -268,7 +272,10 @@ impl Frame {
                     prepared: sampler,
                 },
             ],
-            &(frame, None),
+            FrameInput {
+                uniform: frame,
+                shadow: None,
+            },
         )
     }
 
@@ -756,7 +763,10 @@ fn gpu_a_prefix_contribution_is_encoded_with_the_prefix_and_found_completed_by_t
             frame.renderer.encode_frame(
                 &device,
                 encoder,
-                (&passes, &views),
+                PassPlan {
+                    passes: &passes,
+                    views: &views,
+                },
                 offscreen.as_ref().map(|work| work as _),
                 &mut [
                     BorrowedFeature {
@@ -768,7 +778,10 @@ fn gpu_a_prefix_contribution_is_encoded_with_the_prefix_and_found_completed_by_t
                         prepared: &mut probe,
                     },
                 ],
-                &(stock_frame, None),
+                FrameInput {
+                    uniform: stock_frame,
+                    shadow: None,
+                },
             )
         })
         .map_err(unwrap_preparation)

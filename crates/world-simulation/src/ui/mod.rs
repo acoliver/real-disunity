@@ -68,7 +68,7 @@ pub use faces::{FaceBook, FaceId, FaceInfo, FaceLimits, GlyphMetrics, GlyphPair,
 pub use faces_render::{GlyphJob, GlyphRect, RenderMode};
 pub use fonts::{FontBook, UiLimits};
 pub use geometry::{
-    GeometryQuad, GeometryQuads, MAX_UI_INDICES, MAX_UI_VERTICES, UiGeometry, UiVertex,
+    GeometryQuad, GeometryQuads, MAX_UI_INDICES, MAX_UI_VERTICES, UiExtraUv, UiGeometry, UiVertex,
 };
 use glam::{UVec2, Vec2};
 pub use graphics::{UiGraphic, UiGraphicQuad, append_graphics, extract_graphics};

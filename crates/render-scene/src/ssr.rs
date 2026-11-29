@@ -9,6 +9,8 @@ mod metadata;
 pub(crate) mod pyramid;
 mod reconstruction;
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod water;
 use crate::{frame::FrameUniform, scene_metadata::SceneMetadata};
@@ -191,15 +193,6 @@ impl Ssr {
             );
         }
     }
-    #[cfg(test)]
-    pub fn new(
-        device: &wgpu::Device,
-        config: FrameConfig,
-        settings: SceneSsr,
-        screen: &mut SceneMetadata,
-    ) -> Result<Self, FrameError> {
-        Self::with_velocity(device, config, settings, screen, false)
-    }
 
     /// Like [`Self::new`], with forward draws that also write the TAA residual when `velocity`
     /// is set and the device colour budget allows it (see [`crate::velocity::reflection_velocity`]).
@@ -218,12 +211,8 @@ impl Ssr {
             ));
         }
         let velocity = crate::velocity::reflection_writes_velocity(device, config.format, velocity);
-        let environment = forward::install(
-            device,
-            config,
-            screen,
-            (settings.depth_relative_ao, velocity),
-        );
+        let environment =
+            forward::install(device, config, screen, settings.depth_relative_ao, velocity);
         metadata::install_merged_pipelines(device, screen);
 
         let material = metadata::material_texture(device, config.size, screen)?;

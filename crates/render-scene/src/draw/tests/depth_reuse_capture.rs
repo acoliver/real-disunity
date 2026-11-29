@@ -24,11 +24,8 @@ struct Pair {
 impl Pair {
     fn new(context: &GpuContext, reuse: bool, invariant: bool) -> Self {
         let device = context.device();
-        let (object, terrain) = crate::ssr::forward::velocity_sources(
-            (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL),
-            true,
-            true,
-        );
+        let crate::shader::ForwardSourceSet { object, terrain } =
+            crate::ssr::forward::velocity_sources(crate::shader::ForwardSources::STOCK, true, true);
         let sources = [object, terrain].map(|s| {
             if invariant {
                 s
@@ -54,7 +51,8 @@ impl Pair {
             DepthMode::Independent
         });
         let screen = SceneMetadata::new(device, SIZE, crate::ssr::neutral_ao()).unwrap();
-        let (object, terrain) = crate::scene_metadata::sources(MetadataOutput::Merged);
+        let crate::shader::ForwardSourceSet { object, terrain } =
+            crate::scene_metadata::sources(MetadataOutput::Merged);
         let sources = [object, terrain].map(|s| {
             if invariant {
                 s
@@ -65,7 +63,10 @@ impl Pair {
         let (metadata, metadata_group) = crate::scene_metadata::pipelines_from_sources(
             device,
             &screen.uniform,
-            &(sources[0].clone(), sources[1].clone()),
+            crate::shader::ForwardSources {
+                object: &sources[0],
+                terrain: &sources[1],
+            },
         );
         Self {
             forward,

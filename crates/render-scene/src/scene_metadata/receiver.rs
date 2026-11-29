@@ -19,10 +19,19 @@ pub(crate) mod poison;
 mod shader;
 mod targets;
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+use test_hooks::poison_receiver_payload;
+#[cfg(test)]
+pub(crate) use test_hooks::{
+    ReceiverReference, function_source, hardware_receiver_reference, probe_source,
+};
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod zero_bias_tests;
+use crate::shader::ForwardSourceSet;
 pub(crate) use targets::ReceiverPayload;
 
 /// The number of independently displaced receivers retained by a geometry pair.
@@ -107,7 +116,7 @@ pub(crate) fn producer_sources(
     layout: ReceiverLayout,
     bias: f32,
     capture: ReceiverCapture,
-) -> (String, String) {
+) -> ForwardSourceSet {
     shader::producer(output, layout, bias, capture)
 }
 pub(crate) fn terrain_local_source(source: &str) -> String {
@@ -120,152 +129,6 @@ pub(crate) fn consumer_source(source: &str, layout: ReceiverLayout, terrain: boo
 /// The object consumer source with the relief card early reject; see [`reject`].
 pub(crate) fn card_reject_source(source: &str, layout: ReceiverLayout) -> String {
     reject::card_reject_source(source, layout)
-}
-
-/// The text of WGSL function `name` in `source`, from `fn` to its closing brace.
-#[cfg(test)]
-pub(crate) fn function_source<'a>(source: &'a str, name: &str) -> &'a str {
-    shader::function(source, name)
-}
-#[cfg(test)]
-pub(crate) fn probe_source(source: &str) -> String {
-    // Preserve shading and its control flow while exposing displacements in existing MRTs.
-    let mut source = source.to_owned();
-    for name in ["cascaded_sunlight_visibility", "scene_prepare_card_shadow"] {
-        let body = shader::function(&source, name).to_owned();
-        let start = body.find("let receiver_dy = ").unwrap();
-        let end = start + body[start..].find(';').unwrap() + 1;
-        let assignment = &body[start..end];
-        assert_eq!(body.matches(assignment).count(), 1);
-        source = source.replace(
-            &body,
-            &body.replace(
-                assignment,
-                &format!(
-                    "{assignment} scene_probe_dx = receiver_dx; scene_probe_dy = receiver_dy;"
-                ),
-            ),
-        );
-    }
-    let source = source.replace(
-        "vec4<f32>(published_environment, 1.0), vec4<f32>(published_factor, 1.0)",
-        "vec4<f32>(scene_probe_dx, scene_probe_dy.x), vec4<f32>(scene_probe_dy.yz, 0.0, 0.0)",
-    );
-    let source = if source.contains("struct ReflectionOutput") {
-        source
-    } else {
-        source.replace(
-            "let colour = lighting.color;",
-            "let colour = lighting.color + scene_probe_dx * 0.25 + scene_probe_dy * 0.5;",
-        )
-    };
-    format!(
-        "{source}
-var<private> scene_probe_dx: vec3<f32>; var<private> scene_probe_dy: vec3<f32>;"
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn hardware_receiver_reference(source: &str) -> String {
-    arithmetic_reference::hardware_terrain(source)
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum ReceiverReference {
-    LateCardRejection,
-    NormalProducer,
-    MainArithmetic,
-    PoisonUncovered,
-    PoisonShared,
-    PoisonIndependent,
-    UncoveredProbe {
-        depth: crate::renderer::depth::DepthMode,
-        family: poison::ConsumerFamily,
-        poison: bool,
-    },
-    /// The runtime receivers with reused depth, without the relief card early reject.
-    WithoutCardReject,
-    /// The runtime receivers with reused depth, rejecting every relief card quad.
-    ForcedCardReject,
-    StoredShared,
-    StoredIndependent,
-    HardwareProbeIndependent,
-    HardwareProbeShared,
-    HardwareProbeReuse,
-    FrozenIndependent,
-    FrozenReuse,
-    ProbeIndependent,
-    StoredProbeIndependent,
-    ProbeShared,
-    ProbeReuse,
-    OffsetProbeReuse,
-    StoredOffsetProbeReuse,
-    StoredProbeShared,
-    StoredProbeReuse,
-    BlackShared,
-}
-#[cfg(test)]
-impl ReceiverReference {
-    pub(crate) const fn depth(self) -> crate::renderer::depth::DepthMode {
-        match self {
-            Self::UncoveredProbe { depth, .. } => depth,
-            Self::StoredIndependent
-            | Self::FrozenIndependent
-            | Self::ProbeIndependent
-            | Self::HardwareProbeIndependent
-            | Self::StoredProbeIndependent
-            | Self::PoisonIndependent => crate::renderer::depth::DepthMode::Independent,
-            Self::StoredShared
-            | Self::PoisonShared
-            | Self::ProbeShared
-            | Self::HardwareProbeShared
-            | Self::StoredProbeShared
-            | Self::BlackShared => crate::renderer::depth::DepthMode::Shared,
-            Self::LateCardRejection
-            | Self::FrozenReuse
-            | Self::NormalProducer
-            | Self::MainArithmetic
-            | Self::PoisonUncovered
-            | Self::WithoutCardReject
-            | Self::ForcedCardReject
-            | Self::ProbeReuse
-            | Self::HardwareProbeReuse
-            | Self::StoredProbeReuse
-            | Self::OffsetProbeReuse
-            | Self::StoredOffsetProbeReuse => crate::renderer::depth::DepthMode::Reuse,
-        }
-    }
-    pub(crate) const fn local(self) -> bool {
-        matches!(
-            self,
-            Self::ProbeShared
-                | Self::ProbeReuse
-                | Self::BlackShared
-                | Self::ProbeIndependent
-                | Self::OffsetProbeReuse
-                | Self::HardwareProbeShared
-                | Self::HardwareProbeReuse
-                | Self::HardwareProbeIndependent
-        )
-    }
-    pub(crate) const fn probe(self) -> bool {
-        matches!(
-            self,
-            Self::ProbeShared
-                | Self::HardwareProbeShared
-                | Self::HardwareProbeReuse
-                | Self::HardwareProbeIndependent
-                | Self::ProbeReuse
-                | Self::OffsetProbeReuse
-                | Self::StoredOffsetProbeReuse
-                | Self::StoredProbeShared
-                | Self::StoredProbeReuse
-                | Self::ProbeIndependent
-                | Self::StoredProbeIndependent
-                | Self::BlackShared
-        )
-    }
 }
 
 impl crate::compositor::FrameRenderer {
@@ -303,7 +166,9 @@ impl crate::compositor::FrameRenderer {
                 screen,
                 gpu,
                 self.receiver_gradients,
-                (layout, bias, capture),
+                layout,
+                bias,
+                capture,
             )?;
             #[cfg(test)]
             poison_receiver_payload(screen, self.receiver_reference);
@@ -365,7 +230,8 @@ impl crate::compositor::FrameRenderer {
     pub(crate) fn shadow_groups(
         &self,
         device: &wgpu::Device,
-        (fallback, map): (&wgpu::BindGroup, ShadowInputs<'_>),
+        fallback: &wgpu::BindGroup,
+        map: &ShadowInputs<'_>,
         card_depth: Option<&worldrunner_render_post::AttachmentView>,
     ) -> SetTwo {
         let Some(receiver) = self
@@ -386,7 +252,7 @@ impl crate::compositor::FrameRenderer {
                 ..Default::default()
             })
         });
-        bindings::set_two(device, receiver, &map, view.as_ref())
+        bindings::set_two(device, receiver, map, view.as_ref())
     }
 }
 
@@ -405,7 +271,9 @@ fn prepare_receiver_payload(
     screen: &mut super::SceneMetadata,
     gpu: &crate::draw::SceneGpu,
     reservation: ReceiverGradientReservation,
-    (layout, bias, capture): (ReceiverLayout, f32, ReceiverCapture),
+    layout: ReceiverLayout,
+    bias: f32,
+    capture: ReceiverCapture,
 ) -> Result<(), worldrunner_render_post::FrameError> {
     let output = ReceiverPayload::output_for(screen);
     let colors = admission::metadata_colors(output);
@@ -433,27 +301,4 @@ fn prepare_receiver_payload(
         ));
     }
     Ok(())
-}
-
-#[cfg(test)]
-fn poison_receiver_payload(
-    screen: &mut super::SceneMetadata,
-    reference: Option<ReceiverReference>,
-) {
-    if matches!(
-        reference,
-        Some(
-            ReceiverReference::PoisonUncovered
-                | ReceiverReference::PoisonShared
-                | ReceiverReference::PoisonIndependent
-                | ReceiverReference::UncoveredProbe { poison: true, .. }
-        )
-    ) {
-        screen.receiver.as_mut().unwrap().clear = [1.0, 2.0].map(|scale| wgpu::Color {
-            r: 12344.0 * scale,
-            g: -6788.0 * scale,
-            b: 4320.0 * scale,
-            a: -9872.0 * scale,
-        });
-    }
 }

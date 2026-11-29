@@ -1,9 +1,9 @@
 //! Detached screen-space draws from the world's UI extraction, without live object handles.
-use super::UiTexture;
 use super::contribution::UiRenderPlan;
 pub use super::distance::{UiDistanceMode, UiDistanceStyle, validate_distance_mapping};
 pub use super::layers::{UiLayers, UiRefused, UiRun, UiSpan};
 pub use super::material::UiMaterial;
+use super::{UiExtraUv, UiTexture};
 use crate::presentation::CoverageTexture;
 use std::collections::BTreeMap;
 
@@ -24,6 +24,9 @@ pub struct UiDraw {
     pub corners: [[f32; 3]; 4],
     pub uv_rect: [f32; 4],
     pub color: [f32; 4],
+    /// The extra texture coordinates the game set at each corner, in the order of `corners`
+    /// (a triangle repeats its third corner). Zero for text and for meshes that set none.
+    pub extra_uv: [UiExtraUv; 4],
     /// None samples coverage unchanged; Some interprets the shared atlas as signed distance.
     pub distance_field: Option<UiDistanceStyle>,
     /// Optional linear straight-alpha multipliers in BL/BR/TR/TL order; None is white.
@@ -149,6 +152,7 @@ impl UiPresentation {
                     corners: [a.position, b.position, c.position, c.position],
                     uv_rect: [0.; 4],
                     color: a.color,
+                    extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
                     texture: graphic.texture,
                     material: graphic.material,
                     sorting_layer: graphic.sorting_layer,
@@ -167,6 +171,7 @@ impl UiPresentation {
                     corners: quad.corners,
                     uv_rect: quad.uv_rect,
                     color: quad.color,
+                    extra_uv: quad.extra_uv,
                     texture: graphic.texture,
                     material: graphic.material,
                     sorting_layer: graphic.sorting_layer,
@@ -205,6 +210,7 @@ impl UiPresentation {
                     corners: glyph.corners,
                     uv_rect: [uv[0][0], uv[2][1], uv[2][0], uv[0][1]],
                     color: std::array::from_fn(|i| text.color[i] * glyph.color[i]),
+                    extra_uv: [UiExtraUv::default(); 4],
                     texture: text.texture.as_ref().map(|_| UiTexture::Coverage(identity)),
                     material: None,
                     sorting_layer: text.sorting_layer,

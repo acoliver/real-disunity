@@ -1,6 +1,6 @@
 use super::pass_plan::PassPlanMut;
 use crate::water::planning::SnapshotFrame;
-use worldrunner_render_post::{FeatureDeclaration, FrameConfig, FrameError, ResourceRef};
+use worldrunner_render_post::{FeatureDeclaration, FrameError, ResourceRef};
 
 /// The snapshot banks a plan allocates from, and what else decides the reads it plans for.
 pub(super) struct SnapshotState<'a> {
@@ -22,16 +22,11 @@ pub(super) struct FrameFeatures<'a> {
 pub(super) fn plan(
     device: &wgpu::Device,
     state: SnapshotState<'_>,
-    input: &(FrameConfig, crate::frame::FrameUniform, usize, bool),
+    frame: SnapshotFrame<'_>,
+    water: bool,
     plan: PassPlanMut<'_>,
     features: FrameFeatures<'_>,
-) -> Result<
-    (
-        crate::water::planning::SnapshotRequest,
-        Option<(FeatureDeclaration, crate::water::snapshots::SnapshotFeature)>,
-    ),
-    FrameError,
-> {
+) -> Result<crate::water::planning::SnapshotPlan, FrameError> {
     let mut reads: Vec<_> = features
         .own
         .iter()
@@ -45,20 +40,8 @@ pub(super) fn plan(
         banks,
         overlay_depth,
     } = state;
-    let (config, frame, slot, water) = *input;
     if overlay_depth {
         reads.push(ResourceRef::new("post-water depth"));
     }
-    crate::water::planning::snapshot_feature(
-        device,
-        banks,
-        SnapshotFrame {
-            config,
-            uniform: &frame,
-            slot,
-        },
-        plan,
-        &reads,
-        water,
-    )
+    crate::water::planning::snapshot_feature(device, banks, frame, plan, &reads, water)
 }

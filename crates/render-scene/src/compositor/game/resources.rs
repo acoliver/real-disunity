@@ -499,7 +499,8 @@ impl GameResources {
             &declared.texture,
             semantic,
             level,
-            (access, wgpu::TextureViewDimension::D2),
+            access,
+            wgpu::TextureViewDimension::D2,
         )
     }
 
@@ -528,7 +529,8 @@ impl GameResources {
     pub fn vertex_input(
         &self,
         buffer: GameBuffer,
-        (stride, step): (u64, wgpu::VertexStepMode),
+        stride: u64,
+        step: wgpu::VertexStepMode,
         attributes: Vec<wgpu::VertexAttribute>,
     ) -> Result<ImportedVertexInput, GameResourceError> {
         let store = self.store.borrow();

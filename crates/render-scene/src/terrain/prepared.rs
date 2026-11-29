@@ -276,7 +276,9 @@ impl PreparedTerrain {
         &self,
         pass: &mut P,
         pipeline: &PreparedPipeline,
-        (vertices, indices, index_count): (&Buffer, &Buffer, u32),
+        vertices: &Buffer,
+        indices: &Buffer,
+        index_count: u32,
         instances: &Buffer,
     ) {
         let mut mesh = self.mesh.borrow_mut();

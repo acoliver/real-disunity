@@ -1,4 +1,5 @@
 use super::*;
+use crate::draw::ShadowCascade;
 use crate::draw::compaction::SelectionView;
 use crate::draw::lod_material::FixedSink;
 use crate::draw::object_runtime::PreparedSink;
@@ -30,6 +31,13 @@ struct Setup {
 }
 
 impl Setup {
+    /// Cascade 0 drawn with `matrix`, when this setup has caster pipelines.
+    fn cascade(&self, matrix: glam::Mat4) -> Option<ShadowCascade> {
+        self.shadow
+            .as_ref()
+            .map(|_| ShadowCascade { index: 0, matrix })
+    }
+
     fn new(device: &Device, kind: Kind) -> Self {
         let hdr = TextureFormat::Rgba16Float;
         let mut setup = Self {
@@ -58,11 +66,12 @@ impl Setup {
                 setup.group = Some(crate::ssr::forward::group(
                     device, &screen, &maps, 1_000_000,
                 ));
-                let (object, terrain) = crate::ssr::forward::velocity_sources(
-                    (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL),
-                    true,
-                    false,
-                );
+                let crate::shader::ForwardSourceSet { object, terrain } =
+                    crate::ssr::forward::velocity_sources(
+                        crate::shader::ForwardSources::STOCK,
+                        true,
+                        false,
+                    );
                 setup.pipelines = ScenePipelines::with_screen_space(
                     device,
                     crate::renderer::SceneTarget {
@@ -168,9 +177,9 @@ pub(super) fn capture(
             })
         })
         .collect();
-    let shadow = setup.shadow.as_ref().map(|_| (0, frame.view_projection));
-    let view = |shadow_matrix| SelectionView {
-        shadow_matrix,
+    let shadow = setup.cascade(frame.view_projection);
+    let view = |cascade| SelectionView {
+        cascade,
         frame: &frame,
     };
     let mut selected = (*gpu.select_objects(shadow, &frame)).clone();

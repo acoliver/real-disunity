@@ -46,7 +46,8 @@ impl GameTargets {
             name,
             semantic,
             level,
-            (access, wgpu::TextureViewDimension::D2),
+            access,
+            wgpu::TextureViewDimension::D2,
         )
     }
 
@@ -69,7 +70,8 @@ impl GameTargets {
             name,
             semantic,
             level,
-            (access, wgpu::TextureViewDimension::D2Array),
+            access,
+            wgpu::TextureViewDimension::D2Array,
         )
     }
 
@@ -78,7 +80,8 @@ impl GameTargets {
         name: &'static str,
         semantic: EngineSemantic,
         level: GameLevel,
-        viewed: (LevelAccess, wgpu::TextureViewDimension),
+        access: LevelAccess,
+        dimension: wgpu::TextureViewDimension,
     ) -> Result<Import, GameResourceError> {
         let texture = self
             .texture(name)
@@ -86,7 +89,7 @@ impl GameTargets {
                 label: name.to_owned(),
                 reason: error.to_string(),
             })?;
-        import_level(name, &texture, semantic, level, viewed)
+        import_level(name, &texture, semantic, level, access, dimension)
     }
 }
 
@@ -99,7 +102,8 @@ pub(super) fn import_level(
     texture: &wgpu::Texture,
     semantic: EngineSemantic,
     level: GameLevel,
-    (access, dimension): (LevelAccess, wgpu::TextureViewDimension),
+    access: LevelAccess,
+    dimension: wgpu::TextureViewDimension,
 ) -> Result<Import, GameResourceError> {
     let refuse = |reason: String| {
         Err(GameResourceError::Import {

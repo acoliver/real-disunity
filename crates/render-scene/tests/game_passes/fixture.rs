@@ -276,7 +276,8 @@ impl Rig {
             (size, view(size)),
             wgpu::Features::empty(),
             |settings| {
-                settings.hdr = (1.0, ToneMap::Reinhard);
+                settings.exposure = 1.0;
+                settings.tone_map = ToneMap::Reinhard;
                 configure(settings);
             },
             |device| {
@@ -308,7 +309,8 @@ impl Rig {
             (size, camera),
             wgpu::Features::empty(),
             |settings| {
-                settings.hdr = (1.0, ToneMap::Reinhard);
+                settings.exposure = 1.0;
+                settings.tone_map = ToneMap::Reinhard;
                 settings.ssao = Some(ssao);
                 configure(settings);
             },

@@ -286,7 +286,8 @@ impl Game {
         ];
         let vertices = resources.vertex_input(
             handles.vertices,
-            (8, wgpu::VertexStepMode::Vertex),
+            8,
+            wgpu::VertexStepMode::Vertex,
             wgpu::vertex_attr_array![0 => Float32x2].to_vec(),
         )?;
         let target = PassTarget::of(context, parts.entry)?;
@@ -441,7 +442,7 @@ fn check_stores() {
         );
         let tint = kept.tint.unwrap();
         assert!(matches!(
-            resources.vertex_input(tint, (16, wgpu::VertexStepMode::Vertex), Vec::new()),
+            resources.vertex_input(tint, 16, wgpu::VertexStepMode::Vertex, Vec::new()),
             Err(GameResourceError::Usage { .. })
         ));
         assert!(matches!(

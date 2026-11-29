@@ -1,6 +1,7 @@
 use super::planning::SnapshotFrame;
 use super::*;
 use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 pub(super) struct Probe(pub(super) usize);
@@ -125,13 +126,19 @@ fn checked_mips_layers_and_versions_reach_all_snapshot_producers() {
             .encode_frame(
                 context.device(),
                 &mut encoder,
-                (&[earlier, source, output], &views),
+                PassPlan {
+                    passes: &[earlier, source, output],
+                    views: &views,
+                },
                 None,
                 &mut [BorrowedFeature {
                     declaration,
                     prepared: &mut probe,
                 }],
-                &(frame, None),
+                FrameInput {
+                    uniform: frame,
+                    shadow: None,
+                },
             )
             .unwrap();
         encoder.finish().submit().unwrap();
@@ -201,13 +208,19 @@ fn independent_readers_omit_unused_attachments_and_producers() {
                 .encode_frame(
                     context.device(),
                     &mut encoder,
-                    (&passes, &views),
+                    PassPlan {
+                        passes: &passes,
+                        views: &views,
+                    },
                     None,
                     &mut [BorrowedFeature {
                         declaration,
                         prepared: &mut probe,
                     }],
-                    &(frame, None),
+                    FrameInput {
+                        uniform: frame,
+                        shadow: None,
+                    },
                 )
                 .unwrap();
             encoder.finish().submit().unwrap();
@@ -237,7 +250,7 @@ fn assert_only_producer(
     name: &'static str,
 ) {
     let mut snapshots = None;
-    let (_, feature) = planning::snapshot_feature(
+    let plan = planning::snapshot_feature(
         context.device(),
         &mut snapshots,
         SnapshotFrame {
@@ -250,7 +263,7 @@ fn assert_only_producer(
         false,
     )
     .unwrap();
-    let declaration = feature.unwrap().0;
+    let declaration = plan.drawing.unwrap().declaration;
     assert_eq!(declaration.passes.len(), 1);
     assert_eq!(
         declaration.passes[0].slot,
@@ -303,13 +316,19 @@ fn malformed_water_plans_return_errors_before_preparation_or_uploads() {
         let result = renderer.encode_frame(
             context.device(),
             &mut encoder,
-            (&passes, &[color.clone(), depth.clone()]),
+            PassPlan {
+                passes: &passes,
+                views: &[color.clone(), depth.clone()],
+            },
             None,
             &mut [BorrowedFeature {
                 declaration: FeatureDeclaration::new(PassSlot::Opaque),
                 prepared: &mut probe,
             }],
-            &(invalid_frame, None),
+            FrameInput {
+                uniform: invalid_frame,
+                shadow: None,
+            },
         );
         assert_eq!(result, Err(expected));
         assert_eq!(probe.0, 0);

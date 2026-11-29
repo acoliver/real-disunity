@@ -2,6 +2,8 @@ use std::ops::Range;
 
 use crate::draw::visibility::SelectedRange;
 use crate::instances::BatchKey;
+#[cfg(test)]
+mod test_hooks;
 
 /// One selected range: slots of a batch gathered to a position in the view buffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,13 +89,6 @@ impl Plan {
         true
     }
 
-    /// A plan of `ranges` held by nothing but itself.
-    #[cfg(test)]
-    pub fn new(ranges: &[SelectedRange]) -> Option<Self> {
-        let mut plan = Self::default();
-        plan.fill(ranges, &mut Vec::new()).then_some(plan)
-    }
-
     /// Replaces `runs` with the gather runs that read every selected range from a mirror holding
     /// batch `key` from record `base(key)`, which is asked for once per batch, in ascending key
     /// order. Ranges contiguous in both the mirror and the view buffer merge, and runs longer
@@ -146,14 +141,6 @@ impl Plan {
             );
         }
     }
-
-    /// The runs of [`Plan::runs_into`] in a new list.
-    #[cfg(test)]
-    pub fn runs(&self, base: impl FnMut(BatchKey) -> u32) -> Vec<Run> {
-        let mut runs = Vec::new();
-        self.runs_into(base, &mut Vec::new(), &mut runs);
-        runs
-    }
 }
 
 /// A view's plan and the lists built from it, kept from one frame to the next. Each is cleared
@@ -198,22 +185,5 @@ impl Workspace {
     pub fn runs(&mut self, base: impl FnMut(BatchKey) -> u32) -> &[Run] {
         self.plan.runs_into(base, &mut self.merged, &mut self.runs);
         &self.runs
-    }
-
-    /// Where each list lives and how much it can hold: the order, groups, copies, keys, merged
-    /// runs and runs.
-    #[cfg(test)]
-    pub fn buffers(&self) -> [(usize, usize); 6] {
-        fn of<T>(list: &Vec<T>) -> (usize, usize) {
-            (list.as_ptr() as usize, list.capacity())
-        }
-        [
-            of(&self.order),
-            of(&self.plan.groups),
-            of(&self.plan.copies),
-            of(&self.keys),
-            of(&self.merged),
-            of(&self.runs),
-        ]
     }
 }

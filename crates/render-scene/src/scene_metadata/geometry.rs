@@ -1,6 +1,7 @@
 use super::output::MetadataOutput;
 use crate::renderer::ScenePipelines;
 use crate::shader::rewrite::ShaderRewrite;
+use crate::shader::{ForwardSourceSet, ForwardSources};
 
 fn camera_group(
     device: &wgpu::Device,
@@ -35,10 +36,10 @@ pub(crate) fn pipelines(
     uniform: &wgpu::Buffer,
     output: MetadataOutput,
 ) -> (ScenePipelines, wgpu::BindGroup) {
-    pipelines_from_sources(device, uniform, &sources(output))
+    pipelines_from_sources(device, uniform, sources(output).as_sources())
 }
 
-pub(crate) fn sources(output: MetadataOutput) -> (String, String) {
+pub(crate) fn sources(output: MetadataOutput) -> ForwardSourceSet {
     let camera = include_str!("../ssao/camera.wgsl");
     let object_source = crate::shader::ENVIRONMENT_WGSL
         .anchored(
@@ -70,13 +71,13 @@ pub(crate) fn sources(output: MetadataOutput) -> (String, String) {
         "{}\n{camera}",
         output.terrain_source(crate::shader::TERRAIN_WGSL)
     );
-    (object, terrain)
+    ForwardSourceSet { object, terrain }
 }
 
 pub(crate) fn pipelines_from_sources(
     device: &wgpu::Device,
     uniform: &wgpu::Buffer,
-    sources: &(String, String),
+    sources: ForwardSources<'_>,
 ) -> (ScenePipelines, wgpu::BindGroup) {
     let (layout, group) = camera_group(device, uniform);
     (
@@ -86,8 +87,8 @@ pub(crate) fn pipelines_from_sources(
                 format: wgpu::TextureFormat::Rgba16Float,
                 samples: 1,
             },
-            &sources.0,
-            &sources.1,
+            sources.object,
+            sources.terrain,
             None,
             Some(&layout),
         ),

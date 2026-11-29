@@ -150,7 +150,9 @@ fn terrain_receiver_displacement_matches_three_dimensional_plane_intersections()
         1.0,
     ));
     frame.raster_viewport = [128, 64];
-    let (_, source) = crate::scene_metadata::receiver::producer_sources(
+    let crate::shader::ForwardSourceSet {
+        terrain: source, ..
+    } = crate::scene_metadata::receiver::producer_sources(
         crate::scene_metadata::MetadataOutput::Normal,
         crate::scene_metadata::receiver::ReceiverLayout::Front,
         0.0,

@@ -90,16 +90,6 @@ pub(crate) use resources::depth_source as caster_source;
 #[cfg(test)]
 pub(crate) use resources::{depth_source, receiver_sources};
 
-/// The object shadow casters of `pipelines` for `settings` and `sampling`, for the captures that
-/// draw casters outside a shadowed scene.
-#[cfg(test)]
-pub(crate) fn object_casters(
-    pipelines: &crate::renderer::ScenePipelines,
-    settings: DirectionalShadowSettings,
-    sampling: worldrunner_render_plan::SceneShadowSampling,
-) -> crate::object::program::Context {
-    resources::object_caster(pipelines, settings, sampling)
-}
 mod settings;
 mod terrain_caster;
 #[cfg(test)]
@@ -260,7 +250,8 @@ impl ShadowedScene {
         let pipelines = resources::receiver_pipelines(
             context,
             scene,
-            (format, samples, velocity),
+            crate::renderer::SceneTarget { format, samples },
+            velocity,
             &shadow_layout,
         )?;
         let object_caster = resources::object_caster(&pipelines, settings, sampling);
@@ -571,6 +562,10 @@ pub fn capture_scene_shadowed(
 }
 
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::{object_casters, wind_test_pipelines};
+#[cfg(test)]
 mod tests;
 
 impl From<std::convert::Infallible> for ShadowError {
@@ -591,25 +586,4 @@ pub(crate) fn light_frame(frame: &FrameUniform, matrix: glam::Mat4) -> FrameUnif
         material_mip_bias: 0.0,
         ..*frame
     }
-}
-
-#[cfg(test)]
-pub(crate) fn wind_test_pipelines(
-    device: &wgpu::Device,
-    layouts: &ScenePipelines,
-) -> [wgpu::RenderPipeline; crate::pipeline::PipelineKey::ALL.len()] {
-    resources::depth_pipelines(
-        device,
-        layouts,
-        DirectionalShadowSettings {
-            focus_meters: glam::Vec3::ZERO,
-            half_extent_meters: 4.0,
-            depth_half_extent_meters: 4.0,
-            resolution: 64,
-            depth_bias: 0.0,
-            normal_bias_meters: 0.0,
-            refresh_policy: CascadeRefreshPolicy::default(),
-        },
-        worldrunner_render_plan::SceneShadowSampling::default(),
-    )
 }

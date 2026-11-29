@@ -15,6 +15,7 @@ use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FrameError, FrameOperations, FramePlan, OperationsGroup,
     OperationsOutput, PassEntry, PassSlot, ResourceRef, TimingState, color_texture,
 };
+use worldrunner_render_scene::compositor::{FrameInput, PassPlan};
 use worldrunner_render_scene::{
     compositor::{PrefixContribution, PrefixScene, StockDepthPrefix, prepare_stock_scene},
     frame::FrameUniform,
@@ -89,7 +90,10 @@ fn encode_suffix(
     frame.renderer.encode_frame(
         device,
         encoder,
-        (&passes, &views),
+        PassPlan {
+            passes: &passes,
+            views: &views,
+        },
         offscreen.as_ref().map(|work| work as _),
         &mut [
             BorrowedFeature {
@@ -101,7 +105,10 @@ fn encode_suffix(
                 prepared: sampler,
             },
         ],
-        &(stock_frame, None),
+        FrameInput {
+            uniform: stock_frame,
+            shadow: None,
+        },
     )
 }
 

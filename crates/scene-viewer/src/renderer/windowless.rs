@@ -1,4 +1,8 @@
 use super::{Extents, Renderer, ViewerError, device_errors, readiness, required_features, target};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+use test_hooks::windowless_instance;
 
 impl Renderer {
     /// A renderer with no window, on `shared`'s device when one is given, otherwise on a device
@@ -111,13 +115,6 @@ pub(super) async fn windowless_context(
 #[cfg(not(test))]
 fn windowless_instance() -> wgpu::Instance {
     wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
-}
-
-/// The scene-viewer tests' instance is render-gpu's test instance: parallel test devices on the
-/// production instance crashed inside the Vulkan loader (hub issue 12ae16c68a94).
-#[cfg(test)]
-fn windowless_instance() -> wgpu::Instance {
-    worldrunner_render_gpu::test_support::test_instance()
 }
 
 /// The device a caller made before the session. Its adapter was chosen without the scene, so a

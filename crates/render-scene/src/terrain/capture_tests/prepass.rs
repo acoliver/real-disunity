@@ -37,7 +37,8 @@ pub(in crate::terrain) fn pipelines(
         wgpu::BufferUsages::UNIFORM,
         &camera(frame),
     );
-    let (pipelines, group) = pipelines_from_sources(context.device(), &uniform, &sources(output));
+    let (pipelines, group) =
+        pipelines_from_sources(context.device(), &uniform, sources(output).as_sources());
     let formats = match output {
         MetadataOutput::Merged => vec![HDR; 2],
         _ => vec![HDR],

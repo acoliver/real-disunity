@@ -141,7 +141,8 @@ pub(super) fn reference_receiver() -> String {
 }
 
 fn reference_pipelines(context: &GpuContext) -> ScenePipelines {
-    let (object, terrain) = resources::receiver_sources(true, false, false);
+    let crate::shader::ForwardSourceSet { object, terrain } =
+        resources::receiver_sources(true, false, false);
     let current = include_str!("../../shader/shadows.wgsl");
     let receiver = reference_receiver();
     let terrain = crate::scene_metadata::receiver::hardware_receiver_reference(&terrain);

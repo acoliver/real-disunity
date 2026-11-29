@@ -33,6 +33,7 @@ fn snapshot_outputs_cannot_be_reopened_for_writing() {
 }
 
 use super::*;
+use crate::compositor::{FrameInput, PassPlan};
 use std::{cell::Cell, rc::Rc};
 use worldrunner_render_post::{
     BuildContext, DrawContext, FrameFeature, PrepareContext, validate_frame,
@@ -265,10 +266,16 @@ fn missing_snapshot_version_fails_before_retained_preparation() {
     let result = renderer.encode_frame(
         context.device(),
         &mut encoder,
-        (&[opaque], &[color, depth]),
+        PassPlan {
+            passes: &[opaque],
+            views: &[color, depth],
+        },
         None,
         &mut [],
-        &(FrameUniform::new(&fixture_view(), None).unwrap(), None),
+        FrameInput {
+            uniform: FrameUniform::new(&fixture_view(), None).unwrap(),
+            shadow: None,
+        },
     );
     assert_eq!(result, Err(FrameError::MissingProducer(resource)));
     assert_eq!(prepared.get(), 0);

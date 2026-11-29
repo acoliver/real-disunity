@@ -339,8 +339,10 @@ impl PlanSource for SceneSource {
         if class == Some(ClassId::FONT) {
             return self.font_asset(&key, pptr);
         }
+        if class == Some(ClassId::TEXTURE_2D) {
+            return self.texture_asset(owner, pptr);
+        }
         for held_by_resources in [
-            ClassId::TEXTURE_2D,
             ClassId::MESH,
             ClassId::ANIMATOR_CONTROLLER,
             ClassId::ANIMATOR_OVERRIDE_CONTROLLER,

@@ -39,7 +39,7 @@ fn terrain_pages_capture_waits_and_two_configurations_render_exact_border_bytes(
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
     let pipelines = ScenePipelines::new(
         context.device(),
-        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
     )
     .unwrap();
     let view = page_view();

@@ -40,7 +40,7 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     let source = streamed_scene();
     let pipelines = ScenePipelines::new(
         device,
-        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
     )
     .unwrap();
     let mut gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();

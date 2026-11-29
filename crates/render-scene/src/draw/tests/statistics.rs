@@ -11,8 +11,11 @@ fn submitted_draw_statistics_track_visibility_without_counting_cancelled_frames(
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = scene(SceneAlphaMode::Opaque, false, 3);
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let mut target = target(&context);
@@ -95,8 +98,11 @@ fn draw_statistics_classify_impostors_and_count_lod_material_slots() {
     use worldrunner_render_plan::SceneFadeDirection;
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
     let impostor = super::fade_handoff::handoff_scene(true, true, &[SceneFadeDirection::Keep]);
     let cases = [
         (

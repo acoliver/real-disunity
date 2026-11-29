@@ -40,7 +40,7 @@ impl Rig {
         let context = context();
         let pipelines = ScenePipelines::new(
             context.device(),
-            ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+            ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
         )
         .unwrap();
         let gpu = upload_scene(

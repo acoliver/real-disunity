@@ -8,7 +8,8 @@
 //! same scheduler, including planar water receivers.
 //!
 //! ```no_run
-//! use worldrunner_render_scene::{compositor::ColorDepth, device::GpuContext, offscreen::OffscreenTarget, shadows::*};
+//! use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
+//! use worldrunner_render_scene::{compositor::{ColorDepth, FrameRenderer}, device::GpuContext, offscreen::OffscreenTarget, shadows::*};
 //! # fn frame(context: &GpuContext, scene: &worldrunner_render_plan::RenderScene,
 //! #          view: &worldrunner_render_scene::SceneView) -> Result<(), ShadowError> {
 //! let settings = DirectionalShadowSettings {
@@ -23,15 +24,21 @@
 //! let image = capture_scene_shadowed(context, scene, view, settings)?;
 //!
 //! // Retain these for subsequent views/lighting changes, with no reupload. The host owns the
-//! // frame renderer the scene encodes through.
+//! // HDR frame renderer: the scene draws into its `Rgba16Float` targets and its tone stage
+//! // encodes the image into the capture target.
 //! let upload = worldrunner_render_scene::draw::PreparedScene::new(scene)?;
-//! let receivers = ShadowedTarget::new(OffscreenTarget::COLOR_FORMAT, 1);
+//! let receivers = ShadowedTarget::new(OffscreenTarget::SCENE_FORMAT, 1);
 //! let mut renderer = ShadowedScene::new(context, upload, settings, receivers)?;
-//! let mut scheduler = worldrunner_render_scene::compositor::FrameRenderer::new(context.device());
-//! let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
+//! let viewport = view.viewport();
+//! let mut scheduler = FrameRenderer::hdr(
+//!     context, [viewport.width, viewport.height], OffscreenTarget::COLOR_FORMAT, 1,
+//!     ToneMap::Clamp, scene.effects())?;
+//! let mut target = OffscreenTarget::new(context.device(), viewport)?;
 //! let prepared = context.submission().prepare(context.device(), |encoder, _| {
-//!     let attachments = ColorDepth { color: &target.color_attachment(), depth: &target.depth_attachment() };
-//!     renderer.encode_with(context, view, attachments, encoder, &mut scheduler)?;
+//!     let color = AttachmentView::new(ResourceRef::new("scene color"), scheduler.targets().scene().texture())?;
+//!     let depth = AttachmentView::new(ResourceRef::new("scene depth"), scheduler.targets().depth().texture())?;
+//!     renderer.encode_with(context, view, ColorDepth { color: &color, depth: &depth }, encoder, &mut scheduler)?;
+//!     scheduler.encode_output(encoder, target.color_view())?;
 //!     target.encode_readback(encoder)?;
 //!     Ok::<_, ShadowError>(())
 //! }).map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
@@ -524,30 +531,37 @@ pub fn capture_scene_shadowed(
 ) -> Result<RgbaImage, ShadowError> {
     settings.validate(&context.device().limits())?;
     settings::validate_scene(scene)?;
-    settings.validate_light(scene.effects().ok_or(ShadowError::UnsupportedFeature(
+    let effects = scene.effects().ok_or(ShadowError::UnsupportedFeature(
         "shadows require an environmental profile",
-    ))?)?;
+    ))?;
+    settings.validate_light(effects)?;
     let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
     let mut renderer = ShadowedScene::new(
         context,
         crate::draw::PreparedScene::new(scene)?,
         settings,
-        ShadowedTarget::new(OffscreenTarget::COLOR_FORMAT, 1),
+        ShadowedTarget::new(OffscreenTarget::SCENE_FORMAT, 1),
     )?;
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let mut scheduler = crate::offscreen::scheduler::renderer_for_exposure(
+        context,
+        view.viewport(),
+        effects.grading().exposure_micro,
+    )?;
     let prepared = context
         .submission()
         .prepare(context.device(), |encoder, _| {
+            let (color, depth) = crate::offscreen::scheduler::scene_attachments(&scheduler)?;
             renderer.encode_with(
                 context,
                 view,
                 ColorDepth {
-                    color: &target.color_attachment(),
-                    depth: &target.depth_attachment(),
+                    color: &color,
+                    depth: &depth,
                 },
                 encoder,
                 &mut scheduler,
             )?;
+            scheduler.encode_output(encoder, target.color_view())?;
             target.encode_readback(encoder)?;
             Ok::<_, ShadowError>(())
         })

@@ -9,6 +9,7 @@ mod linear;
 mod scalar;
 pub use scalar::ScalarImage;
 mod pages;
+pub(crate) mod scheduler;
 pub use linear::{LinearRgbaImage, Rgba16FloatImage};
 use thiserror::Error;
 use worldrunner_render_plan::RenderScene;
@@ -87,6 +88,22 @@ pub enum OffscreenError {
     Post(#[from] worldrunner_render_post::PostError),
     #[error("offscreen output service failed: {0}")]
     Output(#[source] ReadbackError),
+    /// The scene pipelines were not built for the format captures draw their scene in.
+    #[error(
+        "offscreen captures draw scenes as {expected:?}; the pipelines are built for {actual:?}"
+    )]
+    SceneFormat {
+        /// [`OffscreenTarget::SCENE_FORMAT`].
+        expected: wgpu::TextureFormat,
+        /// The format the supplied pipelines draw.
+        actual: wgpu::TextureFormat,
+    },
+    /// The frame's exposure cannot be a grading exposure.
+    #[error("frame exposure {0} is not a finite multiplier within 0..=4")]
+    Exposure(f32),
+    /// The effects of the capture renderer were rejected.
+    #[error("offscreen capture effects are invalid: {0}")]
+    Effects(#[from] worldrunner_render_plan::SceneValidationError),
 }
 
 /// A tightly packed, top-to-bottom RGBA8 image in sRGB colour space.
@@ -174,12 +191,17 @@ pub struct OffscreenTarget {
     depth_view: wgpu::TextureView,
     readback: [Readback; 3],
     layout: ReadbackLayout,
-    scheduler: Option<crate::compositor::FrameRenderer>,
+    scheduler: Option<scheduler::CaptureScheduler>,
+    clear_color: wgpu::Color,
 }
 
 impl OffscreenTarget {
-    /// The attachment format expected by pipelines rendering into this target.
+    /// The format of the colour attachment captures are read from and presented through.
     pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+    /// The format scenes are drawn in before the tone stage encodes them into
+    /// [`Self::COLOR_FORMAT`]. [`Self::render`] requires pipelines built for it.
+    pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
     /// Creates a target after checking dimensions, device limits and the default byte cap.
     pub fn new(device: &wgpu::Device, viewport: Viewport) -> Result<Self, OffscreenError> {
@@ -218,6 +240,7 @@ impl OffscreenTarget {
             readback,
             layout,
             scheduler: None,
+            clear_color: wgpu::Color::BLACK,
         })
     }
 
@@ -254,7 +277,12 @@ impl OffscreenTarget {
     }
 
     /// Clears to opaque black, draws a resident scene through the stock frame with the frame
-    /// the caller set on it, and reads its pixels. Use pipelines with [`Self::COLOR_FORMAT`].
+    /// the caller set on it, and reads its pixels.
+    ///
+    /// The scene is drawn in [`Self::SCENE_FORMAT`] into an HDR renderer's own targets, and its
+    /// tone stage applies the frame's exposure while encoding into this target's colour. The
+    /// pipelines, and the scene uploaded against them, must be built for [`Self::SCENE_FORMAT`];
+    /// any other format fails with [`OffscreenError::SceneFormat`].
     pub fn render(
         &mut self,
         context: &GpuContext,
@@ -262,15 +290,19 @@ impl OffscreenTarget {
         pipelines: &ScenePipelines,
     ) -> Result<RgbaImage, OffscreenError> {
         self.wait_for_terrain_pages(context, scene)?;
+        let key = self.scheduler_key(scene, pipelines)?;
+        self.ensure_scheduler(context, key)?;
         let prepared = context
             .submission()
             .prepare(context.device(), |encoder, _| {
                 let frame = scene.resident_frame();
-                let color = self.color_attachment();
-                let depth = self.depth_attachment();
                 let renderer = self
                     .scheduler
-                    .get_or_insert_with(|| crate::compositor::FrameRenderer::new(context.device()));
+                    .as_mut()
+                    .expect("the scheduler was ensured")
+                    .renderer();
+                let (color, depth) = scheduler::scene_attachments(renderer)
+                    .map_err(worldrunner_render_post::PostError::from)?;
                 renderer
                     .encoding()
                     .encode_scene(
@@ -287,6 +319,7 @@ impl OffscreenTarget {
                         frame,
                     )
                     .map_err(worldrunner_render_post::PostError::from)?;
+                renderer.encode_output(encoder, &self.color_view)?;
                 self.encode_readback(encoder)?;
                 Ok::<_, OffscreenError>(())
             })
@@ -296,6 +329,7 @@ impl OffscreenTarget {
     }
 
     /// Selects a validated linear clear through the compositor, draws and captures.
+    /// The clear colour stays selected for later captures of this target.
     pub fn render_with_clear_color(
         &mut self,
         context: &GpuContext,
@@ -303,10 +337,54 @@ impl OffscreenTarget {
         pipelines: &ScenePipelines,
         color: wgpu::Color,
     ) -> Result<RgbaImage, OffscreenError> {
+        let key = self.scheduler_key(scene, pipelines)?;
+        self.ensure_scheduler(context, key)?;
         self.scheduler
-            .get_or_insert_with(|| crate::compositor::FrameRenderer::new(context.device()))
+            .as_mut()
+            .expect("the scheduler was ensured")
+            .renderer()
             .set_clear_color(color)?;
+        self.clear_color = color;
         self.render(context, scene, pipelines)
+    }
+
+    /// What the capture renderer must be built for to draw `scene` with `pipelines`.
+    fn scheduler_key(
+        &self,
+        scene: &SceneGpu,
+        pipelines: &ScenePipelines,
+    ) -> Result<scheduler::SchedulerKey, OffscreenError> {
+        if pipelines.color_format != Self::SCENE_FORMAT {
+            return Err(OffscreenError::SceneFormat {
+                expected: Self::SCENE_FORMAT,
+                actual: pipelines.color_format,
+            });
+        }
+        scheduler::SchedulerKey::new(
+            self.viewport(),
+            pipelines.samples,
+            scene.resident_frame().exposure,
+        )
+    }
+
+    /// Keeps the cached capture renderer when it was built for `key`, and replaces it otherwise.
+    fn ensure_scheduler(
+        &mut self,
+        context: &GpuContext,
+        key: scheduler::SchedulerKey,
+    ) -> Result<(), OffscreenError> {
+        if !self
+            .scheduler
+            .as_ref()
+            .is_some_and(|scheduler| scheduler.matches(key))
+        {
+            self.scheduler = Some(scheduler::CaptureScheduler::new(
+                context,
+                key,
+                self.clear_color,
+            )?);
+        }
+        Ok(())
     }
 
     /// Appends capture to the frame encoder, avoiding a second submission.
@@ -406,7 +484,7 @@ pub fn capture_scene(
     let frame = FrameUniform::new(view, scene.effects())?;
     let pipelines = ScenePipelines::new(
         context.device(),
-        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
     )?;
     let mut gpu = SceneGpu::upload(
         context.device(),

@@ -119,10 +119,21 @@ fn layouts(fields: &[&str]) -> ScriptLayouts {
     }])
 }
 
-const FIELDS: [&str; 7] = ["first", "again", "sibling", "cube", "far", "bare", "boned"];
+const FIELDS: [&str; 9] = [
+    "first",
+    "again",
+    "sibling",
+    "cube",
+    "far",
+    "bare",
+    "boned",
+    "mask",
+    "cube_mask",
+];
 
 /// A scene whose root holds sprites 10 (twice), 11, 12 and 13 of its shared assets file: 10 and
-/// 11 draw the inline texture 20, 12 a cube map and 13 a texture in the `.resS` file.
+/// 11 draw the inline texture 20, 12 a cube map and 13 a texture in the `.resS` file. Its last two
+/// fields hold textures 20 and 21 themselves.
 fn write_player(dir: &Path) {
     write_level(dir);
     write_shared_assets(dir);
@@ -155,6 +166,8 @@ fn write_level(dir: &Path) {
         ptr(1, 13),
         ptr(1, 14),
         ptr(1, 15),
+        ptr(1, 20),
+        ptr(1, 21),
     ];
     write_file(
         dir,
@@ -317,6 +330,8 @@ fn script_fields_refer_to_the_sprites_and_a_shared_sprite_is_one_asset() {
             "far": {"$asset": 4},
             "bare": null,
             "boned": {"$asset": 5},
+            "mask": {"$asset": 0},
+            "cube_mask": null,
         })
     );
 }
@@ -373,5 +388,23 @@ fn a_sprite_over_a_texture_the_engine_does_not_build_binds_null_and_is_listed() 
     assert!(
         assets(&plan).iter().all(|asset| asset["name"] != "cubed"),
         "no sprite of the cube map is planned"
+    );
+}
+
+#[test]
+fn a_texture_field_plans_the_texture_once_with_the_sprites_that_draw_it() {
+    let (_dir, plan) = planned();
+    let textures: Vec<_> = assets(&plan)
+        .into_iter()
+        .filter(|asset| asset["type"] == "Texture2D")
+        .map(|asset| asset["name"].clone())
+        .collect();
+    assert_eq!(textures, [json!("sheet"), json!("far")]);
+    assert!(
+        plan.differences
+            .iter()
+            .any(|line| line.starts_with("Root.Example.Holder.cube_mask:")),
+        "{:?}",
+        plan.differences
     );
 }

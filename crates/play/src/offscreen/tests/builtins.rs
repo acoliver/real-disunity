@@ -460,9 +460,13 @@ fn a_camera_supplies_the_inverse_of_its_view() {
 
 #[test]
 fn a_camera_supplies_the_depth_buffer_params_of_its_projection() {
-    // The original's RomeTurn42 frame carries (-699, 700, -3.32857, 3.33334) for a camera whose
-    // planes are 0.3 and 210: that is 1 - f/n, f/n, 1/f - 1/n and 1/n. The game's own stages
-    // recover an eye distance as 1 / (depth * z + w), which gives 210 at depth 0 and 0.3 at 1.
+    // The engine stores depth reversed, near at 1 and far at 0, and the game's own stages
+    // recover an eye distance as 1 / (depth * z + w), which reads the near plane at the
+    // stored depth 1 and the far plane at 0. `_ZBufferParams` holds that pair:
+    // (f/n - 1, 1, (f/n - 1)/f, 1/f) for the planes of `_ProjectionParams`. The captured
+    // run's own SetGlobal of the name, from the game's post-processing against
+    // SystemInfo.usesReversedZBuffer, which the host declares, is (699, 1, 3.32857,
+    // 0.004762) for a camera of 0.3 and 210: the same numbers.
     let view = CameraView {
         settings: Camera {
             near: 0.3,
@@ -487,25 +491,17 @@ fn a_camera_supplies_the_depth_buffer_params_of_its_projection() {
     let params = vector(&layer, Z_BUFFER_PARAMS);
     assert_close(
         &params,
-        &[
-            1.0 - far / near,
-            far / near,
-            1.0 / far - 1.0 / near,
-            1.0 / near,
-        ],
+        &[far / near - 1.0, 1.0, (far / near - 1.0) / far, far.recip()],
     );
-    // The captured frame's four numbers are the same planes with the camera's unrounded 0.3 and
-    // 210: the matrix rounds the ratio to 699.99243, within a hundredth of the original's 700.
-    for (found, captured) in params
-        .iter()
-        .zip([-699.0, 700.0, -699.0 / 210.0, 1.0 / 0.3])
-    {
+    // The same planes the camera's own settings give, before the matrix rounded them, are
+    // the game's captured numbers.
+    for (found, captured) in params.iter().zip([699.0, 1.0, 699.0 / 210.0, 1.0 / 210.0]) {
         assert!(
-            (found - captured).abs() <= 1.0e-4 * captured.abs(),
+            (found - captured).abs() <= 1.0e-4 * captured.abs().max(1.0),
             "{params:?} against {captured}"
         );
     }
-    for (depth, eye) in [(0.0, near), (1.0, far)] {
+    for (depth, eye) in [(1.0, near), (0.0, far)] {
         let recovered = 1.0 / (params[2] * depth + params[3]);
         assert!((recovered - eye).abs() <= 1.0e-4 * eye, "{params:?}");
     }

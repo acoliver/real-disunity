@@ -65,13 +65,16 @@
 //!   the cloud shader, the only one of the fifteen shaders at that frame
 //!   that reads it, takes its view ray's origin as the fourth column. With the identity it fell
 //!   back to, the ray started at the world origin instead of at the camera.
-//! * `_ZBufferParams` holds `(1 - f/n, f/n, 1/f - 1/n, 1/n)` for the projection's near plane `n`
-//!   and far plane `f`, the same two [`clip_planes`] gives `_ProjectionParams`. The captured
-//!   frame's `(-699, 700, -3.32857, 3.33334)` for planes 0.3 and 210 is exactly that, and the
-//!   game's own stages recover an eye distance as `1 / (depth * z + w)`, which reads 210 at the
-//!   stored depth 0 and 0.3 at 1. Play draws reversed depth (near maps to 1), so its `n` is the
-//!   projection's scale 1 rather than OpenGL's 0. A projection with no finite planes leaves it
-//!   missing, as it leaves `_ProjectionParams`.
+//! * `_ZBufferParams` holds `(f/n - 1, 1, (f/n - 1)/f, 1/f)` for the projection's near plane
+//!   `n` and far plane `f`, the same two [`clip_planes`] gives `_ProjectionParams`. The game's
+//!   own stages recover an eye distance as `1 / (depth * z + w)`, which with these numbers reads
+//!   the near plane at the stored depth 1 and the far plane at 0: Play stores depth reversed
+//!   (near maps to 1), so the pair runs the far plane's term where OpenGL's `(1 - f/n, f/n,
+//!   1/f - 1/n, 1/n)` runs the near one. The captured run's own `SetGlobal` of the name, which
+//!   the game's post-processing writes against `SystemInfo.usesReversedZBuffer` that the host
+//!   declares, is `(699, 1, 3.3285716, 0.004762)` for a camera of 0.3 and 210: the same four
+//!   numbers. A projection with no finite planes leaves it missing, as it leaves
+//!   `_ProjectionParams`.
 //! * `_MainLightPosition` and `_MainLightColor` (four floats each) come from the main light of the
 //!   snapshot's lights, the first directional one, the same light the retained scene follows
 //!   ([`add_main_light`]). The player's tables show the names in 3,340 and 2,604 variants; their
@@ -321,12 +324,7 @@ pub fn view_layer(
         );
         layer.values.set(
             Z_BUFFER_PARAMS,
-            PropertyValue::Vector([
-                1.0 - far / near,
-                far / near,
-                1.0 / far - 1.0 / near,
-                1.0 / near,
-            ]),
+            PropertyValue::Vector([far / near - 1.0, 1.0, (far / near - 1.0) / far, far.recip()]),
         );
     }
     if world_to_camera.determinant().abs() > SINGULAR {

@@ -359,7 +359,10 @@ pub(super) fn execute_shader(
             device,
             context.queue(),
             &mut registry,
-            (positions, footprint),
+            super::PageSamples {
+                positions,
+                footprint,
+            },
         )
         .unwrap();
     if let Some(shader) = shader {

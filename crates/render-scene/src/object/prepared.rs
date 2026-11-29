@@ -16,6 +16,7 @@
 
 #[cfg(test)]
 mod test_hooks;
+use crate::terrain::program::RuntimeTarget;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -239,11 +240,13 @@ impl PreparedObjects {
             .borrow_mut()
             .retain(|_, (owner, _)| owner.alive());
         self.sets.borrow_mut().retain(|_, (owner, _)| owner.alive());
-        let made = context
-            .family()
-            .with_objects((context.device(), &self.authority), |runtime| {
-                self.prepare(runtime, context, (index, material), geometry)
-            })?;
+        let made = context.family().with_objects(
+            RuntimeTarget {
+                device: context.device(),
+                authority: &self.authority,
+            },
+            |runtime| self.prepare(runtime, context, (index, material), geometry),
+        )?;
         let made = Rc::new(made);
         self.pipelines
             .borrow_mut()
@@ -292,9 +295,12 @@ impl PreparedObjects {
         if self.tables.is_empty() {
             return;
         }
-        context
-            .family()
-            .with_objects((context.device(), &self.authority), |runtime| {
+        context.family().with_objects(
+            RuntimeTarget {
+                device: context.device(),
+                authority: &self.authority,
+            },
+            |runtime| {
                 let Ok(program) =
                     context.program(runtime, PipelineKey::ALL[0], GeometryLayout::Static)
                 else {
@@ -305,7 +311,8 @@ impl PreparedObjects {
                         return;
                     }
                 }
-            });
+            },
+        );
     }
 
     fn prepare(

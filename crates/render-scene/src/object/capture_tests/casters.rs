@@ -7,6 +7,7 @@
 //! cascade covers every card, two cover parts of the frame, and one misses every card, so the
 //! cascades' selections differ and an empty selection is pinned too.
 
+use crate::terrain::program::RuntimeTarget;
 use glam::{Mat4, Vec3};
 use wgpu::TextureFormat;
 
@@ -270,8 +271,12 @@ fn unmasked_casters_bind_only_what_materials_share_by_class() {
             .unwrap();
     let sampling = worldrunner_render_plan::SceneShadowSampling::default();
     let live = crate::shadows::object_casters(&pipelines, settings(), sampling);
-    live.family()
-        .with_objects((context.device(), context.submission()), |runtime| {
+    live.family().with_objects(
+        RuntimeTarget {
+            device: context.device(),
+            authority: context.submission(),
+        },
+        |runtime| {
             for key in PipelineKey::ALL.into_iter().filter(|key| !key.masked) {
                 for geometry in [GeometryLayout::Static, GeometryLayout::Skinned] {
                     let program = live.program(runtime, key, geometry).unwrap();
@@ -290,5 +295,6 @@ fn unmasked_casters_bind_only_what_materials_share_by_class() {
                     );
                 }
             }
-        });
+        },
+    );
 }

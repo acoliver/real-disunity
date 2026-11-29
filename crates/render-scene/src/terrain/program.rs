@@ -20,7 +20,7 @@
 mod family;
 pub(crate) mod source;
 
-pub(crate) use family::{Family, WeakFamily};
+pub(crate) use family::{Family, RuntimeTarget, WeakFamily};
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

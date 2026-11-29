@@ -1,13 +1,17 @@
 /// Builds the object program of `key` for the pass `pipelines` draws into.
 fn program(context: &GpuContext, pipelines: &ScenePipelines, key: crate::pipeline::PipelineKey) {
     let objects = pipelines.object_context();
-    objects
-        .family()
-        .with_objects((context.device(), context.submission()), |runtime| {
+    objects.family().with_objects(
+        RuntimeTarget {
+            device: context.device(),
+            authority: context.submission(),
+        },
+        |runtime| {
             objects
                 .program(runtime, key, crate::object::layout::GeometryLayout::Static)
                 .unwrap_or_else(|error| panic!("{key:?}: {error}"));
-        });
+        },
+    );
 }
 
 #[test]
@@ -56,6 +60,7 @@ fn multisampled_masked_pipelines_support_velocity_and_reflection_targets() {
 }
 
 use super::*;
+use crate::terrain::program::RuntimeTarget;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::TexelFormat;
 

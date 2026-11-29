@@ -363,6 +363,7 @@ impl Meshes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terrain::program::RuntimeTarget;
     use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneDirection};
     fn settings() -> SceneCelestialMesh {
         SceneCelestialMesh {
@@ -427,16 +428,22 @@ mod tests {
                             false,
                         );
                         family
-                            .with_objects((context.device(), authority), |runtime| {
-                                for key in crate::pipeline::PipelineKey::ALL {
-                                    celestial.program(
-                                        runtime,
-                                        key,
-                                        crate::object::layout::GeometryLayout::Static,
-                                    )?;
-                                }
-                                Ok::<_, worldrunner_render_program::error::ProgramError>(())
-                            })
+                            .with_objects(
+                                RuntimeTarget {
+                                    device: context.device(),
+                                    authority,
+                                },
+                                |runtime| {
+                                    for key in crate::pipeline::PipelineKey::ALL {
+                                        celestial.program(
+                                            runtime,
+                                            key,
+                                            crate::object::layout::GeometryLayout::Static,
+                                        )?;
+                                    }
+                                    Ok::<_, worldrunner_render_program::error::ProgramError>(())
+                                },
+                            )
                             .expect("every key's celestial program builds");
                     }
                 }

@@ -10,6 +10,7 @@
 //! pipeline and the frame group once, then per chunk two vertex buffers, the index buffer and
 //! the draw.
 
+use crate::terrain::program::RuntimeTarget;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -97,12 +98,13 @@ impl TerrainCaster {
         if let Some(pipeline) = self.made.borrow().clone() {
             return Ok(pipeline);
         }
-        let made = Rc::new(
-            self.family
-                .with((&self.device, &self.authority), |runtime| {
-                    self.make(runtime)
-                })?,
-        );
+        let made = Rc::new(self.family.with(
+            RuntimeTarget {
+                device: &self.device,
+                authority: &self.authority,
+            },
+            |runtime| self.make(runtime),
+        )?);
         *self.made.borrow_mut() = Some(made.clone());
         Ok(made)
     }

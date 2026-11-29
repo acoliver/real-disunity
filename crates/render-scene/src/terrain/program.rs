@@ -136,13 +136,13 @@ impl Surface {
 }
 
 pub(crate) fn declare(
-    (set, binding): (u32, u32),
+    at: BindingAddress,
     name: &str,
     visibility: ShaderStages,
     kind: ResourceKind,
 ) -> ResourceBinding {
     ResourceBinding {
-        at: BindingAddress { set, binding },
+        at,
         source: BindingSource::Engine(EngineSemantic::named(name)),
         visibility,
         kind,
@@ -185,7 +185,7 @@ pub(crate) fn material_bindings(surface: Surface) -> Vec<ResourceBinding> {
     let (fragment, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
     let mut bindings = vec![
         declare(
-            (1, 0),
+            BindingAddress { set: 1, binding: 0 },
             semantic::BLOCK,
             fragment,
             ResourceKind::Uniform {
@@ -193,7 +193,10 @@ pub(crate) fn material_bindings(surface: Surface) -> Vec<ResourceBinding> {
             },
         ),
         declare(
-            (1, crate::terrain::planes::BINDING),
+            BindingAddress {
+                set: 1,
+                binding: crate::terrain::planes::BINDING,
+            },
             semantic::PLANES,
             both,
             read_only(16),
@@ -204,7 +207,7 @@ pub(crate) fn material_bindings(surface: Surface) -> Vec<ResourceBinding> {
         return bindings;
     }
     bindings.push(declare(
-        (1, 1),
+        BindingAddress { set: 1, binding: 1 },
         semantic::TYPE_GRID,
         fragment,
         texture(D2, wgpu::TextureSampleType::Uint),
@@ -222,7 +225,7 @@ fn page_bindings() -> [ResourceBinding; 2] {
     let fragment = ShaderStages::FRAGMENT;
     [
         declare(
-            (1, 6),
+            BindingAddress { set: 1, binding: 6 },
             semantic::PAGES,
             fragment,
             texture(
@@ -230,7 +233,12 @@ fn page_bindings() -> [ResourceBinding; 2] {
                 wgpu::TextureSampleType::Uint,
             ),
         ),
-        declare((1, 7), semantic::PAGE_TABLE, fragment, read_only(48)),
+        declare(
+            BindingAddress { set: 1, binding: 7 },
+            semantic::PAGE_TABLE,
+            fragment,
+            read_only(48),
+        ),
     ]
 }
 
@@ -243,24 +251,40 @@ fn layered_bindings() -> Vec<ResourceBinding> {
         (10, semantic::LAYERED_IMAGES),
     ]
     .into_iter()
-    .map(|(binding, name)| declare((1, binding), name, fragment, read_only(4)))
+    .map(|(binding, name)| {
+        declare(
+            BindingAddress { set: 1, binding },
+            name,
+            fragment,
+            read_only(4),
+        )
+    })
     .collect();
     for index in 0..crate::terrain::pages::layered_gpu::textures::ARRAY_LIMIT {
         bindings.push(declare(
-            (1, 11 + index),
+            BindingAddress {
+                set: 1,
+                binding: 11 + index,
+            },
             &semantic::layered_array(index),
             fragment,
             float(wgpu::TextureViewDimension::D2Array),
         ));
     }
     bindings.push(declare(
-        (1, 21),
+        BindingAddress {
+            set: 1,
+            binding: 21,
+        },
         semantic::LAYERED_REPEAT,
         fragment,
         filtering(),
     ));
     bindings.push(declare(
-        (1, 22),
+        BindingAddress {
+            set: 1,
+            binding: 22,
+        },
         semantic::LAYERED_CLAMP,
         fragment,
         filtering(),
@@ -279,14 +303,19 @@ fn palette_bindings() -> Vec<ResourceBinding> {
     .into_iter()
     .map(|(binding, name)| {
         declare(
-            (1, binding),
+            BindingAddress { set: 1, binding },
             name,
             fragment,
             float(wgpu::TextureViewDimension::D2Array),
         )
     })
     .collect();
-    bindings.push(declare((1, 5), semantic::SAMPLER, fragment, filtering()));
+    bindings.push(declare(
+        BindingAddress { set: 1, binding: 5 },
+        semantic::SAMPLER,
+        fragment,
+        filtering(),
+    ));
     bindings
 }
 
@@ -296,7 +325,7 @@ pub(crate) fn frame_bindings() -> ResourceLayout {
     let (fragment, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
     ResourceLayout::new(vec![
         declare(
-            (0, 0),
+            BindingAddress { set: 0, binding: 0 },
             semantic::FRAME,
             both,
             ResourceKind::Uniform {
@@ -304,17 +333,37 @@ pub(crate) fn frame_bindings() -> ResourceLayout {
             },
         ),
         declare(
-            (0, 1),
+            BindingAddress { set: 0, binding: 1 },
             semantic::DECALS,
             fragment,
             ResourceKind::Uniform {
                 min_size: crate::draw::decals::BYTES as u64,
             },
         ),
-        declare((0, 2), semantic::DECAL_ALBEDO, fragment, float(D2Array)),
-        declare((0, 3), semantic::DECAL_SAMPLER, fragment, filtering()),
-        declare((0, 4), semantic::DECAL_NORMAL, fragment, float(D2Array)),
-        declare((0, 5), semantic::DECAL_SURFACE, fragment, float(D2Array)),
+        declare(
+            BindingAddress { set: 0, binding: 2 },
+            semantic::DECAL_ALBEDO,
+            fragment,
+            float(D2Array),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 3 },
+            semantic::DECAL_SAMPLER,
+            fragment,
+            filtering(),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 4 },
+            semantic::DECAL_NORMAL,
+            fragment,
+            float(D2Array),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 5 },
+            semantic::DECAL_SURFACE,
+            fragment,
+            float(D2Array),
+        ),
     ])
 }
 
@@ -323,7 +372,7 @@ pub(crate) fn shadow_bindings(receiver: bool) -> ResourceLayout {
     let fragment = ShaderStages::FRAGMENT;
     let mut bindings = vec![
         declare(
-            (2, 0),
+            BindingAddress { set: 2, binding: 0 },
             semantic::SHADOW,
             fragment,
             ResourceKind::Uniform {
@@ -331,7 +380,7 @@ pub(crate) fn shadow_bindings(receiver: bool) -> ResourceLayout {
             },
         ),
         declare(
-            (2, 1),
+            BindingAddress { set: 2, binding: 1 },
             semantic::SHADOW_DEPTH,
             fragment,
             texture(
@@ -340,7 +389,7 @@ pub(crate) fn shadow_bindings(receiver: bool) -> ResourceLayout {
             ),
         ),
         declare(
-            (2, 2),
+            BindingAddress { set: 2, binding: 2 },
             semantic::SHADOW_SAMPLER,
             fragment,
             ResourceKind::Sampler(wgpu::SamplerBindingType::Comparison),
@@ -349,7 +398,7 @@ pub(crate) fn shadow_bindings(receiver: bool) -> ResourceLayout {
     if receiver {
         for (binding, name) in [(3, semantic::RECEIVER_A), (4, semantic::RECEIVER_B)] {
             bindings.push(declare(
-                (2, binding),
+                BindingAddress { set: 2, binding },
                 name,
                 fragment,
                 texture(
@@ -368,7 +417,7 @@ pub(crate) fn object_shadow_bindings(source: &str) -> ResourceLayout {
     let mut bindings = shadow_bindings(source.contains("fn scene_receiver_load(")).bindings;
     if source.contains("fn scene_receiver_hidden(") {
         bindings.push(declare(
-            (2, 5),
+            BindingAddress { set: 2, binding: 5 },
             semantic::RECEIVER_DEPTH,
             ShaderStages::FRAGMENT,
             texture(
@@ -431,7 +480,7 @@ impl Screen {
         let fragment = ShaderStages::FRAGMENT;
         if self == Self::Camera {
             return ResourceLayout::new(vec![declare(
-                (3, 0),
+                BindingAddress { set: 3, binding: 0 },
                 semantic::SCREEN,
                 fragment,
                 ResourceKind::Uniform {
@@ -440,13 +489,13 @@ impl Screen {
             )]);
         }
         let ambient = declare(
-            (3, 0),
+            BindingAddress { set: 3, binding: 0 },
             semantic::AMBIENT,
             fragment,
             texture(D2, wgpu::TextureSampleType::Float { filterable: false }),
         );
         let receiver = declare(
-            (3, 5),
+            BindingAddress { set: 3, binding: 5 },
             semantic::AMBIENT_RECEIVER,
             fragment,
             ResourceKind::Uniform { min_size: 64 },
@@ -455,15 +504,25 @@ impl Screen {
         if matches!(self, Self::Reflection | Self::ReflectionGather) {
             bindings.extend([
                 declare(
-                    (3, 1),
+                    BindingAddress { set: 3, binding: 1 },
                     semantic::ENVIRONMENT_SPECULAR,
                     fragment,
                     float(Cube),
                 ),
-                declare((3, 2), semantic::ENVIRONMENT_DIFFUSE, fragment, float(D2)),
-                declare((3, 3), semantic::ENVIRONMENT_SAMPLER, fragment, filtering()),
                 declare(
-                    (3, 4),
+                    BindingAddress { set: 3, binding: 2 },
+                    semantic::ENVIRONMENT_DIFFUSE,
+                    fragment,
+                    float(D2),
+                ),
+                declare(
+                    BindingAddress { set: 3, binding: 3 },
+                    semantic::ENVIRONMENT_SAMPLER,
+                    fragment,
+                    filtering(),
+                ),
+                declare(
+                    BindingAddress { set: 3, binding: 4 },
                     semantic::ENVIRONMENT_INTENSITY,
                     fragment,
                     ResourceKind::Uniform { min_size: 16 },

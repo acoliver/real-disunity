@@ -31,7 +31,7 @@ pub(crate) use base::{Base, SceneInputs, unshadowed};
 pub(crate) use cache::PlanCache;
 pub use cache::StockPlanStatistics;
 pub(super) use frame::{Authored, Environment, Parts, plan_frame};
-pub(crate) use shadowed::ShadowSchedule;
+pub(crate) use shadowed::{ScheduleCompletion, ShadowSchedule};
 
 use crate::water::planning::SnapshotRequest;
 use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration, PassEntry};

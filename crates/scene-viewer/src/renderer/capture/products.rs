@@ -274,7 +274,7 @@ impl Products {
         for term in &self.terms {
             match resident {
                 super::super::Resident::Plain(plain) => {
-                    scheduler.encode_term_capture(device, encoder, term, (&plain.gpu, None));
+                    scheduler.encode_term_capture(device, encoder, term, &plain.gpu, None);
                 }
                 super::super::Resident::Shadowed(scene) => {
                     scene.encode_term_capture(device, encoder, term, scheduler)?;

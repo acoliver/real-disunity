@@ -118,9 +118,9 @@ pub use game::prepass_writes_frame_depth;
 pub(crate) use game::terrain_probe;
 pub use output::FrameProfile;
 pub(crate) use stock_plan::SceneInputs;
-pub(crate) use stock_plan::ShadowSchedule;
 pub use stock_plan::StockPlanStatistics;
 pub(crate) use stock_plan::unshadowed;
+pub(crate) use stock_plan::{ScheduleCompletion, ShadowSchedule};
 use validation::validate_clear;
 use validation::validate_reflection_extent;
 use worldrunner_render_post::AntiAliasing;
@@ -634,10 +634,14 @@ impl FrameRenderer {
         self.game_camera
             .set(&FrameCamera::of(&frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
-        let listed = self.with_prefix_prepass(encoder, plan)?;
-        let (passes, views) = listed.as_ref().map_or(plan, |(passes, views)| {
-            (passes.as_slice(), views.as_slice())
-        });
+        let authored_plan = pass_plan::PassPlan {
+            passes: plan.0,
+            views: plan.1,
+        };
+        let listed = self.with_prefix_prepass(encoder, authored_plan)?;
+        let pass_plan::PassPlan { passes, views } = listed
+            .as_ref()
+            .map_or(authored_plan, depth_prefix::ListedPlan::as_plan);
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
         self.publish_game_inputs();
         let depth_mode = if passes

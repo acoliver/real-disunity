@@ -1,5 +1,6 @@
 //! Contour scheduling and capture at the retained stock geometry boundary.
 use super::FrameRenderer;
+use super::pass_plan::PassPlanMut;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, FrameError, PassDeclaration};
 
 /// The device that provisions contour resources and the encoder their passes are scheduled
@@ -24,25 +25,22 @@ impl FrameRenderer {
         encoding: ContourEncoding<'_>,
         scene: ContourScene<'_>,
         frame: &crate::frame::FrameUniform,
-        plan: (
-            &mut Vec<PassDeclaration>,
-            &mut Vec<AttachmentView>,
-            &mut FeatureDeclaration,
-        ),
+        plan: PassPlanMut<'_>,
+        declaration: &mut FeatureDeclaration,
     ) -> Result<Option<crate::draw::ContourDraw>, FrameError> {
         let ContourScene {
             gpu: scene,
             pipelines,
         } = scene;
         let count = scene.contour_member_count();
-        self.provision_contours(encoding.device, count, plan.0)?;
+        self.provision_contours(encoding.device, count, plan.passes)?;
         let draw = if count == 0 {
             None
         } else {
             Some(scene.prepare_contours(pipelines, frame)?)
         };
         self.contours
-            .schedule(encoding.encoder, (self.frame_slot, count), plan)?;
+            .schedule(encoding.encoder, self.frame_slot, count, plan, declaration)?;
         Ok(draw)
     }
 

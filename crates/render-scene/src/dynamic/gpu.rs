@@ -14,7 +14,7 @@ use wgpu::{
 use worldrunner_render_plan::SceneTexture;
 use worldrunner_render_program::runtime::{PreparedProgramDraw, TargetSignature};
 
-use super::unlit::{QuadResources, UnlitRuntime, prepare_quads};
+use super::unlit::{QuadResources, RuntimeContext, UnlitRuntime, prepare_quads};
 use super::validation::validate_quad;
 use super::{DynamicError, DynamicQuad};
 use crate::geometry::{BILLBOARD_FIXED, pack_model_instance, push_f32, push_vec3};
@@ -304,7 +304,8 @@ impl DynamicGpu {
             runtime,
             pipelines,
             signature,
-            (&self.frames, &self.draws),
+            &self.frames,
+            &self.draws,
         )?;
         self.prepared.push(set);
         Ok(())
@@ -457,25 +458,27 @@ fn prepare_stage(
     }
     let signature = stage.pipelines.unlit_signature()?;
     let set = prepare_signature(
-        Some((device, stage.authority)),
+        Some(RuntimeContext {
+            device,
+            authority: stage.authority,
+        }),
         stage.runtime,
         stage.pipelines,
         signature,
-        (&stage.frames, draws),
+        &stage.frames,
+        draws,
     )?;
     Ok((stage.frames, vec![set]))
 }
 
 /// A prepared draw of every quad group for each frame slot, for the pass `signature` describes.
 fn prepare_signature(
-    context: Option<(
-        &Device,
-        &worldrunner_render_gpu::submission::SubmissionAuthority,
-    )>,
+    context: Option<RuntimeContext<'_>>,
     runtime: &mut UnlitRuntime,
     pipelines: &ScenePipelines,
     signature: TargetSignature,
-    (frames, draws): (&[Buffer], &[QuadDraw]),
+    frames: &[Buffer],
+    draws: &[QuadDraw],
 ) -> Result<Prepared, DynamicError> {
     let (runtime, program) = runtime.program(context, pipelines.unlit_source())?;
     let draws = draws
@@ -486,7 +489,8 @@ fn prepare_signature(
                 &program,
                 signature,
                 frames,
-                (&draw.resources, draw.instance_count),
+                &draw.resources,
+                draw.instance_count,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -566,12 +570,7 @@ impl QuadDraw {
             index_count: if quad.triangle_uv.is_some() { 3 } else { 6 },
         };
         let material = bindings.overlay_layout.map(|layout| {
-            overlay_material(
-                device,
-                queue,
-                layout,
-                (&resources, bindings.placeholder.view),
-            )
+            overlay_material(device, queue, layout, &resources, bindings.placeholder.view)
         });
         Self {
             resources: Arc::new(resources),
@@ -624,7 +623,8 @@ fn overlay_material(
     device: &Device,
     queue: &Queue,
     layout: &BindGroupLayout,
-    (resources, placeholder): (&QuadResources, &TextureView),
+    resources: &QuadResources,
+    placeholder: &TextureView,
 ) -> BindGroup {
     let mut bound = [placeholder; 5];
     bound[0] = &resources.albedo_view;

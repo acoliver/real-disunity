@@ -88,7 +88,8 @@ impl Casting {
             caster: TerrainCaster::new(
                 &configuration,
                 pipelines.terrain_context().family(),
-                (device, context.submission()),
+                device,
+                context.submission(),
                 pipelines.frame_layout(),
             ),
             frames,

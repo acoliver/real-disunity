@@ -3,6 +3,7 @@ use super::{
     BindGroupLayout, Context, Device, Entry, PipelineKey, RenderState, ResourceKind,
     ResourceLayout, ShaderStages, TextureFormat, declare,
 };
+use worldrunner_render_program::binding::BindingAddress;
 
 pub(super) const SEMANTIC: &str = "object.contour_id";
 pub(super) const BINDING: u32 = 30;
@@ -25,7 +26,10 @@ pub(super) fn layout(device: &Device) -> BindGroupLayout {
 
 pub(super) fn bindings() -> ResourceLayout {
     ResourceLayout::new(vec![declare(
-        (2, BINDING),
+        BindingAddress {
+            set: 2,
+            binding: BINDING,
+        },
         SEMANTIC,
         ShaderStages::FRAGMENT,
         ResourceKind::Uniform { min_size: 16 },

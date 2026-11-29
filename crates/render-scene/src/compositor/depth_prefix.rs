@@ -1,4 +1,5 @@
 use super::FrameRenderer;
+use super::pass_plan::PassPlan;
 use std::borrow::Cow;
 use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::BorrowedFeature;
@@ -10,8 +11,20 @@ use worldrunner_render_post::PassDeclaration;
 use worldrunner_render_post::PassEntry;
 use worldrunner_render_post::PassSlot;
 
-/// A frame's pass list and the views it attaches.
-type ListedPlan = (Vec<PassDeclaration>, Vec<AttachmentView>);
+/// A frame's pass list and the views it attaches, owned.
+pub(super) struct ListedPlan {
+    passes: Vec<PassDeclaration>,
+    views: Vec<AttachmentView>,
+}
+
+impl ListedPlan {
+    pub(super) fn as_plan(&self) -> PassPlan<'_> {
+        PassPlan {
+            passes: &self.passes,
+            views: &self.views,
+        }
+    }
+}
 
 /// The scene a frame is drawn from: its resident GPU state and the pipelines its draws select
 /// from. A depth prefix draws its suffix with them.
@@ -334,9 +347,9 @@ impl FrameRenderer {
     pub(super) fn with_prefix_prepass(
         &self,
         encoder: &wgpu::CommandEncoder,
-        plan: (&[PassDeclaration], &[AttachmentView]),
+        plan: PassPlan<'_>,
     ) -> Result<Option<ListedPlan>, FrameError> {
-        let (passes, views) = plan;
+        let PassPlan { passes, views } = plan;
         let lists = |passes: &[PassDeclaration], slot| passes.iter().any(|pass| pass.slot == slot);
         if self.ssao.is_some() || lists(passes, PassSlot::DepthNormalPrepass) {
             return Ok(None);
@@ -376,7 +389,7 @@ impl FrameRenderer {
         }
         let mut passes = passes.to_vec();
         passes.push(prepass.clone());
-        Ok(Some((passes, views)))
+        Ok(Some(ListedPlan { passes, views }))
     }
 
     fn encode_prefix_plan(

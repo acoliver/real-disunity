@@ -214,13 +214,13 @@ fn text(source: &str, options: [u32; 5], shadows: bool) -> Arc<str> {
 }
 
 fn declare(
-    (set, binding): (u32, u32),
+    at: BindingAddress,
     name: &str,
     visibility: ShaderStages,
     kind: ResourceKind,
 ) -> ResourceBinding {
     ResourceBinding {
-        at: BindingAddress { set, binding },
+        at,
         source: BindingSource::Engine(EngineSemantic::named(name)),
         visibility,
         kind,
@@ -242,38 +242,76 @@ pub(super) fn bindings() -> Vec<ResourceBinding> {
     let filtering = ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering);
     vec![
         declare(
-            (0, 0),
+            BindingAddress { set: 0, binding: 0 },
             semantic::BODY,
             both,
             ResourceKind::Uniform { min_size: 0 },
         ),
         declare(
-            (0, 1),
+            BindingAddress { set: 0, binding: 1 },
             semantic::SNAPSHOT_COLOR,
             fragment,
             texture(D2, false),
         ),
         declare(
-            (0, 2),
+            BindingAddress { set: 0, binding: 2 },
             semantic::SNAPSHOT_DEPTH,
             fragment,
             texture(D2, false),
         ),
         declare(
-            (0, 3),
+            BindingAddress { set: 0, binding: 3 },
             semantic::FRAME,
             fragment,
             ResourceKind::Uniform {
                 min_size: FRAME_RANGE.1,
             },
         ),
-        declare((0, 4), semantic::ENVIRONMENT, fragment, texture(Cube, true)),
-        declare((0, 5), semantic::BRDF, fragment, texture(D2, true)),
-        declare((0, 6), semantic::SAMPLER, fragment, filtering),
-        declare((0, 7), semantic::NORMAL, both, texture(D2, true)),
-        declare((0, 8), semantic::FLOW, both, texture(D2, true)),
-        declare((0, 10), semantic::WIND, both, texture(D2, true)),
-        declare((0, 9), semantic::SURFACE_SAMPLER, both, filtering),
+        declare(
+            BindingAddress { set: 0, binding: 4 },
+            semantic::ENVIRONMENT,
+            fragment,
+            texture(Cube, true),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 5 },
+            semantic::BRDF,
+            fragment,
+            texture(D2, true),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 6 },
+            semantic::SAMPLER,
+            fragment,
+            filtering,
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 7 },
+            semantic::NORMAL,
+            both,
+            texture(D2, true),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 8 },
+            semantic::FLOW,
+            both,
+            texture(D2, true),
+        ),
+        declare(
+            BindingAddress {
+                set: 0,
+                binding: 10,
+            },
+            semantic::WIND,
+            both,
+            texture(D2, true),
+        ),
+        declare(
+            BindingAddress { set: 0, binding: 9 },
+            semantic::SURFACE_SAMPLER,
+            both,
+            filtering,
+        ),
     ]
 }
 
@@ -282,7 +320,7 @@ fn shadow_bindings() -> ResourceLayout {
     let fragment = ShaderStages::FRAGMENT;
     ResourceLayout::new(vec![
         declare(
-            (1, 0),
+            BindingAddress { set: 1, binding: 0 },
             semantic::SHADOW,
             fragment,
             ResourceKind::Uniform {
@@ -290,7 +328,7 @@ fn shadow_bindings() -> ResourceLayout {
             },
         ),
         declare(
-            (1, 1),
+            BindingAddress { set: 1, binding: 1 },
             semantic::SHADOW_DEPTH,
             fragment,
             ResourceKind::Texture {
@@ -300,7 +338,7 @@ fn shadow_bindings() -> ResourceLayout {
             },
         ),
         declare(
-            (1, 2),
+            BindingAddress { set: 1, binding: 2 },
             semantic::SHADOW_SAMPLER,
             fragment,
             ResourceKind::Sampler(wgpu::SamplerBindingType::Comparison),

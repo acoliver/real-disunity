@@ -8,6 +8,19 @@ use worldrunner_render_shadow::DepthMap;
 
 use crate::shadows::ShadowError;
 
+/// What [`ShadowSchedule::complete`] plans the rest of the frame from: the scene and the
+/// pipelines selected for it, the device and the size of the target, the depth mode the
+/// screen-space passes chose and whether relief cards reject against the Opaque depth.
+#[derive(Clone, Copy)]
+pub(crate) struct ScheduleCompletion<'a> {
+    pub gpu: &'a crate::draw::SceneGpu,
+    pub selected: &'a crate::renderer::ScenePipelines,
+    pub device: &'a wgpu::Device,
+    pub size: [u32; 2],
+    pub depth_mode: crate::renderer::depth::DepthMode,
+    pub card_reject: bool,
+}
+
 pub(crate) struct ShadowSchedule {
     pub passes: Vec<PassDeclaration>,
     pub views: Vec<AttachmentView>,
@@ -102,10 +115,16 @@ impl ShadowSchedule {
     pub fn complete(
         &mut self,
         scheduler: &crate::compositor::FrameRenderer,
-        (gpu, selected): (&crate::draw::SceneGpu, &crate::renderer::ScenePipelines),
-        (device, size): (&wgpu::Device, [u32; 2]),
-        (depth_mode, card_reject): (crate::renderer::depth::DepthMode, bool),
+        completion: ScheduleCompletion<'_>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
+        let ScheduleCompletion {
+            gpu,
+            selected,
+            device,
+            size,
+            depth_mode,
+            card_reject,
+        } = completion;
         self.screen_space(scheduler, selected.writes_velocity(), depth_mode)?;
         if card_reject {
             debug_assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Reuse);

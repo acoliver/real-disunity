@@ -18,6 +18,13 @@ use worldrunner_render_program::runtime::AdmittedPrograms;
 
 const FEATURE: &str = "offscreen operations";
 
+/// What the player handed one frame: the draws that join the opaque pass and the offscreen
+/// operations, each present only when the player admitted any.
+pub(super) struct PlayerWork {
+    pub(super) programs: Option<AdmittedPrograms>,
+    pub(super) offscreen: Option<AdmittedOffscreen>,
+}
+
 /// Takes the offscreen operations admitted to `gpu`, for a path that draws no player programs of
 /// its own (the shadowed one), and retains their arena and storage on `encoder`. They are taken
 /// whether or not the frame goes on to be accepted, so a refused frame leaves none behind.
@@ -46,8 +53,8 @@ fn retain(offscreen: &AdmittedOffscreen, encoder: &wgpu::CommandEncoder) -> Resu
 }
 
 /// Takes the player's work admitted to `gpu`. Returns the draws that join the opaque pass and the
-/// offscreen operations, if any, for the frame plan to position. `frame` is the scene pipelines
-/// and whether the frame writes velocity.
+/// offscreen operations, if any, for the frame plan to position. `pipelines` are the scene
+/// pipelines and `writes_velocity` is whether the frame writes velocity.
 ///
 /// Both are taken whether or not they are accepted, so a refused frame leaves none behind for the
 /// next. The draws are checked first, because they name the frame's attachments. The operations
@@ -62,12 +69,16 @@ pub(super) fn encode_player_work(
     gpu: &mut SceneGpu,
     encoder: &mut wgpu::CommandEncoder,
     renderer: &FrameRenderer,
-    frame: (&ScenePipelines, bool),
-) -> Result<(Option<AdmittedPrograms>, Option<AdmittedOffscreen>), FrameError> {
+    pipelines: &ScenePipelines,
+    writes_velocity: bool,
+) -> Result<PlayerWork, FrameError> {
     let offscreen = gpu.take_offscreen();
-    let programs = super::programs::accept(gpu, encoder, renderer, frame)?;
+    let programs = super::programs::accept(gpu, encoder, renderer, pipelines, writes_velocity)?;
     if let Some(offscreen) = &offscreen {
         retain(offscreen, encoder)?;
     }
-    Ok((programs, offscreen))
+    Ok(PlayerWork {
+        programs,
+        offscreen,
+    })
 }

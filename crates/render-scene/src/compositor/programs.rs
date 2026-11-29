@@ -18,8 +18,8 @@ const FEATURE: &str = "player programs";
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// Takes the draws admitted to `gpu`, checks them against the frame about to be declared and
-/// has the frame retain their arena. `frame` is the scene pipelines and whether the frame writes
-/// velocity.
+/// has the frame retain their arena. `pipelines` are the scene pipelines and `writes_velocity` is whether
+/// the frame writes velocity.
 ///
 /// The draws are taken whether or not they are accepted, so a refused frame leaves none behind
 /// for the next one.
@@ -33,12 +33,12 @@ pub(super) fn accept(
     gpu: &mut SceneGpu,
     encoder: &wgpu::CommandEncoder,
     renderer: &FrameRenderer,
-    frame: (&ScenePipelines, bool),
+    pipelines: &ScenePipelines,
+    writes_velocity: bool,
 ) -> Result<Option<AdmittedPrograms>, FrameError> {
     let Some(programs) = gpu.take_programs() else {
         return Ok(None);
     };
-    let (pipelines, writes_velocity) = frame;
     if writes_velocity || renderer.projection_jitter().is_some() {
         return Err(FrameError::UnsupportedEffect(
             "player programs with temporal reconstruction",

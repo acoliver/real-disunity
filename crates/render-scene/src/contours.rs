@@ -1,4 +1,5 @@
 //! Visible-object ID targets, isolated by admitted frame slot. No colour composite.
+use crate::compositor::pass_plan::PassPlanMut;
 use std::{cell::RefCell, rc::Rc};
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
@@ -138,15 +139,12 @@ impl Targets {
     pub(crate) fn schedule(
         &mut self,
         encoder: &wgpu::CommandEncoder,
-        input: (usize, usize),
-        plan: (
-            &mut Vec<PassDeclaration>,
-            &mut Vec<AttachmentView>,
-            &mut FeatureDeclaration,
-        ),
+        slot: usize,
+        members: usize,
+        plan: PassPlanMut<'_>,
+        declaration: &mut FeatureDeclaration,
     ) -> Result<(), FrameError> {
-        let (slot, members) = input;
-        let (passes, views, declaration) = plan;
+        let PassPlanMut { passes, views } = plan;
         let owner = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
         let retained = self.pending[slot].is_some() || self.published.borrow()[slot].is_some();
         match work(members, retained) {
@@ -328,8 +326,10 @@ mod tests {
         targets
             .schedule(
                 &encoder,
-                (1, 1),
-                (&mut passes, &mut views, &mut declaration),
+                1,
+                1,
+                PassPlanMut::new(&mut passes, &mut views),
+                &mut declaration,
             )
             .unwrap();
         assert_eq!(views[0].texture(), &first);
@@ -340,8 +340,10 @@ mod tests {
         targets
             .schedule(
                 &encoder,
-                (1, 1),
-                (&mut passes, &mut views, &mut declaration),
+                1,
+                1,
+                PassPlanMut::new(&mut passes, &mut views),
+                &mut declaration,
             )
             .unwrap();
         encoder.finish().submit().unwrap();
@@ -355,8 +357,10 @@ mod tests {
         targets
             .schedule(
                 &encoder,
-                (1, 1),
-                (&mut passes, &mut views, &mut declaration),
+                1,
+                1,
+                PassPlanMut::new(&mut passes, &mut views),
+                &mut declaration,
             )
             .unwrap();
         drop(encoder);

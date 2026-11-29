@@ -25,7 +25,11 @@ impl ShadowedScene {
             device,
             encoder,
             capture,
-            (&self.gpu, Some((&self.shadow_layout, &self.map.group))),
+            &self.gpu,
+            Some(crate::compositor::terms::ShadowBinding {
+                layout: &self.shadow_layout,
+                group: &self.map.group,
+            }),
         );
         Ok(())
     }

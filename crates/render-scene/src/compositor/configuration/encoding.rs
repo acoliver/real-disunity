@@ -34,19 +34,15 @@ impl ConfiguredFrameRenderer {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         capture: &crate::compositor::terms::TermCapture,
-        scene: (
-            &crate::draw::SceneGpu,
-            Option<(&wgpu::BindGroupLayout, &wgpu::BindGroup)>,
-        ),
+        scene: &crate::draw::SceneGpu,
+        shadow: Option<super::super::terms::ShadowBinding<'_>>,
     ) {
         capture.encode_with_frame(
             device,
             encoder,
-            scene.0,
+            scene,
             super::super::terms::FrameBindings {
-                shadow: scene
-                    .1
-                    .map(|(layout, group)| super::super::terms::ShadowBinding { layout, group }),
+                shadow,
                 frame: Some(self.state.current()),
             },
         );

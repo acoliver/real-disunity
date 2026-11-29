@@ -17,7 +17,7 @@ pub enum CaptureTerm {
 /// The shadow layout a term replay's pipelines are built against and the group it binds at set
 /// two.
 #[derive(Clone, Copy)]
-pub(crate) struct ShadowBinding<'a> {
+pub struct ShadowBinding<'a> {
     pub layout: &'a wgpu::BindGroupLayout,
     pub group: &'a wgpu::BindGroup,
 }

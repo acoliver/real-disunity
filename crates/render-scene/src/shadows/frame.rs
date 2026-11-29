@@ -1,4 +1,5 @@
 use crate::compositor::ColorDepth;
+use crate::compositor::pass_plan::PassPlanMut;
 
 use super::{
     BorrowedFeature, CascadeFitting, CasterScene, DirectionalShadowSettings, FrameUniform,
@@ -303,9 +304,14 @@ impl ShadowWork {
         )?;
         schedule.complete(
             scheduler,
-            (gpu, &scene.selected),
-            (context.device(), color.size()),
-            (scene.depth_mode, card_depth.is_some()),
+            crate::compositor::ScheduleCompletion {
+                gpu,
+                selected: &scene.selected,
+                device: context.device(),
+                size: color.size(),
+                depth_mode: scene.depth_mode,
+                card_reject: card_depth.is_some(),
+            },
         )?;
         let contour = scheduler.plan_contours(
             crate::compositor::ContourEncoding {
@@ -317,11 +323,8 @@ impl ShadowWork {
                 pipelines: &scene.selected,
             },
             &scene.frame,
-            (
-                &mut schedule.passes,
-                &mut schedule.views,
-                &mut schedule.declaration,
-            ),
+            PassPlanMut::new(&mut schedule.passes, &mut schedule.views),
+            &mut schedule.declaration,
         )?;
         Ok(ShadowScheduleWork {
             shadow: self,

@@ -26,7 +26,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
-use worldrunner_render_program::binding::{ResourceBinding, ResourceKind, ResourceLayout};
+use worldrunner_render_program::binding::{
+    BindingAddress, ResourceBinding, ResourceKind, ResourceLayout,
+};
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
@@ -115,7 +117,7 @@ pub(crate) fn material_bindings() -> Vec<ResourceBinding> {
         ShaderStages::VERTEX_FRAGMENT,
     );
     let mut bindings = vec![declare(
-        (1, 0),
+        BindingAddress { set: 1, binding: 0 },
         semantic::MATERIAL,
         both,
         ResourceKind::Uniform {
@@ -129,28 +131,46 @@ pub(crate) fn material_bindings() -> Vec<ResourceBinding> {
         (4, semantic::AMBIENT_OCCLUSION),
         (5, semantic::SELF_ILLUMINATION),
     ] {
-        bindings.push(declare((1, binding), name, fragment, float(D2)));
+        bindings.push(declare(
+            BindingAddress { set: 1, binding },
+            name,
+            fragment,
+            float(D2),
+        ));
     }
-    bindings.push(declare((1, 6), semantic::SAMPLER, both, filtering()));
     bindings.push(declare(
-        (1, 7),
+        BindingAddress { set: 1, binding: 6 },
+        semantic::SAMPLER,
+        both,
+        filtering(),
+    ));
+    bindings.push(declare(
+        BindingAddress { set: 1, binding: 7 },
         semantic::CONTACT_HEIGHTS,
         both,
         read_only(CONTACT_HEADER_BYTES),
     ));
     bindings.push(declare(
-        (1, 8),
+        BindingAddress { set: 1, binding: 8 },
         semantic::IMPOSTOR_DEPTH,
         fragment,
         float(D2),
     ));
     bindings.push(declare(
-        (1, 9),
+        BindingAddress { set: 1, binding: 9 },
         semantic::IMPOSTOR_BORDERS,
         vertex,
         float(D2),
     ));
-    bindings.push(declare((1, 10), semantic::WIND_FIELD, vertex, float(D2)));
+    bindings.push(declare(
+        BindingAddress {
+            set: 1,
+            binding: 10,
+        },
+        semantic::WIND_FIELD,
+        vertex,
+        float(D2),
+    ));
     bindings
 }
 
@@ -160,7 +180,10 @@ pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBind
     let mut bindings = material_bindings();
     if geometry.is_skinned() {
         bindings.push(declare(
-            (1, PALETTE_BINDING),
+            BindingAddress {
+                set: 1,
+                binding: PALETTE_BINDING,
+            },
             semantic::SKIN_PALETTE,
             ShaderStages::VERTEX,
             read_only(PALETTE_ENTRY_BYTES),
@@ -174,7 +197,7 @@ pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBind
 fn object_frame_bindings() -> ResourceLayout {
     let mut bindings = frame_bindings().bindings;
     bindings.push(declare(
-        (0, 6),
+        BindingAddress { set: 0, binding: 6 },
         semantic::PREVIOUS_FRAME,
         ShaderStages::VERTEX_FRAGMENT,
         ResourceKind::Uniform {

@@ -130,7 +130,7 @@ impl RefreshCache {
                 generation: gpu.shadow_caster_generation(),
                 capture: self.capture,
             };
-            *refreshed = self.refresh_cascade(gpu, cascades, (index, input), settings);
+            *refreshed = self.refresh_cascade(gpu, cascades, index, input, settings);
         }
         self.frame = self.frame.wrapping_add(1);
         self.capture = false;
@@ -143,7 +143,8 @@ impl RefreshCache {
         &mut self,
         gpu: &crate::draw::SceneGpu,
         cascades: &mut CascadeViews,
-        (index, input): (usize, CascadeRefreshInput),
+        index: usize,
+        input: CascadeRefreshInput,
         settings: DirectionalShadowSettings,
     ) -> bool {
         let Some(reason) = settings

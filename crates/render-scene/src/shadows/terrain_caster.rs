@@ -76,7 +76,8 @@ impl TerrainCaster {
     pub(crate) fn new(
         configuration: &DirectionalShadowConfig,
         family: &Family,
-        (device, authority): (&Device, &SubmissionAuthority),
+        device: &Device,
+        authority: &SubmissionAuthority,
         frame: &BindGroupLayout,
     ) -> Self {
         Self {

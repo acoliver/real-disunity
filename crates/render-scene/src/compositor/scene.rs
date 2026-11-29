@@ -1,4 +1,5 @@
-use super::offscreen::encode_player_work;
+use super::offscreen::{PlayerWork, encode_player_work};
+use super::pass_plan::PassPlanMut;
 use super::{FrameRenderer, PrefixScene, attachment, attachment_resource};
 use std::borrow::Cow;
 use worldrunner_render_post::{
@@ -365,8 +366,10 @@ fn prepare_scene_draw<'a, 'b>(
     let pipelines = &selected;
     let writes_velocity = renderer.adopt_scene_velocity(gpu, pipelines);
     let velocity = renderer.velocity_attachment(writes_velocity)?;
-    let (programs, offscreen) =
-        encode_player_work(gpu, encoder, renderer, (pipelines, velocity.is_some()))?;
+    let PlayerWork {
+        programs,
+        offscreen,
+    } = encode_player_work(gpu, encoder, renderer, pipelines, velocity.is_some())?;
     gpu.prepare_dynamic(encoder, pipelines)?;
     let frame = renderer.prepare_uniform(*frame)?;
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
@@ -403,7 +406,8 @@ fn finish_stock_scene<'a>(
             pipelines: &draw.pipelines,
         },
         &draw.frame,
-        (&mut plan.passes, &mut plan.views, &mut plan.declaration),
+        PassPlanMut::new(&mut plan.passes, &mut plan.views),
+        &mut plan.declaration,
     )?;
     let offscreen = draw.offscreen.take();
     Ok(StockSceneFeature {

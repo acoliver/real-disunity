@@ -82,6 +82,14 @@ impl std::fmt::Debug for UnlitRuntime {
     }
 }
 
+/// What the runtime is made from: the device its resources live on and the authority its
+/// submissions are made under.
+#[derive(Clone, Copy)]
+pub(super) struct RuntimeContext<'a> {
+    pub(super) device: &'a Device,
+    pub(super) authority: &'a SubmissionAuthority,
+}
+
 impl UnlitRuntime {
     /// The runtime and the program for `source`, registered on first use. The runtime is made
     /// when the first quads are staged, from `context`; a later preparation passes none and
@@ -92,11 +100,11 @@ impl UnlitRuntime {
     /// is no runtime yet and no context to make one.
     pub(super) fn program(
         &mut self,
-        context: Option<(&Device, &SubmissionAuthority)>,
+        context: Option<RuntimeContext<'_>>,
         source: &str,
     ) -> Result<(&mut ProgramRuntime, GraphicsProgram), DynamicError> {
         if self.runtime.is_none() {
-            let (device, authority) = context.ok_or(DynamicError::NotPrepared)?;
+            let RuntimeContext { device, authority } = context.ok_or(DynamicError::NotPrepared)?;
             self.runtime = Some(ProgramRuntime::new(
                 device.clone(),
                 authority.clone(),
@@ -125,13 +133,13 @@ fn semantic_source(name: &str) -> BindingSource {
 }
 
 fn declaration(
-    (set, binding): (u32, u32),
+    at: BindingAddress,
     name: &str,
     visibility: wgpu::ShaderStages,
     kind: ResourceKind,
 ) -> ResourceBinding {
     ResourceBinding {
-        at: BindingAddress { set, binding },
+        at,
         source: semantic_source(name),
         visibility,
         kind,
@@ -164,7 +172,7 @@ fn stage(
 fn register(runtime: &ProgramRuntime, source: &Arc<str>) -> Result<GraphicsProgram, ProgramError> {
     let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let frame = declaration(
-        (0, 0),
+        BindingAddress { set: 0, binding: 0 },
         semantic::FRAME,
         both,
         ResourceKind::Uniform {
@@ -179,7 +187,7 @@ fn register(runtime: &ProgramRuntime, source: &Arc<str>) -> Result<GraphicsProgr
         vec![
             frame,
             declaration(
-                (1, 0),
+                BindingAddress { set: 1, binding: 0 },
                 semantic::MATERIAL,
                 wgpu::ShaderStages::FRAGMENT,
                 ResourceKind::Uniform {
@@ -187,7 +195,7 @@ fn register(runtime: &ProgramRuntime, source: &Arc<str>) -> Result<GraphicsProgr
                 },
             ),
             declaration(
-                (1, 1),
+                BindingAddress { set: 1, binding: 1 },
                 semantic::ALBEDO,
                 wgpu::ShaderStages::FRAGMENT,
                 ResourceKind::Texture {
@@ -197,7 +205,7 @@ fn register(runtime: &ProgramRuntime, source: &Arc<str>) -> Result<GraphicsProgr
                 },
             ),
             declaration(
-                (1, 6),
+                BindingAddress { set: 1, binding: 6 },
                 semantic::SAMPLER,
                 wgpu::ShaderStages::FRAGMENT,
                 ResourceKind::Sampler(wgpu::SamplerBindingType::Filtering),
@@ -277,7 +285,8 @@ pub(super) fn prepare_quads(
     program: &GraphicsProgram,
     signature: TargetSignature,
     frames: &[Buffer],
-    (resources, instances): (&Arc<QuadResources>, u32),
+    resources: &Arc<QuadResources>,
+    instances: u32,
 ) -> Result<Vec<PreparedProgramDraw>, ProgramError> {
     let state = state(signature.color_count());
     let inputs = inputs(resources);

@@ -10,8 +10,8 @@ use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialId, OffscreenWork, TargetRef, TextureRef,
 };
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiGeometry, UiLimits, UiTexture,
-    UiVertex,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
+    UiTexture, UiVertex,
     contribution::extract_ui,
     presentation::{UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
 };
@@ -57,6 +57,7 @@ fn quad(material: Option<UiMaterial>, texture: Option<UiTexture>, rect: [f32; 4]
         color: [1.; 4],
         distance_field: None,
         corner_colors: None,
+        extra_uv: Default::default(),
         texture,
         material,
         sorting_layer: 0,
@@ -163,6 +164,31 @@ fn a_material_draw_fills_its_run_with_the_programs_colour() {
     assert!(atlas.is([0, 0, 4, 3], RED), "the run");
     assert!(atlas.is([4, 0, 4, 8], ZERO), "right of the run");
     assert!(atlas.is([0, 3, 8, 5], ZERO), "above the run");
+    assert!(
+        atlas.outcome.report.failures.is_empty(),
+        "{:?}",
+        atlas.outcome.report.failures
+    );
+}
+
+#[test]
+fn a_draw_at_its_canvas_planes_depth_still_fills_its_run() {
+    // Old World's top-bar numbers sit at depth 100, the plane of their camera canvas.
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let mut near = quad(Some(material(&world, red)), None, [0., 0., 4., 3.]);
+    let mut far = quad(Some(material(&world, red)), None, [4., 0., 4., 3.]);
+    for corner in &mut near.corners {
+        corner[2] = -100.;
+    }
+    for corner in &mut far.corners {
+        corner[2] = 100.;
+    }
+    let (plan, layers) = plan(vec![near, far]);
+
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+
+    assert!(atlas.is([0, 0, 8, 3], RED), "the run");
     assert!(
         atlas.outcome.report.failures.is_empty(),
         "{:?}",
@@ -364,6 +390,7 @@ fn square(half: f32) -> std::sync::Arc<UiGeometry> {
             position: [x, y, 0.],
             uv: [0., 0.],
             color: [1.; 4],
+            extra_uv: UiExtraUv::default(),
         })
         .to_vec();
     std::sync::Arc::new(UiGeometry::new(vertices, vec![0, 1, 2, 2, 3, 0]).unwrap())
@@ -504,4 +531,65 @@ fn a_shader_that_cannot_load_leaves_the_run_empty_and_counts_it() {
         report.failures,
         report.skipped
     );
+}
+
+/// The six components a canvas mesh carries beyond `u` and `v`, in the order `UiExtraUv::to_array`
+/// has them, and the corners (bottom left, bottom right, top right, top left) at which each one is
+/// 1. The others are 0.
+const HIGH_AT: [&[usize]; 6] = [&[0], &[1], &[2], &[3], &[0, 1], &[2, 3]];
+
+/// The draw of a full-screen quad whose corner `c` carries the component values `HIGH_AT` gives.
+fn texcoord_quad(material: UiMaterial) -> UiDraw {
+    let mut draw = quad(Some(material), None, [0., 0., 8., 8.]);
+    draw.extra_uv = std::array::from_fn(|corner| {
+        UiExtraUv::from_array(std::array::from_fn(|component| {
+            f32::from(u8::from(HIGH_AT[component].contains(&corner)))
+        }))
+    });
+    draw
+}
+
+/// The atlas texel at the middle of the run's corner `corner`: the pixel nearest that corner.
+fn corner_texel(atlas: &Atlas, corner: usize) -> [u8; 4] {
+    let last = SIDE - 1;
+    let [column, row] = [[0, 0], [last, 0], [last, last], [0, last]][corner];
+    atlas.at(column, row)
+}
+
+/// Draws the quad of `texcoord_quad` with the shader of `file` and checks the three components
+/// it writes, `first..first + 3` of `HIGH_AT`, at every corner: a texel near a corner is near that
+/// corner's value, so a component is high where it is 1 and low where it is 0.
+fn check_texcoords(file: &str, first: usize) {
+    let mut world = world();
+    let program = super::material(&mut world, file, [1.0; 4], [0.0; 4]);
+    let (plan, layers) = plan(vec![texcoord_quad(material(&world, program))]);
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    assert!(
+        atlas.outcome.report.failures.is_empty(),
+        "{:?}",
+        atlas.outcome.report.failures
+    );
+    for corner in 0..4 {
+        let texel = corner_texel(&atlas, corner);
+        for channel in 0..3 {
+            let high = HIGH_AT[first + channel].contains(&corner);
+            let value = texel[channel];
+            assert!(
+                if high { value > 200 } else { value < 100 },
+                "{file} component {} at corner {corner} is {value}, expected {}",
+                first + channel,
+                if high { "high" } else { "low" }
+            );
+        }
+    }
+}
+
+#[test]
+fn a_draw_gives_the_first_set_its_third_and_fourth_components_and_the_second_set_per_corner() {
+    check_texcoords("texcoords_first", 0);
+}
+
+#[test]
+fn a_draw_gives_the_second_set_all_four_components_per_corner() {
+    check_texcoords("texcoords_second", 3);
 }

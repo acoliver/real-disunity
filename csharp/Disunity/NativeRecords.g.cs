@@ -95,7 +95,8 @@ namespace Disunity.Native
 
     /// <summary>
     ///  One mesh vertex: its position in the element's local space, its first texture coordinate
-    ///  and its colour.
+    ///  (`u`, `v`, then the third and fourth components `uv0_z` and `uv0_w`), the four components of
+    ///  its second texture coordinate (`uv1_*`; zeros for a mesh without one) and its colour.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityUiVertex
@@ -109,6 +110,12 @@ namespace Disunity.Native
         public float g;
         public float b;
         public float a;
+        public float uv0_z;
+        public float uv0_w;
+        public float uv1_x;
+        public float uv1_y;
+        public float uv1_z;
+        public float uv1_w;
     }
 
     /// <summary>

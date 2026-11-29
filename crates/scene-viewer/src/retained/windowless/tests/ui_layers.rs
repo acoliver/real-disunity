@@ -36,6 +36,7 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4
         color,
         distance_field: None,
         corner_colors: None,
+        extra_uv: Default::default(),
         texture: None,
         material,
         sorting_layer: 0,

@@ -120,6 +120,33 @@ fn corner_metadata() -> native::DisunityUiDraw {
 }
 
 #[test]
+fn extra_texture_coordinates_decode_per_corner_and_must_be_finite() {
+    let quad = native::DisunityQuad {
+        overlay: 1,
+        ..Default::default()
+    };
+    let meta = native::DisunityUiDraw {
+        corner_0_uv0_z: 0.5,
+        corner_1_uv0_w: 1.5,
+        corner_2_uv1_x: 2.5,
+        corner_3_uv1_w: 3.5,
+        corner_1_uv1_z: 4.5,
+        ..Default::default()
+    };
+    let draw = decode(meta, quad).unwrap();
+    assert_eq!(draw.extra_uv[0].uv0_zw, [0.5, 0.]);
+    assert_eq!(draw.extra_uv[1].uv0_zw, [0., 1.5]);
+    assert_eq!(draw.extra_uv[1].uv1, [0., 0., 4.5, 0.]);
+    assert_eq!(draw.extra_uv[2].uv1, [2.5, 0., 0., 0.]);
+    assert_eq!(draw.extra_uv[3].uv1, [0., 0., 0., 3.5]);
+    let bad = native::DisunityUiDraw {
+        corner_2_uv1_y: f32::NAN,
+        ..meta
+    };
+    assert!(decode(bad, quad).is_err());
+}
+
+#[test]
 fn corner_decode_rejects_invalid_channels_presence_and_non_overlay_metadata() {
     let quad = native::DisunityQuad {
         overlay: 1,

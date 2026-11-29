@@ -75,7 +75,7 @@ fn assert_circle(image: &RgbaImage, baseline: &RgbaImage, thickness: Option<f32>
 
 use super::*;
 use worldrunner_world_simulation::ComponentDesc;
-use worldrunner_world_simulation::ui::{CanvasRenderer, UiGeometry, UiVertex};
+use worldrunner_world_simulation::ui::{CanvasRenderer, UiExtraUv, UiGeometry, UiVertex};
 
 #[test]
 fn triangle_arrow_head_draws_exact_bytes_and_respects_clip() {
@@ -84,6 +84,7 @@ fn triangle_arrow_head_draws_exact_bytes_and_respects_clip() {
         position,
         uv: [0.; 2],
         color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
     });
     let component = world
         .published_components()

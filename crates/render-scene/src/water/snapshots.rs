@@ -94,6 +94,15 @@ pub(crate) struct Snapshots {
     pub color_pipeline: wgpu::RenderPipeline,
     pub depth_pipeline: wgpu::RenderPipeline,
 }
+/// The device depth copy that a depth snapshot pass also writes, named in the frame's plan.
+#[derive(Clone, Copy)]
+struct DeviceDepthCopy<'a> {
+    /// The name of the copy's resource.
+    name: &'static str,
+    /// The slot's allocated copy, absent when the frame did not allocate it.
+    held: &'a Option<DeviceDepth>,
+}
+
 /// The device depth copy of one frame slot, and the pass that writes it beside the linear depth.
 #[derive(Clone, Debug)]
 pub(crate) struct DeviceDepth {
@@ -250,18 +259,18 @@ impl Snapshots {
             (
                 (PassSlot::AfterOpaqueDepth, request.depth),
                 (&self.depth, LINEAR_DEPTH, depth),
-                request
-                    .device
-                    .opaque
-                    .then_some((DEVICE_DEPTH, &self.device_depth)),
+                request.device.opaque.then_some(DeviceDepthCopy {
+                    name: DEVICE_DEPTH,
+                    held: &self.device_depth,
+                }),
             ),
             (
                 (PassSlot::AfterWaterDepth, request.final_depth),
                 (&self.final_depth, POST_WATER_DEPTH, depth),
-                request
-                    .device
-                    .post_water
-                    .then_some((POST_WATER_DEVICE_DEPTH, &self.final_device_depth)),
+                request.device.post_water.then_some(DeviceDepthCopy {
+                    name: POST_WATER_DEVICE_DEPTH,
+                    held: &self.final_device_depth,
+                }),
             ),
         ];
         for ((slot, requested), (texture, name, source), companion) in passes_to_plan {
@@ -282,8 +291,8 @@ impl Snapshots {
             feature
                 .reads
                 .push(source.expect("requested snapshot source").resource());
-            if let Some((name, held)) = companion {
-                Self::write_device_depth(&mut pass, &mut feature, views, (name, held))?;
+            if let Some(copy) = companion {
+                Self::write_device_depth(&mut pass, &mut feature, views, copy)?;
             }
             passes.push(pass);
             declaration.passes.push(feature);
@@ -297,9 +306,9 @@ impl Snapshots {
         pass: &mut PassDeclaration,
         feature: &mut worldrunner_render_post::FeaturePass,
         views: &mut Vec<AttachmentView>,
-        copy: (&'static str, &Option<DeviceDepth>),
+        copy: DeviceDepthCopy<'_>,
     ) -> Result<(), FrameError> {
-        let (name, held) = copy;
+        let DeviceDepthCopy { name, held } = copy;
         let device_depth = held.as_ref().ok_or(FrameError::UnsupportedEffect(
             "the device depth snapshot is not allocated",
         ))?;

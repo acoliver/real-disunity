@@ -207,10 +207,19 @@ fn response_render_source(
         renderer.targets().depth().texture(),
     )
     .unwrap();
-    encode_fixture(context, &mut renderer, (&color, &depth), frame, 0.5)
-        .finish()
-        .submit()
-        .unwrap();
+    encode_fixture(
+        context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        frame,
+        0.5,
+    )
+    .finish()
+    .submit()
+    .unwrap();
     vec![
         read(context, renderer.targets().texture()),
         read(

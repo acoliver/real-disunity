@@ -212,6 +212,14 @@ impl Compaction {
     }
 }
 
+/// The view whose selection is recorded: its shadow cascade, if any, and the frame's uniform.
+#[derive(Clone, Copy)]
+pub(super) struct SelectionView<'a> {
+    /// The shadow cascade's index and matrix; `None` for the camera.
+    pub shadow_matrix: Option<(u32, Mat4)>,
+    pub frame: &'a FrameUniform,
+}
+
 impl SceneGpu {
     fn compaction_key(&self, shadow_matrix: Option<(u32, Mat4)>, frame: &FrameUniform) -> Key {
         self.compaction_key_at(self.instances.stamp(), shadow_matrix, frame)
@@ -391,10 +399,13 @@ impl SceneGpu {
     pub(super) fn record_selection(
         &self,
         sink: &mut impl super::lod_material::DrawSink,
-        view: (Option<(u32, Mat4)>, &FrameUniform),
+        view: SelectionView<'_>,
         ranges: &[SelectedRange],
     ) -> ObjectDraws {
-        let (shadow_matrix, frame) = view;
+        let SelectionView {
+            shadow_matrix,
+            frame,
+        } = view;
         let key = self.compaction_key(shadow_matrix, frame);
         let compaction = &self.views[selection_reuse::view_index(shadow_matrix)].compaction;
         let Some(resident) = compaction.usable(key) else {

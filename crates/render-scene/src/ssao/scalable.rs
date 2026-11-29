@@ -104,7 +104,10 @@ pub(super) fn append(
         uniform,
         &levels[0],
         target,
-        (settings.filter, settings.receiver),
+        super::kernels::FilterPolicy {
+            filter: settings.filter,
+            receiver: settings.receiver,
+        },
         stages,
     )
 }

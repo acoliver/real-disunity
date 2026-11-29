@@ -112,10 +112,19 @@ pub(super) fn render_probe(
     )
     .unwrap();
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
-    encode_fixture(context, renderer, (&color, &depth), &frame, 0.5)
-        .finish()
-        .submit()
-        .unwrap();
+    encode_fixture(
+        context,
+        renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame,
+        0.5,
+    )
+    .finish()
+    .submit()
+    .unwrap();
     read(context, renderer.targets().texture())
 }
 

@@ -22,7 +22,10 @@ impl SceneGpu {
         let mut sink = FixedSink::new(pass, pipelines, materials);
         let objects = self.record_selection(
             &mut sink,
-            (shadow_matrix, &view.frame),
+            super::super::compaction::SelectionView {
+                shadow_matrix,
+                frame: &view.frame,
+            },
             &view.selection.ranges,
         );
         self.end_objects(view, shadow_matrix, objects)

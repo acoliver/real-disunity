@@ -29,6 +29,7 @@ use worldrunner_render_program::runtime::{
     BorrowedGeometry, PassCommands, PreparedPipeline, VertexLayoutSpec,
 };
 
+use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
 use super::{DrawnObjects, SceneGpu, SelectionPublication};
 use crate::object::layout::{GeometryLayout, vertex_layout};
@@ -489,7 +490,14 @@ impl SceneGpu {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(&mut sink, (None, &view.frame), &view.selection.ranges);
+        let objects = self.record_selection(
+            &mut sink,
+            SelectionView {
+                shadow_matrix: None,
+                frame: &view.frame,
+            },
+            &view.selection.ranges,
+        );
         sink.finish();
         self.end_objects(view, None, objects)
     }
@@ -507,8 +515,14 @@ impl SceneGpu {
         let view = self.begin_objects(pass, frame_group, shadow);
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects =
-            self.record_selection(&mut sink, (shadow, &view.frame), &view.selection.ranges);
+        let objects = self.record_selection(
+            &mut sink,
+            SelectionView {
+                shadow_matrix: shadow,
+                frame: &view.frame,
+            },
+            &view.selection.ranges,
+        );
         sink.finish();
         self.end_objects(view, shadow, objects).selection
     }

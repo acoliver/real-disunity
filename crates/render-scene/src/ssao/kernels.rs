@@ -107,7 +107,10 @@ pub(super) fn append(
         uniform,
         &depth,
         raw,
-        (settings.filter, settings.receiver),
+        FilterPolicy {
+            filter: settings.filter,
+            receiver: settings.receiver,
+        },
         stages,
     )
 }
@@ -127,15 +130,22 @@ fn filter_depth(depth: wgpu::Texture, settings: SceneSsao, stages: &[ScreenPass]
     }
 }
 
+/// How the filtered ambient occlusion is reconstructed: the filter and the receiver.
+#[derive(Clone, Copy)]
+pub(super) struct FilterPolicy {
+    pub filter: SceneSsaoFilter,
+    pub receiver: worldrunner_render_plan::SceneSsaoReceiver,
+}
+
 pub(super) fn append_filter(
     device: &wgpu::Device,
     uniform: &wgpu::Buffer,
     depth: &wgpu::Texture,
     raw: wgpu::Texture,
-    policy: (SceneSsaoFilter, worldrunner_render_plan::SceneSsaoReceiver),
+    policy: FilterPolicy,
     stages: &mut Vec<ScreenPass>,
 ) -> wgpu::Texture {
-    let (filter, receiver) = policy;
+    let FilterPolicy { filter, receiver } = policy;
     let axes: &[[i32; 2]] = match filter {
         SceneSsaoFilter::DepthAwareBox => &[[0, 0]],
         SceneSsaoFilter::SeparableBilateral | SceneSsaoFilter::ScalableBilateral { .. } => {

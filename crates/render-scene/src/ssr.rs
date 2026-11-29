@@ -1,4 +1,5 @@
 //! Scheduled opaque reflections with conservative final-scene depth traversal.
+use crate::compositor::pass_plan::PassPlan;
 use crate::frame::metadata::FrameProduct;
 mod final_depth;
 pub(crate) mod forward;
@@ -301,14 +302,15 @@ impl Ssr {
     pub fn feature<'a>(
         &'a self,
         frame: &FrameUniform,
-        plan: (&[PassDeclaration], &[AttachmentView]),
+        plan: PassPlan<'_>,
         config: FrameConfig,
         mut water: Option<water::Inputs>,
     ) -> Result<ReflectionFeature<'a>, FrameError> {
-        let color = crate::water::planning::opaque_source(plan.0, plan.1, config, false)?.clone();
+        let PassPlan { passes, views } = plan;
+        let color = crate::water::planning::opaque_source(passes, views, config, false)?.clone();
         if let Some(inputs) = &mut water {
             inputs.depth =
-                crate::water::planning::opaque_source(plan.0, plan.1, config, true)?.resource();
+                crate::water::planning::opaque_source(passes, views, config, true)?.resource();
         }
         Ok(ReflectionFeature {
             ssr: self,

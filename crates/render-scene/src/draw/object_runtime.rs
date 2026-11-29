@@ -332,13 +332,6 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
         }
         self.scratch.clear();
     }
-
-    /// Sends pipeline index `i` to the pipeline of key `i ^ mask`.
-    #[cfg(test)]
-    pub(super) fn with_mask(mut self, mask: usize) -> Self {
-        self.recorder.mask = mask;
-        self
-    }
 }
 
 impl<P: ?Sized> Drop for PreparedSink<'_, P> {
@@ -455,26 +448,6 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
             indices,
             instances,
         });
-    }
-}
-
-/// Collects the pipeline index of every draw, after a mask, without recording anything.
-#[cfg(test)]
-struct KeySink {
-    mask: usize,
-    keys: std::collections::BTreeSet<usize>,
-}
-
-#[cfg(test)]
-impl DrawSink for KeySink {
-    fn instances(&mut self, _: &Buffer, _: Option<&Buffer>, _: Option<&Buffer>) {}
-
-    fn vertices(&mut self, _: &Buffer) {}
-
-    fn indices(&mut self, _: &Buffer) {}
-
-    fn draw(&mut self, draw: Draw) {
-        self.keys.insert(draw.pipeline ^ self.mask);
     }
 }
 

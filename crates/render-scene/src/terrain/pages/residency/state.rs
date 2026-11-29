@@ -6,6 +6,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 use worldrunner_render_gpu::submission::{Publications, SubmissionAuthority, capture::WriteKey};
+#[cfg(test)]
+mod test_hooks;
 static NEXT_CACHE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,14 +70,6 @@ impl PageState {
             slot_inspections: std::cell::Cell::new(0),
         }
     }
-    #[cfg(test)]
-    fn inspect_slot(&self) {
-        self.slot_inspections.set(self.slot_inspections.get() + 1);
-    }
-    #[cfg(test)]
-    pub fn take_slot_inspections(&self) -> usize {
-        self.slot_inspections.replace(0)
-    }
     pub fn scratch_available(&mut self) -> bool {
         let completed = self.authority.completed_serial();
         self.uploads
@@ -88,14 +82,6 @@ impl PageState {
     }
     pub fn admit(&mut self) {
         self.admitted += 1;
-    }
-    #[cfg(test)]
-    pub fn frames_in_flight(&self) -> usize {
-        let completed = self.authority.completed_serial();
-        self.frames
-            .iter()
-            .filter(|&&serial| serial > completed)
-            .count()
     }
     /// Whether `transaction` is a frame this cache has not seen yet, which then becomes the
     /// current one. Its submission is recorded by [`frame_submitted`](Self::frame_submitted).

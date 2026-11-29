@@ -4,6 +4,8 @@ use std::cell::RefCell;
 #[cfg(test)]
 use std::ops::Index;
 use std::ops::Range;
+#[cfg(test)]
+pub(super) use test_hooks::FixedSink;
 
 use wgpu::{BindGroup, Buffer};
 #[cfg(test)]
@@ -79,74 +81,6 @@ pub(super) trait DrawSink {
     /// The index buffer of the level the next draws read.
     fn indices(&mut self, indices: &Buffer);
     fn draw(&mut self, draw: Draw);
-}
-
-/// Records draws with render pipelines the caller built, one for each pipeline index, and a bind
-/// group for each material. Only tests use it: the shadow-depth walks in `fade_empty` and
-/// `curved_wind` and the foliage tests draw with pipelines they build themselves. No scene pass
-/// draws this way.
-#[cfg(test)]
-pub(super) struct FixedSink<'a, P: ?Sized, I: ?Sized> {
-    pass: &'a mut P,
-    pipelines: &'a I,
-    materials: &'a [BindGroup],
-    state: BoundState,
-}
-
-#[cfg(test)]
-impl<'a, P: ?Sized, I: ?Sized> FixedSink<'a, P, I> {
-    pub(super) fn new(pass: &'a mut P, pipelines: &'a I, materials: &'a [BindGroup]) -> Self {
-        Self {
-            pass,
-            pipelines,
-            materials,
-            state: BoundState::default(),
-        }
-    }
-}
-
-#[cfg(test)]
-impl<P, I> DrawSink for FixedSink<'_, P, I>
-where
-    P: PassCommands + ?Sized,
-    I: Index<usize, Output = RenderPipeline> + ?Sized,
-{
-    fn instances(&mut self, current: &Buffer, previous: Option<&Buffer>, _skin: Option<&Buffer>) {
-        self.pass.set_vertex_buffer(1, current);
-        // Only velocity pipelines declare this buffer; the others ignore the extra binding.
-        if let Some(previous) = previous {
-            self.pass.set_vertex_buffer(2, previous);
-        }
-    }
-
-    fn vertices(&mut self, vertices: &Buffer) {
-        self.pass.set_vertex_buffer(0, vertices);
-    }
-
-    fn indices(&mut self, indices: &Buffer) {
-        self.pass
-            .set_index_buffer(indices, super::mesh_arena::INDEX_FORMAT);
-    }
-
-    fn draw(&mut self, draw: Draw) {
-        // Every scene pass draws objects through the object programs; only tests record
-        // through these fixed pipelines, which have no skinned layout.
-        assert!(
-            !draw.geometry.is_skinned(),
-            "a fixed object route reached skinned geometry"
-        );
-        let (set_pipeline, set_material) =
-            self.state.bind(draw.pipeline, draw.geometry, draw.material);
-        if set_pipeline {
-            self.pass.set_pipeline(&self.pipelines[draw.pipeline]);
-        }
-        if set_material {
-            self.pass
-                .set_bind_group(MATERIAL_GROUP, &self.materials[draw.material]);
-        }
-        self.pass
-            .draw_indexed(draw.indices, draw.base_vertex, draw.instances);
-    }
 }
 
 /// A view's selected objects and the frame they were selected for.

@@ -9,6 +9,8 @@ mod metadata;
 pub(crate) mod pyramid;
 mod reconstruction;
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
 pub(crate) mod tests;
 pub(crate) mod water;
 use crate::{frame::FrameUniform, scene_metadata::SceneMetadata};
@@ -190,15 +192,6 @@ impl Ssr {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             );
         }
-    }
-    #[cfg(test)]
-    pub fn new(
-        device: &wgpu::Device,
-        config: FrameConfig,
-        settings: SceneSsr,
-        screen: &mut SceneMetadata,
-    ) -> Result<Self, FrameError> {
-        Self::with_velocity(device, config, settings, screen, false)
     }
 
     /// Like [`Self::new`], with forward draws that also write the TAA residual when `velocity`

@@ -54,3 +54,29 @@ impl SceneGpu {
         self.end_objects(view, None, objects)
     }
 }
+
+impl<P: PassCommands + ?Sized> PreparedSink<'_, P> {
+    /// Sends pipeline index `i` to the pipeline of key `i ^ mask`.
+    pub(in super::super) fn with_mask(mut self, mask: usize) -> Self {
+        self.recorder.mask = mask;
+        self
+    }
+}
+
+impl DrawSink for KeySink {
+    fn instances(&mut self, _: &Buffer, _: Option<&Buffer>, _: Option<&Buffer>) {}
+
+    fn vertices(&mut self, _: &Buffer) {}
+
+    fn indices(&mut self, _: &Buffer) {}
+
+    fn draw(&mut self, draw: Draw) {
+        self.keys.insert(draw.pipeline ^ self.mask);
+    }
+}
+
+/// Collects the pipeline index of every draw, after a mask, without recording anything.
+pub(crate) struct KeySink {
+    pub(super) mask: usize,
+    pub(super) keys: std::collections::BTreeSet<usize>,
+}

@@ -3,6 +3,8 @@ pub(super) mod allocation;
 pub(crate) use allocation::validate_layers;
 mod selection;
 mod state;
+#[cfg(test)]
+mod test_hooks;
 use super::selection::PageKey;
 use state::PageState;
 pub use state::{PendingPage, ResidentPage};
@@ -182,11 +184,6 @@ impl ResidentPages {
             transaction.stage_write(key, move || state.borrow_mut().frame_submitted())?;
         }
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub fn frames_in_flight(&self) -> usize {
-        self.storage().state.borrow().frames_in_flight()
     }
 
     pub fn reserve(

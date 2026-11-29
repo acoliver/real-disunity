@@ -10,6 +10,10 @@ use super::placement::{self, BatchShape, largest_relief};
 use super::{Bounds, MeshSelection};
 use crate::instances::slot_bounds::{Node, SlotBounds};
 use crate::instances::{InstanceHandle, Instances};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(in crate::draw) use test_hooks::caster_matrix;
 
 /// Caster bounds of a visible shadow-casting placement, before any view's relief stretch.
 pub(in crate::draw) fn caster_placement(
@@ -127,17 +131,6 @@ fn collect_roots(casters: &[Casters<'_>], roots: &mut Vec<Root>) -> Option<Bound
         }
     }
     all
-}
-
-/// The fit of one receiver against every caster, with nothing reused from another fit.
-#[cfg(test)]
-pub(in crate::draw) fn caster_matrix(
-    instances: &Instances,
-    meshes: &[MeshSelection],
-    terrain: Option<Bounds>,
-    receiver: Mat4,
-) -> Mat4 {
-    CasterScan::new(instances, meshes, &mut FitScratch::default()).matrix(terrain, receiver)
 }
 
 /// One batch's placements and refreshed bounds.

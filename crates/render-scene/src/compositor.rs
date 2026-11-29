@@ -368,15 +368,6 @@ impl FrameRenderer {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_water(
-        &mut self,
-        context: &crate::device::GpuContext,
-        settings: worldrunner_render_plan::SceneWaterBody,
-    ) -> Result<(), FrameError> {
-        self.install_water_bodies(context.device(), context.submission(), vec![settings])
-    }
-
     /// Installs independent water surfaces in the existing transparent pass.
     /// An empty set leaves the feature disabled. Replacing a resident set requires a rebuild.
     /// Water draws its bodies on a runtime of its own, made from `authority`; every frame it
@@ -445,24 +436,6 @@ impl FrameRenderer {
                     .final_depth
                     .create_view(&wgpu::TextureViewDescriptor::default())
             })
-    }
-    /// Existing pixel-centre linear metre depth and normal coverage for shadow
-    /// statistics. Callers rebind after resize; no additional prepass is allocated.
-    #[cfg(test)]
-    pub(crate) fn depth_statistics_source(
-        &self,
-    ) -> Result<Option<(AttachmentView, AttachmentView)>, FrameError> {
-        use crate::frame::metadata::FrameProduct;
-        self.ssao
-            .as_ref()
-            .map(|source| {
-                let levels = source.passes.depth_levels();
-                Ok((
-                    FrameProduct::linear_depth(0).attachment(levels[0])?,
-                    FrameProduct::normals().attachment(&source.normals)?,
-                ))
-            })
-            .transpose()
     }
 
     pub fn targets(&self) -> &worldrunner_render_post::FrameTargets {
@@ -804,3 +777,5 @@ mod post_tests;
 #[cfg(test)]
 #[path = "compositor_repeated_opaque_tests.rs"]
 mod repeated_opaque_tests;
+#[cfg(test)]
+mod test_hooks;

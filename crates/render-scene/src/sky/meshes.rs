@@ -2,6 +2,10 @@
 use super::lighting::{Composition, Raster};
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_render_plan::{SceneCelestialMesh, SceneRotation};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::Recorder;
 
 pub(crate) const VERTEX: &str = r"
 @vertex fn vs_celestial(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
@@ -112,14 +116,6 @@ pub(crate) struct Meshes {
     /// all.
     #[cfg(test)]
     pub(crate) recorder: std::cell::Cell<Recorder>,
-}
-/// How a test has `draw_geometry` record the bodies.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Recorder {
-    #[default]
-    Live,
-    Nothing,
 }
 impl Meshes {
     pub fn new(
@@ -362,13 +358,6 @@ impl Meshes {
                 .draw(pass, &geometry)
                 .expect("the geometry was made for the objects' vertex layout");
         }
-    }
-}
-#[cfg(test)]
-impl Meshes {
-    /// The bodies `draw_geometry` records.
-    pub(crate) fn draw_count(&self) -> usize {
-        self.draws.len()
     }
 }
 #[cfg(test)]

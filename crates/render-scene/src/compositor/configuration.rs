@@ -532,12 +532,6 @@ impl ConfiguredFrameRenderer {
             history,
         })
     }
-    /// Test harnesses that rasterise their own scene need the stock encoder and `prepare_uniform`,
-    /// which the restricted public surface does not expose.
-    #[cfg(test)]
-    pub(crate) fn renderer_mut(&mut self) -> &mut FrameRenderer {
-        self.state.current_mut()
-    }
     pub fn configuration(&self) -> &RendererConfiguration {
         &self.settings
     }
@@ -663,6 +657,8 @@ fn install_jitter(
 ) -> Result<(), PostError> {
     renderer.set_projection_jitter(crate::post::jitter(&settings.post, settings.frame)?)
 }
+#[cfg(test)]
+mod test_hooks;
 #[cfg(test)]
 #[path = "configuration_tests.rs"]
 mod tests;

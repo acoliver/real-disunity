@@ -41,7 +41,7 @@ internal sealed class WorkRecord
 internal static unsafe class CommandWireReader
 {
     /// <summary>The version of the snapshot encoding this reads; the work list starts the body from this version.</summary>
-    private const uint WireVersion = 21;
+    private const uint WireVersion = 22;
 
     /// <summary>Drains the world's offscreen work as one line per record, in call order. A drain also forgets the global writes the
     /// world noted for ordering, so a drain before a step leaves the globals that earlier steps set (and the world's load sent)

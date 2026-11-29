@@ -40,6 +40,17 @@ rotated quads.
 Colours are linear straight-alpha RGBA in 0..=1. `set_color` and `set_alpha`
 replace the current modifier values. `push_modifier` saves the current values and
 multiplies them by a `UiColorModifier`; `pop_modifier` restores the saved values.
+`push_placement` shares that stack: `UiPlacement::Affine { scale, offset }` maps
+every later point `p` to `p * scale + offset`, with the scale about the list's
+origin, so a window can be anchored to a point in the world. Nested affines
+compose (`scale = s1 * s2`, `offset = o1 + s1 * o2`) and `UiPlacement::Hidden`
+drops every draw below it, including nested placements. A placement keeps the
+current colour and alpha, and `push_modifier` keeps the current placement. Scale
+must be finite and positive and the offset finite, otherwise the push fails with
+`InvalidRect`. Clips pushed under a placement are placed with it, and stay in
+viewport pixels after the placement is popped. Text effects (shadow, outline,
+glow) fail with `PlacementTextEffect` under an `Affine` whose scale is not 1,
+because their sizes are screen pixels tied to the glyph raster.
 Clip and modifier stacks must be balanced at `finish`. Root entries cannot be
 popped. Border strips meet without overlapping translucent corners.
 

@@ -1,5 +1,6 @@
 mod distance;
 mod panel;
+mod placement;
 use super::*;
 use std::collections::BTreeMap;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};

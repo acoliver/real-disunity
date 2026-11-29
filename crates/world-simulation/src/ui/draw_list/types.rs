@@ -211,6 +211,17 @@ impl Default for UiColorModifier {
         }
     }
 }
+/// Places every draw submitted under a modifier-stack entry, in physical pixels.
+/// Clips pushed under a placement are placed with it; text effects cannot be
+/// combined with an `Affine` that changes scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UiPlacement {
+    /// `p' = p * scale + offset`; the scale is about the window-local origin.
+    /// `scale` must be finite and positive, `offset` finite.
+    Affine { scale: f32, offset: Vec2 },
+    /// Drops every draw under this entry. Hidden absorbs nested placements.
+    Hidden,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiOrder {
     pub layer: i32,

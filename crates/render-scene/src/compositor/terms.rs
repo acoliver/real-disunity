@@ -1,5 +1,6 @@
 //! Request-owned pixel-centre opaque replay products, before exposure and fog.
 use crate::shader::rewrite::ShaderRewrite;
+use crate::shader::{ForwardSourceSet, ForwardSources};
 use crate::{draw::SceneGpu, renderer::ScenePipelines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,7 +192,7 @@ pub(crate) fn pipelines_for(
     shadow: Option<&wgpu::BindGroupLayout>,
     screen: Option<bool>,
 ) -> ScenePipelines {
-    let (object, terrain) = term_sources(crate::shadows::capture_sources(shadow.is_some()), term);
+    let stock = term_sources(crate::shadows::capture_sources(shadow.is_some()), term);
     let reflection = screen == Some(true);
     let layout = screen.map(|_| {
         if reflection {
@@ -200,23 +201,23 @@ pub(crate) fn pipelines_for(
             crate::ssao::ambient_layout(device)
         }
     });
-    let (object, terrain) = sources((object, terrain), screen.is_some(), reflection);
+    let stock = sources(stock, screen.is_some(), reflection);
     ScenePipelines::with_screen_space(
         device,
         crate::renderer::SceneTarget {
             format: wgpu::TextureFormat::Rgba16Float,
             samples: 1,
         },
-        &object,
-        &terrain,
+        &stock.object,
+        &stock.terrain,
         shadow,
         layout.as_ref(),
     )
 }
 
-pub(crate) fn term_sources(stock: (&str, &str), term: CaptureTerm) -> (String, String) {
+pub(crate) fn term_sources(stock: ForwardSources<'_>, term: CaptureTerm) -> ForwardSourceSet {
     let card = stock
-        .0
+        .object
         .find("fn scene_card_finish_shading(")
         .expect("card shading body");
     split_term_sources(stock, term, Some(card))
@@ -224,16 +225,19 @@ pub(crate) fn term_sources(stock: (&str, &str), term: CaptureTerm) -> (String, S
 
 /// The term sources of a frozen forward source, which has only the ordinary shading body.
 #[cfg(test)]
-pub(crate) fn frozen_term_sources(stock: (&str, &str), term: CaptureTerm) -> (String, String) {
+pub(crate) fn frozen_term_sources(
+    stock: ForwardSources<'_>,
+    term: CaptureTerm,
+) -> ForwardSourceSet {
     split_term_sources(stock, term, None)
 }
 
 /// Term sources over an object source whose card shading body starts at `card`.
 fn split_term_sources(
-    stock: (&str, &str),
+    stock: ForwardSources<'_>,
     term: CaptureTerm,
     card: Option<usize>,
-) -> (String, String) {
+) -> ForwardSourceSet {
     let (mesh_value, terrain_value) = values(term);
     // Card shadow coordinates and gradients were prepared before coverage rejection.
     let card_value = if term == CaptureTerm::SunVisibility {
@@ -241,7 +245,7 @@ fn split_term_sources(
     } else {
         mesh_value
     };
-    let (ordinary, card) = stock.0.split_at(card.unwrap_or(stock.0.len()));
+    let (ordinary, card) = stock.object.split_at(card.unwrap_or(stock.object.len()));
     let target = "return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);";
     let ordinary = ordinary.anchored(
         "compositor::terms::term_sources",
@@ -260,17 +264,17 @@ fn split_term_sources(
                 &format!("return vec4<f32>({card_value}, albedo_sample.a);"),
             )
     };
-    let terrain = stock.1.anchored(
+    let terrain = stock.terrain.anchored(
         "compositor::terms::term_sources",
         1,
         "return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), 1.0);",
         &format!("return vec4<f32>({terrain_value}, 1.0);"),
     );
     let independent = crate::renderer::depth::DepthMode::Independent;
-    (
-        independent.vertex_source(&object).into_owned(),
-        independent.vertex_source(&terrain).into_owned(),
-    )
+    ForwardSourceSet {
+        object: independent.vertex_source(&object).into_owned(),
+        terrain: independent.vertex_source(&terrain).into_owned(),
+    }
 }
 
 fn values(term: CaptureTerm) -> (&'static str, &'static str) {
@@ -290,7 +294,7 @@ fn values(term: CaptureTerm) -> (&'static str, &'static str) {
     }
 }
 
-pub(crate) fn sources(stock: (String, String), screen: bool, reflection: bool) -> (String, String) {
+pub(crate) fn sources(stock: ForwardSourceSet, screen: bool, reflection: bool) -> ForwardSourceSet {
     let apply = |source: String, terrain| {
         let source = if screen {
             crate::ssao::ambient_source(&source)
@@ -303,5 +307,8 @@ pub(crate) fn sources(stock: (String, String), screen: bool, reflection: bool) -
             source
         }
     };
-    (apply(stock.0, false), apply(stock.1, true))
+    ForwardSourceSet {
+        object: apply(stock.object, false),
+        terrain: apply(stock.terrain, true),
+    }
 }

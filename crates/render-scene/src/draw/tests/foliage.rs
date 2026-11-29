@@ -285,11 +285,11 @@ fn pass_pipelines(
             key,
             &layout,
             &buffers,
-            (
-                1,
-                wgpu::FrontFace::Ccw,
-                crate::renderer::depth::DepthMode::Independent,
-            ),
+            crate::renderer::ObjectTarget {
+                samples: 1,
+                front_face: wgpu::FrontFace::Ccw,
+                depth: crate::renderer::depth::DepthMode::Independent,
+            },
             wgpu::FragmentState {
                 module: &module,
                 entry_point: Some(entry),

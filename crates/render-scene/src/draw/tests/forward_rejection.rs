@@ -97,15 +97,19 @@ fn capture(
     let device = context.device();
     let stock = crate::shadows::capture_sources(shadows != 0);
     let object = if frozen {
-        reference(stock.0)
+        reference(stock.object)
     } else {
-        stock.0.to_owned()
+        stock.object.to_owned()
+    };
+    let with_object = |object| crate::shader::ForwardSources {
+        object,
+        terrain: stock.terrain,
     };
     let object = if let Some(term) = output.1 {
         if frozen {
-            crate::compositor::terms::frozen_term_sources((&object, stock.1), term).0
+            crate::compositor::terms::frozen_term_sources(with_object(&object), term).object
         } else {
-            crate::compositor::terms::term_sources((&object, stock.1), term).0
+            crate::compositor::terms::term_sources(with_object(&object), term).object
         }
     } else {
         object
@@ -115,7 +119,8 @@ fn capture(
     } else {
         object
     };
-    let (object, terrain) = crate::ssr::forward::velocity_sources((&object, stock.1), true, true);
+    let crate::shader::ForwardSourceSet { object, terrain } =
+        crate::ssr::forward::velocity_sources(with_object(&object), true, true);
     let (shadow_layout, shadow_group) = shadow::binding(context, shadows);
     let screen_layout = crate::ssr::forward::layout(device);
     let pipelines = ScenePipelines::with_screen_space(

@@ -168,8 +168,8 @@ fn check_block(
 #[test]
 fn shadow_derivatives_precede_cascade_selection_and_divergent_exits() {
     for (terrain, base) in [
-        (false, crate::shadows::capture_sources(true).0),
-        (true, crate::shadows::capture_sources(true).1),
+        (false, crate::shadows::capture_sources(true).object),
+        (true, crate::shadows::capture_sources(true).terrain),
     ] {
         for source in [
             base.to_owned(),
@@ -228,7 +228,7 @@ fn uniform_flag()->u32 { return flag; }";
 
 #[test]
 fn shadow_guard_mutation_rejects_early_receiver_exit_in_the_assembled_shader() {
-    let (object, terrain) = crate::shadows::capture_sources(true);
+    let crate::shader::ForwardSources { object, terrain } = crate::shadows::capture_sources(true);
     for source in [object, terrain] {
         let mutation = source.replacen(
             "let receiver_dx = ",

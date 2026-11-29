@@ -58,11 +58,12 @@ impl Setup {
                 setup.group = Some(crate::ssr::forward::group(
                     device, &screen, &maps, 1_000_000,
                 ));
-                let (object, terrain) = crate::ssr::forward::velocity_sources(
-                    (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL),
-                    true,
-                    false,
-                );
+                let crate::shader::ForwardSourceSet { object, terrain } =
+                    crate::ssr::forward::velocity_sources(
+                        crate::shader::ForwardSources::STOCK,
+                        true,
+                        false,
+                    );
                 setup.pipelines = ScenePipelines::with_screen_space(
                     device,
                     crate::renderer::SceneTarget {

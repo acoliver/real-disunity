@@ -1,31 +1,32 @@
 //! Complete forward source assemblies, including their final screen-space and terrain rewrites.
 
+use crate::shader::{ForwardSourceSet, ForwardSources};
 use std::collections::BTreeSet;
 
 /// Forward assemblies the final cases cover: 22 stock and SSR assemblies, 14 of which also get a
 /// `DepthAwareGather` receiver. A rewrite that stops matching `fn screen_ao(` drops cases here.
 const FINAL_FORWARD_CASES: usize = 36;
 
-fn forward_source_cases() -> Vec<(String, (String, String))> {
-    let stock = (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL);
+fn forward_source_cases() -> Vec<(String, ForwardSourceSet)> {
+    let stock = ForwardSources::STOCK;
     let mut cases = Vec::new();
     for velocity in [false, true] {
         for ssao in [false, true] {
             let (object, terrain) = if velocity {
                 (
-                    crate::velocity::object_source(stock.0),
-                    crate::velocity::terrain_source(stock.1),
+                    crate::velocity::object_source(stock.object),
+                    crate::velocity::terrain_source(stock.terrain),
                 )
             } else {
-                (stock.0.to_owned(), stock.1.to_owned())
+                (stock.object.to_owned(), stock.terrain.to_owned())
             };
             let sources = if ssao {
-                (
-                    crate::ssao::ambient_source(&object),
-                    crate::ssao::ambient_source(&terrain),
-                )
+                ForwardSourceSet {
+                    object: crate::ssao::ambient_source(&object),
+                    terrain: crate::ssao::ambient_source(&terrain),
+                }
             } else {
-                (object, terrain)
+                ForwardSourceSet { object, terrain }
             };
             cases.push((format!("ordinary velocity={velocity} ssao={ssao}"), sources));
         }
@@ -57,7 +58,7 @@ fn forward_source_cases() -> Vec<(String, (String, String))> {
 fn final_forward_sources() -> Vec<(String, [String; 6])> {
     use worldrunner_render_plan::SceneSsaoReceiver::{DepthAwareGather, Nearest};
     let mut cases = Vec::new();
-    for (label, (object, terrain)) in forward_source_cases() {
+    for (label, ForwardSourceSet { object, terrain }) in forward_source_cases() {
         let receivers: &[_] = if object.contains("fn screen_ao(") {
             &[Nearest, DepthAwareGather]
         } else {

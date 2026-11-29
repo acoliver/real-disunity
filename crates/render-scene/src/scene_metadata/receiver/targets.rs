@@ -35,8 +35,12 @@ impl ReceiverPayload {
     ) -> Self {
         let output = Self::output_for(metadata);
         let sources = super::producer_sources(output, layout, bias, capture);
-        let pipelines =
-            super::super::geometry::pipelines_from_sources(device, &metadata.uniform, &sources).0;
+        let pipelines = super::super::geometry::pipelines_from_sources(
+            device,
+            &metadata.uniform,
+            sources.as_sources(),
+        )
+        .0;
         let textures = metadata
             .receiver_backing
             .as_ref()

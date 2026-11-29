@@ -7,7 +7,7 @@ fn zero_bias_producer_rejects_before_evaluating_normal_surface_and_decals() {
         super::super::MetadataOutput::Normal,
         super::super::MetadataOutput::Merged,
     ] {
-        let (source, _) = producer_sources(
+        let crate::shader::ForwardSourceSet { object: source, .. } = producer_sources(
             output,
             ReceiverLayout::Front,
             0.0,
@@ -53,7 +53,7 @@ fn position_capture_sources_validate_for_both_signed_zeros_and_outputs() {
         super::super::MetadataOutput::Merged,
     ] {
         for bias in [0.0, -0.0] {
-            let (object, terrain) = producer_sources(
+            let crate::shader::ForwardSourceSet { object, terrain } = producer_sources(
                 output,
                 ReceiverLayout::Front,
                 bias,
@@ -90,7 +90,7 @@ fn position_capture_survives_every_terrain_runtime_surface() {
         super::super::MetadataOutput::Merged,
     ] {
         for bias in [0.0, -0.0] {
-            let (_, terrain) = producer_sources(
+            let crate::shader::ForwardSourceSet { terrain, .. } = producer_sources(
                 output,
                 ReceiverLayout::Front,
                 bias,
@@ -147,7 +147,7 @@ fn zero_bias_ieee_arithmetic_needs_fragment_backend_controls() {
 fn normal_capture_also_uses_position_derivatives_at_either_zero_bias() {
     for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
         for bias in [0.0, -0.0] {
-            let (object, terrain) = producer_sources(
+            let crate::shader::ForwardSourceSet { object, terrain } = producer_sources(
                 super::super::MetadataOutput::Merged,
                 layout,
                 bias,
@@ -199,7 +199,7 @@ fn position_capture_survives_every_object_runtime_variant() {
         super::super::MetadataOutput::Merged,
     ] {
         for bias in [0.0, -0.0] {
-            let (object, _) = producer_sources(
+            let crate::shader::ForwardSourceSet { object, .. } = producer_sources(
                 output,
                 ReceiverLayout::Front,
                 bias,

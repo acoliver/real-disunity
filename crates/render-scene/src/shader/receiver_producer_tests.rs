@@ -9,7 +9,7 @@ use crate::scene_metadata::{
 fn zero_bias_receiver_producer_has_no_derivatives_after_early_rejection() {
     for output in [MetadataOutput::Normal, MetadataOutput::Merged] {
         for bias in [0.0, -0.0] {
-            let (source, _) = producer_sources(
+            let crate::shader::ForwardSourceSet { object: source, .. } = producer_sources(
                 output,
                 ReceiverLayout::Front,
                 bias,

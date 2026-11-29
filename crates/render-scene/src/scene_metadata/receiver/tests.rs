@@ -90,7 +90,10 @@ fn receiver_producers_and_consumers_validate_without_local_receiver_derivatives(
                 0.012,
                 crate::scene_metadata::receiver::ReceiverCapture::Normal,
             );
-            for (source, input) in [(&sources.0, "input.world_position"), (&sources.1, "input")] {
+            for (source, input) in [
+                (&sources.object, "input.world_position"),
+                (&sources.terrain, "input"),
+            ] {
                 validate(source);
                 assert_eq!(source_formats(source), layout.formats());
                 assert!(source.contains(&format!(
@@ -101,7 +104,7 @@ fn receiver_producers_and_consumers_validate_without_local_receiver_derivatives(
         for reflection in [false, true] {
             for velocity in [false, true] {
                 let sources = crate::shadows::receiver_sources(true, reflection, velocity);
-                for (source, terrain) in [(&sources.0, false), (&sources.1, true)] {
+                for (source, terrain) in [(&sources.object, false), (&sources.terrain, true)] {
                     let probe = probe_source(source);
                     validate(&probe);
                     validate(&consumer_source(&probe, layout, terrain));
@@ -111,7 +114,7 @@ fn receiver_producers_and_consumers_validate_without_local_receiver_derivatives(
                     assert!(!source.contains("dpdy(normal) * shadow.bias.y"));
                     assert!(source.contains("scene_receiver_pixel = vec2<i32>"));
                 }
-                validate(&card_reject_source(&sources.0, layout));
+                validate(&card_reject_source(&sources.object, layout));
             }
         }
     }
@@ -119,7 +122,9 @@ fn receiver_producers_and_consumers_validate_without_local_receiver_derivatives(
 
 #[test]
 fn terrain_local_and_producer_share_selected_plane_displacements_at_seams() {
-    let (_, producer) = producer_sources(
+    let crate::shader::ForwardSourceSet {
+        terrain: producer, ..
+    } = producer_sources(
         crate::scene_metadata::MetadataOutput::Merged,
         ReceiverLayout::Opposing,
         0.012,
@@ -129,7 +134,8 @@ fn terrain_local_and_producer_share_selected_plane_displacements_at_seams() {
     for ssao in [false, true] {
         for reflection in [false, true] {
             for velocity in [false, true] {
-                let (_, local) = crate::shadows::receiver_sources(ssao, reflection, velocity);
+                let crate::shader::ForwardSourceSet { terrain: local, .. } =
+                    crate::shadows::receiver_sources(ssao, reflection, velocity);
                 let receiver = function_source(&local, "cascaded_sunlight_visibility");
                 assert!(
                     !receiver.contains("dpdx(position)"),
@@ -165,7 +171,7 @@ fn terrain_local_and_producer_share_selected_plane_displacements_at_seams() {
 #[test]
 fn nonzero_receivers_keep_independent_front_and_opposing_normal_derivatives() {
     for bias in [0.012_f32, -0.012] {
-        let (object, terrain) = producer_sources(
+        let crate::shader::ForwardSourceSet { object, terrain } = producer_sources(
             crate::scene_metadata::MetadataOutput::Merged,
             ReceiverLayout::Opposing,
             bias,
@@ -190,7 +196,8 @@ fn nonzero_receivers_keep_independent_front_and_opposing_normal_derivatives() {
 
 #[test]
 fn hardware_terrain_displacement_is_an_explicit_sensitivity_reference() {
-    let (_, local) = crate::shadows::receiver_sources(true, true, true);
+    let crate::shader::ForwardSourceSet { terrain: local, .. } =
+        crate::shadows::receiver_sources(true, true, true);
     let hardware = hardware_receiver_reference(&local);
     validate(&hardware);
     for source in [&local, &hardware] {
@@ -209,7 +216,7 @@ fn uncovered_receiver_controls_validate_for_each_live_consumer_family() {
     let sources = crate::shadows::receiver_sources(true, true, true);
     for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
         for family in poison::ConsumerFamily::ALL {
-            for (source, terrain) in [(&sources.0, false), (&sources.1, true)] {
+            for (source, terrain) in [(&sources.object, false), (&sources.terrain, true)] {
                 let consumer = consumer_source(source, layout, terrain);
                 let control = poison::source(&consumer, layout, family, terrain);
                 validate(&control);
@@ -225,9 +232,9 @@ fn uncovered_receiver_controls_validate_for_each_live_consumer_family() {
 #[test]
 fn receiver_pixel_initialization_targets_shading_functions_without_changing_material_evaluation() {
     let sources = crate::shadows::receiver_sources(true, false, false);
-    let material = function_source(&sources.0, "shade_material");
+    let material = function_source(&sources.object, "shade_material");
     for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
-        let consumer = consumer_source(&sources.0, layout, false);
+        let consumer = consumer_source(&sources.object, layout, false);
         validate(&consumer);
         assert_eq!(function_source(&consumer, "shade_material"), material);
         for name in ["shade", "scene_card_shade"] {

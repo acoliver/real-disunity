@@ -1,5 +1,6 @@
 use crate::scene_metadata::SceneMetadata;
 use crate::shader::rewrite::ShaderRewrite;
+use crate::shader::{ForwardSourceSet, ForwardSources};
 use wgpu::util::DeviceExt;
 use worldrunner_render_post::{
     AttachmentView, FrameConfig, FrameError, PassDeclaration, PassSlot, ResourceRef,
@@ -155,25 +156,28 @@ pub(crate) fn group(
 }
 /// The forward object and terrain sources over `base` shaders, writing the residual when asked.
 pub(crate) fn velocity_sources(
-    stock: (&str, &str),
+    stock: ForwardSources<'_>,
     velocity: bool,
     application_ao: bool,
-) -> (String, String) {
-    let (object, terrain) = stock;
+) -> ForwardSourceSet {
     let object = if velocity {
-        crate::velocity::vertex_source(object)
+        crate::velocity::vertex_source(stock.object)
     } else {
-        object.to_owned()
+        stock.object.to_owned()
     };
     let object = application_source(&crate::ssao::ambient_source(&object), false, application_ao);
-    let terrain = application_source(&crate::ssao::ambient_source(terrain), true, application_ao);
+    let terrain = application_source(
+        &crate::ssao::ambient_source(stock.terrain),
+        true,
+        application_ao,
+    );
     if velocity {
-        (
-            crate::velocity::reflection_object_source(&object),
-            crate::velocity::reflection_terrain_source(&terrain),
-        )
+        ForwardSourceSet {
+            object: crate::velocity::reflection_object_source(&object),
+            terrain: crate::velocity::reflection_terrain_source(&terrain),
+        }
     } else {
-        (object, terrain)
+        ForwardSourceSet { object, terrain }
     }
 }
 pub(super) fn install(
@@ -185,19 +189,15 @@ pub(super) fn install(
     let (application_ao, velocity) = options;
     let maps = crate::water::receivers::empty_environment(device);
     let group = group(device, screen, &maps, 1_000_000);
-    let (object, terrain) = velocity_sources(
-        (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL),
-        velocity,
-        application_ao,
-    );
+    let sources = velocity_sources(ForwardSources::STOCK, velocity, application_ao);
     let pipelines = crate::renderer::ScenePipelines::with_screen_space(
         device,
         crate::renderer::SceneTarget {
             format: config.format,
             samples: config.samples,
         },
-        &object,
-        &terrain,
+        &sources.object,
+        &sources.terrain,
         None,
         Some(&layout(device)),
     );

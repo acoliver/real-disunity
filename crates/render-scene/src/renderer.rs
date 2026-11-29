@@ -70,7 +70,7 @@ use crate::geometry::{INSTANCE_STRIDE, VERTEX_STRIDE};
 use crate::pipeline::PipelineKey;
 #[cfg(test)]
 use crate::shader;
-use crate::shader::{ENVIRONMENT_WGSL, TERRAIN_WGSL};
+use crate::shader::{ENVIRONMENT_WGSL, ForwardSources, TERRAIN_WGSL};
 use crate::upload::{frame_bind_group_layout, material_bind_group_layout};
 use crate::view::Viewport;
 
@@ -218,32 +218,38 @@ impl ScenePipelines {
         Self::with_constants(
             device,
             target,
-            (source, terrain_source),
+            ForwardSources {
+                object: source,
+                terrain: terrain_source,
+            },
             (
                 &specular::ShadowLayouts::shared(shadow_layout),
                 screen_layout,
             ),
-            (
-                ([0; 7], FrontFace::Ccw, DepthMode::Independent),
-                &crate::terrain::program::Family::default(),
-            ),
+            specular::Options {
+                specular: [0; 7],
+                front_face: FrontFace::Ccw,
+                depth: DepthMode::Independent,
+            },
+            &crate::terrain::program::Family::default(),
         )
     }
 
     fn with_constants(
         device: &Device,
         target: SceneTarget,
-        sources: (&str, &str),
+        sources: ForwardSources<'_>,
         layouts: (&specular::ShadowLayouts, Option<&BindGroupLayout>),
-        (options, family): (
-            ([u32; 7], FrontFace, DepthMode),
-            &crate::terrain::program::Family,
-        ),
+        options: specular::Options,
+        family: &crate::terrain::program::Family,
     ) -> Self {
         let (shadow_layout, screen_layout) = layouts;
-        let (source, terrain_source) = sources;
-        let mut constants = specular::constants(options.0).to_vec();
-        specular::raster_constants(&mut constants, options.1);
+        let ForwardSources {
+            object: source,
+            terrain: terrain_source,
+        } = sources;
+        let mut constants = specular::constants(options.specular).to_vec();
+        specular::raster_constants(&mut constants, options.front_face);
         let SceneTarget {
             format: color_format,
             samples,
@@ -257,8 +263,8 @@ impl ScenePipelines {
                 terrain_source: terrain_source.into(),
                 colors: targets.iter().flatten().map(|t| t.format).collect(),
                 samples,
-                front_face: options.1,
-                depth: options.2,
+                front_face: options.front_face,
+                depth: options.depth,
                 constants: constants.clone(),
                 frame: frame_layout.clone(),
                 shadow: shadow_layout.terrain.clone(),
@@ -272,8 +278,8 @@ impl ScenePipelines {
                 source: source.into(),
                 colors: targets.iter().flatten().map(|t| t.format).collect(),
                 samples,
-                front_face: options.1,
-                depth: options.2,
+                front_face: options.front_face,
+                depth: options.depth,
                 previous_transforms: source.contains(crate::velocity::MARKER),
                 constants: constants.clone(),
                 frame: frame_layout.clone(),
@@ -286,7 +292,7 @@ impl ScenePipelines {
         Self {
             specialization: specular::Specialization::new(
                 device,
-                (source, terrain_source),
+                sources,
                 (shadow_layout, screen_layout),
                 options,
                 family,
@@ -295,7 +301,7 @@ impl ScenePipelines {
             object_context,
             color_format,
             samples,
-            depth: options.2,
+            depth: options.depth,
             ssao: screen_layout.is_some(),
             velocity: source.contains(crate::velocity::MARKER),
             card_reject: source.contains("fn scene_receiver_hidden("),
@@ -373,7 +379,7 @@ pub(crate) fn build(
     key: PipelineKey,
     layout: &PipelineLayout,
     buffers: &[Option<VertexBufferLayout<'_>>],
-    target: (u32, FrontFace, DepthMode),
+    target: ObjectTarget,
     fragment: FragmentState<'_>,
 ) -> RenderPipeline {
     build_variant(
@@ -383,13 +389,22 @@ pub(crate) fn build(
         fragment,
         ObjectState {
             key,
-            samples: target.0,
-            front_face: target.1,
+            samples: target.samples,
+            front_face: target.front_face,
             depth_write: true,
-            depth: target.2,
+            depth: target.depth,
             vertex_entry: shader::VERTEX_ENTRY_POINT,
         },
     )
+}
+
+/// The sample count, winding and depth mode one object pipeline is built for.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct ObjectTarget {
+    pub(crate) samples: u32,
+    pub(crate) front_face: FrontFace,
+    pub(crate) depth: DepthMode,
 }
 
 #[cfg(test)]

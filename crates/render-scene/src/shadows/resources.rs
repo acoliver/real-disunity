@@ -6,7 +6,7 @@ use crate::geometry::{instance_attributes, vertex_attributes};
 #[cfg(test)]
 use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;
-use crate::shader::ENVIRONMENT_WGSL;
+use crate::shader::{ENVIRONMENT_WGSL, ForwardSourceSet, ForwardSources};
 use worldrunner_render_gpu::resource::upload_buffer;
 use worldrunner_render_gpu::submission::{FrameOwner, Publications};
 #[cfg(test)]
@@ -483,13 +483,13 @@ pub(super) fn receiver_pipelines(
     let velocity = velocity
         && (!reflection
             || crate::velocity::reflection_writes_velocity(context.device(), format, true));
-    let (source, terrain_source) = receiver_sources(screen_layout.is_some(), reflection, velocity);
+    let sources = receiver_sources(screen_layout.is_some(), reflection, velocity);
     let reflection_layout = reflection.then(|| crate::ssr::forward::layout(context.device()));
     let mut pipelines = ScenePipelines::with_screen_space(
         context.device(),
         crate::renderer::SceneTarget { format, samples },
-        &source,
-        &terrain_source,
+        &sources.object,
+        &sources.terrain,
         Some(shadow_layout),
         reflection_layout.as_ref().or(screen_layout.as_ref()),
     );
@@ -499,10 +499,13 @@ pub(super) fn receiver_pipelines(
 }
 
 /// The shadow receiver object and terrain sources for the enabled screen-space features.
-pub(crate) fn receiver_sources(ssao: bool, reflection: bool, velocity: bool) -> (String, String) {
+pub(crate) fn receiver_sources(ssao: bool, reflection: bool, velocity: bool) -> ForwardSourceSet {
     if reflection {
         return crate::ssr::forward::velocity_sources(
-            (SHADOWED_WGSL, shadowed_terrain_source()),
+            ForwardSources {
+                object: SHADOWED_WGSL,
+                terrain: shadowed_terrain_source(),
+            },
             velocity,
             false,
         );
@@ -518,12 +521,12 @@ pub(crate) fn receiver_sources(ssao: bool, reflection: bool, velocity: bool) -> 
         shadowed_terrain_source().to_owned()
     };
     if ssao {
-        (
-            crate::ssao::ambient_source(&object),
-            crate::ssao::ambient_source(&terrain),
-        )
+        ForwardSourceSet {
+            object: crate::ssao::ambient_source(&object),
+            terrain: crate::ssao::ambient_source(&terrain),
+        }
     } else {
-        (object, terrain)
+        ForwardSourceSet { object, terrain }
     }
 }
 

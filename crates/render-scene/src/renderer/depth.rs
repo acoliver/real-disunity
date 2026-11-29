@@ -192,7 +192,7 @@ mod tests {
         };
         for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
             for output in [MetadataOutput::Normal, MetadataOutput::Merged] {
-                let (object, terrain) = producer_sources(
+                let crate::shader::ForwardSourceSet { object, terrain } = producer_sources(
                     output,
                     layout,
                     0.012,
@@ -208,7 +208,7 @@ mod tests {
         }
         for reflection in [false, true] {
             for velocity in [false, true] {
-                let (object, terrain) =
+                let crate::shader::ForwardSourceSet { object, terrain } =
                     crate::shadows::receiver_sources(true, reflection, velocity);
                 for (source, terrain) in [(&object, false), (&terrain, true)] {
                     let paired = consumer_source(source, ReceiverLayout::Front, terrain);

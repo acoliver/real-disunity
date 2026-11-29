@@ -9,7 +9,7 @@ fn unpaired_card_source_matches_the_frozen_base_evaluator() {
         function_source(crate::shader::ENVIRONMENT_WGSL, "scene_card_shade"),
         baseline
     );
-    let shadowed = crate::shadows::receiver_sources(true, true, true).0;
+    let shadowed = crate::shadows::receiver_sources(true, true, true).object;
     assert_eq!(function_source(&shadowed, "scene_card_shade"), baseline);
 }
 
@@ -19,7 +19,8 @@ fn paired_sources() -> Vec<String> {
         .flat_map(|layout| {
             [false, true].into_iter().flat_map(move |reflection| {
                 [false, true].into_iter().map(move |velocity| {
-                    let source = crate::shadows::receiver_sources(true, reflection, velocity).0;
+                    let source =
+                        crate::shadows::receiver_sources(true, reflection, velocity).object;
                     consumer_source(&source, layout, false)
                 })
             })

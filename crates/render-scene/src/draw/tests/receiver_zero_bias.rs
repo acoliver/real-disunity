@@ -6,7 +6,9 @@ use crate::scene_metadata::receiver::ReceiverCapture;
 use wgpu::util::DeviceExt;
 
 fn operand_source(bias: f32, capture: ReceiverCapture) -> String {
-    let (producer, _) = crate::scene_metadata::receiver::producer_sources(
+    let crate::shader::ForwardSourceSet {
+        object: producer, ..
+    } = crate::scene_metadata::receiver::producer_sources(
         crate::scene_metadata::MetadataOutput::Merged,
         ReceiverLayout::Front,
         bias,

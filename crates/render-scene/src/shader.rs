@@ -109,6 +109,37 @@ pub const fn fragment_entry_point(masked: bool) -> &'static str {
     }
 }
 
+/// The forward object and terrain WGSL sources one scene pipeline family is built from.
+#[derive(Clone, Copy)]
+pub(crate) struct ForwardSources<'a> {
+    pub(crate) object: &'a str,
+    pub(crate) terrain: &'a str,
+}
+
+impl ForwardSources<'static> {
+    /// The environment object source and the terrain source before any rewrite.
+    pub(crate) const STOCK: Self = Self {
+        object: ENVIRONMENT_WGSL,
+        terrain: TERRAIN_WGSL,
+    };
+}
+
+/// Owned forward object and terrain sources, as a rewrite of [`ForwardSources`] produces them.
+#[derive(Clone)]
+pub(crate) struct ForwardSourceSet {
+    pub(crate) object: String,
+    pub(crate) terrain: String,
+}
+
+impl ForwardSourceSet {
+    pub(crate) fn as_sources(&self) -> ForwardSources<'_> {
+        ForwardSources {
+            object: &self.object,
+            terrain: &self.terrain,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

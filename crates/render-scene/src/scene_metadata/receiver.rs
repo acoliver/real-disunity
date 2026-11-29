@@ -23,6 +23,7 @@ mod tests;
 
 #[cfg(test)]
 mod zero_bias_tests;
+use crate::shader::ForwardSourceSet;
 pub(crate) use targets::ReceiverPayload;
 
 /// The number of independently displaced receivers retained by a geometry pair.
@@ -107,7 +108,7 @@ pub(crate) fn producer_sources(
     layout: ReceiverLayout,
     bias: f32,
     capture: ReceiverCapture,
-) -> (String, String) {
+) -> ForwardSourceSet {
     shader::producer(output, layout, bias, capture)
 }
 pub(crate) fn terrain_local_source(source: &str) -> String {

@@ -117,7 +117,8 @@ fn pipelines(context: &GpuContext, set: &Set) -> (ScenePipelines, Option<BindGro
         matches!(set.screen, Screen::Ambient),
         matches!(set.screen, Screen::Reflection),
     );
-    let (object, terrain) = crate::shadows::receiver_sources(ssao, reflection, set.velocity);
+    let crate::shader::ForwardSourceSet { object, terrain } =
+        crate::shadows::receiver_sources(ssao, reflection, set.velocity);
     let (screen_layout, screen) = match set.screen {
         Screen::None => (None, None),
         Screen::Ambient => (

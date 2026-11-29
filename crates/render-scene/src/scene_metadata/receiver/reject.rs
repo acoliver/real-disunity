@@ -44,7 +44,8 @@ mod tests {
         for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
             for reflection in [false, true] {
                 for velocity in [false, true] {
-                    let (object, _) = crate::shadows::receiver_sources(true, reflection, velocity);
+                    let crate::shader::ForwardSourceSet { object, .. } =
+                        crate::shadows::receiver_sources(true, reflection, velocity);
                     let source = card_reject_source(&object, layout);
                     assert_eq!(
                         source.matches("scene_receiver_hidden(depth.value)").count(),

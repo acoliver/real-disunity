@@ -2,6 +2,7 @@ use super::ScenePipelines;
 #[cfg(test)]
 use crate::renderer::ScenePipelineOptions;
 use crate::scene_metadata::receiver::ReceiverLayout;
+use crate::shader::ForwardSources;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 pub(crate) fn unlit_source(source: &str) -> std::borrow::Cow<'_, str> {
@@ -54,6 +55,15 @@ impl ShadowLayouts {
     }
 }
 
+/// What a specialization varies besides its shader sources: the specular option values, the
+/// winding and the depth mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Options {
+    pub(super) specular: [u32; 7],
+    pub(super) front_face: wgpu::FrontFace,
+    pub(super) depth: super::DepthMode,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Specialization {
     device: wgpu::Device,
@@ -62,7 +72,7 @@ pub(super) struct Specialization {
     terrain: Rc<str>,
     shadow: ShadowLayouts,
     screen: Option<wgpu::BindGroupLayout>,
-    options: ([u32; 7], wgpu::FrontFace, super::DepthMode),
+    options: Options,
     cache: Rc<RefCell<BTreeMap<RasterKey, ScenePipelines>>>,
     gather: Rc<RefCell<Option<ScenePipelines>>>,
     /// The program runtime every sibling of these pipelines shares, so a terrain pipeline
@@ -74,16 +84,16 @@ pub(super) struct Specialization {
 impl Specialization {
     pub fn new(
         device: &wgpu::Device,
-        (source, terrain): (&str, &str),
+        sources: ForwardSources<'_>,
         (shadow, screen): (&ShadowLayouts, Option<&wgpu::BindGroupLayout>),
-        options: ([u32; 7], wgpu::FrontFace, super::DepthMode),
+        options: Options,
         family: &crate::terrain::program::Family,
     ) -> Self {
         Self {
             device: device.clone(),
-            source: source.into(),
-            unlit: super::unlit_source(source).as_ref().into(),
-            terrain: terrain.into(),
+            source: sources.object.into(),
+            unlit: super::unlit_source(sources.object).as_ref().into(),
+            terrain: sources.terrain.into(),
             shadow: shadow.clone(),
             screen: screen.cloned(),
             options,
@@ -144,9 +154,13 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            (source, &terrain),
+            ForwardSources {
+                object: source,
+                terrain: &terrain,
+            },
             (&layouts, spec.screen.as_ref()),
-            (spec.options, &spec.family),
+            spec.options,
+            &spec.family,
         );
         selected.ssao = self.ssao;
         selected
@@ -223,9 +237,13 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            (&sources[0], &sources[1]),
+            ForwardSources {
+                object: &sources[0],
+                terrain: &sources[1],
+            },
             (&ShadowLayouts::shared(Some(&layout)), spec.screen.as_ref()),
-            (spec.options, &spec.family),
+            spec.options,
+            &spec.family,
         );
         selected.ssao = self.ssao;
         if reference.local() {
@@ -268,9 +286,13 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            (&source, &terrain),
+            ForwardSources {
+                object: &source,
+                terrain: &terrain,
+            },
             (&spec.shadow, spec.screen.as_ref()),
-            (spec.options, &spec.family),
+            spec.options,
+            &spec.family,
         );
         selected.ssao = self.ssao;
         selected
@@ -286,9 +308,13 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            (&source, &spec.terrain),
+            ForwardSources {
+                object: &source,
+                terrain: &spec.terrain,
+            },
             (&spec.shadow, spec.screen.as_ref()),
-            (spec.options, &spec.family),
+            spec.options,
+            &spec.family,
         );
         selected.ssao = self.ssao;
         selected
@@ -300,10 +326,17 @@ impl ScenePipelines {
         }
         assert!(depth == super::DepthMode::Independent || self.samples == 1);
         let spec = &self.specialization;
-        let options = (spec.options.0, spec.options.1, depth);
+        let options = Options {
+            depth,
+            ..spec.options
+        };
         spec.cache
             .borrow_mut()
-            .entry((options.0, u8::from(options.1 == wgpu::FrontFace::Cw), depth))
+            .entry((
+                options.specular,
+                u8::from(options.front_face == wgpu::FrontFace::Cw),
+                depth,
+            ))
             .or_insert_with(|| {
                 let mut selected = Self::with_constants(
                     &spec.device,
@@ -311,9 +344,13 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    (&spec.source, &spec.terrain),
+                    ForwardSources {
+                        object: &spec.source,
+                        terrain: &spec.terrain,
+                    },
                     (&spec.shadow, spec.screen.as_ref()),
-                    (options, &spec.family),
+                    options,
+                    &spec.family,
                 );
                 selected.ssao = self.ssao;
                 selected
@@ -352,9 +389,13 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    (&source, &terrain),
+                    ForwardSources {
+                        object: &source,
+                        terrain: &terrain,
+                    },
                     (&spec.shadow, Some(&layout)),
-                    (spec.options, &spec.family),
+                    spec.options,
+                    &spec.family,
                 );
                 selected.ssao = self.ssao;
                 selected
@@ -390,7 +431,11 @@ impl ScenePipelines {
         convention: worldrunner_render_plan::SceneSpecularConvention,
         front_face: wgpu::FrontFace,
     ) -> Self {
-        let options = (convention.shader_options(), front_face, self.depth);
+        let options = Options {
+            specular: convention.shader_options(),
+            front_face,
+            depth: self.depth,
+        };
         let spec = &self.specialization;
         if options == spec.options {
             return self.clone();
@@ -398,9 +443,9 @@ impl ScenePipelines {
         spec.cache
             .borrow_mut()
             .entry((
-                options.0,
+                options.specular,
                 u8::from(front_face == wgpu::FrontFace::Cw),
-                options.2,
+                options.depth,
             ))
             .or_insert_with(|| {
                 let mut selected = Self::with_constants(
@@ -409,9 +454,13 @@ impl ScenePipelines {
                         format: self.color_format,
                         samples: self.samples,
                     },
-                    (&spec.source, &spec.terrain),
+                    ForwardSources {
+                        object: &spec.source,
+                        terrain: &spec.terrain,
+                    },
                     (&spec.shadow, spec.screen.as_ref()),
-                    (options, &spec.family),
+                    options,
+                    &spec.family,
                 );
                 selected.ssao = self.ssao;
                 selected

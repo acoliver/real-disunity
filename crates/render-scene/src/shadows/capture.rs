@@ -1,13 +1,14 @@
 use super::{ShadowError, ShadowedScene, resources};
+use crate::shader::ForwardSources;
 
-pub(crate) fn capture_sources(shadowed: bool) -> (&'static str, &'static str) {
+pub(crate) fn capture_sources(shadowed: bool) -> ForwardSources<'static> {
     if shadowed {
-        (
-            resources::SHADOWED_WGSL,
-            resources::shadowed_terrain_source(),
-        )
+        ForwardSources {
+            object: resources::SHADOWED_WGSL,
+            terrain: resources::shadowed_terrain_source(),
+        }
     } else {
-        (crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL)
+        ForwardSources::STOCK
     }
 }
 impl ShadowedScene {

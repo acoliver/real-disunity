@@ -200,7 +200,7 @@ internal sealed partial class ResourceDatabase
             "UnplannedPrefab" => throw new InvalidOperationException($"Resources: prefab {asset.Str("name")} did not plan: {asset.Str("error")}"),
             "Shader" => _built[index] = PlayerShaders.Build(asset, Difference),
             "ComputeShader" => _built[index] = PlayerComputeShaders.Build(asset),
-            "RenderTexture" => _built[index] = PlayerRenderTexture(asset),
+            "RenderTexture" => _built[index] = PlayerRenderTextures.Build(asset),
             "UnplannedShader" or "UnplannedComputeShader" or "UnplannedMaterial" or "UnplannedRenderTexture" => throw new InvalidOperationException($"Resources: {asset.Str("error")}"),
             "Material" => _built[index] = PlayerMaterials.Build(asset, Asset),
             "Mesh" => _built[index] = PlayerMeshes.Build(asset, _directory),

@@ -30,6 +30,10 @@ use crate::{
         unplanned_reference as unplanned_material_reference,
     },
     player_plan::PlanSource,
+    player_render_textures::{
+        decode_render_texture, render_texture_asset,
+        unplanned_reference as unplanned_render_texture_reference,
+    },
     player_resources::ObjectKey,
     player_values::not_held,
 };
@@ -279,6 +283,13 @@ impl SceneSource {
                 .map_err(|cause| unplanned_compute_reference(pptr, &cause))?;
             return Ok(decl.into_asset());
         }
+        if class == ClassId::RENDER_TEXTURE {
+            let texture = decode_render_texture(&mut self.files, key)
+                .map_err(|cause| unplanned_render_texture_reference(pptr, &cause))?;
+            return Ok(PlanAsset::RenderTexture {
+                texture: render_texture_asset(&self.files.data_dir, key, texture),
+            });
+        }
         let material = decode_material(&mut self.files, key)
             .map_err(|cause| unplanned_material_reference(pptr, &cause))?;
         let mut found = Vec::new();
@@ -346,6 +357,7 @@ impl PlanSource for SceneSource {
                 class == ClassId::SHADER
                     || class == ClassId::MATERIAL
                     || class == ClassId::COMPUTE_SHADER
+                    || class == ClassId::RENDER_TEXTURE
             })
             .ok_or_else(|| not_held(pptr))?;
         if let Some((_, index)) = self.planned.iter().find(|(known, _)| *known == key) {

@@ -16,7 +16,7 @@ fn ptr(file_id: i32, path_id: i64) -> PPtr {
     PPtr { file_id, path_id }
 }
 
-const TYPES: [ClassId; 10] = [
+const TYPES: [ClassId; 11] = [
     ClassId::GAME_OBJECT,
     ClassId::TRANSFORM,
     ClassId::MONO_BEHAVIOUR,
@@ -27,6 +27,7 @@ const TYPES: [ClassId; 10] = [
     ClassId::AUDIO_LISTENER,
     ClassId::CANVAS_GROUP,
     ClassId::CANVAS_RENDERER,
+    ClassId::RENDER_TEXTURE,
 ];
 
 fn class(class_id: ClassId) -> SerializedType {
@@ -121,6 +122,10 @@ fn layouts() -> ScriptLayouts {
 }
 
 fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>) {
+    write_file_with_externals(dir, name, objects, &[]);
+}
+
+fn write_file_with_externals(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
     let contents = FileContents {
         version: 22,
         big_endian: false,
@@ -130,7 +135,14 @@ fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>) {
         types: TYPES.into_iter().map(class).collect(),
         objects,
         scripts: Vec::new(),
-        externals: Vec::new(),
+        externals: externals
+            .iter()
+            .map(|path| External {
+                guid: [0; 16],
+                kind: 0,
+                path: (*path).into(),
+            })
+            .collect(),
         ref_types: Vec::new(),
         user_information: String::new(),
     };
@@ -537,6 +549,61 @@ fn camera_clear_flags_map_to_the_plan_and_skybox_does_not_fail() {
         error.contains("Rig") && error.contains("clear flags 9"),
         "{error}"
     );
+}
+
+/// A 512x256 render texture `name`, as the player serializes one.
+fn render_texture(name: &str) -> Vec<u8> {
+    let mut w = ObjectWriter::new(false);
+    w.string(name).unwrap().align();
+    w.i32(0).i32(512).i32(256).i32(4).i32(-1).i32(90).i32(8);
+    w.bytes(&[0, 1, 0, 0, 0, 0, 1, 0]);
+    w.i32(1).i32(8).f32(0.0).i32(0).i32(1).i32(2);
+    w.i32(2).i32(1).i32(2);
+    w.finish()
+}
+
+/// A scene camera whose target texture is in `resources.assets` plans that render texture with
+/// the file and object that name it, the identity a resource plan gives the same object.
+#[test]
+fn a_scene_camera_target_in_another_file_plans_with_that_file_and_object() {
+    let dir = tempfile::tempdir().unwrap();
+    write_file_with_externals(
+        dir.path(),
+        "level0",
+        vec![
+            object(
+                2,
+                ClassId::GAME_OBJECT,
+                game_object("Rig", 5, &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
+            ),
+            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+            object(4, ClassId::CAMERA, camera_bytes(1, ptr(1, 9), 1)),
+            object(5, ClassId::LIGHT, light_bytes(1, 0, null(), null())),
+        ],
+        &["resources.assets"],
+    );
+    write_file(
+        dir.path(),
+        "resources.assets",
+        vec![object(
+            9,
+            ClassId::RENDER_TEXTURE,
+            render_texture("MinimapRenderTexture"),
+        )],
+    );
+    let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
+    let PlanComponent::Camera(camera) = &plan.objects[0].components[0] else {
+        panic!("the rig's camera: {:?}", plan.objects[0].components)
+    };
+    let index = camera
+        .target_texture
+        .unwrap_or_else(|| panic!("the target texture plans: {:?}", plan.differences));
+    let asset = serde_json::to_value(&plan.assets[index]).unwrap();
+    assert_eq!(asset["type"], "RenderTexture", "{asset}");
+    assert_eq!(asset["name"], "MinimapRenderTexture", "{asset}");
+    assert_eq!(asset["file"], "resources.assets", "{asset}");
+    assert_eq!(asset["path_id"], 9, "{asset}");
+    assert!(plan.differences.is_empty(), "{:?}", plan.differences);
 }
 
 #[test]

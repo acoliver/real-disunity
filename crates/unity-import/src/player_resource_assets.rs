@@ -10,6 +10,7 @@ use crate::{
     player_compute::PlanKernel,
     player_materials::PlanMaterial,
     player_meshes::PlanMesh,
+    player_render_textures::PlanRenderTexture,
     player_sprites::{self, AssetRef, TextureData},
 };
 
@@ -150,24 +151,10 @@ pub enum ResourceAsset {
         #[serde(flatten)]
         mesh: PlanMesh,
     },
-    /// A texture a camera or script draws into. `depth_format` is the `GraphicsFormat` of the
-    /// depth buffer (0 for none) and `color_format` that of the color buffer; `dimension`,
-    /// `filter_mode` and the wrap modes are the engine's enum values.
+    /// A texture a camera or script draws into (see [`PlanRenderTexture`]).
     RenderTexture {
-        name: String,
-        width: i32,
-        height: i32,
-        depth_format: i32,
-        color_format: i32,
-        anti_aliasing: i32,
-        mip_maps: bool,
-        generate_mips: bool,
-        dimension: i32,
-        filter_mode: i32,
-        aniso_level: i32,
-        wrap_u: i32,
-        wrap_v: i32,
-        wrap_w: i32,
+        #[serde(flatten)]
+        texture: PlanRenderTexture,
     },
     /// A render texture the planner could not decode, with the reason loading it reports.
     UnplannedRenderTexture { error: String },

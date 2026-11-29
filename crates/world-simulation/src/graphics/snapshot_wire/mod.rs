@@ -32,7 +32,7 @@ use codec::{Reader, Wire, Writer};
 /// and culling record: `renderer_sets` and `record_sets` of the snapshot. Version 19 added
 /// `skinned_not_drawn`, the count of skinned renderers the sets leave out. Version 20 added work kind 23,
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
-pub const WIRE_VERSION: u32 = 21;
+pub const WIRE_VERSION: u32 = 22;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

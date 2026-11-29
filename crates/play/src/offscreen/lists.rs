@@ -7,10 +7,11 @@
 //! targets bound at that place, with the view the script set up last.
 //!
 //! What the host can and cannot filter on follows what the world records. A renderer has a layer,
-//! a matrix, a mesh and a material for each slot, so a list filters on the layer mask, the render
-//! queue and the passes the material's shader has. It has no rendering layer mask, sorting layer,
-//! static flag or light data, so a list's rendering layer mask, objects filter, light index and
-//! per-object data are read and not applied. Planes and a split's sphere are tested against the
+//! a matrix, a mesh, a material for each slot and a sorting layer and order, so a list filters on
+//! the layer mask, the render queue and the passes the material's shader has, and sorts on the
+//! sorting layer and order. It has no rendering layer mask, static flag or light data, so a list's
+//! rendering layer mask, objects filter, light index and per-object data are read and not
+//! applied. Planes and a split's sphere are tested against the
 //! box of the renderer's mesh, moved by its matrix; a mesh with no box is tested as the point its
 //! matrix places it at. A shadow list leaves out a renderer that casts no shadow, and a drawing
 //! list leaves out one that only casts shadows (`ShadowsOnly`), which a shadow list keeps. A
@@ -114,6 +115,8 @@ struct Candidate {
     renderer: usize,
     slot: usize,
     queue: i32,
+    /// The renderer's sorting layer id and order within it.
+    sorting: (i32, i32),
     distance: f32,
     tag: String,
 }
@@ -340,6 +343,7 @@ impl<'a> Mapper<'a> {
                     renderer: index,
                     slot,
                     queue,
+                    sorting: (view.sorting_layer, view.sorting_order),
                     distance: (origin_of(view) - eye).length_squared(),
                     tag,
                 });
@@ -409,6 +413,7 @@ impl<'a> Mapper<'a> {
                 renderer: index,
                 slot,
                 queue,
+                sorting: (0, 0),
                 distance: 0.0,
                 tag: SHADOW_CASTER.to_owned(),
             });
@@ -498,11 +503,14 @@ fn origin_of(view: &RendererView) -> Vec3 {
     Vec3::new(matrix[12], matrix[13], matrix[14])
 }
 
-/// Orders the candidates by the sorting bits of a list: bit 2 by render queue and, within a
-/// queue, bit 4 back to front or else bit 8 front to back by the distance of the renderer's
-/// origin from the camera. The other bits (sorting layer, state grouping, canvas order and
-/// priority) name keys a renderer here does not have. Equal keys keep the culling order.
+/// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
+/// bit 1 by sorting layer and then by the order within it, lower first; then bit 4 back to front
+/// or else bit 8 front to back by the distance of the renderer's origin from the camera. The
+/// world keeps a renderer's sorting layer as its id, so layers are ordered by id. The other bits
+/// (state grouping, canvas order and priority) name keys a renderer here does not have. Equal
+/// keys keep the culling order.
 fn sort(candidates: &mut [Candidate], sorting: u32) {
+    let by_layer = sorting & 1 != 0;
     let by_queue = sorting & 2 != 0;
     let back_to_front = sorting & 4 != 0;
     let front_to_back = sorting & 8 != 0 && !back_to_front;
@@ -510,6 +518,9 @@ fn sort(candidates: &mut [Candidate], sorting: u32) {
         let mut order = Ordering::Equal;
         if by_queue {
             order = a.queue.cmp(&b.queue);
+        }
+        if order == Ordering::Equal && by_layer {
+            order = a.sorting.cmp(&b.sorting);
         }
         if order == Ordering::Equal && back_to_front {
             order = b.distance.total_cmp(&a.distance);

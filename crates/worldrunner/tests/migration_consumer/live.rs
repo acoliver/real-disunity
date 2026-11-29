@@ -15,6 +15,7 @@ use gpu::{
 use std::cell::Cell;
 use worldrunner::glam::Vec3;
 use worldrunner::scene::{camera::ViewHandedness, gpu};
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 
 #[test]
 fn two_resident_updates_and_caller_stage_obey_capture_policy() {
@@ -25,8 +26,11 @@ fn two_resident_updates_and_caller_stage_obey_capture_policy() {
     .unwrap();
     let resolved = planar([65, 47], ViewHandedness::RightHanded);
     let view = gpu::SceneView::from_resolved(resolved, [0, -10_000, 0]);
-    let pipelines =
-        ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     let frame = FrameUniform::unlit(&view);
     scene.set_frame(context.queue(), frame);
@@ -138,8 +142,11 @@ fn canonical_generation_output_drives_visible_consumer_state() {
         planar([65, 47], ViewHandedness::RightHanded),
         [0, -10_000, 0],
     );
-    let pipelines =
-        ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     let frame = FrameUniform::unlit(&view);
     scene.set_frame(context.queue(), frame);

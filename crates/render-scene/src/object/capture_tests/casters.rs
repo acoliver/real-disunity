@@ -76,8 +76,11 @@ fn object_casters_write_the_depth_of_the_cascades_that_cover_cards() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let pipelines =
-        crate::renderer::ScenePipelines::new(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        device,
+        crate::renderer::ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut rig = Rig::moving(
         &context,
         &pipelines,
@@ -142,8 +145,11 @@ fn ribbon_map(
     scene: &worldrunner_render_plan::RenderScene,
 ) -> Vec<u8> {
     let device = context.device();
-    let pipelines =
-        crate::renderer::ScenePipelines::new(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        device,
+        crate::renderer::ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut rig = Rig::moving(context, &pipelines, scene, false);
     let sampling = worldrunner_render_plan::SceneShadowSampling::default();
     let live = crate::shadows::object_casters(&pipelines, settings(), sampling);
@@ -189,8 +195,11 @@ fn recorded_casters(
 ) -> super::super::cost_tests::Counted {
     let context = context();
     let device = context.device();
-    let pipelines =
-        crate::renderer::ScenePipelines::new(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        device,
+        crate::renderer::ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let mut rig = Rig::moving(&context, &pipelines, scene, false);
     let sampling = worldrunner_render_plan::SceneShadowSampling::default();
     let live = crate::shadows::object_casters(&pipelines, settings(), sampling);
@@ -266,9 +275,11 @@ fn unmasked_casters_bind_only_what_materials_share_by_class() {
     use crate::pipeline::PipelineKey;
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines =
-        crate::renderer::ScenePipelines::new(context.device(), TextureFormat::Rgba16Float, 1)
-            .unwrap();
+    let pipelines = crate::renderer::ScenePipelines::new(
+        context.device(),
+        crate::renderer::ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
+    )
+    .unwrap();
     let sampling = worldrunner_render_plan::SceneShadowSampling::default();
     let live = crate::shadows::object_casters(&pipelines, settings(), sampling);
     live.family().with_objects(

@@ -16,6 +16,7 @@ use super::DynamicQuad;
 use crate::device::GpuContext;
 use crate::draw::SceneGpu;
 use crate::frame::FrameUniform;
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::ScenePipelines;
 use crate::{CameraPose, OrthographicLens, SceneView, Viewport};
 
@@ -122,25 +123,47 @@ pub(crate) fn build(device: &Device, config: &Config) -> Built {
     let samples = config.samples;
     let (pipelines, formats, screen, layout) = match config.kind {
         Kind::Plain(format) => (
-            ScenePipelines::new(device, format, samples).unwrap(),
+            ScenePipelines::new(device, ScenePipelineOptions::new(format, samples)).unwrap(),
             vec![format],
             Screen::None,
             None,
         ),
         Kind::Velocity => (
-            ScenePipelines::with_taa_velocity(device, HDR, samples).unwrap(),
+            ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    taa_velocity: true,
+                    ..ScenePipelineOptions::new(HDR, samples)
+                },
+            )
+            .unwrap(),
             vec![HDR, VELOCITY],
             Screen::None,
             None,
         ),
         Kind::Ssao => (
-            ScenePipelines::with_ssao(device, HDR, samples).unwrap(),
+            ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    ssao: true,
+                    ..ScenePipelineOptions::new(HDR, samples)
+                },
+            )
+            .unwrap(),
             vec![HDR],
             Screen::Ambient,
             None,
         ),
         Kind::SsaoVelocity => (
-            ScenePipelines::with_ssao_taa_velocity(device, HDR, samples).unwrap(),
+            ScenePipelines::new(
+                device,
+                ScenePipelineOptions {
+                    ssao: true,
+                    taa_velocity: true,
+                    ..ScenePipelineOptions::new(HDR, samples)
+                },
+            )
+            .unwrap(),
             vec![HDR, VELOCITY],
             Screen::Ambient,
             None,

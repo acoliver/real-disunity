@@ -33,7 +33,7 @@ use worldrunner_render_scene::{
     device::GpuContext,
     draw::SceneGpu,
     frame::FrameUniform,
-    renderer::ScenePipelines,
+    renderer::{ScenePipelineOptions, ScenePipelines},
     shadows::{DirectionalShadowSettings, ShadowedScene},
 };
 
@@ -576,12 +576,13 @@ impl Resident {
                     "depth fitting requires directional shadows",
                 ));
             }
-            let constructor = if scene.effects().and_then(|effects| effects.ssao()).is_some() {
-                ScenePipelines::with_ssao
-            } else {
-                ScenePipelines::new
-            };
-            let pipelines = constructor(context.device(), profile.target().0, profile.target().1)?;
+            let pipelines = ScenePipelines::new(
+                context.device(),
+                ScenePipelineOptions {
+                    ssao: scene.effects().and_then(|effects| effects.ssao()).is_some(),
+                    ..ScenePipelineOptions::new(profile.target().0, profile.target().1)
+                },
+            )?;
             let gpu = SceneGpu::upload(
                 context.device(),
                 context.submission(),

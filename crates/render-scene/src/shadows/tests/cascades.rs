@@ -2,6 +2,7 @@ use super::*;
 use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::offscreen::OffscreenTarget;
+use crate::renderer::ScenePipelineOptions;
 use crate::shadows::ShadowedTarget;
 
 pub(super) fn source_with(source: &RenderScene, shadows: SceneShadowCascades) -> RenderScene {
@@ -46,8 +47,11 @@ fn resident_statistics_clear_shadows_only_after_submission() {
             .iter()
             .any(|count| count.calls > 0)
     );
-    let pipelines =
-        ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
     let mut renderer = crate::compositor::FrameRenderer::new(context.device());
     for submit in [false, true] {
         let mut encoder = context.submission().begin(context.device()).unwrap();

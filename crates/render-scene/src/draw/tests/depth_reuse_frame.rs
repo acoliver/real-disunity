@@ -48,8 +48,15 @@ pub(super) fn source() -> RenderScene {
 fn sequence(context: &GpuContext, independent: bool, shadows: bool) -> Vec<Vec<Vec<u8>>> {
     let source = source();
     let device = context.device();
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let mut renderer = FrameRenderer::hdr(
         context,
         SIZE,

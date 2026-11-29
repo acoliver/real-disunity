@@ -203,8 +203,10 @@ fn two_phase_normal_matches_cpu_for_constant_and_sampled_flow_on_basin_and_mesh(
             let (bodies, source) = phased_scene(field, shore);
             let pipelines = crate::renderer::ScenePipelines::new(
                 context.device(),
-                wgpu::TextureFormat::Rgba16Float,
-                samples,
+                crate::renderer::ScenePipelineOptions::new(
+                    wgpu::TextureFormat::Rgba16Float,
+                    samples,
+                ),
             )
             .unwrap();
             let mut gpu =

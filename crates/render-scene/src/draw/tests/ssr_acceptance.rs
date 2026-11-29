@@ -221,8 +221,11 @@ fn render_selected_environment(
         }
     }
     .unwrap();
-    let pipelines =
-        ScenePipelines::new(context.device(), TextureFormat::Rgba16Float, samples).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(TextureFormat::Rgba16Float, samples),
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), source, &pipelines).unwrap();
     let color = AttachmentView::new(
         ResourceRef::new("custom color"),

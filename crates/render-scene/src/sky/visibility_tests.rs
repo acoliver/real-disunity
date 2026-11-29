@@ -2,6 +2,7 @@ use super::scene_tests::*;
 use crate::compositor::ColorDepth;
 use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
+use crate::renderer::ScenePipelineOptions;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
 use crate::{device::GpuContext, frame::FrameUniform, renderer::ScenePipelines};
@@ -46,7 +47,11 @@ fn capture_celestial_target(
     occupancy: bool,
 ) -> Capture {
     let device = context.device();
-    let pipelines = ScenePipelines::new(device, wgpu::TextureFormat::Rgba16Float, samples).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
+    )
+    .unwrap();
     let mut gpu = upload_scene(device, context.submission(), source, &pipelines).unwrap();
     let color = multisampled_target(device, wgpu::TextureFormat::Rgba16Float, samples);
     let depth = multisampled_target(device, wgpu::TextureFormat::Depth32Float, samples);

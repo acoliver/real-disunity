@@ -185,7 +185,8 @@ fn the_rest_pose_draws_the_bind_mesh() {
 fn a_skinned_object_without_a_pose_or_with_the_wrong_joint_count_is_refused() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let scene = ribbon_scene(0, None);
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines)
         .expect("a scene with no placements uploads");
@@ -224,9 +225,14 @@ fn a_skinned_object_without_a_pose_or_with_the_wrong_joint_count_is_refused() {
 fn a_pass_that_writes_object_motion_refuses_skinned_geometry_until_it_has_a_previous_pose() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines =
-        ScenePipelines::with_taa_velocity(context.device(), TextureFormat::Rgba16Float, 1)
-            .expect("the device supports the velocity pipelines");
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .expect("the device supports the velocity pipelines");
     let gpu = upload_scene(
         context.device(),
         context.submission(),

@@ -60,7 +60,8 @@ fn render_center(
     level: u32,
     bias: f32,
 ) -> [u8; 3] {
-    let layouts = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let layouts =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(
         context.device(),
         context.submission(),

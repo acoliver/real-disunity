@@ -22,6 +22,7 @@ use worldrunner_render_post::{
     PassEntry, PassSlot, Readback, ResourceRef, ToneMap, color_texture,
 };
 use worldrunner_render_scene::draw::PreparedScene;
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 use worldrunner_render_scene::{
     SceneView,
     compositor::{
@@ -63,9 +64,14 @@ impl Frame {
             source.effects(),
         )
         .unwrap();
-        let pipelines =
-            ScenePipelines::with_ssao(context.device(), wgpu::TextureFormat::Rgba16Float, 1)
-                .unwrap();
+        let pipelines = ScenePipelines::new(
+            context.device(),
+            ScenePipelineOptions {
+                ssao: true,
+                ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+            },
+        )
+        .unwrap();
         let gpu = SceneGpu::upload(
             context.device(),
             context.submission(),

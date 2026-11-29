@@ -32,7 +32,7 @@ impl Setup {
     fn new(device: &Device, kind: Kind) -> Self {
         let hdr = TextureFormat::Rgba16Float;
         let mut setup = Self {
-            pipelines: ScenePipelines::new(device, hdr, 1).unwrap(),
+            pipelines: ScenePipelines::new(device, ScenePipelineOptions::new(hdr, 1)).unwrap(),
             group: None,
             formats: vec![hdr],
             shadow: None,
@@ -40,7 +40,14 @@ impl Setup {
         match kind {
             Kind::Forward => (),
             Kind::Velocity => {
-                setup.pipelines = ScenePipelines::with_taa_velocity(device, hdr, 1).unwrap();
+                setup.pipelines = ScenePipelines::new(
+                    device,
+                    ScenePipelineOptions {
+                        taa_velocity: true,
+                        ..ScenePipelineOptions::new(hdr, 1)
+                    },
+                )
+                .unwrap();
                 setup.formats.push(worldrunner_render_post::VELOCITY_FORMAT);
             }
             Kind::Reflections => {

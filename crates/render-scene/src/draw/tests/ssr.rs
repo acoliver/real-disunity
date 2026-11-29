@@ -67,8 +67,11 @@ fn capture(context: &GpuContext, request: Option<SceneSsr>, samples: u32) -> Vec
         source.effects(),
     )
     .unwrap();
-    let pipelines =
-        ScenePipelines::new(context.device(), wgpu::TextureFormat::Rgba16Float, samples).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, samples),
+    )
+    .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let color = AttachmentView::new(

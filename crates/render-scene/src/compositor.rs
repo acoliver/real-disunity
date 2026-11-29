@@ -31,6 +31,7 @@ pub(crate) mod offscreen;
 mod output;
 mod overlay;
 mod overlay_depth;
+pub(crate) mod pass_plan;
 #[cfg(test)]
 pub(crate) mod plan_trace;
 mod programs;

@@ -18,6 +18,7 @@ use worldrunner::scene::{
     },
     gpu,
 };
+use worldrunner_render_scene::renderer::ScenePipelineOptions;
 
 #[test]
 fn asymmetric_landmarks_render_with_both_lenses_conventions_and_resize() {
@@ -26,8 +27,11 @@ fn asymmetric_landmarks_render_with_both_lenses_conventions_and_resize() {
         ..DeviceRequest::default()
     }))
     .unwrap();
-    let pipelines =
-        ScenePipelines::new(context.device(), OffscreenTarget::COLOR_FORMAT, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     scene
         .set_dynamic_quads(

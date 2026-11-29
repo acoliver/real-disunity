@@ -1,6 +1,7 @@
 //! The renderer's frozen entry refuses a plan that breaks an order the stock passes need, by
 //! name, before any feature prepares, and it does so for the stock declarations too.
 use super::support::{Counting, Feature, Rig, declaring};
+use crate::renderer::ScenePipelineOptions;
 use crate::renderer::{ScenePipelines, depth::DepthMode};
 use worldrunner_render_post::{
     BorrowedFeature, FeatureDeclaration, FrameError, PassDeclaration, PassEntry, PassSlot,
@@ -34,9 +35,12 @@ fn an_entry_that_differs_from_the_stock_scene_declaration_is_refused() {
     let mut rig = Rig::new();
     // The stock scene feature declares an sRGB colour target, and the plan's Opaque entry
     // draws into the renderer's HDR scene format.
-    let pipelines = ScenePipelines::new(rig.device(), wgpu::TextureFormat::Rgba8UnormSrgb, 1)
-        .unwrap()
-        .for_depth(DepthMode::Independent);
+    let pipelines = ScenePipelines::new(
+        rig.device(),
+        ScenePipelineOptions::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1),
+    )
+    .unwrap()
+    .for_depth(DepthMode::Independent);
     let declaration = crate::compositor::SceneFeature::declaration(&pipelines);
     assert_ne!(rig.format(), pipelines.color_format);
     let (mut opaque, color) = rig.colour("scene color");

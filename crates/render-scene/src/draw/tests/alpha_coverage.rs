@@ -19,8 +19,14 @@ fn multisampled_masked_pipelines_support_velocity_and_reflection_targets() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let velocity =
-        ScenePipelines::with_taa_velocity(device, TextureFormat::Rgba16Float, 4).unwrap();
+    let velocity = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 4)
+        },
+    )
+    .unwrap();
     let key = crate::pipeline::PipelineKey::from_material(
         &material(
             SceneAlphaMode::Mask {
@@ -286,7 +292,8 @@ fn single_sample_alpha_coverage_keeps_hard_cutoff_bytes() {
 fn metadata_prepass_and_shadow_keep_hard_cutoff_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let pipelines = ScenePipelines::new(context.device(), COLOR_FORMAT, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let capture = |enabled| {
         let gpu = upload_scene(
             context.device(),

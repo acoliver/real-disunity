@@ -2,11 +2,29 @@ use super::snapshots::{
     COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH, POST_WATER_DEVICE_DEPTH, SnapshotFeature,
     Snapshots,
 };
+use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
 use crate::frame::FrameUniform;
 use worldrunner_render_post::{
     AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, PassEntry,
     PassSlot, ResourceRef,
 };
+
+/// The frame a snapshot executor is built for.
+#[derive(Clone, Copy)]
+pub(crate) struct SnapshotFrame<'a> {
+    pub config: FrameConfig,
+    pub uniform: &'a FrameUniform,
+    /// The frame slot, which selects the snapshot bank the executor reads and writes.
+    pub slot: usize,
+}
+
+/// The Opaque pass's views the snapshots are taken from. A view is present when the request
+/// snapshots it.
+#[derive(Clone, Copy)]
+struct SnapshotSources<'a> {
+    color: Option<&'a AttachmentView>,
+    depth: Option<&'a AttachmentView>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SnapshotRequest {
@@ -95,14 +113,14 @@ pub(crate) fn snapshot_request(reads: &[ResourceRef], water: bool) -> SnapshotRe
 
 /// The Opaque pass's colour and depth views, as far as `request` snapshots them.
 fn sources(
-    plan: (&[PassDeclaration], &[AttachmentView]),
+    plan: PassPlan<'_>,
     config: FrameConfig,
     request: SnapshotRequest,
 ) -> Result<(Option<AttachmentView>, Option<AttachmentView>), FrameError> {
     if request.color && config.format != wgpu::TextureFormat::Rgba16Float {
         return Err(FrameError::UnsupportedEffect("snapshots require HDR"));
     }
-    let (passes, views) = plan;
+    let PassPlan { passes, views } = plan;
     let color = request
         .color
         .then(|| opaque_source(passes, views, config, false).cloned())
@@ -117,11 +135,15 @@ fn sources(
 fn executor(
     device: &wgpu::Device,
     slots: &mut Option<[Snapshots; 3]>,
-    input: (FrameConfig, &FrameUniform, usize),
-    sources: (Option<&AttachmentView>, Option<&AttachmentView>),
+    input: SnapshotFrame<'_>,
+    sources: SnapshotSources<'_>,
     request: SnapshotRequest,
 ) -> SnapshotFeature {
-    let (config, frame, slot) = input;
+    let SnapshotFrame {
+        config,
+        uniform,
+        slot,
+    } = input;
     let snapshots =
         slots.get_or_insert_with(|| std::array::from_fn(|_| Snapshots::new(device, config)));
     if request.device.opaque || request.device.post_water {
@@ -134,12 +156,12 @@ fn executor(
     let snapshot = &snapshots[slot];
     SnapshotFeature {
         snapshots: snapshot.clone(),
-        frame: *frame,
+        frame: *uniform,
         color_source: sources
-            .0
+            .color
             .map(|view| snapshot.source_group(device, view, false)),
         depth_source: sources
-            .1
+            .depth
             .map(|view| snapshot.source_group(device, view, true)),
         device_depth: request.device.opaque,
         final_device_depth: request.device.post_water,
@@ -153,19 +175,22 @@ fn executor(
 pub(crate) fn snapshot_executor(
     device: &wgpu::Device,
     slots: &mut Option<[Snapshots; 3]>,
-    input: (FrameConfig, &FrameUniform, usize),
-    plan: (&[PassDeclaration], &[AttachmentView]),
+    input: SnapshotFrame<'_>,
+    plan: PassPlan<'_>,
     request: SnapshotRequest,
 ) -> Result<Option<SnapshotFeature>, FrameError> {
     if !request.any() {
         return Ok(None);
     }
-    let (color, depth) = sources(plan, input.0, request)?;
+    let (color, depth) = sources(plan, input.config, request)?;
     Ok(Some(executor(
         device,
         slots,
         input,
-        (color.as_ref(), depth.as_ref()),
+        SnapshotSources {
+            color: color.as_ref(),
+            depth: depth.as_ref(),
+        },
         request,
     )))
 }
@@ -178,8 +203,8 @@ pub(crate) fn snapshot_executor(
 pub(crate) fn snapshot_feature(
     device: &wgpu::Device,
     slots: &mut Option<[Snapshots; 3]>,
-    input: (FrameConfig, &FrameUniform, usize),
-    plan: (&mut Vec<PassDeclaration>, &mut Vec<AttachmentView>),
+    input: SnapshotFrame<'_>,
+    plan: PassPlanMut<'_>,
     reads: &[ResourceRef],
     water: bool,
 ) -> Result<
@@ -193,13 +218,16 @@ pub(crate) fn snapshot_feature(
     if !request.any() {
         return Ok((request, None));
     }
-    let (passes, views) = plan;
-    let (color, depth) = sources((passes, views), input.0, request)?;
+    let PassPlanMut { passes, views } = plan;
+    let (color, depth) = sources(PassPlan { passes, views }, input.config, request)?;
     let feature = executor(
         device,
         slots,
         input,
-        (color.as_ref(), depth.as_ref()),
+        SnapshotSources {
+            color: color.as_ref(),
+            depth: depth.as_ref(),
+        },
         request,
     );
     let declaration =

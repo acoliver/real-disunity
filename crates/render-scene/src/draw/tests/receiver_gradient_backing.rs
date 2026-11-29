@@ -74,8 +74,15 @@ fn gpu_receiver_backing_stays_within_one_reservation_while_submissions_are_outst
     let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
     let device = context.device();
     let source = sloped(true);
-    let pipelines =
-        ScenePipelines::with_ssao_taa_velocity(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
     let front = upload_scene(device, context.submission(), &sloped(false), &pipelines).unwrap();
     assert!(!front.has_transmission());
@@ -161,7 +168,14 @@ fn gpu_receiver_front_reservation_retains_only_one_layer_across_bias_changes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
     let device = context.device();
-    let pipelines = ScenePipelines::with_ssao(device, TextureFormat::Rgba16Float, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions {
+            ssao: true,
+            ..ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .unwrap();
     let gpu = upload_scene(device, context.submission(), &sloped(false), &pipelines).unwrap();
     let (mut state, reserved) = configured(&context, ReceiverGradientReservation::Front);
     state

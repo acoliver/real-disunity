@@ -150,7 +150,8 @@ fn reflective_velocity_after(
     frames: &[(f32, CameraPose)],
 ) -> Vec<[f32; 2]> {
     let (scene, effects) = with_reflections(scene);
-    let pipelines = ScenePipelines::new(context.device(), HDR, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let (mut renderer, color, depth) = taa_target(context, &effects, MsaaSamples::X1);
     for &(seconds, pose) in frames {
@@ -185,7 +186,15 @@ fn occluded_velocity_after(
     frames: &[(f32, CameraPose)],
 ) -> Vec<[f32; 2]> {
     let (scene, effects) = with_occlusion(scene);
-    let pipelines = ScenePipelines::with_ssao_taa_velocity(context.device(), HDR, 1).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            ssao: true,
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(HDR, 1)
+        },
+    )
+    .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let (mut renderer, color, depth) = taa_target(context, &effects, MsaaSamples::X1);
     for &(seconds, pose) in frames {

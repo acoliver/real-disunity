@@ -55,7 +55,8 @@ pub(super) fn center(
     scene: &RenderScene,
     frame: &FrameUniform,
 ) -> [f32; 3] {
-    let pipelines = ScenePipelines::new(context.device(), HDR, 1).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), scene, &pipelines).unwrap();
     // The resident scene has no post effects of its own; it adopts the renderer's requested ones.
     gpu.post = renderer.configuration().post;

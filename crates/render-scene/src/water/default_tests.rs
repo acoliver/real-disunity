@@ -23,10 +23,19 @@ fn default_output(context: &GpuContext, legacy: bool) -> Vec<Vec<u8>> {
     frame.sun_direction = glam::Vec3::Z;
     frame.sun_irradiance = glam::Vec3::ONE;
     frame.ambient_sky = glam::Vec3::splat(0.25);
-    encode_fixture(context, &mut renderer, (&color, &depth), &frame, 0.5)
-        .finish()
-        .submit()
-        .unwrap();
+    encode_fixture(
+        context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame,
+        0.5,
+    )
+    .finish()
+    .submit()
+    .unwrap();
     let mut outputs = vec![read(context, renderer.targets().texture())];
     outputs.extend(
         renderer.water.as_ref().unwrap().receivers[0]

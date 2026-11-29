@@ -19,8 +19,14 @@ pub(crate) struct SliceHull {
     points: Vec<Vec2>,
     /// Each point with the vector to the next, which every box test reads.
     edges: Vec<(Vec2, Vec2)>,
-    /// Lowest and highest coordinates of `points`.
-    extent: (Vec2, Vec2),
+    extent: Extent,
+}
+
+/// The lowest and highest coordinates of a hull's points, the rectangle that bounds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Extent {
+    low: Vec2,
+    high: Vec2,
 }
 
 /// A cascade map's matrix with the absolute values its box tests read from every column, so
@@ -87,8 +93,14 @@ impl SliceHull {
             })
             .collect();
         let extent = points.iter().fold(
-            (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
-            |(low, high), &point| (low.min(point), high.max(point)),
+            Extent {
+                low: Vec2::splat(f32::INFINITY),
+                high: Vec2::splat(f32::NEG_INFINITY),
+            },
+            |extent, &point| Extent {
+                low: extent.low.min(point),
+                high: extent.high.max(point),
+            },
         );
         Self {
             points,
@@ -116,7 +128,10 @@ impl SliceHull {
     pub(super) fn overlaps(&self, bounds: Bounds, light: &LightMap) -> bool {
         let light = light.transformed(bounds);
         let (low, high) = (light.min.truncate(), light.max.truncate());
-        let (hull_low, hull_high) = self.extent;
+        let Extent {
+            low: hull_low,
+            high: hull_high,
+        } = self.extent;
         if hull_high.x < low.x || hull_low.x > high.x || hull_high.y < low.y || hull_low.y > high.y
         {
             return false;
@@ -141,7 +156,10 @@ impl SliceHull {
     pub(super) fn region(&self, bounds: Bounds, light: &LightMap) -> Region {
         let light = light.enclosing(bounds);
         let (low, high) = (light.min.truncate(), light.max.truncate());
-        let (hull_low, hull_high) = self.extent;
+        let Extent {
+            low: hull_low,
+            high: hull_high,
+        } = self.extent;
         if hull_high.x < low.x || hull_low.x > high.x || hull_high.y < low.y || hull_low.y > high.y
         {
             return Region::Outside;

@@ -65,10 +65,19 @@ fn uploaded_constant_environment_matches_independent_water_split_sum() {
     .unwrap();
     let frame = FrameUniform::new(&fixture_view(), None).unwrap();
     let render = |renderer: &mut crate::compositor::FrameRenderer| {
-        encode_fixture(&context, renderer, (&color, &depth), &frame, 0.5)
-            .finish()
-            .submit()
-            .unwrap();
+        encode_fixture(
+            &context,
+            renderer,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &frame,
+            0.5,
+        )
+        .finish()
+        .submit()
+        .unwrap();
         read(&context, renderer.targets().texture())
     };
     let baseline = render(&mut renderer);

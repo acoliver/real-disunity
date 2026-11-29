@@ -21,10 +21,19 @@ fn prepared_environment_matches_replaceable_lobe_and_sample_receivers() {
         )
         .unwrap();
         let frame = FrameUniform::new(&fixture_view(), None).unwrap();
-        encode_fixture(&context, &mut renderer, (&color, &depth), &frame, 0.5)
-            .finish()
-            .submit()
-            .unwrap();
+        encode_fixture(
+            &context,
+            &mut renderer,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &frame,
+            0.5,
+        )
+        .finish()
+        .submit()
+        .unwrap();
         let (normal, material, specular) = renderer.water_receivers().unwrap();
         let mut normals = Vec::new();
         for sample in 0..samples {

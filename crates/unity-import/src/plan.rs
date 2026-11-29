@@ -302,6 +302,13 @@ pub enum PlanAsset {
         path_id: i64,
         kernels: Vec<crate::player_compute::PlanKernel>,
     },
+    /// A render texture a player scene's camera or component references, as
+    /// [`crate::player_resources::ResourceAsset::RenderTexture`]: the engine builds one texture
+    /// for every plan that names the same `file` and `path_id`.
+    RenderTexture {
+        #[serde(flatten)]
+        texture: crate::player_render_textures::PlanRenderTexture,
+    },
     /// A material of a player, as [`crate::player_resources::ResourceAsset::Material`]. The
     /// textures it binds are planned before it.
     Material {

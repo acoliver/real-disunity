@@ -37,10 +37,19 @@ fn render(
         frame.sun_irradiance = glam::Vec3::ONE;
     }
     renderer.set_frame_time(std::time::Duration::from_secs_f32(2.0));
-    encode_fixture(context, &mut renderer, (&color, &depth), &frame, 0.5)
-        .finish()
-        .submit()
-        .unwrap();
+    encode_fixture(
+        context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame,
+        0.5,
+    )
+    .finish()
+    .submit()
+    .unwrap();
     renderer
 }
 

@@ -73,6 +73,7 @@ pub use plan::{
     PlanTexture, ScenePlan, plan_scene,
 };
 pub use player::{PlayerError, PlayerFile, is_serialized_name, read_metadata, read_player};
+pub use player_render_textures::PlanRenderTexture;
 pub use project::{Asset, ImportError, Project};
 pub use scene::{
     GameObject, Object, ObjectId, Origin, Reference, Scene, SceneError, Source, Transform, Value,

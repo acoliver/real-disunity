@@ -18,7 +18,14 @@ impl SceneGpu {
             mask,
             keys: std::collections::BTreeSet::new(),
         };
-        self.record_selection(&mut sink, (None, &frame), &selection.ranges);
+        self.record_selection(
+            &mut sink,
+            SelectionView {
+                shadow_matrix: None,
+                frame: &frame,
+            },
+            &selection.ranges,
+        );
         sink.keys
     }
 
@@ -35,7 +42,14 @@ impl SceneGpu {
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sink =
             PreparedSink::new(pass, &self.objects, context, &mut scratch).with_mask(mask);
-        let objects = self.record_selection(&mut sink, (None, &view.frame), &view.selection.ranges);
+        let objects = self.record_selection(
+            &mut sink,
+            SelectionView {
+                shadow_matrix: None,
+                frame: &view.frame,
+            },
+            &view.selection.ranges,
+        );
         sink.finish();
         self.end_objects(view, None, objects)
     }

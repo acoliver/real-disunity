@@ -264,10 +264,19 @@ fn prepare(
     )
     .unwrap();
     renderer.select_frame_slot(1);
-    encode_fixture(context, &mut renderer, (&color, &depth), &frame(), 0.25)
-        .finish()
-        .submit()
-        .unwrap();
+    encode_fixture(
+        context,
+        &mut renderer,
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        &frame(),
+        0.25,
+    )
+    .finish()
+    .submit()
+    .unwrap();
     wait(context.device());
     optical_render_tests::upload_checker_snapshot(context, &renderer);
     renderer

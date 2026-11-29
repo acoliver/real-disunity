@@ -1,4 +1,5 @@
 use crate::compositor::forward_order::forward_position;
+use crate::compositor::pass_plan::PassPlanMut;
 use crate::frame::metadata::FrameProduct;
 #[path = "kernels.rs"]
 mod kernels;
@@ -399,7 +400,7 @@ impl ScreenPasses {
 /// features'. Call it once every other feature of the frame has planned.
 pub(crate) fn schedule_declared_reads<'a>(
     ssao: &crate::scene_metadata::SceneMetadata,
-    plan: (&mut Vec<PassDeclaration>, &mut Vec<AttachmentView>),
+    plan: PassPlanMut<'_>,
     screen: &mut FeatureDeclaration,
     others: impl IntoIterator<Item = &'a FeatureDeclaration>,
 ) -> Result<(), FrameError> {
@@ -408,7 +409,7 @@ pub(crate) fn schedule_declared_reads<'a>(
         .flat_map(|declaration| &declaration.passes)
         .flat_map(|pass| pass.reads.iter().copied())
         .collect();
-    let (passes, views) = plan;
+    let PassPlanMut { passes, views } = plan;
     ssao.passes.schedule_reads(passes, views, screen, reads)
 }
 

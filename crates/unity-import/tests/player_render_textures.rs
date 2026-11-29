@@ -209,7 +209,7 @@ fn plans_a_container_render_texture_with_its_allocation_and_sampler() {
             "type": "RenderTexture", "name": "Target", "width": 512, "height": 256,
             "depth_format": 90, "color_format": 8, "anti_aliasing": 4, "mip_maps": false,
             "generate_mips": true, "dimension": 2, "filter_mode": 1, "aniso_level": 8,
-            "wrap_u": 0, "wrap_v": 1, "wrap_w": 2,
+            "wrap_u": 0, "wrap_v": 1, "wrap_w": 2, "file": "resources.assets", "path_id": 2,
         })
     );
 }

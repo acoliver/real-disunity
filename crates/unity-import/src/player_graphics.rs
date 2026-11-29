@@ -5,6 +5,7 @@
 use worldrunner_unity_serialized::{
     camera::Camera as Serialized,
     light::Light as SerializedLight,
+    object::PPtr,
     ui::{Canvas as SerializedCanvas, CanvasGroup as SerializedGroup},
 };
 
@@ -20,13 +21,16 @@ const STANDARD_PROJECTION_MODE: i32 = 1;
 const DEFAULT_COLOR_TEMPERATURE: f64 = 6_570.0;
 
 /// The plan camera for a decoded one. Settings the managed camera cannot build are dropped
-/// and added to `differences`, each naming `owner`.
+/// and added to `differences`, each naming `owner`. `resolve` gives the asset index of the render
+/// texture the camera draws into; a reference it cannot resolve leaves the camera drawing to the
+/// screen and is listed.
 ///
 /// # Errors
 /// Fails when the clear flags are not one of the four serialized modes.
 pub(crate) fn plan_camera(
     owner: &str,
     camera: &Serialized,
+    resolve: impl FnOnce(PPtr) -> Result<usize, String>,
     differences: &mut Vec<String>,
 ) -> Result<PlanComponent, String> {
     let clear = match camera.clear_flags {
@@ -36,9 +40,13 @@ pub(crate) fn plan_camera(
         4 => ClearFlags::Nothing,
         other => return Err(format!("{owner}: camera clear flags {other} are not known")),
     };
-    if !camera.output.target_texture.is_null() {
-        differences.push(format!("{owner}: camera target texture is not built"));
-    }
+    let target_texture = if camera.output.target_texture.is_null() {
+        None
+    } else {
+        resolve(camera.output.target_texture)
+            .map_err(|cause| differences.push(format!("{owner}: camera target texture {cause}")))
+            .ok()
+    };
     if camera.projection_matrix_mode != STANDARD_PROJECTION_MODE {
         differences.push(format!(
             "{owner}: camera projection matrix mode {} is not applied",
@@ -64,6 +72,7 @@ pub(crate) fn plan_camera(
             allow_dynamic_resolution: camera.output.allow_dynamic_resolution,
         },
         use_occlusion_culling: camera.occlusion_culling,
+        target_texture,
     }))
 }
 

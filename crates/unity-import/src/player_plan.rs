@@ -377,7 +377,14 @@ impl<'t> PlayerPlanner<'t> {
                 .files()
                 .local(&path, component)?
                 .decode(component.path_id)?;
-            return plan_camera(owner, &camera, &mut self.differences).map_err(invalid);
+            let path = &self.path;
+            return plan_camera(
+                owner,
+                &camera,
+                |pptr| src.asset(path, pptr),
+                &mut self.differences,
+            )
+            .map_err(invalid);
         }
         if class == ClassId::LIGHT {
             let light: Light = src

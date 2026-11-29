@@ -310,7 +310,10 @@ fn derive<'s>(
         .map(|ssr| {
             ssr.feature(
                 &environment.frame,
-                (&passes, &views),
+                PassPlan {
+                    passes: &passes,
+                    views: &views,
+                },
                 environment.config,
                 water,
             )
@@ -412,8 +415,7 @@ fn schedule_screen_reads(
         .iter()
         .chain(planned.into_iter().flatten())
         .chain(retained);
-    let PassPlanMut { passes, views } = plan;
-    crate::ssao::passes::schedule_declared_reads(ssao, (passes, views), screen, others)
+    crate::ssao::passes::schedule_declared_reads(ssao, plan, screen, others)
 }
 
 fn take_planned_colour_layout(declaration: &mut FeatureDeclaration, passes: &[PassDeclaration]) {
@@ -452,7 +454,10 @@ fn executors<'s>(
             .map(|ssr| {
                 ssr.feature(
                     &environment.frame,
-                    (&schedule.passes, views),
+                    PassPlan {
+                        passes: &schedule.passes,
+                        views,
+                    },
                     environment.config,
                     water,
                 )

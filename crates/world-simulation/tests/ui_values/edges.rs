@@ -83,6 +83,7 @@ fn add_graphic(w: &mut World, object: ObjectHandle) {
         position,
         uv: [0.; 2],
         color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
     });
     w.add_component(
         object,

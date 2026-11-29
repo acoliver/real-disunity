@@ -2,6 +2,10 @@
 use crate::shader::rewrite::ShaderRewrite;
 use crate::shader::{ForwardSourceSet, ForwardSources};
 use crate::{draw::SceneGpu, renderer::ScenePipelines};
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::frozen_term_sources;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureTerm {
@@ -221,15 +225,6 @@ pub(crate) fn term_sources(stock: ForwardSources<'_>, term: CaptureTerm) -> Forw
         .find("fn scene_card_finish_shading(")
         .expect("card shading body");
     split_term_sources(stock, term, Some(card))
-}
-
-/// The term sources of a frozen forward source, which has only the ordinary shading body.
-#[cfg(test)]
-pub(crate) fn frozen_term_sources(
-    stock: ForwardSources<'_>,
-    term: CaptureTerm,
-) -> ForwardSourceSet {
-    split_term_sources(stock, term, None)
 }
 
 /// Term sources over an object source whose card shading body starts at `card`.

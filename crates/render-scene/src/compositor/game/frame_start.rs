@@ -13,6 +13,10 @@ use super::targets::Backing;
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 use worldrunner_render_gpu::submission::Publications;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(super) use test_hooks::kept;
 
 struct Snapshot {
     backing: Weak<Backing>,
@@ -63,10 +67,4 @@ pub(super) fn recall(backing: &Backing) -> Option<Vec<bool>> {
             .find(|snapshot| snapshot.describes(backing, &current))
             .map(|snapshot| snapshot.layers.clone())
     })
-}
-
-/// How many snapshots this thread keeps.
-#[cfg(test)]
-pub(super) fn kept() -> usize {
-    SNAPSHOTS.with_borrow(Vec::len)
 }

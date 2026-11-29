@@ -258,7 +258,7 @@ namespace Disunity.Native
         ///  Sets the mesh the renderer draws from `vertex_count` vertices and `index_count` triangle
         ///  indices (the first sub-mesh), or clears it when both counts are zero. Rejects, leaving the
         ///  renderer unchanged, a null pointer for a nonzero count, an index count that is not a multiple
-        ///  of three, an index past the vertices, a position or texture coordinate that is not finite, a
+        ///  of three, an index past the vertices, a position or texture coordinate component that is not finite, a
         ///  NaN colour, or a mesh over the limits.
         ///
         ///  # Safety

@@ -6,6 +6,8 @@ pub use chunk_view::{
     TerrainChunkBuffers, TerrainChunkDraw, TerrainChunkEdge, TerrainChunkNeighbor,
     TerrainChunkViewError,
 };
+#[cfg(test)]
+use test_hooks::record_preparation;
 mod culling;
 mod meshes;
 mod observations;
@@ -429,22 +431,6 @@ fn release(geometry: &ChunkGeometry, committed: &Residents) {
         committed
             .iter()
             .any(|(key, lod)| key == chunk && lod.vertices == *vertices)
-    });
-}
-
-#[cfg(test)]
-fn record_preparation(prepared: &Prepared, uploads: usize) {
-    super::STREAMING_PREPARATIONS.with_borrow_mut(|observations| {
-        if let Some(observations) = observations {
-            observations.push(super::StreamingPreparation {
-                buffers: prepared
-                    .residents
-                    .iter()
-                    .map(|(_, lod)| (lod.vertices.clone(), lod.indices.clone()))
-                    .collect(),
-                uploads,
-            });
-        }
     });
 }
 

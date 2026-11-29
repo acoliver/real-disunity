@@ -624,6 +624,7 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
+        extra_uv: Default::default(),
         distance_field: None,
         triangle_uv: None,
         corners: [[1., 1., 0.], [5., 1., 0.], [5., 3., 0.], [1., 3., 0.]],

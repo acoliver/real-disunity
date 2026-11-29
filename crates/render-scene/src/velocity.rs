@@ -41,6 +41,10 @@
 //! learns about the second colour target.
 
 use crate::shader::rewrite::ShaderRewrite;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::current_camera_object_source;
 
 /// Whether reflection forward draws can also write the residual.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,18 +300,6 @@ pub(crate) fn reflection_terrain_source(source: &str) -> String {
         "{source}\n{REFLECTION_OUTPUT}
 @fragment fn fs_terrain(input: TerrainVertexOutput) -> SceneVelocityOutput {{ let r = reflected_terrain(input); return SceneVelocityOutput(r.color, r.environment, r.factor, vec2<f32>(0.0)); }}
 "
-    )
-}
-
-/// A velocity object source whose camera-facing previous basis uses the current camera, which
-/// is how billboards and impostor cards behaved before the previous camera was tracked.
-#[cfg(test)]
-pub(crate) fn current_camera_object_source(source: &str) -> String {
-    object_source(source).anchored(
-        "velocity::current_camera_object_source",
-        1,
-        "scene_card_position(previous_frame.camera_time.xyz,",
-        "scene_card_position(frame.camera_position.xyz,",
     )
 }
 

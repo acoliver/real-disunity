@@ -7,8 +7,9 @@ namespace UnityEngine;
 /// and its texture: the renderer identity of a stored image, or the world id of a render texture.</summary>
 public sealed partial class CanvasRenderer
 {
-    /// <summary>Sends the mesh's vertices (position, first texture coordinate and color; a mesh without colors is white
-    /// and one without texture coordinates has zeros) and the triangle indices of sub-mesh 0, with its base vertex
+    /// <summary>Sends the mesh's vertices (position, the four components of the first texture coordinate set, the four of
+    /// the second and color; a mesh without colors is white and one without a texture coordinate set has zeros for it) and
+    /// the triangle indices of sub-mesh 0, with its base vertex
     /// applied, to the native renderer. A null mesh, or one whose first sub-mesh is not a triangle list, sends no
     /// indices. The native side rejects indices past the vertices.</summary>
     private unsafe void SendGeometry(Mesh? mesh)
@@ -20,8 +21,13 @@ public sealed partial class CanvasRenderer
         {
             var position = data!.Positions[i];
             var color = data.Colors.Length == count ? data.Colors[i] : Color.white;
-            var uv = data.Uvs[0].Length == count ? data.Uvs[0][i] : default;
-            vertices[i] = new DisunityUiVertex { x = position.x, y = position.y, z = position.z, u = uv.x, v = uv.y, r = color.r, g = color.g, b = color.b, a = color.a };
+            var uv0 = data.Uvs[0].Length == count ? data.Uvs[0][i] : default;
+            var uv1 = data.Uvs[1].Length == count ? data.Uvs[1][i] : default;
+            vertices[i] = new DisunityUiVertex
+            {
+                x = position.x, y = position.y, z = position.z, u = uv0.x, v = uv0.y, r = color.r, g = color.g, b = color.b, a = color.a,
+                uv0_z = uv0.z, uv0_w = uv0.w, uv1_x = uv1.x, uv1_y = uv1.y, uv1_z = uv1.z, uv1_w = uv1.w,
+            };
         }
         var indices = count == 0 ? [] : TriangleIndices(data!);
         fixed (DisunityUiVertex* vertexPointer = vertices)

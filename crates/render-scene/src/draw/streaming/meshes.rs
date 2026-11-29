@@ -11,6 +11,12 @@ use std::{
 };
 use worldrunner_render_plan::SceneTerrain;
 use worldrunner_render_post::FrameError;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::await_builds;
+#[cfg(test)]
+pub(super) use test_hooks::awaiting_builds;
 
 /// A chunk's mesh, or the error `chunks::build` reported for it. A failed build counts as
 /// finished, so the frame that admits the chunk reports the error as it did before the worker.
@@ -20,19 +26,6 @@ type Finished = (TerrainChunk, Built);
 #[cfg(test)]
 thread_local! {
     static AWAIT_BUILDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-/// Makes frames on this thread wait for the builds their selection asks for, so a chunk selected
-/// in a frame uploads in that frame. Returns the previous setting. Tests inside this crate wait
-/// by default; production frames never do.
-#[cfg(test)]
-pub(crate) fn await_builds(enabled: bool) -> bool {
-    AWAIT_BUILDS.replace(enabled)
-}
-
-#[cfg(test)]
-pub(super) fn awaiting_builds() -> bool {
-    AWAIT_BUILDS.get()
 }
 
 #[derive(Debug, Default)]
@@ -269,41 +262,5 @@ impl MeshBuilds {
             self.worker = Some(worker);
         }
         Ok(self.worker.as_ref().expect("worker"))
-    }
-
-    /// Blocks until every requested build finished or the worker stopped.
-    #[cfg(test)]
-    pub fn wait_idle(&self) {
-        let Some(worker) = &self.worker else {
-            return;
-        };
-        let mut queue = worker.shared.lock();
-        while !(queue.closed || queue.pending.is_empty() && queue.active.is_none()) {
-            queue = worker
-                .shared
-                .wake
-                .wait(queue)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    /// Builds that are queued or in progress.
-    #[cfg(test)]
-    pub fn outstanding(&self) -> usize {
-        self.worker.as_ref().map_or(0, |worker| {
-            let queue = worker.shared.lock();
-            queue.pending.len() + usize::from(queue.active.is_some())
-        })
-    }
-
-    #[cfg(test)]
-    pub fn finished_count(&self) -> usize {
-        self.finished.len()
-    }
-
-    /// The most chunks queued at once.
-    #[cfg(test)]
-    pub fn limit(&self) -> usize {
-        self.limit
     }
 }

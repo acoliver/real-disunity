@@ -4,6 +4,8 @@ use super::{
 };
 use worldrunner_render_gpu::flight::{AdmissionError, CompletionTicket, FrameAdmission};
 use worldrunner_render_gpu::submission::PreparedFrame;
+#[cfg(all(test, target_os = "linux"))]
+mod test_hooks;
 
 pub(super) enum Execution {
     Surface(Box<SurfaceExecution>),
@@ -114,20 +116,4 @@ impl Execution {
 }
 fn texture(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
     worldrunner_render_post::color_texture(device, "retained output", size, format)
-}
-
-#[cfg(all(test, target_os = "linux"))]
-impl Execution {
-    pub fn surface(&self) -> &SurfaceExecution {
-        match self {
-            Self::Surface(surface) => surface,
-            Self::Offscreen { .. } => panic!("expected surface execution"),
-        }
-    }
-    pub fn surface_mut(&mut self) -> &mut SurfaceExecution {
-        match self {
-            Self::Surface(surface) => surface,
-            Self::Offscreen { .. } => panic!("expected surface execution"),
-        }
-    }
 }

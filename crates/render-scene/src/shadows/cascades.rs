@@ -3,6 +3,8 @@ use worldrunner_render_plan::SceneEffects;
 
 use super::{DirectionalShadowSettings, ShadowError};
 use crate::{draw::SceneGpu, view::SceneView};
+#[cfg(test)]
+mod test_hooks;
 
 pub(super) struct CascadeViews {
     pub matrices: Vec<Mat4>,
@@ -128,26 +130,6 @@ impl CascadeViews {
             value.matrices.push(valid(receiver)?);
         }
         Ok(value)
-    }
-
-    /// Refits cascades built by [`Self::new`], fitting casters a second time. Rendering uses
-    /// [`Self::fitted`]; tests use this as the reference it must match.
-    #[cfg(test)]
-    pub fn refit_depth(
-        &mut self,
-        gpu: &SceneGpu,
-        view: &SceneView,
-        settings: DirectionalShadowSettings,
-        sun: Vec3,
-        fitting: (
-            worldrunner_render_shadow::DepthRange,
-            worldrunner_render_shadow::RangeFit,
-        ),
-    ) -> Result<(), ShadowError> {
-        if self.apply_depth_fit(view, fitting)? {
-            self.fit_casters(gpu, view, settings, sun)?;
-        }
-        Ok(())
     }
 
     /// Moves the splits to a measured depth range. Returns whether there were receivers; with

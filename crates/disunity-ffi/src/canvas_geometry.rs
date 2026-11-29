@@ -9,11 +9,12 @@ use crate::{
 use worldrunner_world_simulation::{
     ComponentDesc, World, WorldError,
     graphics::RenderTextureId,
-    ui::{CanvasRenderer, UiGeometry, UiTexture, UiVertex},
+    ui::{CanvasRenderer, UiExtraUv, UiGeometry, UiTexture, UiVertex},
 };
 
 /// One mesh vertex: its position in the element's local space, its first texture coordinate
-/// and its colour.
+/// (`u`, `v`, then the third and fourth components `uv0_z` and `uv0_w`), the four components of
+/// its second texture coordinate (`uv1_*`; zeros for a mesh without one) and its colour.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityUiVertex {
@@ -26,6 +27,12 @@ pub struct DisunityUiVertex {
     pub g: f32,
     pub b: f32,
     pub a: f32,
+    pub uv0_z: f32,
+    pub uv0_w: f32,
+    pub uv1_x: f32,
+    pub uv1_y: f32,
+    pub uv1_z: f32,
+    pub uv1_w: f32,
 }
 
 /// What a renderer holds to draw: its texture (0 for none) with the kind that says what the
@@ -53,6 +60,10 @@ impl From<DisunityUiVertex> for UiVertex {
             position: [v.x, v.y, v.z],
             uv: [v.u, v.v],
             color: [v.r, v.g, v.b, v.a],
+            extra_uv: UiExtraUv {
+                uv0_zw: [v.uv0_z, v.uv0_w],
+                uv1: [v.uv1_x, v.uv1_y, v.uv1_z, v.uv1_w],
+            },
         }
     }
 }
@@ -69,6 +80,12 @@ impl From<UiVertex> for DisunityUiVertex {
             g: v.color[1],
             b: v.color[2],
             a: v.color[3],
+            uv0_z: v.extra_uv.uv0_zw[0],
+            uv0_w: v.extra_uv.uv0_zw[1],
+            uv1_x: v.extra_uv.uv1[0],
+            uv1_y: v.extra_uv.uv1[1],
+            uv1_z: v.extra_uv.uv1[2],
+            uv1_w: v.extra_uv.uv1[3],
         }
     }
 }
@@ -94,7 +111,7 @@ fn update(
 /// Sets the mesh the renderer draws from `vertex_count` vertices and `index_count` triangle
 /// indices (the first sub-mesh), or clears it when both counts are zero. Rejects, leaving the
 /// renderer unchanged, a null pointer for a nonzero count, an index count that is not a multiple
-/// of three, an index past the vertices, a position or texture coordinate that is not finite, a
+/// of three, an index past the vertices, a position or texture coordinate component that is not finite, a
 /// NaN colour, or a mesh over the limits.
 ///
 /// # Safety

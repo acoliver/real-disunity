@@ -47,6 +47,10 @@ mod view_tests;
 #[cfg(test)]
 mod edge_tests;
 #[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+use test_hooks::kernel_modules_compiled;
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
@@ -70,9 +74,4 @@ fn kernel_module(device: &wgpu::Device, label: &str, wgsl: &str) -> wgpu::Shader
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
     })
-}
-
-#[cfg(test)]
-fn kernel_modules_compiled() -> u64 {
-    KERNEL_MODULES.with(std::cell::Cell::get)
 }

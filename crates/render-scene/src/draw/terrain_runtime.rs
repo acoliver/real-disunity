@@ -4,6 +4,8 @@ use crate::terrain::pages::scene::ScenePages;
 use wgpu::BindGroup;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::PreparedPipeline;
+#[cfg(test)]
+mod test_hooks;
 
 impl SceneGpu {
     /// The prepared pipeline the terrain draws with in `pipelines`, made the first time a pass
@@ -81,14 +83,6 @@ impl SceneGpu {
             return Ok(());
         }
         self.prepare_terrain(pipelines, &self.drawing_uniform())
-    }
-
-    /// How many prepared pipelines and sets the terrain keeps.
-    #[cfg(test)]
-    pub(crate) fn kept_terrain(&self) -> (usize, usize) {
-        self.terrain
-            .as_ref()
-            .map_or((0, 0), |terrain| terrain.prepared.kept())
     }
 
     /// Records whether a game feature draws the terrain surface. The renderer sets it from its

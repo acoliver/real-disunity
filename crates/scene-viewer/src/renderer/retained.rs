@@ -7,6 +7,8 @@ use worldrunner_render_scene::{
     SceneView,
     draw::{InstanceHandle, SceneGpu},
 };
+#[cfg(test)]
+mod test_hooks;
 
 pub(super) fn finish_admitted_frame(
     renderer: &mut Renderer,
@@ -163,13 +165,6 @@ impl Renderer {
     /// The texture tier chosen for the resident scene, when the host set a policy.
     pub(crate) fn texture_tier(&self) -> Option<worldrunner_render_scene::texture::TierChoice> {
         self.streaming.tiers.chosen
-    }
-
-    #[cfg(test)]
-    pub(crate) fn stock_plan_statistics(
-        &self,
-    ) -> worldrunner_render_scene::compositor::StockPlanStatistics {
-        self.presentation.scheduler.stock_plan_statistics()
     }
 
     /// Resident GPU bytes the device's census counts, by resource class.

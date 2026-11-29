@@ -2,6 +2,8 @@
 use super::{ConfiguredFrameRenderer, FrameRenderer};
 use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, FrameError, PostError};
+#[cfg(test)]
+mod test_hooks;
 
 /// Restricted stock composition. It runs the stock frame and the features the configuration
 /// inventoried in [`RendererConfiguration::game_passes`](super::RendererConfiguration::game_passes);
@@ -135,10 +137,6 @@ impl ConfiguredFrameRenderer {
     /// unjittered. Derived from the settings on construction and on every reconfiguration.
     pub fn projection_jitter(&self) -> Option<worldrunner_render_post::ProjectionJitter> {
         self.state.current().projection_jitter()
-    }
-    #[cfg(test)]
-    pub(crate) fn force_material_mip_bias(&self, bias: Option<f32>) {
-        self.state.current().force_material_mip_bias(bias);
     }
     /// Discards the previous-frame camera, for camera cuts; the jitter sequence restarts.
     pub fn reset_temporal_history(&self) {

@@ -231,15 +231,9 @@ impl SceneGpu {
             *receiver = fit;
         }
     }
-
-    /// `caster_matrices` for one receiver.
-    #[cfg(test)]
-    pub(crate) fn caster_matrix(&self, receiver: glam::Mat4) -> glam::Mat4 {
-        let mut fit = [receiver];
-        self.caster_matrices(&mut fit);
-        fit[0]
-    }
 }
 
 #[cfg(test)]
 mod key_tests;
+#[cfg(test)]
+mod test_hooks;

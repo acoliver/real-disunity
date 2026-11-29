@@ -29,7 +29,11 @@ use super::{SKIN_STRIDE, STRIDE};
 use crate::instances::{Ascending, BatchKey, InstanceBatch, Instances};
 use verified::Verified;
 
+#[cfg(test)]
+mod test_hooks;
 mod verified;
+#[cfg(test)]
+pub(crate) use test_hooks::Snapshot;
 
 /// The record range of one batch in the mirror.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,51 +191,6 @@ pub(super) struct Mirror {
     /// How many batch ranges those checks started from: the keys the state was not known to hold.
     #[cfg(test)]
     checked: std::cell::Cell<usize>,
-}
-
-/// What a test can compare of a mirror state: its layout, what each range holds, and which
-/// buffers back it.
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Snapshot {
-    layout: Layout,
-    held: BTreeMap<BatchKey, Held>,
-    buffers: Option<[Option<usize>; 3]>,
-}
-
-#[cfg(test)]
-impl Snapshot {
-    /// Batches whose ranges hold content.
-    pub fn batches(&self) -> usize {
-        self.held.len()
-    }
-}
-
-#[cfg(test)]
-impl Mirror {
-    pub fn scans(&self) -> usize {
-        self.scans.get()
-    }
-
-    pub fn checked(&self) -> usize {
-        self.checked.get()
-    }
-
-    pub fn snapshot(&self) -> Snapshot {
-        let committed = Rc::clone(&self.committed.borrow());
-        let identity = |buffer: &Rc<Tracked<Buffer>>| Rc::as_ptr(buffer) as usize;
-        Snapshot {
-            layout: committed.layout.clone(),
-            held: committed.held.clone(),
-            buffers: committed.buffers.as_ref().map(|buffers| {
-                [
-                    Some(identity(&buffers.current)),
-                    buffers.previous.as_ref().map(identity),
-                    buffers.skin.as_ref().map(identity),
-                ]
-            }),
-        }
-    }
 }
 
 /// Records a batch's buffer can hold.

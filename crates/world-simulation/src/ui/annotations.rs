@@ -3,7 +3,7 @@ mod depth;
 mod labels;
 mod shapes;
 use super::{
-    FontBook, TextRun, UiError,
+    FontBook, TextRun, UiError, UiExtraUv,
     presentation::{UiDraw, UiDrawKind, UiPresentation},
 };
 use glam::{Vec2, Vec3};
@@ -146,6 +146,7 @@ fn draw(corners: [[f32; 3]; 4], colour: [f32; 4]) -> UiDraw {
         corners,
         uv_rect: [0.; 4],
         color: colour,
+        extra_uv: [UiExtraUv::default(); 4],
         texture: None,
         material: None,
         sorting_layer: 0,

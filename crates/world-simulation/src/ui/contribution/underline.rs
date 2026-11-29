@@ -1,5 +1,5 @@
 use super::UiGraphicContribution;
-use crate::ui::{RectLayout, TextLayout, UiGraphic, UiGraphicQuad, text_geometry};
+use crate::ui::{RectLayout, TextLayout, UiExtraUv, UiGraphic, UiGraphicQuad, text_geometry};
 use glam::Vec2;
 
 pub(super) fn contributions(
@@ -33,6 +33,7 @@ pub(super) fn contributions(
             }),
             uv_rect: [0., 0., 1., 1.],
             color: std::array::from_fn(|i| color[i] * segment.color[i]),
+            extra_uv: [UiExtraUv::default(); 4],
         };
         if let Some(entry) = result.iter_mut().find(|c| c.link == Some(segment.link)) {
             entry.graphic.quads.push(quad);

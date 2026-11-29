@@ -12,7 +12,7 @@ use worldrunner_world_simulation::{
     graphics::{MaterialId, RenderTextureId},
     presentation::extraction::SpriteQuad,
     ui::{
-        UiTexture,
+        UiExtraUv, UiTexture,
         presentation::{UiDraw, UiDrawKind, UiMaterial, UiPresentation},
     },
 };
@@ -139,6 +139,7 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
         corners: quad.corners,
         uv_rect: quad.uv_rect,
         color: quad.color,
+        extra_uv: decode_extra_uv(&meta)?,
         texture: decode_texture(kind, meta.texture_kind, &quad)?,
         material: decode_material(&meta)?,
         sorting_layer: quad.sorting_layer,
@@ -221,6 +222,50 @@ fn decode_corner_colors(meta: &native::DisunityUiDraw) -> Result<Option<[[f32; 4
         return Err(HostError::Managed("invalid UI corner_colors".into()));
     }
     Ok((meta.corner_colors_present == 1).then_some(colors))
+}
+
+/// The extra texture coordinates of the four corners, which must be finite.
+fn decode_extra_uv(meta: &native::DisunityUiDraw) -> Result<[UiExtraUv; 4], HostError> {
+    let values = [
+        [
+            meta.corner_0_uv0_z,
+            meta.corner_0_uv0_w,
+            meta.corner_0_uv1_x,
+            meta.corner_0_uv1_y,
+            meta.corner_0_uv1_z,
+            meta.corner_0_uv1_w,
+        ],
+        [
+            meta.corner_1_uv0_z,
+            meta.corner_1_uv0_w,
+            meta.corner_1_uv1_x,
+            meta.corner_1_uv1_y,
+            meta.corner_1_uv1_z,
+            meta.corner_1_uv1_w,
+        ],
+        [
+            meta.corner_2_uv0_z,
+            meta.corner_2_uv0_w,
+            meta.corner_2_uv1_x,
+            meta.corner_2_uv1_y,
+            meta.corner_2_uv1_z,
+            meta.corner_2_uv1_w,
+        ],
+        [
+            meta.corner_3_uv0_z,
+            meta.corner_3_uv0_w,
+            meta.corner_3_uv1_x,
+            meta.corner_3_uv1_y,
+            meta.corner_3_uv1_z,
+            meta.corner_3_uv1_w,
+        ],
+    ];
+    if values.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(HostError::Managed(
+            "invalid UI extra texture coordinates".into(),
+        ));
+    }
+    Ok(values.map(UiExtraUv::from_array))
 }
 
 fn decode_distance(

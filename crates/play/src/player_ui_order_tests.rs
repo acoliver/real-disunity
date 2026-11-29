@@ -9,6 +9,7 @@ fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
+        extra_uv: Default::default(),
         distance_field: None,
         triangle_uv: None,
         corners: [[8., 8., 0.], [24., 8., 0.], [24., 24., 0.], [8., 24., 0.]],

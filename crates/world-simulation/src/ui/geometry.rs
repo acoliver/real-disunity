@@ -1,5 +1,6 @@
 //! The mesh a canvas renderer submits: vertices with a position in the element's local space,
-//! a first texture coordinate and a colour, plus the triangle indices of the first sub-mesh.
+//! the texture coordinates the game set (four components of the first set and four of the
+//! second) and a colour, plus the triangle indices of the first sub-mesh.
 //! Graphics retain paired quads and all remaining triangle-list vertices.
 use crate::UiError;
 
@@ -12,11 +13,40 @@ pub const MAX_UI_INDICES: usize = 3 << 20;
 /// How far two texture coordinates may differ and still count as the same edge of a quad.
 const UV_TOLERANCE: f32 = 1e-5;
 
+/// The texture coordinate components of a vertex that a game's shader reads beyond the `u` and
+/// `v` of the first set: its third and fourth components, and the four of the second set.
+/// All zero for a mesh that sets none.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiExtraUv {
+    pub uv0_zw: [f32; 2],
+    pub uv1: [f32; 4],
+}
+
+impl UiExtraUv {
+    /// The six components in the order `uv0_zw`, `uv1`.
+    #[must_use]
+    pub fn to_array(self) -> [f32; 6] {
+        let [z, w] = self.uv0_zw;
+        let [x1, y1, z1, w1] = self.uv1;
+        [z, w, x1, y1, z1, w1]
+    }
+
+    #[must_use]
+    pub fn from_array(values: [f32; 6]) -> Self {
+        let [z, w, x1, y1, z1, w1] = values;
+        Self {
+            uv0_zw: [z, w],
+            uv1: [x1, y1, z1, w1],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiVertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
     pub color: [f32; 4],
+    pub extra_uv: UiExtraUv,
 }
 
 /// One quad found in a mesh.
@@ -32,6 +62,8 @@ pub struct GeometryQuad {
     pub uv_rect: [f32; 4],
     /// The colour of the quad's first vertex.
     pub color: [f32; 4],
+    /// The extra texture coordinates of each vertex, in the order of `positions`.
+    pub extra_uv: [UiExtraUv; 4],
 }
 
 /// Paired quads and the remaining triangles, in mesh order within each list.
@@ -59,6 +91,7 @@ impl UiGeometry {
                 .position
                 .iter()
                 .chain(&vertex.uv)
+                .chain(&vertex.extra_uv.to_array())
                 .all(|value| value.is_finite())
                 && vertex.color.iter().all(|value| !value.is_nan())
         };
@@ -143,6 +176,7 @@ impl UiGeometry {
                 1. - corners[0].uv[1],
             ],
             color: corners[0].color,
+            extra_uv: corners.map(|vertex| vertex.extra_uv),
         })
     }
 }

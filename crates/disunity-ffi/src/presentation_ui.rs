@@ -10,7 +10,7 @@ use crate::{
     presentation::{DisunityCoverage, DisunityQuad},
 };
 use worldrunner_world_simulation::ui::{
-    UiTexture,
+    UiExtraUv, UiTexture,
     presentation::{UiDraw, UiDrawKind},
 };
 
@@ -34,6 +34,13 @@ fn validate_draw(draw: &UiDraw, previous: Option<&UiDraw>) -> Result<(), crate::
             .any(|v| !v.is_finite() || !(0. ..=1.).contains(&v))
     }) {
         return Err("presentation UI corner_colors must be finite channels in 0..=1".into());
+    }
+    if draw
+        .extra_uv
+        .into_iter()
+        .any(|extra| extra.to_array().iter().any(|v| !v.is_finite()))
+    {
+        return Err("presentation UI extra texture coordinates must be finite".into());
     }
     draw.validate()
         .map_err(|error| crate::errors::AbiError::from(error.to_string()))?;
@@ -96,6 +103,33 @@ pub struct DisunityUiDraw {
     pub material: u64,
     /// The generation of that material's state; zero when `material` is zero.
     pub material_generation: u64,
+    /// The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
+    /// in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
+    /// `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.
+    pub corner_0_uv0_z: f32,
+    pub corner_0_uv0_w: f32,
+    pub corner_0_uv1_x: f32,
+    pub corner_0_uv1_y: f32,
+    pub corner_0_uv1_z: f32,
+    pub corner_0_uv1_w: f32,
+    pub corner_1_uv0_z: f32,
+    pub corner_1_uv0_w: f32,
+    pub corner_1_uv1_x: f32,
+    pub corner_1_uv1_y: f32,
+    pub corner_1_uv1_z: f32,
+    pub corner_1_uv1_w: f32,
+    pub corner_2_uv0_z: f32,
+    pub corner_2_uv0_w: f32,
+    pub corner_2_uv1_x: f32,
+    pub corner_2_uv1_y: f32,
+    pub corner_2_uv1_z: f32,
+    pub corner_2_uv1_w: f32,
+    pub corner_3_uv0_z: f32,
+    pub corner_3_uv0_w: f32,
+    pub corner_3_uv1_x: f32,
+    pub corner_3_uv1_y: f32,
+    pub corner_3_uv1_z: f32,
+    pub corner_3_uv1_w: f32,
 }
 
 /// # Safety
@@ -252,6 +286,44 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         corner_3_a,
         material: draw.material.map_or(0, |m| m.id.to_bits()),
         material_generation: draw.material.map_or(0, |m| m.generation),
+        ..encode_extra_uv(draw.extra_uv)
+    }
+}
+
+/// The record with only the extra texture coordinate fields set.
+fn encode_extra_uv(extra: [UiExtraUv; 4]) -> DisunityUiDraw {
+    let [
+        [c0_uv0_z, c0_uv0_w, c0_uv1_x, c0_uv1_y, c0_uv1_z, c0_uv1_w],
+        [c1_uv0_z, c1_uv0_w, c1_uv1_x, c1_uv1_y, c1_uv1_z, c1_uv1_w],
+        [c2_uv0_z, c2_uv0_w, c2_uv1_x, c2_uv1_y, c2_uv1_z, c2_uv1_w],
+        [c3_uv0_z, c3_uv0_w, c3_uv1_x, c3_uv1_y, c3_uv1_z, c3_uv1_w],
+    ] = extra.map(UiExtraUv::to_array);
+    DisunityUiDraw {
+        corner_0_uv0_z: c0_uv0_z,
+        corner_0_uv0_w: c0_uv0_w,
+        corner_0_uv1_x: c0_uv1_x,
+        corner_0_uv1_y: c0_uv1_y,
+        corner_0_uv1_z: c0_uv1_z,
+        corner_0_uv1_w: c0_uv1_w,
+        corner_1_uv0_z: c1_uv0_z,
+        corner_1_uv0_w: c1_uv0_w,
+        corner_1_uv1_x: c1_uv1_x,
+        corner_1_uv1_y: c1_uv1_y,
+        corner_1_uv1_z: c1_uv1_z,
+        corner_1_uv1_w: c1_uv1_w,
+        corner_2_uv0_z: c2_uv0_z,
+        corner_2_uv0_w: c2_uv0_w,
+        corner_2_uv1_x: c2_uv1_x,
+        corner_2_uv1_y: c2_uv1_y,
+        corner_2_uv1_z: c2_uv1_z,
+        corner_2_uv1_w: c2_uv1_w,
+        corner_3_uv0_z: c3_uv0_z,
+        corner_3_uv0_w: c3_uv0_w,
+        corner_3_uv1_x: c3_uv1_x,
+        corner_3_uv1_y: c3_uv1_y,
+        corner_3_uv1_z: c3_uv1_z,
+        corner_3_uv1_w: c3_uv1_w,
+        ..Default::default()
     }
 }
 

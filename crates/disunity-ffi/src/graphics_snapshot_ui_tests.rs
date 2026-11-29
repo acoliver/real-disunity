@@ -14,6 +14,7 @@ fn draw(material: Option<UiMaterial>) -> UiDraw {
         color: [1.; 4],
         distance_field: None,
         corner_colors: None,
+        extra_uv: Default::default(),
         texture: None,
         material,
         sorting_layer: 0,

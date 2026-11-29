@@ -8,9 +8,10 @@
 //!
 //! The atlas is a render texture of the frame with an identity no world render texture has. Each
 //! run is one mesh of the frame's host assets with a sub-mesh for each span of consecutive draws
-//! that share a material and a texture. The mesh has the position, colour and first texture
-//! coordinate channels of an engine mesh, so a UI shader reads them as it reads a canvas's.
-//! A draw is a quad of four vertices, or a triangle of three.
+//! that share a material and a texture. The mesh has the position, colour and the two texture
+//! coordinate channels of an engine mesh, the first set and the second with four floats each, so
+//! a UI shader reads every component the game set as it reads a canvas's. A draw is a quad of
+//! four vertices, or a triangle of three.
 
 use std::collections::BTreeMap;
 
@@ -21,7 +22,7 @@ use worldrunner_world_simulation::graphics::{
     TextureSlot, WorldRenderTexture, WorldSampler, dimension,
 };
 use worldrunner_world_simulation::ui::{
-    UiTexture,
+    UiExtraUv, UiTexture,
     presentation::{UiDraw, UiLayers, UiPresentation, UiRun},
 };
 
@@ -35,9 +36,10 @@ const ATLAS_BITS: u64 = (1 << 32) | 0xFFFF_FFFF;
 const FIRST_MESH: u64 = 1 << 62;
 /// The `GraphicsFormat` of 8-bit RGBA in sRGB, the format of every screen.
 const ATLAS_FORMAT: u32 = 4;
-/// The vertex channel numbers of the colour and of the first texture coordinate set.
+/// The vertex channel numbers of the colour and of the first and second texture coordinate sets.
 const COLOUR: u32 = 3;
 const TEXTURE_COORDINATES: u32 = 4;
+const SECOND_TEXTURE_COORDINATES: u32 = 5;
 /// The property a UI shader samples its draw's image through.
 const MAIN_TEXTURE: &str = "_MainTex";
 
@@ -211,8 +213,13 @@ fn mesh_of(plan: &UiPresentation, run: &UiRun) -> MeshChannels {
             },
             MeshChannel {
                 number: TEXTURE_COORDINATES,
-                dimension: 2,
+                dimension: 4,
                 data: vertices.coordinates,
+            },
+            MeshChannel {
+                number: SECOND_TEXTURE_COORDINATES,
+                dimension: 4,
+                data: vertices.second_coordinates,
             },
         ],
         indices,
@@ -226,6 +233,7 @@ struct Vertices {
     positions: Vec<f32>,
     colours: Vec<f32>,
     coordinates: Vec<f32>,
+    second_coordinates: Vec<f32>,
 }
 
 impl Vertices {
@@ -237,7 +245,12 @@ impl Vertices {
                 let colour = draw
                     .corner_colors
                     .map_or(draw.color, |colours| modulate(draw.color, colours[corner]));
-                self.push(draw.corners[corner], colour, uv[corner]);
+                self.push(
+                    draw.corners[corner],
+                    colour,
+                    uv[corner],
+                    draw.extra_uv[corner],
+                );
             }
             indices.extend([first, first + 1, first + 2]);
             return;
@@ -250,19 +263,26 @@ impl Vertices {
             let colour = draw
                 .corner_colors
                 .map_or(draw.color, |colours| modulate(draw.color, colours[corner]));
-            self.push(draw.corners[corner], colour, uv[corner]);
+            self.push(
+                draw.corners[corner],
+                colour,
+                uv[corner],
+                draw.extra_uv[corner],
+            );
         }
         // Lower left, upper left, upper right; upper right, lower right, lower left.
         indices.extend([first, first + 3, first + 2, first + 2, first + 1, first]);
     }
 
     /// One vertex. The texture coordinates of the plan count from the top row; the engine's
-    /// count from the bottom row.
-    fn push(&mut self, position: [f32; 3], colour: [f32; 4], uv: [f32; 2]) {
+    /// count from the bottom row. The other components the game set are the game's own values.
+    fn push(&mut self, position: [f32; 3], colour: [f32; 4], uv: [f32; 2], extra: UiExtraUv) {
         self.count += 1;
         self.positions.extend(position);
         self.colours.extend(colour);
-        self.coordinates.extend([uv[0], 1.0 - uv[1]]);
+        self.coordinates
+            .extend([uv[0], 1.0 - uv[1], extra.uv0_zw[0], extra.uv0_zw[1]]);
+        self.second_coordinates.extend(extra.uv1);
     }
 
     /// A number that differs whenever the mesh does, so that the adapter uploads the mesh again
@@ -276,6 +296,7 @@ impl Vertices {
             .iter()
             .chain(&self.colours)
             .chain(&self.coordinates)
+            .chain(&self.second_coordinates)
         {
             value.to_bits().hash(&mut hasher);
         }

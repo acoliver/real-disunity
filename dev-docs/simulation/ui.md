@@ -602,6 +602,16 @@ not move destination colours. Every corner channel must be finite and in 0..=1;
 overlay conversion and ABI copy-out/decode reject invalid values. Dynamic scene
 quads reject this overlay-only metadata. Scene vertex layouts remain unchanged.
 
+`UiVertex::extra_uv` and `UiDraw::extra_uv` keep the texture coordinate
+components a canvas mesh sets beyond `u` and `v` of its first set: the third and
+fourth components of that set and the four of the second set, zero for a mesh
+that sets none. `UiGeometry::quads()` carries them per corner in the order of
+the quad's corners after its reorder, a clip cut blends them to the kept corners
+as it blends the texture rectangle, and a triangle repeats its third corner.
+`DisunityUiVertex` and `DisunityUiDraw` carry the same values,
+and the play UI frame gives the run mesh both texture coordinate channels with
+four floats each, so a game's UI shader reads what the game's mesh set.
+
 `UiDraw::distance_field: Option<UiDistanceStyle>` carries encoded spread in atlas
 pixels, radius in physical screen pixels, Fill/Outline/Glow mode and the fully
 modulated effect colour. None keeps ordinary texture sampling. Shared validation

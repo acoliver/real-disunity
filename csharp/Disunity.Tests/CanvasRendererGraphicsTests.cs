@@ -14,6 +14,8 @@ internal static class CanvasRendererGraphicsTests
         {
             SetMeshSendsTheVertices();
             Console.WriteLine("PASS: CanvasRenderer.SetMesh sends positions, first uvs, colors and the triangles of sub-mesh 0");
+            SetMeshSendsEveryTextureCoordinateComponent();
+            Console.WriteLine("PASS: CanvasRenderer.SetMesh sends the four components of the first uv set and of the second, zeros for a mesh without a second");
             NullAndClearDropTheGeometry();
             Console.WriteLine("PASS: CanvasRenderer.SetMesh(null) and Clear drop the native geometry");
             TexturesGiveTheirIdentity();
@@ -80,6 +82,23 @@ internal static class CanvasRendererGraphicsTests
         renderer.SetMesh(lines);
         var (lineInfo, _) = Read(renderer);
         Ensure(lineInfo.vertex_count == 2 && lineInfo.index_count == 0, "a mesh that is not a triangle list sends no indices");
+    }
+
+    private static void SetMeshSendsEveryTextureCoordinateComponent()
+    {
+        var renderer = NewRenderer();
+        var mesh = QuadMesh();
+        mesh.SetUVs(0, new[] { new Vector4(0, 0.25f, 0.5f, 0.35f), new Vector4(0, 1, 0.6f, 0.45f), new Vector4(0.5f, 1, 0.7f, 0.55f), new Vector4(0.5f, 0.25f, 0.8f, 0.65f) });
+        mesh.SetUVs(1, new[] { new Vector4(1, 2, 3, 4), new Vector4(5, 6, 7, 8), new Vector4(9, 10, 11, 12), new Vector4(13, 14, 15, 16) });
+        renderer.SetMesh(mesh);
+        var (_, vertices) = Read(renderer);
+        Ensure(vertices[2].u == 0.5f && vertices[2].v == 1f && vertices[2].uv0_z == 0.7f && vertices[2].uv0_w == 0.55f, "the third and fourth components of the first uv set are sent");
+        Ensure(vertices[0].uv0_z == 0.5f && vertices[3].uv0_w == 0.65f, "each vertex keeps its own components of the first uv set");
+        Ensure(vertices[0].uv1_x == 1 && vertices[0].uv1_y == 2 && vertices[0].uv1_z == 3 && vertices[0].uv1_w == 4, "the four components of the second uv set are sent");
+        Ensure(vertices[3].uv1_x == 13 && vertices[3].uv1_w == 16 && vertices[1].uv1_z == 7, "each vertex keeps its own second uv set");
+        renderer.SetMesh(QuadMesh());
+        var (_, plain) = Read(renderer);
+        Ensure(plain[2].uv0_z == 0 && plain[2].uv0_w == 0 && plain[2].uv1_x == 0 && plain[2].uv1_y == 0 && plain[2].uv1_z == 0 && plain[2].uv1_w == 0, "a mesh with two-component uvs and no second set has zeros");
     }
 
     private static void NullAndClearDropTheGeometry()

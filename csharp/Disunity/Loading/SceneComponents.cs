@@ -54,7 +54,7 @@ internal sealed partial class SceneLoader
         return null;
     }
 
-    private static Camera Camera(GameObject owner, JsonElement value)
+    private Camera Camera(GameObject owner, JsonElement value)
     {
         var camera = owner.AddComponent<Camera>();
         camera.clearFlags = value.Variant<CameraClearFlags>("clear");
@@ -73,6 +73,8 @@ internal sealed partial class SceneLoader
         camera.allowMSAA = value.Bool("allow_msaa");
         camera.allowDynamicResolution = value.Bool("allow_dynamic_resolution");
         camera.useOcclusionCulling = value.Bool("use_occlusion_culling");
+        // A plan camera names its target texture only when it has one.
+        if (value.TryGetProperty("target_texture", out var target)) camera.targetTexture = (RenderTexture)PlannedAsset(target.GetInt32());
         camera.enabled = value.Bool("enabled");
         return camera;
     }

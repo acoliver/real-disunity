@@ -5,11 +5,26 @@ using UnityEngine.Rendering;
 
 namespace Disunity.Hosting;
 
-/// <summary>Building the render textures of a resource plan. The engine has no GPU surface, so a built texture holds
-/// the planned description and sampler and nothing draws into it.</summary>
-internal sealed partial class ResourceDatabase
+/// <summary>Building a render texture of a plan, for resource plans and scene plans alike: <c>{"type": "RenderTexture",
+/// "name", "width", "height", "depth_format", "color_format", "anti_aliasing", "mip_maps", "generate_mips", "dimension",
+/// "filter_mode", "aniso_level", "wrap_u", "wrap_v", "wrap_w", "file", "path_id"}</c>. Plans that name the same <c>file</c> and
+/// <c>path_id</c> meet one texture, so a scene camera draws into the texture a resource prefab's image shows. The registry
+/// outlives worlds; unloading a world destroys its textures, and a destroyed entry is built again.</summary>
+internal static class PlayerRenderTextures
 {
-    private static RenderTexture PlayerRenderTexture(JsonElement asset)
+    private static readonly Dictionary<(string File, long PathId), RenderTexture> Built = [];
+
+    public static RenderTexture Build(JsonElement asset)
+    {
+        var key = (asset.Str("file"), asset.GetProperty("path_id").GetInt64());
+        lock (Built)
+        {
+            if (Built.TryGetValue(key, out var known) && known) return known;
+            return Built[key] = Create(asset);
+        }
+    }
+
+    private static RenderTexture Create(JsonElement asset)
     {
         var descriptor = new RenderTextureDescriptor(asset.GetProperty("width").GetInt32(), asset.GetProperty("height").GetInt32(),
             (GraphicsFormat)asset.GetProperty("color_format").GetInt32(), (GraphicsFormat)asset.GetProperty("depth_format").GetInt32())

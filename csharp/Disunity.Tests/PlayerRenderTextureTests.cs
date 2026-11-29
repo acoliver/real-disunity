@@ -1,3 +1,4 @@
+using Disunity.Hosting;
 using System.Text.Json.Nodes;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -19,13 +20,14 @@ internal static class PlayerRenderTextureTests
         APlannedTextureCarriesItsValues();
         EveryReferenceMeetsOneObject();
         ATextureThatDidNotPlanFailsNamingTheCause();
+        ASceneCameraMeetsTheResourceTexture();
     });
 
     private static JsonObject Target() => new()
     {
         ["type"] = "RenderTexture", ["name"] = "TimelineRenderTexture", ["width"] = 512, ["height"] = 256, ["depth_format"] = 90, ["color_format"] = 8,
         ["anti_aliasing"] = 4, ["mip_maps"] = true, ["generate_mips"] = false, ["dimension"] = 2, ["filter_mode"] = 2, ["aniso_level"] = 8,
-        ["wrap_u"] = 0, ["wrap_v"] = 1, ["wrap_w"] = 2,
+        ["wrap_u"] = 0, ["wrap_v"] = 1, ["wrap_w"] = 2, ["file"] = "resources.assets", ["path_id"] = 2,
     };
 
     private static JsonObject Slot(string name, int texture) => new()
@@ -84,6 +86,19 @@ internal static class PlayerRenderTextureTests
         Expect.That(holder.failed is null, "an empty field stays null");
         Expect.That(Resources.Load<Texture2D>("ui/materials/timelinerendertexture") is null, "a render texture is not a Texture2D");
         Console.WriteLine("PASS: every reference to a planned render texture meets one object, loadable as a Texture or a RenderTexture");
+    }
+
+    /// <summary>A scene plan that plans the same serialized render texture, here as a camera's target, builds no second
+    /// texture: the camera draws into the one the resources hold.</summary>
+    private static void ASceneCameraMeetsTheResourceTexture()
+    {
+        var camera = PlayerCameraPlanTests.CameraJson(orthographic: false).TrimEnd().TrimEnd('}') + ""","target_texture":0}""";
+        var plan = PlayerCameraPlanTests.Plan(camera).Replace("\"assets\":[]", "\"assets\":[" + Target().ToJsonString() + "]");
+        using var loaded = DisunityHost.LoadScene(plan, new SceneLoadOptions(typeof(PlayerRenderTextureTests).Assembly, _ => []));
+        var resource = Resources.Load<RenderTexture>("ui/materials/timelinerendertexture");
+        Expect.That(resource is not null && ReferenceEquals(loaded.Objects[0].GetComponent<Camera>()!.targetTexture, resource),
+            "a scene camera's target is the render texture the resources hold");
+        Console.WriteLine("PASS: a scene plan's render texture is the resource plan's texture of the same serialized object");
     }
 
     private static void ATextureThatDidNotPlanFailsNamingTheCause()

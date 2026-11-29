@@ -523,7 +523,12 @@ impl ResourcePlanner {
     fn render_texture(&mut self, key: &ObjectKey) -> ResourceAsset {
         let decoded = (self.registry.render_textures.get(key).cloned())
             .unwrap_or_else(|| Err("it was not admitted".to_owned()));
-        plan_render_texture(key, decoded, &mut self.differences)
+        plan_render_texture(
+            &self.registry.files.data_dir,
+            key,
+            decoded,
+            &mut self.differences,
+        )
     }
 
     /// The material `key` as admitted, with its shader and textures planned as assets, or an

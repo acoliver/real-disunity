@@ -97,3 +97,5 @@ mod terrain;
 mod terrain_lender;
 #[path = "game_passes/transfer_readback.rs"]
 mod transfer_readback;
+#[path = "game_passes/window_readback.rs"]
+mod window_readback;

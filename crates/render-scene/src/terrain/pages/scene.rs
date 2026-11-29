@@ -204,7 +204,10 @@ impl ScenePages {
                     device,
                     encoder,
                     &self.cache,
-                    (pending, &image),
+                    capture::ComposedPage {
+                        pending,
+                        image: &image,
+                    },
                 )?;
             } else {
                 self.writer

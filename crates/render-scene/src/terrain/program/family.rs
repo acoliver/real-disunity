@@ -39,6 +39,13 @@ impl Default for FamilyState {
     }
 }
 
+/// The device and submission authority a family's runtime is made from.
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeTarget<'a> {
+    pub device: &'a Device,
+    pub authority: &'a SubmissionAuthority,
+}
+
 /// A family that does not keep its runtime alive.
 #[derive(Clone, Debug)]
 pub(crate) struct WeakFamily(std::rc::Weak<FamilyState>);
@@ -80,7 +87,7 @@ impl Family {
     /// has.
     pub(crate) fn with<R>(
         &self,
-        target: (&Device, &SubmissionAuthority),
+        target: RuntimeTarget<'_>,
         build: impl FnOnce(&mut ProgramRuntime) -> R,
     ) -> R {
         Self::run(&self.0.runtime, target, build)
@@ -90,7 +97,7 @@ impl Family {
     /// has.
     pub(crate) fn with_objects<R>(
         &self,
-        target: (&Device, &SubmissionAuthority),
+        target: RuntimeTarget<'_>,
         build: impl FnOnce(&mut ProgramRuntime) -> R,
     ) -> R {
         Self::run(&self.0.objects, target, build)
@@ -98,7 +105,7 @@ impl Family {
 
     fn run<R>(
         slot: &RefCell<Option<ProgramRuntime>>,
-        (device, authority): (&Device, &SubmissionAuthority),
+        RuntimeTarget { device, authority }: RuntimeTarget<'_>,
         build: impl FnOnce(&mut ProgramRuntime) -> R,
     ) -> R {
         let mut runtime = slot.borrow_mut();

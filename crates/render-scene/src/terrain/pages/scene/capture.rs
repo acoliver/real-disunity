@@ -2,7 +2,7 @@ mod uploads;
 use super::ScenePages;
 use crate::terrain::pages::selection::PageSelection;
 use std::sync::atomic::{AtomicU64, Ordering};
-pub(in crate::terrain::pages) use uploads::CaptureUploads;
+pub(in crate::terrain::pages) use uploads::{CaptureUploads, ComposedPage};
 static NEXT_SCENE: AtomicU64 = AtomicU64::new(1);
 
 /// Exact camera selection and source generation declared by a terrain capture.

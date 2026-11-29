@@ -2,11 +2,27 @@
 use super::FrameRenderer;
 use worldrunner_render_post::{AttachmentView, FeatureDeclaration, FrameError, PassDeclaration};
 
+/// The device that provisions contour resources and the encoder their passes are scheduled
+/// against.
+#[derive(Clone, Copy)]
+pub(crate) struct ContourEncoding<'a> {
+    pub device: &'a wgpu::Device,
+    pub encoder: &'a wgpu::CommandEncoder,
+}
+
+/// The resident scene state and pipelines a frame's contour draw is prepared from, borrowed
+/// read-only (a [`PrefixScene`](super::PrefixScene) borrows the state mutably).
+#[derive(Clone, Copy)]
+pub(crate) struct ContourScene<'a> {
+    pub gpu: &'a crate::draw::SceneGpu,
+    pub pipelines: &'a crate::renderer::ScenePipelines,
+}
+
 impl FrameRenderer {
     pub(crate) fn plan_contours(
         &mut self,
-        gpu: (&wgpu::Device, &wgpu::CommandEncoder),
-        scene: (&crate::draw::SceneGpu, &crate::renderer::ScenePipelines),
+        encoding: ContourEncoding<'_>,
+        scene: ContourScene<'_>,
         frame: &crate::frame::FrameUniform,
         plan: (
             &mut Vec<PassDeclaration>,
@@ -14,16 +30,19 @@ impl FrameRenderer {
             &mut FeatureDeclaration,
         ),
     ) -> Result<Option<crate::draw::ContourDraw>, FrameError> {
-        let (scene, pipelines) = scene;
+        let ContourScene {
+            gpu: scene,
+            pipelines,
+        } = scene;
         let count = scene.contour_member_count();
-        self.provision_contours(gpu.0, count, plan.0)?;
+        self.provision_contours(encoding.device, count, plan.0)?;
         let draw = if count == 0 {
             None
         } else {
             Some(scene.prepare_contours(pipelines, frame)?)
         };
         self.contours
-            .schedule(gpu.1, (self.frame_slot, count), plan)?;
+            .schedule(encoding.encoder, (self.frame_slot, count), plan)?;
         Ok(draw)
     }
 

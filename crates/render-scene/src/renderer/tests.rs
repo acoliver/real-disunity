@@ -8,6 +8,7 @@
 //! group layouts, the vertex attribute locations, the buffer strides, the
 //! entry point names and the WGSL all describe the same program.
 
+use crate::terrain::program::RuntimeTarget;
 use pollster;
 use wgpu::{BufferDescriptor, BufferUsages, Device, ErrorFilter, TextureFormat, TextureUsages};
 
@@ -51,15 +52,19 @@ fn every_pipeline_variant_compiles_against_the_declared_layout() {
     // distinct is `object::program_tests::the_features_of_a_key_name_its_axes_and_are_distinct`.
     let objects = pipelines.object_context();
     let ((), error) = validation_error(device, || {
-        objects
-            .family()
-            .with_objects((device, context.submission()), |runtime| {
+        objects.family().with_objects(
+            RuntimeTarget {
+                device,
+                authority: context.submission(),
+            },
+            |runtime| {
                 for key in PipelineKey::ALL {
                     objects
                         .program(runtime, key, crate::object::layout::GeometryLayout::Static)
                         .unwrap_or_else(|error| panic!("{key:?}: {error}"));
                 }
-            });
+            },
+        );
     });
     assert!(error.is_none(), "the object programs: {error:?}");
 }

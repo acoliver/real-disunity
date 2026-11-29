@@ -65,9 +65,12 @@ fn object_programs_register_for_every_key_in_every_context_with_one_material_lay
     for config in CONFIGS.iter().filter(|config| supported(&context, config)) {
         let built = build(context.device(), config);
         let objects = built.pipelines.object_context();
-        objects
-            .family()
-            .with_objects((context.device(), context.submission()), |runtime| {
+        objects.family().with_objects(
+            crate::terrain::program::RuntimeTarget {
+                device: context.device(),
+                authority: context.submission(),
+            },
+            |runtime| {
                 let mut layout = None;
                 for key in PipelineKey::ALL {
                     let program = objects
@@ -95,7 +98,8 @@ fn object_programs_register_for_every_key_in_every_context_with_one_material_lay
                         config.name
                     );
                 }
-            });
+            },
+        );
     }
 }
 

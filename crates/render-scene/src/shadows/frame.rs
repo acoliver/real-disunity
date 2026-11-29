@@ -308,8 +308,14 @@ impl ShadowWork {
             (scene.depth_mode, card_depth.is_some()),
         )?;
         let contour = scheduler.plan_contours(
-            (context.device(), encoder),
-            (gpu, &scene.selected),
+            crate::compositor::ContourEncoding {
+                device: context.device(),
+                encoder,
+            },
+            crate::compositor::ContourScene {
+                gpu,
+                pipelines: &scene.selected,
+            },
             &scene.frame,
             (
                 &mut schedule.passes,

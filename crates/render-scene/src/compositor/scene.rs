@@ -397,8 +397,11 @@ fn finish_stock_scene<'a>(
 ) -> Result<StockSceneFeature<'a>, FrameError> {
     let mut plan = declare_scene_passes(renderer, device, &draw)?;
     let contour = renderer.plan_contours(
-        (device, encoder),
-        (draw.gpu, &draw.pipelines),
+        super::ContourEncoding { device, encoder },
+        super::ContourScene {
+            gpu: draw.gpu,
+            pipelines: &draw.pipelines,
+        },
         &draw.frame,
         (&mut plan.passes, &mut plan.views, &mut plan.declaration),
     )?;

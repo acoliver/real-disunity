@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use glam::{Quat, UVec2, Vec2};
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, CanvasScale, RectTransform, UiGeometry, UiGraphic,
-    UiTexture, UiVertex, extract_graphics,
+    Canvas, CanvasMode, CanvasRenderer, CanvasScale, RectTransform, UiExtraUv, UiGeometry,
+    UiGraphic, UiTexture, UiVertex, extract_graphics,
 };
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, ObjectHandle, ParentSpace, World, WorldSettings,
@@ -19,6 +19,7 @@ fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
         position: [x, y, 0.],
         uv: [u, v],
         color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
     }
 }
 

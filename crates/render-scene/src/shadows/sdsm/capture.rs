@@ -31,7 +31,8 @@ impl DepthReducer {
     pub fn begin_capture<F: Send + Sync + 'static, E: From<SdsmError>>(
         &self,
         context: &crate::device::GpuContext,
-        contract: (CaptureWrites, WriteKey),
+        writes: CaptureWrites,
+        key: WriteKey,
         input: CaptureInput<F>,
         ticket: ReductionTicket,
         prepass: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications, &F) -> Result<(), E>,
@@ -46,15 +47,11 @@ impl DepthReducer {
         let authority = context.submission();
         let device = context.device();
         let mut pending = None;
-        let prefix =
-            authority.begin_capture(device, contract.0, input, |encoder, edits, frozen| {
-                prepass(encoder, edits, &frozen.frame)?;
-                pending = Some(
-                    self.encode(device, encoder, ticket, contract.1)
-                        .map_err(E::from)?,
-                );
-                Ok(())
-            })?;
+        let prefix = authority.begin_capture(device, writes, input, |encoder, edits, frozen| {
+            prepass(encoder, edits, &frozen.frame)?;
+            pending = Some(self.encode(device, encoder, ticket, key).map_err(E::from)?);
+            Ok(())
+        })?;
         Ok(DepthPrefix {
             prefix,
             pending: pending.expect("successful prefix encoded reduction"),

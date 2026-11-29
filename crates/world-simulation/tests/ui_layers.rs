@@ -34,6 +34,7 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4]) -> UiDraw {
         color: [1.; 4],
         distance_field: None,
         corner_colors: None,
+        extra_uv: Default::default(),
         texture: Some(UiTexture::Image(1)),
         material,
         sorting_layer: 0,

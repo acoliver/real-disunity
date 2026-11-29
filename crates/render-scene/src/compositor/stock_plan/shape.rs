@@ -157,8 +157,8 @@ impl Shape {
     pub(super) fn new(environment: &Environment<'_>, owned: &Owned<'_>) -> Self {
         Self {
             config: environment.config,
-            ssao_requested: environment.requested.0,
-            ssr_requested: environment.requested.1,
+            ssao_requested: environment.ssao_requested,
+            ssr_requested: environment.ssr_requested,
             water: environment.water.map(|water| water.settings.clone()),
             screen: environment.ssao.map(ScreenShape::new),
             overlay_depth: environment.overlay_depth,
@@ -203,16 +203,16 @@ impl Identity {
     pub(super) fn new(
         environment: &Environment<'_>,
         authored: &Authored<'_>,
-        owned: (&Owned<'_>, &[&wgpu::Texture]),
+        owned: &Owned<'_>,
+        bank: &[&wgpu::Texture],
     ) -> Self {
         Self {
             slot: environment.slot,
             supplied: authored.views.iter().map(ViewIdentity::new).collect(),
             owned: owned
-                .0
                 .iter()
                 .map(|(_, texture)| *texture)
-                .chain(owned.1.iter().copied())
+                .chain(bank.iter().copied())
                 .cloned()
                 .collect(),
         }

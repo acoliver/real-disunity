@@ -129,12 +129,6 @@ enum Route {
 }
 
 #[cfg(test)]
-pub(crate) struct StreamingPreparation {
-    pub buffers: Vec<(Buffer, Buffer)>,
-    pub uploads: usize,
-}
-
-#[cfg(test)]
 thread_local! {
     pub(crate) static STREAMING_PREPARATIONS: RefCell<Option<Vec<StreamingPreparation>>> = const { RefCell::new(None) };
 }
@@ -702,20 +696,6 @@ impl SceneGpu {
     pub(crate) fn has_relief(&self) -> bool {
         visibility::has_relief(&self.instances, &self.mesh_selection)
     }
-
-    /// Returns live mesh/material batch counts per pipeline variant.
-    /// Visibility holes can split a batch into several instanced draws.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn batch_counts(&self) -> [usize; 4] {
-        array::from_fn(|index| {
-            self.instances
-                .batches
-                .iter()
-                .filter(|(key, batch)| key.0 % 4 == index && batch.has_instances())
-                .count()
-        })
-    }
 }
 
 use resources::upload_textures;
@@ -724,6 +704,7 @@ mod prepared;
 mod resources;
 mod selection_reuse;
 mod slice_hull;
+pub(crate) use selection_reuse::ShadowCascade;
 pub(crate) use slice_hull::SliceHull;
 #[cfg(test)]
 pub(crate) use slice_hull::UNCULLED as UNCULLED_CASCADES;
@@ -732,6 +713,10 @@ pub(crate) use streaming::casters::CAMERA_CASTERS;
 pub mod source_environment;
 pub use prepared::PreparedScene;
 
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(crate) use test_hooks::StreamingPreparation;
 #[cfg(test)]
 pub(crate) mod tests;
 

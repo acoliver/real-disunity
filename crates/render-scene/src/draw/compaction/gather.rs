@@ -7,6 +7,10 @@ use worldrunner_render_post::PrepareContext;
 
 use super::mirror;
 use super::plan::Run;
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+pub(super) use test_hooks::run_bytes;
 
 pub(super) const SOURCE: &str = include_str!("gather.wgsl");
 
@@ -148,14 +152,6 @@ pub(super) fn write_run_bytes(runs: &[Run], bytes: &mut Vec<u8>) {
     }
 }
 
-/// The run list of [`write_run_bytes`] in a new buffer.
-#[cfg(test)]
-pub(super) fn run_bytes(runs: &[Run]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    write_run_bytes(runs, &mut bytes);
-    bytes
-}
-
 /// One workgroup per run, folded into rows of at most `limit` workgroups.
 pub(super) fn workgroups(runs: u32, limit: u32) -> [u32; 3] {
     assert!(runs > 0, "a gather has at least one run");
@@ -181,7 +177,8 @@ impl Shared {
     pub(super) fn dispatch(
         &self,
         context: &mut PrepareContext<'_>,
-        (scratch, census): (&RefCell<Scratch>, &MemoryCensus),
+        scratch: &RefCell<Scratch>,
+        census: &MemoryCensus,
         runs: &[Run],
         bindings: &Bindings<'_>,
     ) {
@@ -208,18 +205,6 @@ impl Shared {
 }
 
 impl Scratch {
-    /// Bytes of the run list buffer, zero before the first gather.
-    #[cfg(test)]
-    pub fn bytes(&self) -> u64 {
-        self.runs.as_deref().map_or(0, Buffer::size)
-    }
-
-    /// Where the run list bytes live and how much they can hold.
-    #[cfg(test)]
-    pub fn bytes_buffer(&self) -> (usize, usize) {
-        (self.bytes.as_ptr() as usize, self.bytes.capacity())
-    }
-
     fn runs_holding(&mut self, device: &wgpu::Device, census: &MemoryCensus, bytes: u64) -> Buffer {
         if let Some(buffer) = self.runs.as_deref().filter(|buffer| buffer.size() >= bytes) {
             return buffer.clone();

@@ -311,10 +311,6 @@ impl Sky {
         pass.set_bind_group(0, frame, &[]);
         pass.set_bind_group(1, &self.groups[0], &[]);
     }
-    #[cfg(test)]
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup) {
-        self.draw_targets(pass, frame, self.background);
-    }
     pub fn draw_targets(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -400,6 +396,8 @@ fn uniform(settings: &SceneAtmosphere, disc: Option<&SceneCelestialDisc>, dome: 
         .collect()
 }
 
+#[cfg(test)]
+mod test_hooks;
 #[cfg(test)]
 mod tests;
 

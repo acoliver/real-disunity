@@ -5,6 +5,8 @@ use worldrunner_render_plan::{SceneFadeReference, SceneTransform};
 
 use super::span::Span;
 use crate::geometry::{millimeter_to_meter, model_matrix};
+#[cfg(test)]
+mod test_hooks;
 
 /// Relative and absolute parts of the estimate's margin. The intervals widen by a few dozen
 /// units in the last place of an f32 over the arithmetic; 2^-12 is thousands of them.
@@ -61,12 +63,6 @@ impl Anchor {
         }
     }
 
-    /// The middle of the reference point's intervals.
-    #[cfg(test)]
-    pub fn middle(self) -> Vec3 {
-        Vec3::from_array(self.center.map(|span| span.lo * 0.5 + span.hi * 0.5))
-    }
-
     /// Outward bounds of the distance the stock shader measures from `eye`.
     pub(super) fn span(self, eye: Vec3) -> Span {
         let mut eye = eye.to_array().map(Span::point);
@@ -112,11 +108,6 @@ pub(super) struct Estimate {
 }
 
 impl Estimate {
-    #[cfg(test)]
-    pub fn bounds(self) -> [f64; 2] {
-        [self.distance - self.margin, self.distance + self.margin]
-    }
-
     /// The opacity `distance_coverage` returns for the interval, when the interval's place
     /// against the directed `band` settles it: entirely before or after the band, or, for a
     /// terminal fade, far enough past its end that the falling factor clamps to zero.

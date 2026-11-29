@@ -1,6 +1,8 @@
 use worldrunner_render_plan::{SceneObject, SceneTransform};
 
 use super::{InstanceError, InstanceHandle, InstanceWrite, SceneGpu};
+#[cfg(test)]
+mod test_hooks;
 
 impl SceneGpu {
     /// Replaces ordered decal metadata without touching unrelated resident resources.
@@ -295,16 +297,6 @@ impl SceneGpu {
                     candidate.publish();
                 }
             })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn current_frame(&self) -> Option<crate::frame::FrameUniform> {
-        self.frame.get()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
-        &self.frame_buffer
     }
 
     /// Publishes CPU selection state and stages its matching encoder-ordered uniform.

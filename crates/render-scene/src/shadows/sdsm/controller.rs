@@ -11,7 +11,8 @@ use worldrunner_render_gpu::submission::capture::WriteKey;
 pub struct DepthFitting {
     reducer: DepthReducer,
     state: AdoptionState,
-    source: (wgpu::Texture, wgpu::Texture),
+    depth: wgpu::Texture,
+    coverage: wgpu::Texture,
 }
 impl DepthFitting {
     pub fn new(
@@ -23,10 +24,8 @@ impl DepthFitting {
         Ok(Self {
             reducer,
             state: AdoptionState::new(settings)?,
-            source: (
-                source.depth.texture().clone(),
-                source.coverage.texture().clone(),
-            ),
+            depth: source.depth.texture().clone(),
+            coverage: source.coverage.texture().clone(),
         })
     }
     pub fn rebind(
@@ -34,16 +33,14 @@ impl DepthFitting {
         device: &wgpu::Device,
         source: ReductionSources<'_>,
     ) -> Result<bool, SdsmError> {
-        if self.source.0 == *source.depth.texture() && self.source.1 == *source.coverage.texture() {
+        if self.depth == *source.depth.texture() && self.coverage == *source.coverage.texture() {
             return Ok(false);
         }
         let reducer = make_reducer(device, source)?;
         self.state.invalidate();
         self.reducer = reducer;
-        self.source = (
-            source.depth.texture().clone(),
-            source.coverage.texture().clone(),
-        );
+        self.depth = source.depth.texture().clone();
+        self.coverage = source.coverage.texture().clone();
         Ok(true)
     }
     pub fn encode(

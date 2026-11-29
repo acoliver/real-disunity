@@ -58,6 +58,7 @@ fn presentation_conversion_preserves_and_validates_corner_metadata() {
             uv_rect: [0., 0., 1., 1.],
             color: [0.5; 4],
             corner_colors: Some(colors),
+            extra_uv: Default::default(),
             distance_field: None,
             texture: None,
             material: None,

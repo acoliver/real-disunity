@@ -3,6 +3,7 @@
 //! `Load` opaque pass and the water pass run through `encode_frame`. The one check here refuses a
 //! scene whose water differs from the installed water.
 use super::taa_end_to_end_tests::{OUTPUT, Scene, context};
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{
     CameraPose, SceneView, Viewport,
     compositor::{FrameRenderer, attachment},
@@ -150,10 +151,16 @@ pub(super) fn submit_to(
             renderer.encode_frame(
                 device,
                 encoder,
-                (&[opaque], &[color, depth]),
+                PassPlan {
+                    passes: &[opaque],
+                    views: &[color, depth],
+                },
                 None,
                 &mut features,
-                &(prepared, None),
+                FrameInput {
+                    uniform: prepared,
+                    shadow: None,
+                },
             )?;
             Ok::<_, FrameError>(())
         })

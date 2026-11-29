@@ -118,8 +118,12 @@ fn cascades_with(rig: &Rig<'_>, casting: &Casting, replaced: bool) -> Outcome {
                     .gpu
                     .draw_terrain_depth(
                         pass,
-                        (&pipeline, &casting.frames[slot].1),
-                        (index, casting.matrices[slot]),
+                        &pipeline,
+                        &casting.frames[slot].1,
+                        crate::draw::ShadowCascade {
+                            index,
+                            matrix: casting.matrices[slot],
+                        },
                     )
                     .calls;
             })

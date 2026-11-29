@@ -102,7 +102,7 @@ fn water_diffuse_conventions_have_distinct_reused_pipelines() {
     let built = || water.programs.borrow().built();
     let feature = |frame: &FrameUniform, shadow| {
         water
-            .feature(gpu, frame, (0.0, 0), shadow, DepthMode::Independent)
+            .feature(gpu, frame, 0.0, 0, shadow, DepthMode::Independent)
             .unwrap()
     };
     let a = feature(&prepared_frame(false), None);

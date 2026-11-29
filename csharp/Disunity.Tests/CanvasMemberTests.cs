@@ -24,12 +24,48 @@ internal static class CanvasMemberTests
             Console.WriteLine("PASS: Canvas.worldCamera can be set for camera and world space canvases");
             DefaultMode();
             Console.WriteLine("PASS: a canvas added at run time starts in world space and a canvas loaded from a scene keeps its serialized mode");
+            DrivenOverlayRoot();
+            Console.WriteLine("PASS: the canvas update drives a root overlay canvas's transform to its pivot on the screen and its scale factor");
         }
         finally { DisunityHost.UnloadWorld(); }
         FrameEvents();
         Console.WriteLine("PASS: willRenderCanvases follow preWillRenderCanvases once per frame, after LateUpdate");
         ForcedUpdate();
         Console.WriteLine("PASS: ForceUpdateCanvases raises both events and a throwing handler does not stop the next");
+    }
+
+    private static void DrivenOverlayRoot()
+    {
+        var restore = (Screen.width, Screen.height);
+        try
+        {
+            DisunityHost.SetScreen(1280, 720, 96f, 60f);
+            var root = NewCanvas(null, RenderMode.ScreenSpaceOverlay);
+            root.scaleFactor = 0.5f;
+            var rect = (RectTransform)root.transform;
+            rect.pivot = new Vector2(0.25f, 0.5f);
+            rect.localScale = Vector3.zero;
+            var label = DisunityHost.CreateGameObject();
+            label.AddComponent<RectTransform>().SetParent(root.transform, false);
+            var nested = NewCanvas(root.gameObject, RenderMode.ScreenSpaceOverlay);
+            nested.transform.localScale = new Vector3(2f, 2f, 2f);
+            var world = NewCanvas(null, RenderMode.WorldSpace);
+            world.transform.localScale = Vector3.zero;
+            Expect.That(label.transform.lossyScale == Vector3.zero, "a zero root scales its descendants to nothing until the canvas update");
+
+            Canvas.ForceUpdateCanvases();
+            Expect.That(rect.localScale == new Vector3(0.5f, 0.5f, 0.5f), "the root takes the scale factor");
+            Expect.That(rect.localPosition == new Vector3(320f, 360f, 0f), "the root's pivot sits at pivot * screen");
+            Expect.That(rect.localRotation == Quaternion.identity, "the root is not rotated");
+            Expect.That(label.transform.lossyScale == new Vector3(0.5f, 0.5f, 0.5f), "a descendant's lossy scale is the scale factor");
+            Expect.That(nested.transform.localScale == new Vector3(2f, 2f, 2f), "a nested canvas keeps its own transform");
+            Expect.That(world.transform.localScale == Vector3.zero, "a world-space canvas keeps its own transform");
+
+            DisunityHost.SetScreen(640, 480, 96f, 60f);
+            Canvas.ForceUpdateCanvases();
+            Expect.That(rect.localPosition == new Vector3(160f, 240f, 0f), "a resize moves the root with the screen");
+        }
+        finally { DisunityHost.SetScreen(restore.width, restore.height, 96f, 60f); }
     }
 
     private static Canvas NewCanvas(GameObject? parent = null, RenderMode mode = RenderMode.WorldSpace)

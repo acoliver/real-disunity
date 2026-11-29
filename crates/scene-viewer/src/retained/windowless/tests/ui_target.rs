@@ -42,6 +42,7 @@ fn overlay() -> UiOverlay {
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
         corner_colors: None,
+        extra_uv: Default::default(),
         distance_field: None,
         texture: Some(UiTexture::Target(id())),
         material: None,

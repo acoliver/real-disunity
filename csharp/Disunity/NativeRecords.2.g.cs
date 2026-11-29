@@ -703,6 +703,35 @@ namespace Disunity.Native
         ///  The generation of that material's state; zero when `material` is zero.
         /// </summary>
         public ulong material_generation;
+        /// <summary>
+        ///  The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
+        ///  in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
+        ///  `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.
+        /// </summary>
+        public float corner_0_uv0_z;
+        public float corner_0_uv0_w;
+        public float corner_0_uv1_x;
+        public float corner_0_uv1_y;
+        public float corner_0_uv1_z;
+        public float corner_0_uv1_w;
+        public float corner_1_uv0_z;
+        public float corner_1_uv0_w;
+        public float corner_1_uv1_x;
+        public float corner_1_uv1_y;
+        public float corner_1_uv1_z;
+        public float corner_1_uv1_w;
+        public float corner_2_uv0_z;
+        public float corner_2_uv0_w;
+        public float corner_2_uv1_x;
+        public float corner_2_uv1_y;
+        public float corner_2_uv1_z;
+        public float corner_2_uv1_w;
+        public float corner_3_uv0_z;
+        public float corner_3_uv0_w;
+        public float corner_3_uv1_x;
+        public float corner_3_uv1_y;
+        public float corner_3_uv1_z;
+        public float corner_3_uv1_w;
     }
 
 }

@@ -178,13 +178,6 @@ impl MeshSelection {
             .map_or(u64::MAX, |margin| u64::try_from(margin).unwrap_or(u64::MAX))
     }
 
-    #[cfg(test)]
-    pub fn lod(&self, distance_squared: u128, scale_millionths: Option<u32>) -> usize {
-        let mut ceilings = vec![0; self.levels()];
-        self.scaled_ceilings(scale_millionths, &mut ceilings);
-        Self::level(distance_squared, &ceilings)
-    }
-
     /// The distance from the mesh origin to the farthest point of its bounding box, in metres.
     pub(super) fn radius(&self) -> f32 {
         self.bounds.min.abs().max(self.bounds.max.abs()).length()
@@ -224,53 +217,6 @@ impl MeshSelection {
         bounds.expanded(Vec3::splat((6.0 * radius + 7.0 * origin.length()) * scale))
     }
 
-    /// Reference for the cached path in `placement`; tests compare the two bit for bit.
-    #[cfg(test)]
-    fn material_bounds(
-        &self,
-        transform: &SceneTransform,
-        wind: Vec3,
-        curved: Option<Vec3>,
-        impostor: [f32; 3],
-        relief_stretch: f32,
-    ) -> Bounds {
-        self.wind_bounds(transform, wind, curved, [impostor[0], impostor[2]], 0.0)
-            .expanded(Vec3::splat(
-                impostor[2] * model_matrix(transform).x_axis.truncate().length(),
-            ))
-            .expanded(impostor_extent(
-                [0.0, impostor[1]],
-                transform,
-                relief_stretch,
-            ))
-    }
-
-    #[cfg(test)]
-    fn placement_bounds(
-        &self,
-        instances: &Instances,
-        transform: &SceneTransform,
-        material: usize,
-        stretch: f32,
-    ) -> Bounds {
-        let bounds_for = |material: usize| {
-            self.material_bounds(
-                transform,
-                instances.wind_extents[material],
-                instances.curved_wind[material],
-                instances.impostor_extents[material],
-                stretch,
-            )
-        };
-        let mut bounds = bounds_for(material);
-        for slot in self.material_slots.iter().flatten().flatten() {
-            let other = bounds_for(slot.material().raw() as usize);
-            bounds.min = bounds.min.min(other.min);
-            bounds.max = bounds.max.max(other.max);
-        }
-        bounds
-    }
-
     pub fn world_bounds(&self, transform: &SceneTransform) -> Bounds {
         let model = model_matrix(transform);
         let bounds = if let Some(radius) = self.billboard_radius {
@@ -302,31 +248,6 @@ fn scaled_ceiling(ceiling: u128, scale: Option<u32>) -> u128 {
         .checked_mul(scale_squared)
         .and_then(|whole| whole.checked_add(ceiling % UNIT_SQUARED * scale_squared / UNIT_SQUARED))
         .unwrap_or(u128::MAX)
-}
-
-/// The scaled ceiling test before `scaled_ceiling`, kept as its reference.
-#[cfg(test)]
-fn within_ceiling(distance: u128, ceiling: u128, scale: Option<u32>) -> bool {
-    const UNIT_SQUARED: u128 = 1_000_000_000_000;
-    let Some(scale) = scale else {
-        return distance <= ceiling;
-    };
-    let scale_squared = u128::from(scale) * u128::from(scale);
-    // Compare the rational quotients first. Only the remainders need cross
-    // multiplication, bounded by 10^28 even when the squared distances fill u128.
-    match (distance / scale_squared).cmp(&(ceiling / UNIT_SQUARED)) {
-        std::cmp::Ordering::Less => true,
-        std::cmp::Ordering::Greater => false,
-        std::cmp::Ordering::Equal => {
-            (distance % scale_squared) * UNIT_SQUARED <= (ceiling % UNIT_SQUARED) * scale_squared
-        }
-    }
-}
-
-#[cfg(test)]
-fn impostor_extent(extents: [f32; 2], transform: &SceneTransform, stretch: f32) -> Vec3 {
-    let scale = model_matrix(transform).x_axis.truncate().length();
-    Vec3::splat(extents[0] * scale + extents[1] * stretch)
 }
 
 // The longest ray per unit axial depth occurs at a frustum corner.
@@ -502,6 +423,10 @@ pub(super) fn terrain_bounds(vertices: &[u8]) -> Bounds {
     Bounds { min, max }.outward_rounded()
 }
 
+#[cfg(test)]
+mod test_hooks;
+#[cfg(test)]
+use test_hooks::{impostor_extent, within_ceiling};
 #[cfg(test)]
 mod tests;
 

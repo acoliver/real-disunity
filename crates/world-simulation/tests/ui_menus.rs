@@ -232,6 +232,7 @@ fn item_renderer() -> CanvasRenderer {
                     position,
                     uv: [0.; 2],
                     color: [1.; 4],
+                    extra_uv: UiExtraUv::default(),
                 })
                 .to_vec(),
                 vec![0, 1, 2, 0, 2, 3],

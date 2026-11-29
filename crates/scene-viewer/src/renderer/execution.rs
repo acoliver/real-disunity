@@ -105,27 +105,6 @@ impl SurfaceExecution {
             })
         })
     }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn submit_with_completion(
-        &self,
-        ready: ReadyFrame,
-        commands: wgpu::CommandBuffer,
-        context: &GpuContext,
-        register: impl FnOnce(Box<dyn FnOnce() + Send>),
-    ) -> worldrunner_render_gpu::flight::CompletionTicket {
-        let ticket = self.flight.submit_with_completion(
-            ready.admission,
-            context.submission(),
-            [commands],
-            register,
-        );
-        self.window.pre_present_notify();
-        context
-            .queue()
-            .present(ready.frame.surface.expect("surface frame"));
-        ticket
-    }
 }
 
 trait SurfaceOps {
@@ -215,5 +194,7 @@ impl SurfaceOps for NativeSurface<'_> {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod test_hooks;
 #[cfg(test)]
 mod tests;

@@ -11,8 +11,9 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::presentation::extraction::extract_world;
 use worldrunner_world_simulation::presentation::{Camera, Projection};
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasGroup, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiGeometry,
-    UiGraphic, UiLimits, UiMaterial, UiTexture, UiVertex, append_graphics, extract_graphics,
+    Canvas, CanvasGroup, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv,
+    UiGeometry, UiGraphic, UiLimits, UiMaterial, UiTexture, UiVertex, append_graphics,
+    extract_graphics,
 };
 use worldrunner_world_simulation::{
     ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace, UiError, World, WorldSettings,
@@ -25,6 +26,7 @@ fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
         position: [x, y, 0.],
         uv: [u, v],
         color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
     }
 }
 

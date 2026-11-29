@@ -49,6 +49,7 @@ mod water_hit_facing_tests;
 #[path = "water_tests.rs"]
 pub(crate) mod water_tests;
 use super::*;
+use crate::compositor::FrameInput;
 use crate::device::GpuContext;
 use worldrunner_render_post::{PassEntry, Readback, ToneMap};
 
@@ -500,10 +501,16 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
             .encode_frame(
                 context.device(),
                 &mut encoder,
-                (&[opaque.clone()], &[color.clone(), depth.clone()]),
+                PassPlan {
+                    passes: &[opaque.clone()],
+                    views: &[color.clone(), depth.clone()],
+                },
                 None,
                 &mut [],
-                &(frame(), None),
+                FrameInput {
+                    uniform: frame(),
+                    shadow: None,
+                },
             )
             .unwrap();
         encoder.finish().submit().unwrap();
@@ -531,12 +538,9 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
     assert!(matches!(
         renderer.encode_frame(
             context.device(),
-            &mut encoder,
-            (&[opaque], &[color]),
+            &mut encoder, PassPlan { passes: &[opaque], views: &[color] },
             None,
-            &mut [],
-            &(frame(), None)
-        ),
+            &mut [], FrameInput { uniform: frame(), shadow: None }),
         Err(FrameError::AttachmentContract(entry)) if entry == PassEntry::new(PassSlot::Opaque)
     ));
     encoder.finish().submit().unwrap();

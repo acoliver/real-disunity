@@ -15,6 +15,7 @@ mod depth_prefix;
 pub(crate) mod depth_reuse;
 mod environment;
 pub(crate) mod forward_order;
+mod frame_input;
 mod frozen;
 #[cfg(test)]
 mod frozen_tests;
@@ -32,6 +33,8 @@ mod output;
 mod overlay;
 mod overlay_depth;
 pub(crate) mod pass_plan;
+pub use frame_input::FrameInput;
+pub use pass_plan::PassPlan;
 #[cfg(test)]
 pub(crate) mod plan_trace;
 mod programs;
@@ -365,15 +368,6 @@ impl FrameRenderer {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_water(
-        &mut self,
-        context: &crate::device::GpuContext,
-        settings: worldrunner_render_plan::SceneWaterBody,
-    ) -> Result<(), FrameError> {
-        self.install_water_bodies(context.device(), context.submission(), vec![settings])
-    }
-
     /// Installs independent water surfaces in the existing transparent pass.
     /// An empty set leaves the feature disabled. Replacing a resident set requires a rebuild.
     /// Water draws its bodies on a runtime of its own, made from `authority`; every frame it
@@ -442,24 +436,6 @@ impl FrameRenderer {
                     .final_depth
                     .create_view(&wgpu::TextureViewDescriptor::default())
             })
-    }
-    /// Existing pixel-centre linear metre depth and normal coverage for shadow
-    /// statistics. Callers rebind after resize; no additional prepass is allocated.
-    #[cfg(test)]
-    pub(crate) fn depth_statistics_source(
-        &self,
-    ) -> Result<Option<(AttachmentView, AttachmentView)>, FrameError> {
-        use crate::frame::metadata::FrameProduct;
-        self.ssao
-            .as_ref()
-            .map(|source| {
-                let levels = source.passes.depth_levels();
-                Ok((
-                    FrameProduct::linear_depth(0).attachment(levels[0])?,
-                    FrameProduct::normals().attachment(&source.normals)?,
-                ))
-            })
-            .transpose()
     }
 
     pub fn targets(&self) -> &worldrunner_render_post::FrameTargets {
@@ -596,7 +572,8 @@ impl FrameRenderer {
                 water.feature(
                     encoder,
                     frame,
-                    (self.elapsed_seconds, self.frame_slot),
+                    self.elapsed_seconds,
+                    self.frame_slot,
                     shadow,
                     depth,
                 )
@@ -624,24 +601,23 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        plan: (&[PassDeclaration], &[AttachmentView]),
+        plan: PassPlan<'_>,
         head: Option<&dyn worldrunner_render_post::FrameOperations>,
         features: &mut [BorrowedFeature<'_>],
-        input: &(crate::frame::FrameUniform, Option<&wgpu::BindGroup>),
+        input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
         let config = self.targets().config();
-        let (frame, shadow) = *input;
+        let FrameInput {
+            uniform: frame,
+            shadow,
+        } = input;
         self.game_camera
             .set(&FrameCamera::of(&frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
-        let authored_plan = pass_plan::PassPlan {
-            passes: plan.0,
-            views: plan.1,
-        };
-        let listed = self.with_prefix_prepass(encoder, authored_plan)?;
-        let pass_plan::PassPlan { passes, views } = listed
+        let listed = self.with_prefix_prepass(encoder, plan)?;
+        let PassPlan { passes, views } = listed
             .as_ref()
-            .map_or(authored_plan, depth_prefix::ListedPlan::as_plan);
+            .map_or(plan, depth_prefix::ListedPlan::as_plan);
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
         self.publish_game_inputs();
         let depth_mode = if passes
@@ -667,7 +643,8 @@ impl FrameRenderer {
             ssr: self.ssr.as_ref(),
             water: self.game.replaces.stock_water(self.water.as_ref()),
             velocity: self.chain.targets().velocity_texture().cloned(),
-            requested: (self.ssao_requested, self.ssr_requested),
+            ssao_requested: self.ssao_requested,
+            ssr_requested: self.ssr_requested,
             overlay_depth: self.overlay.needs_depth(),
             shadow: shadow.is_some(),
         };
@@ -800,3 +777,5 @@ mod post_tests;
 #[cfg(test)]
 #[path = "compositor_repeated_opaque_tests.rs"]
 mod repeated_opaque_tests;
+#[cfg(test)]
+mod test_hooks;

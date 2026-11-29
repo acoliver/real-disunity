@@ -3,6 +3,7 @@
 //! are those of that pass's own entry, so two Opaque entries with different layouts both
 //! encode.
 use super::{FrameRenderer, attachment};
+use crate::compositor::{FrameInput, PassPlan};
 use crate::{CameraPose, SceneView, Viewport, device::GpuContext, frame::FrameUniform};
 use std::{cell::RefCell, rc::Rc};
 use worldrunner_render_gpu::submission::PrepareError;
@@ -122,10 +123,16 @@ fn encode_two_opaque_entries(
             renderer.encode_frame(
                 device,
                 encoder,
-                (&[first, next], &views),
+                PassPlan {
+                    passes: &[first, next],
+                    views: &views,
+                },
                 None,
                 &mut features,
-                &(prepared, None),
+                FrameInput {
+                    uniform: prepared,
+                    shadow: None,
+                },
             )
         })
         .map_err(|error| match error {

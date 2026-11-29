@@ -9,7 +9,7 @@ mod types;
 pub use types::*;
 
 use super::{
-    FontBook, UiError, UiTexture,
+    FontBook, UiError, UiExtraUv, UiTexture,
     presentation::{UiDraw, UiDrawKind, UiPresentation},
 };
 use glam::{UVec2, Vec2};
@@ -198,6 +198,7 @@ impl<'fonts> UiDrawList<'fonts> {
             corners,
             uv_rect,
             color: self.effective(color),
+            extra_uv: [UiExtraUv::default(); 4],
             corner_colors: None,
             distance_field: None,
             texture,

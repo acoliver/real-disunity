@@ -14,6 +14,7 @@ fn triangle_copy_out(depth_test: bool) {
         kind: UiDrawKind::Graphic,
         depth_test,
         corner_colors: None,
+        extra_uv: Default::default(),
         distance_field: None,
         triangle_uv: Some([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]]),
         corners: [
@@ -121,6 +122,7 @@ fn snapshot_draw(order: i32, hierarchy: usize) -> UiDraw {
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
+        extra_uv: Default::default(),
         distance_field: None,
         triangle_uv: None,
         corners: [[0.; 3]; 4],
@@ -283,7 +285,7 @@ fn metadata_colors(meta: DisunityUiDraw) -> [[f32; 4]; 4] {
 #[test]
 fn distance_metadata_keeps_its_layout_at_revision_12() {
     use std::mem::{align_of, offset_of, size_of};
-    assert_eq!(size_of::<DisunityUiDraw>(), 176);
+    assert_eq!(size_of::<DisunityUiDraw>(), 272);
     assert_eq!(align_of::<DisunityUiDraw>(), 8);
     assert_eq!(offset_of!(DisunityUiDraw, distance_mode), 124);
     assert_eq!(offset_of!(DisunityUiDraw, distance_spread), 128);
@@ -293,6 +295,43 @@ fn distance_metadata_keeps_its_layout_at_revision_12() {
     assert_eq!(offset_of!(DisunityUiDraw, texture_kind), 152);
     assert_eq!(offset_of!(DisunityUiDraw, material), 160);
     assert_eq!(offset_of!(DisunityUiDraw, material_generation), 168);
+    assert_eq!(offset_of!(DisunityUiDraw, corner_0_uv0_z), 176);
+    assert_eq!(offset_of!(DisunityUiDraw, corner_3_uv1_w), 268);
+}
+
+#[test]
+fn extra_texture_coordinates_encode_per_corner_and_must_be_finite() {
+    use worldrunner_world_simulation::ui::UiExtraUv;
+    let mut draw = snapshot_draw(0, 0);
+    draw.extra_uv = [
+        UiExtraUv {
+            uv0_zw: [0.5, 1.5],
+            uv1: [2.5, 3.5, 4.5, 5.5],
+        },
+        UiExtraUv::default(),
+        UiExtraUv::default(),
+        UiExtraUv {
+            uv0_zw: [6.5, 7.5],
+            uv1: [8.5, 9.5, 10.5, 11.5],
+        },
+    ];
+    assert!(validate_draw(&draw, None).is_ok());
+    let meta = encode_metadata(&draw);
+    assert_eq!([meta.corner_0_uv0_z, meta.corner_0_uv0_w], [0.5, 1.5]);
+    assert_eq!(
+        [
+            meta.corner_0_uv1_x,
+            meta.corner_0_uv1_y,
+            meta.corner_0_uv1_z,
+            meta.corner_0_uv1_w
+        ],
+        [2.5, 3.5, 4.5, 5.5]
+    );
+    assert_eq!(meta.corner_1_uv1_x, 0.);
+    assert_eq!([meta.corner_3_uv0_z, meta.corner_3_uv0_w], [6.5, 7.5]);
+    assert_eq!(meta.corner_3_uv1_w, 11.5);
+    draw.extra_uv[2].uv1[2] = f32::NAN;
+    assert!(validate_draw(&draw, None).is_err());
 }
 
 #[test]

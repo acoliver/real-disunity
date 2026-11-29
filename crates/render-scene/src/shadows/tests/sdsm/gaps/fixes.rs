@@ -69,7 +69,8 @@ fn gpu_sdsm_capture_interval_matches_cascade_construction() {
         let prefix = reducer
             .begin_capture(
                 &context,
-                (CaptureWrites::new([key], [], []).unwrap(), key),
+                CaptureWrites::new([key], [], []).unwrap(),
+                key,
                 interval_input(range),
                 state.ticket(0),
                 |_, _, ()| Ok::<_, crate::shadows::sdsm::SdsmError>(()),

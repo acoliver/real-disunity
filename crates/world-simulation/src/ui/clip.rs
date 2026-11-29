@@ -1,5 +1,6 @@
 //! Rect clipping of a canvas renderer's quads. The clip rectangle is given in the space of the
 //! root canvas (x, y, width, height); a quad is clipped there, before its corners become pixels.
+use super::UiExtraUv;
 use glam::{Mat4, Vec2, Vec3};
 
 /// How far from the extreme of its bounding box a corner may be and still count as on that
@@ -22,8 +23,9 @@ pub(crate) enum Clipped {
     Whole,
     /// No part of the quad is inside the rectangle.
     Outside,
-    /// The part inside the rectangle: world corners and texture rectangle.
-    Cut([Vec3; 4], [f32; 4]),
+    /// The part inside the rectangle: world corners, texture rectangle and the extra texture
+    /// coordinates of each corner.
+    Cut([Vec3; 4], [f32; 4], [UiExtraUv; 4]),
 }
 
 /// The bounding box of four canvas-space corners that form an axis aligned rectangle, and where
@@ -50,9 +52,15 @@ impl CanvasClip {
         })
     }
 
-    /// Clips the quad with the world corners `world` and texture rectangle `uv_rect` (as
-    /// `UiGraphicQuad::uv_rect`). A quad that is not axis aligned in canvas space is kept whole.
-    pub(crate) fn clip(&self, world: [Vec3; 4], uv_rect: [f32; 4]) -> Clipped {
+    /// Clips the quad with the world corners `world`, texture rectangle `uv_rect` (as
+    /// `UiGraphicQuad::uv_rect`) and extra texture coordinates `extra_uv` at the corners. A quad
+    /// that is not axis aligned in canvas space is kept whole.
+    pub(crate) fn clip(
+        &self,
+        world: [Vec3; 4],
+        uv_rect: [f32; 4],
+        extra_uv: [UiExtraUv; 4],
+    ) -> Clipped {
         let canvas = world.map(|p| self.canvas_from_world.transform_point3(p));
         let Some(frame) = Frame::of(&canvas.map(Vec3::truncate)) else {
             return Clipped::Whole;
@@ -70,7 +78,11 @@ impl CanvasClip {
             self.world_from_canvas
                 .transform_point3(kept[i].extend(canvas[i].z))
         });
-        Clipped::Cut(corners, frame.texture_rect(&kept, uv_rect))
+        Clipped::Cut(
+            corners,
+            frame.texture_rect(&kept, uv_rect),
+            frame.extra_uv(&kept, extra_uv),
+        )
     }
 }
 
@@ -105,6 +117,18 @@ impl Frame {
             self.blend(columns, at(2)),
             self.blend(rows, at(0)),
         ]
+    }
+
+    /// The extra texture coordinates of the kept corners, each the blend of the original corners'
+    /// at its place in the original box, component by component.
+    fn extra_uv(&self, kept: &[Vec2; 4], extra_uv: [UiExtraUv; 4]) -> [UiExtraUv; 4] {
+        let values = extra_uv.map(UiExtraUv::to_array);
+        std::array::from_fn(|corner| {
+            let place = (kept[corner] - self.min) / (self.max - self.min);
+            UiExtraUv::from_array(std::array::from_fn(|component| {
+                self.blend(values.map(|value| value[component]), place)
+            }))
+        })
     }
 
     /// Bilinear blend of one value per original corner at `place`, a fraction of the box.

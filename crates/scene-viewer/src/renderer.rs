@@ -71,46 +71,6 @@ struct PlainScene {
 }
 
 impl Renderer {
-    #[cfg(all(test, target_os = "linux"))]
-    pub async fn new(
-        display: OwnedDisplayHandle,
-        window: Arc<Window>,
-        scene: &RenderScene,
-        shadows: Option<DirectionalShadowSettings>,
-        profile: crate::FrameProfile,
-        startup: Startup,
-    ) -> Result<Self, ViewerError> {
-        Self::surface(display, window, None, |_, _, _| {
-            Ok(Resolved {
-                scene: std::borrow::Cow::Borrowed(scene),
-                shadows,
-                profile,
-                startup,
-            })
-        })
-        .await
-    }
-
-    /// As [`Self::new`] with no shadows and the clamped HDR test profile, on a device made before
-    /// the window.
-    #[cfg(all(test, target_os = "linux"))]
-    pub async fn new_shared(
-        display: OwnedDisplayHandle,
-        window: Arc<Window>,
-        scene: &RenderScene,
-        shared: Shared,
-    ) -> Result<Self, ViewerError> {
-        Self::surface(display, window, Some(shared), |_, _, _| {
-            Ok(Resolved {
-                scene: std::borrow::Cow::Borrowed(scene),
-                shadows: None,
-                profile: crate::tests::CLAMP,
-                startup: 2.into(),
-            })
-        })
-        .await
-    }
-
     /// A renderer for the window of `host`, whose initial scene and options decide the startup.
     pub async fn from_host(
         display: OwnedDisplayHandle,
@@ -240,17 +200,6 @@ impl Renderer {
     /// is polled, so call this after [`Self::poll`].
     pub(crate) fn frame_slot_free(&self) -> bool {
         self.execution.flight().has_free_slot()
-    }
-
-    /// Draws `view` with no host. Admission and completion progress never wait for GPU work on the
-    /// event thread. Only the Linux window tests (`mod tests`) draw without a host.
-    #[cfg(all(test, target_os = "linux"))]
-    pub fn render(&mut self, view: &SceneView) -> Result<bool, ViewerError> {
-        let Some(ready) = self.acquire_render_frame()? else {
-            return Ok(false);
-        };
-        self.draw_admitted(ready, view, None)?;
-        Ok(true)
     }
 
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission
@@ -519,21 +468,6 @@ impl Resident {
         Ok(())
     }
 
-    #[cfg(test)]
-    fn new(
-        context: &GpuContext,
-        scene: &RenderScene,
-        shadows: Option<DirectionalShadowSettings>,
-        profile: crate::FrameProfile,
-    ) -> Result<Self, ViewerError> {
-        Self::from_prepared(
-            context,
-            worldrunner_render_scene::draw::PreparedScene::new(scene)?,
-            shadows,
-            profile,
-        )
-    }
-
     fn from_prepared(
         context: &GpuContext,
         prepared: worldrunner_render_scene::draw::PreparedScene,
@@ -731,3 +665,5 @@ mod adapter_frame_tests;
 
 #[cfg(test)]
 mod adapter_content_tests;
+#[cfg(test)]
+mod test_hooks;

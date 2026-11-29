@@ -408,7 +408,8 @@ fn taa_configuration(resolve: PostResolve) -> RendererConfiguration {
     RendererConfiguration {
         frame: FrameConfig::new([TARGET, TARGET], HDR, 1),
         output_format: COLOR_FORMAT,
-        hdr: (1.0, ToneMap::Reinhard),
+        exposure: 1.0,
+        tone_map: ToneMap::Reinhard,
         post: HdrPostSettings {
             resolve,
             ..HdrPostSettings::default()

@@ -85,7 +85,8 @@ fn select_frame(
     with_placements(
         instances,
         meshes,
-        (views.eye_millimeters, views.fade_eye),
+        views.eye_millimeters,
+        views.fade_eye,
         &std::cell::RefCell::default(),
         |placements| {
             placements.select_each(
@@ -290,7 +291,8 @@ fn views_that_admit_nothing_or_scenes_without_placements_select_nothing_on_any_t
         with_placements(
             &instances,
             &meshes,
-            (frame.eye_millimeters, frame.fade_eye),
+            frame.eye_millimeters,
+            frame.fade_eye,
             &std::cell::RefCell::default(),
             |placements| {
                 placements.select_each(&mut [], threads);

@@ -63,7 +63,8 @@ fn configure_hdr(
     let exposure = effects.map_or(1.0, |effects| {
         f64::from(effects.grading().exposure_micro) / 1_000_000.0
     });
-    settings.hdr = (exposure, tone_map);
+    settings.exposure = exposure;
+    settings.tone_map = tone_map;
     settings.post = effects
         .map(worldrunner_render_scene::post_settings)
         .transpose()?

@@ -517,7 +517,7 @@ impl StripFrame {
         let found = {
             let parts = self.parts.lock().unwrap();
             let draws = parts.draws.as_ref().expect("a kept draw");
-            light_target.sampled_match(("light", &draws.light), context, &binds())?
+            light_target.sampled_match("light", &draws.light, context, &binds())?
         };
         self.knobs.lock().unwrap().matches.push(found);
         Ok(found == SampledMatch::Current)
@@ -566,7 +566,7 @@ impl PreparedFeature for StripFrame {
                 || self.kept_light_is_current(context, &light_target)?);
         if !reuse {
             let draws = self.prepare_draws(context, substitute == Substitute::Always)?;
-            light_target.admit_reads(("light", &draws.light), context, &binds())?;
+            light_target.admit_reads("light", &draws.light, context, &binds())?;
             self.parts.lock().unwrap().draws = Some(draws);
         }
         let stats = self.parts.lock().unwrap().runtime.stats();

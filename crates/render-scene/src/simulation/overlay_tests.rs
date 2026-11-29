@@ -24,6 +24,7 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> Ui
         color: [1.; 4],
         distance_field: None,
         corner_colors: None,
+        extra_uv: Default::default(),
         texture: material.map(|_| UiTexture::Image(9)),
         material,
         sorting_layer: 3,

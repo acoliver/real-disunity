@@ -3,8 +3,8 @@ mod ui_font;
 
 use std::sync::Arc;
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, TextRun, UiGeometry, UiLimits,
-    UiVertex,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, TextRun, UiExtraUv, UiGeometry,
+    UiLimits, UiVertex,
     contribution::extract_ui,
     presentation::{UiDrawKind, UiPresentation},
 };
@@ -46,6 +46,7 @@ fn graphic(world: &mut World, object: ObjectHandle, clip: Option<[f32; 4]>) {
         position: [x, y, 0.],
         uv: [0., 0.],
         color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
     });
     let geometry = UiGeometry::new(vertices.to_vec(), vec![0, 1, 2, 0, 2, 3]).unwrap();
     world

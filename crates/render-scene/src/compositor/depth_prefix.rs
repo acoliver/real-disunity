@@ -13,8 +13,8 @@ use worldrunner_render_post::PassSlot;
 /// A frame's pass list and the views it attaches.
 type ListedPlan = (Vec<PassDeclaration>, Vec<AttachmentView>);
 
-/// The scene a depth prefix is drawn from: its resident GPU state and the pipelines the suffix
-/// draws with.
+/// The scene a frame is drawn from: its resident GPU state and the pipelines its draws select
+/// from. A depth prefix draws its suffix with them.
 pub struct PrefixScene<'a> {
     pub gpu: &'a mut crate::draw::SceneGpu,
     pub pipelines: &'a crate::renderer::ScenePipelines,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::draw::TerrainGeometryStatistics;
 use crate::test_support::upload_scene;
 
@@ -108,7 +109,10 @@ fn geometry_observations_budget_limit_and_cancellation_preserve_submission() {
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &target.color_attachment(),
                 depth: &target.depth_attachment(),

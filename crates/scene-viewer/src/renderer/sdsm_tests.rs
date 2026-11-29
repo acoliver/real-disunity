@@ -268,7 +268,11 @@ fn render_frame(
                 &view,
                 &presentation.targets,
                 presentation.scheduler.encoding(),
-                (frame.0, frame.1, &[])
+                worldrunner_render_scene::shadows::sdsm::HostFrame {
+                    source_frame: frame.0,
+                    same_frame_capture: frame.1,
+                    terms: &[],
+                }
             )
             .unwrap()
     );

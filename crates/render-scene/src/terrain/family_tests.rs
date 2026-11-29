@@ -5,6 +5,7 @@
 //! it prepared for the runtime that drew it first, so each draw has to find or make what its own
 //! runtime needs, whatever drew the scene before it.
 
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{RenderScene, SceneSsr};
@@ -136,7 +137,10 @@ fn render(
             .encode_scene(
                 context.device(),
                 &mut encoder,
-                (&mut *gpu, pipelines),
+                PrefixScene {
+                    gpu: &mut *gpu,
+                    pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

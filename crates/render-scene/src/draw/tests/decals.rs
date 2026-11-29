@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use glam::Vec3;
 use worldrunner_render_plan::{SceneDecal, SceneDecalAxis, SceneDecalReceivers, TexelFormat};
@@ -140,7 +141,7 @@ pub(super) fn capture_with_renderer(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

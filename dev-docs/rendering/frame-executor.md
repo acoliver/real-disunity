@@ -33,7 +33,7 @@ for frame in frames {
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     renderer.encoding().encode_scene(
         context.device(), &mut encoder,
-        (&mut scene, &pipelines),
+        worldrunner_render_scene::compositor::PrefixScene { gpu: &mut scene, pipelines: &pipelines },
         worldrunner_render_scene::compositor::ColorDepth {
             color: &target.color_attachment(),
             depth: &target.depth_attachment(),

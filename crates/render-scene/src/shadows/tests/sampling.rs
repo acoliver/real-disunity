@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::offscreen::OffscreenTarget;
 
 fn with_objects(source: &RenderScene, objects: Vec<SceneObject>) -> RenderScene {
@@ -127,7 +128,10 @@ fn render(
             renderer.encode_with(
                 context,
                 &view(),
-                (&target.color_attachment(), &target.depth_attachment()),
+                ColorDepth {
+                    color: &target.color_attachment(),
+                    depth: &target.depth_attachment(),
+                },
                 encoder,
                 scheduler,
             )?;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::compositor::terms::{CaptureTerm, TermCapture};
 use crate::draw::PreparedScene;
 use crate::offscreen::LinearRgbaImage;
@@ -45,7 +46,10 @@ fn check_scene(context: &GpuContext, terrain: bool) {
             renderer.encode_with(
                 context,
                 &view,
-                (&color_view, &depth_view),
+                ColorDepth {
+                    color: &color_view,
+                    depth: &depth_view,
+                },
                 encoder,
                 &mut scheduler,
             )?;

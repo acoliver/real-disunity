@@ -1,5 +1,6 @@
 //! Relief frames keep independent metadata, then restore sharing on a later ordinary frame.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
@@ -155,7 +156,10 @@ fn gpu_relief_ordinary_relief_retains_depth_without_draining_or_rebudgeting() {
             .encode_scene(
                 device,
                 &mut encoder,
-                (gpu, &pipelines),
+                PrefixScene {
+                    gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &scene_depth,

@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use worldrunner::scene::gpu::{
-    SceneView, draw::SceneGpu, dynamic::DynamicQuad, frame::FrameUniform,
+    SceneView, compositor::PrefixScene, draw::SceneGpu, dynamic::DynamicQuad, frame::FrameUniform,
     offscreen::OffscreenTarget, renderer::ScenePipelines,
 };
 
@@ -153,7 +153,10 @@ impl Fixture {
                 resident::encode(
                     context.device(),
                     encoder,
-                    (&mut self.scene, &self.pipelines),
+                    PrefixScene {
+                        gpu: &mut self.scene,
+                        pipelines: &self.pipelines,
+                    },
                     (self.chain.targets().scene(), depth.depth_view()),
                     &frame,
                 )

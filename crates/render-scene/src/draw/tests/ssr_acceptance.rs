@@ -58,6 +58,7 @@ fn gpu_scalar(value: usize) -> f32 {
 
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{
     SceneEnvironmentConsumers, SceneSsr, SceneWaterBody, SceneWaterSettings, SceneWaterSurface,
@@ -239,7 +240,10 @@ fn render_selected_environment(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, &pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

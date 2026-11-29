@@ -4,6 +4,7 @@
 //! instance transform between frames. The camera is fixed, so the previous unjittered
 //! view-projection is the current one and only the instance motion contributes.
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::SceneTransform;
 
@@ -116,7 +117,10 @@ impl Moving {
             .encode_scene(
                 device,
                 &mut encoder,
-                (&mut self.gpu, &self.pipelines),
+                PrefixScene {
+                    gpu: &mut self.gpu,
+                    pipelines: &self.pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &self.color,
                     depth: &self.depth,

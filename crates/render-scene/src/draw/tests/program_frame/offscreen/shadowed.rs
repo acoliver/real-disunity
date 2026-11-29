@@ -2,6 +2,7 @@
 //! through the shadowed path, so that path takes the admitted operations and runs them in the
 //! frame's one submission, as the plain path does.
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::shadows::{DirectionalShadowSettings, ShadowedScene};
@@ -65,7 +66,10 @@ fn the_shadowed_path_runs_the_players_offscreen_work_in_the_frames_one_submissio
         .encode_shadowed(
             &fixture.context,
             &super::super::rig::view(),
-            (&color, &depth),
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
             &mut recording,
             &mut scene,
         )

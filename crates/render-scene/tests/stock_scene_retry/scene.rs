@@ -1,6 +1,7 @@
 use super::fixture;
 use worldrunner_render_plan::RenderScene;
 use worldrunner_render_post::{AttachmentView, FrameError, ResourceRef, ToneMap, color_texture};
+use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::{
     compositor::{FeatureTarget, FrameRenderer},
@@ -94,7 +95,10 @@ impl Scene {
         self.frame.encoding().encode_scene(
             context.device(),
             &mut encoder,
-            (&mut self.gpu, &self.pipelines),
+            PrefixScene {
+                gpu: &mut self.gpu,
+                pipelines: &self.pipelines,
+            },
             worldrunner_render_scene::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

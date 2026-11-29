@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::compositor::FrameRenderer;
+use crate::compositor::PrefixScene;
 use crate::scene_metadata::{MetadataOutput, SceneMetadata};
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{SceneDecal, SceneSsr, SceneTint};
@@ -137,7 +138,10 @@ fn draw_with(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (&mut gpu, pipelines),
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

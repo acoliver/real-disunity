@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 
 #[test]
@@ -101,7 +102,10 @@ fn composed_capture(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (scene, pipelines),
+            PrefixScene {
+                gpu: scene,
+                pipelines,
+            },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

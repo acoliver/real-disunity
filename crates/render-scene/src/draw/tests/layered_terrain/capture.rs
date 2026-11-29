@@ -1,4 +1,5 @@
 use super::*;
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use crate::{compositor::FrameRenderer, offscreen::OffscreenTarget};
 use worldrunner_render_gpu::submission::capture::CaptureWrites;
@@ -72,7 +73,10 @@ fn capture(
             renderer.encoding().encode_scene(
                 device,
                 encoder,
-                (&mut *gpu, pipelines),
+                PrefixScene {
+                    gpu: &mut *gpu,
+                    pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -90,7 +94,10 @@ fn capture(
                 renderer.encoding().encode_scene(
                     device,
                     encoder,
-                    (&mut *gpu, pipelines),
+                    PrefixScene {
+                        gpu: &mut *gpu,
+                        pipelines,
+                    },
                     crate::compositor::ColorDepth {
                         color: &color,
                         depth: &depth,

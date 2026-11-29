@@ -26,7 +26,10 @@ pub fn capture(
             resident::encode(
                 context.device(),
                 encoder,
-                (scene, pipelines),
+                gpu::compositor::PrefixScene {
+                    gpu: scene,
+                    pipelines,
+                },
                 (target.color_view(), target.depth_view()),
                 &frame,
             )

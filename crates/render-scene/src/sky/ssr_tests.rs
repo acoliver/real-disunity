@@ -1,4 +1,5 @@
 use super::scene_tests::{base_effects, quad, scene, view};
+use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
 use crate::{compositor::FrameRenderer, device::GpuContext, renderer::ScenePipelines};
 use worldrunner_render_plan::*;
@@ -82,7 +83,10 @@ fn render(reflections: bool, velocity: bool) -> Vec<u8> {
             renderer.encoding().encode_scene(
                 device,
                 encoder,
-                (&mut gpu, &selected),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &selected,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,

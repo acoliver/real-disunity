@@ -1,4 +1,6 @@
 use super::scene_tests::*;
+use crate::compositor::ColorDepth;
+use crate::compositor::PrefixScene;
 use crate::draw::PreparedScene;
 use crate::shadows::ShadowedTarget;
 use crate::test_support::upload_scene;
@@ -58,7 +60,10 @@ fn capture_celestial_target(
             .encode_scene(
                 device,
                 encoder,
-                (&mut gpu, &pipelines),
+                PrefixScene {
+                    gpu: &mut gpu,
+                    pipelines: &pipelines,
+                },
                 crate::compositor::ColorDepth {
                     color: &color,
                     depth: &depth,
@@ -165,8 +170,17 @@ fn shadowed_scene_schedules_celestial_visibility_without_touching_scene_depth() 
         let depth =
             AttachmentView::new(ResourceRef::new("shadow acceptance depth"), depth.texture())
                 .unwrap();
-        gpu.encode_with(&context, &view(), (&color, &depth), encoder, &mut scheduler)
-            .unwrap();
+        gpu.encode_with(
+            &context,
+            &view(),
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            encoder,
+            &mut scheduler,
+        )
+        .unwrap();
     });
     assert_eq!(
         image.rgb(4).map(f32::to_bits),

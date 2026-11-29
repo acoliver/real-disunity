@@ -1,5 +1,6 @@
 //! Shadow receivers must agree across independent and prepass-owned depth.
 use super::*;
+use crate::compositor::ColorDepth;
 use crate::compositor::FrameRenderer;
 use crate::draw::PreparedScene;
 use crate::scene_metadata::receiver::ReceiverReference;
@@ -251,7 +252,16 @@ fn capture(
     .unwrap();
     let mut encoder = context.submission().begin(context.device()).unwrap();
     renderer
-        .encode_with(context, view, (&color, &depth), &mut encoder, &mut frame)
+        .encode_with(
+            context,
+            view,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            &mut encoder,
+            &mut frame,
+        )
         .unwrap();
     assert_eq!(
         frame.forward_depth(&renderer.gpu, &depth),

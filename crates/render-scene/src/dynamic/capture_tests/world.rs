@@ -1,6 +1,7 @@
 //! Native world contributions, which reach the dynamic path as sprites and as UI glyphs, drawn
 //! through the frame renderer's scene entry point.
 
+use crate::compositor::PrefixScene;
 use glam::Vec3;
 use worldrunner_render_plan::simulation::SpriteTextures;
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef};
@@ -165,7 +166,7 @@ fn compositor(
         .encode_scene(
             context.device(),
             &mut encoder,
-            (gpu, pipelines),
+            PrefixScene { gpu, pipelines },
             crate::compositor::ColorDepth {
                 color: &color,
                 depth: &depth,

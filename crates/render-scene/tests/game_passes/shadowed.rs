@@ -21,8 +21,10 @@ use worldrunner_render_program::runtime::{
     GraphicsProgram, Import, ImportedDraw, ImportedGeometry, PreparedProgramDraw, ProgramRuntime,
 };
 use worldrunner_render_program::state::RasterState;
+use worldrunner_render_scene::compositor::ColorDepth;
 use worldrunner_render_scene::draw::PreparedScene;
 use worldrunner_render_scene::shadows::ShadowedTarget;
+use worldrunner_render_scene::shadows::sdsm::HostFrame;
 use worldrunner_render_scene::{
     compositor::{
         ColorOutput, FrameCameraHandle, GameBuild, GameFeatureFactory, GamePassSpec, GamePasses,
@@ -484,8 +486,15 @@ pub(super) fn capture_fit(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) 
         .render_depth_fitted(
             &rig.context,
             &view(SIZE),
-            (&color, &depth),
-            (Some(frame), true, &[]),
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            HostFrame {
+                source_frame: Some(frame),
+                same_frame_capture: true,
+                terms: &[],
+            },
             scene,
         )
         .unwrap_or_else(|error| panic!("capture of frame {frame}: {error:?}"));

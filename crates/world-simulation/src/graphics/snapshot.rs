@@ -50,6 +50,8 @@ pub struct RendererView {
     /// The identity of the mesh contents, the one the host reads them by.
     pub mesh: u64,
     pub layer: u32,
+    /// The renderer's rendering-layer mask, independent of its ordinary object layer.
+    pub rendering_layer_mask: u32,
     /// The renderer's shadow casting mode: 0 casts no shadow, 1 casts, 2 casts from both sides and 3
     /// casts and is not otherwise drawn.
     pub shadow_casting_mode: u32,
@@ -412,6 +414,7 @@ fn renderer_view(
         local_to_world: placement.to_cols_array(),
         mesh,
         layer,
+        rendering_layer_mask: renderer.rendering_layer_mask,
         shadow_casting_mode: renderer.shadow_casting_mode,
         materials: (0..slots)
             .map(|slot| {

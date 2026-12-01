@@ -58,6 +58,9 @@ pub struct ScenePlan {
     /// only when the player's tag manager lists some; a project plan leaves the list empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sorting_layers: Vec<PlanSortingLayer>,
+    /// Rendering-layer names by mask bit index. Only player scene plans carry them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rendering_layers: Vec<String>,
     /// The scene's ambient light and default reflection, from the render settings of a player
     /// scene that has them. Project plans and prefab plans carry none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -388,6 +391,7 @@ pub fn plan_scene(project: &Project, path: &Path) -> Result<ScenePlan, PlanError
         axes: input_axes(project)?,
         layers: Vec::new(),
         sorting_layers: Vec::new(),
+        rendering_layers: Vec::new(),
         environment: None,
         differences: Vec::new(),
     })

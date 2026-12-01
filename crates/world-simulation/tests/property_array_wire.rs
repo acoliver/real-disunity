@@ -114,10 +114,10 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_twenty_two_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 22);
+fn the_version_is_twenty_three_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 23);
     for old in [
-        4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21_u32,
+        4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22_u32,
     ] {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());
@@ -201,6 +201,7 @@ fn every_location() -> GraphicsSnapshot {
         local_to_world: [0.0; 16],
         mesh: 5,
         layer: 0,
+        rendering_layer_mask: 1,
         shadow_casting_mode: 1,
         materials: vec![None],
         render_queue: None,

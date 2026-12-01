@@ -43,13 +43,41 @@ pub(super) fn placed(
     placed_casting(world, place, materials, (queue, 1));
 }
 
-/// Like [`placed`], with the render queue and the shadow casting mode (0 off, 1 on, 2 two-sided,
-/// 3 shadows only) of the renderer.
+/// A renderer with the given rendering-layer mask.
+pub(super) fn placed_with_rendering_mask(
+    world: &mut World,
+    place: (u64, u8, Vec3),
+    materials: &[MaterialId],
+    queue: Option<i32>,
+    rendering_layer_mask: u32,
+) {
+    placed_casting_with_rendering_mask(world, place, materials, queue, 1, rendering_layer_mask);
+}
+
+/// Like [`placed`], with the render queue and the shadow casting mode of the renderer.
 fn placed_casting(
+    world: &mut World,
+    place: (u64, u8, Vec3),
+    materials: &[MaterialId],
+    (queue, casting): (Option<i32>, u32),
+) {
+    placed_casting_with_rendering_mask(
+        world,
+        place,
+        materials,
+        queue,
+        casting,
+        MeshRenderer::default().rendering_layer_mask,
+    );
+}
+
+fn placed_casting_with_rendering_mask(
     world: &mut World,
     (number, layer, position): (u64, u8, Vec3),
     materials: &[MaterialId],
-    (queue, casting): (Option<i32>, u32),
+    queue: Option<i32>,
+    casting: u32,
+    rendering_layer_mask: u32,
 ) {
     let desc = ObjectDesc {
         layer,
@@ -73,6 +101,7 @@ fn placed_casting(
         slot_materials: materials.iter().copied().map(Some).collect(),
         render_queue: queue,
         shadow_casting_mode: casting,
+        rendering_layer_mask,
         ..MeshRenderer::default()
     };
     world
@@ -867,4 +896,82 @@ fn a_draw_into_a_depth_target_alone_has_the_size_of_the_depth_target() {
         lists(&adapted)[0].values.values.get("_ScreenParams"),
         Some(&PropertyValue::Vector([6.0, 2.0, 1.0 + 1.0 / 6.0, 1.5]))
     );
+}
+
+fn rendering_layer_world() -> World {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed_with_rendering_mask(&mut world, (0, 1, Vec3::ZERO), &[lit], None, 0xC);
+    placed_with_rendering_mask(&mut world, (1, 1, Vec3::ZERO), &[lit], None, 0x1);
+    placed_with_rendering_mask(&mut world, (2, 2, Vec3::ZERO), &[lit], None, 0xC);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    world
+}
+
+fn drawing_with_masks(layer_mask: u32, rendering_layer_mask: u32) -> RendererListDesc {
+    let mut desc = drawing(&[FORWARD]);
+    if let RendererListDesc::Draw {
+        layer_mask: ordinary,
+        rendering_layer_mask: rendering,
+        ..
+    } = &mut desc
+    {
+        *ordinary = layer_mask;
+        *rendering = rendering_layer_mask;
+    }
+    desc
+}
+
+#[test]
+fn both_masks_select_only_the_draw_that_matches_both() {
+    let mut world = rendering_layer_world();
+    draw(&mut world, drawing_with_masks(0x2, 0x6));
+    let adapted = run(&mut world, |_| {});
+    let listed = lists(&adapted);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(meshes(&adapted, listed[0]), [(0, 0)]);
+}
+
+#[test]
+fn the_ordinary_layer_filter_alone_selects_a_and_b() {
+    let mut world = rendering_layer_world();
+    draw(&mut world, drawing_with_masks(0x2, u32::MAX));
+    let adapted = run(&mut world, |_| {});
+    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0), (1, 0)]);
+}
+
+#[test]
+fn the_rendering_layer_filter_alone_selects_a_and_c() {
+    let mut world = rendering_layer_world();
+    draw(&mut world, drawing_with_masks(u32::MAX, 0x6));
+    let adapted = run(&mut world, |_| {});
+    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0), (2, 0)]);
+}
+
+#[test]
+fn all_bits_in_both_filters_select_all_three_draws() {
+    let mut world = rendering_layer_world();
+    draw(&mut world, drawing_with_masks(u32::MAX, u32::MAX));
+    let adapted = run(&mut world, |_| {});
+    assert_eq!(
+        meshes(&adapted, lists(&adapted)[0]),
+        [(0, 0), (1, 0), (2, 0)]
+    );
+}
+
+#[test]
+fn the_default_renderer_mask_is_selected_by_the_default_all_bits_list() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed_with_rendering_mask(
+        &mut world,
+        (0, 1, Vec3::ZERO),
+        &[lit],
+        None,
+        MeshRenderer::default().rendering_layer_mask,
+    );
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    let adapted = run(&mut world, |_| {});
+    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0)]);
 }

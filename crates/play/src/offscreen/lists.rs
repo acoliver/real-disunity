@@ -9,9 +9,9 @@
 //! What the host can and cannot filter on follows what the world records. A renderer has a layer,
 //! a matrix, a mesh, a material for each slot and a sorting layer and order, so a list filters on
 //! the layer mask, the render queue and the passes the material's shader has, and sorts on the
-//! sorting layer and order. It has no rendering layer mask, static flag or light data, so a list's
-//! rendering layer mask, objects filter, light index and per-object data are read and not
-//! applied. Planes and a split's sphere are tested against the
+//! sorting layer and order. A drawing list also tests the renderer's rendering-layer mask against
+//! its own by nonzero bit intersection. The objects filter, light index and per-object data are
+//! read and not applied. Planes and a split's sphere are tested against the
 //! box of the renderer's mesh, moved by its matrix; a mesh with no box is tested as the point its
 //! matrix places it at. A shadow list leaves out a renderer that casts no shadow, and a drawing
 //! list leaves out one that only casts shadows (`ShadowsOnly`), which a shadow list keeps. A
@@ -64,6 +64,7 @@ use super::script::Culled;
 pub const SHADOW_CASTER: &str = "ShadowCaster";
 
 const LAYER_MASK: &str = "layer mask";
+const RENDERING_LAYER_MASK: &str = "rendering layer mask";
 const QUEUE_RANGE: &str = "render queue range";
 const NO_TAGGED_PASS: &str = "no pass with the list's tags";
 const MATERIAL_UNAVAILABLE: &str = "material or shader unavailable";
@@ -281,6 +282,7 @@ impl<'a> Mapper<'a> {
             queue_min,
             queue_max,
             layer_mask,
+            rendering_layer_mask,
             sorting,
             override_material,
             override_pass,
@@ -307,6 +309,10 @@ impl<'a> Mapper<'a> {
             let view = &self.snapshot.renderers[index];
             if view.layer >= 32 || (layer_mask >> view.layer) & 1 == 0 {
                 self.left_out(LAYER_MASK, 1);
+                continue;
+            }
+            if view.rendering_layer_mask & rendering_layer_mask == 0 {
+                self.left_out(RENDERING_LAYER_MASK, 1);
                 continue;
             }
             if view.shadow_casting_mode == SHADOWS_ONLY {

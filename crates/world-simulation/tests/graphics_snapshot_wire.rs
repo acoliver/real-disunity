@@ -19,6 +19,40 @@ use graphics_world::{
     camera, material, render_texture, renderer, renderer_with, shader, snapshot, world,
 };
 
+fn snapshot_with_renderer_mask(mask: u32) -> GraphicsSnapshot {
+    let mut world = world();
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let renderer = MeshRenderer {
+        rendering_layer_mask: mask,
+        ..MeshRenderer::default()
+    };
+    renderer_with(&mut world, (0, true), (1 << 41) + 1, renderer);
+    renderer_with(
+        &mut world,
+        (4, true),
+        (1 << 41) + 2,
+        MeshRenderer::default(),
+    );
+    let target = render_texture(&mut world, [8, 8]);
+    world
+        .record_offscreen(OffscreenWork::CameraRender { camera, target })
+        .unwrap();
+    snapshot(&mut world)
+}
+
+fn renderer_masks(snapshot: &GraphicsSnapshot) -> BTreeMap<u64, (u32, u32)> {
+    snapshot
+        .renderers
+        .iter()
+        .map(|renderer| {
+            (
+                renderer.mesh,
+                (renderer.layer, renderer.rendering_layer_mask),
+            )
+        })
+        .collect()
+}
+
 fn slot(texture: TextureRef) -> TextureSlot {
     TextureSlot {
         texture,
@@ -430,6 +464,53 @@ fn text_that_is_not_utf8_is_refused() {
     let at = bytes.windows(2).position(|pair| pair == b"AB").unwrap();
     bytes[at] = 0xFF;
     assert_eq!(decode(&bytes), Err(WireError::BadText));
+}
+
+#[test]
+fn renderer_mask_changes_the_decoded_snapshot_independently_of_fixture_noise() {
+    let baseline = snapshot_with_renderer_mask(1);
+    let same_input = snapshot_with_renderer_mask(1);
+    let changed_mask = snapshot_with_renderer_mask(0x8000_0004);
+
+    let decoded_baseline = decode(&encode(&baseline).unwrap()).unwrap();
+    let decoded_same = decode(&encode(&same_input).unwrap()).unwrap();
+    let decoded_changed = decode(&encode(&changed_mask).unwrap()).unwrap();
+    let expected = BTreeMap::from([((1 << 41) + 1, (0, 1)), ((1 << 41) + 2, (4, 1))]);
+    assert_eq!(
+        renderer_masks(&baseline),
+        expected,
+        "projection keeps authored and default masks"
+    );
+    assert_eq!(
+        renderer_masks(&same_input),
+        expected,
+        "equal inputs project equally"
+    );
+    assert_eq!(
+        renderer_masks(&changed_mask),
+        BTreeMap::from([((1 << 41) + 1, (0, 0x8000_0004)), ((1 << 41) + 2, (4, 1)),]),
+        "projection keeps the changed mask and the separate default renderer"
+    );
+    assert_eq!(
+        renderer_masks(&decoded_baseline),
+        expected,
+        "wire round trip keeps both masks"
+    );
+    assert_eq!(
+        renderer_masks(&decoded_same),
+        expected,
+        "equal-input control survives the wire"
+    );
+    assert_eq!(
+        renderer_masks(&decoded_changed),
+        BTreeMap::from([((1 << 41) + 1, (0, 0x8000_0004)), ((1 << 41) + 2, (4, 1)),]),
+        "wire round trip keeps the changed mask"
+    );
+    assert_ne!(decoded_baseline.renderers, decoded_changed.renderers);
+
+    let mut version_22 = encode(&baseline).unwrap();
+    version_22[4..8].copy_from_slice(&22_u32.to_le_bytes());
+    assert_eq!(decode(&version_22), Err(WireError::UnknownVersion(22)));
 }
 
 #[test]

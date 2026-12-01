@@ -1,3 +1,4 @@
+using Disunity.Hosting;
 using UnityEngine;
 
 /// <summary><c>RenderingLayerMask</c> converts to and from the integers a game does arithmetic on
@@ -9,7 +10,54 @@ internal static class RenderingLayerMaskTests
         ConvertsToAndFromIntegers();
         NamesTheDefaultLayer();
         BuildsMasksFromNames();
+        LoadsAuthoredNamesThroughSceneLoader();
         Console.WriteLine("PASS: RenderingLayerMask conversions, default layer and name lookups");
+    }
+
+    private static void LoadsAuthoredNamesThroughSceneLoader()
+    {
+        const string plan = """
+            {"scene":"rendering-layers","assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[],
+             "layers":["","","","","","","","","Pickup"],
+             "rendering_layers":["Default","Effects","Characters"],"objects":[]}
+            """;
+        DisunityHost.LoadWorld();
+        try
+        {
+            using (DisunityHost.LoadScene(
+                plan,
+                new SceneLoadOptions(typeof(RenderingLayerMaskTests).Assembly, _ => [])))
+            {
+                Expect.Equal(8, LayerMask.NameToLayer("Pickup"), "the scene registers the ordinary layer at index 8");
+                Expect.Equal(-1, LayerMask.NameToLayer("Characters"), "a rendering-layer name is not an ordinary layer");
+                Expect.Equal(2, RenderingLayerMask.NameToRenderingLayer("Characters"), "the scene registers authored rendering names in order");
+                Expect.Equal(4u, RenderingLayerMask.GetMask("Characters"), "GetMask uses the loaded rendering name table");
+                Expect.Equal(-1, RenderingLayerMask.NameToRenderingLayer("Pickup"), "an ordinary layer name is not a rendering layer");
+            }
+        }
+        finally
+        {
+            DisunityHost.ClearUserLayerNames();
+            DisunityHost.UnloadWorld();
+        }
+
+        DisunityHost.LoadWorld();
+        try
+        {
+            const string barePlan = """{"scene":"bare","assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[],"objects":[]}""";
+            using (DisunityHost.LoadScene(
+                barePlan,
+                new SceneLoadOptions(typeof(RenderingLayerMaskTests).Assembly, _ => [])))
+            {
+                Expect.Equal(0, RenderingLayerMask.NameToRenderingLayer("Default"), "a plan without authored names keeps the built-in default");
+                Expect.Equal(-1, RenderingLayerMask.NameToRenderingLayer("Characters"), "scene names do not leak into the next world");
+            }
+        }
+        finally
+        {
+            DisunityHost.ClearUserLayerNames();
+            DisunityHost.UnloadWorld();
+        }
     }
 
     private static void ConvertsToAndFromIntegers()

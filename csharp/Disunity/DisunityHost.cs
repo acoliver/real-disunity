@@ -31,6 +31,7 @@ public static partial class DisunityHost
         ThrowIfError(NativeBindings.disunity_abi_version(&actualRevision));
         NativeAbi.VerifyRevision(actualRevision);
         if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
+        RenderingLayerMask.ClearNames();
         ulong world;
         ThrowIfError(NativeBindings.disunity_world_create(&world));
         WorldHandle = world;
@@ -259,6 +260,7 @@ public static partial class DisunityHost
                 UndrawnCalls.Reset();
                 UnityEngine.Rendering.ShadowCasterCache.Invalidate();
                 RenderSettings.Reset();
+                RenderingLayerMask.ClearNames();
                 global::UnityEngine.LowLevel.PlayerLoop.Reset();
                 RemoveMainThreadContext();
                 Resources?.Clear();

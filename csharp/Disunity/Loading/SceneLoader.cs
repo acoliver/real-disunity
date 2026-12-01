@@ -81,6 +81,8 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             DisunityHost.SetLayerNames(layers.EnumerateArray().Select(name => name.GetString() ?? "").ToList());
         if (plan.TryGetProperty("sorting_layers", out var sorting))
             DisunityHost.SetSortingLayers(sorting.EnumerateArray().Select(layer => (layer.Str("name"), layer.Int("id"))).ToList());
+        if (plan.TryGetProperty("rendering_layers", out var rendering))
+            RenderingLayerMask.SetNames(rendering.EnumerateArray().Select(name => name.GetString() ?? "").ToList());
     }
 
     private List<SceneTexture> Textures() => plan.GetProperty("textures").EnumerateArray()

@@ -96,6 +96,7 @@ pub fn plan_player_scene(
         axes: Vec::new(),
         layers: names.layers,
         sorting_layers: names.sorting_layers,
+        rendering_layers: names.rendering_layers,
         environment,
         differences: planner.differences,
     })
@@ -112,6 +113,8 @@ pub(crate) struct ManagerNames {
     pub(crate) layers: Vec<String>,
     /// Sorting layers in drawing order.
     pub(crate) sorting_layers: Vec<PlanSortingLayer>,
+    /// Rendering layer names by mask bit index.
+    pub(crate) rendering_layers: Vec<String>,
 }
 
 /// The names of the player's tag manager, from one decode of `globalgamemanagers`; without that
@@ -124,6 +127,7 @@ pub(crate) fn tag_manager_names(data_dir: &Path) -> Result<ManagerNames, PlayerE
             .collect(),
         layers: Vec::new(),
         sorting_layers: Vec::new(),
+        rendering_layers: Vec::new(),
     };
     let path = data_dir.join("globalgamemanagers");
     if !path.exists() {
@@ -154,6 +158,7 @@ pub(crate) fn tag_manager_names(data_dir: &Path) -> Result<ManagerNames, PlayerE
             id: i32::from_le_bytes(layer.unique_id.to_le_bytes()),
         })
         .collect();
+    names.rendering_layers = manager.rendering_layers;
     Ok(names)
 }
 

@@ -111,6 +111,7 @@ wire_struct!(RendererView {
     local_to_world,
     mesh,
     layer,
+    rendering_layer_mask,
     shadow_casting_mode,
     materials,
     render_queue,

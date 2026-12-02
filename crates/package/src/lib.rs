@@ -322,40 +322,15 @@ impl Package {
         if bytes.len() < HEADER_LENGTH {
             return Err(PackageError::TruncatedHeader);
         }
-        if bytes[..8] != MAGIC {
-            return Err(PackageError::InvalidMagic);
-        }
-        let version = read_u32(&bytes, 8)?;
-        if version != FORMAT_VERSION {
-            return Err(PackageError::UnsupportedVersion(version));
-        }
-        let index_offset =
-            usize::try_from(read_u64(&bytes, 16)?).map_err(|_| PackageError::SizeOverflow)?;
-        let index_length =
-            usize::try_from(read_u64(&bytes, 24)?).map_err(|_| PackageError::SizeOverflow)?;
-        if index_length > limits.max_index_bytes {
-            return Err(PackageError::LimitExceeded("index bytes"));
-        }
-        let index_end = index_offset
-            .checked_add(index_length)
-            .ok_or(PackageError::SizeOverflow)?;
-        if index_offset < HEADER_LENGTH || index_end != bytes.len() {
-            return Err(PackageError::InvalidIndexExtent);
-        }
-        let expected_index_hash = ContentHash(
-            bytes[32..64]
-                .try_into()
-                .map_err(|_| PackageError::TruncatedHeader)?,
-        );
-        let index_bytes = &bytes[index_offset..index_end];
-        if ContentHash::of(index_bytes) != expected_index_hash {
-            return Err(PackageError::IndexHashMismatch);
-        }
-        let index: PackageIndex = postcard::from_bytes(index_bytes)?;
-        if index.entries.len() > limits.max_entries {
-            return Err(PackageError::LimitExceeded("entry count"));
-        }
-        validate_entries(&index.entries, index_offset, bytes.len(), limits)?;
+        let header = decode_header(&bytes[..HEADER_LENGTH], bytes.len(), limits)?;
+        let index_bytes = &bytes[header.index_offset..header.index_end];
+        let index = decode_index(
+            index_bytes,
+            header.expected_index_hash,
+            header.index_offset,
+            bytes.len(),
+            limits,
+        )?;
         Ok(Self {
             bytes,
             manifest: index.manifest,
@@ -434,46 +409,21 @@ impl FilePackage {
             return Err(PackageError::TruncatedHeader);
         }
 
-        let mut header = [0_u8; HEADER_LENGTH];
-        file.read_exact(&mut header)?;
-        if header[..8] != MAGIC {
-            return Err(PackageError::InvalidMagic);
-        }
-        let version = read_u32(&header, 8)?;
-        if version != FORMAT_VERSION {
-            return Err(PackageError::UnsupportedVersion(version));
-        }
-        let index_offset =
-            usize::try_from(read_u64(&header, 16)?).map_err(|_| PackageError::SizeOverflow)?;
-        let index_length =
-            usize::try_from(read_u64(&header, 24)?).map_err(|_| PackageError::SizeOverflow)?;
-        if index_length > limits.max_index_bytes {
-            return Err(PackageError::LimitExceeded("index bytes"));
-        }
-        let index_end = index_offset
-            .checked_add(index_length)
-            .ok_or(PackageError::SizeOverflow)?;
-        if index_offset < HEADER_LENGTH || index_end != package_length {
-            return Err(PackageError::InvalidIndexExtent);
-        }
-        let expected_index_hash = ContentHash(
-            header[32..64]
-                .try_into()
-                .map_err(|_| PackageError::TruncatedHeader)?,
-        );
+        let mut header_bytes = [0_u8; HEADER_LENGTH];
+        file.read_exact(&mut header_bytes)?;
+        let header = decode_header(&header_bytes, package_length, limits)?;
         file.seek(SeekFrom::Start(
-            u64::try_from(index_offset).map_err(|_| PackageError::SizeOverflow)?,
+            u64::try_from(header.index_offset).map_err(|_| PackageError::SizeOverflow)?,
         ))?;
-        let mut index_bytes = vec![0_u8; index_length];
+        let mut index_bytes = vec![0_u8; header.index_length];
         file.read_exact(&mut index_bytes)?;
-        if ContentHash::of(&index_bytes) != expected_index_hash {
-            return Err(PackageError::IndexHashMismatch);
-        }
-        let index: PackageIndex = postcard::from_bytes(&index_bytes)?;
-        if index.entries.len() > limits.max_entries {
-            return Err(PackageError::LimitExceeded("entry count"));
-        }
-        validate_entries(&index.entries, index_offset, package_length, limits)?;
+        let index = decode_index(
+            &index_bytes,
+            header.expected_index_hash,
+            header.index_offset,
+            package_length,
+            limits,
+        )?;
         Ok(Self {
             file,
             file_length,
@@ -529,6 +479,75 @@ impl FilePackage {
         }
         Ok(output)
     }
+}
+
+struct PackageHeader {
+    index_offset: usize,
+    index_length: usize,
+    index_end: usize,
+    expected_index_hash: ContentHash,
+}
+
+fn decode_header(
+    bytes: &[u8],
+    package_length: usize,
+    limits: PackageLimits,
+) -> Result<PackageHeader, PackageError> {
+    if bytes[..8] != MAGIC {
+        return Err(PackageError::InvalidMagic);
+    }
+    let version = read_u32(bytes, 8)?;
+    if version != FORMAT_VERSION {
+        return Err(PackageError::UnsupportedVersion(version));
+    }
+    if read_u32(bytes, 12)? != 0 {
+        return Err(PackageError::NonzeroReservedHeaderField);
+    }
+    let index_offset =
+        usize::try_from(read_u64(bytes, 16)?).map_err(|_| PackageError::SizeOverflow)?;
+    let index_length =
+        usize::try_from(read_u64(bytes, 24)?).map_err(|_| PackageError::SizeOverflow)?;
+    if index_length > limits.max_index_bytes {
+        return Err(PackageError::LimitExceeded("index bytes"));
+    }
+    let index_end = index_offset
+        .checked_add(index_length)
+        .ok_or(PackageError::SizeOverflow)?;
+    if index_offset < HEADER_LENGTH || index_end != package_length {
+        return Err(PackageError::InvalidIndexExtent);
+    }
+    let expected_index_hash = ContentHash(
+        bytes[32..64]
+            .try_into()
+            .map_err(|_| PackageError::TruncatedHeader)?,
+    );
+    Ok(PackageHeader {
+        index_offset,
+        index_length,
+        index_end,
+        expected_index_hash,
+    })
+}
+
+fn decode_index(
+    index_bytes: &[u8],
+    expected_hash: ContentHash,
+    index_offset: usize,
+    package_length: usize,
+    limits: PackageLimits,
+) -> Result<PackageIndex, PackageError> {
+    if ContentHash::of(index_bytes) != expected_hash {
+        return Err(PackageError::IndexHashMismatch);
+    }
+    let (index, remaining): (PackageIndex, &[u8]) = postcard::take_from_bytes(index_bytes)?;
+    if !remaining.is_empty() {
+        return Err(PackageError::InvalidIndexExtent);
+    }
+    if index.entries.len() > limits.max_entries {
+        return Err(PackageError::LimitExceeded("entry count"));
+    }
+    validate_entries(&index.entries, index_offset, package_length, limits)?;
+    Ok(index)
 }
 
 fn validate_entries(
@@ -632,11 +651,13 @@ pub enum PackageError {
     InvalidMagic,
     #[error("package format version {0} is unsupported")]
     UnsupportedVersion(u32),
+    #[error("package header reserved field is nonzero")]
+    NonzeroReservedHeaderField,
     #[error("package size arithmetic overflowed")]
     SizeOverflow,
     #[error("package limit exceeded: {0}")]
     LimitExceeded(&'static str),
-    #[error("package index extent is invalid")]
+    #[error("package index extent is invalid or contains trailing bytes")]
     InvalidIndexExtent,
     #[error("package index hash does not match")]
     IndexHashMismatch,
@@ -803,5 +824,100 @@ mod tests {
             Package::parse(bytes, PackageLimits::default()),
             Err(PackageError::IndexHashMismatch)
         ));
+    }
+
+    fn append_checksummed_index_suffix(mut bytes: Vec<u8>) -> Vec<u8> {
+        let index_offset = usize::try_from(read_u64(&bytes, 16).unwrap()).unwrap();
+        bytes.push(0x7f);
+        let index_length = bytes.len() - index_offset;
+        bytes[24..32].copy_from_slice(&u64::try_from(index_length).unwrap().to_le_bytes());
+        let hash = ContentHash::of(&bytes[index_offset..]);
+        bytes[32..64].copy_from_slice(&hash.0);
+        bytes
+    }
+
+    fn corrupt_reserved_field(mut bytes: Vec<u8>) -> Vec<u8> {
+        bytes[12..16].copy_from_slice(&1_u32.to_le_bytes());
+        bytes
+    }
+
+    fn assert_reserved_header_error<T>(result: Result<T, PackageError>) {
+        match result {
+            Err(error) => assert_eq!(
+                error.to_string(),
+                "package header reserved field is nonzero"
+            ),
+            Ok(_) => panic!("nonzero reserved header was accepted"),
+        }
+    }
+
+    #[test]
+    fn package_reader_rejects_reserved_header_before_index_errors() {
+        let mut builder = PackageBuilder::new(manifest());
+        builder.add(input("test.alpha", b"alpha"));
+        let valid = builder.build().unwrap().bytes;
+        assert_reserved_header_error(Package::parse(
+            corrupt_reserved_field(valid.clone()),
+            PackageLimits::default(),
+        ));
+
+        let mut invalid_index = valid;
+        let last = invalid_index.len() - 1;
+        invalid_index[last] ^= 1;
+        assert_reserved_header_error(Package::parse(
+            corrupt_reserved_field(invalid_index),
+            PackageLimits::default(),
+        ));
+    }
+
+    #[test]
+    fn file_reader_rejects_reserved_header_before_index_errors() {
+        let mut builder = PackageBuilder::new(manifest());
+        builder.add(input("test.alpha", b"alpha"));
+        let valid = builder.build().unwrap().bytes;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/package-reserved-header-{}.rdpack",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        std::fs::write(&path, corrupt_reserved_field(valid.clone())).unwrap();
+        assert_reserved_header_error(FilePackage::open(&path, PackageLimits::default()));
+
+        let mut invalid_index = valid;
+        let last = invalid_index.len() - 1;
+        invalid_index[last] ^= 1;
+        std::fs::write(&path, corrupt_reserved_field(invalid_index)).unwrap();
+        assert_reserved_header_error(FilePackage::open(&path, PackageLimits::default()));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn package_reader_rejects_checksummed_index_suffix() {
+        let mut builder = PackageBuilder::new(manifest());
+        builder.add(input("test.alpha", b"alpha"));
+        let bytes = append_checksummed_index_suffix(builder.build().unwrap().bytes);
+
+        assert!(matches!(
+            Package::parse(bytes, PackageLimits::default()),
+            Err(PackageError::InvalidIndexExtent)
+        ));
+    }
+
+    #[test]
+    fn file_reader_rejects_checksummed_index_suffix() {
+        let mut builder = PackageBuilder::new(manifest());
+        builder.add(input("test.alpha", b"alpha"));
+        let bytes = append_checksummed_index_suffix(builder.build().unwrap().bytes);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/package-index-suffix-{}.rdpack",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+
+        let result = FilePackage::open(&path, PackageLimits::default());
+        std::fs::remove_file(path).unwrap();
+        assert!(matches!(result, Err(PackageError::InvalidIndexExtent)));
     }
 }

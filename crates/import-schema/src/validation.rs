@@ -28,7 +28,7 @@ pub(crate) fn is_identifier(value: &str) -> bool {
 
 /// Accepts absolute URIs of the form `scheme:rest` with an ASCII scheme and no whitespace.
 pub(crate) fn is_uri(value: &str) -> bool {
-    if !is_nonempty_text(value) || value.contains(' ') {
+    if !is_nonempty_text(value) || value.chars().any(char::is_whitespace) {
         return false;
     }
     let Some((scheme, rest)) = value.split_once(':') else {

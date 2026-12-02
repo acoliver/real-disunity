@@ -122,6 +122,12 @@ struct Candidate {
     tag: String,
 }
 
+#[derive(Clone, Copy)]
+enum ItemLightFactor {
+    OrdinaryLayer,
+    RenderingLayer,
+}
+
 impl<'a> Mapper<'a> {
     /// Keeps the renderers the culling record at `record` admits: those of its set, which the world
     /// fixed when the script culled on the layers of `mask`, that are not wholly outside one of
@@ -356,7 +362,12 @@ impl<'a> Mapper<'a> {
             }
         }
         sort(&mut candidates, *sorting);
-        self.items(candidates, replacement, (&selector, main))
+        self.items(
+            candidates,
+            replacement,
+            (&selector, main),
+            ItemLightFactor::RenderingLayer,
+        )
     }
 
     /// The draws of the renderers inside a shadow split that cast a shadow and have a pass to draw
@@ -393,7 +404,12 @@ impl<'a> Mapper<'a> {
                 self.report.lists.shadow_outside_view += 1;
             }
         }
-        self.items(candidates, None, (&selector, main))
+        self.items(
+            candidates,
+            None,
+            (&selector, main),
+            ItemLightFactor::OrdinaryLayer,
+        )
     }
 
     /// The caster items of renderer `index`: one for each material slot whose shader has a pass
@@ -454,19 +470,24 @@ impl<'a> Mapper<'a> {
         candidates: Vec<Candidate>,
         replacement: Option<worldrunner_render_program::ids::MaterialId>,
         (selector, main): (&PassSelector, &MainLight),
+        light_factor: ItemLightFactor,
     ) -> Vec<ListDraw> {
         candidates
             .into_iter()
             .map(|candidate| {
                 self.drawn_with(&candidate.tag);
-                let layer = self.snapshot.renderers[candidate.renderer].layer;
+                let renderer = &self.snapshot.renderers[candidate.renderer];
+                let rendering_mask = match light_factor {
+                    ItemLightFactor::OrdinaryLayer => None,
+                    ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
+                };
                 ListDraw {
                     renderer: RendererId(candidate.renderer as u64),
                     slot: candidate.slot,
                     material: replacement,
                     pass: selector.clone(),
                     instances: Instances::Count(1),
-                    per_draw: item_values(main, layer),
+                    per_draw: item_values(main, renderer.layer, rendering_mask),
                 }
             })
             .collect()

@@ -10,13 +10,16 @@ use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_world_simulation::ComponentDesc;
+use worldrunner_world_simulation::MeshRenderer;
 use worldrunner_world_simulation::World;
-use worldrunner_world_simulation::graphics::{DrawTopology, OffscreenWork};
+use worldrunner_world_simulation::graphics::{DrawTopology, OffscreenWork, TargetRef};
 use worldrunner_world_simulation::presentation::{Camera, Light, LightKind, LightSettings};
 
 use super::super::frame::{Adapted, Settings, adapt};
 use super::lists::{draw, drawing, lists, placed, run, scene, shaders};
-use super::support::{available, camera, material, object, render_texture, renderer, shader};
+use super::support::{
+    available, camera, material, object, render_texture, renderer, renderer_with, shader,
+};
 use super::support::{snapshot, world};
 
 const LIGHT_DATA: &str = "unity_LightData";
@@ -26,6 +29,11 @@ const CAMERA_MASK: u32 = 0x0810_a03f;
 const BROAD_MASK: u32 = 0x087f_ff77;
 /// A light that affects only layer 24, which no camera here draws.
 const SHARES_NO_LAYER: u32 = 1 << 24;
+const LIGHT_RENDERING_MASK: u32 = 0b1100;
+const OVERLAPPING_RENDERER_MASK: u32 = 0b1110;
+const DISJOINT_RENDERER_MASK: u32 = 0b0010;
+const OVERLAPPING_MESH: u64 = 200;
+const DISJOINT_MESH: u64 = 201;
 
 /// A light of `kind` with `culling_mask`, on its own object.
 fn light(world: &mut World, kind: LightKind, culling_mask: u32) {
@@ -42,6 +50,83 @@ fn light(world: &mut World, kind: LightKind, culling_mask: u32) {
     world
         .add_component(object, ComponentDesc::Light(light))
         .unwrap();
+}
+
+/// A directional light with ordinary and rendering-layer masks on its own object.
+fn directional_light(world: &mut World, culling_mask: u32, rendering_layer_mask: u32) {
+    let object = object(world, 0, Vec3::ZERO, Quat::IDENTITY);
+    let settings = LightSettings {
+        kind: LightKind::Directional,
+        culling_mask,
+        rendering_layer_mask,
+        ..LightSettings::default()
+    };
+    world
+        .add_component(
+            object,
+            ComponentDesc::Light(Light {
+                enabled: true,
+                settings,
+            }),
+        )
+        .unwrap();
+}
+
+/// A camera-render and list world whose two renderers share ordinary layer 0.
+fn rendering_layer_world() -> World {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    for (mesh, rendering_layer_mask) in [
+        (OVERLAPPING_MESH, OVERLAPPING_RENDERER_MASK),
+        (DISJOINT_MESH, DISJOINT_RENDERER_MASK),
+    ] {
+        renderer_with(
+            &mut world,
+            (0, true),
+            mesh,
+            MeshRenderer {
+                material_count: 1,
+                slot_materials: vec![Some(lit)],
+                rendering_layer_mask,
+                ..MeshRenderer::default()
+            },
+        );
+    }
+    directional_light(&mut world, 1, LIGHT_RENDERING_MASK);
+
+    let target = render_texture(&mut world, [4, 4]);
+    let camera = camera(
+        &mut world,
+        Camera {
+            culling_mask: CAMERA_MASK,
+            ..Camera::default()
+        },
+        Vec3::ZERO,
+        Quat::IDENTITY,
+    );
+    world
+        .record_offscreen(OffscreenWork::CameraRender { camera, target })
+        .unwrap();
+    world
+        .record_offscreen(OffscreenWork::SetupCamera {
+            camera,
+            view: Mat4::IDENTITY.to_cols_array(),
+            projection: Mat4::IDENTITY.to_cols_array(),
+            target: TargetRef::Render(target),
+            buffers: None,
+        })
+        .unwrap();
+    world
+        .record_offscreen(OffscreenWork::Cull {
+            id: 5,
+            camera,
+            culling_mask: CAMERA_MASK,
+            planes: Vec::new(),
+            options: 0,
+        })
+        .unwrap();
+    draw(&mut world, drawing(&["UniversalForward"]));
+    world
 }
 
 /// The value of `unity_LightData` in `layer`, or `None` when it holds none.
@@ -271,4 +356,73 @@ fn a_draw_with_no_layer_gets_the_factor_one_when_the_frame_has_a_main_light() {
             .collect();
         assert_eq!(drawn, [expected], "{lights:?}");
     }
+}
+
+fn camera_render_values(adapted: &Adapted) -> Vec<(u64, Option<[f32; 4]>)> {
+    let camera_id = adapted
+        .frame
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::CameraRender { camera, .. } => Some(*camera),
+            _ => None,
+        })
+        .expect("the recorded camera render");
+    let camera_renderers = &adapted.frame.cameras[&camera_id].renderers;
+    assert_eq!(
+        camera_renderers.len(),
+        2,
+        "both meshes remain in the camera draw"
+    );
+    let mut values: Vec<_> = camera_renderers
+        .iter()
+        .map(|renderer_id| {
+            let renderer = &adapted.frame.renderers[renderer_id];
+            (renderer.mesh.0, light_data(&renderer.per_draw))
+        })
+        .collect();
+    values.sort_unstable_by_key(|(mesh, _)| *mesh);
+    values
+}
+
+fn list_item_values(adapted: &Adapted) -> Vec<(u64, Option<[f32; 4]>)> {
+    let listed = lists(adapted);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].draws.len(), 2, "both meshes remain in the list");
+    let mut values: Vec<_> = listed[0]
+        .draws
+        .iter()
+        .map(|item| {
+            let renderer = &adapted.frame.renderers[&item.renderer];
+            (renderer.mesh.0, light_data(&item.per_draw))
+        })
+        .collect();
+    values.sort_unstable_by_key(|(mesh, _)| *mesh);
+    values
+}
+
+#[test]
+fn camera_rendering_layer_overlap_sets_main_light_factor() {
+    let mut world = rendering_layer_world();
+    let adapted = run(&mut world, |_| {});
+    assert_eq!(
+        camera_render_values(&adapted),
+        [
+            (OVERLAPPING_MESH, Some([0.0, 0.0, 1.0, 0.0])),
+            (DISJOINT_MESH, Some([0.0, 0.0, 0.0, 0.0])),
+        ]
+    );
+}
+
+#[test]
+fn list_rendering_layer_overlap_sets_main_light_factor() {
+    let mut world = rendering_layer_world();
+    let adapted = run(&mut world, |_| {});
+    assert_eq!(
+        list_item_values(&adapted),
+        [
+            (OVERLAPPING_MESH, Some([0.0, 0.0, 1.0, 0.0])),
+            (DISJOINT_MESH, Some([0.0, 0.0, 0.0, 0.0])),
+        ]
+    );
 }

@@ -877,7 +877,11 @@ impl<'a> Mapper<'a> {
             layer: view.layer,
             block,
             slot_blocks,
-            per_draw: self.renderer_draw(&view.local_to_world, view.layer),
+            per_draw: self.renderer_draw(
+                &view.local_to_world,
+                view.layer,
+                view.rendering_layer_mask,
+            ),
         })
     }
 

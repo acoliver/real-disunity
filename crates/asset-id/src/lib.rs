@@ -3,9 +3,22 @@ use std::fmt;
 use std::str::FromStr;
 use thiserror::Error;
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+/// A validated, namespaced identifier for a logical asset.
+///
+/// Serde represents this ID as a string and checks it with [`Self::new`] on input.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct LogicalAssetId(String);
+
+impl<'de> Deserialize<'de> for LogicalAssetId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
 
 impl LogicalAssetId {
     pub fn new(value: impl Into<String>) -> Result<Self, AssetIdentityError> {
@@ -139,6 +152,43 @@ pub enum AssetIdentityError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serde_rejects_invalid_logical_ids_and_enforces_length_boundary() {
+        let max_length_id = format!("a.{}", "b".repeat(190));
+        assert_eq!(max_length_id.len(), 192);
+        let invalid_ids = [
+            String::new(),
+            format!("{max_length_id}b"),
+            ".terrain".to_owned(),
+            "terrain.".to_owned(),
+            "terrain..sand".to_owned(),
+            "no_namespace".to_owned(),
+            "Environment.Texture.Sand".to_owned(),
+        ];
+        for value in &invalid_ids {
+            let encoded = serde_json::to_string(value).unwrap();
+            assert!(
+                serde_json::from_str::<LogicalAssetId>(&encoded).is_err(),
+                "accepted invalid ID: {value:?}"
+            );
+        }
+
+        let encoded = serde_json::to_string(&max_length_id).unwrap();
+        let decoded: LogicalAssetId = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.as_str(), max_length_id);
+    }
+
+    #[test]
+    fn serde_uses_the_raw_string_representation() {
+        let value = LogicalAssetId::new("environment.texture.sand_scatter").unwrap();
+        let encoded = serde_json::to_string(&value).unwrap();
+        assert_eq!(encoded, "\"environment.texture.sand_scatter\"");
+        assert_eq!(
+            serde_json::from_str::<LogicalAssetId>(&encoded).unwrap(),
+            value
+        );
+    }
 
     #[test]
     fn validates_canonical_logical_ids() {

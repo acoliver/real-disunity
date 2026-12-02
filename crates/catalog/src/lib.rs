@@ -357,4 +357,84 @@ mod tests {
             Err(CatalogError::AmbiguousVariant(id("test.asset")))
         );
     }
+
+    fn package_asset(logical_id: &str, dependencies: &[&str]) -> worldrunner_package::AssetInput {
+        worldrunner_package::AssetInput {
+            logical_id: id(logical_id),
+            variant: AssetVariant {
+                art_set: "legacy".to_owned(),
+                quality: QualityTier::Baseline,
+                platform_profile: "portable".to_owned(),
+            },
+            kind: ArtifactKind::Data,
+            dependencies: dependencies.iter().map(|value| id(value)).collect(),
+            provenance: SourceProvenance {
+                classification: ProvenanceClassification::Original,
+                source_package: "synthetic".to_owned(),
+                source_virtual_path: logical_id.to_owned(),
+                source_sha256: "00".repeat(32),
+                importer_id: "synthetic".to_owned(),
+                importer_version: "1".to_owned(),
+            },
+            bytes: logical_id.as_bytes().to_vec(),
+        }
+    }
+
+    fn assert_decoded_package_dependency_order(
+        manifest: &PackageManifest,
+        entries: &[PackageEntry],
+    ) {
+        assert_eq!(manifest.package_id, "TestPack");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.key.logical_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a.root", "z.dependency"],
+        );
+        let mut builder = CatalogBuilder::new();
+        builder.mount(manifest, entries, 0).unwrap();
+        let order = builder
+            .build()
+            .resolve_dependency_order(&id("a.root"), &policy(QualityTier::Baseline))
+            .unwrap();
+        assert_eq!(
+            order
+                .iter()
+                .map(|asset| (asset.key.logical_id.as_str(), asset.package_id.as_str()))
+                .collect::<Vec<_>>(),
+            [("z.dependency", "TestPack"), ("a.root", "TestPack")],
+        );
+    }
+
+    #[test]
+    fn dependency_order_uses_entries_decoded_by_both_package_readers() {
+        use worldrunner_package::{FilePackage, Package, PackageBuilder, PackageLimits};
+
+        let mut package_builder = PackageBuilder::new(manifest("TestPack"));
+        package_builder.add(package_asset("a.root", &["z.dependency"]));
+        package_builder.add(package_asset("z.dependency", &[]));
+        let bytes = package_builder.build().unwrap().bytes;
+        let memory_package = Package::parse(bytes.clone(), PackageLimits::default()).unwrap();
+        assert_decoded_package_dependency_order(
+            memory_package.manifest(),
+            memory_package.entries(),
+        );
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/catalog-package-read-{}.rdpack",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let mut file_package = FilePackage::open(&path, PackageLimits::default()).unwrap();
+        assert_decoded_package_dependency_order(file_package.manifest(), file_package.entries());
+        for entry in memory_package.entries() {
+            let expected = entry.key.logical_id.as_str().as_bytes();
+            assert_eq!(memory_package.read(&entry.key).unwrap(), expected);
+            assert_eq!(file_package.read(&entry.key).unwrap(), expected);
+        }
+        drop(file_package);
+        std::fs::remove_file(path).unwrap();
+    }
 }

@@ -106,8 +106,8 @@ public struct Bounds : IEquatable<Bounds>, IFormattable
     /// its origin is inside. Boxes behind the origin are not hit.</summary>
     public readonly bool IntersectRay(Ray ray, ref float distance)
     {
-        var near = 0f;
-        var far = float.PositiveInfinity;
+        var near = 0d;
+        var far = double.PositiveInfinity;
         var lo = min;
         var hi = max;
         for (var axis = 0; axis < 3; axis++)
@@ -118,19 +118,19 @@ public struct Bounds : IEquatable<Bounds>, IFormattable
                 return false;
             }
         }
-        distance = near;
+        distance = (float)near;
         return true;
     }
 
     public readonly bool IntersectRay(ref Ray ray, ref float distance) => IntersectRay(ray, ref distance);
 
-    private static bool ClipSlab(float origin, float direction, float lo, float hi, ref float near, ref float far)
+    private static bool ClipSlab(float origin, float direction, float lo, float hi, ref double near, ref double far)
     {
-        if (MathF.Abs(direction) < 1e-20f) return origin >= lo && origin <= hi;
-        var t0 = (lo - origin) / direction;
-        var t1 = (hi - origin) / direction;
-        near = MathF.Max(near, MathF.Min(t0, t1));
-        far = MathF.Min(far, MathF.Max(t0, t1));
+        if (direction == 0f) return origin >= lo && origin <= hi;
+        var t0 = ((double)lo - origin) / direction;
+        var t1 = ((double)hi - origin) / direction;
+        near = Math.Max(near, Math.Min(t0, t1));
+        far = Math.Min(far, Math.Max(t0, t1));
         return near <= far;
     }
 

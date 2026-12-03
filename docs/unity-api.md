@@ -1031,6 +1031,7 @@ The others exist so that game code which references them loads, and where the en
   `RectInt` also has `SetMinMax`, `ClampToBounds` and `allPositionsWithin`.
 - `Bounds`, `BoundsInt`: Constructors, `center`, `size`, `extents`, `min`, `max`, `SetMinMax`, `Contains`, `Encapsulate`, `Expand`, `Intersects` and equality.
   `Bounds` also has `ClosestPoint`, `SqrDistance` and `IntersectRay`.
+  `IntersectRay` includes the box surface and treats only an exactly zero direction component as parallel.
   `BoundsInt` also has `ClampToBounds` and `allPositionsWithin`.
 - `Plane`, `Ray`, `GeometryUtility`: `Plane` has `normal`, `distance`, `GetSide`, `SameSide`, `GetDistanceToPoint`, `ClosestPointOnPlane`, `Raycast`, `Flip`, `Translate`, `Set3Points` and `SetNormalAndPosition`.
   `Ray` has `origin`, `direction` and `GetPoint`.

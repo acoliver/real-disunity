@@ -61,7 +61,7 @@ impl RetainedHost {
             },
             captures: capture::Captures::default(),
             capture_pool,
-            offscreen: None,
+            offscreen: super::offscreen_slot::OffscreenSlot::default(),
             game_screen: None,
             ui_layers: None,
             ui_targets: Vec::new(),

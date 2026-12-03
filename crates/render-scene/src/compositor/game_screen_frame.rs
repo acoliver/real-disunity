@@ -8,9 +8,17 @@
 //! The sampling pass is a borrowed feature built once by [`GameScreenPass`], not one registered
 //! on the renderer, so frames that show the stock scene never see it.
 
+#[cfg(feature = "test-support")]
+use super::game_screen_sampling::GameScreenSampling;
+#[cfg(feature = "test-support")]
+use super::game_screen_sampling::SamplingRefusal;
 use super::offscreen::take_offscreen;
 use super::{FrameRenderer, GameScreenComposite};
 use crate::draw::SceneGpu;
+#[cfg(feature = "test-support")]
+use std::{cell::RefCell, rc::Rc};
+#[cfg(feature = "test-support")]
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, BuildContext, FeatureDeclaration, FrameError, FrameFeature,
     FramePlan, OperationsGroup, PassDeclaration, PassEntry, PassSlot, PreparedFeature, ResourceRef,
@@ -25,6 +33,8 @@ pub struct GameScreenPass {
     format: wgpu::TextureFormat,
     declaration: FeatureDeclaration,
     prepared: Box<dyn PreparedFeature>,
+    #[cfg(feature = "test-support")]
+    sampling: Rc<RefCell<GameScreenSampling>>,
 }
 
 impl GameScreenPass {
@@ -41,12 +51,16 @@ impl GameScreenPass {
         let targets = renderer.targets();
         let format = targets.scene().texture().format();
         let feature = GameScreenComposite::new(resource, ENTRY, format);
+        #[cfg(feature = "test-support")]
+        let sampling = feature.sampling();
         let prepared = feature.build(&BuildContext { device, targets })?;
         Ok(Self {
             resource,
             format,
             declaration: feature.declare(),
             prepared,
+            #[cfg(feature = "test-support")]
+            sampling,
         })
     }
 
@@ -55,6 +69,26 @@ impl GameScreenPass {
     #[must_use]
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
+    }
+
+    /// Arms one observation of the original retained-screen preparation and draw.
+    /// Finish it with [`Self::finish_sampling`] after the frame call returns or unwinds.
+    #[cfg(feature = "test-support")]
+    pub fn arm_sampling(
+        &mut self,
+        screen: &wgpu::Texture,
+        target: &AttachmentView,
+        authority: &SubmissionAuthority,
+    ) -> Result<(), SamplingRefusal> {
+        self.sampling
+            .borrow_mut()
+            .arm(screen, target, authority, self.format)
+    }
+
+    /// Consumes the observation armed for this pass. Missing preparation or draw fails closed.
+    #[cfg(feature = "test-support")]
+    pub fn finish_sampling(&mut self) -> Option<Result<(), SamplingRefusal>> {
+        self.sampling.borrow_mut().finish()
     }
 }
 
@@ -87,6 +121,16 @@ pub(super) fn encode_game_screen(
     scene: &mut SceneGpu,
     frame: GameScreenFrame<'_>,
 ) -> Result<(), FrameError> {
+    let GameScreenFrame {
+        pass,
+        screen,
+        retained,
+        color,
+    } = frame;
+    #[cfg(feature = "test-support")]
+    let sampling = pass.sampling.clone();
+    #[cfg(feature = "test-support")]
+    let attempt = sampling.borrow().begin_attempt();
     let programs = scene.take_programs();
     let offscreen = take_offscreen(scene, encoder)?;
     if programs.is_some() {
@@ -95,12 +139,6 @@ pub(super) fn encode_game_screen(
         ));
     }
     renderer.prepare_scene_inputs(device, scene);
-    let GameScreenFrame {
-        pass,
-        screen,
-        retained,
-        color,
-    } = frame;
     let group = offscreen.as_ref().map(|work| OperationsGroup {
         before: Some(ENTRY),
         work,
@@ -118,10 +156,14 @@ pub(super) fn encode_game_screen(
     {
         screen_view = screen_view.with_retained_contents();
     }
+    #[cfg(feature = "test-support")]
+    sampling
+        .borrow_mut()
+        .begin(encoder, screen, color, retained, renderer.clear_color);
     let mut opaque = PassDeclaration::new(PassSlot::Opaque);
     opaque.color = Some(renderer.color_attachment(color.resource(), color));
     let views = [color.clone(), screen_view];
-    renderer.encode_frozen(
+    let result = renderer.encode_frozen(
         device,
         encoder,
         &FramePlan {
@@ -134,5 +176,13 @@ pub(super) fn encode_game_screen(
             declaration: pass.declaration.clone(),
             prepared: &mut *pass.prepared,
         }],
-    )
+    );
+    #[cfg(feature = "test-support")]
+    {
+        sampling.borrow().returned(result.is_ok(), encoder);
+        if let Some(attempt) = attempt {
+            attempt.complete();
+        }
+    }
+    result
 }

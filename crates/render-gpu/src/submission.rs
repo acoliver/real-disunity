@@ -1,5 +1,7 @@
 //! Queue-wide preparation exclusion and the only command submission boundary.
 pub mod capture;
+#[cfg(any(test, feature = "test-support"))]
+pub mod chronology;
 mod lease;
 mod pass;
 mod staging;

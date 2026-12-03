@@ -25,9 +25,12 @@
 
 pub(crate) mod distance;
 mod gpu;
+mod overlay_scissor;
 mod sampling;
 mod unlit;
 pub(crate) mod validation;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use gpu::StandInProvenance;
 pub(crate) use gpu::{DynamicBindings, DynamicGpu, ExternalTexture, QuadTarget, SceneStaging};
 pub(crate) use sampling::create_sampler;
 pub(crate) use unlit::UnlitRuntime;

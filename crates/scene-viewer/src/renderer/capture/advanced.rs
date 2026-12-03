@@ -1,6 +1,7 @@
 use super::{Products, accumulation::Accumulation};
 use crate::renderer::{Renderer, game_screen::ViewMisses};
 use crate::retained::CaptureCompletion;
+use crate::retained::offscreen_slot::Settlement;
 use crate::{RetainedCaptureRecipe, RetainedHost, ViewerError};
 use std::time::Duration;
 use worldrunner_render_gpu::flight::CompletionTicket;
@@ -65,9 +66,6 @@ impl Renderer {
         &mut self,
         host: &mut RetainedHost,
     ) -> Result<Option<bool>, ViewerError> {
-        if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
-            return Ok(Some(false));
-        }
         if self.streaming.captures.active.is_none() {
             match self.start_queued_recipe(host)? {
                 Some(true) => {}
@@ -82,13 +80,7 @@ impl Renderer {
         &mut self,
         host: &mut RetainedHost,
     ) -> Result<Option<bool>, ViewerError> {
-        let queued = host.captures.waiting.iter().any(|r| {
-            host.captures
-                .recipes
-                .get(&r.0)
-                .is_some_and(RetainedCaptureRecipe::accumulated)
-        });
-        if !queued {
+        if !host.captures.has_waiting_accumulated_recipe() {
             return Ok(None);
         }
         if host.offscreen.is_none() {
@@ -225,9 +217,12 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.game_screen.offer(host.game_screen.as_ref());
-        let offscreen = host.offscreen.take();
-        let prepared = self.encode_frame(view, offscreen, &output, Some(&mut image), misses)?;
-        let ticket = self.execution.submit_capture(ready, prepared)?;
+        let (offscreen, settlement) = host.offscreen.take();
+        let ticket = Settlement::finish(
+            settlement,
+            self.encode_frame(view, offscreen, &output, Some(&mut image), misses)
+                .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
+        )?;
         self.game_screen.submitted();
         self.submitted_camera_history(host);
         let temporal_history_reset = self.temporal_history_reset();
@@ -270,9 +265,12 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.game_screen.offer(host.game_screen.as_ref());
-        let offscreen = host.offscreen.take();
-        let prepared = self.encode_frame(view, offscreen, &output, None, misses)?;
-        self.execution.submit_capture(ready, prepared)?;
+        let (offscreen, settlement) = host.offscreen.take();
+        Settlement::finish(
+            settlement,
+            self.encode_frame(view, offscreen, &output, None, misses)
+                .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
+        )?;
         self.game_screen.submitted();
         self.streaming.captures.advance_frame();
         Ok(true)

@@ -61,6 +61,7 @@ mod bloom_builder;
 pub use bloom_builder::BloomPyramid;
 mod bloom_policy;
 mod chain;
+pub use chain::{PostChainDestinationAudit, PostChainDestinationClose, PostChainDestinationError};
 mod copy;
 pub use bloom_policy::{
     BloomLevelSelection, BloomPolicies, BloomReduction, BloomTerminal, BloomTintPass, BrightCurve,
@@ -263,8 +264,12 @@ pub use chain::{
     BufferSpec, Operation, PostChain, Resources, Stage, StageFactory, StageSet, StageTarget,
     TimingState,
 };
+#[cfg(feature = "test-support")]
+pub use contracts::{StockCopyDraw, StockDraw, StockEncoderWitness};
 pub use copy::{CopyOutput, CopySource};
 pub use readback::{BufferReadback, Readback, ReadbackError, unpad_rows, wait_for_map};
+#[cfg(feature = "test-support")]
+pub use readback::{Layout, TerminalObservationResult, TerminalStagingClaim};
 pub use targets::{
     FrameConfig, FrameTargets, SceneDepth, TEMPORAL_MASK_FORMAT, TargetOptions, VELOCITY_FORMAT,
     color_texture,
@@ -409,7 +414,15 @@ pub fn fullscreen_pass(
     pipeline: &wgpu::RenderPipeline,
     groups: &[&wgpu::BindGroup],
 ) {
-    fullscreen_pass_timed(encoder, label, &[Some(attachment)], pipeline, groups, None);
+    fullscreen_pass_timed(
+        encoder,
+        label,
+        &[Some(attachment)],
+        pipeline,
+        groups,
+        None,
+        None,
+    );
 }
 
 fn fullscreen_pass_timed(
@@ -419,13 +432,21 @@ fn fullscreen_pass_timed(
     pipeline: &wgpu::RenderPipeline,
     groups: &[&wgpu::BindGroup],
     stamp: Option<&timing::Stamp>,
+    observer: Option<(
+        &mut chain::PostChainDestinationAudit<'_>,
+        &wgpu::TextureView,
+    )>,
 ) {
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+    let descriptor = wgpu::RenderPassDescriptor {
         label,
         timestamp_writes: stamp.map(timing::Stamp::render),
         color_attachments: attachments,
         ..Default::default()
-    });
+    };
+    if let Some((audit, supplied)) = observer {
+        audit.descriptor(&descriptor, supplied);
+    }
+    let mut pass = encoder.begin_render_pass(&descriptor);
     pass.set_pipeline(pipeline);
     for (index, group) in groups.iter().enumerate() {
         pass.set_bind_group(

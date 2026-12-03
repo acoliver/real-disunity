@@ -28,8 +28,8 @@ use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
 use super::frame::{
-    Adapted, Available, BLIT_MESH, PASS_TAG, Report, Settings, ShaderInfo, adapt_probing,
-    textures_of,
+    Adapted, Available, BLIT_MESH, PASS_TAG, ProducerSelection, Report, Settings, ShaderInfo,
+    adapt_snapshot, textures_of,
 };
 use super::holdings;
 use super::ids;
@@ -41,9 +41,11 @@ use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod meshes;
 mod reclaim;
+mod terminal;
 mod textures;
 
 pub(crate) use reclaim::Settling;
+pub(crate) use terminal::{BuiltOperations, ProducerDiagnostic, build_terminal};
 
 /// What the adapter keeps between frames.
 pub struct OffscreenAdapter {
@@ -165,6 +167,25 @@ impl OffscreenAdapter {
         (probe, buffers): (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
         settling: Settling,
     ) -> Adapted {
+        self.adapt_frame(
+            snapshot,
+            assets,
+            (state, runtime),
+            (probe, buffers),
+            settling,
+            None,
+        )
+    }
+
+    pub(super) fn adapt_frame(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        assets: &dyn Assets,
+        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        (probe, buffers): (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
+        settling: Settling,
+        producer: Option<ProducerSelection<'_>>,
+    ) -> Adapted {
         self.epoch += 1;
         let mut notes = Report::default();
         let mut available = Available::default();
@@ -231,7 +252,7 @@ impl OffscreenAdapter {
             let blit = state.set_mesh(runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
         }
-        let mut adapted = adapt_probing(snapshot, &available, &self.settings, probe);
+        let mut adapted = adapt_snapshot(snapshot, &available, &self.settings, probe, producer);
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);
@@ -456,6 +477,12 @@ pub fn build(
     if phases.refusals == 0 {
         phases.build += started.elapsed();
     }
+    note_build(&mut adapted.report, &operations);
+    Ok(operations)
+}
+
+fn note_build(report: &mut Report, operations: &OffscreenOperations) {
+    let phases = &mut report.phases;
     phases.programs += operations.program_time();
     phases.programs_built += operations.programs_built();
     phases.note_build(operations.planned_draws(), operations.view_counts());
@@ -465,14 +492,12 @@ pub fn build(
     phases.constants_largest = phases.constants_largest.max(used.largest);
     phases.constants_blocks += used.blocks;
     phases.constants_shared += used.shared;
-    adapted
-        .report
-        .count_many("draw:NoPassForCamera", operations.unmatched_draws());
-    adapted.report.note_many(
+    report.count_many("draw:NoPassForCamera", operations.unmatched_draws());
+    report.note_many(
         "draw:SampledWrittenLevelsOnly",
         operations.partial_mip_reads(),
     );
-    adapted.report.count_many(
+    report.count_many(
         "draw:MissingTexture",
         operations
             .missing_texture_draws()
@@ -480,7 +505,7 @@ pub fn build(
             .map(|entry| entry.draws)
             .sum(),
     );
-    adapted.report.count_many(
+    report.count_many(
         "draw:MissingChannel",
         operations
             .missing_channel_draws()
@@ -488,7 +513,7 @@ pub fn build(
             .map(|entry| entry.draws)
             .sum(),
     );
-    adapted.report.count_many(
+    report.count_many(
         "draw:FeedbackLoop",
         operations
             .feedback_loop_draws()
@@ -496,8 +521,7 @@ pub fn build(
             .map(|entry| entry.draws)
             .sum(),
     );
-    adapted.report.absorb_draws(&operations);
-    Ok(operations)
+    report.absorb_draws(operations);
 }
 
 /// Builds the frame again after `first` refused it, without the parts that do not build alone.

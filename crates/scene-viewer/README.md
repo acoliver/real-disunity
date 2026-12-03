@@ -785,7 +785,22 @@ domain transfer, reciprocal and quantization behavior.
 
 `ViewerStart::new` makes the event loop before the window. `ViewerStart::gpu` gives its `SharedGpu`. `SharedGpu::adapter` chooses the adapter once, without a surface and without a device, so a caller can size its requirements to what the adapter offers. `SharedGpu::device(options, requirements)` then makes the one device, for the viewer's needs combined with the caller's, and returns it with its `SubmissionAuthority`; a later call returns the same device. `RetainedHost::run(start, driver)` runs the window on that device and checks that the adapter can present to the window. A start that made no device leaves the viewer to make its own.
 
-`RetainedHost::admit_offscreen(operations)` hands the caller's format-neutral `render_program::offscreen::PendingOffscreen`, built on that device, to the next frame the viewer renders. The frame admits them on its own recording and runs them before its first pass in its one submission, so the caller submits and waits for nothing. An accumulated recipe's first admitted warmup or sample consumes the packet once; later samples do not replay it. A later call replaces operations no frame took. An operation the contract refuses fails the run with `ViewerError::Offscreen`.
+`RetainedHost::admit_offscreen(operations)` offers a format-neutral
+`render_program::offscreen::PendingOffscreen` built on the shared device. The
+viewer admits and encodes it on its own recording before the scene passes. An
+ordinary frame, accumulated capture sample, or capture warmup can take the
+packet. Each offer is taken at most once.
+
+Call `OffscreenReceipt::outcome()` to check the offer without waiting. It stays
+`Pending` across preflight deferrals and refusals, becomes `Replaced` if a newer
+offer supersedes untaken work, or becomes `Cancelled` if the work is abandoned.
+A failure after the viewer takes the packet settles it as `Refused(reason)` and
+still returns the original viewer error through the render path. A successful
+submit settles the receipt as `Enqueued(ticket)` with the exact
+`CompletionTicket` for the submission containing that packet. A later capture
+or presentation error cannot revoke it. Keep the receipt paired with the same
+offer's staging image. Enqueue confirms submission; wait for or check that
+ticket's completion before mapping the paired image.
 
 `RetainedHost::show_game_screen` offers a single-sample `Rgba8UnormSrgb` texture
 on the shared device. Export that same texture as `GAME_SCREEN` from the operations

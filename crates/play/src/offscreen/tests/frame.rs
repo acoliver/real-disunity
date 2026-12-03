@@ -31,6 +31,7 @@ pub(super) fn settings() -> Settings {
         supplied: Vec::new(),
         stand_in_look: StandInLook::Declared,
         linear_colour_space: false,
+        authored_producer: None,
     }
 }
 

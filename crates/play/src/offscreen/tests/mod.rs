@@ -62,6 +62,7 @@ mod row_order;
 mod screen;
 mod script;
 mod script_targets;
+mod selected_producer;
 mod shaders;
 mod shadow_gpu;
 mod shapes;

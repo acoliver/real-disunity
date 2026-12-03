@@ -1,6 +1,8 @@
 use std::ops::Range;
 
 use super::{CheckedBindings, ContractError, RasterPass, ResourceRegistry};
+#[cfg(feature = "test-support")]
+mod atlas_attestation;
 
 /// Immutable draw packet. Providers return packets, never encoder callbacks.
 #[derive(Clone, Debug)]
@@ -16,7 +18,12 @@ pub struct CheckedDraw {
     stencil_reference: Option<u32>,
     scissor: Option<[u32; 4]>,
     viewport: Option<[f32; 4]>,
+    #[cfg(feature = "test-support")]
+    sample_mask: u64,
+    #[cfg(feature = "test-support")]
+    alpha_to_coverage_enabled: bool,
 }
+
 impl CheckedDraw {
     /// Retains the actual creation contract, rather than accepting caller-reported metadata.
     /// The descriptor layout is replaced with a layout built from the checked groups.
@@ -81,7 +88,69 @@ impl CheckedDraw {
             stencil_reference: None,
             scissor: None,
             viewport: None,
+            #[cfg(feature = "test-support")]
+            sample_mask: descriptor.multisample.mask,
+            #[cfg(feature = "test-support")]
+            alpha_to_coverage_enabled: descriptor.multisample.alpha_to_coverage_enabled,
         })
+    }
+
+    /// Actual color target write masks retained from the checked pipeline descriptor.
+    pub fn color_write_masks(&self) -> impl Iterator<Item = Option<wgpu::ColorWrites>> + '_ {
+        self.targets
+            .iter()
+            .map(|target| target.as_ref().map(|target| target.write_mask))
+    }
+
+    /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
+    pub fn has_indexed_color_write(&self, slot: usize) -> bool {
+        self.geometry.index.is_some()
+            && self.geometry.elements.start < self.geometry.elements.end
+            && self.geometry.instances.start < self.geometry.instances.end
+            && self
+                .targets
+                .get(slot)
+                .and_then(Option::as_ref)
+                .is_some_and(|target| !target.write_mask.is_empty())
+    }
+
+    /// Attests the fixed atlas draw contract from this packet's original descriptor and geometry.
+    /// `Some` carries the recorded ranges; stencil reference, scissor, and viewport remain inherited
+    /// from the pass. Shader behavior, pass attachments, and inherited runtime values are outside
+    /// this attestation.
+    #[cfg(feature = "test-support")]
+    pub fn checked_atlas_attestation(&self) -> Option<(Range<u32>, Range<u32>)> {
+        let facts = atlas_attestation::DescriptorFacts {
+            targets: &self.targets,
+            has_depth_stencil: self.depth.is_some(),
+            primitive: self.primitive,
+            multisample: wgpu::MultisampleState {
+                count: self.samples,
+                mask: self.sample_mask,
+                alpha_to_coverage_enabled: self.alpha_to_coverage_enabled,
+            },
+            vertex_layout_count: self.vertex_abi.len(),
+            binding_count: self.bindings.len(),
+            vertex_buffer_count: self.geometry.vertex_buffers.len(),
+            has_index_buffer: self.geometry.index.is_some(),
+            base_vertex: self.geometry.base_vertex,
+            vertex_range: self.geometry.elements.clone(),
+            instance_range: self.geometry.instances.clone(),
+            has_pass_overrides: self.stencil_reference.is_some()
+                || self.scissor.is_some()
+                || self.viewport.is_some(),
+        };
+        facts.matches().then(|| {
+            (
+                self.geometry.elements.clone(),
+                self.geometry.instances.clone(),
+            )
+        })
+    }
+    /// Clones the actual pipeline created and retained by this checked draw.
+    #[cfg(feature = "test-support")]
+    pub fn pipeline_identity(&self) -> wgpu::RenderPipeline {
+        self.pipeline.clone()
     }
     /// The stencil reference the draw sets on the pass before it draws. The pipeline's stencil
     /// test and `Replace` operations read it; a draw that sets none leaves the pass's reference,
@@ -186,7 +255,14 @@ impl CheckedDraw {
         }
         Ok(())
     }
-    pub(super) fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn encode_witnessed(&self, pass: &mut super::raster::DrawsLivePass<'_, '_, '_>) {
+        let mut pass = pass.reborrow();
+        pass.encode_draw(self);
+        #[cfg(feature = "test-support")]
+        super::operations::record_draw(self, Some(pass.provenance()));
+    }
+
+    pub(super) fn encode_commands(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         if let Some(reference) = self.stencil_reference {
             pass.set_stencil_reference(reference);
@@ -205,6 +281,22 @@ impl CheckedDraw {
             );
         }
         self.geometry.encode(pass);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn native_command(
+        &self,
+        live_pass: Option<super::operations::LiveDrawPass>,
+    ) -> super::operations::NativeDrawCommand {
+        super::operations::NativeDrawCommand {
+            draw_identity: std::ptr::from_ref(self).addr(),
+            checked_draw: self.clone(),
+            pipeline: self.pipeline_identity(),
+            geometry: self.geometry.clone(),
+            bindings: self.bindings.clone(),
+            atlas_ranges: self.checked_atlas_attestation(),
+            live_pass,
+        }
     }
 }
 

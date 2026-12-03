@@ -36,22 +36,24 @@ pub(super) fn upload(
     queue: &wgpu::Queue,
     style: Option<UiDistanceStyle>,
     premultiplied: bool,
-) -> wgpu::BindGroup {
+) -> (wgpu::BindGroup, Vec<u8>) {
+    let bytes = pack(style, premultiplied);
     let uniform = worldrunner_render_gpu::resource::upload_buffer(
         device,
         queue,
         "UI distance style",
         wgpu::BufferUsages::UNIFORM,
-        &pack(style, premultiplied),
+        &bytes,
     );
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("UI distance style"),
         layout: &layout(device),
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
             resource: uniform.as_entire_binding(),
         }],
-    })
+    });
+    (group, bytes)
 }
 
 pub(super) fn validate(quad: &super::DynamicQuad, index: usize) -> Result<(), super::DynamicError> {
@@ -95,5 +97,21 @@ mod tests {
         assert_eq!(&bytes[12..16], &[0; 4]);
         assert_eq!(&bytes[16..20], &0.25_f32.to_le_bytes());
         assert_eq!(&bytes[28..32], &1_f32.to_le_bytes());
+    }
+
+    #[test]
+    fn draw_evidence_bytes_match_uploaded_layout_and_effect_fields() {
+        let bytes = pack(
+            Some(UiDistanceStyle {
+                spread_px: 6.,
+                radius_px: 1.5,
+                mode: UiDistanceMode::Glow,
+                effect_color: [0.1, 0.2, 0.3, 0.4],
+            }),
+            true,
+        );
+        assert_eq!(bytes.len(), 32);
+        assert_eq!(&bytes[8..12], &3_u32.to_le_bytes());
+        assert_eq!(&bytes[12..16], &1_u32.to_le_bytes());
     }
 }

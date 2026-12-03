@@ -43,13 +43,16 @@ pub use retained::{
     AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,
     CaptureOutput, CaptureRequestError, ClipHandle, CursorError, CursorGrabMode, DuckingDetector,
     DuckingRule, EnvelopeMode, ExistingVoices, KeyCode, LogicalKey, MAX_HOST_TIMERS, MouseButton,
-    NativeKeyCode, ObjectId, PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation,
-    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe, RetainedDriver,
-    RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick,
-    RetainedUpdate, SceneObjectEdit, TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle,
-    WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue,
-    WorkQueueError, WorkSubmitError, WorkTicket,
+    NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt, PhysicalKey, PickHit,
+    PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome, RetainedCaptureProducts,
+    RetainedCaptureRecipe, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
+    RetainedInput, RetainedPickHit, RetainedTick, RetainedUpdate, SceneObjectEdit,
+    TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle, WheelDelta, WindowControlError,
+    WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError,
+    WorkTicket,
 };
+#[cfg(feature = "test-support")]
+pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub use world_edits::{ObjectIdMap, edits_from_world_changes};
 
 pub use camera::{OrbitCamera, OrbitLimits};

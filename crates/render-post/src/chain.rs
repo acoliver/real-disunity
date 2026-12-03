@@ -304,13 +304,30 @@ impl<F: StageFactory> PostChain<F> {
     }
 
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
-        for stage in &self.configured[self.frame_slot % self.configured.len()].stages {
+        self.encode_configured(encoder, output, false, None);
+    }
+
+    fn encode_configured(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        eligible_owner: bool,
+        mut audit: Option<&mut PostChainDestinationAudit<'_>>,
+    ) {
+        let slot = self.frame_slot % self.configured.len();
+        #[cfg(feature = "test-support")]
+        if let Some(observer) = audit.as_deref_mut() {
+            observer.begin_slot(slot, eligible_owner && self.configured.len() == 1);
+        }
+        #[cfg(not(feature = "test-support"))]
+        let _ = eligible_owner;
+        for stage in &self.configured[slot].stages {
             let stamp = if stage.enabled && stage.operation.is_pass() {
                 self.stamp(crate::PassId::Stage(stage.id))
             } else {
                 None
             };
-            stage.encode(encoder, output, stamp.as_ref());
+            stage.encode_inner(encoder, output, stamp.as_ref(), audit.as_deref_mut());
         }
     }
 
@@ -611,6 +628,32 @@ impl<F: StageFactory> PostChain<F> {
                 continue;
             }
             let context = crate::DrawContext::new(entry);
+            #[cfg(feature = "test-support")]
+            raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |mut draw| {
+                for feature in borrowed.iter().filter(|feature| {
+                    feature
+                        .declaration
+                        .passes
+                        .iter()
+                        .any(|pass| pass.entry() == entry)
+                }) {
+                    feature.prepared.draw_stock(&context, draw.reborrow());
+                }
+                for feature in self.features.iter().filter(|feature| {
+                    feature
+                        .declaration
+                        .passes
+                        .iter()
+                        .any(|pass| pass.entry() == entry)
+                }) {
+                    feature
+                        .prepared
+                        .as_ref()
+                        .expect("validated feature build")
+                        .draw(&context, draw.pass_mut());
+                }
+            })?;
+            #[cfg(not(feature = "test-support"))]
             raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |pass| {
                 for feature in borrowed.iter().filter(|feature| {
                     feature
@@ -661,6 +704,208 @@ impl<F: StageFactory> PostChain<F> {
         self.upload_slots[self.frame_slot].extend(context.finish());
         Ok(())
     }
+}
+
+#[cfg(feature = "test-support")]
+impl PostChain<crate::ToneMapOutput> {
+    fn destination_audit_owner(&self) -> bool {
+        let config = self.targets.config();
+        self.factory.destination_audit_owner(config)
+            && self.timing.borrow().is_none()
+            && self.configured.len() == 1
+            && matches!(
+                self.configured[0].stages.as_slice(),
+                [Stage {
+                    enabled: true,
+                    operation: Operation::Fullscreen {
+                        groups,
+                        target: StageTarget::Output,
+                        ..
+                    },
+                    ..
+                }] if groups.len() == 1
+            )
+    }
+
+    /// Observe the fixed tone-map schedule while it records through the normal stage loop.
+    pub fn encode_observed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        audit: &mut PostChainDestinationAudit<'_>,
+    ) {
+        self.encode_configured(encoder, output, self.destination_audit_owner(), Some(audit));
+    }
+}
+
+/// Independently selected descriptor of the actual display backing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PostChainOutputDescriptor {
+    pub size: [u32; 2],
+    pub array_layers: u32,
+    pub dimension: wgpu::TextureDimension,
+    pub format: wgpu::TextureFormat,
+    pub samples: u32,
+    pub mip_levels: u32,
+    pub usage: wgpu::TextureUsages,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostChainDestinationError {
+    OutputViewOrBacking,
+    OutputDescriptor,
+    UnexpectedEnabledOperation,
+    MissingOutput,
+    DuplicateOutput,
+    ScopeNotStarted,
+    UnsupportedFixture,
+}
+
+/// Attempt-local sticky audit for one post-chain encode. Unknown physical write sets are refused.
+pub struct PostChainDestinationAudit<'a> {
+    backing: &'a wgpu::Texture,
+    expected_view: wgpu::TextureView,
+    expected: PostChainOutputDescriptor,
+    slot: Option<usize>,
+    output_count: usize,
+    fault: Option<PostChainDestinationError>,
+}
+
+#[cfg(feature = "test-support")]
+impl<'a> PostChainDestinationAudit<'a> {
+    pub fn new(chain: &PostChain<crate::ToneMapOutput>, backing: &'a wgpu::Texture) -> Self {
+        let size = backing.size();
+        let expected_view = backing.create_view(&wgpu::TextureViewDescriptor::default());
+        let expected = PostChainOutputDescriptor {
+            size: [size.width, size.height],
+            array_layers: size.depth_or_array_layers,
+            dimension: backing.dimension(),
+            format: backing.format(),
+            samples: backing.sample_count(),
+            mip_levels: backing.mip_level_count(),
+            usage: backing.usage(),
+        };
+        let required_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        let supported_backing = expected.size == [64, 64]
+            && expected.array_layers == 1
+            && expected.dimension == wgpu::TextureDimension::D2
+            && matches!(
+                expected.format,
+                wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb
+            )
+            && expected.samples == 1
+            && expected.mip_levels == 1
+            && expected.usage.contains(required_usage);
+        Self {
+            backing,
+            expected_view,
+            expected,
+            slot: None,
+            output_count: 0,
+            fault: (!chain.destination_audit_owner() || !supported_backing)
+                .then_some(PostChainDestinationError::UnsupportedFixture),
+        }
+    }
+}
+
+impl PostChainDestinationAudit<'_> {
+    /// Return the close-only verdict separately from original body success.
+    pub fn close(self, original_body_succeeded: bool) -> PostChainDestinationClose {
+        let verdict = match self.slot {
+            None => Err(PostChainDestinationError::ScopeNotStarted),
+            Some(_) if let Some(fault) = self.fault => Err(fault),
+            Some(_) if self.output_count == 0 => Err(PostChainDestinationError::MissingOutput),
+            Some(_) if self.output_count != 1 => Err(PostChainDestinationError::DuplicateOutput),
+            Some(slot) => Ok(slot),
+        };
+        PostChainDestinationClose {
+            original_body_succeeded,
+            verdict,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn begin_slot(&mut self, slot: usize, supported: bool) {
+        if self.slot.replace(slot).is_some() {
+            self.fault
+                .get_or_insert(PostChainDestinationError::ScopeNotStarted);
+        }
+        if !supported {
+            self.fault
+                .get_or_insert(PostChainDestinationError::UnsupportedFixture);
+        }
+    }
+
+    fn unexpected(&mut self) {
+        self.fault
+            .get_or_insert(PostChainDestinationError::UnexpectedEnabledOperation);
+    }
+
+    pub(super) fn descriptor(
+        &mut self,
+        descriptor: &wgpu::RenderPassDescriptor<'_>,
+        supplied: &wgpu::TextureView,
+    ) {
+        if descriptor.color_attachments.len() != 1
+            || descriptor.depth_stencil_attachment.is_some()
+            || descriptor.timestamp_writes.is_some()
+            || descriptor.occlusion_query_set.is_some()
+            || descriptor.multiview_mask.is_some()
+        {
+            self.unexpected();
+            return;
+        }
+        let Some(Some(attachment)) = descriptor.color_attachments.first() else {
+            self.unexpected();
+            return;
+        };
+        let clear_black = match attachment.ops.load {
+            wgpu::LoadOp::Clear(color) => color == wgpu::Color::BLACK,
+            wgpu::LoadOp::Load | wgpu::LoadOp::DontCare(_) => false,
+        };
+        if !clear_black
+            || attachment.ops.store != wgpu::StoreOp::Store
+            || attachment.resolve_target.is_some()
+            || attachment.depth_slice.is_some()
+        {
+            self.unexpected();
+        }
+        self.output(attachment.view, supplied);
+    }
+
+    fn output(&mut self, actual: &wgpu::TextureView, supplied: &wgpu::TextureView) {
+        self.output_count += 1;
+        let texture = actual.texture();
+        if actual != &self.expected_view
+            || supplied != &self.expected_view
+            || texture != self.backing
+        {
+            self.fault
+                .get_or_insert(PostChainDestinationError::OutputViewOrBacking);
+        }
+        let size = texture.size();
+        let actual_descriptor = PostChainOutputDescriptor {
+            size: [size.width, size.height],
+            array_layers: size.depth_or_array_layers,
+            dimension: texture.dimension(),
+            format: texture.format(),
+            samples: texture.sample_count(),
+            mip_levels: texture.mip_level_count(),
+            usage: texture.usage(),
+        };
+        if actual_descriptor != self.expected {
+            self.fault
+                .get_or_insert(PostChainDestinationError::OutputDescriptor);
+        }
+    }
+}
+
+/// Provisional observer result. Preserve the original checked-finish error priority.
+pub struct PostChainDestinationClose {
+    pub original_body_succeeded: bool,
+    pub verdict: Result<usize, PostChainDestinationError>,
 }
 
 fn build_slots<F: StageFactory>(

@@ -39,6 +39,8 @@ mod scene_census;
 mod scene_light;
 mod scene_tables;
 mod scene_transform;
+#[cfg(test)]
+mod shader_fixture;
 pub mod storage_budget;
 mod target_read;
 mod textures;
@@ -51,13 +53,25 @@ pub use driver::{Capture, play_game_window};
 pub use gpu_device::compute_census;
 pub use gpu_player::{GpuLaunch, GpuWorkReport, PlayerGpu};
 pub use keys::key_code;
+#[cfg(feature = "test-support")]
+pub use offscreen::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
 pub use offscreen::{StandInLook, SuppliedGlobal};
 pub use player::{PlayerLaunch, PreparedPlayer, prepare_player, run_player};
 pub use player_meshes::{
     MeshConversionError, PlayerMeshes, PlayerSceneMesh, SlotRun, player_scene_mesh,
 };
 pub use prepare::{Prepared, prepare};
-pub use retained_driver::{PlayerWindow, ScheduledKey, play_player_window, play_player_windowless};
+#[cfg(feature = "test-support")]
+pub use retained_driver::{
+    AuthoredProducerOutcome, DisplayCaptureEvidence, DisplayCompositeReceipt,
+    DisplayDeliveredEvidence, DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState,
+    DisplayStagesEvidence, DisplaySubmittedEvidence, play_player_windowless_authored_producer,
+    play_player_windowless_display_diagnostic,
+};
+pub use retained_driver::{
+    PlayerWindow, ScheduledKey, TerminalCapture, play_player_window, play_player_windowless,
+    play_player_windowless_terminal,
+};
 pub use target_read::TargetRead;
 pub use worldrunner_original_games::Game;
 
@@ -83,6 +97,8 @@ pub enum PlayError {
     Io(PathBuf, std::io::Error),
     #[error("{0}")]
     Invalid(String),
+    #[error("terminal offscreen frame refused: {0:?}")]
+    TerminalOffscreen(worldrunner_render_program::unity::offscreen::Refusal),
 }
 
 /// The scene each game starts in.

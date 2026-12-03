@@ -32,14 +32,15 @@ use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::offscreen::{
-    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState,
+    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, OffscreenWork};
 
-use super::adapter::{OffscreenAdapter, Settling, build};
+use super::AuthoredProducerRequest;
+use super::adapter::{BuiltOperations, OffscreenAdapter, Settling, build, build_terminal};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared, nonzero_words};
-use super::frame::{Adapted, Reclaimed, Report, is_test_render};
+use super::frame::{Adapted, ProducerSelection, Reclaimed, Report, is_test_render};
 use super::ids;
 use super::pass_notes;
 use super::pixels::{self, Copied, PixelAnswer, Wanted};
@@ -183,6 +184,17 @@ fn refuse_read(report: &mut Report, reason: &str) {
         .pixel_reads_refused
         .entry(reason.to_owned())
         .or_default() += 1;
+}
+
+pub(crate) struct FrameBuild {
+    pub(crate) built: Option<BuiltOperations>,
+    pub(crate) report: Report,
+}
+
+#[derive(Clone, Copy)]
+enum FrameGoal<'a> {
+    Ordinary(&'a [crate::TargetRead]),
+    Terminal(Option<ProducerSelection<'a>>),
 }
 
 /// The player's side of a device: its runtime, arena, state and adapters.
@@ -416,6 +428,34 @@ impl OffscreenHost {
         settling: Settling,
         reads: &[crate::TargetRead],
     ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
+        self.build_frame(snapshot, assets, settling, FrameGoal::Ordinary(reads))
+            .map(|built| (built.built.map(|built| built.operations), built.report))
+            .map_err(|refusal| refusal.error)
+    }
+
+    pub(crate) fn frame_with_terminal(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        assets: &dyn Assets,
+        settling: Settling,
+        request: Option<&AuthoredProducerRequest>,
+        host_work_count: usize,
+    ) -> Result<FrameBuild, Refusal> {
+        let goal = FrameGoal::Terminal(request.map(|request| (request, host_work_count)));
+        self.build_frame(snapshot, assets, settling, goal)
+    }
+
+    fn build_frame(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        assets: &dyn Assets,
+        settling: Settling,
+        goal: FrameGoal<'_>,
+    ) -> Result<FrameBuild, Refusal> {
+        let (reads, producer) = match goal {
+            FrameGoal::Ordinary(reads) => (reads, None),
+            FrameGoal::Terminal(request) => (&[][..], request),
+        };
         let live_before = self.runtime.live_bytes();
         self.release_frame_buffers();
         let started = Instant::now();
@@ -423,12 +463,13 @@ impl OffscreenHost {
         let uploaded = self
             .frame_buffers
             .upload_material_buffers(&mut self.runtime, snapshot);
-        let mut adapted = self.adapter.adapt(
+        let mut adapted = self.adapter.adapt_frame(
             snapshot,
             assets,
             (&mut self.state, &mut self.runtime),
             (false, &uploaded.handles),
             settling,
+            producer,
         );
         adapted
             .report
@@ -438,23 +479,44 @@ impl OffscreenHost {
         if adapted.frame.records.is_empty() {
             self.release_frame_buffers();
             self.note(("frame", live_before), &adapted.report, None);
-            return Ok((None, adapted.report));
+            return Ok(FrameBuild {
+                built: None,
+                report: adapted.report,
+            });
         }
         let reclaimed =
             self.adapter
                 .make_room(&mut self.state, &mut self.runtime, &adapted.frame, settling);
         adapted.report.reclaimed.add(reclaimed);
-        let built = build(
-            &mut self.state,
-            &mut self.runtime,
-            &self.arena,
-            &mut adapted,
-        );
-        let error = built.as_ref().err().map(ToString::to_string);
+        let selection = producer.and(adapted.authored_producer);
+        let built = match goal {
+            FrameGoal::Terminal(_) => build_terminal(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+                selection,
+            ),
+            FrameGoal::Ordinary(_) => build(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+            )
+            .map(|operations| BuiltOperations {
+                operations,
+                diagnostic: None,
+            })
+            .map_err(Refusal::from),
+        };
+        let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note(("frame", live_before), &adapted.report, error);
         let operations = built?;
         self.frame_writes_screen = writes_screen(&adapted.frame.records);
-        Ok((Some(operations), adapted.report))
+        Ok(FrameBuild {
+            built: Some(operations),
+            report: adapted.report,
+        })
     }
 
     /// Runs the work of `snapshot` to completion and returns the compute buffers it changed.
@@ -653,6 +715,7 @@ impl OffscreenHost {
             },
             report: Report::default(),
             placements: Vec::new(),
+            authored_producer: None,
         };
         let built = build(&mut self.state, &mut self.runtime, &self.arena, &mut part);
         // A refused segment still tells how many refusals and probes it cost and how long.

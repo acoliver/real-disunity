@@ -64,7 +64,7 @@ impl Renderer {
         let Some(ready) = self.acquire_render_frame()? else {
             return Ok(false);
         };
-        self.draw_admitted(ready, view, None)?;
+        self.draw_admitted(ready, view, None, HostDispatch::ordinary())?;
         Ok(true)
     }
 }

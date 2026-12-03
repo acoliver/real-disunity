@@ -246,6 +246,10 @@ impl ToneMapOutput {
         }
         value / (1.0 + value)
     }
+    #[cfg(feature = "test-support")]
+    pub(crate) fn destination_audit_owner(&self, config: crate::FrameConfig) -> bool {
+        config.destination_audit_fixture() && self.tone_map == ToneMap::Clamp && self.post.is_none()
+    }
 }
 impl StageFactory for ToneMapOutput {
     fn validate_config(

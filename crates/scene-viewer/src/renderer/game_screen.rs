@@ -60,6 +60,62 @@ impl ViewMisses {
     }
 }
 
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+fn reject_guarded_show(
+    retained: bool,
+    writes: bool,
+    misses: ViewMisses,
+) -> Result<(), ViewerError> {
+    if !retained || writes || misses.pages || misses.geometry {
+        return Err(ViewerError::Driver(
+            "paired original retained show has current writers or terrain misses".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[path = "game_screen_route.rs"]
+mod portable_route;
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) use portable_route::ScreenRoute;
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+impl portable_route::ScreenRoute<wgpu::Texture> {
+    pub(crate) fn validate_offer(&self, offered: Option<&GameScreen>) -> Result<(), ViewerError> {
+        if self.offer_matches(offered.map(|screen| (screen.texture(), screen.submitted()))) {
+            Ok(())
+        } else {
+            Err(ViewerError::Driver(
+                "paired GameScreen host offer does not match its independent route".into(),
+            ))
+        }
+    }
+
+    fn validate_plan(
+        &self,
+        show: Option<&crate::game_screen::Show<'_, wgpu::Texture>>,
+        writes: bool,
+        misses: ViewMisses,
+    ) -> Result<(), ViewerError> {
+        if self.plan_matches(
+            show.map(|show| (show.screen, show.retained)),
+            writes,
+            portable_route::Misses {
+                pages: misses.pages,
+                geometry: misses.geometry,
+            },
+        ) {
+            Ok(())
+        } else {
+            Err(ViewerError::Driver(
+                "paired GameScreen actual plan does not match its independent route".into(),
+            ))
+        }
+    }
+}
+
 /// Offscreen work and terrain dependencies for this encoder.
 pub(super) struct ScreenWork {
     pub(super) operations: Option<PendingOffscreen>,
@@ -124,10 +180,26 @@ impl Frames {
         encoder: &mut wgpu::CommandEncoder,
         mut scheduler: FrameEncoding<'_>,
         work: ScreenWork,
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: (
+            Option<&super::paired_preparation::OriginalAdmission<'_>>,
+            Option<&ScreenRoute<wgpu::Texture>>,
+        ),
     ) -> Result<(), ViewerError> {
         let (context, view, targets) = scene;
         let (operations, writes) = self.screen_writer(work.operations);
-        let composite = if let Some(show) = self.ledger.plan(writes) {
+        let show = self.ledger.plan(writes);
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let (paired, route) = paired;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if let Some(route) = route {
+            route.validate_plan(show.as_ref(), writes, work.misses)?;
+            if paired.is_some()
+                && let Some(show) = show.as_ref()
+            {
+                reject_guarded_show(show.retained, writes, work.misses)?;
+            }
+        }
+        let composite = if let Some(show) = show {
             let color = targets.scene_attachments()?.0.clone();
             if self
                 .pass
@@ -151,6 +223,10 @@ impl Frames {
             let admitted = operations
                 .admit(encoder)
                 .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            if let Some(paired) = paired {
+                paired.observe(&admitted)?;
+            }
             resident.scene_mut().admit_offscreen(admitted);
         }
         let Some((show, color)) = composite else {
@@ -215,5 +291,39 @@ impl super::Renderer {
             scene.request_shadow_capture();
         }
         self.render_depth_fitted(view, capturing, retained)
+    }
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod guarded_show_tests {
+    use super::{ViewMisses, reject_guarded_show};
+
+    #[test]
+    fn guarded_retained_show_accepts_only_retained_writer_free_ready_dispatch() {
+        assert!(reject_guarded_show(true, false, ViewMisses::default()).is_ok());
+        assert!(reject_guarded_show(false, false, ViewMisses::default()).is_err());
+        assert!(reject_guarded_show(true, true, ViewMisses::default()).is_err());
+        assert!(
+            reject_guarded_show(
+                true,
+                false,
+                ViewMisses {
+                    pages: true,
+                    geometry: false,
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            reject_guarded_show(
+                true,
+                false,
+                ViewMisses {
+                    pages: false,
+                    geometry: true,
+                },
+            )
+            .is_err()
+        );
     }
 }

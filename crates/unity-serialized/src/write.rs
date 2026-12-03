@@ -360,6 +360,10 @@ impl ObjectWriter {
         self
     }
 
+    pub(crate) fn count(&mut self, len: usize, what: &'static str) -> Result<(), WriteError> {
+        self.inner.count(len, what)
+    }
+
     /// A length-prefixed byte array padded to four bytes.
     ///
     /// # Errors

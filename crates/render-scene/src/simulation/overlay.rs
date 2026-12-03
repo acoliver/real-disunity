@@ -45,6 +45,13 @@ impl UiOverlay {
         self.layer.is_some()
     }
 
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    pub(crate) fn layer_stand_in_source(&self) -> Option<(usize, &SceneTexture)> {
+        let slot = self.layer?;
+        let source = self.textures.get(slot)?;
+        is_layer_stand_in(source).then_some((slot, source))
+    }
+
     /// The render textures the draws read. A host offers the device texture of each through
     /// [`UiTarget`](super::UiTarget); one it does not offer draws as transparent black.
     pub fn targets(&self) -> &[RenderTextureId] {
@@ -280,6 +287,11 @@ fn layer_stand_in() -> SceneTexture {
         wrap_u: worldrunner_render_plan::TextureWrap::Clamp,
         wrap_v: worldrunner_render_plan::TextureWrap::Clamp,
     })
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub(crate) fn is_layer_stand_in(texture: &SceneTexture) -> bool {
+    *texture == layer_stand_in()
 }
 
 fn dynamic_quad(draw: &UiDraw, texture: Option<usize>) -> DynamicQuad {

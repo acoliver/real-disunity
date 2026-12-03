@@ -1,3 +1,5 @@
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod pre_take;
 use super::super::readback::Capture;
 use crate::{CaptureOutput, RetainedCaptureProducts, ViewerError};
 use worldrunner_render_post::{FrameConfig, Readback, contracts::AsyncReadback};
@@ -107,6 +109,13 @@ impl Native {
         Ok(true)
     }
 }
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct DisplayRoute {
+    pub extent: Viewport,
+    pub format: wgpu::TextureFormat,
+}
+
 /// Outputs read from frame attachments that the stock scene's encoding writes.
 const STOCK_ATTACHMENTS: [(CaptureOutput, FeatureTarget); 6] = [
     (CaptureOutput::Specular, FeatureTarget::Specular),
@@ -124,6 +133,59 @@ const STOCK_ATTACHMENTS: [(CaptureOutput, FeatureTarget); 6] = [
 ];
 
 impl Products {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(in crate::renderer) fn pre_take_display(
+        &self,
+        ordinary_backing: &wgpu::Texture,
+        original_output_view: &wgpu::TextureView,
+        render_extent: Viewport,
+        route: DisplayRoute,
+        execution_backing_matches: bool,
+        surface_present: bool,
+    ) -> Result<worldrunner_render_post::TerminalStagingClaim, pre_take::Refusal> {
+        let display = self.unmapped_plain_display()?;
+        pre_take::validate(pre_take::TextureFacts {
+            viewport: Viewport {
+                width: ordinary_backing.width(),
+                height: ordinary_backing.height(),
+            },
+            render_extent,
+            format: ordinary_backing.format(),
+            pinned_format: route.format,
+            dimension: ordinary_backing.dimension(),
+            layers: ordinary_backing.depth_or_array_layers(),
+            mips: ordinary_backing.mip_level_count(),
+            samples: ordinary_backing.sample_count(),
+            usage: ordinary_backing.usage(),
+            capture_matches: display.matches_route(route.extent, route.format),
+            execution_backing_matches,
+            surface_present,
+            view_backing_matches: original_output_view.texture() == ordinary_backing,
+        })?;
+        Ok(display.readback().claim_terminal_staging())
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(in crate::renderer) fn paired_display_readback(
+        &self,
+    ) -> Result<&Readback, pre_take::Refusal> {
+        Ok(self.unmapped_plain_display()?.readback())
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    fn unmapped_plain_display(&self) -> Result<&Capture, pre_take::Refusal> {
+        pre_take::validate_state(pre_take::ProductState {
+            display: self.display.is_some(),
+            native_count: self.native.len(),
+            term_count: self.terms.len(),
+            completed: self.completed != RetainedCaptureProducts::default(),
+            mapping_pending: self.display.as_ref().is_some_and(Capture::is_mapping),
+        })?;
+        self.display
+            .as_ref()
+            .ok_or(pre_take::Refusal::MissingDisplay)
+    }
+
     /// Whether any output needs a stock scene attachment or a replay of its lighting.
     pub(in crate::renderer) fn requires_stock_scene(outputs: &[CaptureOutput]) -> bool {
         outputs.iter().any(|output| {

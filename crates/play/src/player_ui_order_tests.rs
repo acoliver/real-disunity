@@ -1,5 +1,8 @@
 use super::*;
-use worldrunner_render_plan::{TextureFilter, TextureSampler, TextureWrap};
+use crate::player_textures::FIRST_PLAYER_TEXTURE;
+use worldrunner_render_plan::{
+    SceneTexture, TexelFormat, TextureColorSpace, TextureFilter, TextureSampler, TextureWrap,
+};
 use worldrunner_render_scene::simulation::UiTarget;
 use worldrunner_world_simulation::graphics::MaterialId;
 use worldrunner_world_simulation::ui::presentation::{UiDraw, UiMaterial};
@@ -88,7 +91,19 @@ fn update_three_times(
     max_texture: u32,
 ) -> (PlayerUi, Vec<String>, Vec<RetainedUpdate>) {
     let mut player = PlayerUi::default();
-    let (textures, images) = (SpriteTextures::default(), PlayerTextures::default());
+    let mut textures = SpriteTextures::default();
+    textures.textures.insert(
+        FIRST_PLAYER_TEXTURE,
+        SceneTexture::Texels {
+            format: TexelFormat::Rgba8Unorm,
+            color_space: TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: vec![255; 4].into(),
+        },
+    );
+    let images = PlayerTextures::default();
     let (mut lines, mut updates) = (Vec::new(), Vec::new());
     for _ in 0..3 {
         let viewport = screen(64, max_texture);
@@ -116,6 +131,98 @@ fn material_draw(material: UiMaterial, rect: [f32; 4]) -> UiDraw {
         ],
         ..draw(7, 2, [0, 0, 64, 64])
     }
+}
+
+#[test]
+fn game_material_graphics_with_unavailable_images_are_left_out_and_named_once() {
+    let material = game_material();
+    let mut plan = UiPresentation {
+        draws: vec![
+            material_draw(material, [8., 8., 16., 16.]),
+            material_draw(material, [30., 8., 16., 16.]),
+            UiDraw {
+                texture: Some(UiTexture::Image(FIRST_PLAYER_TEXTURE)),
+                ..draw(9, 3, [0, 0, 64, 64])
+            },
+        ],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    plan.draws[0].texture = Some(UiTexture::Image(FIRST_PLAYER_TEXTURE + 1));
+    let mut textures = SpriteTextures::default();
+    textures.textures.insert(
+        FIRST_PLAYER_TEXTURE,
+        SceneTexture::Texels {
+            format: TexelFormat::Rgba8Unorm,
+            color_space: TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: vec![255; 4].into(),
+        },
+    );
+
+    let mut player = PlayerUi::default();
+    let images = PlayerTextures::default();
+    let mut reports = Vec::new();
+    for frame in 0..3 {
+        let update = player
+            .update(plan.clone(), screen(64, 4096), &textures, &images, |line| {
+                reports.push(line);
+            })
+            .unwrap();
+        assert_eq!(update.is_some(), frame == 0);
+    }
+
+    let retained = player.plan.as_ref().unwrap();
+    assert_eq!(retained.draws.len(), 2);
+    assert_eq!(
+        retained.draws[0].texture,
+        Some(UiTexture::Image(FIRST_PLAYER_TEXTURE))
+    );
+    assert_eq!(
+        retained.draws[1].texture,
+        Some(UiTexture::Image(FIRST_PLAYER_TEXTURE))
+    );
+    let layers = retained.layers([64, 64], 4096);
+    assert_eq!(layers.runs.len(), 1);
+    assert_eq!(layers.runs[0].spans.len(), 1);
+    assert_eq!(layers.runs[0].spans[0].draws, 0..1);
+    assert_eq!(
+        reports,
+        [format!(
+            "UI image {} is left out: graphic has a game material; no texture was stored by the managed host",
+            FIRST_PLAYER_TEXTURE + 1
+        )]
+    );
+}
+
+#[test]
+fn game_material_graphics_keep_scene_images_the_program_reads_without_sprite_textures() {
+    // A game shader reads its image through the program, which resolves scene textures and
+    // stored textures that sprite conversion refused. Only an image the managed host never
+    // stored is unreadable on every path.
+    let material = game_material();
+    let mut plan = UiPresentation {
+        draws: vec![material_draw(material, [8., 8., 16., 16.])],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    plan.draws[0].texture = Some(UiTexture::Image(FIRST_PLAYER_TEXTURE - 1));
+    let mut player = PlayerUi::default();
+    let (textures, images) = (SpriteTextures::default(), PlayerTextures::default());
+    let mut reports = Vec::new();
+    player
+        .update(plan, screen(64, 4096), &textures, &images, |line| {
+            reports.push(line);
+        })
+        .unwrap();
+
+    assert_eq!(player.plan.as_ref().unwrap().draws.len(), 1);
+    assert!(
+        reports.iter().all(|line| !line.contains("is left out")),
+        "{reports:?}"
+    );
 }
 
 #[test]

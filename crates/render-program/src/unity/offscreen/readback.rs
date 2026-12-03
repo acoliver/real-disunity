@@ -14,6 +14,11 @@ use super::OffscreenOperations;
 use super::error::OffscreenError;
 use super::tracker::Tracker;
 
+#[cfg(feature = "test-support")]
+mod paired_atlas;
+#[cfg(feature = "test-support")]
+pub use paired_atlas::{PairedAtlas, PairedAtlasError};
+
 /// A copy of one mip and layer of a texture, in a staging buffer a submitted frame fills.
 pub struct PendingImage {
     buffer: wgpu::Buffer,
@@ -184,6 +189,10 @@ impl OffscreenOperations {
         let (operation, pending) =
             readback_operation(&self.device, &mut self.tracker, &source, id)?;
         self.operations.push(operation);
+        #[cfg(feature = "test-support")]
+        if let Some(roster) = &mut self.original_roster {
+            let _ = roster.record_readback(id);
+        }
         Ok(pending)
     }
 }
@@ -202,5 +211,11 @@ impl OffscreenOperations {
     /// Take them before the operations are admitted.
     pub fn take_taps(&mut self) -> Vec<TapRead> {
         std::mem::take(&mut self.taps)
+    }
+
+    /// Takes the staging image made by
+    /// [`OffscreenState::build_with_terminal`](super::OffscreenState::build_with_terminal).
+    pub fn take_terminal_image(&mut self) -> Option<PendingImage> {
+        self.terminal_image.take()
     }
 }

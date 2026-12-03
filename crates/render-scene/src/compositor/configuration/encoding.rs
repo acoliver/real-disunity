@@ -189,6 +189,16 @@ impl ConfiguredFrameRenderer {
     }
 }
 impl FrameEncoding<'_> {
+    /// Captures the live staged overlay owner state before presentation encoding.
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    pub fn overlay_owner_snapshot(
+        &self,
+        layer_slot: usize,
+        output: &wgpu::TextureView,
+    ) -> Option<super::super::overlay::OverlayOwnerSnapshot> {
+        self.0.overlay_owner_snapshot(layer_slot, output)
+    }
+
     /// Encodes a resident unshadowed scene through the feature boundary.
     /// Checked attachments retain their selected mip, array layer and view format.
     /// The submission and abandonment rules of [`FrameRenderer`] apply.

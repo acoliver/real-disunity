@@ -1,0 +1,482 @@
+use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
+use worldrunner_render_post::AttachmentLoad;
+use worldrunner_render_post::contracts::{
+    AccessMode, BufferUseKind, CompiledOperations, RasterId, TypedOperation, TypedWork, UseKind,
+};
+
+use super::frame::{
+    Attachment, Attachments, Clear, OffscreenFrame, Record, RenderDimension, RenderTextureSpec,
+};
+use super::{OffscreenOperations, OffscreenState, ProgramArena, ProgramRuntime};
+use crate::ids::TextureId;
+use crate::offscreen::{AdmissionError, ObservationError};
+
+const SCREEN: TextureId = TextureId(430);
+const OTHER: TextureId = TextureId(431);
+const TARGET_FORMAT: u32 = 8;
+
+struct Rig {
+    device: wgpu::Device,
+    authority: SubmissionAuthority,
+    runtime: ProgramRuntime,
+    arena: ProgramArena,
+    state: OffscreenState,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let authority = SubmissionAuthority::new(queue);
+        let runtime =
+            ProgramRuntime::new(device.clone(), authority.clone(), AllocationBudget(1 << 20));
+        let limits = device.limits();
+        let mut configuration = Configuration::new(
+            &authority,
+            (),
+            AllocationSet::default(),
+            &limits,
+            AllocationBudget(1 << 30),
+        )
+        .expect("configuration");
+        let reservation = configuration
+            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(1 << 20))
+            .expect("arena reservation");
+        let arena = runtime.open_arena(reservation).expect("arena");
+        let state = OffscreenState::new(&runtime);
+        Self {
+            device,
+            authority,
+            runtime,
+            arena,
+            state,
+        }
+    }
+
+    fn build_terminal(&mut self) -> OffscreenOperations {
+        self.state
+            .build_with_terminal(&mut self.runtime, &self.arena, &two_clear_frame(), SCREEN)
+            .expect("both authored clears and terminal readback build")
+    }
+}
+
+fn two_clear_frame() -> OffscreenFrame {
+    OffscreenFrame {
+        render_textures: vec![target(SCREEN), target(OTHER)],
+        records: vec![
+            Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: OTHER,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.125, 0.25, 0.5, 1.0]),
+                    ..Clear::default()
+                },
+            },
+            Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: SCREEN,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.75, 0.5, 0.25, 1.0]),
+                    ..Clear::default()
+                },
+            },
+        ],
+        ..OffscreenFrame::default()
+    }
+}
+
+fn clear_other_then_copy_to_screen_frame() -> OffscreenFrame {
+    OffscreenFrame {
+        render_textures: vec![target(SCREEN), target(OTHER)],
+        records: vec![
+            Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: OTHER,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.125, 0.25, 0.5, 1.0]),
+                    ..Clear::default()
+                },
+            },
+            Record::CopyTexture {
+                source: OTHER,
+                source_element: 0,
+                source_mip: 0,
+                target: SCREEN,
+                target_element: 0,
+                target_mip: 0,
+            },
+        ],
+        ..OffscreenFrame::default()
+    }
+}
+
+fn target(id: TextureId) -> RenderTextureSpec {
+    RenderTextureSpec {
+        id,
+        size: [17, 9],
+        dimension: RenderDimension::D2,
+        graphics_format: TARGET_FORMAT,
+        depth_bits: 0,
+        mips: 1,
+        srgb: false,
+        generation: 0,
+    }
+}
+
+fn assert_color(actual: [f64; 4], expected: [f64; 4]) {
+    assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+}
+
+fn clear_payload(operation: &TypedOperation) -> [f64; 4] {
+    let TypedWork::Draws { pass, draws } = &operation.work else {
+        panic!("authored clear compiles to a typed raster operation");
+    };
+    assert!(draws.is_empty());
+    let Some(color) = pass.colors[0].as_ref() else {
+        panic!("authored clear retains its color attachment");
+    };
+    let AttachmentLoad::ClearColor(value) = color.load else {
+        panic!("authored clear retains its exact clear payload");
+    };
+    [value.r, value.g, value.b, value.a]
+}
+
+fn change_clear_payload(operation: &mut TypedOperation) {
+    let TypedWork::Draws { pass, draws } = &mut operation.work else {
+        panic!("authored clear compiles to a typed raster operation");
+    };
+    assert!(draws.is_empty());
+    pass.colors[0].as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    });
+}
+
+fn insert_decoy(operations: &mut OffscreenOperations) -> (TypedOperation, RasterId) {
+    let _decoy_image = operations.read_back(OTHER, 0, 0).expect("decoy readback");
+    let decoy = operations.operations.pop().expect("decoy operation");
+    let decoy_id = decoy.id;
+    operations.operations.insert(1, decoy.clone());
+    (decoy, decoy_id)
+}
+
+fn assert_shifted_authored_clears(
+    ids: &[RasterId],
+    original: &[TypedOperation],
+    decoy: RasterId,
+    terminal: RasterId,
+) {
+    assert_eq!(ids, &[original[0].id, decoy, original[1].id, terminal]);
+}
+
+fn assert_frozen_fixture(operations: &OffscreenOperations, image: &super::readback::PendingImage) {
+    assert_eq!(operations.operations().len(), 3);
+    assert_color(
+        clear_payload(&operations.operations()[0]),
+        [0.125, 0.25, 0.5, 1.0],
+    );
+    assert_color(
+        clear_payload(&operations.operations()[1]),
+        [0.75, 0.5, 0.25, 1.0],
+    );
+    let TypedWork::ReadbackTexture {
+        source,
+        destination,
+        bytes_per_row,
+        rows_per_image,
+    } = &operations.operations()[2].work
+    else {
+        panic!("the final operation is the raw-screen typed readback");
+    };
+    assert_eq!(source.view.version(), 1);
+    assert_eq!(source.view.range().mips, 0..1);
+    assert_eq!(source.view.range().layers, 0..1);
+    assert_eq!(source.extent, [17, 9]);
+    assert_eq!(
+        source.view.view().texture(),
+        operations.tracker.primary_texture(SCREEN).unwrap()
+    );
+    assert_eq!((*bytes_per_row, *rows_per_image), (256, 9));
+    assert_eq!(image.size(), [17, 9]);
+    assert_eq!(image.format(), wgpu::TextureFormat::Rgba8Unorm);
+    let staging_writers = operations
+        .operations()
+        .iter()
+        .filter(|operation| match &operation.work {
+            TypedWork::ReadbackTexture {
+                destination: writer,
+                ..
+            } => writer.allocation() == destination.allocation(),
+            _ => false,
+        })
+        .count();
+    assert_eq!(staging_writers, 1, "terminal staging has one typed writer");
+}
+
+fn assert_copy_access_rows(compiled: &CompiledOperations) {
+    let TypedWork::CopyTexture {
+        source,
+        destination,
+    } = &compiled.operations()[2].work
+    else {
+        panic!("the ordinary SCREEN writer is a typed texture copy");
+    };
+    let Some(([read, write], [])) = compiled.operation_accesses(2) else {
+        panic!("the compiled texture copy has exactly two indexed texture rows");
+    };
+    assert_eq!(read.view.allocation(), source.view.allocation());
+    assert_eq!(read.view.version(), source.view.version());
+    assert_eq!(read.view.range(), source.view.range());
+    assert_eq!(read.view.view().texture(), source.view.view().texture());
+    assert_eq!(
+        (read.kind, read.access, read.before, read.store),
+        (
+            UseKind::Copy,
+            AccessMode::Read,
+            Some(source.view.version()),
+            true
+        )
+    );
+    assert_eq!(write.view.allocation(), destination.view.allocation());
+    assert_eq!(write.view.version(), destination.view.version());
+    assert_eq!(write.view.range(), destination.view.range());
+    assert_eq!(
+        write.view.view().texture(),
+        destination.view.view().texture()
+    );
+    assert_eq!(
+        (write.kind, write.access, write.before, write.store),
+        (UseKind::Copy, AccessMode::Write, None, true)
+    );
+    assert_eq!((source.before, destination.before), (None, None));
+}
+
+fn assert_staged_terminal_rows(compiled: &CompiledOperations) {
+    let TypedWork::ReadbackTexture { source, .. } = &compiled.operations()[3].work else {
+        panic!("the last staged operation reads back SCREEN");
+    };
+    let Some((reads, writes)) = compiled.operation_accesses(3) else {
+        panic!("the staged terminal readback has indexed resource rows");
+    };
+    assert_eq!(reads.len(), 1);
+    assert_eq!(
+        (reads[0].view.allocation(), reads[0].view.version()),
+        (source.view.allocation(), source.view.version())
+    );
+    assert_eq!(
+        (
+            reads[0].kind,
+            reads[0].access,
+            reads[0].before,
+            reads[0].store
+        ),
+        (
+            UseKind::Copy,
+            AccessMode::Read,
+            Some(source.view.version()),
+            true
+        )
+    );
+    assert_eq!(writes.len(), 9);
+    assert!(writes.iter().enumerate().all(|(row, write)| {
+        write.view.range() == (row as u64 * 256..row as u64 * 256 + 68)
+            && (write.kind, write.access, write.before)
+                == (BufferUseKind::Copy, AccessMode::Write, None)
+    }));
+}
+
+fn assert_unobserved_copy_compiles() {
+    let mut rig = Rig::new();
+    let mut operations = rig
+        .state
+        .build(
+            &mut rig.runtime,
+            &rig.arena,
+            &clear_other_then_copy_to_screen_frame(),
+        )
+        .expect("ordinary clear and copy build");
+    let (decoy, _) = insert_decoy(&mut operations);
+    operations
+        .read_back(SCREEN, 0, 0)
+        .expect("stage SCREEN readback");
+    let pending = operations.into_pending();
+    let compiled = pending
+        .registry
+        .compile_operations_with_reads(&pending.device, &pending.operations, &pending.reads)
+        .expect("ordinary compiler accepts the complete texture copy");
+    assert_eq!(compiled.operations()[1].id, decoy.id);
+    assert_copy_access_rows(&compiled);
+    assert_staged_terminal_rows(&compiled);
+}
+
+#[test]
+fn full_copy_terminal_ancestry_matches_compiled_copy_rows() {
+    let mut rig = Rig::new();
+    let frame = rig.authority.begin(&rig.device).expect("original frame");
+    let serial = rig.authority.submitted_serial();
+    assert_unobserved_copy_compiles();
+    let mut operations = rig
+        .state
+        .build_with_terminal(
+            &mut rig.runtime,
+            &rig.arena,
+            &clear_other_then_copy_to_screen_frame(),
+            SCREEN,
+        )
+        .expect("first build certifies ordinary-valid whole-copy ancestry");
+    let (decoy, _) = insert_decoy(&mut operations);
+    let mut pending = operations.into_pending();
+    pending
+        .terminal
+        .as_mut()
+        .expect("sealed terminal check")
+        .register_readback(1, &decoy)
+        .expect("register the early diagnostic");
+    let admitted = pending.admit(&frame).expect("admit frozen whole-copy path");
+    assert_eq!(
+        admitted.ordinary_operation_indices(),
+        Some([0, 2].as_slice())
+    );
+    assert_copy_access_rows(admitted.compiled());
+    assert_staged_terminal_rows(admitted.compiled());
+    assert_eq!(rig.authority.submitted_serial(), serial);
+    drop(frame);
+}
+
+#[test]
+fn admits_frozen_clears_with_registered_decoy_and_terminal_readback() {
+    let mut rig = Rig::new();
+    let frame = rig.authority.begin(&rig.device).expect("original frame");
+    let mut operations = rig.build_terminal();
+    let terminal_image = operations
+        .take_terminal_image()
+        .expect("terminal screen readback");
+    assert_frozen_fixture(&operations, &terminal_image);
+    let original = operations.operations()[..2].to_vec();
+    let (decoy, decoy_id) = insert_decoy(&mut operations);
+    let terminal_id = operations.operations[3].id;
+    assert_eq!(operations.operations[0].id, original[0].id);
+    assert_eq!(operations.operations[2].id, original[1].id);
+    let mut pending = operations.into_pending();
+    let terminal = pending.terminal.as_mut().expect("sealed terminal check");
+    terminal
+        .register_readback(1, &decoy)
+        .expect("register the authored early diagnostic");
+    assert_eq!(terminal.original_to_admitted.as_slice(), &[0, 2]);
+    let admitted = pending.admit(&frame).expect("registered readback admitted");
+    assert_eq!(
+        admitted.ordinary_operation_indices(),
+        Some([0, 2].as_slice())
+    );
+    let admitted_ids: Vec<_> = admitted.ids().collect();
+    assert_shifted_authored_clears(&admitted_ids, &original, decoy_id, terminal_id);
+    let compiled = admitted.compiled();
+    assert_eq!(compiled.operations().len(), 4);
+    assert_color(
+        clear_payload(&compiled.operations()[0]),
+        [0.125, 0.25, 0.5, 1.0],
+    );
+    assert_color(
+        clear_payload(&compiled.operations()[2]),
+        [0.75, 0.5, 0.25, 1.0],
+    );
+    let TypedWork::ReadbackTexture {
+        bytes_per_row,
+        rows_per_image,
+        ..
+    } = &compiled.operations()[3].work
+    else {
+        panic!("compiled terminal operation remains the terminal readback");
+    };
+    assert_eq!((*bytes_per_row, *rows_per_image), (256, 9));
+    assert_eq!(rig.authority.submitted_serial(), 0);
+    drop(frame);
+}
+
+#[test]
+fn rejects_same_id_clear_payload_mutation_after_terminal_freeze() {
+    let mut rig = Rig::new();
+    let frame = rig.authority.begin(&rig.device).expect("original frame");
+    let serial = rig.authority.submitted_serial();
+    let mut operations = rig.build_terminal();
+    let frozen = operations.operations()[1].clone();
+    let terminal_image = operations
+        .take_terminal_image()
+        .expect("freeze terminal screen readback");
+    change_clear_payload(&mut operations.operations[1]);
+    assert_eq!(operations.operations[1].id, frozen.id);
+    assert_ne!(
+        clear_payload(&operations.operations[1]).map(f64::to_bits),
+        clear_payload(&frozen).map(f64::to_bits)
+    );
+    let pending = operations.into_pending();
+    assert!(
+        pending
+            .registry
+            .compile_operations_with_reads(&pending.device, &pending.operations, &pending.reads)
+            .is_ok()
+    );
+    let result = pending.admit(&frame);
+    assert!(matches!(
+        result,
+        Err(AdmissionError::Observation(ObservationError::Terminal(message)))
+            if message == "admitted terminal writer path changed"
+    ));
+    assert_eq!(terminal_image.size(), [17, 9]);
+    assert_eq!(rig.authority.submitted_serial(), serial);
+}
+
+#[test]
+fn refuses_an_unregistered_early_readback() {
+    let mut rig = Rig::new();
+    let frame = rig.authority.begin(&rig.device).expect("original frame");
+    let mut operations = rig.build_terminal();
+    let _ = insert_decoy(&mut operations);
+    let pending = operations.into_pending();
+    let result = pending.admit(&frame);
+    assert!(matches!(
+        result,
+        Err(AdmissionError::Observation(ObservationError::Map(message)))
+            if message == "ordinary and diagnostic roster does not cover the prefix"
+    ));
+    assert_eq!(rig.authority.submitted_serial(), 0);
+}
+
+#[test]
+fn rejects_a_wrong_original_to_admitted_position() {
+    let mut rig = Rig::new();
+    let frame = rig.authority.begin(&rig.device).expect("original frame");
+    let serial = rig.authority.submitted_serial();
+    let mut operations = rig.build_terminal();
+    let (decoy, _) = insert_decoy(&mut operations);
+    let mut pending = operations.into_pending();
+    let terminal = pending.terminal.as_mut().expect("sealed terminal check");
+    terminal
+        .register_readback(1, &decoy)
+        .expect("register the authored early diagnostic");
+    terminal.original_to_admitted[1] = 1;
+    let result = pending.admit(&frame);
+    assert!(matches!(
+        result,
+        Err(AdmissionError::Observation(ObservationError::Map(message)))
+            if message == "original-to-admitted positions do not match the diagnostic gaps"
+    ));
+    assert_eq!(rig.authority.submitted_serial(), serial);
+}

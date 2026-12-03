@@ -1,20 +1,69 @@
 use super::{Renderer, game_screen::ViewMisses, readback::Capture};
 mod accumulation;
 pub(super) mod advanced;
+#[cfg(all(test, feature = "test-support"))]
+mod paired_pending;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use paired_pending::ExpectedPending;
 mod products;
 use crate::retained::CaptureCompletion;
-use crate::{RetainedHost, ViewerError};
+#[cfg(feature = "test-support")]
+use crate::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
+use crate::{RetainedCaptureProducts, RetainedHost, ViewerError};
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(super) use products::DisplayRoute;
 pub(super) use products::Products;
 use worldrunner_render_gpu::flight::CompletionTicket;
 
 struct Pending {
     id: u64,
-    frame: u64,
-    scene: worldrunner_render_scene::draw::SceneStatistics,
-    temporal_history_reset: crate::TemporalHistoryReset,
-    time: std::time::Duration,
+    generation: u64,
+    completion: CaptureCompletion,
     ticket: CompletionTicket,
     image: Products,
+    #[cfg(feature = "test-support")]
+    display_points: Option<[[u32; 2]; 2]>,
+}
+
+impl Pending {
+    fn deliver(&self, host: &mut RetainedHost, products: RetainedCaptureProducts) {
+        if !host.captures.accepts_result(self.id) {
+            // Cancellation delivery must not publish a second result.
+            return;
+        }
+        if host.captures.recipes.contains_key(&self.id) {
+            host.captures
+                .complete_recipe(self.id, &self.completion, products);
+            return;
+        }
+        let image = products.srgb8.expect("plain capture");
+        #[cfg(feature = "test-support")]
+        let display_diagnostic = self.display_points.map(|points| {
+            let result = self
+                .image
+                .display
+                .as_ref()
+                .expect("plain capture")
+                .srgb8_extent()
+                .ok_or(DisplayDiagnosticError::UnsupportedFormat)
+                .and_then(|extent| DisplayDiagnosticSignature::sample(extent, points, &image));
+            DisplayDiagnostic::new(
+                self.id,
+                self.generation,
+                self.completion.frame,
+                &self.ticket,
+                result,
+            )
+        });
+        host.captures.complete(
+            self.id,
+            self.generation,
+            &self.completion,
+            image,
+            #[cfg(feature = "test-support")]
+            display_diagnostic,
+        );
+    }
 }
 
 /// A retained capture the next frame takes, and the terrain its view still lacks.
@@ -71,6 +120,11 @@ impl Captures {
     }
     pub(super) fn is_pending(&self) -> bool {
         !self.pending.is_empty() || self.active.is_some()
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(super) fn startup_untouched(&self) -> bool {
+        self.pending.is_empty() && self.spare.is_empty() && self.frame == 0 && self.active.is_none()
     }
 
     pub(super) fn prepare(
@@ -133,16 +187,22 @@ impl Captures {
                 .iter()
                 .position(|r| r.0 == id)
                 .expect("capture request");
-            host.captures.waiting.remove(index);
+            let (_, generation, _) = host
+                .captures
+                .waiting
+                .remove(index)
+                .expect("capture request");
+            #[cfg(feature = "test-support")]
+            let display_points = host.captures.take_display_diagnostic(id);
             image.begin()?;
             self.pending.push(Pending {
                 id,
-                frame: completion.frame,
-                scene: completion.scene,
-                temporal_history_reset: completion.temporal_history_reset,
-                time: completion.time,
+                generation,
+                completion: *completion,
                 ticket,
                 image,
+                #[cfg(feature = "test-support")]
+                display_points,
             });
         }
         Ok(())
@@ -167,32 +227,8 @@ impl Captures {
             if pending.ticket.is_complete()
                 && let Some(image) = pending.image.try_read()?
             {
-                if !host.captures.accepts_result(pending.id) {
-                    // Cancellation delivery must not publish a second result.
-                } else if host.captures.recipes.contains_key(&pending.id) {
-                    host.captures.complete_recipe(
-                        pending.id,
-                        &CaptureCompletion {
-                            frame: pending.frame,
-                            time: pending.time,
-                            scene: pending.scene,
-                            temporal_history_reset: pending.temporal_history_reset,
-                        },
-                        image,
-                    );
-                } else {
-                    host.captures.complete(
-                        pending.id,
-                        &CaptureCompletion {
-                            frame: pending.frame,
-                            time: pending.time,
-                            scene: pending.scene,
-                            temporal_history_reset: pending.temporal_history_reset,
-                        },
-                        image.srgb8.expect("plain capture"),
-                    );
-                }
                 let pending = self.pending.remove(index);
+                pending.deliver(host, image);
                 // The map and GPU ticket have both finished before slot reuse.
                 if self.spare.len() < 3
                     && let Some(display) = pending.image.display

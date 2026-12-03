@@ -199,8 +199,10 @@ impl PlayerUi {
     }
 
     /// Leaves out the draws that cannot be drawn now. A graphic the engine draws needs its image in
-    /// `textures`; a draw through a game's shader reads its image through the program. Each image
-    /// left out is named once, and the draws of each game shader are counted for the report.
+    /// `textures`. A draw through a game's shader reads its image through the program, which also
+    /// reads scene textures and stored textures sprite conversion refused, so it is left out only
+    /// when the managed host never stored its image. Each image left out is named once, and the
+    /// draws of each game shader are counted for the report.
     fn available(
         &mut self,
         plan: &mut UiPresentation,
@@ -210,23 +212,25 @@ impl PlayerUi {
     ) {
         self.materials.admit(plan, &mut *report);
         plan.draws.retain(|draw| {
-            if draw.kind != UiDrawKind::Graphic || draw.material.is_some() {
+            if draw.kind != UiDrawKind::Graphic {
                 return true;
             }
-            let reason = match draw.texture {
-                Some(UiTexture::Image(id)) if !textures.textures.contains_key(&id) => {
-                    format!(
-                        "UI image {id} is left out: {}",
-                        player.unavailable_reason(id)
-                    )
-                }
-                _ => return true,
+            let Some(UiTexture::Image(id)) = draw.texture else {
+                return true;
             };
-            if draw
-                .texture
-                .is_some_and(|texture| self.reported.insert((texture, "left out")))
+            if textures.textures.contains_key(&id)
+                || (draw.material.is_some() && !player.never_stored(id))
             {
-                report(reason);
+                return true;
+            }
+            let reason = player.unavailable_reason(id);
+            let reason = if draw.material.is_some() {
+                format!("graphic has a game material; {reason}")
+            } else {
+                reason
+            };
+            if self.reported.insert((UiTexture::Image(id), "left out")) {
+                report(format!("UI image {id} is left out: {reason}"));
             }
             false
         });

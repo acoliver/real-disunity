@@ -40,6 +40,12 @@ impl PlayerTextures {
         self.failures.contains_key(&identity)
     }
 
+    /// Whether `identity` names a player texture the managed host never stored, which no draw
+    /// path can read.
+    pub(crate) fn never_stored(&self, identity: u64) -> bool {
+        identity >= FIRST_PLAYER_TEXTURE && !self.failures.contains_key(&identity)
+    }
+
     pub(crate) fn unavailable_reason(&self, identity: u64) -> String {
         if identity < FIRST_PLAYER_TEXTURE {
             return "scene texture identity is absent from the sprite textures".into();

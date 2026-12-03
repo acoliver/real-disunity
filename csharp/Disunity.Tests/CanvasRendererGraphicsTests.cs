@@ -22,14 +22,14 @@ internal static class CanvasRendererGraphicsTests
             Console.WriteLine("PASS: CanvasRenderer.SetTexture and SetMaterial record the renderer identity of a Texture2D");
             ARenderTextureIsSentAsATargetWithItsWorldId();
             ADestroyedRenderTextureDrawsPlainColour();
-            AMaterialThatWritesNoColourHidesARenderTexture();
+            AMaterialThatWritesNoColourKeepsARenderTextureIdentity();
             ATexture3DIsStillUndrawn();
-            Console.WriteLine("PASS: a CanvasRenderer over a RenderTexture is sent as a target with its world id; a destroyed one, a hiding material and a 3D texture are not");
+            Console.WriteLine("PASS: a CanvasRenderer over a RenderTexture keeps its target identity through a zero-color-mask game material; destroyed targets and 3D textures remain undrawn");
             APlaceholderGlyphAtlasHasNoTexelsToDraw();
             Console.WriteLine("PASS: a CanvasRenderer drawing a one-texel alpha texture (an unfilled dynamic font atlas) gets an identity with no texels");
-            AMaterialThatWritesNoColourHidesTheQuads();
+            AMaterialThatWritesNoColourKeepsItsTextureIdentity();
             ADistanceFieldMaterialMarksItsAtlas();
-            Console.WriteLine("PASS: a CanvasRenderer whose material writes no colour (a hidden mask graphic) gets an identity with no texels");
+            Console.WriteLine("PASS: a CanvasRenderer whose game material writes no colour keeps the image identity for stencil clipping");
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -178,18 +178,17 @@ internal static class CanvasRendererGraphicsTests
         Ensure(held.texture == 0 && held.texture_kind == ImageKind, "a destroyed render texture draws plain colour");
     }
 
-    private static void AMaterialThatWritesNoColourHidesARenderTexture()
+    private static void AMaterialThatWritesNoColourKeepsARenderTextureIdentity()
     {
         var renderer = NewRenderer();
-        var hidden = new Material(Canvas.GetDefaultCanvasMaterial());
-        hidden.SetInt("_ColorMask", 0);
+        var hidden = GameMaskMaterial();
         renderer.materialCount = 1;
         renderer.SetMaterial(hidden, 0);
         var stored = new RenderTexture(4, 4, 0);
         renderer.SetTexture(stored);
         var held = Read(renderer).Info;
-        Ensure(held.texture_kind == ImageKind && held.texture >= DisunityHost.FirstPlayerTextureIdentity && DisunityHost.PlayerTexture(held.texture) is null,
-            "a render texture drawn through a material with colour mask 0 is left out");
+        Ensure(held.texture_kind == TargetKind && held.texture == stored.WorldId,
+            "a game material with no colour writes still samples its render texture");
         EngineObject.DestroyImmediate(stored);
     }
 
@@ -221,31 +220,50 @@ internal static class CanvasRendererGraphicsTests
         Ensure(Read(renderer).Info.texture == Texture2D.whiteTexture.RendererIdentity, "the white texture is drawn");
     }
 
-    private static void AMaterialThatWritesNoColourHidesTheQuads()
+    private static void AMaterialThatWritesNoColourKeepsItsTextureIdentity()
     {
         var renderer = NewRenderer();
         var texture = new Texture2D(2, 2);
-        var hidden = new Material(Canvas.GetDefaultCanvasMaterial());
-        hidden.SetInt("_ColorMask", 0);
+        var hidden = GameMaskMaterial();
         renderer.materialCount = 1;
         renderer.SetMaterial(hidden, 0);
         renderer.SetTexture(texture);
-        var undrawn = Read(renderer).Info.texture;
-        Ensure(undrawn >= DisunityHost.FirstPlayerTextureIdentity && undrawn != texture.RendererIdentity && DisunityHost.PlayerTexture(undrawn) is null,
-            "a texture drawn through a material with colour mask 0 has no texels");
+        Ensure(Read(renderer).Info.texture == texture.RendererIdentity,
+            "a game material with no colour writes still samples its image");
         renderer.SetTexture(null);
-        Ensure(Read(renderer).Info.texture == undrawn, "plain colour through a material with colour mask 0 is left out too");
+        Ensure(Read(renderer).Info.texture == 0, "a game material with no image uses the plain-color identity");
         var shown = new Material(Canvas.GetDefaultCanvasMaterial());
         renderer.SetMaterial(shown, 0);
         Ensure(Read(renderer).Info.texture == 0, "a material that writes colour draws plain colour again");
         renderer.SetTexture(texture);
         Ensure(Read(renderer).Info.texture == texture.RendererIdentity, "a material that writes colour draws the texture");
         renderer.SetMaterial(hidden, 0);
-        Ensure(Read(renderer).Info.texture == undrawn, "assigning the hiding material to a drawn renderer hides it");
+        Ensure(Read(renderer).Info.texture == texture.RendererIdentity, "assigning a stencil-only material keeps the image");
         var partial = new Material(Canvas.GetDefaultCanvasMaterial());
         partial.SetInt("_ColorMask", 14);
         renderer.SetMaterial(partial, 0);
         Ensure(Read(renderer).Info.texture == texture.RendererIdentity, "a material that writes some colour channels still draws");
+        var nativeMask = new Material(Canvas.GetDefaultCanvasMaterial());
+        nativeMask.SetInt("_ColorMask", 0);
+        renderer.SetMaterial(nativeMask, 0);
+        var undrawn = Read(renderer).Info.texture;
+        Ensure(undrawn >= DisunityHost.FirstPlayerTextureIdentity && DisunityHost.PlayerTexture(undrawn) is null,
+            "a native mask graphic remains unavailable to the fixed overlay pipeline");
+        var sourceless = new Material(DisunityHost.DeclareShader("Test/UI/NoSourceMask", new ShaderDeclaration(3000, 1, 1), _ => { }));
+        sourceless.SetInt("_ColorMask", 0);
+        renderer.SetMaterial(sourceless, 0);
+        var hiddenSourceless = Read(renderer).Info.texture;
+        Ensure(hiddenSourceless >= DisunityHost.FirstPlayerTextureIdentity && DisunityHost.PlayerTexture(hiddenSourceless) is null,
+            "a mask graphic whose shader has no source is drawn natively, so it stays hidden");
+    }
+
+    private static Material GameMaskMaterial()
+    {
+        var shader = DisunityHost.DeclareShader("Test/UI/GameMask", new ShaderDeclaration(3000, 1, 1), _ => { });
+        shader.SetSource("Test/UI/GameMask.asset", 1);
+        var material = new Material(shader);
+        material.SetInt("_ColorMask", 0);
+        return material;
     }
 
     private static unsafe uint StoredSpread(ulong identity)

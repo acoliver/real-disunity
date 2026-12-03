@@ -52,6 +52,20 @@ fn pair(trigger: bool) -> (World, ObjectHandle, ComponentHandle, ComponentHandle
     let cb = collider(&mut w, b, false);
     (w, a, ca, cb)
 }
+fn world_with_ray_circle(position: Vec2) -> (World, ComponentHandle) {
+    let mut w = world();
+    let o = object(&mut w, position);
+    let collider = w
+        .add_component(
+            o,
+            ComponentDesc::Collider2d(Collider2d {
+                geometry: ColliderGeometry::Shapes(vec![Shape2d::Circle { radius: 0.5 }]),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    (w, collider)
+}
 
 #[test]
 fn enter_stay_exit_and_typed_identity() {
@@ -178,6 +192,71 @@ fn queries_filter_layers_and_triggers_and_sort_distance() {
     );
     assert!(w.overlap_point(Vec2::ZERO, filter).unwrap().is_empty());
     assert!(w.raycast(Vec2::ZERO, Vec2::ZERO, 1.0, filter).is_err());
+}
+
+#[test]
+fn inside_raycast_is_invariant_under_exact_positive_rescaling() {
+    let (w, collider) = world_with_ray_circle(Vec2::ZERO);
+    // Exact f32 multiples whose direct normalization can round on opposite sides of a tie.
+    let direction = Vec2::new(1_102_672.0, 3_745_121.0);
+    let scaled = Vec2::new(3_308_016.0, 11_235_363.0);
+    assert_eq!(direction * 3.0, scaled);
+
+    let filter = QueryFilter::default();
+    let hits = w.raycast(Vec2::ZERO, direction, 1.0, filter).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].collider, collider);
+    assert_eq!(hits[0].point, Vec2::ZERO);
+    assert_eq!(hits[0].distance.to_bits(), 0.0_f32.to_bits());
+    assert!(hits[0].normal.x < 0.0 && hits[0].normal.y < 0.0);
+    assert_eq!(w.raycast(Vec2::ZERO, scaled, 1.0, filter).unwrap(), hits);
+}
+
+#[test]
+fn raycast_normalizes_large_signed_non_axis_direction_in_world_units() {
+    let direction = Vec2::new(-3.0e30, 4.0e30);
+    let (w, collider) = world_with_ray_circle(Vec2::new(-6.0, 8.0));
+    let hits = w
+        .raycast(Vec2::ZERO, direction, 10.0, QueryFilter::default())
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].collider, collider);
+    assert!((hits[0].distance - 9.5).abs() < 1e-5);
+    assert!((hits[0].point - Vec2::new(-5.7, 7.6)).length() < 1e-5);
+    assert!(
+        w.raycast(Vec2::ZERO, direction, 9.49, QueryFilter::default())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn raycast_normalizes_smallest_subnormal_signed_direction() {
+    let tiny = f32::from_bits(1);
+    let direction = Vec2::new(-3.0 * tiny, 4.0 * tiny);
+    let (w, collider) = world_with_ray_circle(Vec2::new(-6.0, 8.0));
+    let hits = w
+        .raycast(Vec2::ZERO, direction, 9.5, QueryFilter::default())
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].collider, collider);
+    assert!((hits[0].distance - 9.5).abs() < 1e-5);
+    assert!((hits[0].point - Vec2::new(-5.7, 7.6)).length() < 1e-5);
+}
+
+#[test]
+fn raycast_rejects_zero_nan_and_infinite_directions_with_typed_error() {
+    let w = world();
+    for direction in [
+        Vec2::ZERO,
+        Vec2::new(f32::NAN, 1.0),
+        Vec2::new(1.0, f32::INFINITY),
+    ] {
+        assert_eq!(
+            w.raycast(Vec2::ZERO, direction, 1.0, QueryFilter::default()),
+            Err(WorldError::Physics(PhysicsError::InvalidQuery))
+        );
+    }
 }
 
 #[test]

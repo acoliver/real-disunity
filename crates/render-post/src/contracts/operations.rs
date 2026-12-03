@@ -355,11 +355,10 @@ impl CompiledOperations {
             }
             Ok::<(), ContractError>(())
         })();
-        if let Err(error) = preflight {
+        preflight.inspect_err(|_| {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
-            return Err(error);
-        }
+        })?;
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
             native_trace::before_operation(index);

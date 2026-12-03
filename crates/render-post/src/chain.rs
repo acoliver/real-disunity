@@ -771,8 +771,8 @@ pub struct PostChainDestinationAudit<'a> {
     fault: Option<PostChainDestinationError>,
 }
 
+#[cfg(feature = "test-support")]
 impl<'a> PostChainDestinationAudit<'a> {
-    #[cfg(feature = "test-support")]
     pub fn new(chain: &PostChain<crate::ToneMapOutput>, backing: &'a wgpu::Texture) -> Self {
         let size = backing.size();
         let expected_view = backing.create_view(&wgpu::TextureViewDescriptor::default());
@@ -808,7 +808,9 @@ impl<'a> PostChainDestinationAudit<'a> {
                 .then_some(PostChainDestinationError::UnsupportedFixture),
         }
     }
+}
 
+impl PostChainDestinationAudit<'_> {
     /// Return the close-only verdict separately from original body success.
     pub fn close(self, original_body_succeeded: bool) -> PostChainDestinationClose {
         let verdict = match self.slot {

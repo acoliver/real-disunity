@@ -218,13 +218,9 @@ impl PlayerUi {
             let Some(UiTexture::Image(id)) = draw.texture else {
                 return true;
             };
-            let available = match draw.material {
-                Some(_) => {
-                    id == 0 || textures.textures.contains_key(&id) || !player.never_stored(id)
-                }
-                None => textures.textures.contains_key(&id),
-            };
-            if available {
+            if textures.textures.contains_key(&id)
+                || (draw.material.is_some() && !player.never_stored(id))
+            {
                 return true;
             }
             let reason = player.unavailable_reason(id);

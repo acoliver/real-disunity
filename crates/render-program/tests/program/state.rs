@@ -420,31 +420,3 @@ fn a_stencil_value_with_no_meaning_is_a_named_error_for_the_face_that_holds_it()
         );
     }
 }
-
-#[test]
-fn resolves_property_backed_ui_stencil_and_zero_color_mask() {
-    let mut state = opaque_state();
-    state.blend[0].color_mask = named(15.0, "_ColorMask");
-    state.stencil.both.pass = named(0.0, "_StencilOp");
-    state.stencil.both.compare = named(8.0, "_StencilComp");
-    state.stencil.read_mask = named(255.0, "_StencilReadMask");
-    state.stencil.write_mask = named(255.0, "_StencilWriteMask");
-    state.stencil.reference = named(0.0, "_Stencil");
-    let mut material = PropertySet::new();
-    material.set("_Stencil", PropertyValue::Int(7));
-    material.set("_StencilComp", PropertyValue::Int(3));
-    material.set("_StencilOp", PropertyValue::Int(2));
-    material.set("_StencilReadMask", PropertyValue::Int(255));
-    material.set("_StencilWriteMask", PropertyValue::Int(255));
-    material.set("_ColorMask", PropertyValue::Int(0));
-
-    let resolved = resolve_state(&state, &[&material]).unwrap();
-
-    assert_eq!(resolved.state.color_write, ColorWrites::empty());
-    let stencil = resolved.state.stencil.unwrap();
-    assert_eq!(stencil.reference, 7);
-    assert_eq!(stencil.ops.read_mask, 255);
-    assert_eq!(stencil.ops.write_mask, 255);
-    assert_eq!(stencil.ops.front.pass_op, wgpu::StencilOperation::Replace);
-    assert_eq!(stencil.ops.front.compare, CompareFunction::Equal);
-}

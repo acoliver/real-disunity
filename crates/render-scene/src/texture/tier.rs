@@ -1,12 +1,11 @@
 //! Texture tiers (GitHub #376 step 3): dropping the top levels of a scene texture's explicit mip
 //! chain at upload, so the resident textures fit a share of the adapter's device-local memory.
 //!
-//! A tier is a slice of the prepared chain, with no resampling: tier N uploads level N as the
-//! base. One count N applies to every eligible texture, the fewest that fits.
+//! A tier is a slice of the prepared chain, with no resampling. Each eligible texture uses
+//! its deepest legal base at or below the shared request. The chooser tries the smallest request first.
 use super::PreparedTexture;
 
-/// The smallest base a tier may leave: one 4x4 block, the block size of every compressed
-/// scene format.
+/// The minimum width and height a tier may leave after dropping levels.
 const MIN_BASE: u32 = 4;
 
 /// Host policy for texture tiers. Without one, every texture uploads its authored chain.
@@ -22,7 +21,7 @@ pub struct TextureTierPolicy {
 /// The chosen tier, as the statistics report it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TierChoice {
-    /// Top levels dropped from every eligible texture (each loses at most what it can).
+    /// Shared request: the maximum number of top levels any eligible texture may drop.
     pub dropped_levels: u8,
     /// Backing bytes of the eligible textures with the authored chains.
     pub authored_bytes: u64,
@@ -41,26 +40,38 @@ impl TierChoice {
 }
 
 impl PreparedTexture<'_> {
-    /// How many top levels this texture can lose: a cube or a single level loses none, and the
-    /// new base keeps at least one 4x4 block.
+    /// Deepest legal base index. Shallower indices may be unaligned.
     #[must_use]
     pub fn droppable_levels(&self) -> u8 {
-        if self.cube.is_some() {
-            return 0;
-        }
-        let count = self
-            .mips
-            .iter()
-            .skip(1)
-            .take_while(|mip| mip.width >= MIN_BASE && mip.height >= MIN_BASE)
-            .count();
-        u8::try_from(count).unwrap_or(u8::MAX)
+        u8::try_from(self.effective_drop(u8::MAX)).unwrap_or(u8::MAX)
     }
 
-    /// This texture with up to `levels` top levels removed; level `levels` becomes the base.
+    fn effective_drop(&self, cap: u8) -> usize {
+        let last = usize::from(cap).min(self.mips.len().saturating_sub(1));
+        if last == 0 || self.cube.is_some() {
+            return 0;
+        }
+        let (block_width, block_height) = self.format.block_dimensions();
+        let aligned = |width: u32, height: u32| {
+            width.is_multiple_of(block_width) && height.is_multiple_of(block_height)
+        };
+        // Leave an invalid authored base intact so upload validation still rejects it.
+        if !aligned(self.width, self.height) {
+            return 0;
+        }
+        (1..=last)
+            .rev()
+            .find(|&index| {
+                let mip = &self.mips[index];
+                mip.width >= MIN_BASE && mip.height >= MIN_BASE && aligned(mip.width, mip.height)
+            })
+            .unwrap_or(0)
+    }
+
+    /// This texture with the greatest legal number of top levels up to `levels` removed.
     #[must_use]
     pub fn without_top_levels(mut self, levels: u8) -> Self {
-        let levels = usize::from(levels.min(self.droppable_levels()));
+        let levels = self.effective_drop(levels);
         if levels == 0 {
             return self;
         }
@@ -97,10 +108,10 @@ impl PreparedTexture<'_> {
 }
 
 impl super::OwnedPreparedTexture {
-    /// Drops up to `levels` top levels in place, freeing their bytes, with the same limits as
-    /// [`PreparedTexture::without_top_levels`].
+    /// Drops the greatest legal number of top levels up to `levels` in place, freeing their
+    /// bytes under the same rules as [`PreparedTexture::without_top_levels`].
     pub fn drop_top_levels(&mut self, levels: u8) {
-        let levels = usize::from(levels.min(self.as_prepared().droppable_levels()));
+        let levels = self.as_prepared().effective_drop(levels);
         if levels == 0 {
             return;
         }
@@ -110,7 +121,7 @@ impl super::OwnedPreparedTexture {
     }
 }
 
-/// The fewest dropped levels, shared by every eligible texture, whose kept bytes plus
+/// The smallest shared drop request whose kept bytes across eligible textures plus
 /// `other_resident` fit the policy's share of `device_local`. Without a policy or a known
 /// device-local size, nothing is dropped.
 #[must_use]
@@ -134,7 +145,12 @@ pub fn choose(
     let budget = u128::from(device_local) * u128::from(policy.budget_fraction_micro) / 1_000_000;
     let budget = u64::try_from(budget).unwrap_or(u64::MAX);
     (0..=policy.max_dropped_levels)
-        .find(|&levels| bytes(levels).saturating_add(other_resident) <= budget)
+        .find(|&levels| {
+            matches!(
+                bytes(levels).checked_add(other_resident),
+                Some(resident) if resident <= budget
+            )
+        })
         .map_or_else(
             || choice(policy.max_dropped_levels, false),
             |levels| choice(levels, true),

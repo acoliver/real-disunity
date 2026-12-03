@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 #[cfg(feature = "unity")]
-pub(crate) trait PendingProducer {
+pub(crate) trait PendingProducer: Send + Sync {
     fn settle(self: Box<Self>, compiled: &CompiledOperations, verified_indices: &[usize]);
     fn settle_missing_operation_map(self: Box<Self>);
 }
@@ -259,5 +259,17 @@ impl FrameOperations for AdmittedOffscreen {
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), FrameError> {
         self.encode(timing, encoder).map_err(FrameError::from)
+    }
+}
+
+#[cfg(test)]
+mod auto_traits {
+    fn send_and_sync<T: Send + Sync>() {}
+
+    /// A frame's pending operations can move to the thread that admits them, with or without a
+    /// pending producer.
+    #[test]
+    fn pending_offscreen_is_send_and_sync() {
+        send_and_sync::<super::PendingOffscreen>();
     }
 }

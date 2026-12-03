@@ -9,6 +9,7 @@ use worldrunner_world_simulation::ui::presentation::{UiDraw, UiMaterial};
 
 fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,

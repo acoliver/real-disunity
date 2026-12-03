@@ -74,6 +74,7 @@ fn draw_with_color(
 ) -> UiDraw {
     let side = f32::from(u16::try_from(SIDE).unwrap());
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

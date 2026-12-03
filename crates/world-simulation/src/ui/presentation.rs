@@ -1,10 +1,11 @@
-//! Detached screen-space draws from the world's UI extraction, without live object handles.
+//! Detached screen-space draws from the world's UI extraction.
 use super::contribution::UiRenderPlan;
 pub use super::distance::{UiDistanceMode, UiDistanceStyle, validate_distance_mapping};
 pub use super::layers::{UiLayers, UiRefused, UiRun, UiSpan};
 pub use super::material::UiMaterial;
 use super::{UiExtraUv, UiTexture};
 use crate::presentation::CoverageTexture;
+use crate::{ComponentHandle, ObjectHandle};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -15,6 +16,8 @@ pub enum UiDrawKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiDraw {
+    /// The root screen-space camera canvas's detached camera identity, if assigned.
+    pub canvas_camera: Option<ComponentHandle>,
     pub kind: UiDrawKind,
     /// Compare corners' non-reversed 0..1 raster depth with the retained scene.
     pub depth_test: bool,
@@ -79,6 +82,8 @@ pub struct UiPresentation {
     pub shaders: BTreeMap<UiMaterial, String>,
 }
 
+type CanvasCameras = BTreeMap<ObjectHandle, ComponentHandle>;
+
 impl UiPresentation {
     /// Adds a detached contribution, remapping text coverage identities without changing
     /// graphic image identities. Vertex limits apply to the combined frame, atomically.
@@ -133,17 +138,39 @@ impl UiPresentation {
     }
 
     /// Preserves pixel coordinates, clipping and `RectLayout::draw_order()` before the live
-    /// 2D path converts UI to world-space sprite quads. Non-overlay canvases stay on that path.
+    /// 2D path converts UI to world-space sprite quads. World-space canvases stay on that path.
     pub fn from_plan(plan: &UiRenderPlan) -> Self {
         let mut result = Self::default();
+        let cameras: BTreeMap<_, _> = plan
+            .layout
+            .rects
+            .iter()
+            .filter_map(|rect| Some((rect.object, rect.canvas_camera?)))
+            .collect();
+        result.append_graphics(plan, &cameras);
+        result.append_text(plan, &cameras);
+        result.draws.sort_by_key(|draw| {
+            (
+                draw.sorting_layer,
+                draw.sorting_order,
+                draw.hierarchy_order,
+                draw.kind,
+            )
+        });
+        result
+    }
+
+    fn append_graphics(&mut self, plan: &UiRenderPlan, cameras: &CanvasCameras) {
         for contribution in &plan.graphics {
             let graphic = &contribution.graphic;
             if !graphic.overlay {
                 continue;
             }
+            let canvas_camera = cameras.get(&graphic.object).copied();
             for triangle in &graphic.triangles {
                 let [a, b, c] = *triangle;
-                result.draws.push(UiDraw {
+                self.draws.push(UiDraw {
+                    canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
                     corner_colors: None,
@@ -162,7 +189,8 @@ impl UiPresentation {
                 });
             }
             for quad in &graphic.quads {
-                result.draws.push(UiDraw {
+                self.draws.push(UiDraw {
+                    canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
                     corner_colors: None,
@@ -181,19 +209,9 @@ impl UiPresentation {
                 });
             }
         }
-        result.append_text(plan);
-        result.draws.sort_by_key(|draw| {
-            (
-                draw.sorting_layer,
-                draw.sorting_order,
-                draw.hierarchy_order,
-                draw.kind,
-            )
-        });
-        result
     }
 
-    fn append_text(&mut self, plan: &UiRenderPlan) {
+    fn append_text(&mut self, plan: &UiRenderPlan, cameras: &CanvasCameras) {
         for (index, text) in plan.texts.iter().enumerate().filter(|(_, t)| t.overlay) {
             let identity = index as u64;
             if let Some(texture) = &text.texture {
@@ -202,6 +220,7 @@ impl UiPresentation {
             for glyph in &text.quads {
                 let uv = glyph.uv;
                 self.draws.push(UiDraw {
+                    canvas_camera: cameras.get(&text.object).copied(),
                     kind: UiDrawKind::Text,
                     depth_test: false,
                     corner_colors: None,

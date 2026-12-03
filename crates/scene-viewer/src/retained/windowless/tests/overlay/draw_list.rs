@@ -16,6 +16,7 @@ const COLORS: [[f32; 4]; 4] = [
 
 fn draw(depth_test: bool) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test,
         triangle_uv: None,

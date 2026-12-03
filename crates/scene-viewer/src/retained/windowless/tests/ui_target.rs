@@ -35,6 +35,7 @@ fn sampler() -> TextureSampler {
 /// A 16 by 16 pixel quad at 8 to 24 over the render texture.
 fn overlay() -> UiOverlay {
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

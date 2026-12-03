@@ -21,6 +21,7 @@ fn fixture() -> (UiPresentation, SpriteTextures) {
     );
     let plan = UiPresentation {
         draws: vec![UiDraw {
+            canvas_camera: None,
             kind: UiDrawKind::Graphic,
             depth_test: false,
             corner_colors: None,

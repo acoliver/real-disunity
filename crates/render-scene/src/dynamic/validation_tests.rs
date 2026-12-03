@@ -51,6 +51,7 @@ fn presentation_conversion_preserves_and_validates_corner_metadata() {
     let colors = [[0.25; 4], [0.5; 4], [0.75; 4], [1.; 4]];
     let mut plan = UiPresentation {
         draws: vec![UiDraw {
+            canvas_camera: None,
             kind: UiDrawKind::Graphic,
             depth_test: false,
             triangle_uv: None,

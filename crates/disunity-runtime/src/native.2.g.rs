@@ -363,6 +363,10 @@ pub struct DisunityUiDraw {
     pub material: u64,
     /// The generation of that material's state; zero when `material` is zero.
     pub material_generation: u64,
+    /// The canvas camera's native component identity; all zero for no camera.
+    pub canvas_camera_world: u64,
+    pub canvas_camera_slot: u32,
+    pub canvas_camera_generation: u32,
     /// The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
     /// in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
     /// `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.

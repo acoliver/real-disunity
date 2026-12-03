@@ -9,6 +9,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use worldrunner_world_simulation::{
+    ComponentHandle,
     graphics::{MaterialId, RenderTextureId},
     presentation::extraction::SpriteQuad,
     ui::{
@@ -127,6 +128,7 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
     let corner_colors = decode_corner_colors(&meta)?;
     let quad = decode_quad(quad);
     let draw = UiDraw {
+        canvas_camera: decode_canvas_camera(&meta)?,
         kind,
         depth_test: meta.kind & 4 != 0,
         corner_colors,
@@ -151,6 +153,21 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
     draw.validate()
         .map_err(|e| HostError::Managed(e.to_string()))?;
     Ok(draw)
+}
+
+fn decode_canvas_camera(
+    meta: &native::DisunityUiDraw,
+) -> Result<Option<ComponentHandle>, HostError> {
+    match (
+        meta.canvas_camera_world,
+        meta.canvas_camera_slot,
+        meta.canvas_camera_generation,
+    ) {
+        (0, 0, 0) => Ok(None),
+        (world, slot, generation) => ComponentHandle::from_identity_parts(world, slot, generation)
+            .map(Some)
+            .ok_or_else(|| HostError::Managed("invalid UI canvas camera identity".into())),
+    }
 }
 
 fn decode_material(meta: &native::DisunityUiDraw) -> Result<Option<UiMaterial>, HostError> {

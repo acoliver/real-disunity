@@ -21,6 +21,7 @@ fn material(bits: u64) -> UiMaterial {
 fn draw(material: Option<UiMaterial>, rect: [f32; 4]) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

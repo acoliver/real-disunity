@@ -208,6 +208,7 @@ impl<'fonts> UiDrawList<'fonts> {
             return Err(UiError::InvalidRect);
         }
         Ok(UiDraw {
+            canvas_camera: None,
             kind,
             depth_test: false,
             triangle_uv: None,

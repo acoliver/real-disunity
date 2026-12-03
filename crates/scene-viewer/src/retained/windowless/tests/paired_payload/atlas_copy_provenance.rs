@@ -966,9 +966,27 @@ mod tests {
 
     #[test]
     fn adapter_binds_the_join_to_one_trace_and_the_moved_atlas_bridge() {
+        // Typed bindings pin each function's argument types, order and result.
+        type SameSubmit = fn(
+            &NativeTrace,
+            atlas_writes::Occurrence,
+            &TextureRange,
+            u32,
+            &wgpu::Texture,
+            &PairedAtlas,
+        ) -> Result<Occurrence, Error>;
+        type AdmittedOriginal = fn(
+            &NativeTrace,
+            &[AdmittedRosterEntry],
+            RasterId,
+            WriterSelection,
+            &AuthoredAtlasDrawExpectation,
+            &wgpu::Texture,
+            &PairedAtlas,
+        ) -> Result<Occurrence, Error>;
         std::hint::black_box(atlas_writer::asymmetric_draw);
-        std::hint::black_box(verify_same_submit);
-        std::hint::black_box(verify_admitted_original);
+        let _: SameSubmit = verify_same_submit;
+        let _: AdmittedOriginal = verify_admitted_original;
     }
 }
 

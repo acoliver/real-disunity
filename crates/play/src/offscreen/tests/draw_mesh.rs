@@ -122,6 +122,22 @@ fn synthetic(file: &str) -> SyntheticShader {
             blend.dst = fixed(10.0);
             layers
         }
+        "stencil_mask" => {
+            let mut mask = no_cull(synthetic_shader(&[], &[pass("fs_tint")]));
+            let state = &mut mask.shader.parsed.sub_shaders[0].passes[0].state;
+            state.blend[0].color_mask = fixed(0.0);
+            state.stencil.both.pass = fixed(2.0);
+            state.stencil.both.compare = fixed(8.0);
+            state.stencil.reference = fixed(1.0);
+            mask
+        }
+        "stencil_child" => {
+            let mut child = no_cull(synthetic_shader(&[], &[pass("fs_tint")]));
+            let state = &mut child.shader.parsed.sub_shaders[0].passes[0].state;
+            state.stencil.both.compare = fixed(3.0);
+            state.stencil.reference = fixed(1.0);
+            child
+        }
         "sampled" => block::sampled_passes(),
         "instanced" => buffers::instanced_passes(),
         name if name.starts_with("texcoords_") => texcoords::passes(name),

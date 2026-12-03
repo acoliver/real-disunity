@@ -240,3 +240,95 @@ impl Shelves {
         Some(at)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::{UiExtraUv, UiTexture, presentation::UiDrawKind};
+
+    fn draw(material: Option<UiMaterial>, clip_rect: [u32; 4]) -> UiDraw {
+        UiDraw {
+            kind: UiDrawKind::Graphic,
+            depth_test: false,
+            triangle_uv: None,
+            corners: [[0., 0., 0.], [4., 0., 0.], [4., 4., 0.], [0., 4., 0.]],
+            uv_rect: [0., 0., 1., 1.],
+            color: [1.; 4],
+            extra_uv: [UiExtraUv::default(); 4],
+            distance_field: None,
+            corner_colors: None,
+            texture: Some(UiTexture::Image(1)),
+            material,
+            sorting_layer: 0,
+            sorting_order: 0,
+            hierarchy_order: 0,
+            clip_rect,
+        }
+    }
+
+    fn material(id: u64) -> UiMaterial {
+        UiMaterial {
+            id: crate::graphics::MaterialId::from_bits(id),
+            generation: 1,
+        }
+    }
+
+    #[test]
+    fn mask_and_children_with_one_clip_share_an_ordered_run() {
+        let plan = UiPresentation {
+            draws: vec![
+                draw(Some(material(1)), [0, 0, 4, 4]),
+                draw(Some(material(2)), [0, 0, 4, 4]),
+            ],
+            ..UiPresentation::default()
+        };
+
+        let layers = plan.layers([8, 8], 64);
+
+        assert_eq!(layers.runs.len(), 1);
+        assert_eq!(layers.runs[0].draws, 0..2);
+        assert_eq!(
+            layers.runs[0]
+                .spans
+                .iter()
+                .map(|span| span.draws.clone())
+                .collect::<Vec<_>>(),
+            [0..1, 1..2]
+        );
+        assert_eq!(
+            layers.runs[0]
+                .spans
+                .iter()
+                .map(|span| span.material)
+                .collect::<Vec<_>>(),
+            [material(1), material(2)]
+        );
+    }
+
+    #[test]
+    fn a_clip_change_splits_a_mask_run() {
+        let plan = UiPresentation {
+            draws: vec![
+                draw(Some(material(1)), [0, 0, 4, 4]),
+                draw(Some(material(2)), [1, 0, 3, 4]),
+            ],
+            ..UiPresentation::default()
+        };
+
+        let layers = plan.layers([8, 8], 64);
+
+        assert_eq!(layers.runs.len(), 2);
+        assert_eq!(
+            layers
+                .runs
+                .iter()
+                .map(|run| run.draws.clone())
+                .collect::<Vec<_>>(),
+            [0..1, 1..2]
+        );
+        assert_eq!(
+            layers.runs.iter().map(|run| run.clip).collect::<Vec<_>>(),
+            [[0, 0, 4, 4], [1, 0, 3, 4]]
+        );
+    }
+}

@@ -160,21 +160,21 @@ fn live_draw_matches(
 }
 
 /// One observed color attachment and its optional resolve view.
-type ColorAttachment<'a> = (
-    &'a CheckedView,
-    Option<u32>,
-    &'a AttachmentLoad,
-    &'a wgpu::StoreOp,
-    Option<&'a CheckedView>,
-);
+pub struct ColorAttachment<'a> {
+    pub view: &'a CheckedView,
+    pub before: Option<u32>,
+    pub load: &'a AttachmentLoad,
+    pub store: &'a wgpu::StoreOp,
+    pub resolve: Option<&'a CheckedView>,
+}
 /// One observed depth attachment and its read-only fact.
-type DepthAttachment<'a> = (
-    &'a CheckedView,
-    Option<u32>,
-    &'a AttachmentLoad,
-    &'a wgpu::StoreOp,
-    bool,
-);
+pub struct DepthAttachment<'a> {
+    pub view: &'a CheckedView,
+    pub before: Option<u32>,
+    pub load: &'a AttachmentLoad,
+    pub store: &'a wgpu::StoreOp,
+    pub read_only: bool,
+}
 
 impl NativeOperationRow {
     pub const fn raster_id(&self) -> RasterId {
@@ -224,7 +224,13 @@ impl NativeOperationRow {
         {
             return None;
         }
-        let (view, before, load, store, resolve) = self.color_attachment(0)??;
+        let ColorAttachment {
+            view,
+            before,
+            load,
+            store,
+            resolve,
+        } = self.color_attachment(0)??;
         let draw = &self.draws[0];
         let (elements, instances) = draw.atlas_ranges.as_ref()?;
         (before.is_none()
@@ -254,29 +260,31 @@ impl NativeOperationRow {
                 .colors
                 .get(slot)?
                 .as_ref()
-                .map(|color| {
-                    (
-                        &color.view,
-                        color.before,
-                        &color.load,
-                        &color.store,
-                        color.resolve.as_ref(),
-                    )
+                .map(|color| ColorAttachment {
+                    view: &color.view,
+                    before: color.before,
+                    load: &color.load,
+                    store: &color.store,
+                    resolve: color.resolve.as_ref(),
                 }),
         )
     }
 
     /// Outer `None` means no raster pass; inner `None` means no depth attachment.
     pub fn depth_attachment(&self) -> Option<Option<DepthAttachment<'_>>> {
-        Some(self.raster.as_ref()?.depth.as_ref().map(|depth| {
-            (
-                &depth.view,
-                depth.before,
-                &depth.load,
-                &depth.store,
-                depth.read_only,
-            )
-        }))
+        Some(
+            self.raster
+                .as_ref()?
+                .depth
+                .as_ref()
+                .map(|depth| DepthAttachment {
+                    view: &depth.view,
+                    before: depth.before,
+                    load: &depth.load,
+                    store: &depth.store,
+                    read_only: depth.read_only,
+                }),
+        )
     }
 
     pub fn writer_descriptors(&self) -> impl Iterator<Item = (&CheckedView, &'static str)> {

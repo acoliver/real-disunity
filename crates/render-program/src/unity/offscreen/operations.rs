@@ -512,7 +512,9 @@ impl OffscreenOperations {
             exports: self.exports,
             shares: self.shares,
             terminal: self.terminal,
-            producer: self.producer,
+            producer: self
+                .producer
+                .map(|producer| Box::new(producer) as Box<dyn crate::offscreen::PendingProducer>),
             #[cfg(feature = "test-support")]
             paired_identity: None,
             #[cfg(feature = "test-support")]

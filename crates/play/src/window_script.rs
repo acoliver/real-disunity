@@ -38,7 +38,19 @@ pub(crate) enum Turn {
     },
 }
 
-pub(crate) type CaptureCheck = Box<dyn FnOnce() -> Result<Option<CheckedCapture>, PlayError>>;
+pub(crate) struct CaptureCheck(Box<dyn FnOnce() -> Result<Option<CheckedCapture>, PlayError>>);
+
+impl CaptureCheck {
+    pub(crate) fn new(
+        check: impl FnOnce() -> Result<Option<CheckedCapture>, PlayError> + 'static,
+    ) -> Self {
+        Self(Box::new(check))
+    }
+
+    fn run(self) -> Result<Option<CheckedCapture>, PlayError> {
+        (self.0)()
+    }
+}
 
 pub(crate) struct CheckedCapture {
     pub(crate) terminal: TerminalCapture,
@@ -350,7 +362,7 @@ impl WindowScript {
         if !checked {
             return Ok(());
         }
-        let terminal_capture = frame.check.map(|check| check()).transpose()?.flatten();
+        let terminal_capture = frame.check.map(CaptureCheck::run).transpose()?.flatten();
         #[cfg(feature = "test-support")]
         let display = frame
             .display

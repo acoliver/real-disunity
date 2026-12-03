@@ -50,7 +50,7 @@ use contracts::PairedMaps;
 use flight::CompletionTicket;
 use renderer::ExpectedPending;
 
-type Slot = RefCell<Option<PairedMaps<1>>>;
+struct Slot(RefCell<Option<PairedMaps<1>>>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Boundary {
@@ -135,7 +135,7 @@ impl WindowlessRetained<'_> {
 
     fn frame(&mut self) -> Result<bool, ViewerError> {
         self.session.trace.record(Boundary::Frame);
-        if let Ok(mut slot) = self.slot.try_borrow_mut()
+        if let Ok(mut slot) = self.slot.0.try_borrow_mut()
             && slot.is_none()
         {
             *slot = self.publish.take();

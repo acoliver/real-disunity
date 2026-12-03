@@ -345,6 +345,17 @@ impl ProducerPlan {
     }
 }
 
+#[cfg(feature = "unity")]
+impl crate::offscreen::PendingProducer for ProducerPlan {
+    fn settle(self: Box<Self>, compiled: &CompiledOperations, verified_indices: &[usize]) {
+        ProducerPlan::settle(*self, compiled, verified_indices);
+    }
+
+    fn settle_missing_operation_map(self: Box<Self>) {
+        ProducerPlan::settle_missing_operation_map(*self);
+    }
+}
+
 fn later_operation_fact(
     compiled: &CompiledOperations,
     admitted: usize,

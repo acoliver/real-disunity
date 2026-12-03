@@ -84,7 +84,7 @@ pub(super) fn check(
     #[cfg(feature = "test-support")] producer: Option<PendingProducer>,
 ) -> CaptureCheck {
     let offer = CaptureOffer::new(receipt, image);
-    Box::new(move || {
+    CaptureCheck::new(move || {
         offer.checked(
             frame,
             |receipt| match receipt.outcome() {
@@ -523,14 +523,14 @@ mod selected_capture_finalizer_precedence_tests {
     struct Ticket(u64);
 
     type Captured = SubmittedImage<Ticket, &'static str>;
-    type OriginalOffer = Result<Option<(Captured, Option<AuthoredProducerOutcome>)>, PlayError>;
+    struct OriginalOffer(Result<Option<(Captured, Option<AuthoredProducerOutcome>)>, PlayError>);
     type Finalized = (Vec<&'static str>, Captured, AuthoredProducerOutcome);
 
     fn finalize(
         captures: Vec<&'static str>,
         original: OriginalOffer,
     ) -> Result<Finalized, PlayError> {
-        super::finalize_selected_capture(captures, original, 29)
+        super::finalize_selected_capture(captures, original.0, 29)
     }
 
     #[test]
@@ -546,7 +546,8 @@ mod selected_capture_finalizer_precedence_tests {
                 |submitted| (submitted, None),
             )
             .unwrap();
-        let (captures, submitted, outcome) = finalize(vec!["earlier"], Ok(original)).unwrap();
+        let (captures, submitted, outcome) =
+            finalize(vec!["earlier"], OriginalOffer(Ok(original))).unwrap();
         assert_eq!(captures, vec!["earlier"]);
         assert_eq!(submitted.ticket, Ticket(73));
         assert_eq!(submitted.image, "selected original image");
@@ -567,7 +568,8 @@ mod selected_capture_finalizer_precedence_tests {
                 |submitted| (submitted, Some(unsettled)),
             )
             .unwrap();
-        let (captures, submitted, outcome) = finalize(vec!["earlier"], Ok(original)).unwrap();
+        let (captures, submitted, outcome) =
+            finalize(vec!["earlier"], OriginalOffer(Ok(original))).unwrap();
         assert_eq!(captures, vec!["earlier"]);
         assert_eq!(submitted.ticket, Ticket(74));
         assert_eq!(submitted.image, "same original image");
@@ -588,7 +590,7 @@ mod selected_capture_finalizer_precedence_tests {
             },
             |submitted| (submitted, None),
         );
-        let error = finalize(vec!["earlier"], receipt_error)
+        let error = finalize(vec!["earlier"], OriginalOffer(receipt_error))
             .err()
             .expect("ordinary capture error");
         assert!(error.to_string().contains("original receipt refused"));
@@ -604,7 +606,7 @@ mod selected_capture_finalizer_precedence_tests {
                 |submitted| (submitted, None),
             )
             .unwrap();
-        let error = finalize(vec!["earlier"], Ok(no_image))
+        let error = finalize(vec!["earlier"], OriginalOffer(Ok(no_image)))
             .err()
             .expect("ordinary capture error");
         assert_eq!(

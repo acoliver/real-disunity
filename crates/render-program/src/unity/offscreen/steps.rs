@@ -30,7 +30,11 @@ use super::tap;
 use super::tracker::Tracker;
 use super::{CameraCauses, CameraDraws, UnmatchedPasses};
 
-pub(super) type PlannedSteps = (Vec<Step>, Vec<TapRead>, Option<Range<usize>>);
+pub(super) struct PlannedSteps {
+    pub(super) steps: Vec<Step>,
+    pub(super) taps: Vec<TapRead>,
+    pub(super) selected_range: Option<Range<usize>>,
+}
 
 /// One draw of a camera's pass.
 pub(super) struct CameraDraw {
@@ -145,7 +149,11 @@ pub(super) fn plan_steps(
         None
     };
     taps.extend(tap::past_the_end(frame));
-    Ok((steps, taps, selected_range))
+    Ok(PlannedSteps {
+        steps,
+        taps,
+        selected_range,
+    })
 }
 
 fn plan_range<'a>(

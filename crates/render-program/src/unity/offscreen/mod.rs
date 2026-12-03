@@ -73,12 +73,12 @@ use plan::{ProgramEntry, Services};
 use textures::TextureTable;
 use tracker::Tracker;
 
-type PlannedRecords = (
-    Vec<steps::Step>,
-    Vec<readback::TapRead>,
-    Vec<ResourceUse>,
-    Option<std::ops::Range<usize>>,
-);
+struct PlannedRecords {
+    steps: Vec<steps::Step>,
+    taps: Vec<readback::TapRead>,
+    reads: Vec<ResourceUse>,
+    selected_range: Option<std::ops::Range<usize>>,
+}
 
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
@@ -379,8 +379,12 @@ impl OffscreenState {
             counts: DrawCounts::default(),
             shares: Vec::new(),
         };
-        let (steps, taps, reads, selected_range) =
-            self.plan_records(runtime, frame, defaults, selected.as_ref(), &mut assembly)?;
+        let PlannedRecords {
+            steps,
+            taps,
+            reads,
+            selected_range,
+        } = self.plan_records(runtime, frame, defaults, selected.as_ref(), &mut assembly)?;
         let AssemblyStorage {
             mut tracker,
             constants,
@@ -473,17 +477,17 @@ impl OffscreenState {
                 services.import(spec.id)?;
             }
         }
-        let (steps, taps, selected_range) = steps::plan_steps(
+        let planned = steps::plan_steps(
             &mut services,
             frame,
             selected.map(|(producer, _)| producer.record_index),
         )?;
-        Ok((
-            steps,
-            taps,
-            later_reads(&mut services, frame)?,
-            selected_range,
-        ))
+        Ok(PlannedRecords {
+            steps: planned.steps,
+            taps: planned.taps,
+            reads: later_reads(&mut services, frame)?,
+            selected_range: planned.selected_range,
+        })
     }
 
     /// What the frame's constants must stay within: a block fits a uniform binding, a chunk fits a

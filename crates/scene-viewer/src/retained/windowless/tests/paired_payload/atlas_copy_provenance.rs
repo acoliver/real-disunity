@@ -259,14 +259,15 @@ enum DepthObservation {
     Present,
 }
 
-type ColorAttachment<L, S> = ([bool; 3], Option<u32>, L, S, bool);
+struct ColorAttachment<L, S>([bool; 3], Option<u32>, L, S, bool);
 
 fn exact_color_attachment<L: PartialEq, S: PartialEq>(
     attachment: SlotObservation<ColorAttachment<L, S>>,
     expected_load: &L,
     expected_store: &S,
 ) -> bool {
-    let SlotObservation::Present((view_matches, before, load, store, has_resolve)) = attachment
+    let SlotObservation::Present(ColorAttachment(view_matches, before, load, store, has_resolve)) =
+        attachment
     else {
         return false;
     };
@@ -314,18 +315,18 @@ fn verify_live_raster(
     let color = match row.color_attachment(0) {
         None => SlotObservation::CollectionUnavailable,
         Some(None) => SlotObservation::SlotAbsent,
-        Some(Some((view, before, load, store, resolve))) => SlotObservation::Present((
+        Some(Some(attachment)) => SlotObservation::Present(ColorAttachment(
             [
-                view.view().texture() == selected_write.view().texture(),
-                view.range() == selected_write.range(),
-                checked_views_match(view, selected_write)
+                attachment.view.view().texture() == selected_write.view().texture(),
+                attachment.view.range() == selected_write.range(),
+                checked_views_match(attachment.view, selected_write)
                     .into_iter()
                     .all(|matches| matches),
             ],
-            before,
-            *load,
-            *store,
-            resolve.is_some(),
+            attachment.before,
+            *attachment.load,
+            *attachment.store,
+            attachment.resolve.is_some(),
         )),
     };
     let exact_color_zero = exact_color_attachment(color, &load, &store);

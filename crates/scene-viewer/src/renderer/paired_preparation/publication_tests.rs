@@ -1,13 +1,17 @@
 use super::publish;
+use std::option::Option;
 
 type Prepared = Result<u32, &'static str>;
-type Published = Option<(u32, Option<u32>)>;
 
 const PRE: u32 = 11;
 const TERMINAL: u32 = 19;
 const FRAME: u32 = 31;
 
-fn run(prepared: Prepared, pre: Option<u32>, terminal: Option<u32>) -> (Prepared, Published) {
+fn run(
+    prepared: Prepared,
+    pre: Option<u32>,
+    terminal: Option<u32>,
+) -> (Prepared, Option<(u32, Option<u32>)>) {
     let mut evidence = None;
     let result = publish(prepared, pre, terminal, &mut evidence);
     (result, evidence)

@@ -353,7 +353,7 @@ fn a_frame_asked_for_only_by_file_is_captured_and_checked_against_the_run_length
 }
 
 fn failed_check(called: std::rc::Rc<std::cell::Cell<bool>>, reason: &'static str) -> CaptureCheck {
-    Box::new(move || {
+    CaptureCheck::new(move || {
         called.set(true);
         Err(PlayError::Invalid(reason.into()))
     })
@@ -415,7 +415,7 @@ fn an_enqueued_request_does_not_validate_another_requests_png() {
     script.requested_with_check(
         2,
         1,
-        Some(Box::new(|| Ok(None))),
+        Some(CaptureCheck::new(|| Ok(None))),
         #[cfg(feature = "test-support")]
         None,
     );
@@ -531,7 +531,7 @@ fn selected_display_refuses_before_saving_and_preserves_receipt_error_precedence
         let check = if mismatch {
             failed_check(called.clone(), "receipt refused")
         } else {
-            Box::new(|| Ok(None))
+            CaptureCheck::new(|| Ok(None))
         };
         script.requested_with_check(
             0,

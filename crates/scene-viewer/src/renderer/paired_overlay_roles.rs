@@ -35,53 +35,23 @@ pub(crate) struct OwnerSnapshot {
     pub(crate) output_backing: wgpu::Texture,
 }
 
-type LiveOwnerSnapshot = (
-    usize,
-    bool,
-    Option<StandInProvenance>,
-    [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
-    (
-        wgpu::Texture,
-        wgpu::TextureView,
-        wgpu::Texture,
-        wgpu::Sampler,
-        SamplerCreation,
-    ),
-    wgpu::BindGroup,
-    wgpu::BindGroup,
-    wgpu::RenderPipeline,
-    wgpu::Buffer,
-    wgpu::TextureView,
-    wgpu::Texture,
-);
-
 impl OwnerSnapshot {
-    pub(crate) fn from_live(snapshot: Option<LiveOwnerSnapshot>) -> Option<Self> {
-        let (
-            layer_slot,
-            original_atlas,
-            stand_in,
-            fallbacks,
-            middle,
-            material_group,
-            distance_group,
-            pipeline,
-            index_buffer,
-            output,
-            output_backing,
-        ) = snapshot?;
+    pub(crate) fn from_live(
+        snapshot: Option<worldrunner_render_scene::compositor::OverlayOwnerSnapshot>,
+    ) -> Option<Self> {
+        let snapshot = snapshot?;
         Some(Self {
-            layer_slot,
-            original_atlas,
-            stand_in,
-            fallbacks,
-            middle,
-            material_group,
-            distance_group,
-            pipeline,
-            index_buffer,
-            output,
-            output_backing,
+            layer_slot: snapshot.layer_slot,
+            original_atlas: snapshot.original_atlas,
+            stand_in: snapshot.stand_in,
+            fallbacks: snapshot.fallbacks,
+            middle: snapshot.middle,
+            material_group: snapshot.material_group,
+            distance_group: snapshot.distance_group,
+            pipeline: snapshot.pipeline,
+            index_buffer: snapshot.index_buffer,
+            output: snapshot.output,
+            output_backing: snapshot.output_backing,
         })
     }
 

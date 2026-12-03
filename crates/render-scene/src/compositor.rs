@@ -33,6 +33,8 @@ mod hdr;
 pub(crate) mod offscreen;
 mod output;
 mod overlay;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use overlay::OverlayOwnerSnapshot;
 mod overlay_depth;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 #[doc(hidden)]

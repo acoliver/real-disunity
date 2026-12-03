@@ -5,6 +5,12 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "unity")]
+pub(crate) trait PendingProducer {
+    fn settle(self: Box<Self>, compiled: &CompiledOperations, verified_indices: &[usize]);
+    fn settle_missing_operation_map(self: Box<Self>);
+}
+
 use worldrunner_render_gpu::submission::{FrameLease, Publications, SubmissionAuthority};
 use worldrunner_render_post::contracts::{
     CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse, TypedOperation,
@@ -43,7 +49,7 @@ pub struct PendingOffscreen {
     #[cfg(feature = "unity")]
     pub(crate) terminal: Option<Box<TerminalCheck>>,
     #[cfg(feature = "unity")]
-    pub(crate) producer: Option<crate::unity::offscreen::producer::ProducerPlan>,
+    pub(crate) producer: Option<Box<dyn PendingProducer>>,
     #[cfg(feature = "test-support")]
     pub(crate) paired_identity: Option<paired_identity::IdentityToken>,
     #[cfg(feature = "test-support")]

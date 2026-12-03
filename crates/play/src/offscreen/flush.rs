@@ -186,7 +186,10 @@ fn refuse_read(report: &mut Report, reason: &str) {
         .or_default() += 1;
 }
 
-pub(crate) type FrameBuild = (Option<BuiltOperations>, Report);
+pub(crate) struct FrameBuild {
+    pub(crate) built: Option<BuiltOperations>,
+    pub(crate) report: Report,
+}
 
 #[derive(Clone, Copy)]
 enum FrameGoal<'a> {
@@ -426,7 +429,7 @@ impl OffscreenHost {
         reads: &[crate::TargetRead],
     ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
         self.build_frame(snapshot, assets, settling, FrameGoal::Ordinary(reads))
-            .map(|(built, report)| (built.map(|(operations, _)| operations), report))
+            .map(|built| (built.built.map(|built| built.operations), built.report))
             .map_err(|refusal| refusal.error)
     }
 
@@ -476,7 +479,10 @@ impl OffscreenHost {
         if adapted.frame.records.is_empty() {
             self.release_frame_buffers();
             self.note(("frame", live_before), &adapted.report, None);
-            return Ok((None, adapted.report));
+            return Ok(FrameBuild {
+                built: None,
+                report: adapted.report,
+            });
         }
         let reclaimed =
             self.adapter
@@ -497,14 +503,20 @@ impl OffscreenHost {
                 &self.arena,
                 &mut adapted,
             )
-            .map(|operations| (operations, None))
+            .map(|operations| BuiltOperations {
+                operations,
+                diagnostic: None,
+            })
             .map_err(Refusal::from),
         };
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note(("frame", live_before), &adapted.report, error);
         let operations = built?;
         self.frame_writes_screen = writes_screen(&adapted.frame.records);
-        Ok((Some(operations), adapted.report))
+        Ok(FrameBuild {
+            built: Some(operations),
+            report: adapted.report,
+        })
     }
 
     /// Runs the work of `snapshot` to completion and returns the compute buffers it changed.

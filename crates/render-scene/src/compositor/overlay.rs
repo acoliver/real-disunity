@@ -10,25 +10,25 @@ struct Pipelines {
 }
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
-type OverlayOwnerSnapshot = (
-    usize,
-    bool,
-    Option<crate::dynamic::StandInProvenance>,
-    [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
-    (
+pub struct OverlayOwnerSnapshot {
+    pub layer_slot: usize,
+    pub original_atlas: bool,
+    pub stand_in: Option<crate::dynamic::StandInProvenance>,
+    pub fallbacks: [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
+    pub middle: (
         wgpu::Texture,
         wgpu::TextureView,
         wgpu::Texture,
         wgpu::Sampler,
         super::overlay_trace::SamplerCreation,
     ),
-    wgpu::BindGroup,
-    wgpu::BindGroup,
-    wgpu::RenderPipeline,
-    wgpu::Buffer,
-    wgpu::TextureView,
-    wgpu::Texture,
-);
+    pub material_group: wgpu::BindGroup,
+    pub distance_group: wgpu::BindGroup,
+    pub pipeline: wgpu::RenderPipeline,
+    pub index_buffer: wgpu::Buffer,
+    pub output: wgpu::TextureView,
+    pub output_backing: wgpu::Texture,
+}
 
 #[derive(Default)]
 pub(super) struct OverlayStage {
@@ -77,25 +77,25 @@ impl super::FrameRenderer {
         let roles = geometry.geometry.staged_overlay_roles(layer_slot)?;
         let pipeline = self.overlay.pipeline.as_ref()?.always.clone();
         let (texture, view, sampler, sampler_creation) = roles.middle;
-        Some((
-            roles.texture_slot,
-            roles.original_atlas,
-            roles.stand_in,
-            roles.fallbacks,
-            (
+        Some(OverlayOwnerSnapshot {
+            layer_slot: roles.texture_slot,
+            original_atlas: roles.original_atlas,
+            stand_in: roles.stand_in,
+            fallbacks: roles.fallbacks,
+            middle: (
                 texture.clone(),
                 view.clone(),
                 texture,
                 sampler,
                 sampler_creation,
             ),
-            roles.material_group,
-            roles.distance_group,
+            material_group: roles.material_group,
+            distance_group: roles.distance_group,
             pipeline,
-            roles.index_buffer,
-            output.clone(),
-            output.texture().clone(),
-        ))
+            index_buffer: roles.index_buffer,
+            output: output.clone(),
+            output_backing: output.texture().clone(),
+        })
     }
 }
 impl OverlayStage {

@@ -15,7 +15,10 @@ use crate::offscreen::AdaptProducerError;
 pub(crate) type ProducerDiagnostic = Result<ProducerObservation, AdaptProducerError>;
 
 /// Built operations and the producer diagnostic, when requested.
-pub(crate) type BuiltOperations = (OffscreenOperations, Option<ProducerDiagnostic>);
+pub(crate) struct BuiltOperations {
+    pub(crate) operations: OffscreenOperations,
+    pub(crate) diagnostic: Option<ProducerDiagnostic>,
+}
 
 /// Builds the lowered frame with terminal readback. Refusals are returned directly so callers
 /// retain the original error and record attribution; rebuilding would invalidate packet ancestry.
@@ -46,5 +49,8 @@ pub(crate) fn build_terminal(
     };
     adapted.report.phases.build += started.elapsed();
     note_build(&mut adapted.report, &operations);
-    Ok((operations, diagnostic))
+    Ok(BuiltOperations {
+        operations,
+        diagnostic,
+    })
 }

@@ -75,7 +75,13 @@ fn color_slot(
     store: bool,
     resolve: bool,
 ) -> SlotObservation<ColorAttachment<Load, Store>> {
-    SlotObservation::Present((view_matches, before, load, Store(store), resolve))
+    SlotObservation::Present(ColorAttachment(
+        view_matches,
+        before,
+        load,
+        Store(store),
+        resolve,
+    ))
 }
 
 fn clear_and_store(slot: SlotObservation<ColorAttachment<Load, Store>>) -> bool {

@@ -42,6 +42,11 @@ const HALF: TextureTierPolicy = TextureTierPolicy {
     max_dropped_levels: 3,
 };
 
+const MAX_BUDGET: TextureTierPolicy = TextureTierPolicy {
+    budget_fraction_micro: 1_000_000,
+    max_dropped_levels: 1,
+};
+
 #[test]
 fn a_texture_keeps_a_four_by_four_base() {
     let texture = rgba(64);
@@ -129,6 +134,80 @@ fn when_nothing_fits_the_maximum_is_uploaded_and_reported() {
     assert_eq!(choice.dropped_levels, 3);
     assert!(!choice.fits);
     assert_eq!(choice.kept_bytes, chain_bytes(8));
+}
+
+#[test]
+fn an_exact_u64_max_total_fits_at_tier_zero() {
+    let texture = rgba(64);
+    let eligible = [prepared(&texture)];
+    let authored_bytes = chain_bytes(64);
+    let choice = choose(
+        Some(MAX_BUDGET),
+        Some(u64::MAX),
+        u64::MAX - authored_bytes,
+        &eligible,
+    );
+
+    assert_eq!(
+        choice,
+        TierChoice {
+            dropped_levels: 0,
+            authored_bytes,
+            kept_bytes: authored_bytes,
+            fits: true,
+        }
+    );
+    assert_eq!(choice.saved_bytes(), 0);
+}
+
+#[test]
+fn a_tier_zero_total_above_u64_max_uses_the_first_fitting_tier() {
+    let texture = rgba(64);
+    let eligible = [prepared(&texture)];
+    let authored_bytes = chain_bytes(64);
+    let kept_bytes = chain_bytes(32);
+    let choice = choose(
+        Some(MAX_BUDGET),
+        Some(u64::MAX),
+        u64::MAX - kept_bytes,
+        &eligible,
+    );
+
+    assert_eq!(
+        choice,
+        TierChoice {
+            dropped_levels: 1,
+            authored_bytes,
+            kept_bytes,
+            fits: true,
+        }
+    );
+    assert_eq!(choice.saved_bytes(), authored_bytes - kept_bytes);
+}
+
+#[test]
+fn no_representable_total_fits_even_at_the_maximum_tier() {
+    let texture = rgba(64);
+    let eligible = [prepared(&texture)];
+    let authored_bytes = chain_bytes(64);
+    let kept_bytes = chain_bytes(32);
+    let choice = choose(
+        Some(MAX_BUDGET),
+        Some(u64::MAX),
+        u64::MAX - kept_bytes + 1,
+        &eligible,
+    );
+
+    assert_eq!(
+        choice,
+        TierChoice {
+            dropped_levels: 1,
+            authored_bytes,
+            kept_bytes,
+            fits: false,
+        }
+    );
+    assert_eq!(choice.saved_bytes(), authored_bytes - kept_bytes);
 }
 
 #[test]

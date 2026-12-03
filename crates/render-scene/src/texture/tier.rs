@@ -134,7 +134,12 @@ pub fn choose(
     let budget = u128::from(device_local) * u128::from(policy.budget_fraction_micro) / 1_000_000;
     let budget = u64::try_from(budget).unwrap_or(u64::MAX);
     (0..=policy.max_dropped_levels)
-        .find(|&levels| bytes(levels).saturating_add(other_resident) <= budget)
+        .find(|&levels| {
+            matches!(
+                bytes(levels).checked_add(other_resident),
+                Some(resident) if resident <= budget
+            )
+        })
         .map_or_else(
             || choice(policy.max_dropped_levels, false),
             |levels| choice(levels, true),

@@ -15,6 +15,20 @@ struct UiDistanceStyle {
     effect: vec4<f32>,
 }
 @group(2) @binding(0) var<uniform> ui_distance: UiDistanceStyle;
+fn ui_srgb_to_linear(channel: f32) -> f32 {
+    if channel <= 0.04045 {
+        return channel / 12.92;
+    }
+    return pow((channel + 0.055) / 1.055, 2.4);
+}
+fn ui_colour_to_linear(colour: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        ui_srgb_to_linear(colour.r),
+        ui_srgb_to_linear(colour.g),
+        ui_srgb_to_linear(colour.b),
+        colour.a,
+    );
+}
 UI_DEPTH_BINDINGS
 @vertex
 fn vs_ui_overlay(vertex: VertexInput, tint: InstanceTint, @location(12) corner_color: vec4<f32>) -> UiOverlayVertex {
@@ -22,7 +36,7 @@ fn vs_ui_overlay(vertex: VertexInput, tint: InstanceTint, @location(12) corner_c
     out.position = vec4<f32>(vertex.position.xy * 2.0 / vec2<f32>(UI_WIDTH, UI_HEIGHT) - 1.0, 0.0, 1.0);
     out.depth = vertex.position.z;
     out.uv = vertex.texcoord;
-    out.tint = tint.tint * corner_color;
+    out.tint = ui_colour_to_linear(tint.tint * corner_color);
     return out;
 }
 fn distance_colour(alpha: f32, tint: vec4<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {

@@ -2,14 +2,19 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use wgpu::naga::{self, Binding, ShaderStage};
 
+use worldrunner_render_program::unity::{module::StageParameters, shader::PassSelector};
 use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
-    write::{FileContents, ObjectData},
+    object::{Layout, ObjectReader},
+    shader::Shader,
+    shader_parameters::ResourceKind,
+    write::ObjectData,
 };
 use worldrunner_world_simulation::graphics::ShaderSource;
 
 use super::super::shaders::{ShaderLoadError, ShaderLoader};
+use crate::shader_fixture::{COMBINER_ID, MRT_ID, SHADER_FILE, executable_objects, write_objects};
 
 #[path = "../../../../unity-import/tests/support/shader_bytes.rs"]
 mod shader_bytes;
@@ -36,43 +41,46 @@ fn spec(path_id: i64, platforms: &[u32], passes: usize) -> Spec<'_> {
 }
 
 fn write(directory: &Path, file: &str, shaders: &[Spec<'_>]) {
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: vec![SerializedType {
-            class_id: ClassId::SHADER,
-            stripped: false,
-            script_type_index: -1,
-            script_id: None,
-            old_type_hash: [0; 16],
-            type_tree: None,
-            dependencies: Vec::new(),
-            script_class: None,
-        }],
-        objects: shaders
-            .iter()
-            .map(|shader| ObjectData {
-                path_id: shader.path_id,
-                type_index: 0,
-                data: shader_bytes::shader_with_platforms(
-                    "Test/Shader",
-                    shader.queue,
-                    &[shader.passes],
-                    shader.platforms,
-                ),
-            })
-            .collect(),
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    let path = directory.join(file);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, contents.write().unwrap()).unwrap();
+    let objects = shaders
+        .iter()
+        .map(|shader| ObjectData {
+            path_id: shader.path_id,
+            type_index: 0,
+            data: shader_bytes::shader_with_platforms(
+                "Test/Shader",
+                shader.queue,
+                &[shader.passes],
+                shader.platforms,
+            ),
+        })
+        .collect();
+    write_objects(directory, file, objects);
+}
+
+fn fragment_output_locations(
+    stage: &worldrunner_render_program::unity::module::StageProgram,
+) -> Vec<u32> {
+    let module = stage.naga_module();
+    let entry = module
+        .entry_points
+        .iter()
+        .find(|entry| entry.stage == ShaderStage::Fragment)
+        .unwrap();
+    let result = entry.function.result.as_ref().unwrap();
+    match &result.binding {
+        Some(Binding::Location { location, .. }) => vec![*location],
+        Some(_) => Vec::new(),
+        None => match &module.types[result.ty].inner {
+            naga::TypeInner::Struct { members, .. } => members
+                .iter()
+                .filter_map(|member| match member.binding.as_ref() {
+                    Some(Binding::Location { location, .. }) => Some(*location),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+    }
 }
 
 fn source(file: &str, path_id: i64) -> ShaderSource {
@@ -186,6 +194,102 @@ fn a_path_that_leaves_the_data_directory_is_refused_before_it_is_opened() {
             "{file:?}"
         );
     }
+}
+
+#[test]
+fn exact_shader_ids_load_executable_stages_across_object_refusals() {
+    let directory = tempfile::tempdir().unwrap();
+    let [three_outputs, combining] = executable_objects();
+    let mut malformed = ObjectData {
+        path_id: 7103,
+        type_index: three_outputs.type_index,
+        data: three_outputs.data.clone(),
+    };
+
+    let mut reader = ObjectReader::new(&malformed.data, false);
+    let decoded = Shader::read(&mut reader).unwrap();
+    let blob = decoded.compiled.blob;
+    let offset = usize::try_from(decoded.compiled.offsets[0][0]).unwrap();
+    let length = usize::try_from(decoded.compiled.compressed_lengths[0][0]).unwrap();
+    let chunk = blob.start + offset..blob.start + offset + length;
+    // Zero token and zero match offset force a decompression failure without changing any range.
+    assert!(length >= 3);
+    malformed.data[chunk.start..chunk.start + 3].fill(0);
+
+    write_objects(
+        directory.path(),
+        SHADER_FILE,
+        vec![three_outputs, combining, malformed],
+    );
+    let mut loader = ShaderLoader::new(directory.path());
+    for path_id in [MRT_ID, COMBINER_ID] {
+        assert_eq!(
+            loader.load(&source(SHADER_FILE, path_id)).unwrap().passes,
+            1
+        );
+    }
+    assert!(matches!(
+        loader.load(&source(SHADER_FILE, 7103)),
+        Err(ShaderLoadError::Read(reason)) if reason.contains("shader platform 0, chunk 0 does not decompress:")
+    ));
+    assert!(matches!(
+        loader.load(&source(SHADER_FILE, 7199)),
+        Err(ShaderLoadError::Read(reason)) if reason.ends_with("no object with path ID 7199")
+    ));
+    let mut three = loader.load(&source(SHADER_FILE, MRT_ID)).unwrap();
+    let mut combine = loader.load(&source(SHADER_FILE, COMBINER_ID)).unwrap();
+    assert_eq!(
+        loader.sources(),
+        4,
+        "each exact file and object ID has one cache entry"
+    );
+
+    let selector = PassSelector::Tag {
+        key: "LIGHTMODE".into(),
+        values: vec!["Alpha".into()],
+    };
+    let three = three.program.resolve(&selector, &[]).unwrap();
+    assert!(!three.variant.vertex.module().words.is_empty());
+    assert!(!three.variant.fragment.module().words.is_empty());
+    assert_eq!(three.variant.channels.channels, vec![[0, 0], [4, 1]]);
+    assert_eq!(
+        fragment_output_locations(&three.variant.fragment),
+        vec![0, 1, 2]
+    );
+
+    let combine = combine.program.resolve(&selector, &[]).unwrap();
+    assert!(!combine.variant.vertex.module().words.is_empty());
+    assert!(!combine.variant.fragment.module().words.is_empty());
+    assert_eq!(combine.variant.channels.channels, vec![[0, 0], [4, 1]]);
+    assert_eq!(
+        fragment_output_locations(&combine.variant.fragment),
+        vec![0]
+    );
+    let StageParameters::Variant(parameters) = combine.variant.fragment.parameters() else {
+        panic!("camera shader stores variant-wide parameters");
+    };
+    let mut texture_slots: Vec<_> = parameters
+        .bindings
+        .iter()
+        .filter_map(|binding| match &binding.kind {
+            ResourceKind::Texture {
+                sampler: Some(sampler),
+                ..
+            } => Some((
+                binding.name.as_str(),
+                binding.slot.set,
+                binding.slot.binding,
+                sampler.set,
+                sampler.binding,
+            )),
+            _ => None,
+        })
+        .collect();
+    texture_slots.sort_unstable();
+    assert_eq!(
+        texture_slots,
+        vec![("_First", 0, 2, 0, 3), ("_Second", 0, 4, 0, 5)]
+    );
 }
 
 #[test]

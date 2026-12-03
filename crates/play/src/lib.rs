@@ -39,6 +39,8 @@ mod scene_census;
 mod scene_light;
 mod scene_tables;
 mod scene_transform;
+#[cfg(test)]
+mod shader_fixture;
 pub mod storage_budget;
 mod target_read;
 mod textures;

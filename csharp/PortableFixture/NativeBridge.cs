@@ -14,6 +14,7 @@ public static class NativeBridge
     private static string LastError = "";
     private static int DestroyedBefore;
     private static int AssetsBefore;
+    private static bool AuthoredResourcesLoaded;
 
     [UnmanagedCallersOnly]
     public static int ConfigureNativeLibrary(nint utf8Path)
@@ -55,7 +56,7 @@ public static class NativeBridge
         {
             var path = Marshal.PtrToStringUTF8(utf8Fixture);
             var kind = path == null ? "" : File.ReadAllText(path).Trim();
-            if (kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1"))
+            if (kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1"))
             {
                 return -2;
             }
@@ -65,6 +66,12 @@ public static class NativeBridge
             AssetsBefore = FixtureAsset.Destroyed;
             DestroyedBefore = TriangleBehaviour.Destroyed;
             DisunityHost.LoadWorld();
+            if (kind == "portable-authored-lighting-v1")
+            {
+                var dataDirectory = Path.GetDirectoryName(Path.GetFullPath(path!))!;
+                DisunityHost.LoadResources(Path.Combine(dataDirectory, "resources.json"), _ => typeof(NativeBridge).Assembly);
+                AuthoredResourcesLoaded = true;
+            }
             DisunityHost.SetRenderPipeline(null, null);
             var behaviours = Enumerable.Range(0, 3)
                 .Select(i => DisunityHost.AddComponent(new TriangleBehaviour(i))).ToArray();
@@ -94,6 +101,7 @@ public static class NativeBridge
             if (kind == "portable-screen-ui-v1") ScreenUiFixture.Create();
             if (kind == "portable-screen-count-v1") ScreenCountFixture.Create();
             if (kind == "portable-resize-flush-v1") ResizeFlushFixture.Create();
+            if (kind == "portable-authored-lighting-v1") AuthoredLightingFixture.Create();
             if (kind == "portable-load-failure-v1") throw new InvalidOperationException("fixture load failed after allocation");
             DisunityHost.Step(0.125f);
             if (behaviours.Any(b => b.Starts != 1 || b.Updates != 1 || b.LateUpdates != 1)
@@ -108,8 +116,20 @@ public static class NativeBridge
         {
             LastError = error.ToString();
             try { DisunityHost.UnloadWorld(); } catch (Exception cleanup) { LastError += cleanup.ToString(); }
+            finally
+            {
+                try { UnloadAuthoredResources(); }
+                catch (Exception cleanup) { LastError += cleanup.ToString(); }
+            }
             return -3;
         }
+    }
+
+    private static void UnloadAuthoredResources()
+    {
+        if (!AuthoredResourcesLoaded) return;
+        DisunityHost.UnloadResources();
+        AuthoredResourcesLoaded = false;
     }
 
     private static void AddSprites(TriangleBehaviour[] behaviours, string kind)
@@ -257,7 +277,8 @@ public static class NativeBridge
         {
             var loaded = DisunityHost.IsLoaded;
             if (loaded && FixtureAsset.Destroyed != AssetsBefore + 3 && Time.Frame > 1) throw new InvalidOperationException("Rust-driven frame omitted asset teardown");
-            DisunityHost.UnloadWorld();
+            try { DisunityHost.UnloadWorld(); }
+            finally { UnloadAuthoredResources(); }
             if (loaded && FixtureAsset.Destroyed != AssetsBefore + 3) throw new InvalidOperationException("live asset teardown omitted");
             if (loaded && !TriangleBehaviour.FailUpdates && TriangleBehaviour.Destroyed != DestroyedBefore + 3)
                 throw new InvalidOperationException("native image did not remain available through final callbacks");

@@ -40,6 +40,10 @@ pub enum SerializedError {
         "the compute shader is not laid out as the reader understands, at byte {offset}: {reason}"
     )]
     InvalidComputeShader { offset: usize, reason: &'static str },
+    #[error("cannot write object: {0}")]
+    ObjectWrite(#[from] crate::write::WriteError),
+    #[error("cannot write Shader object: {0}")]
+    InvalidShaderWrite(&'static str),
     #[error("the shader program data is invalid at byte {offset}: {reason}")]
     InvalidShaderProgram { offset: usize, reason: &'static str },
     #[error("shader platform {platform}, chunk {chunk} does not decompress: {source}")]

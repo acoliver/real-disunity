@@ -101,7 +101,8 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     ));
     assert!(run.is_closed());
     assert_eq!(run.session.frame, 0);
-    assert_eq!(run.renderer.submitted_frame(), 0);
+    // No frame was submitted: the next frame ID is still the first one.
+    assert_eq!(run.renderer.paired_next_frame(), 0);
     drop(run);
     assert!(
         !driver

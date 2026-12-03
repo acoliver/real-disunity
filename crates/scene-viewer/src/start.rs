@@ -167,6 +167,15 @@ impl WindowlessStartupExpectation {
         })
     }
 
+    pub(crate) fn expect_initial_scene_upload(mut self) -> Result<Self, ViewerError> {
+        // SceneGpu::finish_upload submits one instance flush, even for an empty scene.
+        self.submitted = self.submitted.checked_add(1).ok_or_else(|| {
+            ViewerError::Driver("startup scene upload would overflow the submission serial".into())
+        })?;
+        self.completed = self.submitted;
+        Ok(self)
+    }
+
     pub(crate) fn matches(&self, device: &wgpu::Device, authority: &SubmissionAuthority) -> bool {
         device == &self.device
             && authority.same_authority(&self.authority)

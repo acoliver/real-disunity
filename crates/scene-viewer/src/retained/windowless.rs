@@ -59,7 +59,8 @@ impl RetainedHost {
     }
 
     /// Linux test-support startup route that proves the original initializer installed the exact
-    /// cached device and untouched owners before its first collection. `gpu` is consumed without
+    /// cached device and untouched frame owners before its first collection. The initial scene
+    /// upload must submit exactly once and settle before collection. `gpu` is consumed without
     /// calling `device`, so this route cannot acquire or substitute a device.
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub fn windowless_with_startup_proof(
@@ -69,6 +70,7 @@ impl RetainedHost {
         expectation: crate::start::WindowlessStartupExpectation,
     ) -> Result<WindowlessRetained<'_>, ViewerError> {
         let shared = gpu.into_shared_for_windowless_startup(&expectation)?;
+        let expectation = expectation.expect_initial_scene_upload()?;
         let ((session, renderer), activity) = self.start_windowless_with_activity(
             driver,
             crate::activity::ActivityGuard::begin,
@@ -116,7 +118,8 @@ fn initialize(
         Ok(mut renderer) => {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             if let Some(proof) = startup_proof.as_ref()
-                && (!renderer.windowless_startup_untouched(proof)
+                && (renderer.drain().is_err()
+                    || !renderer.windowless_startup_untouched(proof)
                     || !renderer.windowless_startup_capacity_untouched(
                         session.host.options.frames_in_flight,
                     )

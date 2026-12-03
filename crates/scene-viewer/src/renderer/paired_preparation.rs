@@ -2,6 +2,7 @@ mod evidence;
 
 use std::{cell::Cell, time::Instant};
 
+use worldrunner_render_gpu::submission::chronology::{self, RunError};
 use worldrunner_render_gpu::submission::{PreparedFrame, Publications, SubmissionAuthority};
 use worldrunner_render_post::{
     Readback, TerminalObservationResult, TerminalStagingClaim,
@@ -29,6 +30,7 @@ use super::{
 use crate::ViewerError;
 
 const PRE_COPY_BYTE_CAP: u64 = 64 * 1024 * 1024;
+const COMMAND_CHRONOLOGY_CAP: usize = 256;
 
 enum OriginalPacket {
     Baseline,
@@ -486,8 +488,7 @@ pub(super) fn refuse_unverified(recorded: Recorded) -> ViewerError {
     let OriginalNative { trace, roster } = native;
     drop((pre, overlay, trace, roster, owner, recorded.terminal));
     ViewerError::Driver(
-        "paired submit refused: atlas and role verification and `PairedMaps` handoff required"
-            .into(),
+        "paired submit refused: atlas and role verification and PairedMaps handoff required".into(),
     )
 }
 
@@ -598,8 +599,26 @@ pub(super) fn checked_prepare(
             "paired preparation evidence slot is occupied".into(),
         ));
     }
-    let prepared =
-        super::paired_finish::checked_prepare(device, authority, request.deadline, encode);
+    let prepared = super::paired_finish::checked_prepare(
+        device,
+        authority,
+        request.deadline,
+        |encoder, root| {
+            // Native work, the overlay witness and both display copies share this recorder.
+            let recorded = chronology::record(
+                &root.clone(),
+                encoder,
+                COMMAND_CHRONOLOGY_CAP,
+                |encoder, _| encode(encoder, root),
+            );
+            match recorded {
+                Ok(((), events)) => events.map(|_| ()),
+                Err(RunError::Start(error)) => Err(error),
+                Err(RunError::Body(error)) => return Err(error),
+            }
+            .map_err(|error| ViewerError::Driver(format!("paired command chronology: {error:?}")))
+        },
+    );
     evidence::finish(
         prepared,
         provisional.take(),

@@ -53,7 +53,7 @@ impl OriginalGuard {
     pub(crate) fn new(
         deadline: Instant,
         producer: Option<(PendingOffscreenIdentity, ProgramArena)>,
-        expected_view: worldrunner_render_scene::SceneView,
+        expected_view: &worldrunner_render_scene::SceneView,
         layer_slot: usize,
         expected_route: ExpectedRoute,
         screen_route: ScreenRoute<wgpu::Texture>,
@@ -66,7 +66,7 @@ impl OriginalGuard {
         Self {
             packet,
             deadline,
-            expected_view,
+            expected_view: *expected_view,
             layer_slot,
             expected_route,
             screen_route,
@@ -295,6 +295,30 @@ pub(super) struct Request<'a> {
     pub evidence: &'a mut Option<Recorded>,
 }
 
+pub(super) struct RouteParts<'a> {
+    pub claim: Option<Claim<'a>>,
+    pub admission: Option<OriginalAdmission<'a>>,
+    pub screen_route: Option<&'a ScreenRoute<wgpu::Texture>>,
+    pub owner_layer_slot: Option<usize>,
+}
+
+pub(super) fn route_parts<'data>(request: Option<&Request<'data>>) -> RouteParts<'data> {
+    request.map_or(
+        RouteParts {
+            claim: None,
+            admission: None,
+            screen_route: None,
+            owner_layer_slot: None,
+        },
+        |request| RouteParts {
+            claim: Some(request.claim),
+            admission: request.identity.map(OriginalAdmission::new),
+            screen_route: Some(request.screen_route),
+            owner_layer_slot: Some(request.owner_layer_slot),
+        },
+    )
+}
+
 pub(super) struct PreTake<'a> {
     backing: &'a wgpu::Texture,
     output: &'a wgpu::TextureView,
@@ -378,7 +402,7 @@ impl Renderer {
                 readiness.published,
                 generation,
                 readiness.queue.is_empty(),
-                readiness.world_view == Some(original.expected_view.clone()),
+                readiness.world_view == Some(original.expected_view),
                 host.captures.paired_plain_waiting(capture_id, generation),
             ) {
                 return Err(ViewerError::Driver(
@@ -409,8 +433,10 @@ impl Renderer {
                 backing,
                 output,
                 Viewport { width, height },
-                expected.viewport,
-                crate::presentation::COLOR,
+                super::capture::DisplayRoute {
+                    extent: expected.viewport,
+                    format: crate::presentation::COLOR,
+                },
                 self.execution.owns_offscreen_texture(backing),
                 ready.frame.surface.is_some(),
             )
@@ -448,7 +474,7 @@ pub(super) fn original_trace_error(error: OriginalTraceError<ViewerError>) -> Vi
     }
 }
 
-/// A checked finish authenticates preparation only. Until the atlas and role join and PairedMaps
+/// A checked finish authenticates preparation only. Until the atlas and role join and `PairedMaps`
 /// handoff exist, abandon the original prepared frame before it can submit or publish capture.
 pub(super) fn refuse_unverified(recorded: Recorded) -> ViewerError {
     let PresentationObservation {
@@ -460,7 +486,8 @@ pub(super) fn refuse_unverified(recorded: Recorded) -> ViewerError {
     let OriginalNative { trace, roster } = native;
     drop((pre, overlay, trace, roster, owner, recorded.terminal));
     ViewerError::Driver(
-        "paired submit refused: atlas and role verification and PairedMaps handoff required".into(),
+        "paired submit refused: atlas and role verification and `PairedMaps` handoff required"
+            .into(),
     )
 }
 
@@ -472,7 +499,7 @@ impl Claim<'_> {
         mut selected: Option<&mut Products>,
         native: OriginalNative,
         owner: Option<OwnerSnapshot>,
-        capture: Encoding<'_>,
+        capture: &Encoding<'_>,
     ) -> Result<Recorded, ViewerError> {
         if self.original_output != output {
             return Err(ViewerError::Driver(
@@ -497,7 +524,7 @@ impl Claim<'_> {
         present: impl FnOnce() -> Result<(), ViewerError>,
     ) -> Result<PresentationObservation, ViewerError> {
         let (((), overlay), pre) = paired_pre::record(
-            paired_pre::Expected {
+            &paired_pre::Expected {
                 device,
                 root,
                 output,
@@ -562,7 +589,7 @@ fn terminal_readback(selected: Option<&Products>) -> Result<&Readback, ViewerErr
 pub(super) fn checked_prepare(
     device: &wgpu::Device,
     authority: &SubmissionAuthority,
-    request: Request<'_>,
+    request: &mut Request<'_>,
     provisional: &Cell<Option<Recorded>>,
     encode: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications) -> Result<(), ViewerError>,
 ) -> Result<PreparedFrame, ViewerError> {

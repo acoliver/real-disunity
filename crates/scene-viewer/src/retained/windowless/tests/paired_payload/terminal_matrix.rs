@@ -45,7 +45,7 @@ fn selected_lanes(mode: RouteMode) -> (AuthoredLane, AuthoredLane, bool) {
 }
 
 pub(super) fn check_capture(
-    capture: CaptureBytes<'_>,
+    capture: &CaptureBytes<'_>,
     mode: RouteMode,
     atlas: Option<&[u8]>,
 ) -> Result<(), CaptureError> {
@@ -106,7 +106,7 @@ pub(super) enum AsymmetricError {
 
 /// Check the asymmetric byte lanes after the original copy/map/dispatch identity joins.
 pub(super) fn check_asymmetric_capture(
-    capture: CaptureBytes<'_>,
+    capture: &CaptureBytes<'_>,
     atlas: &[u8],
     projection: super::asymmetric_map::Projection,
 ) -> Result<(), AsymmetricError> {
@@ -146,7 +146,7 @@ pub(super) fn check(
     stock_rgba: [u8; 4],
 ) -> Result<(), Error> {
     let [stock, retained] = pairs;
-    check_measured([stock.check(0)?, retained.check(1)?], atlases, stock_rgba)
+    check_measured(&[stock.check(0)?, retained.check(1)?], atlases, stock_rgba)
         .map_err(Error::Composite)
 }
 
@@ -299,7 +299,7 @@ mod tests {
         );
     }
 
-    fn refuses_every_slot(mutate: impl Fn(&mut Lane), detail: display::DeliveryError) {
+    fn refuses_every_slot(mutate: impl Fn(&mut Lane), detail: &display::DeliveryError) {
         let results = [0, 1].map(|route| {
             [0, 1].map(|index| {
                 let mut lanes = fixture();
@@ -312,7 +312,7 @@ mod tests {
                 pair.iter().enumerate().all(|(index, actual)| {
                     matches!(actual, Err(Error::Terminal {
                 route: rejected, measured, detail: actual,
-            }) if *rejected == route && *measured == (index == 1) && *actual == detail)
+            }) if *rejected == route && *measured == (index == 1) && *actual == *detail)
                 })
             }),
             "{results:?}"
@@ -323,7 +323,7 @@ mod tests {
     fn an_alpha_mismatch_at_the_last_pixel_fails_at_every_slot() {
         refuses_every_slot(
             |lane| *lane.terminal.last_mut().unwrap() ^= 1,
-            display::DeliveryError::Pixel { x: 63, y: 63 },
+            &display::DeliveryError::Pixel { x: 63, y: 63 },
         );
     }
 
@@ -331,7 +331,7 @@ mod tests {
     fn a_matching_payload_with_an_extra_tail_fails_at_every_slot() {
         refuses_every_slot(
             |lane| lane.terminal.push(0),
-            display::DeliveryError::Raw(display::Error::Length {
+            &display::DeliveryError::Raw(display::Error::Length {
                 expected: RAW_LENGTH,
                 actual: RAW_LENGTH + 1,
             }),
@@ -347,7 +347,7 @@ mod tests {
                     height: 128,
                 }
             },
-            display::DeliveryError::Viewport,
+            &display::DeliveryError::Viewport,
         );
     }
 
@@ -364,7 +364,7 @@ mod tests {
         ] {
             assert_eq!(
                 check_capture(
-                    lanes[route][usize::from(measured)].capture(),
+                    &lanes[route][usize::from(measured)].capture(),
                     mode,
                     measured.then_some(atlas.as_slice()),
                 ),
@@ -413,7 +413,7 @@ mod tests {
             (RouteMode::RetainedMeasured, 1, true),
         ] {
             let result = check_capture(
-                lanes[route][usize::from(measured)].capture(),
+                &lanes[route][usize::from(measured)].capture(),
                 mode,
                 if measured { None } else { Some(&atlas) },
             );
@@ -431,7 +431,7 @@ mod tests {
         non_opaque[0] = 0;
         assert_eq!(
             check_capture(
-                lanes[0][1].capture(),
+                &lanes[0][1].capture(),
                 RouteMode::StockMeasured,
                 Some(&non_opaque)
             ),
@@ -451,7 +451,7 @@ mod tests {
         author_stock_fixture(&mut lanes);
         lanes[0][0].pre[RAW_LENGTH - 4] ^= 1;
         assert!(matches!(
-            check_capture(lanes[0][0].capture(), RouteMode::StockBaseline, None),
+            check_capture(&lanes[0][0].capture(), RouteMode::StockBaseline, None),
             Err(CaptureError::Pixels(
                 AuthoredLane::StockBaselinePre,
                 super::super::base::authored::Error::Pixel { x: 63, y: 63, .. }
@@ -461,7 +461,7 @@ mod tests {
         lanes[0][0].delivered.pixels[RAW_LENGTH - 2] ^= 1;
         lanes[0][0].terminal[RAW_LENGTH - 4] ^= 1;
         assert!(matches!(
-            check_capture(lanes[0][0].capture(), RouteMode::StockBaseline, None),
+            check_capture(&lanes[0][0].capture(), RouteMode::StockBaseline, None),
             Err(CaptureError::Pixels(
                 AuthoredLane::StockBaselineFinal,
                 super::super::base::authored::Error::Pixel { x: 63, y: 63, .. }
@@ -474,7 +474,7 @@ mod tests {
         let mut lanes = fixture();
         lanes[1][0].terminal[RAW_LENGTH - 4] ^= 1;
         assert_eq!(
-            check_capture(lanes[1][0].capture(), RouteMode::RetainedBaseline, None),
+            check_capture(&lanes[1][0].capture(), RouteMode::RetainedBaseline, None),
             Err(CaptureError::Terminal(display::DeliveryError::Pixel {
                 x: 63,
                 y: 63,
@@ -488,7 +488,7 @@ mod tests {
         let mut capture = lanes[1][0].capture();
         capture.pre.pitch = 512;
         assert_eq!(
-            check_capture(capture, RouteMode::RetainedBaseline, None),
+            check_capture(&capture, RouteMode::RetainedBaseline, None),
             Err(CaptureError::Pre(display::Error::Footprint))
         );
     }
@@ -575,7 +575,7 @@ mod asymmetric_tests {
                 raw,
             };
             check_asymmetric_capture(
-                CaptureBytes {
+                &CaptureBytes {
                     pre: lane(&self.pre),
                     terminal: lane(&self.terminal),
                     delivered: &self.delivered,

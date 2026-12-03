@@ -35,28 +35,28 @@ pub(crate) struct OwnerSnapshot {
     pub(crate) output_backing: wgpu::Texture,
 }
 
+type LiveOwnerSnapshot = (
+    usize,
+    bool,
+    Option<StandInProvenance>,
+    [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
+    (
+        wgpu::Texture,
+        wgpu::TextureView,
+        wgpu::Texture,
+        wgpu::Sampler,
+        SamplerCreation,
+    ),
+    wgpu::BindGroup,
+    wgpu::BindGroup,
+    wgpu::RenderPipeline,
+    wgpu::Buffer,
+    wgpu::TextureView,
+    wgpu::Texture,
+);
+
 impl OwnerSnapshot {
-    pub(crate) fn from_live(
-        snapshot: Option<(
-            usize,
-            bool,
-            Option<StandInProvenance>,
-            [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
-            (
-                wgpu::Texture,
-                wgpu::TextureView,
-                wgpu::Texture,
-                wgpu::Sampler,
-                SamplerCreation,
-            ),
-            wgpu::BindGroup,
-            wgpu::BindGroup,
-            wgpu::RenderPipeline,
-            wgpu::Buffer,
-            wgpu::TextureView,
-            wgpu::Texture,
-        )>,
-    ) -> Option<Self> {
+    pub(crate) fn from_live(snapshot: Option<LiveOwnerSnapshot>) -> Option<Self> {
         let (
             layer_slot,
             original_atlas,
@@ -110,7 +110,7 @@ impl OwnerSnapshot {
                 }
                 let provenance = self.stand_in.as_ref().ok_or(RoleError::StandInProvenance)?;
                 validate_installed_stand_in(
-                    StandInEvidence {
+                    &StandInEvidence {
                         slot: provenance.slot,
                         source: &provenance.source,
                         uploaded_backing: &provenance.uploaded_backing,
@@ -174,6 +174,7 @@ fn atlas_identity_matches<K: PartialEq>(
     offered == Some(expected) && original_atlas && staged_backing == expected
 }
 
+#[derive(Clone, Copy)]
 struct StandInEvidence<'a, T> {
     slot: usize,
     source: &'a worldrunner_render_plan::SceneTexture,
@@ -181,7 +182,7 @@ struct StandInEvidence<'a, T> {
 }
 
 fn validate_installed_stand_in<T: PartialEq>(
-    witness: StandInEvidence<'_, T>,
+    witness: &StandInEvidence<'_, T>,
     expected_layer_slot: usize,
     staged_layer_slot: usize,
     offered: bool,
@@ -534,7 +535,7 @@ mod tests {
         view_backing: usize,
     ) -> Result<(), RoleError> {
         validate_installed_stand_in(
-            witness,
+            &witness,
             1,
             staged_slot,
             offered,
@@ -597,10 +598,10 @@ mod tests {
     fn installed_stand_in_rejects_source_and_sampler_changes() {
         let expected = expected_source();
         let mut changed = expected.clone();
-        if let SceneTexture::Sampled { texture, .. } = &mut changed {
-            if let SceneTexture::Texels { bytes, .. } = texture.as_mut() {
-                bytes[0] = 1;
-            }
+        if let SceneTexture::Sampled { texture, .. } = &mut changed
+            && let SceneTexture::Texels { bytes, .. } = texture.as_mut()
+        {
+            bytes[0] = 1;
         }
         assert_eq!(
             check_stand_in(witness(1, &changed, &7), 1, false, false, 7, 7),
@@ -675,9 +676,15 @@ mod tests {
                 [26., 34., 0.]
             ]
         );
-        assert_eq!(red_tint, [1., 0., 0., 1.]);
-        assert_eq!(middle_tint, [1.; 4]);
-        assert_eq!(yellow_tint, [1., 1., 0., 1.]);
+        assert_eq!(
+            red_tint.map(f32::to_bits),
+            [1., 0., 0., 1.].map(f32::to_bits)
+        );
+        assert_eq!(middle_tint.map(f32::to_bits), [1.; 4].map(f32::to_bits));
+        assert_eq!(
+            yellow_tint.map(f32::to_bits),
+            [1., 1., 0., 1.].map(f32::to_bits)
+        );
         assert_eq!(red_corners, [[1.; 4]; 4]);
         assert_eq!(middle_corners, [[1.; 4]; 4]);
         assert_eq!(yellow_corners, [[1.; 4]; 4]);

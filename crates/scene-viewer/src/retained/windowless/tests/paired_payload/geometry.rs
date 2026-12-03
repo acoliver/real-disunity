@@ -6,7 +6,8 @@ use worldrunner_world_simulation::ui::presentation::{
 };
 
 fn draw(rect: [u32; 4], order: i32, color: [f32; 4]) -> UiDraw {
-    let [x, y, w, h] = rect.map(|value| value as f32);
+    let [x, y, w, h] =
+        rect.map(|value| f32::from(u16::try_from(value).expect("fixture coordinates fit in u16")));
     UiDraw {
         kind: UiDrawKind::Graphic,
         depth_test: false,

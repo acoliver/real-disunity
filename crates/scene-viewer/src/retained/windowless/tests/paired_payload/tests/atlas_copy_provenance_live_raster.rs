@@ -1,4 +1,7 @@
-use super::{exact_color_attachment, exact_live_raster, exact_writer_attachment};
+use super::{
+    ColorAttachment, DepthObservation, SlotObservation, exact_color_attachment, exact_live_raster,
+    exact_writer_attachment,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RasterId(u8);
@@ -7,7 +10,7 @@ struct Color([f64; 4]);
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Load {
     Clear(Color),
-    Load,
+    Existing,
     ClearDepth(f32),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,11 +74,11 @@ fn color_slot(
     load: Load,
     store: bool,
     resolve: bool,
-) -> Option<Option<([bool; 3], Option<u32>, Load, Store, bool)>> {
-    Some(Some((view_matches, before, load, Store(store), resolve)))
+) -> SlotObservation<ColorAttachment<Load, Store>> {
+    SlotObservation::Present((view_matches, before, load, Store(store), resolve))
 }
 
-fn clear_and_store(slot: Option<Option<([bool; 3], Option<u32>, Load, Store, bool)>>) -> bool {
+fn clear_and_store(slot: SlotObservation<ColorAttachment<Load, Store>>) -> bool {
     exact_color_attachment(
         slot,
         &Load::Clear(Color([1.0, 1.0, 0.0, 1.0])),
@@ -102,7 +105,7 @@ fn accepts_exact_authored_raster_with_one_opaque_yellow_clear_and_no_depth() {
         id,
         Some(1),
         exact_slot(),
-        Some(None),
+        DepthObservation::Absent,
         1
     ));
 }
@@ -117,12 +120,12 @@ fn rejects_absent_extra_and_hole_color_slots() {
             id,
             count,
             exact_slot(),
-            Some(None),
+            DepthObservation::Absent,
             1
         ));
     }
-    assert!(!clear_and_store(None));
-    assert!(!clear_and_store(Some(None)));
+    assert!(!clear_and_store(SlotObservation::CollectionUnavailable));
+    assert!(!clear_and_store(SlotObservation::SlotAbsent));
 }
 
 #[test]
@@ -135,7 +138,7 @@ fn rejects_mismatch_of_either_live_raster_id_with_authored_id() {
         id,
         Some(1),
         exact_slot(),
-        Some(None),
+        DepthObservation::Absent,
         1
     ));
     assert!(!exact_live_raster(
@@ -144,7 +147,7 @@ fn rejects_mismatch_of_either_live_raster_id_with_authored_id() {
         id,
         Some(1),
         exact_slot(),
-        Some(None),
+        DepthObservation::Absent,
         1
     ));
     assert!(!exact_live_raster(
@@ -153,7 +156,7 @@ fn rejects_mismatch_of_either_live_raster_id_with_authored_id() {
         id,
         Some(1),
         exact_slot(),
-        Some(None),
+        DepthObservation::Absent,
         1
     ));
     assert!(!exact_live_raster(
@@ -162,7 +165,7 @@ fn rejects_mismatch_of_either_live_raster_id_with_authored_id() {
         id,
         Some(1),
         exact_slot(),
-        Some(None),
+        DepthObservation::Absent,
         1
     ));
 }
@@ -176,7 +179,7 @@ fn rejects_depth_presence_and_absent_depth_facts() {
         id,
         Some(1),
         exact_slot(),
-        Some(Some(())),
+        DepthObservation::Present,
         1
     ));
     assert!(!exact_live_raster(
@@ -185,7 +188,7 @@ fn rejects_depth_presence_and_absent_depth_facts() {
         id,
         Some(1),
         exact_slot(),
-        None,
+        DepthObservation::Unavailable,
         1
     ));
 }
@@ -198,7 +201,7 @@ fn rejects_clear_alpha_load_discard_and_resolve_mismatches() {
         Load::Clear(Color([1.0, 1.0, 1.0, 1.0])),
         Load::Clear(Color([1.0, 1.0, 0.0, 0.0])),
         Load::Clear(Color([1.0, 1.0, 0.0, 0.5])),
-        Load::Load,
+        Load::Existing,
         Load::ClearDepth(1.0),
     ] {
         assert!(!clear_and_store(color_slot(
@@ -251,7 +254,7 @@ fn rejects_prior_version_writer_version_and_view_or_range_aliases() {
             id,
             Some(1),
             exact_slot(),
-            Some(None),
+            DepthObservation::Absent,
             version
         ));
     }

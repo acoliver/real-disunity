@@ -10,7 +10,7 @@ pub(super) enum Failure {
 
 pub(super) enum Recording<T> {
     Armed,
-    Recording,
+    InProgress,
     Recorded(T),
     Failed(Failure),
 }
@@ -23,11 +23,11 @@ impl<T> Recording<T> {
     pub(super) fn begin(&mut self) -> Result<(), Failure> {
         match self {
             Self::Armed => {
-                *self = Self::Recording;
+                *self = Self::InProgress;
                 Ok(())
             }
             Self::Failed(error) => Err(*error),
-            Self::Recording | Self::Recorded(_) => {
+            Self::InProgress | Self::Recorded(_) => {
                 *self = Self::Failed(Failure::Repeated);
                 Err(Failure::Repeated)
             }
@@ -42,7 +42,7 @@ impl<T> Recording<T> {
 
     pub(super) fn complete(&mut self, copy: T) -> Result<(), Failure> {
         match self {
-            Self::Recording => {
+            Self::InProgress => {
                 *self = Self::Recorded(copy);
                 Ok(())
             }
@@ -58,7 +58,7 @@ impl<T> Recording<T> {
         match self {
             Self::Recorded(copy) => Ok(copy),
             Self::Failed(error) => Err(error),
-            Self::Armed | Self::Recording => Err(Failure::Missing),
+            Self::Armed | Self::InProgress => Err(Failure::Missing),
         }
     }
 }

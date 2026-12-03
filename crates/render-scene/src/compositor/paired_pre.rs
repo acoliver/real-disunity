@@ -59,7 +59,7 @@ impl Drop for Clear {
 /// Arms around the original output encoding, once the caller has its acquired backing, freshly
 /// created default view and original Preparing root. An error abandons the unsubmitted recording.
 pub fn record<R, E: From<PostError>>(
-    expected: Expected<'_>,
+    expected: &Expected<'_>,
     encode_output: impl FnOnce() -> Result<R, E>,
 ) -> Result<(R, RecordedPre), E> {
     let _clear = arm(expected).map_err(E::from)?;
@@ -72,7 +72,7 @@ pub fn record<R, E: From<PostError>>(
     Ok((result, copy.map_err(state_error)?))
 }
 
-fn arm(expected: Expected<'_>) -> Result<Clear, PostError> {
+fn arm(expected: &Expected<'_>) -> Result<Clear, PostError> {
     PRE.with(|slot| {
         let mut slot = slot.borrow_mut();
         if let Some(active) = slot.as_mut() {
@@ -153,14 +153,14 @@ impl Claim {
         let source = Source::for_view(output);
         let layout = Layout::checked(self.size, source, self.limits)
             .map_err(|reason| error(&format!("invalid copy layout: {reason:?}")))?;
-        self.encode_copy(encoder, output.texture(), layout)
+        self.encode_copy(encoder, output.texture(), &layout)
     }
 
     fn encode_copy(
         self,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
-        layout: Layout,
+        layout: &Layout,
     ) -> Result<RecordedPre, PostError> {
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("paired pre-overlay display readback"),

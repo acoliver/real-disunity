@@ -180,23 +180,23 @@ impl Frames {
         encoder: &mut wgpu::CommandEncoder,
         mut scheduler: FrameEncoding<'_>,
         work: ScreenWork,
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: Option<
-            &super::paired_preparation::OriginalAdmission<'_>,
-        >,
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))] route: Option<
-            &ScreenRoute<wgpu::Texture>,
-        >,
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: (
+            Option<&super::paired_preparation::OriginalAdmission<'_>>,
+            Option<&ScreenRoute<wgpu::Texture>>,
+        ),
     ) -> Result<(), ViewerError> {
         let (context, view, targets) = scene;
         let (operations, writes) = self.screen_writer(work.operations);
         let show = self.ledger.plan(writes);
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let (paired, route) = paired;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if let Some(route) = route {
             route.validate_plan(show.as_ref(), writes, work.misses)?;
-            if paired.is_some() {
-                if let Some(show) = show.as_ref() {
-                    reject_guarded_show(show.retained, writes, work.misses)?;
-                }
+            if paired.is_some()
+                && let Some(show) = show.as_ref()
+            {
+                reject_guarded_show(show.retained, writes, work.misses)?;
             }
         }
         let composite = if let Some(show) = show {

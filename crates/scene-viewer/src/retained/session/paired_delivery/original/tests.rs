@@ -177,58 +177,44 @@ fn duplicate_after_image_take_remains_sticky() {
     assert!(!delivery.finish());
 }
 
+/// A refused rearm with `replacement` poisons `delivery`: the original expectation no longer
+/// unlocks, a later completion is not taken, and the delivery does not finish.
+fn assert_refused_rearm_poisons(delivery: &mut Delivery, replacement: ExpectedPending) {
+    assert!(delivery.arm(replacement).is_err());
+    assert!(delivery.unlock(&expected()).is_err());
+    delivery.observe(&completed(&expected()));
+    assert!(delivery.take().is_none());
+    assert!(!delivery.finish());
+}
+
 #[test]
 fn refused_rearm_poisoning_covers_each_live_delivery_phase() {
     for different in [false, true] {
         let mut locked = Delivery::new();
         locked.arm(expected()).unwrap();
-        assert!(locked.arm(replacement(different)).is_err());
-        assert!(locked.unlock(&expected()).is_err());
-        locked.observe(&completed(&expected()));
-        assert!(locked.take().is_none());
-        assert!(!locked.finish());
+        assert_refused_rearm_poisons(&mut locked, replacement(different));
 
         let mut unlocked_without_event = unlocked();
-        assert!(unlocked_without_event.arm(replacement(different)).is_err());
-        assert!(unlocked_without_event.unlock(&expected()).is_err());
-        unlocked_without_event.observe(&completed(&expected()));
-        assert!(unlocked_without_event.take().is_none());
-        assert!(!unlocked_without_event.finish());
+        assert_refused_rearm_poisons(&mut unlocked_without_event, replacement(different));
 
         let mut unlocked_with_event = unlocked();
         unlocked_with_event.observe(&completed(&expected()));
-        assert!(unlocked_with_event.arm(replacement(different)).is_err());
-        assert!(unlocked_with_event.unlock(&expected()).is_err());
-        unlocked_with_event.observe(&completed(&expected()));
-        assert!(unlocked_with_event.take().is_none());
-        assert!(!unlocked_with_event.finish());
+        assert_refused_rearm_poisons(&mut unlocked_with_event, replacement(different));
 
         let mut accepted = unlocked();
         accepted.observe(&completed(&expected()));
-        assert!(accepted.arm(replacement(different)).is_err());
-        assert!(accepted.unlock(&expected()).is_err());
-        accepted.observe(&completed(&expected()));
-        assert!(accepted.take().is_none());
-        assert!(!accepted.finish());
+        assert_refused_rearm_poisons(&mut accepted, replacement(different));
 
         let mut accepted_taken = unlocked();
         accepted_taken.observe(&completed(&expected()));
         assert!(accepted_taken.take().is_some());
         assert!(accepted_taken.finish());
-        assert!(accepted_taken.arm(replacement(different)).is_err());
-        assert!(accepted_taken.unlock(&expected()).is_err());
-        accepted_taken.observe(&completed(&expected()));
-        assert!(accepted_taken.take().is_none());
-        assert!(!accepted_taken.finish());
+        assert_refused_rearm_poisons(&mut accepted_taken, replacement(different));
 
         let mut failed = Delivery::new();
         failed.arm(expected()).unwrap();
         failed.observe(&completed(&expected()));
-        assert!(failed.arm(replacement(!different)).is_err());
-        assert!(failed.unlock(&expected()).is_err());
-        failed.observe(&completed(&expected()));
-        assert!(failed.take().is_none());
-        assert!(!failed.finish());
+        assert_refused_rearm_poisons(&mut failed, replacement(!different));
     }
 }
 

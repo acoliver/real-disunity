@@ -12,11 +12,11 @@ const EXPECTED: Meta = Meta {
     viewport: [65, 64],
 };
 
-fn run<'a>(
-    rows: &'a [(u64, Option<Meta>)],
+fn run(
+    rows: &[(u64, Option<Meta>)],
     submitted: Option<u64>,
     outstanding: bool,
-) -> Result<&'a (u64, Option<Meta>), Failure> {
+) -> Result<&(u64, Option<Meta>), Failure> {
     select(
         ID,
         &EXPECTED,
@@ -30,7 +30,10 @@ fn run<'a>(
 #[test]
 fn selects_exact_pending_object_and_ignores_foreign_ids() {
     let rows = [(8, None), (ID, Some(EXPECTED)), (17, Some(EXPECTED))];
-    assert!(std::ptr::eq(run(&rows, Some(7), true).unwrap(), &rows[1]));
+    assert!(std::ptr::eq(
+        run(&rows, Some(7), true).unwrap(),
+        &raw const rows[1]
+    ));
     assert_eq!(run(&rows[..1], Some(7), true), Err(Failure::Missing));
 }
 

@@ -54,7 +54,7 @@ pub enum Error {
 /// Input identities, delivery extent, and completion are checked by the submission witness.
 /// Only pre-overlay maps need decoding; stock terminal captures are already RGBA.
 /// `stock_rgba` is the authored stock background after the configured display transfer.
-pub fn check_routes(routes: [Route<'_>; 2], stock_rgba: [u8; 4]) -> Result<(), Error> {
+pub fn check_routes(routes: &[Route<'_>; 2], stock_rgba: [u8; 4]) -> Result<(), Error> {
     let mut attempts = Vec::with_capacity(2);
     for (route, attempt) in routes.iter().enumerate() {
         let normalize = |bytes: &DisplayBytes<'_>, measured| {
@@ -82,7 +82,7 @@ pub fn check_routes(routes: [Route<'_>; 2], stock_rgba: [u8; 4]) -> Result<(), E
 
 /// Run after the physical copy/map join. Identical payloads cannot verify lane identity.
 pub fn check_measured(
-    routes: [Route<'_>; 2],
+    routes: &[Route<'_>; 2],
     atlases: [&[u8]; 2],
     stock_rgba: [u8; 4],
 ) -> Result<(), Error> {
@@ -149,7 +149,7 @@ mod tests {
         let stock = fixture(SENTINELS[0], rgba);
         let screen = fixture(SENTINELS[1], bgra);
         assert_eq!(
-            check_routes([route(&stock, rgba), route(&screen, bgra)], SENTINELS[0]),
+            check_routes(&[route(&stock, rgba), route(&screen, bgra)], SENTINELS[0]),
             Ok(())
         );
     }
@@ -162,7 +162,7 @@ mod tests {
         let screen = fixture(YELLOW, rgba);
         assert_eq!(
             check_routes(
-                [route(&stock, bgra), route(&screen, rgba)],
+                &[route(&stock, bgra), route(&screen, rgba)],
                 [17, 92, 133, 255]
             ),
             Ok(())
@@ -176,7 +176,7 @@ mod tests {
             let screen = fixture(YELLOW, format);
             assert_eq!(
                 check_routes(
-                    [route(&stock, format), route(&screen, format)],
+                    &[route(&stock, format), route(&screen, format)],
                     SENTINELS[0]
                 ),
                 Err(Error::Pixels(base::Error::WrongBase { route: 0, lane: 0 }))
@@ -195,7 +195,7 @@ mod tests {
         }
         assert_eq!(
             check_measured(
-                [route(&stock, format), route(&screen, format)],
+                &[route(&stock, format), route(&screen, format)],
                 [&atlas, &atlas],
                 SENTINELS[0]
             ),
@@ -209,7 +209,7 @@ mod tests {
         let stock = fixture(YELLOW, rgba);
         let screen = fixture(YELLOW, rgba);
         assert_eq!(
-            check_routes([route(&stock, rgba), route(&screen, rgba)], YELLOW),
+            check_routes(&[route(&stock, rgba), route(&screen, rgba)], YELLOW),
             Err(Error::Pixels(base::Error::AmbiguousSentinels))
         );
     }
@@ -222,7 +222,7 @@ mod tests {
         let mut stock = route(&stock, rgba);
         stock.measured_pre.pitch = 512;
         assert_eq!(
-            check_routes([stock, route(&screen, rgba)], SENTINELS[0]),
+            check_routes(&[stock, route(&screen, rgba)], SENTINELS[0]),
             Err(Error::Pre {
                 route: 0,
                 measured: true,
@@ -239,7 +239,7 @@ mod tests {
         let mut stock = route(&stock, rgba);
         stock.measured_pre.raw = &screen[1];
         assert_eq!(
-            check_routes([stock, route(&screen, rgba)], SENTINELS[0]),
+            check_routes(&[stock, route(&screen, rgba)], SENTINELS[0]),
             Err(Error::Pixels(base::Error::WrongBase { route: 0, lane: 1 }))
         );
     }
@@ -254,11 +254,11 @@ mod tests {
             row[..32].copy_from_slice(&YELLOW.repeat(8));
         }
         assert_eq!(
-            check_measured(routes(), [&atlas, &atlas], SENTINELS[0]),
+            check_measured(&routes(), [&atlas, &atlas], SENTINELS[0]),
             Ok(())
         );
         assert_eq!(
-            check_measured(routes(), [&atlas[..1824], &atlas], SENTINELS[0]),
+            check_measured(&routes(), [&atlas[..1824], &atlas], SENTINELS[0]),
             Err(Error::Atlas {
                 route: 0,
                 detail: atlas_map::MapError::Length(1824),
@@ -266,7 +266,7 @@ mod tests {
         );
         let blank = vec![0; 2048];
         assert_eq!(
-            check_measured(routes(), [&atlas, &blank], SENTINELS[0]),
+            check_measured(&routes(), [&atlas, &blank], SENTINELS[0]),
             Err(Error::Atlas {
                 route: 1,
                 detail: atlas_map::MapError::Pixel {
@@ -291,7 +291,7 @@ mod tests {
         }
         assert!(matches!(
             check_measured(
-                [broken, route(&screen, rgba)],
+                &[broken, route(&screen, rgba)],
                 [&atlas, &atlas],
                 SENTINELS[0]
             ),

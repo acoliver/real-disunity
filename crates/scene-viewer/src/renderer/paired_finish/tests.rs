@@ -139,7 +139,7 @@ fn preserves_original_error_and_returns_same_success_once() {
     );
     let drops = Cell::new(0);
     let payload = accept(Ok(Payload(&drops)), Ok(())).unwrap();
-    assert!(std::ptr::eq(payload.0, &drops));
+    assert!(std::ptr::eq(payload.0, &raw const drops));
     assert_eq!(drops.get(), 0);
     drop(payload);
     assert_eq!(drops.get(), 1);

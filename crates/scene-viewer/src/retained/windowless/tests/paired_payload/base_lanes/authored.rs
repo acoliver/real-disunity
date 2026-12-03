@@ -68,9 +68,9 @@ fn is_atlas(x: usize, y: usize) -> bool {
 }
 
 fn authored_pixel(lane: Lane, x: usize, y: usize) -> [u8; 4] {
-    if lane.has_atlas() && is_atlas(x, y) && !is_cover(x, y) {
-        RETAINED
-    } else if lane.has_scene() && is_cover(x, y) {
+    if (lane.has_atlas() && is_atlas(x, y) && !is_cover(x, y))
+        || (lane.has_scene() && is_cover(x, y))
+    {
         RETAINED
     } else if lane.has_scene() && (16..48).contains(&x) && (16..48).contains(&y) {
         RED

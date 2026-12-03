@@ -74,9 +74,9 @@ pub(super) struct OriginalAtlasProducer {
     pub operations: PendingOffscreen,
     pub atlas: PairedAtlas,
     pub identity: PendingOffscreenIdentity,
-    _runtime: ProgramRuntime,
-    _arena: ProgramArena,
-    _state: OffscreenState,
+    runtime: ProgramRuntime,
+    arena: ProgramArena,
+    state: OffscreenState,
 }
 
 /// Builds the original yellow writer and typed readback from borrowed independent fixture inputs.
@@ -123,9 +123,9 @@ pub(super) fn produce_original_atlas(
         operations: pending,
         atlas,
         identity,
-        _runtime: runtime,
-        _arena: arena,
-        _state: state,
+        runtime,
+        arena,
+        state,
     })
 }
 
@@ -237,7 +237,10 @@ mod tests {
     fn producer_metadata_rejects_clear_indices_outside_the_raster_identity() {
         #[cfg(target_pointer_width = "64")]
         assert!(matches!(
-            ProducerMetadata::new((u64::from(u32::MAX) + 1) as usize, ATLAS_TEXTURE),
+            ProducerMetadata::new(
+                usize::try_from(u64::from(u32::MAX) + 1).expect("64-bit target fits usize"),
+                ATLAS_TEXTURE,
+            ),
             Err(OriginalAtlasError::WriterIndex)
         ));
     }
@@ -252,18 +255,20 @@ mod tests {
             RasterId::new(StageId::new("offscreen clear", 0), 7)
         );
         let _: fn(&OriginalAtlasProducer) = |producer| {
-            let _record_index = producer.metadata.record_index;
-            let _texture = producer.metadata.texture;
-            let _writer = producer.metadata.writer;
-            let _draw_expectation = &producer.draw_expectation;
-            let _handle = producer.handle;
-            let _original_handle = &producer.original_handle;
-            let _identity = &producer.identity;
-            let _pending = &producer.operations;
-            let _staging = &producer.atlas;
-            let _runtime = &producer._runtime;
-            let _arena = &producer._arena;
-            let _state = &producer._state;
+            std::hint::black_box((
+                producer.metadata.record_index,
+                producer.metadata.texture,
+                producer.metadata.writer,
+                &producer.draw_expectation,
+                producer.handle,
+                &producer.original_handle,
+                &producer.identity,
+                &producer.operations,
+                &producer.atlas,
+                &producer.runtime,
+                &producer.arena,
+                &producer.state,
+            ));
         };
         let _: fn(
             &wgpu::Device,

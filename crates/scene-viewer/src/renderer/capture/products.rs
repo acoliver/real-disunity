@@ -109,6 +109,13 @@ impl Native {
         Ok(true)
     }
 }
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct DisplayRoute {
+    pub extent: Viewport,
+    pub format: wgpu::TextureFormat,
+}
+
 /// Outputs read from frame attachments that the stock scene's encoding writes.
 const STOCK_ATTACHMENTS: [(CaptureOutput, FeatureTarget); 6] = [
     (CaptureOutput::Specular, FeatureTarget::Specular),
@@ -132,8 +139,7 @@ impl Products {
         ordinary_backing: &wgpu::Texture,
         original_output_view: &wgpu::TextureView,
         render_extent: Viewport,
-        expected_display: Viewport,
-        pinned_format: wgpu::TextureFormat,
+        route: DisplayRoute,
         execution_backing_matches: bool,
         surface_present: bool,
     ) -> Result<worldrunner_render_post::TerminalStagingClaim, pre_take::Refusal> {
@@ -145,13 +151,13 @@ impl Products {
             },
             render_extent,
             format: ordinary_backing.format(),
-            pinned_format,
+            pinned_format: route.format,
             dimension: ordinary_backing.dimension(),
             layers: ordinary_backing.depth_or_array_layers(),
             mips: ordinary_backing.mip_level_count(),
             samples: ordinary_backing.sample_count(),
             usage: ordinary_backing.usage(),
-            capture_matches: display.matches_route(expected_display, pinned_format),
+            capture_matches: display.matches_route(route.extent, route.format),
             execution_backing_matches,
             surface_present,
             view_backing_matches: original_output_view.texture() == ordinary_backing,

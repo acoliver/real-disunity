@@ -14,6 +14,7 @@ pub enum Error {
     DisplayTexel([usize; 2]),
 }
 
+#[derive(Clone, Copy)]
 pub enum Region {
     A,
     B,
@@ -445,6 +446,7 @@ pub fn check_full_projection(
     display: &[u8],
     projection: Projection,
 ) -> Result<(), Error> {
+    const STRIDE: usize = DISPLAY_EDGE * 4;
     check_lengths_and_atlas(atlas, display)?;
     if pre.len() != display.len() {
         return Err(Error::PreLength(pre.len()));
@@ -454,7 +456,6 @@ pub fn check_full_projection(
         Projection::ExactB => (B_TOP, 9, 1),
         Projection::StretchedAPoint => (A_TOP, 7, 2),
     };
-    const STRIDE: usize = DISPLAY_EDGE * 4;
     for y in 0..DISPLAY_EDGE {
         for x in 0..DISPLAY_EDGE {
             let xy = [x, y];

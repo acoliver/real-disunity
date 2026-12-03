@@ -61,66 +61,68 @@ impl Rig {
 }
 
 fn two_clear_frame() -> OffscreenFrame {
-    let mut frame = OffscreenFrame::default();
-    frame.render_textures = vec![target(SCREEN), target(OTHER)];
-    frame.records = vec![
-        Record::Clear {
-            target: Attachments::single(
-                Some(Attachment {
-                    texture: OTHER,
-                    mip: 0,
-                }),
-                None,
-            ),
-            clear: Clear {
-                color: Some([0.125, 0.25, 0.5, 1.0]),
-                ..Clear::default()
+    OffscreenFrame {
+        render_textures: vec![target(SCREEN), target(OTHER)],
+        records: vec![
+            Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: OTHER,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.125, 0.25, 0.5, 1.0]),
+                    ..Clear::default()
+                },
             },
-        },
-        Record::Clear {
-            target: Attachments::single(
-                Some(Attachment {
-                    texture: SCREEN,
-                    mip: 0,
-                }),
-                None,
-            ),
-            clear: Clear {
-                color: Some([0.75, 0.5, 0.25, 1.0]),
-                ..Clear::default()
+            Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: SCREEN,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.75, 0.5, 0.25, 1.0]),
+                    ..Clear::default()
+                },
             },
-        },
-    ];
-    frame
+        ],
+        ..OffscreenFrame::default()
+    }
 }
 
 fn clear_other_then_copy_to_screen_frame() -> OffscreenFrame {
-    let mut frame = OffscreenFrame::default();
-    frame.render_textures = vec![target(SCREEN), target(OTHER)];
-    frame.records = vec![
-        Record::Clear {
-            target: Attachments::single(
-                Some(Attachment {
-                    texture: OTHER,
-                    mip: 0,
-                }),
-                None,
-            ),
-            clear: Clear {
-                color: Some([0.125, 0.25, 0.5, 1.0]),
-                ..Clear::default()
+    OffscreenFrame {
+        render_textures: vec![target(SCREEN), target(OTHER)],
+        records: vec![
+            Record::Clear {
+                target: Attachments::single(
+                    Some(Attachment {
+                        texture: OTHER,
+                        mip: 0,
+                    }),
+                    None,
+                ),
+                clear: Clear {
+                    color: Some([0.125, 0.25, 0.5, 1.0]),
+                    ..Clear::default()
+                },
             },
-        },
-        Record::CopyTexture {
-            source: OTHER,
-            source_element: 0,
-            source_mip: 0,
-            target: SCREEN,
-            target_element: 0,
-            target_mip: 0,
-        },
-    ];
-    frame
+            Record::CopyTexture {
+                source: OTHER,
+                source_element: 0,
+                source_mip: 0,
+                target: SCREEN,
+                target_element: 0,
+                target_mip: 0,
+            },
+        ],
+        ..OffscreenFrame::default()
+    }
 }
 
 fn target(id: TextureId) -> RenderTextureSpec {
@@ -134,6 +136,10 @@ fn target(id: TextureId) -> RenderTextureSpec {
         srgb: false,
         generation: 0,
     }
+}
+
+fn assert_color(actual: [f64; 4], expected: [f64; 4]) {
+    assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
 }
 
 fn clear_payload(operation: &TypedOperation) -> [f64; 4] {
@@ -182,13 +188,13 @@ fn assert_shifted_authored_clears(
 
 fn assert_frozen_fixture(operations: &OffscreenOperations, image: &super::readback::PendingImage) {
     assert_eq!(operations.operations().len(), 3);
-    assert_eq!(
+    assert_color(
         clear_payload(&operations.operations()[0]),
-        [0.125, 0.25, 0.5, 1.0]
+        [0.125, 0.25, 0.5, 1.0],
     );
-    assert_eq!(
+    assert_color(
         clear_payload(&operations.operations()[1]),
-        [0.75, 0.5, 0.25, 1.0]
+        [0.75, 0.5, 0.25, 1.0],
     );
     let TypedWork::ReadbackTexture {
         source,
@@ -383,13 +389,13 @@ fn admits_frozen_clears_with_registered_decoy_and_terminal_readback() {
     assert_shifted_authored_clears(&admitted_ids, &original, decoy_id, terminal_id);
     let compiled = admitted.compiled();
     assert_eq!(compiled.operations().len(), 4);
-    assert_eq!(
+    assert_color(
         clear_payload(&compiled.operations()[0]),
-        [0.125, 0.25, 0.5, 1.0]
+        [0.125, 0.25, 0.5, 1.0],
     );
-    assert_eq!(
+    assert_color(
         clear_payload(&compiled.operations()[2]),
-        [0.75, 0.5, 0.25, 1.0]
+        [0.75, 0.5, 0.25, 1.0],
     );
     let TypedWork::ReadbackTexture {
         bytes_per_row,
@@ -417,8 +423,8 @@ fn rejects_same_id_clear_payload_mutation_after_terminal_freeze() {
     change_clear_payload(&mut operations.operations[1]);
     assert_eq!(operations.operations[1].id, frozen.id);
     assert_ne!(
-        clear_payload(&operations.operations[1]),
-        clear_payload(&frozen)
+        clear_payload(&operations.operations[1]).map(f64::to_bits),
+        clear_payload(&frozen).map(f64::to_bits)
     );
     let pending = operations.into_pending();
     assert!(

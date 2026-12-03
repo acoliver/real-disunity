@@ -96,8 +96,9 @@ impl Delivery {
 
     fn expected(&self) -> Option<&ExpectedPending> {
         match &self.state {
-            State::Locked(expected) | State::Unlocked(expected) => Some(expected),
-            State::Accepted { expected, .. } => Some(expected),
+            State::Locked(expected)
+            | State::Unlocked(expected)
+            | State::Accepted { expected, .. } => Some(expected),
             _ => None,
         }
     }

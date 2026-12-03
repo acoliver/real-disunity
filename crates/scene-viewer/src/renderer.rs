@@ -97,7 +97,7 @@ pub(crate) enum HostDispatch<'a> {
     Scope(std::marker::PhantomData<&'a ()>),
 }
 
-impl<'a> HostDispatch<'a> {
+impl HostDispatch<'_> {
     fn ordinary() -> Self {
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         {
@@ -284,8 +284,9 @@ impl Renderer {
         ready: execution::ReadyFrame,
         view: &SceneView,
         mut host: Option<&mut crate::RetainedHost>,
-        _dispatch: HostDispatch<'_>,
+        dispatch: HostDispatch<'_>,
     ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
+        let _ = &dispatch;
         if let Some(host) = host.as_deref() {
             self.reject_offscreen_depth_fitting(host)?;
         }
@@ -314,38 +315,9 @@ impl Renderer {
             misses,
         } = self.prepare_host_capture(host.as_deref_mut(), view, &ready.frame.texture)?;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let pre_take = match _dispatch {
+        let pre_take = match dispatch {
             HostDispatch::Guarded(guarded) => {
-                let configuration = self.presentation.scheduler.configuration();
-                let backing = &ready.frame.texture;
-                let original = guarded.original().ok_or_else(|| {
-                    ViewerError::Driver(
-                        "paired delivery lock has no original preparation guard".into(),
-                    )
-                })?;
-                paired_output::validate(paired_output::Geometry {
-                    scene_view: view,
-                    expected_scene_view: original.expected_view(),
-                    view_extent: [view.viewport().width, view.viewport().height],
-                    expected_view_extent: [
-                        guarded.expectation().viewport.width,
-                        guarded.expectation().viewport.height,
-                    ],
-                    output_extent: configuration.frame.output_extent(),
-                    expected_output_extent: [
-                        guarded.expectation().viewport.width,
-                        guarded.expectation().viewport.height,
-                    ],
-                    internal_extent: configuration.frame.size,
-                    actual_format: self.presentation.output_format(),
-                    expected_format: crate::presentation::COLOR,
-                    exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
-                    original_view_backing: output.texture() == backing,
-                    no_surface_frame: ready.frame.surface.is_none(),
-                })
-                .map_err(|reason| {
-                    ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
-                })?;
+                self.validate_paired_output_geometry(view, &ready, &output, guarded)?;
                 Some(self.pre_take(
                     &ready,
                     &output,
@@ -407,6 +379,62 @@ impl Renderer {
         self.game_screen.submitted();
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket.clone())?;
         Ok(ticket)
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    fn validate_paired_output_geometry(
+        &self,
+        view: &SceneView,
+        ready: &execution::ReadyFrame,
+        output: &wgpu::TextureView,
+        guarded: &dyn paired_preparation::GuardedCapture,
+    ) -> Result<(), ViewerError> {
+        let configuration = self.presentation.scheduler.configuration();
+        let backing = &ready.frame.texture;
+        let original = guarded.original().ok_or_else(|| {
+            ViewerError::Driver("paired delivery lock has no original preparation guard".into())
+        })?;
+        paired_output::validate(paired_output::Geometry {
+            scene_view: view,
+            expected_scene_view: original.expected_view(),
+            view_extent: [view.viewport().width, view.viewport().height],
+            expected_view_extent: [
+                guarded.expectation().viewport.width,
+                guarded.expectation().viewport.height,
+            ],
+            output_extent: configuration.frame.output_extent(),
+            expected_output_extent: [
+                guarded.expectation().viewport.width,
+                guarded.expectation().viewport.height,
+            ],
+            internal_extent: configuration.frame.size,
+            actual_format: self.presentation.output_format(),
+            expected_format: crate::presentation::COLOR,
+            exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
+            original_view_backing: output.texture() == backing,
+            no_surface_frame: ready.frame.surface.is_none(),
+        })
+        .map_err(|reason| {
+            ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
+        })
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    fn paired_owner_snapshot(
+        presentation: &mut Presentation,
+        claim: Option<paired_preparation::Claim<'_>>,
+        owner_layer_slot: Option<usize>,
+        output: &wgpu::TextureView,
+    ) -> Option<paired_overlay_roles::OwnerSnapshot> {
+        claim.and_then(|_| {
+            let layer_slot = owner_layer_slot.expect("paired claim has an owner layer slot");
+            paired_overlay_roles::OwnerSnapshot::from_live(
+                presentation
+                    .scheduler
+                    .encoding()
+                    .overlay_owner_snapshot(layer_slot, output),
+            )
+        })
     }
 
     /// Points the overlay's runs of UI draws at the texture the host offers for them.
@@ -471,62 +499,59 @@ impl Renderer {
         paired_preparation_request: Option<paired_preparation::Request<'_>>,
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
         #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-        if checked_finish_deadline.is_some() && self.resident.depth_fitting_enabled() {
-            return Err(ViewerError::UnsupportedScene(
-                "paired finish with depth fitting",
-            ));
-        }
+        reject_checked_finish_depth_fit(
+            self.resident.depth_fitting_enabled(),
+            checked_finish_deadline,
+        )?;
         let fitted = self.fit_stock_scene(view, retained.as_deref())?;
-        let device = self.context.device();
-        let authority = self.context.submission();
+        let (device, authority) = (self.context.device(), self.context.submission());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let claim = paired_preparation_request
-            .as_ref()
-            .map(|request| request.claim);
+        let paired_preparation::RouteParts {
+            claim,
+            admission,
+            screen_route,
+            owner_layer_slot,
+        } = paired_preparation::route_parts(paired_preparation_request.as_ref());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let provisional = std::cell::Cell::new(None);
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let admission = paired_preparation_request
-            .as_ref()
-            .and_then(|request| request.identity)
-            .map(paired_preparation::OriginalAdmission::new);
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let screen_route = paired_preparation_request
-            .as_ref()
-            .map(|request| request.screen_route);
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let owner_layer_slot = paired_preparation_request
-            .as_ref()
-            .map(|request| request.owner_layer_slot);
+        let context = &self.context;
+        let resident = &mut self.resident;
+        let presentation = &mut self.presentation;
+        let game_screen = &mut self.game_screen;
+        let captures = &self.streaming.captures;
         let encode = |encoder: &mut wgpu::CommandEncoder,
-                      _root: &mut worldrunner_render_gpu::submission::Publications|
+                      publications: &mut worldrunner_render_gpu::submission::Publications|
          -> Result<(), ViewerError> {
+            let _ = &publications;
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             let mut native_trace = None;
             if !fitted {
-                self.presentation
+                presentation
                     .scheduler
-                    .begin_timing(self.streaming.captures.next_frame())
+                    .begin_timing(captures.next_frame())
                     .map_err(|error| ViewerError::Gpu(error.to_string()))?;
                 let render = |encoder: &mut wgpu::CommandEncoder| {
-                    self.game_screen.render(
-                        &mut self.resident,
-                        (&self.context, view, &self.presentation.targets),
+                    game_screen.render(
+                        resident,
+                        (context, view, &presentation.targets),
                         encoder,
-                        self.presentation.scheduler.encoding(),
+                        presentation.scheduler.encoding(),
                         work,
                         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                        admission.as_ref(),
-                        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                        screen_route,
+                        (admission.as_ref(), screen_route),
                     )
                 };
                 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
                 if claim.is_some() {
                     use worldrunner_render_post::contracts::with_original_trace;
-                    let ((), trace) =
-                        with_original_trace(encoder, _root, authority, admission.is_some(), render)
-                            .map_err(paired_preparation::original_trace_error)?;
+                    let ((), trace) = with_original_trace(
+                        encoder,
+                        publications,
+                        authority,
+                        admission.is_some(),
+                        render,
+                    )
+                    .map_err(paired_preparation::original_trace_error)?;
                     native_trace =
                         Some(paired_preparation::OriginalNative::join(trace, admission)?);
                 } else {
@@ -536,19 +561,12 @@ impl Renderer {
                 render(encoder)?;
             }
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            let owner_snapshot = claim.and_then(|_| {
-                let layer_slot = owner_layer_slot.expect("paired claim has an owner layer slot");
-                paired_overlay_roles::OwnerSnapshot::from_live(
-                    self.presentation
-                        .scheduler
-                        .encoding()
-                        .overlay_owner_snapshot(layer_slot, output),
-                )
-            });
+            let owner_snapshot =
+                Self::paired_owner_snapshot(presentation, claim, owner_layer_slot, output);
             let capture = capture::Encoding {
                 device,
-                resident: &self.resident,
-                presentation: &self.presentation,
+                resident,
+                presentation,
             };
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             if let Some(claim) = claim {
@@ -556,36 +574,30 @@ impl Renderer {
                     ViewerError::Driver("paired original trace missing before presentation".into())
                 })?;
                 let recorded = claim.encode_output(
-                    (encoder, _root),
+                    (encoder, publications),
                     output,
                     retained,
                     native,
                     owner_snapshot,
-                    capture,
+                    &capture,
                 )?;
                 provisional.set(Some(recorded));
                 return Ok(());
             }
-            self.presentation.present(encoder, output)?;
+            presentation.present(encoder, output)?;
             capture.encode(encoder, output, retained, fitted)
         };
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        if let Some(request) = paired_preparation_request {
-            return paired_preparation::checked_prepare(
-                device,
-                authority,
-                request,
-                &provisional,
-                encode,
-            );
-        }
-        #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
-        if let Some(deadline) = checked_finish_deadline {
-            return paired_finish::checked_prepare(device, authority, deadline, encode);
-        }
-        authority
-            .prepare(device, encode)
-            .map_err(|error| ViewerError::Gpu(error.to_string()))
+        prepare_encoded_frame(
+            device,
+            authority,
+            encode,
+            #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+            checked_finish_deadline,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            paired_preparation_request,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            &provisional,
+        )
     }
 
     /// Sizes the presentation targets and selects the admitted slot, clear and frame time.
@@ -609,6 +621,54 @@ impl Renderer {
         self.presentation.scheduler.set_frame_time(self.frame_time);
         Ok(())
     }
+}
+
+#[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+fn reject_checked_finish_depth_fit(
+    depth_fitting_enabled: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<(), ViewerError> {
+    if deadline.is_some() && depth_fitting_enabled {
+        Err(ViewerError::UnsupportedScene(
+            "paired finish with depth fitting",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn prepare_encoded_frame(
+    device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    encode: impl FnOnce(
+        &mut wgpu::CommandEncoder,
+        &mut worldrunner_render_gpu::submission::Publications,
+    ) -> Result<(), ViewerError>,
+    #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+    checked_finish_deadline: Option<std::time::Instant>,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    paired_preparation_request: Option<paired_preparation::Request<'_>>,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))] provisional: &std::cell::Cell<
+        Option<paired_preparation::Recorded>,
+    >,
+) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    if let Some(mut request) = paired_preparation_request {
+        return paired_preparation::checked_prepare(
+            device,
+            authority,
+            &mut request,
+            provisional,
+            encode,
+        );
+    }
+    #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+    if let Some(deadline) = checked_finish_deadline {
+        return paired_finish::checked_prepare(device, authority, deadline, encode);
+    }
+    authority
+        .prepare(device, encode)
+        .map_err(|error| ViewerError::Gpu(error.to_string()))
 }
 
 fn required_features(scene: &RenderScene) -> wgpu::Features {

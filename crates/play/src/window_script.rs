@@ -296,16 +296,18 @@ impl WindowScript {
             RetainedEvent::Presented { .. } => self.close_time(),
             RetainedEvent::Capture {
                 id,
-                generation: _generation,
+                generation,
                 outcome,
             } => {
                 self.delivered(
                     *id,
                     outcome,
                     #[cfg(feature = "test-support")]
-                    *_generation,
+                    *generation,
                 )
                 .map_err(|error| error.to_string())?;
+                #[cfg(not(feature = "test-support"))]
+                let _ = generation;
                 self.close_time();
             }
             _ => {}
@@ -371,7 +373,7 @@ impl WindowScript {
                         "duplicate selected display capture".into(),
                     ));
                 }
-                join_display(DisplayJoin {
+                join_display(&DisplayJoin {
                     id,
                     event_generation: generation,
                     accepted_generation: pending.generation,

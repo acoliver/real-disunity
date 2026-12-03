@@ -115,25 +115,24 @@ fn initialize(
     match renderer {
         Ok(mut renderer) => {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(proof) = startup_proof.as_ref() {
-                if !renderer.windowless_startup_untouched(proof)
+            if let Some(proof) = startup_proof.as_ref()
+                && (!renderer.windowless_startup_untouched(proof)
                     || !renderer.windowless_startup_capacity_untouched(
                         session.host.options.frames_in_flight,
                     )
                     || !renderer.windowless_startup_untouched(proof)
-                    || !session.windowless_startup_untouched()
-                {
-                    let _ = session.shutdown();
-                    return Err(ViewerError::Driver(
-                        "pre-collect startup owner proof refused".into(),
-                    ));
-                }
+                    || !session.windowless_startup_untouched())
+            {
+                let _ = session.shutdown();
+                return Err(ViewerError::Driver(
+                    "pre-collect startup owner proof refused".into(),
+                ));
             }
             let pending = renderer.collect_retained(&mut session.host)?;
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if startup_proof.as_ref().is_some_and(|proof| {
+            if startup_proof.is_some_and(|proof| {
                 pending
-                    || !renderer.windowless_startup_untouched(proof)
+                    || !renderer.windowless_startup_untouched(&proof)
                     || !session.windowless_startup_untouched()
             }) {
                 let _ = session.shutdown();

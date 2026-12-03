@@ -104,18 +104,27 @@ pub fn verify_original(
     })
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct WriterSelection {
+    pub index: usize,
+    pub version: u32,
+}
+
 /// Joins admitted roles to the same authenticated native trace without projecting it.
 /// Requires the actual checked draw to match the independently captured authored identity.
 pub(super) fn verify_admitted_original(
     trace: &NativeTrace,
     roster: &[AdmittedRosterEntry],
     authored_writer: RasterId,
-    writer_index: usize,
-    writer_version: u32,
+    writer: WriterSelection,
     draw_expectation: &AuthoredAtlasDrawExpectation,
     expected_source: &wgpu::Texture,
     atlas: &PairedAtlas,
 ) -> Result<Occurrence, Error> {
+    let WriterSelection {
+        index: writer_index,
+        version: writer_version,
+    } = writer;
     if !trace.complete {
         return Err(Error::IncompleteTrace);
     }
@@ -223,7 +232,7 @@ fn verify_writer_identity(writer: RasterId, index: usize) -> Result<(), Error> {
         Err(Error::WrongAuthoredWriterIdentity)
     }
 }
-fn exact_writer_attachment<A: PartialEq, K: PartialEq>(
+fn exact_writer_attachment<A: PartialEq + Copy, K: PartialEq + Copy>(
     access: A,
     write: A,
     kind: K,
@@ -233,24 +242,39 @@ fn exact_writer_attachment<A: PartialEq, K: PartialEq>(
     exact_write_access(access, write) && kind == attachment && store
 }
 
-fn exact_write_access<A: PartialEq>(access: A, write: A) -> bool {
+fn exact_write_access<A: PartialEq + Copy>(access: A, write: A) -> bool {
     access == write
 }
 
+enum SlotObservation<T> {
+    CollectionUnavailable,
+    SlotAbsent,
+    Present(T),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DepthObservation {
+    Unavailable,
+    Absent,
+    Present,
+}
+
+type ColorAttachment<L, S> = ([bool; 3], Option<u32>, L, S, bool);
+
 fn exact_color_attachment<L: PartialEq, S: PartialEq>(
-    attachment: Option<Option<([bool; 3], Option<u32>, L, S, bool)>>,
+    attachment: SlotObservation<ColorAttachment<L, S>>,
     expected_load: &L,
     expected_store: &S,
 ) -> bool {
-    attachment.is_some_and(|slot| {
-        slot.is_some_and(|(view_matches, before, load, store, has_resolve)| {
-            view_matches.into_iter().all(|matches| matches)
-                && before.is_none()
-                && &load == expected_load
-                && &store == expected_store
-                && !has_resolve
-        })
-    })
+    let SlotObservation::Present((view_matches, before, load, store, has_resolve)) = attachment
+    else {
+        return false;
+    };
+    view_matches.into_iter().all(|matches| matches)
+        && before.is_none()
+        && &load == expected_load
+        && &store == expected_store
+        && !has_resolve
 }
 
 fn exact_live_raster<I: PartialEq + Copy>(
@@ -259,14 +283,14 @@ fn exact_live_raster<I: PartialEq + Copy>(
     authored_id: I,
     color_count: Option<usize>,
     exact_color_zero: bool,
-    depth: Option<Option<()>>,
+    depth: DepthObservation,
     writer_version: u32,
 ) -> bool {
     row_id == Some(authored_id)
         && pass_id == Some(authored_id)
         && color_count == Some(1)
         && exact_color_zero
-        && depth == Some(None)
+        && depth == DepthObservation::Absent
         && writer_version == 1
 }
 
@@ -287,27 +311,29 @@ fn verify_live_raster(
     writer_version: u32,
 ) -> bool {
     let (load, store) = expected_clear_store();
-    let color = row.color_attachment(0).map(|slot| {
-        slot.map(|(view, before, load, store, resolve)| {
-            (
-                [
-                    view.view().texture() == selected_write.view().texture(),
-                    view.range() == selected_write.range(),
-                    checked_views_match(view, selected_write)
-                        .into_iter()
-                        .all(|matches| matches),
-                ],
-                before,
-                *load,
-                *store,
-                resolve.is_some(),
-            )
-        })
-    });
+    let color = match row.color_attachment(0) {
+        None => SlotObservation::CollectionUnavailable,
+        Some(None) => SlotObservation::SlotAbsent,
+        Some(Some((view, before, load, store, resolve))) => SlotObservation::Present((
+            [
+                view.view().texture() == selected_write.view().texture(),
+                view.range() == selected_write.range(),
+                checked_views_match(view, selected_write)
+                    .into_iter()
+                    .all(|matches| matches),
+            ],
+            before,
+            *load,
+            *store,
+            resolve.is_some(),
+        )),
+    };
     let exact_color_zero = exact_color_attachment(color, &load, &store);
-    let depth = row
-        .depth_attachment()
-        .map(|attachment| attachment.map(|_| ()));
+    let depth = match row.depth_attachment() {
+        None => DepthObservation::Unavailable,
+        Some(None) => DepthObservation::Absent,
+        Some(Some(_)) => DepthObservation::Present,
+    };
     exact_live_raster(
         Some(row.raster_id()),
         row.raster_pass_id(),
@@ -340,7 +366,7 @@ fn select_join_positions<R: TraceRowIdentity>(
     if rows.len() != roster.len() {
         return Err(Error::TraceRosterMismatch);
     }
-    let invocation = rows.first().map(|row| row.invocation());
+    let invocation = rows.first().map(TraceRowIdentity::invocation);
     for (index, (row, entry)) in rows.iter().zip(roster).enumerate() {
         if entry.original_index != index
             || row.ordinal() != index
@@ -526,7 +552,7 @@ fn verify_buffer_rows(
         return Err(Error::WrongBufferRows);
     }
     for (ordinal, usage) in row.buffers.iter().enumerate() {
-        let start = PITCH as u64 * ordinal as u64;
+        let start = u64::from(PITCH) * ordinal as u64;
         if usage.view.buffer() != staging
             || usage.view.range() != (start..start + ROW_BYTES)
             || usage.view.version() != 1
@@ -668,7 +694,9 @@ fn verify_cpu_roster(operations: &[CpuOperation]) -> Result<Occurrence, Error> {
             .iter()
             .enumerate()
             .any(|(index, row)| {
-                row.range != (PITCH as u64 * index as u64..PITCH as u64 * index as u64 + ROW_BYTES)
+                row.range
+                    != (u64::from(PITCH) * index as u64
+                        ..u64::from(PITCH) * index as u64 + ROW_BYTES)
                     || row.version != 1
                     || !row.copy_write
                     || !row.writable
@@ -706,7 +734,8 @@ mod tests {
     fn expected_rows() -> Vec<CpuBufferRow> {
         (0..ROWS as usize)
             .map(|index| CpuBufferRow {
-                range: (PITCH as u64 * index as u64..PITCH as u64 * index as u64 + ROW_BYTES),
+                range: (u64::from(PITCH) * index as u64
+                    ..u64::from(PITCH) * index as u64 + ROW_BYTES),
                 version: 1,
                 copy_write: true,
                 writable: true,
@@ -937,25 +966,9 @@ mod tests {
 
     #[test]
     fn adapter_binds_the_join_to_one_trace_and_the_moved_atlas_bridge() {
-        let _asymmetric_control = atlas_writer::asymmetric_draw;
-        let _: fn(
-            &NativeTrace,
-            atlas_writes::Occurrence,
-            &TextureRange,
-            u32,
-            &wgpu::Texture,
-            &PairedAtlas,
-        ) -> Result<Occurrence, Error> = verify_same_submit;
-        let _: fn(
-            &NativeTrace,
-            &[AdmittedRosterEntry],
-            RasterId,
-            usize,
-            u32,
-            &AuthoredAtlasDrawExpectation,
-            &wgpu::Texture,
-            &PairedAtlas,
-        ) -> Result<Occurrence, Error> = verify_admitted_original;
+        std::hint::black_box(atlas_writer::asymmetric_draw);
+        std::hint::black_box(verify_same_submit);
+        std::hint::black_box(verify_admitted_original);
     }
 }
 

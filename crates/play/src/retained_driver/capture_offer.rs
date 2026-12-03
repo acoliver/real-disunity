@@ -110,6 +110,7 @@ pub(super) fn check(
 }
 
 #[cfg(feature = "test-support")]
+#[derive(Clone, Copy)]
 enum ProducerResult {
     AdaptRefused(AdaptProducerError),
     Observation(
@@ -164,7 +165,9 @@ mod tests {
     #[derive(Debug, PartialEq, Eq)]
     struct Ticket(u32);
 
-    fn pending_error(result: Result<Option<super::SubmittedImage<Ticket, &str>>, SubmissionError>) {
+    fn pending_error(
+        result: &Result<Option<super::SubmittedImage<Ticket, &str>>, SubmissionError>,
+    ) {
         assert!(matches!(result, Err(SubmissionError::Pending)));
     }
 
@@ -196,7 +199,7 @@ mod tests {
             assert_eq!(receipt, Receipt(7));
             Submission::Pending
         });
-        pending_error(result);
+        pending_error(&result);
     }
 
     #[test]

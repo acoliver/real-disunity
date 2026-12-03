@@ -10,6 +10,8 @@ use crate::retained::CaptureCompletion;
 #[cfg(feature = "test-support")]
 use crate::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 use crate::{RetainedCaptureProducts, RetainedHost, ViewerError};
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(super) use products::DisplayRoute;
 pub(super) use products::Products;
 use worldrunner_render_gpu::flight::CompletionTicket;
 

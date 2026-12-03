@@ -145,9 +145,10 @@ mod tests {
         assert_eq!(validate_state(eligible_state()), Ok(()));
     }
 
-    #[test]
-    fn original_display_texture_roster() {
-        let cases = [
+    /// Extent, format, dimension, layer and mip cases of the original display texture roster.
+    fn original_display_extent_and_shape_cases()
+    -> Vec<(&'static str, TextureFacts, Option<Refusal>)> {
+        vec![
             (
                 "ordinary backing must match the active render extent independently",
                 TextureFacts {
@@ -203,6 +204,13 @@ mod tests {
                 },
                 Some(Refusal::WrongMipCount),
             ),
+        ]
+    }
+
+    /// Sample count, usage, route and backing cases of the original display texture roster.
+    fn original_display_sampling_route_and_backing_cases()
+    -> Vec<(&'static str, TextureFacts, Option<Refusal>)> {
+        vec![
             (
                 "single sample required",
                 TextureFacts {
@@ -268,8 +276,14 @@ mod tests {
                 },
                 Some(Refusal::SurfaceFrame),
             ),
-        ];
+        ]
+    }
 
+    #[test]
+    fn original_display_texture_roster() {
+        let cases = original_display_extent_and_shape_cases()
+            .into_iter()
+            .chain(original_display_sampling_route_and_backing_cases());
         for (name, facts, expected_refusal) in cases {
             assert_eq!(
                 validate(facts),

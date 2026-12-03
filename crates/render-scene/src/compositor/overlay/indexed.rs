@@ -36,8 +36,12 @@ impl Scope {
         })
     }
 
+    /// Ends the scope and returns the rows it recorded. The scope is dropped here, as before;
+    /// naming the drop keeps the consumption explicit.
     pub(crate) fn finish(self) -> Option<Vec<IndexedCommand>> {
-        ACTIVE.with(|active| active.try_borrow_mut().ok()?.take())
+        let commands = ACTIVE.with(|active| active.try_borrow_mut().ok()?.take());
+        drop(self);
+        commands
     }
 }
 
@@ -54,10 +58,10 @@ impl Drop for Scope {
 
 pub fn record(command: IndexedCommand) {
     ACTIVE.with(|active| {
-        if let Ok(mut active) = active.try_borrow_mut() {
-            if let Some(commands) = active.as_mut() {
-                commands.push(command);
-            }
+        if let Ok(mut active) = active.try_borrow_mut()
+            && let Some(commands) = active.as_mut()
+        {
+            commands.push(command);
         }
     });
 }

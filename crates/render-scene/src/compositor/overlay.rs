@@ -8,6 +8,28 @@ struct Pipelines {
     always: wgpu::RenderPipeline,
     tested: Option<wgpu::RenderPipeline>,
 }
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+type OverlayOwnerSnapshot = (
+    usize,
+    bool,
+    Option<crate::dynamic::StandInProvenance>,
+    [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
+    (
+        wgpu::Texture,
+        wgpu::TextureView,
+        wgpu::Texture,
+        wgpu::Sampler,
+        super::overlay_trace::SamplerCreation,
+    ),
+    wgpu::BindGroup,
+    wgpu::BindGroup,
+    wgpu::RenderPipeline,
+    wgpu::Buffer,
+    wgpu::TextureView,
+    wgpu::Texture,
+);
+
 #[derive(Default)]
 pub(super) struct OverlayStage {
     geometry: Option<Rc<OverlayGpu>>,
@@ -50,25 +72,7 @@ impl super::FrameRenderer {
         &self,
         layer_slot: usize,
         output: &wgpu::TextureView,
-    ) -> Option<(
-        usize,
-        bool,
-        Option<crate::dynamic::StandInProvenance>,
-        [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
-        (
-            wgpu::Texture,
-            wgpu::TextureView,
-            wgpu::Texture,
-            wgpu::Sampler,
-            super::overlay_trace::SamplerCreation,
-        ),
-        wgpu::BindGroup,
-        wgpu::BindGroup,
-        wgpu::RenderPipeline,
-        wgpu::Buffer,
-        wgpu::TextureView,
-        wgpu::Texture,
-    )> {
+    ) -> Option<OverlayOwnerSnapshot> {
         let geometry = self.overlay.geometry.as_ref()?;
         let roles = geometry.geometry.staged_overlay_roles(layer_slot)?;
         let pipeline = self.overlay.pipeline.as_ref()?.always.clone();

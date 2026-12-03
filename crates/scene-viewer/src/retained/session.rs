@@ -370,9 +370,9 @@ impl Content for Session<'_> {
             .unwrap_or(self.host.options.render_clock);
         renderer.set_clock(clock);
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let rendered = {
+        let frame_drawn = {
             let original = self.paired_original.take();
-            let rendered = match (self.paired_delivery.dispatch_state(), original.as_ref()) {
+            let frame_drawn = match (self.paired_delivery.dispatch_state(), original.as_ref()) {
                 (HostDispatch::Guarded(expected), Some(original)) => {
                     original.check_deadline()?;
                     let guarded = (expected.expectation(), original);
@@ -390,14 +390,14 @@ impl Content for Session<'_> {
                     renderer.render_retained_paired_delivery(&mut self.host, dispatch)?
                 }
             };
-            if !rendered {
+            if !frame_drawn {
                 self.paired_original = original;
             }
-            rendered
+            frame_drawn
         };
         #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
-        let rendered = renderer.render_retained(&mut self.host)?;
-        if rendered {
+        let frame_drawn = renderer.render_retained(&mut self.host)?;
+        if frame_drawn {
             self.frame = renderer.submitted_frame();
             self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,

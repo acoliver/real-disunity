@@ -62,7 +62,7 @@ fn joined_roster() -> [AdmittedRosterEntry; 6] {
             5 => readback_id(),
             _ => RasterId::new(
                 worldrunner_render_post::StageId::new("other stage", 0),
-                index as u32,
+                u32::try_from(index).expect("six roster entries fit in u32"),
             ),
         };
         roster_entry(index, id, (index == 5).then_some(0))

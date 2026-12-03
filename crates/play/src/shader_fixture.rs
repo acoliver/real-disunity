@@ -13,8 +13,8 @@ pub(crate) const COMBINER_ID: i64 = 7102;
 
 pub(crate) fn executable_objects() -> [ObjectData; 2] {
     [
-        executable_shader(MRT_ID, synthetic::shaders::camera_pass_three_outputs()),
-        executable_shader(COMBINER_ID, synthetic::shaders::camera_pass_combining()),
+        executable_shader(MRT_ID, &synthetic::shaders::camera_pass_three_outputs()),
+        executable_shader(COMBINER_ID, &synthetic::shaders::camera_pass_combining()),
     ]
 }
 
@@ -46,7 +46,7 @@ pub(crate) fn write_objects(directory: &Path, file: &str, objects: Vec<ObjectDat
     std::fs::write(path, contents.write().unwrap()).unwrap();
 }
 
-fn executable_shader(path_id: i64, synthetic: synthetic::SyntheticShader) -> ObjectData {
+fn executable_shader(path_id: i64, synthetic: &synthetic::SyntheticShader) -> ObjectData {
     ObjectData {
         path_id,
         type_index: 0,

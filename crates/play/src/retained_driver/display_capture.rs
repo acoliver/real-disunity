@@ -69,7 +69,7 @@ pub(crate) struct DisplayJoin<'a> {
     pub terminal: &'a TerminalCapture,
 }
 
-pub(crate) fn join_display(join: DisplayJoin<'_>) -> Result<DisplayCaptureEvidence, PlayError> {
+pub(crate) fn join_display(join: &DisplayJoin<'_>) -> Result<DisplayCaptureEvidence, PlayError> {
     use worldrunner_scene_viewer::RetainedCaptureOutcome::Completed;
 
     let invalid = || PlayError::Invalid("display capture did not join its selected offer".into());

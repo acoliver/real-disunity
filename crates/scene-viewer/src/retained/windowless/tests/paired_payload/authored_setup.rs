@@ -103,7 +103,7 @@ fn is_authored_world_payload(world: &WorldSceneContribution) -> bool {
     let viewport = world.view.resolved_view().viewport();
     viewport.width == EXTENT[0]
         && viewport.height == EXTENT[1]
-        && world.clear == [0., 0., 1., 1.]
+        && world.clear.map(f64::to_bits) == [0., 0., 1., 1.].map(f64::to_bits)
         && world.textures.is_empty()
         && world.quads.is_empty()
 }
@@ -153,7 +153,10 @@ mod tests {
         };
         assert_eq!(world.view.resolved_view().viewport().width, 64);
         assert_eq!(world.view.resolved_view().viewport().height, 64);
-        assert_eq!(world.clear, [0., 0., 1., 1.]);
+        assert_eq!(
+            world.clear.map(f64::to_bits),
+            [0., 0., 1., 1.].map(f64::to_bits)
+        );
         assert!(world.textures.is_empty());
         assert!(world.quads.is_empty());
         assert_eq!(overlay.quad_count(), 3);

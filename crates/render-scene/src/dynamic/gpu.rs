@@ -1,3 +1,7 @@
+#[path = "gpu/helpers.rs"]
+mod helpers;
+use helpers::{QuadUploadData, record_overlay_item, upload_resources};
+
 #[cfg(all(test, feature = "test-support"))]
 #[path = "../compositor/overlay/indexed.rs"]
 mod overlay_indexed;
@@ -529,87 +533,23 @@ impl DynamicGpu {
         }
         pass.set_pipeline(pipeline);
         let index_buffer = self.indices.as_ref().expect("resident quads have indices");
-        let index_format = wgpu::IndexFormat::Uint32;
-        pass.set_index_buffer(index_buffer.slice(..), index_format);
+        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         for draw in &self.draws {
-            let Some(_effective_scissor) = set_scissor(pass, draw.clip_rect, viewport) else {
+            let Some(depth_tested) = record_overlay_item(
+                pass,
+                draw,
+                pipeline,
+                viewport,
+                depth_pipeline,
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                index_buffer,
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                witness,
+            ) else {
                 continue;
             };
-            let selected_pipeline = if draw.depth_test {
-                depth_pipeline.expect("prepared depth-tested overlay pipeline")
-            } else {
-                pipeline
-            };
-            pass.set_pipeline(selected_pipeline);
-            let material = draw
-                .material
-                .as_ref()
-                .expect("overlay quads carry a material group");
-            pass.set_bind_group(MATERIAL_GROUP, material, &[]);
-            let distance = draw.distance.as_ref().expect("overlay distance group");
-            pass.set_bind_group(2, distance, &[]);
-            let resources = &draw.resources;
-            let corners = resources
-                .corner_colors
-                .as_ref()
-                .expect("overlay quads carry corner colours");
-            pass.set_vertex_buffer(0, resources.vertices.slice(..));
-            pass.set_vertex_buffer(1, resources.instance.slice(..));
-            pass.set_vertex_buffer(2, resources.tint.slice(..));
-            pass.set_vertex_buffer(3, corners.slice(..));
-            let (first_index, end_index) = (0, resources.index_count);
-            let base_vertex = 0;
-            let (first_instance, end_instance) = (0, draw.instance_count);
-            pass.draw_indexed(
-                first_index..end_index,
-                base_vertex,
-                first_instance..end_instance,
-            );
-            #[cfg(all(feature = "test-support", target_os = "linux"))]
-            let chronology_token = witness.and_then(PassWitness::draw_token);
-            #[cfg(all(feature = "test-support", target_os = "linux"))]
-            if let (Some(witness), Some(chronology_token)) = (witness, chronology_token) {
-                witness.draw(Draw {
-                    pipeline: selected_pipeline.clone(),
-                    depth_tested: draw.depth_test,
-                    viewport_extent: viewport,
-                    authored_clip: draw.clip_rect,
-                    scissor: _effective_scissor,
-                    index_buffer: index_buffer.clone(),
-                    index_format,
-                    indices: first_index..end_index,
-                    base_vertex,
-                    instances: first_instance..end_instance,
-                    material_group: material.clone(),
-                    distance_group: distance.clone(),
-                    texture: resources.albedo.clone(),
-                    texture_view: resources.albedo_view.clone(),
-                    sampler: resources.sampler.clone(),
-                    streams: [
-                        resources.vertices.clone(),
-                        resources.instance.clone(),
-                        resources.tint.clone(),
-                        corners.clone(),
-                    ],
-                    vertex_uv_bytes: draw.vertex_uv_bytes.clone(),
-                    distance_uniform_bytes: draw.distance_uniform_bytes.clone(),
-                    sampler_creation: draw.sampler_creation,
-                    geometry_creation: draw
-                        .geometry_creation
-                        .clone()
-                        .expect("overlay draws carry geometry creation evidence"),
-                    chronology_token,
-                });
-            }
-            #[cfg(all(test, feature = "test-support"))]
-            overlay_indexed::record(overlay_indexed::IndexedCommand {
-                depth_tested: draw.depth_test,
-                scissor: _effective_scissor,
-                index_count: draw.resources.index_count,
-                instances: draw.instance_count,
-            });
             count.draw(u64::from(draw.instance_count));
-            if draw.depth_test {
+            if depth_tested {
                 tested.draw(u64::from(draw.instance_count));
             }
         }
@@ -702,56 +642,18 @@ impl QuadDraw {
             }
         }
         let corner_color_bytes = bindings.overlay_layout.map(|_| pack_corner_colors(quad));
-        let ViewedTexture {
-            texture: albedo,
-            view: albedo_view,
-        } = quad
-            .texture
-            .map_or(bindings.placeholder, |index| ViewedTexture {
-                texture: &bindings.textures.textures[index],
-                view: &bindings.textures.views[index],
-            });
-        let sampler = quad
-            .texture
-            .map_or(bindings.sampler, |index| &bindings.samplers[index]);
-        let resources = QuadResources {
-            vertices: upload_buffer(
-                device,
-                queue,
-                "dynamic quad",
-                BufferUsages::VERTEX,
-                &vertices,
-            ),
-            instance: upload_buffer(
-                device,
-                queue,
-                "dynamic instances",
-                BufferUsages::VERTEX,
-                &instances,
-            ),
-            tint: upload_buffer(device, queue, "dynamic tints", BufferUsages::VERTEX, &tints),
-            corner_colors: bindings.overlay_layout.map(|_| {
-                upload_buffer(
-                    device,
-                    queue,
-                    "overlay corner colours",
-                    BufferUsages::VERTEX,
-                    corner_color_bytes.as_deref().expect("overlay corner bytes"),
-                )
-            }),
-            material: upload_buffer(
-                device,
-                queue,
-                "dynamic material",
-                BufferUsages::UNIFORM,
-                &[0u8; MATERIAL_UNIFORM_BYTES],
-            ),
-            albedo: albedo.clone(),
-            albedo_view: albedo_view.clone(),
-            sampler: sampler.clone(),
-            indices: bindings.indices.clone(),
-            index_count: if quad.triangle_uv.is_some() { 3 } else { 6 },
-        };
+        let resources = upload_resources(
+            device,
+            queue,
+            bindings,
+            quad,
+            &QuadUploadData {
+                vertices: &vertices,
+                instances: &instances,
+                tints: &tints,
+                corner_colors: corner_color_bytes.as_deref(),
+            },
+        );
         let material = bindings.overlay_layout.map(|layout| {
             overlay_material(device, queue, layout, &resources, bindings.placeholder.view)
         });
@@ -899,9 +801,7 @@ fn set_scissor(
     clip: Option<[u32; 4]>,
     size: [u32; 2],
 ) -> Option<[u32; 4]> {
-    let Some([x, y, width, height]) = scissor_rect(clip, size) else {
-        return None;
-    };
+    let [x, y, width, height] = scissor_rect(clip, size)?;
     pass.set_scissor_rect(x, y, width, height);
     Some([x, y, width, height])
 }

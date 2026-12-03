@@ -188,6 +188,7 @@ fn refuse_read(report: &mut Report, reason: &str) {
 
 pub(crate) type FrameBuild = (Option<BuiltOperations>, Report);
 
+#[derive(Clone, Copy)]
 enum FrameGoal<'a> {
     Ordinary(&'a [crate::TargetRead]),
     Terminal(Option<ProducerSelection<'a>>),

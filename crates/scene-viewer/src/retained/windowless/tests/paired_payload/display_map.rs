@@ -109,11 +109,13 @@ mod tests {
         let mut tight = Vec::new();
         for y in 0..7usize {
             for x in 0..13usize {
-                let pixel = [22 + x as u8, 13 + y as u8, 151 - y as u8, 103 + x as u8];
-                let [r, g, b, a] = pixel;
-                let i = y * PITCH as usize + x * 4;
-                rgba[i..i + 4].copy_from_slice(&pixel);
-                bgra[i..i + 4].copy_from_slice(&[b, g, r, a]);
+                let x_byte = u8::try_from(x).expect("fixture width fits in a byte");
+                let y_byte = u8::try_from(y).expect("fixture height fits in a byte");
+                let pixel = [22 + x_byte, 13 + y_byte, 151 - y_byte, 103 + x_byte];
+                let [red, green, blue, alpha] = pixel;
+                let pixel_offset = y * PITCH as usize + x * 4;
+                rgba[pixel_offset..pixel_offset + 4].copy_from_slice(&pixel);
+                bgra[pixel_offset..pixel_offset + 4].copy_from_slice(&[blue, green, red, alpha]);
                 tight.extend_from_slice(&pixel);
             }
         }

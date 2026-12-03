@@ -250,17 +250,16 @@ impl PassWitness<'_> {
                 .as_mut()
                 .expect("live overlay pass witness")
                 .draw_token();
-            match result {
-                Ok(token) => Some(token),
-                Err(_) => {
-                    active.recording.reject(Failure::WrongRoot);
-                    None
-                }
+            if let Ok(token) = result {
+                Some(token)
+            } else {
+                active.recording.reject(Failure::WrongRoot);
+                None
             }
         })
     }
 
-    pub(crate) fn draw(&self, draw: Draw) {
+    pub(crate) fn draw(draw: Draw) {
         with_active(|active| {
             if draw.texture_view.texture() == &draw.texture {
                 active.recording.draw(draw);

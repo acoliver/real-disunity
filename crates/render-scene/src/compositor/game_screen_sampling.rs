@@ -1,4 +1,4 @@
-//! Scoped evidence emitted by the original retained GameScreen preparation and stock draw.
+//! Scoped evidence emitted by the original retained `GameScreen` preparation and stock draw.
 
 #[cfg(feature = "test-support")]
 use std::{
@@ -297,7 +297,6 @@ impl SamplingState {
         if self.phase.get() != AttemptPhase::ReturnedOk {
             return Err(match self.phase.get() {
                 AttemptPhase::Aborted => SamplingRefusal::Aborted,
-                AttemptPhase::ReturnedErr => SamplingRefusal::Omitted,
                 _ => SamplingRefusal::Omitted,
             });
         }

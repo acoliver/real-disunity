@@ -46,7 +46,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     drop(device);
     let startup = gpu.windowless_startup_expectation().unwrap();
     let expected_view = match &setup.updates[0] {
-        crate::RetainedUpdate::World(world) => world.view.clone(),
+        crate::RetainedUpdate::World(world) => world.view,
         _ => panic!("authored baseline must begin with World"),
     };
     let mut driver = Driver::default();
@@ -84,7 +84,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     let original = crate::renderer::OriginalGuard::new(
         Instant::now() + Duration::from_secs(30),
         None,
-        expected_view,
+        &expected_view,
         0,
         crate::renderer::ExpectedRoute::NoOffer,
         crate::renderer::ScreenRoute::Stock,

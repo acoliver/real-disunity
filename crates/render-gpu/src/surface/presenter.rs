@@ -26,7 +26,7 @@ mod tests;
 /// Owns the surface and its configuration/recovery lifecycle. Window integration only supplies
 /// a replacement surface when `acquire` reports `Recreate`; no window-system dependency leaks in.
 pub struct Presenter<'window> {
-    surface: wgpu::Surface<'window>,
+    surface: Option<wgpu::Surface<'window>>,
     adapter: wgpu::Adapter,
     config: wgpu::SurfaceConfiguration,
     state: PresenterState,
@@ -52,7 +52,7 @@ impl<'window> Presenter<'window> {
     ) -> Result<Self, SurfaceError> {
         let config = configuration(&surface.get_capabilities(adapter), policy)?;
         let mut presenter = Self {
-            surface,
+            surface: Some(surface),
             adapter: adapter.clone(),
             config,
             state: PresenterState::Unconfigured,
@@ -73,7 +73,29 @@ impl<'window> Presenter<'window> {
     }
 
     pub fn is_suspended(&self) -> bool {
-        self.config.width == 0 || self.config.height == 0
+        self.surface.is_none() || self.config.width == 0 || self.config.height == 0
+    }
+
+    /// Releases the native surface without discarding the rendering configuration.
+    pub fn detach_surface(&mut self) {
+        self.surface = None;
+        self.state = PresenterState::Suspended;
+        self.config.width = 0;
+        self.config.height = 0;
+        self.transition = super::SurfaceTransition::new([0, 0]);
+    }
+
+    /// Binds a new native surface. A subsequent resize schedules configuration at the
+    /// caller's idle-flight boundary instead of configuring inside an input callback.
+    pub fn attach_surface(&mut self, surface: wgpu::Surface<'window>) -> Result<(), SurfaceError> {
+        assert!(
+            self.surface.is_none(),
+            "attach only after detaching the surface"
+        );
+        validate_reconfiguration(&surface.get_capabilities(&self.adapter), &self.config)?;
+        self.surface = Some(surface);
+        self.state = PresenterState::Unconfigured;
+        Ok(())
     }
 
     /// An invalid extent leaves the previous configuration intact. Configuration failures
@@ -109,8 +131,9 @@ impl<'window> Presenter<'window> {
 
     fn reconfigure(&mut self, device: &wgpu::Device) -> Result<bool, SurfaceError> {
         self.state = PresenterState::Unconfigured;
-        validate_reconfiguration(&self.surface.get_capabilities(&self.adapter), &self.config)?;
-        if !configure(&self.surface, device, &self.config)? {
+        let surface = self.surface.as_ref().ok_or(SurfaceError::Unconfigured)?;
+        validate_reconfiguration(&surface.get_capabilities(&self.adapter), &self.config)?;
+        if !configure(surface, device, &self.config)? {
             self.state = PresenterState::Suspended;
             return Ok(false);
         }
@@ -128,7 +151,7 @@ impl<'window> Presenter<'window> {
         device: &wgpu::Device,
     ) -> Result<bool, SurfaceError> {
         validate_reconfiguration(capabilities, &self.config)?;
-        self.surface = surface;
+        self.surface = Some(surface);
         self.state = PresenterState::Unconfigured;
         self.reconfigure(device)
     }
@@ -145,7 +168,8 @@ impl<'window> Presenter<'window> {
                 Ok(AcquiredFrame::Reconfigure)
             }
             PresenterState::Ready => {
-                self.handle_acquired(device, self.surface.get_current_texture())
+                let surface = self.surface.as_ref().ok_or(SurfaceError::Unconfigured)?;
+                self.handle_acquired(device, surface.get_current_texture())
             }
         }
     }

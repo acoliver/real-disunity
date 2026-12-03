@@ -16,7 +16,7 @@ impl SurfaceExecution {
             [commands],
             register,
         );
-        self.window.pre_present_notify();
+        self.window().pre_present_notify();
         context
             .queue()
             .present(ready.frame.surface.expect("surface frame"));

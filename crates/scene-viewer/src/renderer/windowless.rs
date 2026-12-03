@@ -5,6 +5,37 @@ mod test_hooks;
 use test_hooks::windowless_instance;
 
 impl Renderer {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn windowless_startup_untouched(
+        &self,
+        expectation: &crate::start::WindowlessStartupExpectation,
+    ) -> bool {
+        expectation.matches(self.context.device(), self.context.submission())
+            && self.check_errors().is_ok()
+            && self.execution.flight().is_idle()
+            && self.streaming.captures.startup_untouched()
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn windowless_startup_capacity_untouched(&self, flight_capacity: usize) -> bool {
+        use worldrunner_render_gpu::flight::AdmissionError;
+
+        if !(1..=3).contains(&flight_capacity) {
+            return false;
+        }
+        let flight = self.execution.flight();
+        let mut reservations = Vec::with_capacity(flight_capacity);
+        for _ in 0..flight_capacity {
+            match flight.try_acquire() {
+                Ok(reservation) => reservations.push(reservation),
+                Err(_) => return false,
+            }
+        }
+        let exhausted = matches!(flight.try_acquire(), Err(AdmissionError::WouldBlock));
+        drop(reservations);
+        exhausted && flight.is_idle()
+    }
+
     /// A renderer with no window, on `shared`'s device when one is given, otherwise on a device
     /// of its own.
     pub(crate) async fn windowless(

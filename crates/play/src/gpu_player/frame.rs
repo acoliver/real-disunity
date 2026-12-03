@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_render_program::offscreen::PendingOffscreen;
-use worldrunner_render_program::unity::offscreen::OffscreenOperations;
+use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingImage, Refusal};
 
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{Assets, Settling, UiFrame};
@@ -44,7 +44,29 @@ impl PlayerGpu {
     /// report, not an error here: the player goes on without it, and a headless run ends at it
     /// through `take_refusal`.
     pub fn frame(&self, host: &mut DisunityHost) -> Result<(), PlayError> {
-        self.frame_with(host, Delivery::Submit, None).map(drop)
+        self.frame_with(host, Delivery::Submit, None, false)
+            .map(drop)
+    }
+
+    /// Builds the first retained packet with one terminal copy of Play's raw screen color.
+    /// The viewer owns admission and submission. The staging image alone does not prove that
+    /// the viewer ran this packet; a newer packet can replace it before encoding.
+    ///
+    /// # Errors
+    /// Fails if the snapshot or first build is refused, the packet is empty, or it cannot
+    /// export the written screen as the viewer's game screen.
+    pub fn frame_for_viewer_with_terminal(
+        &self,
+        host: &mut DisunityHost,
+        ui: Option<&UiFrame>,
+    ) -> Result<(PendingOffscreen, PendingImage), PlayError> {
+        let mut operations = self
+            .frame_with(host, Delivery::Viewer, ui, true)?
+            .ok_or_else(|| PlayError::Invalid("terminal frame has no offscreen packet".into()))?;
+        let image = operations.take_terminal_image().ok_or_else(|| {
+            PlayError::Invalid("terminal packet has no staged screen image".into())
+        })?;
+        Ok((operations.into_pending(), image))
     }
 
     /// Takes the frame's snapshot and builds its offscreen work for the viewer, which admits it
@@ -67,7 +89,7 @@ impl PlayerGpu {
         host: &mut DisunityHost,
         ui: Option<&UiFrame>,
     ) -> Result<Option<PendingOffscreen>, PlayError> {
-        self.frame_with(host, Delivery::Viewer, ui)
+        self.frame_with(host, Delivery::Viewer, ui, false)
             .map(|operations| operations.map(OffscreenOperations::into_pending))
     }
 
@@ -76,6 +98,7 @@ impl PlayerGpu {
         host: &mut DisunityHost,
         delivery: Delivery,
         ui: Option<&UiFrame>,
+        terminal: bool,
     ) -> Result<Option<OffscreenOperations>, PlayError> {
         let mut snapshot = host.graphics_snapshot()?;
         if let Some(ui) = ui {
@@ -98,33 +121,24 @@ impl PlayerGpu {
         let host_assets: &dyn Assets = &*host;
         let ui_assets = ui.map(|ui| ui.assets(host_assets));
         let assets: &dyn Assets = ui_assets.as_ref().map_or(host_assets, |assets| assets);
-        let built =
+        let settling = delivery.settling();
+        let built = if terminal {
             self.offscreen
                 .borrow_mut()
-                .frame(&snapshot, assets, delivery.settling(), &reads);
+                .frame_with_terminal(&snapshot, assets, settling)
+        } else {
+            self.offscreen
+                .borrow_mut()
+                .frame(&snapshot, assets, settling, &reads)
+                .map_err(Refusal::from)
+        };
         report.keep_traces(self.offscreen.borrow_mut().take_traces());
-        let mut handed = None;
-        match built {
-            Ok((operations, frame_report)) => {
-                report.add(&frame_report, "frame");
-                match operations {
-                    Some(operations) => {
-                        let labels = frame_report.reads;
-                        handed = self.deliver(&mut report, operations, delivery, (&reads, &labels));
-                    }
-                    None => refuse(&reads, "the frame has no records").add_to(&mut report),
-                }
-            }
-            Err(error) => {
-                refuse(&reads, &format!("the frame did not build: {error}")).add_to(&mut report);
-                *report.errors.entry(error.to_string()).or_default() += 1;
-            }
-        }
+        let handed = self.process_build(&mut report, built, delivery, &reads, terminal);
         report.peak_runtime_bytes = self.offscreen.borrow().peak_bytes();
         self.note_drawn_screen(report.frames);
         report.frame_time += started.elapsed();
         report.frames += 1;
-        Ok(handed)
+        handed
     }
 
     /// The reads the run asked for of the frame that is about to be built. A window's frames are
@@ -152,6 +166,46 @@ impl PlayerGpu {
         if delivery == Delivery::Viewer {
             self.offscreen.borrow_mut().collect_completed();
         }
+    }
+
+    fn process_build(
+        &self,
+        report: &mut GpuWorkReport,
+        built: Result<(Option<OffscreenOperations>, crate::offscreen::Report), Refusal>,
+        delivery: Delivery,
+        reads: &[TargetRead],
+        terminal: bool,
+    ) -> Result<Option<OffscreenOperations>, PlayError> {
+        let (operations, frame_report) = match built {
+            Ok(built) => built,
+            Err(refusal) if terminal => return Err(PlayError::TerminalOffscreen(refusal)),
+            Err(Refusal { error, .. }) => {
+                refuse(reads, &format!("the frame did not build: {error}")).add_to(report);
+                *report.errors.entry(error.to_string()).or_default() += 1;
+                return Ok(None);
+            }
+        };
+        report.add(&frame_report, "frame");
+        let Some(mut operations) = operations else {
+            refuse(reads, "the frame has no records").add_to(report);
+            return Ok(None);
+        };
+        if terminal {
+            if !self
+                .offscreen
+                .borrow()
+                .export_screen(&mut operations)
+                .map_err(|error| PlayError::Invalid(error.to_string()))?
+            {
+                return Err(PlayError::Invalid(
+                    "terminal packet does not export GAME_SCREEN".into(),
+                ));
+            }
+            // Same handoff bookkeeping as the ordinary viewer route. No submit occurs here.
+            self.offscreen.borrow_mut().frame_submitted();
+            return Ok(Some(operations));
+        }
+        Ok(self.deliver(report, operations, delivery, (reads, &frame_report.reads)))
     }
 
     /// Runs `operations` as `delivery` says. The viewer's are given back to its caller, with the

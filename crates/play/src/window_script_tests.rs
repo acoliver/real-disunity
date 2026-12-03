@@ -56,7 +56,12 @@ fn updates_after_a_capture_request_leave_the_game_alone_until_the_capture_arrive
     assert_eq!(held, [Turn::Held, Turn::Held]);
     assert_eq!(script.advanced(), 2, "the held updates are not game frames");
     script
-        .delivered(7, &RetainedCaptureOutcome::Cancelled)
+        .delivered(
+            7,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
         .unwrap();
     assert_eq!(frame_of(&script.next(&tick(4, 10))), Some(2));
 }
@@ -80,7 +85,12 @@ fn a_scheduled_key_arrives_at_its_game_frame_however_many_updates_were_held() {
         );
     }
     script
-        .delivered(1, &RetainedCaptureOutcome::Cancelled)
+        .delivered(
+            1,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
         .unwrap();
     let second = script.next(&tick(4, 10));
     let third = script.next(&tick(5, 10));
@@ -110,7 +120,12 @@ fn the_run_is_finished_after_the_last_game_frame_once_every_capture_arrived() {
     );
 
     script
-        .delivered(3, &RetainedCaptureOutcome::Cancelled)
+        .delivered(
+            3,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
         .unwrap();
 
     assert!(script.finished());
@@ -128,7 +143,12 @@ fn a_cancelled_capture_releases_the_hold_without_keeping_a_frame() {
     assert_eq!(script.next(&tick(1, 10)), Turn::Held);
 
     script
-        .delivered(5, &RetainedCaptureOutcome::Cancelled)
+        .delivered(
+            5,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
         .unwrap();
 
     assert_eq!(frame_of(&script.next(&tick(2, 10))), Some(1));
@@ -154,7 +174,12 @@ fn without_a_fixed_step_the_first_game_frame_takes_none_and_later_ones_the_time_
     script.requested(1, 0);
     assert_eq!(script.next(&tick(1, 17)), Turn::Held);
     script
-        .delivered(1, &RetainedCaptureOutcome::Cancelled)
+        .delivered(
+            1,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
         .unwrap();
     let second = script.next(&tick(2, 18));
 
@@ -199,7 +224,12 @@ fn a_capture_that_has_not_arrived_in_the_limit_names_its_frame() {
 
     assert_eq!(script.overdue(Duration::from_millis(1)), Some(2));
     script
-        .delivered(9, &RetainedCaptureOutcome::Cancelled)
+        .delivered(
+            9,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
         .unwrap();
     assert_eq!(script.overdue(Duration::from_millis(1)), None, "it arrived");
 }
@@ -212,6 +242,7 @@ fn completed() -> RetainedCaptureOutcome {
             generation: 0,
             scene: SceneStatistics::default(),
             temporal_history_reset: TemporalHistoryReset::default(),
+            display_diagnostic: None,
         }),
         time: Duration::ZERO,
         image: RgbaImage {
@@ -247,7 +278,14 @@ fn a_delivered_capture_is_in_every_file_asked_for_its_frame_while_the_run_goes_o
     assert_eq!(script.due_capture(), Some(1));
     script.requested(3, 1);
 
-    script.delivered(3, &completed()).unwrap();
+    script
+        .delivered(
+            3,
+            &completed(),
+            #[cfg(feature = "test-support")]
+            0,
+        )
+        .unwrap();
 
     assert!(!script.finished(), "frame 4 is still to come");
     assert!(first.exists() && second.exists(), "the delivered frame");
@@ -277,7 +315,14 @@ fn a_requested_file_whose_frame_never_arrived_fails_the_run_naming_it() {
     let mut script = WindowScript::new(&open);
     script.next(&tick(0, 10));
     script.requested(1, 0);
-    script.delivered(1, &completed()).unwrap();
+    script
+        .delivered(
+            1,
+            &completed(),
+            #[cfg(feature = "test-support")]
+            0,
+        )
+        .unwrap();
 
     let error = script.finish().unwrap_err().to_string();
 
@@ -305,4 +350,212 @@ fn a_frame_asked_for_only_by_file_is_captured_and_checked_against_the_run_length
     script.next(&tick(1, 10));
     script.next(&tick(2, 10));
     assert_eq!(script.due_capture(), Some(2));
+}
+
+fn failed_check(called: std::rc::Rc<std::cell::Cell<bool>>, reason: &'static str) -> CaptureCheck {
+    Box::new(move || {
+        called.set(true);
+        Err(PlayError::Invalid(reason.into()))
+    })
+}
+
+#[test]
+fn completed_png_is_not_written_when_a_request_local_check_fails() {
+    for reason in ["pending", "replaced", "refused", "cancelled"] {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join(format!("{reason}.png"));
+        let called = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut open = window(1, &[], &[]);
+        open.capture_files = files(&[(0, &original)]);
+        let mut script = WindowScript::new(&open);
+        script.next(&tick(0, 10));
+        script.requested_with_check(
+            1,
+            0,
+            Some(failed_check(called.clone(), reason)),
+            #[cfg(feature = "test-support")]
+            None,
+        );
+
+        let delivery = script.delivered(
+            1,
+            &completed(),
+            #[cfg(feature = "test-support")]
+            0,
+        );
+
+        assert!(called.get(), "{reason} check must run at delivery");
+        assert!(
+            !original.exists(),
+            "{reason} check cannot validate the original"
+        );
+        assert!(delivery.unwrap_err().to_string().contains(reason));
+        assert!(script.captures.is_empty());
+        assert_eq!(script.unwritten, files(&[(0, &original)]));
+        assert!(script.take_terminal_captures().is_empty());
+    }
+}
+
+#[test]
+fn an_enqueued_request_does_not_validate_another_requests_png() {
+    let directory = tempfile::tempdir().unwrap();
+    let rejected = directory.path().join("rejected.png");
+    let accepted = directory.path().join("accepted.png");
+    let mut open = window(2, &[], &[]);
+    open.capture_files = files(&[(0, &rejected), (1, &accepted)]);
+    let mut script = WindowScript::new(&open);
+    let calls = std::rc::Rc::new(std::cell::Cell::new(false));
+    script.requested_with_check(
+        1,
+        0,
+        Some(failed_check(calls.clone(), "pending")),
+        #[cfg(feature = "test-support")]
+        None,
+    );
+    script.requested_with_check(
+        2,
+        1,
+        Some(Box::new(|| Ok(None))),
+        #[cfg(feature = "test-support")]
+        None,
+    );
+
+    script
+        .delivered(
+            2,
+            &completed(),
+            #[cfg(feature = "test-support")]
+            0,
+        )
+        .unwrap();
+    assert!(accepted.exists());
+    assert!(!calls.get());
+    let failed = script.delivered(
+        1,
+        &completed(),
+        #[cfg(feature = "test-support")]
+        0,
+    );
+    assert!(!rejected.exists());
+    assert!(failed.is_err());
+    assert_eq!(script.captures.len(), 1);
+    assert_eq!(script.captures[0].frame, 1);
+    let decoder = png::Decoder::new(std::io::BufReader::new(
+        std::fs::File::open(accepted).unwrap(),
+    ));
+    let mut reader = decoder.read_info().unwrap();
+    let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut rgb).unwrap();
+    assert_eq!(rgb, [255, 0, 0, 0, 0, 255]);
+}
+
+#[test]
+fn a_cancelled_capture_drops_its_check_without_writing_a_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("cancelled.png");
+    let called = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut open = window(2, &[], &[]);
+    open.capture_files = files(&[(0, &original)]);
+    let mut script = WindowScript::new(&open);
+    script.next(&tick(0, 10));
+    script.requested_with_check(
+        3,
+        0,
+        Some(failed_check(called.clone(), "cancelled")),
+        #[cfg(feature = "test-support")]
+        None,
+    );
+
+    script
+        .delivered(
+            3,
+            &RetainedCaptureOutcome::Cancelled,
+            #[cfg(feature = "test-support")]
+            0,
+        )
+        .unwrap();
+
+    assert!(!called.get(), "cancellation must release without checking");
+    assert!(!original.exists());
+    assert_eq!(frame_of(&script.next(&tick(1, 10))), Some(1));
+}
+
+#[test]
+fn an_unknown_delivery_does_not_run_or_release_another_requests_check() {
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("unknown.png");
+    let called = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut open = window(1, &[], &[]);
+    open.capture_files = files(&[(0, &original)]);
+    let mut script = WindowScript::new(&open);
+    script.next(&tick(0, 10));
+    script.requested_with_check(
+        4,
+        0,
+        Some(failed_check(called.clone(), "pending")),
+        #[cfg(feature = "test-support")]
+        None,
+    );
+
+    script
+        .delivered(
+            99,
+            &completed(),
+            #[cfg(feature = "test-support")]
+            0,
+        )
+        .unwrap();
+
+    assert!(!called.get());
+    assert!(!original.exists());
+    assert_eq!(script.next(&tick(1, 10)), Turn::Held);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn selected_display_refuses_before_saving_and_preserves_receipt_error_precedence() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("selected.png");
+    let mut open = window(1, &[], &[]);
+    open.capture_files = files(&[(0, &output)]);
+    let points = [[0, 0], [1, 0]];
+    for (outcome, mismatch, reason) in [
+        (completed(), true, "receipt refused"),
+        (RetainedCaptureOutcome::Cancelled, true, "receipt refused"),
+        (RetainedCaptureOutcome::Cancelled, false, "not completed"),
+        (completed(), false, "no terminal image"),
+    ] {
+        let mut script = WindowScript::new(&open);
+        script.next(&tick(0, 10));
+        let called = std::rc::Rc::new(std::cell::Cell::new(false));
+        let check = if mismatch {
+            failed_check(called.clone(), "receipt refused")
+        } else {
+            Box::new(|| Ok(None))
+        };
+        script.requested_with_check(
+            0,
+            0,
+            Some(check),
+            Some(super::PendingDisplay {
+                generation: 8,
+                request: super::DisplayRequest {
+                    points,
+                    extent: [2, 1],
+                },
+            }),
+        );
+        // An unrelated completion cannot consume this request or check its offer.
+        script.delivered(1, &outcome, 8).unwrap();
+        assert!(!called.get());
+        let err = script
+            .delivered(0, &outcome, if mismatch { 9 } else { 8 })
+            .unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+        assert_eq!(called.get(), mismatch);
+        assert!(!output.exists());
+        assert!(script.captures.is_empty());
+        assert!(script.take_terminal_captures().is_empty());
+        assert!(script.take_display_evidence().is_none());
+    }
 }

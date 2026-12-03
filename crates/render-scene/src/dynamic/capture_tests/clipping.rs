@@ -229,7 +229,14 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
             ..wgpu::RenderPassDescriptor::default()
         });
         staged
-            .draw_overlay(&mut pass, &pipeline, [SIZE, SIZE], None)
+            .draw_overlay(
+                &mut pass,
+                &pipeline,
+                [SIZE, SIZE],
+                None,
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                None,
+            )
             .0
     };
     let staging = copy_results(device, &mut encoder, &[target]);

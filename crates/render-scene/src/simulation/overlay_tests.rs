@@ -83,6 +83,23 @@ fn near(actual: &[f32], expected: &[f32]) {
     }
 }
 
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+#[test]
+fn layer_stand_in_source_is_exactly_transparent_linear_point_clamp_texel() {
+    let source = super::layer_stand_in();
+    assert!(super::is_layer_stand_in(&source));
+    assert!(!super::is_layer_stand_in(
+        &worldrunner_render_plan::SceneTexture::Texels {
+            format: worldrunner_render_plan::TexelFormat::Rgba8Unorm,
+            color_space: worldrunner_render_plan::TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: vec![1, 0, 0, 0].into(),
+        }
+    ));
+}
+
 #[test]
 fn a_plan_without_runs_has_no_layer_texture() {
     let plan = UiPresentation {

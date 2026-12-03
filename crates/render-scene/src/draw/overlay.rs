@@ -69,6 +69,8 @@ impl SceneGpu {
         let layout = crate::upload::material_bind_group_layout(device);
         let mut geometry = DynamicGpu::default();
         geometry.set_textures(device, authority.queue(), &overlay.textures)?;
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        geometry.capture_overlay_layer_stand_in(overlay);
         geometry.set_external(external_textures(
             device,
             authority.queue(),

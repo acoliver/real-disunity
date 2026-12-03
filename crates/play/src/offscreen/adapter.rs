@@ -456,6 +456,28 @@ pub fn build(
     if phases.refusals == 0 {
         phases.build += started.elapsed();
     }
+    note_build(&mut adapted.report, &operations);
+    Ok(operations)
+}
+
+/// Builds the lowered frame with terminal readback. Refusals are returned directly so callers
+/// retain the original error and record attribution; rebuilding would invalidate packet ancestry.
+pub(super) fn build_terminal(
+    state: &mut OffscreenState,
+    runtime: &mut ProgramRuntime,
+    arena: &ProgramArena,
+    adapted: &mut Adapted,
+) -> Result<OffscreenOperations, Refusal> {
+    let started = Instant::now();
+    let operations =
+        state.build_with_terminal(runtime, arena, &adapted.frame, ids::screen_color())?;
+    adapted.report.phases.build += started.elapsed();
+    note_build(&mut adapted.report, &operations);
+    Ok(operations)
+}
+
+fn note_build(report: &mut Report, operations: &OffscreenOperations) {
+    let phases = &mut report.phases;
     phases.programs += operations.program_time();
     phases.programs_built += operations.programs_built();
     phases.note_build(operations.planned_draws(), operations.view_counts());
@@ -465,14 +487,12 @@ pub fn build(
     phases.constants_largest = phases.constants_largest.max(used.largest);
     phases.constants_blocks += used.blocks;
     phases.constants_shared += used.shared;
-    adapted
-        .report
-        .count_many("draw:NoPassForCamera", operations.unmatched_draws());
-    adapted.report.note_many(
+    report.count_many("draw:NoPassForCamera", operations.unmatched_draws());
+    report.note_many(
         "draw:SampledWrittenLevelsOnly",
         operations.partial_mip_reads(),
     );
-    adapted.report.count_many(
+    report.count_many(
         "draw:MissingTexture",
         operations
             .missing_texture_draws()
@@ -480,7 +500,7 @@ pub fn build(
             .map(|entry| entry.draws)
             .sum(),
     );
-    adapted.report.count_many(
+    report.count_many(
         "draw:MissingChannel",
         operations
             .missing_channel_draws()
@@ -488,7 +508,7 @@ pub fn build(
             .map(|entry| entry.draws)
             .sum(),
     );
-    adapted.report.count_many(
+    report.count_many(
         "draw:FeedbackLoop",
         operations
             .feedback_loop_draws()
@@ -496,8 +516,7 @@ pub fn build(
             .map(|entry| entry.draws)
             .sum(),
     );
-    adapted.report.absorb_draws(&operations);
-    Ok(operations)
+    report.absorb_draws(operations);
 }
 
 /// Builds the frame again after `first` refused it, without the parts that do not build alone.

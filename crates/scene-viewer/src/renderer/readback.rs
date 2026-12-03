@@ -3,6 +3,8 @@ use super::{ViewerError, Viewport};
 use worldrunner_render_post::{FrameConfig, contracts::AsyncReadback};
 use worldrunner_render_scene::offscreen::RgbaImage;
 
+pub(super) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
+
 pub(super) struct Capture {
     readback: worldrunner_render_post::Readback,
     mapping: Option<AsyncReadback>,
@@ -27,7 +29,11 @@ impl Capture {
         let config = FrameConfig::new([viewport.width, viewport.height], format, 1);
         config.validate(&device.limits())?;
         Ok(Self {
-            readback: worldrunner_render_post::Readback::new(device, config, 256 * 1024 * 1024)?,
+            readback: worldrunner_render_post::Readback::new(
+                device,
+                config,
+                CAPTURE_READBACK_REQUEST_BYTES,
+            )?,
             mapping: None,
             viewport,
             format,
@@ -37,6 +43,26 @@ impl Capture {
         self.viewport.width == texture.width()
             && self.viewport.height == texture.height()
             && self.format == texture.format()
+    }
+    #[cfg(feature = "test-support")]
+    pub(super) fn srgb8_extent(&self) -> Option<[u32; 2]> {
+        matches!(
+            self.format,
+            wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb
+        )
+        .then_some([self.viewport.width, self.viewport.height])
+    }
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(super) fn readback(&self) -> &worldrunner_render_post::Readback {
+        &self.readback
+    }
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(super) fn is_mapping(&self) -> bool {
+        self.mapping.is_some()
+    }
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(super) fn matches_route(&self, viewport: Viewport, format: wgpu::TextureFormat) -> bool {
+        self.viewport == viewport && self.format == format
     }
     pub(super) fn begin(&mut self) -> Result<(), ViewerError> {
         self.mapping = Some(self.readback.begin_async()?);

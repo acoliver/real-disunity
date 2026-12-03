@@ -21,9 +21,11 @@ mod frozen;
 mod frozen_tests;
 mod game;
 mod game_screen;
+mod game_screen_sampling;
 #[cfg(test)]
 mod game_screen_tests;
 pub use game_screen::GameScreenComposite;
+pub use game_screen_sampling::SamplingRefusal as GameScreenSamplingRefusal;
 mod game_screen_frame;
 pub use game_screen_frame::GameScreenFrame;
 pub use game_screen_frame::GameScreenPass;
@@ -32,6 +34,16 @@ pub(crate) mod offscreen;
 mod output;
 mod overlay;
 mod overlay_depth;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+#[doc(hidden)]
+pub mod overlay_trace;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod paired_pre;
+#[cfg(feature = "test-support")]
+mod paired_pre_layout;
+#[cfg(feature = "test-support")]
+mod paired_pre_state;
 pub(crate) mod pass_plan;
 pub use frame_input::FrameInput;
 pub use pass_plan::PassPlan;
@@ -520,6 +532,8 @@ impl FrameRenderer {
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
     ) -> Result<(), PostError> {
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let overlay_observation = overlay_trace::Encoding::begin()?;
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
             .map_err(FrameError::from)?;
         let factory = self.chain.factory();
@@ -537,7 +551,14 @@ impl FrameRenderer {
         .map_err(FrameError::from)?;
         self.encode_resolve(encoder);
         self.chain.encode(encoder, output);
-        self.overlay.encode(encoder, output);
+        #[cfg(feature = "test-support")]
+        paired_pre::after_chain(encoder, output)?;
+        self.overlay.encode(
+            encoder,
+            output,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            overlay_observation.as_ref(),
+        )?;
         self.chain
             .finish_timing(encoder)
             .map_err(FrameError::from)?;
@@ -547,6 +568,10 @@ impl FrameRenderer {
             time.set(seconds);
         })
         .map_err(FrameError::from)?;
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        if let Some(observation) = overlay_observation {
+            observation.complete()?;
+        }
         Ok(())
     }
     /// Resolves retained scene samples into the resolved scene target, timed with the frame's

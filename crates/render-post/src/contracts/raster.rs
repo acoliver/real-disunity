@@ -1,3 +1,7 @@
+#[cfg(feature = "test-support")]
+mod paired_stock;
+#[cfg(feature = "test-support")]
+pub use paired_stock::{StockCopyDraw, StockDraw, StockEncoderWitness};
 fn color_attachment(color: &ColorAttachment) -> wgpu::RenderPassColorAttachment<'_> {
     wgpu::RenderPassColorAttachment {
         view: &color.view.view,
@@ -135,7 +139,7 @@ impl RasterPass {
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
         label: &str,
-        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+        draw: impl FnOnce(&mut DrawsLivePass<'_, '_, '_>),
     ) {
         let colors: Vec<_> = self
             .colors
@@ -143,13 +147,15 @@ impl RasterPass {
             .map(|color| color.as_ref().map(color_attachment))
             .collect();
         let depth = self.depth.as_ref().map(depth_attachment);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        let descriptor = wgpu::RenderPassDescriptor {
             label: Some(label),
             timestamp_writes: stamp.map(crate::timing::Stamp::render),
             color_attachments: &colors,
             depth_stencil_attachment: depth,
             ..Default::default()
-        });
+        };
+        let opened = DrawsOpenedRaster::new(self, &descriptor);
+        let mut pass = encoder.begin_render_pass(&descriptor);
         for (index, bindings) in self.bindings.iter().enumerate() {
             pass.set_bind_group(
                 u32::try_from(index).expect("validated bind group count"),
@@ -157,9 +163,120 @@ impl RasterPass {
                 bindings.dynamic_offsets(),
             );
         }
-        draw(&mut pass);
+        draw(&mut DrawsLivePass::new(&mut pass, &opened));
+    }
+
+    #[cfg(feature = "test-support")]
+    fn encode_stock_named(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        stamp: Option<&crate::timing::Stamp>,
+        label: &str,
+        entry: crate::PassEntry,
+        draw: impl FnOnce(StockDraw<'_, '_, '_>),
+    ) {
+        let colors: Vec<_> = self
+            .colors
+            .iter()
+            .map(|color| color.as_ref().map(color_attachment))
+            .collect();
+        let depth = self.depth.as_ref().map(depth_attachment);
+        let descriptor = wgpu::RenderPassDescriptor {
+            label: Some(label),
+            timestamp_writes: stamp.map(crate::timing::Stamp::render),
+            color_attachments: &colors,
+            depth_stencil_attachment: depth,
+            ..Default::default()
+        };
+        let opened = paired_stock::OpenedRaster::new(self, &descriptor, encoder);
+        let mut pass = encoder.begin_render_pass(&descriptor);
+        for (index, bindings) in self.bindings.iter().enumerate() {
+            pass.set_bind_group(
+                u32::try_from(index).expect("validated bind group count"),
+                bindings.group(),
+                bindings.dynamic_offsets(),
+            );
+        }
+        draw(StockDraw::new(&mut pass, &opened, entry));
     }
 }
+
+struct DrawsOpenedRaster<'a> {
+    #[cfg(feature = "test-support")]
+    checked: &'a RasterPass,
+    #[cfg(feature = "test-support")]
+    descriptor: &'a wgpu::RenderPassDescriptor<'a>,
+    #[cfg(feature = "test-support")]
+    proof: OpenedRasterProof,
+    #[cfg(not(feature = "test-support"))]
+    marker: std::marker::PhantomData<&'a ()>,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy)]
+pub(super) struct OpenedRasterProof {
+    private: (),
+}
+
+impl<'a> DrawsOpenedRaster<'a> {
+    fn new(checked: &'a RasterPass, descriptor: &'a wgpu::RenderPassDescriptor<'a>) -> Self {
+        #[cfg(feature = "test-support")]
+        {
+            Self {
+                checked,
+                descriptor,
+                proof: OpenedRasterProof { private: () },
+            }
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = (checked, descriptor);
+            Self {
+                marker: std::marker::PhantomData,
+            }
+        }
+    }
+}
+
+pub(super) struct DrawsLivePass<'draw, 'opened, 'pass> {
+    pass: &'draw mut wgpu::RenderPass<'pass>,
+    opened: &'opened DrawsOpenedRaster<'opened>,
+}
+
+impl<'draw, 'opened, 'pass> DrawsLivePass<'draw, 'opened, 'pass> {
+    fn new(
+        pass: &'draw mut wgpu::RenderPass<'pass>,
+        opened: &'opened DrawsOpenedRaster<'opened>,
+    ) -> Self {
+        Self { pass, opened }
+    }
+
+    pub(super) fn reborrow(&mut self) -> DrawsLivePass<'_, '_, 'pass> {
+        DrawsLivePass {
+            pass: &mut *self.pass,
+            opened: self.opened,
+        }
+    }
+
+    pub(super) fn pass_mut(&mut self) -> &mut wgpu::RenderPass<'pass> {
+        self.pass
+    }
+
+    pub(super) fn encode_draw(&mut self, draw: &super::CheckedDraw) {
+        draw.encode_commands(self.pass);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn provenance(&self) -> super::operations::LiveDrawPass {
+        let _ = self.opened.proof.private;
+        super::operations::LiveDrawPass::from_opened(
+            self.opened.checked,
+            self.opened.descriptor,
+            self.opened.proof,
+        )
+    }
+}
+
 fn attachment_use(
     view: &CheckedView,
     before: Option<u32>,
@@ -298,6 +415,25 @@ impl StockRaster {
             .collect()
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn encode_stock_pass(
+        &self,
+        index: usize,
+        entry: crate::PassEntry,
+        encoder: &mut wgpu::CommandEncoder,
+        stamp: Option<&crate::timing::Stamp>,
+        draw: impl FnOnce(StockDraw<'_, '_, '_>),
+    ) -> Result<(), ContractError> {
+        let StockPass::Raster(pass) = &self.passes[index] else {
+            unreachable!("{entry} is a compute pass, which the executor records as one");
+        };
+        pass.validate_writes(encoder)?;
+        let label = crate::PassId::Geometry(entry).encoder_label();
+        pass.encode_stock_named(encoder, stamp, label.as_ref(), entry, draw);
+        Ok(())
+    }
+
+    #[cfg(not(feature = "test-support"))]
     pub(crate) fn encode_stock_pass(
         &self,
         index: usize,
@@ -311,7 +447,9 @@ impl StockRaster {
         };
         pass.validate_writes(encoder)?;
         let label = crate::PassId::Geometry(entry).encoder_label();
-        pass.encode_named(encoder, stamp, label.as_ref(), draw);
+        pass.encode_named(encoder, stamp, label.as_ref(), |render| {
+            draw(render.pass_mut());
+        });
         Ok(())
     }
 
@@ -361,7 +499,9 @@ impl CompiledRaster {
             }
         }
         for (pass, label) in self.passes.iter().zip(&self.labels) {
-            pass.encode_named(encoder, None, label, |render| draw(pass.id, render));
+            pass.encode_named(encoder, None, label, |render| {
+                draw(pass.id, render.pass_mut());
+            });
         }
         Ok(())
     }

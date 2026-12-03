@@ -34,75 +34,144 @@ impl PrepareContext<'_> {
     /// record them; what was staged before them is recorded and the frame must be cancelled.
     pub(crate) fn finish_preparation(self) -> Result<Vec<wgpu::Buffer>, FrameError> {
         let mut retained = Vec::with_capacity(self.staged.len());
-        // The open pass locks the encoder until it is dropped, which ends it.
-        let mut run: Option<wgpu::ComputePass<'static>> = None;
-        for staged in self.staged {
-            let compute = match &staged {
-                Staged::Copy {
-                    source,
-                    destination,
-                    bytes,
-                } => {
-                    run = None;
-                    self.encoder.copy_buffer_to_buffer(
-                        &source.0,
-                        source.1,
-                        &destination.0,
-                        destination.1,
-                        *bytes,
-                    );
-                    retained.push(source.0.clone());
-                    continue;
-                }
-                Staged::TextureCopy {
-                    source,
-                    destination,
-                    size,
-                } => {
-                    run = None;
-                    self.encoder.copy_texture_to_texture(
-                        super::prepare::borrowed(source),
-                        super::prepare::borrowed(destination),
-                        *size,
-                    );
-                    continue;
-                }
-                Staged::Dispatch {
-                    label,
-                    pipeline,
-                    group,
-                    workgroups,
-                } => Compute::Dispatch {
-                    label,
-                    pipeline,
-                    group,
-                    workgroups: *workgroups,
-                },
-                Staged::Prepared { label, commands } => {
-                    let Some(compute) = commands.compute() else {
-                        run = None;
-                        prepared::record(self.encoder, label, commands.as_ref())?;
-                        continue;
-                    };
-                    Compute::Prepared {
-                        label,
-                        commands: compute,
-                    }
-                }
+        let mut staged = self.staged.into_iter();
+        'runs: loop {
+            // Declare the pass first so the current item and unvisited tail drop before it.
+            let mut pass;
+            let mut rest = staged;
+            let Some(item) = rest.next() else {
+                break;
             };
-            let pass = run.get_or_insert_with(|| {
-                self.encoder
-                    .begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some(COMPUTE_RUN),
-                        timestamp_writes: None,
-                    })
-                    .forget_lifetime()
-            });
-            compute.record(pass)?;
+            match Work::classify(&item) {
+                Work::Compute(compute) => {
+                    pass = self
+                        .encoder
+                        .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some(COMPUTE_RUN),
+                            timestamp_writes: None,
+                        });
+                    compute.record(&mut pass)?;
+                    drop(item);
+                    for next in rest.by_ref() {
+                        match Work::classify(&next) {
+                            Work::Compute(compute) => compute.record(&mut pass)?,
+                            work => {
+                                drop(pass);
+                                record_boundary(self.encoder, work, &mut retained)?;
+                                staged = rest;
+                                continue 'runs;
+                            }
+                        }
+                    }
+                    // The final run is exhausted; drop the iterator before the pass.
+                    break;
+                }
+                work => record_boundary(self.encoder, work, &mut retained)?,
+            }
+            staged = rest;
         }
-        drop(run);
         Ok(retained)
     }
+}
+
+/// One staged item classified once, at the point it is reached in staging order.
+enum Work<'a> {
+    Copy {
+        source: &'a (wgpu::Buffer, u64),
+        destination: &'a (wgpu::Buffer, u64),
+        bytes: u64,
+    },
+    TextureCopy {
+        source: &'a wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
+        destination: &'a wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
+        size: wgpu::Extent3d,
+    },
+    Compute(Compute<'a>),
+    Prepared {
+        label: &'static str,
+        commands: &'a dyn super::PreparedCommands,
+    },
+}
+
+impl<'a> Work<'a> {
+    fn classify(staged: &'a Staged) -> Self {
+        match staged {
+            Staged::Copy {
+                source,
+                destination,
+                bytes,
+            } => Self::Copy {
+                source,
+                destination,
+                bytes: *bytes,
+            },
+            Staged::TextureCopy {
+                source,
+                destination,
+                size,
+            } => Self::TextureCopy {
+                source,
+                destination,
+                size: *size,
+            },
+            Staged::Dispatch {
+                label,
+                pipeline,
+                group,
+                workgroups,
+            } => Self::Compute(Compute::Dispatch {
+                label,
+                pipeline,
+                group,
+                workgroups: *workgroups,
+            }),
+            Staged::Prepared { label, commands } => match commands.compute() {
+                Some(compute) => Self::Compute(Compute::Prepared {
+                    label,
+                    commands: compute,
+                }),
+                None => Self::Prepared {
+                    label,
+                    commands: commands.as_ref(),
+                },
+            },
+        }
+    }
+}
+
+fn record_boundary(
+    encoder: &mut wgpu::CommandEncoder,
+    work: Work<'_>,
+    retained: &mut Vec<wgpu::Buffer>,
+) -> Result<(), FrameError> {
+    match work {
+        Work::Copy {
+            source,
+            destination,
+            bytes,
+        } => {
+            encoder.copy_buffer_to_buffer(
+                &source.0,
+                source.1,
+                &destination.0,
+                destination.1,
+                bytes,
+            );
+            retained.push(source.0.clone());
+        }
+        Work::TextureCopy {
+            source,
+            destination,
+            size,
+        } => encoder.copy_texture_to_texture(
+            super::prepare::borrowed(source),
+            super::prepare::borrowed(destination),
+            size,
+        ),
+        Work::Prepared { label, commands } => prepared::record(encoder, label, commands)?,
+        Work::Compute(_) => unreachable!("compute work stays in its pass"),
+    }
+    Ok(())
 }
 
 /// Staged work that shares a compute pass with the compute work staged next to it.

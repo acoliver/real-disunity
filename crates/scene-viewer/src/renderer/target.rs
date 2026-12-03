@@ -15,6 +15,11 @@ pub(super) enum Execution {
     },
 }
 impl Execution {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(super) fn owns_offscreen_texture(&self, candidate: &wgpu::Texture) -> bool {
+        matches!(self, Self::Offscreen { texture, .. } if texture == candidate)
+    }
+
     pub fn offscreen(
         context: &GpuContext,
         size: [u32; 2],

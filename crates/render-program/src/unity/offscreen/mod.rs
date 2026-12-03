@@ -37,6 +37,7 @@ mod slot_dimension;
 mod steps;
 mod storage_buffers;
 mod tap;
+mod terminal;
 mod texel_size;
 mod texture_binding;
 mod textures;
@@ -82,6 +83,8 @@ pub use probe::{
     CONSTANT_COLOR, CameraProbe, ClipCounts, MemberOrigin, Origin, PassSetup, ProgramProbe,
     SampledTexture, StateVariant, TriangleCounts,
 };
+#[cfg(feature = "test-support")]
+pub use readback::{PairedAtlas, PairedAtlasError};
 pub use readback::{PendingImage, TapRead};
 pub use steps::DRAW_LAYERS;
 pub use views::ViewCounts;
@@ -405,6 +408,10 @@ impl OffscreenState {
         };
         operations.extend(finish.operations(steps)?);
         let written = tracker.written_textures();
+        #[cfg(feature = "test-support")]
+        let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
+            operations.iter().map(|operation| operation.id),
+        );
         let operations = OffscreenOperations {
             device: runtime.device().clone(),
             authority: runtime.authority().clone(),
@@ -419,6 +426,10 @@ impl OffscreenState {
             constants_use,
             planned_draws,
             taps,
+            terminal: None,
+            terminal_image: None,
+            #[cfg(feature = "test-support")]
+            original_roster,
         };
         Ok((operations, written))
     }
@@ -561,3 +572,7 @@ fn later_reads(
     }
     Ok(reads)
 }
+
+#[cfg(test)]
+#[path = "retained_terminal_tests.rs"]
+mod retained_terminal_tests;

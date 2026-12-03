@@ -1,3 +1,156 @@
+#[cfg(feature = "test-support")]
+mod native_trace;
+#[cfg(feature = "test-support")]
+pub use native_trace::{
+    NativeDrawCommand, NativeOperationKind, NativeOperationRow, NativeTextureBufferCopy,
+    NativeTrace, OriginalTraceError, with_original_trace,
+};
+#[cfg(feature = "test-support")]
+#[derive(Clone)]
+pub(crate) struct LiveDrawPass {
+    raster_id: RasterId,
+    actual_color_count: usize,
+    actual_slot0_occupied: bool,
+    colors: Vec<Option<LiveDrawColor>>,
+    has_depth: bool,
+    has_timestamps: bool,
+    has_occlusion_query: bool,
+    has_multiview: bool,
+    has_resolve: bool,
+    has_depth_slice: bool,
+    binding_count: usize,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone)]
+pub(crate) struct LiveDrawColor {
+    pub typed_view_identity: *const wgpu::TextureView,
+    pub descriptor_view_identity: *const wgpu::TextureView,
+    pub has_typed_color: bool,
+    pub allocation: Option<super::AllocationKey>,
+    pub range: Option<super::TextureRange>,
+    pub typed_before: Option<u32>,
+    pub typed_load: Option<crate::AttachmentLoad>,
+    pub typed_store: Option<wgpu::StoreOp>,
+    pub descriptor_load: wgpu::LoadOp<wgpu::Color>,
+    pub descriptor_store: wgpu::StoreOp,
+    pub has_resolve: bool,
+    pub has_depth_slice: bool,
+}
+
+#[cfg(feature = "test-support")]
+impl LiveDrawPass {
+    pub(super) fn from_opened(
+        pass: &RasterPass,
+        descriptor: &wgpu::RenderPassDescriptor<'_>,
+        proof: super::raster::OpenedRasterProof,
+    ) -> Self {
+        let _proof = proof;
+        let colors: Vec<Option<LiveDrawColor>> = descriptor
+            .color_attachments
+            .iter()
+            .enumerate()
+            .map(|(index, actual)| {
+                actual.as_ref().map(|actual| {
+                    let typed = pass.colors.get(index).and_then(Option::as_ref);
+                    LiveDrawColor {
+                        typed_view_identity: typed.map_or(std::ptr::null(), |color| {
+                            std::ptr::from_ref(&color.view.view)
+                        }),
+                        descriptor_view_identity: std::ptr::from_ref(actual.view),
+                        has_typed_color: typed.is_some(),
+                        allocation: typed.map(|color| color.view.allocation()),
+                        range: typed.map(|color| color.view.range().clone()),
+                        typed_before: typed.and_then(|color| color.before),
+                        typed_load: typed.map(|color| color.load),
+                        typed_store: typed.map(|color| color.store),
+                        descriptor_load: actual.ops.load.clone(),
+                        descriptor_store: actual.ops.store,
+                        has_resolve: actual.resolve_target.is_some(),
+                        has_depth_slice: actual.depth_slice.is_some(),
+                    }
+                })
+            })
+            .collect();
+        let has_resolve = colors.iter().flatten().any(|color| color.has_resolve);
+        let has_depth_slice = colors.iter().flatten().any(|color| color.has_depth_slice);
+        Self {
+            raster_id: pass.id,
+            actual_color_count: descriptor.color_attachments.len(),
+            actual_slot0_occupied: descriptor
+                .color_attachments
+                .first()
+                .is_some_and(Option::is_some),
+            colors,
+            has_depth: descriptor.depth_stencil_attachment.is_some(),
+            has_timestamps: descriptor.timestamp_writes.is_some(),
+            has_occlusion_query: descriptor.occlusion_query_set.is_some(),
+            has_multiview: descriptor.multiview_mask.is_some(),
+            has_resolve,
+            has_depth_slice,
+            binding_count: pass.bindings.len(),
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn descriptor_load_matches(
+    typed: crate::AttachmentLoad,
+    descriptor: &wgpu::LoadOp<wgpu::Color>,
+) -> bool {
+    match (typed, descriptor) {
+        (crate::AttachmentLoad::Load, wgpu::LoadOp::Load) => true,
+        (crate::AttachmentLoad::ClearColor(expected), wgpu::LoadOp::Clear(actual)) => {
+            expected.r.to_bits() == actual.r.to_bits()
+                && expected.g.to_bits() == actual.g.to_bits()
+                && expected.b.to_bits() == actual.b.to_bits()
+                && expected.a.to_bits() == actual.a.to_bits()
+        }
+        _ => false,
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn record_draw(draw: &super::CheckedDraw, pass: Option<LiveDrawPass>) {
+    native_trace::record_draw(draw.native_command(pass));
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod live_draw_tests {
+    use super::descriptor_load_matches;
+    use crate::AttachmentLoad;
+
+    #[test]
+    fn descriptor_load_must_match_typed_clear_exactly() {
+        let expected = wgpu::Color {
+            r: 1.0,
+            g: 0.8,
+            b: 0.2,
+            a: 1.0,
+        };
+        assert!(descriptor_load_matches(
+            AttachmentLoad::ClearColor(expected),
+            &wgpu::LoadOp::Clear(expected),
+        ));
+        assert!(!descriptor_load_matches(
+            AttachmentLoad::ClearColor(expected),
+            &wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+        ));
+        assert!(!descriptor_load_matches(
+            AttachmentLoad::ClearColor(expected),
+            &wgpu::LoadOp::Load,
+        ));
+        assert!(descriptor_load_matches(
+            AttachmentLoad::Load,
+            &wgpu::LoadOp::Load,
+        ));
+        assert!(!descriptor_load_matches(
+            AttachmentLoad::Load,
+            &wgpu::LoadOp::Clear(expected),
+        ));
+    }
+}
+
 use wgpu::util::DeviceExt;
 
 use super::{
@@ -122,14 +275,50 @@ impl CompiledOperations {
             .iter()
             .any(|operation| matches!(operation.work, TypedWork::Raster(_)))
         {
+            #[cfg(feature = "test-support")]
+            native_trace::refusal();
             return Err(ContractError::Pipeline);
         }
+        #[cfg(feature = "test-support")]
+        native_trace::checked_delegation();
         self.encode(registry, encoder, timer, |_, _| {})
     }
 
     pub fn ids(&self) -> impl Iterator<Item = RasterId> + '_ {
         self.operations.iter().map(|op| op.id)
     }
+
+    /// The immutable typed work, in encode order.
+    pub fn operations(&self) -> &[TypedOperation] {
+        &self.operations
+    }
+
+    /// Validated accesses for one typed operation. Detached later reads have no operation index.
+    pub fn operation_accesses(&self, index: usize) -> Option<(&[ResourceUse], &[BufferUse])> {
+        self.operations.get(index)?;
+        let (textures, buffers) = self.accesses.get(index)?;
+        Some((textures, buffers))
+    }
+
+    /// Whether only the named operation writes this buffer, including writes via an alias.
+    pub fn has_exclusive_buffer_writer(&self, writer: RasterId, buffer: &BufferView) -> bool {
+        let mut found = false;
+        for (operation, (_, accesses)) in self.operations.iter().zip(&self.accesses) {
+            for usage in accesses {
+                let same_key = usage.view.allocation() == buffer.allocation();
+                let same_handle = usage.view.buffer() == buffer.buffer();
+                if usage.access == super::AccessMode::Read || !(same_key || same_handle) {
+                    continue;
+                }
+                if !same_key || !same_handle || operation.id != writer {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
     pub fn encode(
         &self,
         registry: &ResourceRegistry,
@@ -137,20 +326,36 @@ impl CompiledOperations {
         mut timer: Option<&mut crate::PassTimer>,
         mut draw: impl FnMut(RasterId, &mut wgpu::RenderPass<'_>),
     ) -> Result<(), ContractError> {
-        super::capture::validate_writes(encoder, self.write_keys())?;
-        for (textures, buffers) in &self.accesses {
-            for usage in textures {
-                registry.check_view(&usage.view)?;
-                usage.view.retain_lease(encoder)?;
+        #[cfg(feature = "test-support")]
+        let mut trace = native_trace::begin(self, encoder);
+        let preflight = (|| {
+            super::capture::validate_writes(encoder, self.write_keys())?;
+            for (textures, buffers) in &self.accesses {
+                for usage in textures {
+                    registry.check_view(&usage.view)?;
+                    usage.view.retain_lease(encoder)?;
+                }
+                for usage in buffers {
+                    registry.check_buffer(&usage.view)?;
+                }
             }
-            for usage in buffers {
-                registry.check_buffer(&usage.view)?;
-            }
+            Ok::<(), ContractError>(())
+        })();
+        if let Err(error) = preflight {
+            #[cfg(feature = "test-support")]
+            native_trace::refusal();
+            return Err(error);
         }
         for (index, operation) in self.operations.iter().enumerate() {
+            #[cfg(feature = "test-support")]
+            native_trace::before_operation(index);
             let stamp = timer
                 .as_deref_mut()
                 .and_then(|timer| timer.stamp(crate::PassId::Operation(operation.id)));
+            #[cfg(feature = "test-support")]
+            let emission = trace
+                .as_ref()
+                .and_then(|trace| trace.begin_emission(encoder));
             operation.encode(
                 encoder,
                 self.staging[index].as_ref(),
@@ -158,6 +363,35 @@ impl CompiledOperations {
                 &self.labels[index],
                 &mut draw,
             );
+            #[cfg(feature = "test-support")]
+            let emission_token = trace
+                .as_ref()
+                .and_then(|trace| trace.commit_emission(emission, encoder));
+            #[cfg(feature = "test-support")]
+            if let Some(trace) = trace.as_mut() {
+                let Some((textures, buffers)) = self.accesses.get(index) else {
+                    native_trace::refusal();
+                    continue;
+                };
+                let Some(staging) = self.staging.get(index) else {
+                    native_trace::refusal();
+                    continue;
+                };
+                trace.append(
+                    self,
+                    operation,
+                    index,
+                    textures,
+                    buffers,
+                    staging,
+                    emission_token,
+                    encoder,
+                );
+            }
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(trace) = trace {
+            trace.finish();
         }
         Ok(())
     }
@@ -175,7 +409,7 @@ impl TypedOperation {
             TypedWork::Draws { pass, draws } => {
                 pass.encode_named(encoder, stamp, label, |render| {
                     for draw in draws {
-                        draw.encode(render);
+                        draw.encode_witnessed(render);
                     }
                 });
             }
@@ -199,7 +433,9 @@ impl TypedOperation {
                 pass.encode_named(encoder, stamp, label, |_| {});
             }
             TypedWork::Raster(pass) => {
-                pass.encode_named(encoder, stamp, label, |render| draw(self.id, render));
+                pass.encode_named(encoder, stamp, label, |render| {
+                    draw(self.id, render.pass_mut());
+                });
             }
             TypedWork::Fullscreen {
                 pass,
@@ -207,6 +443,7 @@ impl TypedOperation {
                 vertices,
             } => {
                 pass.encode_named(encoder, stamp, label, |render| {
+                    let render = render.pass_mut();
                     render.set_pipeline(pipeline);
                     match vertices {
                         Some(vertices) => vertices.encode(render),

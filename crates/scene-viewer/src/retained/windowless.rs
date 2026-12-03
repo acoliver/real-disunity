@@ -6,6 +6,9 @@ use crate::{
 };
 use worldrunner_render_gpu::device::DeviceRequirements;
 
+#[cfg(all(test, feature = "test-support"))]
+mod paired_frame;
+
 /// Request-driven retained execution without a window or event loop.
 /// No frames are scheduled between calls. Call `frame` again if admission is busy,
 /// and `poll` to deliver CPU work and capture completions without advancing time.
@@ -37,7 +40,39 @@ impl RetainedHost {
         let ((session, renderer), activity) = self.start_windowless_with_activity(
             driver,
             crate::activity::ActivityGuard::begin,
-            |host, driver| initialize(host, driver, shared),
+            |host, driver| {
+                initialize(
+                    host,
+                    driver,
+                    shared,
+                    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                    None,
+                )
+            },
+        )?;
+        Ok(WindowlessRetained {
+            session,
+            renderer,
+            closed: false,
+            activity: Some(activity),
+        })
+    }
+
+    /// Linux test-support startup route that proves the original initializer installed the exact
+    /// cached device and untouched owners before its first collection. `gpu` is consumed without
+    /// calling `device`, so this route cannot acquire or substitute a device.
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub fn windowless_with_startup_proof(
+        self,
+        driver: &mut impl RetainedDriver,
+        gpu: crate::SharedGpu,
+        expectation: crate::start::WindowlessStartupExpectation,
+    ) -> Result<WindowlessRetained<'_>, ViewerError> {
+        let shared = gpu.into_shared_for_windowless_startup(&expectation)?;
+        let ((session, renderer), activity) = self.start_windowless_with_activity(
+            driver,
+            crate::activity::ActivityGuard::begin,
+            |host, driver| initialize(host, driver, Some(shared), Some(expectation)),
         )?;
         Ok(WindowlessRetained {
             session,
@@ -68,6 +103,9 @@ fn initialize(
     mut host: RetainedHost,
     driver: &mut dyn RetainedDriver,
     shared: Option<Shared>,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))] startup_proof: Option<
+        crate::start::WindowlessStartupExpectation,
+    >,
 ) -> Result<(Session<'_>, Renderer), ViewerError> {
     host.picking.windowless = true;
     host.timers.freeze();
@@ -76,7 +114,34 @@ fn initialize(
     let mut session = Session::new(host, driver);
     match renderer {
         Ok(mut renderer) => {
-            renderer.collect_retained(&mut session.host)?;
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            if let Some(proof) = startup_proof.as_ref() {
+                if !renderer.windowless_startup_untouched(proof)
+                    || !renderer.windowless_startup_capacity_untouched(
+                        session.host.options.frames_in_flight,
+                    )
+                    || !renderer.windowless_startup_untouched(proof)
+                    || !session.windowless_startup_untouched()
+                {
+                    let _ = session.shutdown();
+                    return Err(ViewerError::Driver(
+                        "pre-collect startup owner proof refused".into(),
+                    ));
+                }
+            }
+            let pending = renderer.collect_retained(&mut session.host)?;
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            if startup_proof.as_ref().is_some_and(|proof| {
+                pending
+                    || !renderer.windowless_startup_untouched(proof)
+                    || !session.windowless_startup_untouched()
+            }) {
+                let _ = session.shutdown();
+                return Err(ViewerError::Driver(
+                    "post-collect startup owner proof refused".into(),
+                ));
+            }
+            let _ = pending;
             Ok((session, renderer))
         }
         Err(error) => {

@@ -1,3 +1,10 @@
+#[cfg(all(test, feature = "test-support"))]
+#[path = "../compositor/overlay/indexed.rs"]
+mod overlay_indexed;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[path = "owner_snapshot_tests.rs"]
+mod owner_snapshot_tests;
+
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
@@ -12,11 +19,16 @@ use wgpu::{
     TextureView, TextureViewDescriptor,
 };
 use worldrunner_render_plan::SceneTexture;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+use worldrunner_render_plan::{TextureFilter, TextureSampler, TextureWrap};
 use worldrunner_render_program::runtime::{PreparedProgramDraw, TargetSignature};
 
+pub(super) use super::overlay_scissor::scissor_rect;
 use super::unlit::{QuadResources, RuntimeContext, UnlitRuntime, prepare_quads};
 use super::validation::validate_quad;
 use super::{DynamicError, DynamicQuad};
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+use crate::compositor::overlay_trace::{Draw, PassWitness};
 use crate::geometry::{BILLBOARD_FIXED, pack_model_instance, push_f32, push_vec3};
 use crate::pipeline::MATERIAL_UNIFORM_BYTES;
 use crate::renderer::ScenePipelines;
@@ -70,6 +82,8 @@ struct QuadBindings<'a> {
     textures: TextureTable<'a>,
     samplers: &'a [Sampler],
     sampler: &'a Sampler,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    sampler_creations: &'a [Option<crate::compositor::overlay_trace::SamplerCreation>],
     indices: &'a Buffer,
     overlay_layout: Option<&'a BindGroupLayout>,
     /// The entry of `textures` that holds the host's layer atlas, whose colour is premultiplied.
@@ -87,6 +101,16 @@ struct QuadDraw {
     material: Option<BindGroup>,
     distance: Option<BindGroup>,
     depth_test: bool,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    texture_slot: Option<usize>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    vertex_uv_bytes: Vec<u8>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    distance_uniform_bytes: Vec<u8>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    sampler_creation: Option<crate::compositor::overlay_trace::SamplerCreation>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    geometry_creation: Option<crate::compositor::overlay_trace::OverlayGeometryCreation>,
 }
 
 /// The draws prepared for the pass a signature describes, a draw of each quad group for each
@@ -108,17 +132,62 @@ pub(crate) struct ExternalTexture {
 pub(crate) struct DynamicGpu {
     textures: Vec<Texture>,
     samplers: Vec<Sampler>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    sampler_creations: Vec<Option<crate::compositor::overlay_trace::SamplerCreation>>,
     /// Sampled after `textures`: a quad's texture index counts past the owned ones.
     external: Vec<ExternalTexture>,
     draws: Vec<QuadDraw>,
     indices: Option<Buffer>,
     frames: Vec<Buffer>,
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    stand_in: Option<StandInProvenance>,
     prepared: Vec<Prepared>,
     /// The entry of `textures` that is a host's layer atlas.
     layer: Option<usize>,
 }
 
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub(crate) struct StagedOverlayRoles {
+    pub(crate) texture_slot: usize,
+    pub(crate) original_atlas: bool,
+    pub(crate) stand_in: Option<StandInProvenance>,
+    pub(crate) fallbacks: [(Texture, TextureView, Sampler); 2],
+    pub(crate) middle: (
+        Texture,
+        TextureView,
+        Sampler,
+        crate::compositor::overlay_trace::SamplerCreation,
+    ),
+    pub(crate) material_group: BindGroup,
+    pub(crate) distance_group: BindGroup,
+    pub(crate) index_buffer: Buffer,
+}
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Debug)]
+pub struct StandInProvenance {
+    pub slot: usize,
+    pub source: SceneTexture,
+    pub uploaded_backing: Texture,
+}
+
 impl DynamicGpu {
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    pub(crate) fn capture_overlay_layer_stand_in(
+        &mut self,
+        overlay: &crate::simulation::UiOverlay,
+    ) {
+        self.stand_in = overlay.layer_stand_in_source().and_then(|(slot, source)| {
+            self.textures
+                .get(slot)
+                .cloned()
+                .map(|uploaded_backing| StandInProvenance {
+                    slot,
+                    source: source.clone(),
+                    uploaded_backing,
+                })
+        });
+    }
+
     pub(crate) fn set_textures(
         &mut self,
         device: &Device,
@@ -146,6 +215,13 @@ impl DynamicGpu {
             .iter()
             .map(|t| super::sampling::create_sampler(device, t.sampler()))
             .collect();
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        {
+            self.sampler_creations = textures
+                .iter()
+                .map(|texture| Some(sampler_creation(texture.sampler())))
+                .collect();
+        }
         self.textures = uploaded;
         self.layer = None;
         self.draws.clear();
@@ -185,6 +261,8 @@ impl DynamicGpu {
             .create_view(&TextureViewDescriptor::default());
         let mut textures = self.textures.clone();
         let mut samplers = self.samplers.clone();
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let mut sampler_creations = self.sampler_creations.clone();
         let mut views: Vec<_> = self
             .textures
             .iter()
@@ -193,6 +271,8 @@ impl DynamicGpu {
         for external in &self.external {
             textures.push(external.texture.clone());
             samplers.push(external.sampler.clone());
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            sampler_creations.push(None);
             // Level 0 of one layer, whatever the host made: nothing generates the smaller levels
             // of a render texture the UI shows.
             views.push(external.texture.create_view(&TextureViewDescriptor {
@@ -218,6 +298,8 @@ impl DynamicGpu {
             },
             samplers: &samplers,
             sampler: bindings.sampler,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            sampler_creations: &sampler_creations,
             indices: &indices,
             overlay_layout,
             layer: self.layer,
@@ -233,8 +315,55 @@ impl DynamicGpu {
         Ok(())
     }
 
-    /// The quads in the order they paint, after checking them against the device's limits and
-    /// the texture table. Equal keys keep their submission order.
+    /// Captures the exact staged three-role fixture resources before overlay encoding.
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    pub(crate) fn staged_overlay_roles(&self, layer_slot: usize) -> Option<StagedOverlayRoles> {
+        let [red, middle, yellow] = self.draws.as_slice() else {
+            return None;
+        };
+        if overlay_role_slots(
+            &[red.texture_slot, middle.texture_slot, yellow.texture_slot],
+            layer_slot,
+        )? != [0, 1, 2]
+            || red.depth_test
+            || middle.depth_test
+            || yellow.depth_test
+        {
+            return None;
+        }
+        let sampler_creation = middle.sampler_creation?;
+        let material_group = middle.material.as_ref()?.clone();
+        let distance_group = middle.distance.as_ref()?.clone();
+        let index_buffer = self.indices.as_ref()?.clone();
+        let texture_slot = middle.texture_slot?;
+        Some(StagedOverlayRoles {
+            texture_slot,
+            original_atlas: self.layer == Some(texture_slot),
+            stand_in: self.stand_in.clone(),
+            fallbacks: [
+                (
+                    red.resources.albedo.clone(),
+                    red.resources.albedo_view.clone(),
+                    red.resources.sampler.clone(),
+                ),
+                (
+                    yellow.resources.albedo.clone(),
+                    yellow.resources.albedo_view.clone(),
+                    yellow.resources.sampler.clone(),
+                ),
+            ],
+            middle: (
+                middle.resources.albedo.clone(),
+                middle.resources.albedo_view.clone(),
+                middle.resources.sampler.clone(),
+                sampler_creation,
+            ),
+            material_group,
+            distance_group,
+            index_buffer,
+        })
+    }
+
     fn painter_order<'q>(
         &self,
         device: &Device,
@@ -389,6 +518,9 @@ impl DynamicGpu {
         pipeline: &wgpu::RenderPipeline,
         viewport: [u32; 2],
         depth_pipeline: Option<&wgpu::RenderPipeline>,
+        #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<
+            &PassWitness<'_>,
+        >,
     ) -> (crate::draw::DrawCount, crate::draw::DrawCount) {
         let mut count = crate::draw::DrawCount::default();
         let mut tested = crate::draw::DrawCount::default();
@@ -396,44 +528,86 @@ impl DynamicGpu {
             return (count, tested);
         }
         pass.set_pipeline(pipeline);
-        pass.set_index_buffer(
-            self.indices
-                .as_ref()
-                .expect("resident quads have indices")
-                .slice(..),
-            wgpu::IndexFormat::Uint32,
-        );
+        let index_buffer = self.indices.as_ref().expect("resident quads have indices");
+        let index_format = wgpu::IndexFormat::Uint32;
+        pass.set_index_buffer(index_buffer.slice(..), index_format);
         for draw in &self.draws {
-            if !set_scissor(pass, draw.clip_rect, viewport) {
+            let Some(_effective_scissor) = set_scissor(pass, draw.clip_rect, viewport) else {
                 continue;
-            }
-            pass.set_pipeline(if draw.depth_test {
+            };
+            let selected_pipeline = if draw.depth_test {
                 depth_pipeline.expect("prepared depth-tested overlay pipeline")
             } else {
                 pipeline
-            });
+            };
+            pass.set_pipeline(selected_pipeline);
             let material = draw
                 .material
                 .as_ref()
                 .expect("overlay quads carry a material group");
             pass.set_bind_group(MATERIAL_GROUP, material, &[]);
-            pass.set_bind_group(
-                2,
-                draw.distance.as_ref().expect("overlay distance group"),
-                &[],
+            let distance = draw.distance.as_ref().expect("overlay distance group");
+            pass.set_bind_group(2, distance, &[]);
+            let resources = &draw.resources;
+            let corners = resources
+                .corner_colors
+                .as_ref()
+                .expect("overlay quads carry corner colours");
+            pass.set_vertex_buffer(0, resources.vertices.slice(..));
+            pass.set_vertex_buffer(1, resources.instance.slice(..));
+            pass.set_vertex_buffer(2, resources.tint.slice(..));
+            pass.set_vertex_buffer(3, corners.slice(..));
+            let (first_index, end_index) = (0, resources.index_count);
+            let base_vertex = 0;
+            let (first_instance, end_instance) = (0, draw.instance_count);
+            pass.draw_indexed(
+                first_index..end_index,
+                base_vertex,
+                first_instance..end_instance,
             );
-            pass.set_vertex_buffer(0, draw.resources.vertices.slice(..));
-            pass.set_vertex_buffer(1, draw.resources.instance.slice(..));
-            pass.set_vertex_buffer(2, draw.resources.tint.slice(..));
-            pass.set_vertex_buffer(
-                3,
-                draw.resources
-                    .corner_colors
-                    .as_ref()
-                    .expect("overlay quads carry corner colours")
-                    .slice(..),
-            );
-            pass.draw_indexed(0..draw.resources.index_count, 0, 0..draw.instance_count);
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            let chronology_token = witness.and_then(PassWitness::draw_token);
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            if let (Some(witness), Some(chronology_token)) = (witness, chronology_token) {
+                witness.draw(Draw {
+                    pipeline: selected_pipeline.clone(),
+                    depth_tested: draw.depth_test,
+                    viewport_extent: viewport,
+                    authored_clip: draw.clip_rect,
+                    scissor: _effective_scissor,
+                    index_buffer: index_buffer.clone(),
+                    index_format,
+                    indices: first_index..end_index,
+                    base_vertex,
+                    instances: first_instance..end_instance,
+                    material_group: material.clone(),
+                    distance_group: distance.clone(),
+                    texture: resources.albedo.clone(),
+                    texture_view: resources.albedo_view.clone(),
+                    sampler: resources.sampler.clone(),
+                    streams: [
+                        resources.vertices.clone(),
+                        resources.instance.clone(),
+                        resources.tint.clone(),
+                        corners.clone(),
+                    ],
+                    vertex_uv_bytes: draw.vertex_uv_bytes.clone(),
+                    distance_uniform_bytes: draw.distance_uniform_bytes.clone(),
+                    sampler_creation: draw.sampler_creation,
+                    geometry_creation: draw
+                        .geometry_creation
+                        .clone()
+                        .expect("overlay draws carry geometry creation evidence"),
+                    chronology_token,
+                });
+            }
+            #[cfg(all(test, feature = "test-support"))]
+            overlay_indexed::record(overlay_indexed::IndexedCommand {
+                depth_tested: draw.depth_test,
+                scissor: _effective_scissor,
+                index_count: draw.resources.index_count,
+                instances: draw.instance_count,
+            });
             count.draw(u64::from(draw.instance_count));
             if draw.depth_test {
                 tested.draw(u64::from(draw.instance_count));
@@ -441,6 +615,14 @@ impl DynamicGpu {
         }
         (count, tested)
     }
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+fn overlay_role_slots(texture_slots: &[Option<usize>], layer_slot: usize) -> Option<[usize; 3]> {
+    let [red, middle, yellow] = texture_slots else {
+        return None;
+    };
+    (red.is_none() && *middle == Some(layer_slot) && yellow.is_none()).then_some([0, 1, 2])
 }
 
 /// The frame uniforms of the scene's slots and the draws prepared for the pass its pipelines
@@ -519,6 +701,7 @@ impl QuadDraw {
                 push_f32(&mut tints, channel);
             }
         }
+        let corner_color_bytes = bindings.overlay_layout.map(|_| pack_corner_colors(quad));
         let ViewedTexture {
             texture: albedo,
             view: albedo_view,
@@ -553,7 +736,7 @@ impl QuadDraw {
                     queue,
                     "overlay corner colours",
                     BufferUsages::VERTEX,
-                    &pack_corner_colors(quad),
+                    corner_color_bytes.as_deref().expect("overlay corner bytes"),
                 )
             }),
             material: upload_buffer(
@@ -572,17 +755,81 @@ impl QuadDraw {
         let material = bindings.overlay_layout.map(|layout| {
             overlay_material(device, queue, layout, &resources, bindings.placeholder.view)
         });
+        let distance_upload = bindings.overlay_layout.map(|_| {
+            let premultiplied = quad.texture.is_some() && quad.texture == bindings.layer;
+            super::distance::upload(device, queue, quad.distance_field, premultiplied)
+        });
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let vertex_uv_bytes = project_vertex_uvs(&vertices);
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let sampler_creation = quad
+            .texture
+            .and_then(|index| bindings.sampler_creations.get(index).copied().flatten());
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let geometry_creation = corner_color_bytes.as_deref().map(|corners| {
+            crate::compositor::overlay_trace::OverlayGeometryCreation::from_uploads(
+                &vertices, &instances, &tints, corners,
+            )
+        });
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let (distance, distance_uniform_bytes) = match distance_upload {
+            Some((group, bytes)) => (Some(group), bytes),
+            None => (None, Vec::new()),
+        };
+        #[cfg(not(all(feature = "test-support", target_os = "linux")))]
+        let distance = distance_upload.map(|(group, _)| group);
         Self {
             resources: Arc::new(resources),
             instance_count: u32::try_from(group.len()).expect("quad count was validated"),
             clip_rect: quad.clip_rect,
             material,
-            distance: bindings.overlay_layout.map(|_| {
-                let premultiplied = quad.texture.is_some() && quad.texture == bindings.layer;
-                super::distance::upload(device, queue, quad.distance_field, premultiplied)
-            }),
+            distance,
             depth_test: quad.depth_test,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            texture_slot: quad.texture,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            vertex_uv_bytes,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            distance_uniform_bytes,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            sampler_creation,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            geometry_creation,
         }
+    }
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+fn project_vertex_uvs(vertices: &[u8]) -> Vec<u8> {
+    vertices
+        .chunks_exact(crate::geometry::VERTEX_BYTES)
+        .flat_map(|vertex| vertex[24..32].iter().copied())
+        .collect()
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+fn sampler_creation(source: TextureSampler) -> crate::compositor::overlay_trace::SamplerCreation {
+    use crate::compositor::overlay_trace::SamplerCreation;
+    let filter = match source.filter {
+        TextureFilter::Point => wgpu::FilterMode::Nearest,
+        TextureFilter::Bilinear | TextureFilter::Trilinear => wgpu::FilterMode::Linear,
+    };
+    let address = |wrap| match wrap {
+        TextureWrap::Repeat => wgpu::AddressMode::Repeat,
+        TextureWrap::Clamp => wgpu::AddressMode::ClampToEdge,
+        TextureWrap::Mirror => wgpu::AddressMode::MirrorRepeat,
+    };
+    SamplerCreation {
+        source,
+        address_u: address(source.wrap_u),
+        address_v: address(source.wrap_v),
+        address_w: wgpu::AddressMode::Repeat,
+        mag_filter: filter,
+        min_filter: filter,
+        mipmap_filter: match source.filter {
+            TextureFilter::Point | TextureFilter::Bilinear => wgpu::MipmapFilterMode::Nearest,
+            TextureFilter::Trilinear => wgpu::MipmapFilterMode::Linear,
+        },
     }
 }
 
@@ -646,26 +893,17 @@ fn overlay_material(
 }
 
 /// Clips the next draws to `clip`, a lower-left pixel rectangle, or to the whole target without
-/// one. Returns whether anything of the target is left to draw into.
-fn set_scissor(pass: &mut RenderPass<'_>, clip: Option<[u32; 4]>, size: [u32; 2]) -> bool {
+/// one. Returns the exact top-first rectangle applied, or `None` when it leaves nothing to draw.
+fn set_scissor(
+    pass: &mut RenderPass<'_>,
+    clip: Option<[u32; 4]>,
+    size: [u32; 2],
+) -> Option<[u32; 4]> {
     let Some([x, y, width, height]) = scissor_rect(clip, size) else {
-        return false;
+        return None;
     };
     pass.set_scissor_rect(x, y, width, height);
-    true
-}
-
-/// The scissor rectangle of `clip`, a lower-left pixel rectangle, over a target of `size`: x,
-/// y from the top, width and height. The clip is cut to the target, and a clip with nothing of the
-/// target left in it, or no area, has no rectangle. Without a clip the rectangle is the target.
-pub(super) fn scissor_rect(clip: Option<[u32; 4]>, size: [u32; 2]) -> Option<[u32; 4]> {
-    let [x, y, width, height] = clip.unwrap_or([0, 0, size[0], size[1]]);
-    let width = width.min(size[0].saturating_sub(x));
-    let height = height.min(size[1].saturating_sub(y));
-    if width == 0 || height == 0 {
-        return None;
-    }
-    Some([x, size[1] - y - height, width, height])
+    Some([x, y, width, height])
 }
 
 fn compatible(a: &DynamicQuad, b: &DynamicQuad) -> bool {
@@ -687,4 +925,48 @@ fn pack_corner_colors(quad: &DynamicQuad) -> Vec<u8> {
         .flatten()
         .flat_map(|v| v.to_le_bytes())
         .collect()
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod evidence_tests {
+    use super::*;
+
+    #[test]
+    fn uv_projection_is_from_the_packed_56_byte_vertex_stream() {
+        let quad = DynamicQuad {
+            uv_rect: [0.125, 0.25, 0.75, 0.875],
+            ..DynamicQuad::default()
+        };
+        let packed = pack_quad(&quad);
+        assert_eq!(packed.len(), 4 * 56);
+        let projected = project_vertex_uvs(&packed);
+        let expected = [
+            [0.125_f32, 0.875],
+            [0.75, 0.875],
+            [0.75, 0.25],
+            [0.125, 0.25],
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+        assert_eq!(projected, expected);
+    }
+
+    #[test]
+    fn point_clamp_sampler_provenance_resolves_to_created_descriptor_facts() {
+        let source = TextureSampler {
+            filter: TextureFilter::Point,
+            wrap_u: TextureWrap::Clamp,
+            wrap_v: TextureWrap::Clamp,
+        };
+        let facts = sampler_creation(source);
+        assert_eq!(facts.source, source);
+        assert_eq!(facts.address_u, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(facts.address_v, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(facts.address_w, wgpu::AddressMode::Repeat);
+        assert_eq!(facts.mag_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(facts.min_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(facts.mipmap_filter, wgpu::MipmapFilterMode::Nearest);
+    }
 }

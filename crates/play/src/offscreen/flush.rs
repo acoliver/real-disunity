@@ -32,11 +32,11 @@ use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::offscreen::{
-    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState,
+    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, OffscreenWork};
 
-use super::adapter::{OffscreenAdapter, Settling, build};
+use super::adapter::{OffscreenAdapter, Settling, build, build_terminal};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared, nonzero_words};
 use super::frame::{Adapted, Reclaimed, Report, is_test_render};
@@ -416,6 +416,27 @@ impl OffscreenHost {
         settling: Settling,
         reads: &[crate::TargetRead],
     ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
+        self.build_frame(snapshot, assets, settling, reads, false)
+            .map_err(|refusal| refusal.error)
+    }
+
+    pub(crate) fn frame_with_terminal(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        assets: &dyn Assets,
+        settling: Settling,
+    ) -> Result<(Option<OffscreenOperations>, Report), Refusal> {
+        self.build_frame(snapshot, assets, settling, &[], true)
+    }
+
+    fn build_frame(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        assets: &dyn Assets,
+        settling: Settling,
+        reads: &[crate::TargetRead],
+        terminal: bool,
+    ) -> Result<(Option<OffscreenOperations>, Report), Refusal> {
         let live_before = self.runtime.live_bytes();
         self.release_frame_buffers();
         let started = Instant::now();
@@ -444,13 +465,23 @@ impl OffscreenHost {
             self.adapter
                 .make_room(&mut self.state, &mut self.runtime, &adapted.frame, settling);
         adapted.report.reclaimed.add(reclaimed);
-        let built = build(
-            &mut self.state,
-            &mut self.runtime,
-            &self.arena,
-            &mut adapted,
-        );
-        let error = built.as_ref().err().map(ToString::to_string);
+        let built = if terminal {
+            build_terminal(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+            )
+        } else {
+            build(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+            )
+            .map_err(Refusal::from)
+        };
+        let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note(("frame", live_before), &adapted.report, error);
         let operations = built?;
         self.frame_writes_screen = writes_screen(&adapted.frame.records);

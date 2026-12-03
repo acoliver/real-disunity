@@ -57,7 +57,16 @@ pub use player_meshes::{
     MeshConversionError, PlayerMeshes, PlayerSceneMesh, SlotRun, player_scene_mesh,
 };
 pub use prepare::{Prepared, prepare};
-pub use retained_driver::{PlayerWindow, ScheduledKey, play_player_window, play_player_windowless};
+#[cfg(feature = "test-support")]
+pub use retained_driver::{
+    DisplayCaptureEvidence, DisplayCompositeReceipt, DisplayDeliveredEvidence,
+    DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState, DisplayStagesEvidence,
+    DisplaySubmittedEvidence, play_player_windowless_display_diagnostic,
+};
+pub use retained_driver::{
+    PlayerWindow, ScheduledKey, TerminalCapture, play_player_window, play_player_windowless,
+    play_player_windowless_terminal,
+};
 pub use target_read::TargetRead;
 pub use worldrunner_original_games::Game;
 
@@ -83,6 +92,8 @@ pub enum PlayError {
     Io(PathBuf, std::io::Error),
     #[error("{0}")]
     Invalid(String),
+    #[error("terminal offscreen frame refused: {0:?}")]
+    TerminalOffscreen(worldrunner_render_program::unity::offscreen::Refusal),
 }
 
 /// The scene each game starts in.

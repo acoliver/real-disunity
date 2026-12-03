@@ -221,6 +221,11 @@ impl Stage {
         stamp: Option<&crate::timing::Stamp>,
         (pipeline, groups): (&wgpu::RenderPipeline, &[wgpu::BindGroup]),
         views: &[&wgpu::TextureView],
+        audit: Option<(
+            &mut super::PostChainDestinationAudit<'_>,
+            bool,
+            &wgpu::TextureView,
+        )>,
     ) {
         let attachments: Vec<_> = views
             .iter()
@@ -236,6 +241,14 @@ impl Stage {
                 })
             })
             .collect();
+        let observer = audit.and_then(|(audit, output_target, supplied)| {
+            if output_target && attachments.len() == 1 {
+                Some((audit, supplied))
+            } else {
+                audit.unexpected();
+                None
+            }
+        });
         fullscreen_pass_timed(
             encoder,
             Some(self.encoder_label()),
@@ -243,6 +256,7 @@ impl Stage {
             pipeline,
             &groups.iter().collect::<Vec<_>>(),
             stamp,
+            observer,
         );
     }
 
@@ -284,55 +298,76 @@ impl Stage {
         }
     }
 
-    pub(super) fn encode(
+    pub(super) fn encode_inner(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
         stamp: Option<&crate::timing::Stamp>,
+        mut audit: Option<&mut super::PostChainDestinationAudit<'_>>,
     ) {
         if !self.enabled {
             return;
         }
         match &self.operation {
-            Operation::Clear(buffer) => encoder.clear_buffer(buffer, 0, None),
+            Operation::Clear(buffer) => {
+                if let Some(audit) = audit.as_deref_mut() {
+                    audit.unexpected();
+                }
+                encoder.clear_buffer(buffer, 0, None);
+            }
             Operation::CopyBuffer {
                 source,
                 destination,
                 bytes,
-            } => encoder.copy_buffer_to_buffer(source, 0, destination, 0, *bytes),
+            } => {
+                if let Some(audit) = audit.as_deref_mut() {
+                    audit.unexpected();
+                }
+                encoder.copy_buffer_to_buffer(source, 0, destination, 0, *bytes);
+            }
             Operation::CopyTexture {
                 source,
                 destination,
-            } => encoder.copy_texture_to_texture(
-                source.as_image_copy(),
-                destination.as_image_copy(),
-                source.size(),
-            ),
+            } => {
+                if let Some(audit) = audit.as_deref_mut() {
+                    audit.unexpected();
+                }
+                encoder.copy_texture_to_texture(
+                    source.as_image_copy(),
+                    destination.as_image_copy(),
+                    source.size(),
+                );
+            }
             Operation::Compute { .. }
             | Operation::ComputeAlternating { .. }
-            | Operation::ComputeIndirect { .. } => self.encode_compute(encoder, stamp),
+            | Operation::ComputeIndirect { .. } => {
+                if let Some(audit) = audit.as_deref_mut() {
+                    audit.unexpected();
+                }
+                self.encode_compute(encoder, stamp);
+            }
             Operation::Fullscreen {
                 pipeline,
                 groups,
                 target,
-            } => self.fullscreen_pass(
-                encoder,
-                stamp,
-                (pipeline, groups),
-                &views_of(target, output),
-            ),
+            } => {
+                let views = views_of(target, output);
+                let observer = audit
+                    .as_deref_mut()
+                    .map(|audit| (audit, matches!(target, StageTarget::Output), output));
+                self.fullscreen_pass(encoder, stamp, (pipeline, groups), &views, observer);
+            }
             Operation::FullscreenAlternating {
                 pipeline,
                 parity,
                 variants,
             } => {
                 let (groups, target) = &variants[usize::from(parity.odd())];
-                self.fullscreen_pass(
-                    encoder,
-                    stamp,
-                    (pipeline, groups),
-                    &views_of(target, output),
-                );
+                let views = views_of(target, output);
+                if let Some(audit) = audit.as_deref_mut() {
+                    audit.unexpected();
+                }
+                self.fullscreen_pass(encoder, stamp, (pipeline, groups), &views, None);
             }
         }
     }

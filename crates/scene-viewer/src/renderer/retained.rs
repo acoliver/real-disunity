@@ -1,4 +1,6 @@
-use super::{Renderer, Resident};
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+use super::paired_recipe_waiting;
+use super::{HostDispatch, Renderer, Resident};
 use crate::{ObjectId, RetainedHost, RetainedUpdate, SceneObjectEdit, ViewerError};
 use std::collections::BTreeMap;
 use worldrunner_render_gpu::flight::CompletionTicket;
@@ -146,6 +148,11 @@ impl Renderer {
         host.readiness.camera_history.submitted();
     }
 
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn paired_next_frame(&self) -> u64 {
+        self.streaming.captures.next_frame()
+    }
+
     pub(crate) fn submitted_frame(&self) -> u64 {
         self.streaming
             .captures
@@ -215,15 +222,58 @@ impl Renderer {
     }
 
     pub fn render_retained(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
+        self.render_retained_inner(host, HostDispatch::ordinary())
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn render_retained_paired_delivery(
+        &mut self,
+        host: &mut RetainedHost,
+        dispatch: HostDispatch<'_>,
+    ) -> Result<bool, ViewerError> {
+        self.render_retained_inner(host, dispatch)
+    }
+
+    fn render_retained_inner(
+        &mut self,
+        host: &mut RetainedHost,
+        dispatch: HostDispatch<'_>,
+    ) -> Result<bool, ViewerError> {
         self.poll()?;
         self.collect_retained(host)?;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if matches!(dispatch, HostDispatch::Refuse) {
+            return Err(ViewerError::Driver(
+                "paired delivery dispatch refusal".into(),
+            ));
+        }
+        // Publication and offscreen preflight precede both capture routes.
+        if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
+            return Ok(false);
+        }
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if matches!(dispatch, HostDispatch::Guarded(_))
+            && paired_recipe_waiting(self.streaming.captures.active.is_some(), false)
+        {
+            return Err(ViewerError::Driver(
+                "paired delivery refuses active recipe work".into(),
+            ));
+        }
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if matches!(dispatch, HostDispatch::Guarded(_))
+            && paired_recipe_waiting(false, host.captures.has_waiting_accumulated_recipe())
+        {
+            return Err(ViewerError::Driver(
+                "paired delivery refuses waiting accumulated recipe work".into(),
+            ));
+        }
         if self.render_recipe(host)?.is_some() {
             return Ok(false);
         }
         if !host.has_view_extent() {
             return Ok(false);
         }
-        Ok(self.render_admitted(host)?.is_some())
+        Ok(self.render_admitted(host, dispatch)?.is_some())
     }
 }
 

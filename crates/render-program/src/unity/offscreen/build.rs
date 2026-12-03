@@ -30,6 +30,31 @@ impl OffscreenState {
         Ok(operations)
     }
 
+    /// Builds a frame and freezes the native color screen's terminal writer path before appending
+    /// its one staging readback.
+    ///
+    /// # Errors
+    /// Fails like [`build`](Self::build), or when `screen` is not a copyable color texture with a
+    /// verifiable packet-local clear/copy ancestry. A refused plan does not mark textures written.
+    pub fn build_with_terminal(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        screen: crate::ids::TextureId,
+    ) -> Result<OffscreenOperations, Refusal> {
+        if !frame.taps.is_empty() {
+            return Err(OffscreenError::Unknown(
+                "terminal observation requires ordinary work without eager taps".into(),
+            )
+            .into());
+        }
+        let (mut operations, written) = self.assemble(runtime, arena, frame)?;
+        operations.freeze_terminal(screen)?;
+        self.textures.mark_written(written);
+        Ok(operations)
+    }
+
     /// Plans one frame as [`build`](Self::build) does and gives the operations up. The render
     /// textures the frame would write do not count as written, because nothing of this frame is
     /// run: a host builds the parts of a refused frame this way to find the one at fault, and the

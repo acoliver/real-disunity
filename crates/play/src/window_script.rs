@@ -34,6 +34,28 @@ pub(crate) enum Turn {
     },
 }
 
+pub(crate) type CaptureCheck =
+    Box<dyn FnOnce() -> Result<Option<crate::retained_driver::TerminalCapture>, PlayError>>;
+
+#[cfg(feature = "test-support")]
+pub(crate) struct DisplayRequest {
+    pub(crate) points: [[u32; 2]; 2],
+    pub(crate) extent: [u32; 2],
+}
+
+#[cfg(feature = "test-support")]
+struct PendingDisplay {
+    generation: u64,
+    request: DisplayRequest,
+}
+
+struct PendingCapture {
+    frame: u64,
+    check: Option<CaptureCheck>,
+    #[cfg(feature = "test-support")]
+    display: Option<PendingDisplay>,
+}
+
 pub(crate) struct WindowScript {
     keys: Vec<ScheduledKey>,
     fixed_dt: Option<Duration>,
@@ -46,8 +68,11 @@ pub(crate) struct WindowScript {
     /// The game frames advanced so far.
     advanced: u64,
     /// Requested captures not delivered yet, by request id, with the game frame they belong to.
-    pending: BTreeMap<u64, u64>,
+    pending: BTreeMap<u64, PendingCapture>,
     captures: Vec<Capture>,
+    terminal_captures: Vec<crate::retained_driver::TerminalCapture>,
+    #[cfg(feature = "test-support")]
+    display_evidence: Option<crate::DisplayCaptureEvidence>,
     /// When the oldest outstanding capture was asked for.
     asked: Option<Instant>,
     /// When the game frame whose time is running began.
@@ -69,6 +94,9 @@ impl WindowScript {
             advanced: 0,
             pending: BTreeMap::new(),
             captures: Vec::new(),
+            terminal_captures: Vec::new(),
+            #[cfg(feature = "test-support")]
+            display_evidence: None,
             asked: None,
             started: None,
             times: Vec::new(),
@@ -146,13 +174,40 @@ impl WindowScript {
     /// it yet.
     pub(crate) fn due_capture(&self) -> Option<u64> {
         let frame = self.advanced.checked_sub(1)?;
-        (self.capture_frames.contains(&frame) && !self.pending.values().any(|held| *held == frame))
-            .then_some(frame)
+        (self.capture_frames.contains(&frame)
+            && !self.pending.values().any(|pending| pending.frame == frame))
+        .then_some(frame)
     }
 
     /// Notes that the capture of `frame` was asked for as `id`.
+    #[cfg(test)]
     pub(crate) fn requested(&mut self, id: u64, frame: u64) {
-        self.pending.insert(id, frame);
+        self.requested_with_check(
+            id,
+            frame,
+            None,
+            #[cfg(feature = "test-support")]
+            None,
+        );
+    }
+
+    /// Notes a checked capture request, keeping its one-shot validation with the request id.
+    fn requested_with_check(
+        &mut self,
+        id: u64,
+        frame: u64,
+        check: Option<CaptureCheck>,
+        #[cfg(feature = "test-support")] display: Option<PendingDisplay>,
+    ) {
+        self.pending.insert(
+            id,
+            PendingCapture {
+                frame,
+                check,
+                #[cfg(feature = "test-support")]
+                display,
+            },
+        );
         self.asked.get_or_insert_with(Instant::now);
     }
 
@@ -161,18 +216,50 @@ impl WindowScript {
         if self.asked?.elapsed() <= limit {
             return None;
         }
-        self.pending.values().min().copied()
+        self.pending.values().map(|pending| pending.frame).min()
     }
 
     /// Asks for the frame the last update advanced to, when the window keeps it.
     pub(crate) fn request_capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+        self.request_capture_checked(
+            viewer,
+            None,
+            #[cfg(feature = "test-support")]
+            None,
+        )
+    }
+
+    pub(crate) fn request_capture_checked(
+        &mut self,
+        viewer: &mut RetainedHost,
+        check: Option<CaptureCheck>,
+        #[cfg(feature = "test-support")] display: Option<DisplayRequest>,
+    ) -> Result<(), PlayError> {
         let Some(frame) = self.due_capture() else {
             return Ok(());
         };
-        let id = viewer
-            .request_capture(viewer.accepted_generation())
-            .map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
-        self.requested(id, frame);
+        let generation = viewer.accepted_generation();
+        #[cfg(feature = "test-support")]
+        let requested = match &display {
+            Some(request) => {
+                viewer.request_capture_with_display_diagnostic(generation, request.points)
+            }
+            None => viewer.request_capture(generation),
+        };
+        #[cfg(not(feature = "test-support"))]
+        let requested = viewer.request_capture(generation);
+        let id =
+            requested.map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
+        self.requested_with_check(
+            id,
+            frame,
+            check,
+            #[cfg(feature = "test-support")]
+            display.map(|request| PendingDisplay {
+                generation,
+                request,
+            }),
+        );
         Ok(())
     }
 
@@ -198,9 +285,18 @@ impl WindowScript {
                 }
             }
             RetainedEvent::Presented { .. } => self.close_time(),
-            RetainedEvent::Capture { id, outcome, .. } => {
-                self.delivered(*id, outcome)
-                    .map_err(|error| error.to_string())?;
+            RetainedEvent::Capture {
+                id,
+                generation: _generation,
+                outcome,
+            } => {
+                self.delivered(
+                    *id,
+                    outcome,
+                    #[cfg(feature = "test-support")]
+                    *_generation,
+                )
+                .map_err(|error| error.to_string())?;
                 self.close_time();
             }
             _ => {}
@@ -223,10 +319,11 @@ impl WindowScript {
 
     /// Keeps the capture a request got and writes it to every file asked for its frame now, so a
     /// run that stops later has the frames it reached.
-    pub(crate) fn delivered(
+    fn delivered(
         &mut self,
         id: u64,
         outcome: &RetainedCaptureOutcome,
+        #[cfg(feature = "test-support")] generation: u64,
     ) -> Result<(), PlayError> {
         let Some(frame) = self.pending.remove(&id) else {
             return Ok(());
@@ -234,14 +331,61 @@ impl WindowScript {
         if self.pending.is_empty() {
             self.asked = None;
         }
+        let completed = matches!(outcome, RetainedCaptureOutcome::Completed { .. });
+        #[cfg(feature = "test-support")]
+        let checked = completed || frame.display.is_some();
+        #[cfg(not(feature = "test-support"))]
+        let checked = completed;
+        if !checked {
+            return Ok(());
+        }
+        let terminal_capture = frame.check.map(|check| check()).transpose()?.flatten();
+        #[cfg(feature = "test-support")]
+        let display = frame
+            .display
+            .map(|pending| {
+                use crate::retained_driver::display_capture::{DisplayJoin, join_display};
+
+                if !completed {
+                    return Err(PlayError::Invalid(
+                        "selected display capture was not completed".into(),
+                    ));
+                }
+                let terminal = terminal_capture.as_ref().ok_or_else(|| {
+                    PlayError::Invalid("selected display offer has no terminal image".into())
+                })?;
+                if self.display_evidence.is_some() {
+                    return Err(PlayError::Invalid(
+                        "duplicate selected display capture".into(),
+                    ));
+                }
+                join_display(DisplayJoin {
+                    id,
+                    event_generation: generation,
+                    accepted_generation: pending.generation,
+                    play_frame: frame.frame,
+                    points: pending.request.points,
+                    extent: pending.request.extent,
+                    outcome,
+                    terminal,
+                })
+            })
+            .transpose()?;
         if let RetainedCaptureOutcome::Completed { image, .. } = outcome {
             let capture = Capture {
-                frame,
+                frame: frame.frame,
                 width: image.viewport.width,
                 height: image.viewport.height,
                 pixels: image.pixels.clone(),
             };
             self.write_files(&capture)?;
+            if let Some(terminal_capture) = terminal_capture {
+                self.terminal_captures.push(terminal_capture);
+            }
+            #[cfg(feature = "test-support")]
+            if let Some(display) = display {
+                self.display_evidence = Some(display);
+            }
             self.captures.push(capture);
         }
         Ok(())
@@ -259,9 +403,20 @@ impl WindowScript {
         Ok(())
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn take_display_evidence(&mut self) -> Option<crate::DisplayCaptureEvidence> {
+        self.display_evidence.take()
+    }
+
     /// Whether the last game frame is advanced and every capture arrived.
     pub(crate) fn finished(&self) -> bool {
         self.max_frames.is_some_and(|max| self.advanced >= max) && self.pending.is_empty()
+    }
+
+    pub(crate) fn take_terminal_captures(
+        &mut self,
+    ) -> Vec<crate::retained_driver::TerminalCapture> {
+        std::mem::take(&mut self.terminal_captures)
     }
 
     /// The captures the run kept, once every file asked for has been written.

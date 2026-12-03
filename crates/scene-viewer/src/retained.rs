@@ -1,10 +1,14 @@
 //! CPU scene ownership and ordered edits for the shared native viewer.
+pub(crate) mod offscreen_slot;
+pub use offscreen_slot::{OffscreenOutcome, OffscreenReceipt};
 mod camera;
 #[cfg(test)]
 mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
+use offscreen_slot::OffscreenSlot;
 use std::{collections::BTreeMap, time::Duration};
+use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
@@ -64,6 +68,8 @@ pub use capture::{
     CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureObservation,
     RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe,
 };
+#[cfg(feature = "test-support")]
+pub use capture::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub(crate) mod readiness;
 pub(crate) mod session;
 pub(crate) use session::Session;
@@ -285,8 +291,8 @@ pub struct RetainedHost {
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
     pub(crate) capture_pool: u64,
-    /// The player's offscreen work for the next frame the viewer renders.
-    pub(crate) offscreen: Option<PendingOffscreen>,
+    /// The player's queued offscreen work and its observable submission receipt.
+    pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
     /// The game's screen the viewer shows in place of the stock scene, if the player offers one.
     pub(crate) game_screen: Option<crate::GameScreen>,
     /// The texture the player's runs of UI draws were drawn into, which the overlay shows.
@@ -617,10 +623,11 @@ impl RetainedHost {
     /// Hands the player's offscreen work for the next frame the viewer renders. That frame admits
     /// it on its own recording and runs it before its first pass, in the same submission, so its
     /// render textures are written before the scene samples them. A later call replaces work no
-    /// frame took. The operations must come from a runtime on the device the window draws on,
-    /// such as one [`crate::SharedGpu::device`] made.
-    pub fn admit_offscreen(&mut self, operations: PendingOffscreen) {
-        self.offscreen = Some(operations);
+    /// frame took. The returned receipt reports replacement, refusal, cancellation or the exact
+    /// completion ticket for the submission that enqueued the offer. The operations must come from
+    /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
+    pub fn admit_offscreen(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
+        self.offscreen.offer(operations).into_public()
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders

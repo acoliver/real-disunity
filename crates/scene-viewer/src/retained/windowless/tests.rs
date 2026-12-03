@@ -8,6 +8,7 @@ mod game_screen;
 mod lifecycle;
 mod overlay;
 pub(crate) mod pages;
+mod paired_payload;
 mod picking;
 mod shadow_policy;
 mod shared_device;

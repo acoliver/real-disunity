@@ -551,6 +551,10 @@ pub trait PreparedFeature {
     /// Stages completed draw results after the scheduler's checked encoder closes its passes.
     fn finish_draws(&mut self, _context: &mut PrepareContext<'_>) {}
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>);
+    #[cfg(feature = "test-support")]
+    fn draw_stock(&self, context: &DrawContext, draw: crate::contracts::StockDraw<'_, '_, '_>) {
+        draw.draw_unobserved(self, context);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

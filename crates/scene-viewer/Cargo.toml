@@ -8,9 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# Test constructors that make the GPU instance without `InstanceFlags::DEBUG`, for the tests of
-# crates that drive the viewer.
-test-support = ["worldrunner-render-gpu/test-support"]
+# Test constructors without `InstanceFlags::DEBUG` and opt-in render diagnostics.
+test-support = ["worldrunner-render-gpu/test-support", "worldrunner-render-scene/test-support"]
 
 [dependencies]
 arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
@@ -35,7 +34,8 @@ objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
 
 [dev-dependencies]
-worldrunner-render-program = { path = "../render-program", features = ["unity"] }
+worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
+worldrunner-render-program = { path = "../render-program", features = ["test-support"] }
 worldrunner-render-scene = { path = "../render-scene", features = ["test-support"] }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 

@@ -2,6 +2,7 @@
 mod budget_tests;
 mod texture_tiers;
 
+use crate::retained::offscreen_slot::Settlement;
 use std::sync::{Arc, mpsc};
 use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::shadows::ShadowedTarget;
@@ -13,9 +14,23 @@ mod assembly;
 mod startup;
 use startup::Resolved;
 mod capture;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use capture::ExpectedPending;
 mod environment;
 mod execution;
 mod game_screen;
+#[cfg(all(test, feature = "test-support"))]
+mod paired_finish;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod paired_output;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod paired_overlay_roles;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod paired_preparation;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) use paired_preparation::OriginalGuard;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) use {game_screen::ScreenRoute, paired_overlay_roles::ExpectedRoute};
 mod readback;
 mod readiness;
 mod resource_edit;
@@ -68,6 +83,46 @@ struct PlainScene {
     pipelines: ScenePipelines,
     effects: Option<SceneEffects>,
     clear: Option<wgpu::Color>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HostDispatch<'a> {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    Ordinary,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    Guarded(&'a dyn paired_preparation::GuardedCapture),
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    Refuse,
+    #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+    Scope(std::marker::PhantomData<&'a ()>),
+}
+
+impl<'a> HostDispatch<'a> {
+    fn ordinary() -> Self {
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        {
+            Self::Ordinary
+        }
+        #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+        {
+            Self::Scope(std::marker::PhantomData)
+        }
+    }
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(super) fn paired_recipe_waiting(active: bool, waiting_accumulated: bool) -> bool {
+    active || waiting_accumulated
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+fn paired_pre_take_matches(
+    expected: (u64, u64),
+    selected_id: Option<u64>,
+    paired_plain_waiting: bool,
+    renderer_pending: bool,
+) -> bool {
+    selected_id == Some(expected.0) && paired_plain_waiting && !renderer_pending
 }
 
 impl Renderer {
@@ -207,6 +262,7 @@ impl Renderer {
     fn render_admitted(
         &mut self,
         host: &mut crate::RetainedHost,
+        dispatch: HostDispatch<'_>,
     ) -> Result<Option<worldrunner_render_gpu::flight::CompletionTicket>, ViewerError> {
         if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
@@ -219,7 +275,8 @@ impl Renderer {
         }
         self.apply_retained_shadow_policy(host)?;
         let view = host.view()?.expect("admitted retained extent");
-        self.draw_admitted(ready, &view, Some(host)).map(Some)
+        self.draw_admitted(ready, &view, Some(host), dispatch)
+            .map(Some)
     }
 
     fn draw_admitted(
@@ -227,6 +284,7 @@ impl Renderer {
         ready: execution::ReadyFrame,
         view: &SceneView,
         mut host: Option<&mut crate::RetainedHost>,
+        _dispatch: HostDispatch<'_>,
     ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
         if let Some(host) = host.as_deref() {
             self.reject_offscreen_depth_fitting(host)?;
@@ -255,12 +313,97 @@ impl Renderer {
             request: mut retained_capture,
             misses,
         } = self.prepare_host_capture(host.as_deref_mut(), view, &ready.frame.texture)?;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let pre_take = match _dispatch {
+            HostDispatch::Guarded(guarded) => {
+                let configuration = self.presentation.scheduler.configuration();
+                let backing = &ready.frame.texture;
+                let original = guarded.original().ok_or_else(|| {
+                    ViewerError::Driver(
+                        "paired delivery lock has no original preparation guard".into(),
+                    )
+                })?;
+                paired_output::validate(paired_output::Geometry {
+                    scene_view: view,
+                    expected_scene_view: original.expected_view(),
+                    view_extent: [view.viewport().width, view.viewport().height],
+                    expected_view_extent: [
+                        guarded.expectation().viewport.width,
+                        guarded.expectation().viewport.height,
+                    ],
+                    output_extent: configuration.frame.output_extent(),
+                    expected_output_extent: [
+                        guarded.expectation().viewport.width,
+                        guarded.expectation().viewport.height,
+                    ],
+                    internal_extent: configuration.frame.size,
+                    actual_format: self.presentation.output_format(),
+                    expected_format: crate::presentation::COLOR,
+                    exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
+                    original_view_backing: output.texture() == backing,
+                    no_surface_frame: ready.frame.surface.is_none(),
+                })
+                .map_err(|reason| {
+                    ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
+                })?;
+                Some(self.pre_take(
+                    &ready,
+                    &output,
+                    host.as_deref(),
+                    retained_capture.as_ref(),
+                    guarded,
+                )?)
+            }
+            HostDispatch::Ordinary => None,
+            HostDispatch::Refuse => {
+                return Err(ViewerError::Driver(
+                    "paired delivery dispatch refusal".into(),
+                ));
+            }
+        };
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let mut evidence = None;
         let image = retained_capture.as_mut().map(|(_, image)| image);
-        let offscreen = host.as_deref_mut().and_then(|host| host.offscreen.take());
-        let prepared = self.encode_frame(view, offscreen, &output, image, misses)?;
-        let ticket = self
-            .execution
-            .submit_prepared(ready, prepared, &self.context)?;
+        let (offscreen, settlement) = host
+            .as_deref_mut()
+            .map_or((None, None), |host| host.offscreen.take());
+        let prepared = (|| {
+            let prepared = self.encode_frame_preparation(
+                view,
+                &output,
+                image,
+                game_screen::ScreenWork {
+                    operations: offscreen,
+                    misses,
+                },
+                #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+                None,
+                #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                pre_take
+                    .as_ref()
+                    .map(|pre_take| pre_take.request(&mut evidence)),
+            )?;
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            if let Some(pre_take) = pre_take.as_ref() {
+                let recorded = evidence.as_ref().ok_or_else(|| {
+                    ViewerError::Driver("paired evidence missing at submit boundary".into())
+                })?;
+                pre_take.validate_roles(recorded)?;
+                drop(prepared);
+                let recorded = evidence
+                    .take()
+                    .expect("validated paired evidence remains present");
+                return Err(paired_preparation::refuse_unverified(recorded));
+            }
+            Ok(prepared)
+        })();
+        let ticket = Settlement::finish(
+            settlement,
+            prepared.and_then(|prepared| {
+                self.execution
+                    .submit_prepared(ready, prepared, &self.context)
+            }),
+        )?;
         self.game_screen.submitted();
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket.clone())?;
         Ok(ticket)
@@ -296,39 +439,152 @@ impl Renderer {
     fn encode_frame(
         &mut self,
         view: &SceneView,
-        mut offscreen: Option<PendingOffscreen>,
+        offscreen: Option<PendingOffscreen>,
         output: &wgpu::TextureView,
         retained: Option<&mut capture::Products>,
         misses: game_screen::ViewMisses,
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
+        self.encode_frame_preparation(
+            view,
+            output,
+            retained,
+            game_screen::ScreenWork {
+                operations: offscreen,
+                misses,
+            },
+            #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+            None,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            None,
+        )
+    }
+
+    fn encode_frame_preparation(
+        &mut self,
+        view: &SceneView,
+        output: &wgpu::TextureView,
+        retained: Option<&mut capture::Products>,
+        work: game_screen::ScreenWork,
+        #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+        checked_finish_deadline: Option<std::time::Instant>,
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        paired_preparation_request: Option<paired_preparation::Request<'_>>,
+    ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
+        #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+        if checked_finish_deadline.is_some() && self.resident.depth_fitting_enabled() {
+            return Err(ViewerError::UnsupportedScene(
+                "paired finish with depth fitting",
+            ));
+        }
         let fitted = self.fit_stock_scene(view, retained.as_deref())?;
-        self.context
-            .submission()
-            .prepare(self.context.device(), |encoder, _| {
-                if !fitted {
-                    self.presentation
-                        .scheduler
-                        .begin_timing(self.streaming.captures.next_frame())
-                        .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+        let device = self.context.device();
+        let authority = self.context.submission();
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let claim = paired_preparation_request
+            .as_ref()
+            .map(|request| request.claim);
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let provisional = std::cell::Cell::new(None);
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let admission = paired_preparation_request
+            .as_ref()
+            .and_then(|request| request.identity)
+            .map(paired_preparation::OriginalAdmission::new);
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let screen_route = paired_preparation_request
+            .as_ref()
+            .map(|request| request.screen_route);
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let owner_layer_slot = paired_preparation_request
+            .as_ref()
+            .map(|request| request.owner_layer_slot);
+        let encode = |encoder: &mut wgpu::CommandEncoder,
+                      _root: &mut worldrunner_render_gpu::submission::Publications|
+         -> Result<(), ViewerError> {
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            let mut native_trace = None;
+            if !fitted {
+                self.presentation
+                    .scheduler
+                    .begin_timing(self.streaming.captures.next_frame())
+                    .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+                let render = |encoder: &mut wgpu::CommandEncoder| {
                     self.game_screen.render(
                         &mut self.resident,
                         (&self.context, view, &self.presentation.targets),
                         encoder,
                         self.presentation.scheduler.encoding(),
-                        game_screen::ScreenWork {
-                            operations: offscreen.take(),
-                            misses,
-                        },
-                    )?;
+                        work,
+                        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                        admission.as_ref(),
+                        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                        screen_route,
+                    )
+                };
+                #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                if claim.is_some() {
+                    use worldrunner_render_post::contracts::with_original_trace;
+                    let ((), trace) =
+                        with_original_trace(encoder, _root, authority, admission.is_some(), render)
+                            .map_err(paired_preparation::original_trace_error)?;
+                    native_trace =
+                        Some(paired_preparation::OriginalNative::join(trace, admission)?);
+                } else {
+                    render(encoder)?;
                 }
-                self.presentation.present(encoder, output)?;
-                capture::Encoding {
-                    device: self.context.device(),
-                    resident: &self.resident,
-                    presentation: &self.presentation,
-                }
-                .encode(encoder, output, retained, fitted)
-            })
+                #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+                render(encoder)?;
+            }
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            let owner_snapshot = claim.and_then(|_| {
+                let layer_slot = owner_layer_slot.expect("paired claim has an owner layer slot");
+                paired_overlay_roles::OwnerSnapshot::from_live(
+                    self.presentation
+                        .scheduler
+                        .encoding()
+                        .overlay_owner_snapshot(layer_slot, output),
+                )
+            });
+            let capture = capture::Encoding {
+                device,
+                resident: &self.resident,
+                presentation: &self.presentation,
+            };
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            if let Some(claim) = claim {
+                let native = native_trace.ok_or_else(|| {
+                    ViewerError::Driver("paired original trace missing before presentation".into())
+                })?;
+                let recorded = claim.encode_output(
+                    (encoder, _root),
+                    output,
+                    retained,
+                    native,
+                    owner_snapshot,
+                    capture,
+                )?;
+                provisional.set(Some(recorded));
+                return Ok(());
+            }
+            self.presentation.present(encoder, output)?;
+            capture.encode(encoder, output, retained, fitted)
+        };
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if let Some(request) = paired_preparation_request {
+            return paired_preparation::checked_prepare(
+                device,
+                authority,
+                request,
+                &provisional,
+                encode,
+            );
+        }
+        #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+        if let Some(deadline) = checked_finish_deadline {
+            return paired_finish::checked_prepare(device, authority, deadline, encode);
+        }
+        authority
+            .prepare(device, encode)
             .map_err(|error| ViewerError::Gpu(error.to_string()))
     }
 
@@ -598,6 +854,9 @@ impl Resident {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod ordinary_host_guard_tests;
 
 #[cfg(test)]
 pub(crate) mod retained_tests;

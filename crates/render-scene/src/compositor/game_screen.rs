@@ -1,8 +1,11 @@
 //! Samples a caller-owned game screen in an authored colour pass.
+use std::{cell::RefCell, rc::Rc};
 use worldrunner_render_post::{
     AttachmentView, BuildContext, CopyOutput, CopySource, DrawContext, FeatureDeclaration,
     FeaturePass, FrameError, FrameFeature, PassEntry, PrepareContext, PreparedFeature, ResourceRef,
 };
+
+use super::game_screen_sampling::GameScreenSampling;
 
 const SCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -17,6 +20,7 @@ pub struct GameScreenComposite {
     screen: ResourceRef,
     entry: PassEntry,
     target_format: wgpu::TextureFormat,
+    sampling: Rc<RefCell<GameScreenSampling>>,
 }
 
 impl GameScreenComposite {
@@ -25,7 +29,12 @@ impl GameScreenComposite {
             screen,
             entry,
             target_format,
+            sampling: Rc::new(RefCell::new(GameScreenSampling::new())),
         }
+    }
+
+    pub(super) fn sampling(&self) -> Rc<RefCell<GameScreenSampling>> {
+        self.sampling.clone()
     }
 }
 
@@ -53,6 +62,7 @@ impl FrameFeature for GameScreenComposite {
             copy,
             texture: None,
             source: None,
+            sampling: self.sampling.clone(),
         }))
     }
 }
@@ -62,21 +72,33 @@ struct PreparedScreen {
     copy: CopyOutput,
     texture: Option<wgpu::Texture>,
     source: Option<CopySource>,
+    sampling: Rc<RefCell<GameScreenSampling>>,
 }
 
 impl PreparedFeature for PreparedScreen {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let source = context.resource(self.screen)?;
-        validate_source(source)?;
-        let texture = source.texture();
-        if self.texture.as_ref() != Some(texture) {
-            self.source = Some(
-                self.copy
-                    .source(context.device(), source)
-                    .map_err(|error| copy_error(&error))?,
-            );
-            self.texture = Some(texture.clone());
+        if let Err(error) = validate_source(source) {
+            self.sampling.borrow_mut().preparation_failed();
+            return Err(error);
         }
+        let texture = source.texture();
+        let cached = self.texture.as_ref() == Some(texture);
+        if !cached {
+            let copy_source = match self.copy.source(context.device(), source) {
+                Ok(source) => source,
+                Err(error) => {
+                    self.sampling.borrow_mut().preparation_failed();
+                    return Err(copy_error(&error));
+                }
+            };
+            self.texture = Some(texture.clone());
+            self.source = Some(copy_source);
+        }
+        let bound = self.source.as_mut().expect("source built on cache miss");
+        self.sampling
+            .borrow()
+            .prepared(context, source, bound, cached);
         Ok(())
     }
 
@@ -85,6 +107,26 @@ impl PreparedFeature for PreparedScreen {
             .as_ref()
             .expect("screen prepared before drawing")
             .record(pass);
+    }
+
+    #[cfg(feature = "test-support")]
+    fn draw_stock(
+        &self,
+        context: &DrawContext,
+        draw: worldrunner_render_post::StockDraw<'_, '_, '_>,
+    ) {
+        let source = self
+            .source
+            .as_ref()
+            .expect("screen prepared before drawing");
+        if self.sampling.borrow().is_armed() {
+            let sampling = self.sampling.clone();
+            source.record_stock_observed(draw, move |event| {
+                sampling.borrow().drawn(&event);
+            });
+        } else {
+            draw.draw_unobserved(self, context);
+        }
     }
 }
 

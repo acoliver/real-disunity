@@ -10,6 +10,17 @@
 #[cfg(test)]
 #[path = "retained_budget_tests.rs"]
 mod budget_tests;
+#[path = "retained_driver/capture_offer.rs"]
+mod capture_offer;
+#[cfg(feature = "test-support")]
+#[path = "retained_driver/display_capture.rs"]
+pub(crate) mod display_capture;
+#[cfg(feature = "test-support")]
+pub use display_capture::{
+    DisplayCaptureEvidence, DisplayCompositeReceipt, DisplayDeliveredEvidence,
+    DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState, DisplayStagesEvidence,
+    DisplaySubmittedEvidence,
+};
 #[cfg(test)]
 #[path = "retained_gpu_tests.rs"]
 mod gpu_tests;
@@ -26,6 +37,7 @@ mod screen_tests;
 #[path = "retained_ui_tests.rs"]
 pub(crate) mod ui_tests;
 
+use crate::window_script::CaptureCheck;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -114,6 +126,15 @@ impl PlayerWindow {
     }
 }
 
+/// Raw game screen staging from one submitted retained offscreen packet.
+/// The ticket identifies the submission that fills the image. Enqueue does not guarantee GPU
+/// completion; keep the ticket with the image and check completion before mapping it.
+pub struct TerminalCapture {
+    pub frame: u64,
+    pub ticket: worldrunner_render_gpu::flight::CompletionTicket,
+    pub image: worldrunner_render_program::unity::offscreen::PendingImage,
+}
+
 /// How long a windowless run may go without a frame submitted, and how long a capture may take to
 /// arrive. A software adapter draws a large frame in seconds; a run past this is stuck.
 const STALL_LIMIT: Duration = Duration::from_mins(5);
@@ -163,7 +184,86 @@ pub fn play_player_windowless(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
 ) -> Result<Vec<Capture>, PlayError> {
+    play_player_windowless_inner(
+        prepared,
+        window,
+        None,
+        #[cfg(feature = "test-support")]
+        None,
+    )
+    .map(|run| run.captures)
+}
+
+/// Runs the original selected windowless capture with ordered top-first points: suspect, then control.
+///
+/// # Errors
+/// Returns the ordinary run errors or an error if the selected mapped display capture and its
+/// original offscreen offer cannot be joined.
+#[cfg(feature = "test-support")]
+pub fn play_player_windowless_display_diagnostic(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+    frame: u64,
+    points: [[u32; 2]; 2],
+) -> Result<(Vec<Capture>, TerminalCapture, DisplayCaptureEvidence), PlayError> {
+    let run = play_player_windowless_inner(prepared, window, Some(frame), Some(points))?;
+    let terminal = run.terminal.ok_or_else(|| missing_terminal(frame))?;
+    let display = run.display.ok_or_else(|| {
+        PlayError::Invalid(format!(
+            "display diagnostic for frame {frame} was not delivered"
+        ))
+    })?;
+    Ok((run.captures, terminal, display))
+}
+
+/// Runs a windowless play and returns the terminal GPU submission for one selected frame.
+///
+/// # Errors
+/// As [`play_player_windowless`], and if `frame` is not captured or its terminal packet is not
+/// submitted.
+pub fn play_player_windowless_terminal(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+    frame: u64,
+) -> Result<(Vec<Capture>, TerminalCapture), PlayError> {
+    let run = play_player_windowless_inner(
+        prepared,
+        window,
+        Some(frame),
+        #[cfg(feature = "test-support")]
+        None,
+    )?;
+    let terminal = run.terminal.ok_or_else(|| missing_terminal(frame))?;
+    Ok((run.captures, terminal))
+}
+
+fn missing_terminal(frame: u64) -> PlayError {
+    PlayError::Invalid(format!(
+        "terminal capture for frame {frame} was not delivered"
+    ))
+}
+
+struct WindowlessCaptures {
+    captures: Vec<Capture>,
+    terminal: Option<TerminalCapture>,
+    #[cfg(feature = "test-support")]
+    display: Option<DisplayCaptureEvidence>,
+}
+
+fn play_player_windowless_inner(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+    terminal_frame: Option<u64>,
+    #[cfg(feature = "test-support")] display_points: Option<[[u32; 2]; 2]>,
+) -> Result<WindowlessCaptures, PlayError> {
     window.validate()?;
+    if let Some(frame) = terminal_frame
+        && !window.captured_frames().contains(&frame)
+    {
+        return Err(PlayError::Invalid(format!(
+            "terminal frame {frame} is not among the window's captured frames"
+        )));
+    }
     let mut shared = headless_shared_gpu();
     let options = ViewerOptions {
         render_clock: RenderClock::Fixed(Duration::ZERO),
@@ -178,9 +278,30 @@ pub fn play_player_windowless(
         },
     )?;
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    driver.terminal_frame = terminal_frame;
+    #[cfg(feature = "test-support")]
+    {
+        driver.display_request =
+            display_points.map(|points| crate::window_script::DisplayRequest {
+                points,
+                extent: window.size,
+            });
+    }
     driver.write_frames();
     let ran = run_windowless(viewer, &mut driver, shared);
-    finish(driver, ran)
+    let terminal = driver
+        .script
+        .take_terminal_captures()
+        .into_iter()
+        .find(|capture| Some(capture.frame) == terminal_frame);
+    #[cfg(feature = "test-support")]
+    let display = driver.script.take_display_evidence();
+    finish(driver, ran).map(|captures| WindowlessCaptures {
+        captures,
+        terminal,
+        #[cfg(feature = "test-support")]
+        display,
+    })
 }
 
 /// Runs the windowless session until the script closes it.
@@ -364,6 +485,9 @@ struct PlayerRetainedDriver {
     /// frame no work drew the game's screen by is an error rather than the stock scene, and a
     /// frame the GPU refuses ends the run rather than leaving the last good image to be captured.
     writes_frames: bool,
+    terminal_frame: Option<u64>,
+    #[cfg(feature = "test-support")]
+    display_request: Option<crate::window_script::DisplayRequest>,
 }
 
 impl PlayerRetainedDriver {
@@ -397,6 +521,9 @@ impl PlayerRetainedDriver {
             reported: BTreeSet::new(),
             report_each_frame,
             writes_frames: false,
+            terminal_frame: None,
+            #[cfg(feature = "test-support")]
+            display_request: None,
         })
     }
 
@@ -430,15 +557,15 @@ impl PlayerRetainedDriver {
         let stand_ins = self
             .report_each_frame
             .then(|| self.gpu.report().stand_ins.clone());
-        let shown = self.show_frame(viewer);
+        let shown = self.show_frame(viewer, frame);
         // A run that dies in a later frame still leaves the counts of the frames before it.
         if let Some(before) = stand_ins {
             eprintln!("[gpu] report after frame {frame}");
             self.gpu.report().print(Some(&before));
         }
-        shown?;
+        let check = shown?;
         self.check_refusal(frame)?;
-        self.capture(viewer)
+        self.capture(viewer, frame, check)
     }
 
     /// Ends a run that writes frames at a frame whose work the GPU refused: what the player drew
@@ -465,7 +592,12 @@ impl PlayerRetainedDriver {
     }
 
     /// Asks for the frame just shown when the script keeps it.
-    fn capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+    fn capture(
+        &mut self,
+        viewer: &mut RetainedHost,
+        frame: u64,
+        check: Option<CaptureCheck>,
+    ) -> Result<(), PlayError> {
         if let Some(frame) = self.script.due_capture()
             && self.writes_frames
             && self.gpu.drawn_screen().is_none()
@@ -474,11 +606,32 @@ impl PlayerRetainedDriver {
                 "no screen image after frame {frame}: no work has drawn into the screen yet"
             )));
         }
-        self.script.request_capture(viewer)
+        let checked = self.terminal_frame == Some(frame);
+        if checked && check.is_none() {
+            return Err(PlayError::Invalid(format!(
+                "terminal packet for frame {frame} was not offered"
+            )));
+        }
+        #[cfg(feature = "test-support")]
+        let display = if checked {
+            self.display_request.take()
+        } else {
+            None
+        };
+        self.script.request_capture_checked(
+            viewer,
+            check,
+            #[cfg(feature = "test-support")]
+            display,
+        )
     }
 
     /// Sends the viewer the scene, UI, lights and camera of the frame the game is at.
-    fn show_frame(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+    fn show_frame(
+        &mut self,
+        viewer: &mut RetainedHost,
+        frame: u64,
+    ) -> Result<Option<CaptureCheck>, PlayError> {
         let presentation = self
             .host
             .export_presentation(self.size, FIRST_COVERAGE_TEXTURE)?;
@@ -497,7 +650,7 @@ impl PlayerRetainedDriver {
         );
         // After the meshes are refreshed, as in a headless run, and before the frame's textures
         // and UI go to the viewer, so texels a readback filled this frame show this frame.
-        self.show_screen(viewer)?;
+        let check = self.show_screen(viewer, frame)?;
         let changes = Changes {
             meshes: self.meshes.take_changed(),
             textures: self.player_textures.take_changed(),
@@ -525,7 +678,8 @@ impl PlayerRetainedDriver {
                 .map_err(|error| PlayError::Invalid(error.to_string()))?;
         }
         self.light(viewer)?;
-        self.camera(viewer, presentation.camera_state, !objects.is_empty())
+        self.camera(viewer, presentation.camera_state, !objects.is_empty())?;
+        Ok(check)
     }
 
     /// The screen the UI is drawn over, on the player's device.
@@ -543,17 +697,35 @@ impl PlayerRetainedDriver {
 
     /// Hands the frame's offscreen work to the viewer, which runs it in its next frame, and
     /// offers the game's own frame (the screen texture) for the viewer to show in place of the
-    /// stock scene. The viewer shows it once a frame it submitted wrote it; no frame is read back.
+    /// stock scene. Only the selected terminal capture stages the raw screen.
     /// The offer is made every update so a texture a resize replaced or a screen taken away is
     /// withdrawn at once.
-    fn show_screen(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
-        if let Some(operations) = self.gpu.frame_for_viewer(&mut self.host, self.ui.frame())? {
-            viewer.admit_offscreen(operations);
-        }
+    fn show_screen(
+        &mut self,
+        viewer: &mut RetainedHost,
+        frame: u64,
+    ) -> Result<Option<CaptureCheck>, PlayError> {
+        let terminal = self.terminal_frame == Some(frame);
+        let offer = if terminal {
+            let (operations, image) = self
+                .gpu
+                .frame_for_viewer_with_terminal(&mut self.host, self.ui.frame())?;
+            Some((operations, Some(image)))
+        } else {
+            self.gpu
+                .frame_for_viewer(&mut self.host, self.ui.frame())?
+                .map(|operations| (operations, None))
+        };
+        let check = offer.and_then(|(operations, image)| {
+            let receipt = viewer.admit_offscreen(operations);
+            (self.script.due_capture() == Some(frame))
+                .then(|| capture_offer::check(receipt, image, frame))
+        });
         viewer.show_game_screen(self.gpu.game_screen());
         viewer
             .show_ui_layers(self.gpu.ui_layers())
-            .map_err(|error| PlayError::Invalid(error.to_string()))
+            .map_err(|error| PlayError::Invalid(error.to_string()))?;
+        Ok(check)
     }
 
     /// Offers the viewer the render textures the UI's draws read, as the player's device holds them

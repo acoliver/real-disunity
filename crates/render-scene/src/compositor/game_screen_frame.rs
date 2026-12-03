@@ -8,12 +8,14 @@
 //! The sampling pass is a borrowed feature built once by [`GameScreenPass`], not one registered
 //! on the renderer, so frames that show the stock scene never see it.
 
+#[cfg(feature = "test-support")]
 use super::game_screen_sampling::GameScreenSampling;
 #[cfg(feature = "test-support")]
 use super::game_screen_sampling::SamplingRefusal;
 use super::offscreen::take_offscreen;
 use super::{FrameRenderer, GameScreenComposite};
 use crate::draw::SceneGpu;
+#[cfg(feature = "test-support")]
 use std::{cell::RefCell, rc::Rc};
 #[cfg(feature = "test-support")]
 use worldrunner_render_gpu::submission::SubmissionAuthority;
@@ -31,6 +33,7 @@ pub struct GameScreenPass {
     format: wgpu::TextureFormat,
     declaration: FeatureDeclaration,
     prepared: Box<dyn PreparedFeature>,
+    #[cfg(feature = "test-support")]
     sampling: Rc<RefCell<GameScreenSampling>>,
 }
 
@@ -48,6 +51,7 @@ impl GameScreenPass {
         let targets = renderer.targets();
         let format = targets.scene().texture().format();
         let feature = GameScreenComposite::new(resource, ENTRY, format);
+        #[cfg(feature = "test-support")]
         let sampling = feature.sampling();
         let prepared = feature.build(&BuildContext { device, targets })?;
         Ok(Self {
@@ -55,6 +59,7 @@ impl GameScreenPass {
             format,
             declaration: feature.declare(),
             prepared,
+            #[cfg(feature = "test-support")]
             sampling,
         })
     }
@@ -122,6 +127,7 @@ pub(super) fn encode_game_screen(
         retained,
         color,
     } = frame;
+    #[cfg(feature = "test-support")]
     let sampling = pass.sampling.clone();
     #[cfg(feature = "test-support")]
     let attempt = sampling.borrow().begin_attempt();
@@ -150,6 +156,7 @@ pub(super) fn encode_game_screen(
     {
         screen_view = screen_view.with_retained_contents();
     }
+    #[cfg(feature = "test-support")]
     sampling
         .borrow_mut()
         .begin(encoder, screen, color, retained, renderer.clear_color);

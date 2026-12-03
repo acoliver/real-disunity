@@ -7,6 +7,7 @@ use std::{
 };
 #[cfg(feature = "test-support")]
 use worldrunner_render_gpu::submission::{Publications, SubmissionAuthority, TransactionStatus};
+#[cfg(feature = "test-support")]
 use worldrunner_render_post::{AttachmentView, CopySource, PrepareContext};
 #[cfg(feature = "test-support")]
 use worldrunner_render_post::{StockCopyDraw, StockEncoderWitness};
@@ -409,6 +410,7 @@ impl GameScreenSampling {
         })
     }
 
+    #[cfg(feature = "test-support")]
     pub(crate) fn begin(
         &mut self,
         encoder: &wgpu::CommandEncoder,
@@ -422,6 +424,7 @@ impl GameScreenSampling {
         }
     }
 
+    #[cfg(feature = "test-support")]
     pub(crate) fn prepared(
         &self,
         context: &PrepareContext<'_>,
@@ -434,6 +437,7 @@ impl GameScreenSampling {
         }
     }
 
+    #[cfg(feature = "test-support")]
     pub(crate) fn preparation_failed(&self) {
         if let Some(state) = self.state.borrow_mut().as_mut() {
             state.refuse(SamplingRefusal::Omitted);
@@ -458,35 +462,4 @@ impl GameScreenSampling {
     pub(crate) fn finish(&mut self) -> Option<Result<(), SamplingRefusal>> {
         self.state.get_mut().take().map(SamplingState::finish)
     }
-}
-
-#[cfg(not(feature = "test-support"))]
-pub(crate) struct GameScreenSampling;
-
-#[cfg(not(feature = "test-support"))]
-impl GameScreenSampling {
-    pub(crate) const fn new() -> Self {
-        Self
-    }
-
-    pub(crate) fn begin(
-        &mut self,
-        _: &wgpu::CommandEncoder,
-        _: &wgpu::Texture,
-        _: &AttachmentView,
-        _: bool,
-        _: wgpu::Color,
-    ) {
-    }
-
-    pub(crate) fn prepared(
-        &self,
-        _: &PrepareContext<'_>,
-        _: &AttachmentView,
-        _: &CopySource,
-        _: bool,
-    ) {
-    }
-
-    pub(crate) fn preparation_failed(&self) {}
 }

@@ -2,6 +2,11 @@
 use crate::draw::{SceneGpu, overlay::OverlayGpu, pass_statistics::PassCounter};
 use std::rc::Rc;
 
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+type EncodeResult = Result<(), worldrunner_render_post::PostError>;
+#[cfg(not(all(feature = "test-support", target_os = "linux")))]
+type EncodeResult = ();
+
 struct Pipelines {
     size: [u32; 2],
     format: wgpu::TextureFormat,
@@ -124,7 +129,7 @@ impl OverlayStage {
         #[cfg(all(feature = "test-support", target_os = "linux"))] observation: Option<
             &super::overlay_trace::Encoding,
         >,
-    ) -> Result<(), worldrunner_render_post::PostError> {
+    ) -> EncodeResult {
         let (mut count, mut tested) = Default::default();
         if let Some(geometry) = &self.geometry {
             let pipelines = self.pipeline.as_ref().expect("prepared overlay pipeline");
@@ -172,6 +177,7 @@ impl OverlayStage {
         if let Some(counter) = &self.tested_counter {
             counter.record(tested);
         }
-        Ok(())
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        return Ok(());
     }
 }

@@ -555,12 +555,11 @@ impl FrameRenderer {
         self.chain.encode(encoder, output);
         #[cfg(feature = "test-support")]
         paired_pre::after_chain(encoder, output)?;
-        self.overlay.encode(
-            encoder,
-            output,
-            #[cfg(all(feature = "test-support", target_os = "linux"))]
-            overlay_observation.as_ref(),
-        )?;
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        self.overlay
+            .encode(encoder, output, overlay_observation.as_ref())?;
+        #[cfg(not(all(feature = "test-support", target_os = "linux")))]
+        self.overlay.encode(encoder, output);
         self.chain
             .finish_timing(encoder)
             .map_err(FrameError::from)?;

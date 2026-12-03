@@ -1,10 +1,12 @@
 //! Samples a caller-owned game screen in an authored colour pass.
+#[cfg(feature = "test-support")]
 use std::{cell::RefCell, rc::Rc};
 use worldrunner_render_post::{
     AttachmentView, BuildContext, CopyOutput, CopySource, DrawContext, FeatureDeclaration,
     FeaturePass, FrameError, FrameFeature, PassEntry, PrepareContext, PreparedFeature, ResourceRef,
 };
 
+#[cfg(feature = "test-support")]
 use super::game_screen_sampling::GameScreenSampling;
 
 const SCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -20,6 +22,7 @@ pub struct GameScreenComposite {
     screen: ResourceRef,
     entry: PassEntry,
     target_format: wgpu::TextureFormat,
+    #[cfg(feature = "test-support")]
     sampling: Rc<RefCell<GameScreenSampling>>,
 }
 
@@ -29,10 +32,12 @@ impl GameScreenComposite {
             screen,
             entry,
             target_format,
+            #[cfg(feature = "test-support")]
             sampling: Rc::new(RefCell::new(GameScreenSampling::new())),
         }
     }
 
+    #[cfg(feature = "test-support")]
     pub(super) fn sampling(&self) -> Rc<RefCell<GameScreenSampling>> {
         self.sampling.clone()
     }
@@ -62,6 +67,7 @@ impl FrameFeature for GameScreenComposite {
             copy,
             texture: None,
             source: None,
+            #[cfg(feature = "test-support")]
             sampling: self.sampling.clone(),
         }))
     }
@@ -72,22 +78,27 @@ struct PreparedScreen {
     copy: CopyOutput,
     texture: Option<wgpu::Texture>,
     source: Option<CopySource>,
+    #[cfg(feature = "test-support")]
     sampling: Rc<RefCell<GameScreenSampling>>,
 }
 
 impl PreparedFeature for PreparedScreen {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let source = context.resource(self.screen)?;
+        #[cfg(feature = "test-support")]
         if let Err(error) = validate_source(source) {
             self.sampling.borrow_mut().preparation_failed();
             return Err(error);
         }
+        #[cfg(not(feature = "test-support"))]
+        validate_source(source)?;
         let texture = source.texture();
         let cached = self.texture.as_ref() == Some(texture);
         if !cached {
             let copy_source = match self.copy.source(context.device(), source) {
                 Ok(source) => source,
                 Err(error) => {
+                    #[cfg(feature = "test-support")]
                     self.sampling.borrow_mut().preparation_failed();
                     return Err(copy_error(&error));
                 }
@@ -95,7 +106,9 @@ impl PreparedFeature for PreparedScreen {
             self.texture = Some(texture.clone());
             self.source = Some(copy_source);
         }
+        #[cfg(feature = "test-support")]
         let bound = self.source.as_mut().expect("source built on cache miss");
+        #[cfg(feature = "test-support")]
         self.sampling
             .borrow()
             .prepared(context, source, bound, cached);

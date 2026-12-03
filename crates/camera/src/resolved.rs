@@ -4,7 +4,7 @@
 //! swizzle occurs here. Matrices multiply column vectors, use non-reversed 0..1 depth,
 //! and screen queries use top-left pixel coordinates at continuous pixel edges.
 
-use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
+use glam::{DVec3, DVec4, Mat4, Vec2, Vec3, Vec4};
 
 use crate::{ViewConvention, Viewport};
 
@@ -216,24 +216,29 @@ impl ResolvedView {
         Ok(screen)
     }
 
-    /// Unprojects a continuous screen coordinate and non-reversed raster depth.
+    /// Unprojects continuous top-left pixels, including offscreen positions, using the f64
+    /// query inverse and exact viewport dimensions. Depth is non-reversed and must be in `0..=1`.
+    /// Nonfinite inputs or out-of-range depth return [`ViewError::InvalidScreenPoint`]. A zero
+    /// homogeneous divisor or nonfinite f32 world coordinates return [`ViewError::PointAtInfinity`].
     pub fn screen_to_world(&self, point: Vec3) -> Result<Vec3, ViewError> {
-        if !point.is_finite() || !(0.0..=1.0).contains(&point.z) {
+        if !(0.0..=1.0).contains(&point.z) {
             return Err(ViewError::InvalidScreenPoint);
         }
-        let size = self.viewport_size();
-        let ndc = Vec3::new(
-            2.0 * point.x / size.x - 1.0,
-            1.0 - 2.0 * point.y / size.y,
-            point.z,
-        );
-        // Authored finite far planes can exceed the depth precision of an f32 inverse.
-        let clip = self.query_inverse * ndc.as_dvec3().extend(1.0);
-        let point = (clip.truncate() / clip.w).as_vec3();
-        if clip.w == 0.0 || !point.is_finite() {
-            return Err(ViewError::PointAtInfinity);
+        let near_h = self.query_near_homogeneous(point.truncate())?;
+        query_world_point(near_h + f64::from(point.z) * self.query_inverse.z_axis)
+    }
+
+    fn query_near_homogeneous(&self, pixel: Vec2) -> Result<DVec4, ViewError> {
+        if !pixel.is_finite() {
+            return Err(ViewError::InvalidScreenPoint);
         }
-        Ok(point)
+        let ndc = DVec4::new(
+            2.0 * f64::from(pixel.x) / f64::from(self.viewport.width) - 1.0,
+            1.0 - 2.0 * f64::from(pixel.y) / f64::from(self.viewport.height),
+            0.0,
+            1.0,
+        );
+        Ok(self.query_inverse * ndc)
     }
 
     /// Tests all six homogeneous clip planes, rejecting nonfinite points.
@@ -247,11 +252,28 @@ impl ResolvedView {
             && clip.z <= clip.w
     }
 
-    /// Builds a forward ray originating on the near plane for either lens family.
+    /// Builds a unit ray originating on the near plane for either lens family.
+    /// Its direction follows far minus near, even for offscreen pixels whose endpoints have
+    /// opposite homogeneous divisor signs. It is computed before rounding the endpoints to f32,
+    /// so finite endpoints that round to the same point can still define a ray.
+    /// Nonfinite pixels return [`ViewError::InvalidScreenPoint`]. Either endpoint having a zero
+    /// homogeneous divisor or nonfinite f32 world coordinates returns [`ViewError::PointAtInfinity`],
+    /// as does an undefined direction.
     pub fn screen_ray(&self, pixel: Vec2) -> Result<ScreenRay, ViewError> {
-        let origin_meters = self.screen_to_world(pixel.extend(0.0))?;
-        let far = self.screen_to_world(pixel.extend(1.0))?;
-        let direction = (far.as_dvec3() - origin_meters.as_dvec3())
+        let near_h = self.query_near_homogeneous(pixel)?;
+        let depth_axis = self.query_inverse.z_axis;
+        let far_h = near_h + depth_axis;
+        // Expand far minus near over the common denominator near_h.w * far_h.w.
+        // Using the depth axis directly cancels the shared near term before rounding.
+        let numerator = depth_axis.truncate() * near_h.w - near_h.truncate() * depth_axis.w;
+        let origin_meters = query_world_point(near_h)?;
+        query_world_point(far_h)?;
+        let oriented = if near_h.w.is_sign_negative() == far_h.w.is_sign_negative() {
+            numerator
+        } else {
+            -numerator
+        };
+        let direction = oriented
             .try_normalize()
             .ok_or(ViewError::PointAtInfinity)?
             .as_vec3();
@@ -263,11 +285,19 @@ impl ResolvedView {
 
     #[expect(
         clippy::cast_precision_loss,
-        reason = "pixel queries use the same f32 precision as GPU rasterization"
+        reason = "raster projection and offsets use f32 viewport dimensions"
     )]
     fn viewport_size(&self) -> Vec2 {
         Vec2::new(self.viewport.width as f32, self.viewport.height as f32)
     }
+}
+
+fn query_world_point(point_h: DVec4) -> Result<Vec3, ViewError> {
+    let point = (point_h.truncate() / point_h.w).as_vec3();
+    if point_h.w == 0.0 || !point.is_finite() {
+        return Err(ViewError::PointAtInfinity);
+    }
+    Ok(point)
 }
 
 /// A unit world-space ray whose origin lies on the resolved near plane.

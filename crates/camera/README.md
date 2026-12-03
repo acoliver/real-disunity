@@ -20,7 +20,7 @@ Matrices multiply glam column vectors. Depth is non-reversed zero-to-one: near m
 | --- | --- |
 | `view_matrix` | World to the selected raster view space. Right-handed forward is -Z; DirectX-left-handed forward is +Z. |
 | `projection_matrix` | Raster view to homogeneous clip space. |
-| `view_projection_matrix` | World to clip, also used by all screen queries and point-frustum tests. |
+| `view_projection_matrix` | Single-precision world to clip, used by forward projection and point-frustum tests. |
 | `inverse_view_projection_matrix` | Inverse of the actual single-precision raster VP. |
 | `reconstruction_view_matrix` | Right-handed world-to-view affine matrix for either raster convention. |
 | `reconstruction_projection_matrix` | Projection paired with that right-handed reconstruction view. The left-handed raster convention mirrors clip X. |
@@ -28,13 +28,19 @@ Matrices multiply glam column vectors. Depth is non-reversed zero-to-one: near m
 
 Use both reconstruction matrices from the same `ResolvedView`. Combining a left-handed raster projection with its right-handed reconstruction view gives incorrect depth. `ViewHandedness::reconstruction_projection` builds the reconstruction projection from a right-handed projection; `ResolvedView` uses it, and callers holding their own matrices can use it directly.
 
-Camera construction uses f64 inputs and intermediate view/projection arithmetic, followed by f32 GPU matrices. VP is narrowed after multiplication; multiplying its separately narrowed view/projection matrices can differ by floating-point rounding. The inverse is computed from the exposed raster VP, so queries invert the matrix actually submitted for rasterization. Resolution rejects nonfinite matrices, singular inverses and clip volumes whose near/far corners become infinite at GPU precision.
+Camera construction uses f64 inputs and intermediate view/projection arithmetic, followed by f32 GPU matrices. VP is narrowed after multiplication; multiplying its separately narrowed view/projection matrices can differ by floating-point rounding.
+Inverse screen queries use a separate f64 inverse. Resolution inverts the f64 VP; `with_raster_sample` rebuilds the query inverse from the widened, shifted raster VP and uses the output viewport for screen queries.
+Resolution rejects nonfinite matrices, singular inverses and clip volumes whose near/far corners become infinite at GPU precision.
 
 ## Screen queries
 
 `world_to_screen` returns continuous top-left pixel coordinates and raster depth. Coordinates describe pixel edges; the centre of pixel `(x, y)` is `(x + 0.5, y + 0.5)`. Projection permits finite points outside the viewport/frustum and reports homogeneous or pixel-coordinate overflow. It does not establish visibility or occlusion.
 
-`screen_to_world` accepts finite continuous coordinates, including positions outside the viewport, with depth in `0..=1`. `contains_point` tests the six homogeneous clip planes. `screen_ray` unprojects the near/far planes and returns a unit forward ray originating on the near plane for either lens. Ray normalization and plane intersection use f64 intermediates so representable f32 clip distances and finite nonzero plane-normal scales do not overflow or underflow during normalization. `ScreenRay::intersect_plane` rejects parallel rays, nonfinite geometry and intersections behind the ray origin.
+`screen_to_world` accepts finite continuous coordinates, including positions outside the viewport, with depth in `0..=1`. It converts pixels to normalized device coordinates in f64 using the exact integer viewport dimensions, applies the f64 query inverse, and returns f32 world coordinates. Nonfinite inputs or out-of-range depth return `InvalidScreenPoint`. A zero homogeneous divisor or nonfinite f32 world coordinates return `PointAtInfinity`. `contains_point` tests the six homogeneous clip planes.
+
+`screen_ray` returns an f32 near-plane origin and a unit direction for either lens. It computes the direction in f64 from the homogeneous inverse before rounding to f32, so finite endpoints that round to the same point can still define a ray. The direction follows far minus near, including offscreen pixels whose endpoints have opposite homogeneous divisor signs. Nonfinite pixels return `InvalidScreenPoint`. Both endpoints must pass the same checks as `screen_to_world`; an undefined direction also returns `PointAtInfinity`.
+
+`ScreenRay::intersect_plane` uses f64 intermediates so finite nonzero f32 plane-normal scales do not overflow or underflow during normalization. It rejects parallel rays, nonfinite geometry and intersections behind the ray origin.
 
 ## Segment queries
 

@@ -63,6 +63,8 @@ pub enum RunError<E> {
     Start(RecorderError),
 }
 
+type RecordResult<T, E> = Result<(T, Result<Vec<Event>, RecorderError>), RunError<E>>;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Event {
     pub token: EmissionToken,
@@ -333,7 +335,7 @@ fn authenticate_bound(
         active.borrow().as_ref().is_some_and(|active_scope| {
             active_scope.scope == scope
                 && active_scope.encoder == encoder
-                && std::rc::Rc::as_ptr(&active_scope.state.failure) == failure as *const _
+                && std::ptr::eq(std::rc::Rc::as_ptr(&active_scope.state.failure), failure)
         })
     });
     if !active {
@@ -452,7 +454,7 @@ fn authenticate_context(
         active.as_ref().is_some_and(|active_scope| {
             active_scope.scope == scope
                 && active_scope.encoder == encoder_id
-                && std::rc::Rc::as_ptr(&active_scope.state.failure) == failure as *const _
+                && std::ptr::eq(std::rc::Rc::as_ptr(&active_scope.state.failure), failure)
         })
     });
     if !active {
@@ -480,7 +482,6 @@ fn authenticate_context(
         {
             Ok(())
         }
-        Err(_) => fail(failure, RecorderError::ForeignTransaction),
         _ => fail(failure, RecorderError::ForeignTransaction),
     }
 }
@@ -523,7 +524,7 @@ pub fn record<T, E>(
     encoder: &mut wgpu::CommandEncoder,
     max_events: usize,
     body: impl FnOnce(&mut wgpu::CommandEncoder, &mut Recorder) -> Result<T, E>,
-) -> Result<(T, Result<Vec<Event>, RecorderError>), RunError<E>> {
+) -> RecordResult<T, E> {
     let nested = ACTIVE_SCOPE.with(|active| {
         let active = active.borrow();
         if let Some(outer_scope) = active.as_ref() {
@@ -574,7 +575,7 @@ pub fn record<T, E>(
             scope,
             encoder: encoder_id,
             state,
-        })
+        });
     });
     let _guard = ScopeGuard {
         scope,

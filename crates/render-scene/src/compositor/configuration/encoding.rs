@@ -188,6 +188,27 @@ impl ConfiguredFrameRenderer {
         self.state.current().dropped_timing_frames()
     }
 }
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+type OverlayOwnerSnapshot = Option<(
+    usize,
+    bool,
+    Option<crate::dynamic::StandInProvenance>,
+    [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
+    (
+        wgpu::Texture,
+        wgpu::TextureView,
+        wgpu::Texture,
+        wgpu::Sampler,
+        super::super::overlay_trace::SamplerCreation,
+    ),
+    wgpu::BindGroup,
+    wgpu::BindGroup,
+    wgpu::RenderPipeline,
+    wgpu::Buffer,
+    wgpu::TextureView,
+    wgpu::Texture,
+)>;
+
 impl FrameEncoding<'_> {
     /// Captures the live staged overlay owner state before presentation encoding.
     #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -195,25 +216,7 @@ impl FrameEncoding<'_> {
         &self,
         layer_slot: usize,
         output: &wgpu::TextureView,
-    ) -> Option<(
-        usize,
-        bool,
-        Option<crate::dynamic::StandInProvenance>,
-        [(wgpu::Texture, wgpu::TextureView, wgpu::Sampler); 2],
-        (
-            wgpu::Texture,
-            wgpu::TextureView,
-            wgpu::Texture,
-            wgpu::Sampler,
-            super::super::overlay_trace::SamplerCreation,
-        ),
-        wgpu::BindGroup,
-        wgpu::BindGroup,
-        wgpu::RenderPipeline,
-        wgpu::Buffer,
-        wgpu::TextureView,
-        wgpu::Texture,
-    )> {
+    ) -> OverlayOwnerSnapshot {
         self.0.overlay_owner_snapshot(layer_slot, output)
     }
 

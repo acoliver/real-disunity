@@ -37,7 +37,6 @@ mod screen_tests;
 #[path = "retained_ui_tests.rs"]
 pub(crate) mod ui_tests;
 
-use crate::window_script::CaptureCheck;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -47,6 +46,9 @@ use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_render_plan::{
     SceneCamera, SceneMesh, SceneTexture, SceneValidationError, simulation::SpriteTextures,
 };
+#[cfg(feature = "test-support")]
+use worldrunner_render_program::unity::offscreen::producer::{CheckedProducer, ProducerRefusal};
+use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::PendingImage};
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
@@ -56,6 +58,8 @@ use worldrunner_scene_viewer::{
 };
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
+#[cfg(feature = "test-support")]
+use crate::offscreen::{AdaptProducerError, AuthoredProducerRequest};
 use crate::{
     PlayError, PreparedPlayer,
     camera_start::CameraStart,
@@ -70,7 +74,7 @@ use crate::{
     scene_light::{CameraPublication, SceneLighting},
     scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
     scene_transform::orbit_limits,
-    window_script::{Turn, WindowScript},
+    window_script::{CaptureCheck, CheckedCapture, Turn, WindowScript},
 };
 
 const LEFT_HANDED: ViewConvention = ViewConvention {
@@ -133,6 +137,22 @@ pub struct TerminalCapture {
     pub frame: u64,
     pub ticket: worldrunner_render_gpu::flight::CompletionTicket,
     pub image: worldrunner_render_program::unity::offscreen::PendingImage,
+}
+
+/// What the selected authored-producer check established for the original terminal submission.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub enum AuthoredProducerOutcome {
+    /// The renderer checked the selected producer against the admitted operations.
+    Checked(CheckedProducer),
+    /// Play could not locate or adapt the selected writer in the original host work.
+    AdaptRefused(AdaptProducerError),
+    /// The renderer could not prove the selected writer in the admitted operations.
+    ProducerRefused(ProducerRefusal),
+    /// The selected capture did not carry an observation result.
+    MissingObservation,
+    /// The selected producer observation had not settled when the capture was released.
+    UnsettledObservation,
 }
 
 /// How long a windowless run may go without a frame submitted, and how long a capture may take to
@@ -206,14 +226,19 @@ pub fn play_player_windowless_display_diagnostic(
     frame: u64,
     points: [[u32; 2]; 2],
 ) -> Result<(Vec<Capture>, TerminalCapture, DisplayCaptureEvidence), PlayError> {
-    let run = play_player_windowless_inner(prepared, window, Some(frame), Some(points))?;
+    let run = play_player_windowless_inner(
+        prepared,
+        window,
+        Some(frame),
+        Some(WindowlessDiagnostic::Display(points)),
+    )?;
     let terminal = run.terminal.ok_or_else(|| missing_terminal(frame))?;
     let display = run.display.ok_or_else(|| {
         PlayError::Invalid(format!(
             "display diagnostic for frame {frame} was not delivered"
         ))
     })?;
-    Ok((run.captures, terminal, display))
+    Ok((run.captures, terminal.terminal, display))
 }
 
 /// Runs a windowless play and returns the terminal GPU submission for one selected frame.
@@ -234,7 +259,33 @@ pub fn play_player_windowless_terminal(
         None,
     )?;
     let terminal = run.terminal.ok_or_else(|| missing_terminal(frame))?;
-    Ok((run.captures, terminal))
+    Ok((run.captures, terminal.terminal))
+}
+
+/// Runs the ordinary windowless captures and checks an authored producer on `frame`.
+/// `request` selects work from that captured frame's original host snapshot.
+/// The outcome is released with the original terminal capture after its receipt is enqueued.
+/// This does not guarantee GPU completion.
+///
+/// # Errors
+/// Returns the ordinary terminal capture errors.
+#[cfg(feature = "test-support")]
+pub fn play_player_windowless_authored_producer(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+    frame: u64,
+    request: &AuthoredProducerRequest,
+) -> Result<(Vec<Capture>, TerminalCapture, AuthoredProducerOutcome), PlayError> {
+    let run = play_player_windowless_inner(
+        prepared,
+        window,
+        Some(frame),
+        Some(WindowlessDiagnostic::Producer(request)),
+    )?;
+    let original = run
+        .terminal
+        .map(|capture| (capture.terminal, capture.producer));
+    capture_offer::finalize_selected_capture(run.captures, Ok(original), frame)
 }
 
 fn missing_terminal(frame: u64) -> PlayError {
@@ -245,16 +296,23 @@ fn missing_terminal(frame: u64) -> PlayError {
 
 struct WindowlessCaptures {
     captures: Vec<Capture>,
-    terminal: Option<TerminalCapture>,
+    terminal: Option<CheckedCapture>,
     #[cfg(feature = "test-support")]
     display: Option<DisplayCaptureEvidence>,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy)]
+enum WindowlessDiagnostic<'a> {
+    Display([[u32; 2]; 2]),
+    Producer(&'a AuthoredProducerRequest),
 }
 
 fn play_player_windowless_inner(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
     terminal_frame: Option<u64>,
-    #[cfg(feature = "test-support")] display_points: Option<[[u32; 2]; 2]>,
+    #[cfg(feature = "test-support")] diagnostic: Option<WindowlessDiagnostic<'_>>,
 ) -> Result<WindowlessCaptures, PlayError> {
     window.validate()?;
     if let Some(frame) = terminal_frame
@@ -280,12 +338,17 @@ fn play_player_windowless_inner(
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
     driver.terminal_frame = terminal_frame;
     #[cfg(feature = "test-support")]
-    {
-        driver.display_request =
-            display_points.map(|points| crate::window_script::DisplayRequest {
+    match diagnostic {
+        Some(WindowlessDiagnostic::Display(points)) => {
+            driver.display_request = Some(crate::window_script::DisplayRequest {
                 points,
                 extent: window.size,
             });
+        }
+        Some(WindowlessDiagnostic::Producer(request)) => {
+            driver.producer_request = Some(request.clone());
+        }
+        None => {}
     }
     driver.write_frames();
     let ran = run_windowless(viewer, &mut driver, shared);
@@ -293,7 +356,7 @@ fn play_player_windowless_inner(
         .script
         .take_terminal_captures()
         .into_iter()
-        .find(|capture| Some(capture.frame) == terminal_frame);
+        .find(|capture| Some(capture.terminal.frame) == terminal_frame);
     #[cfg(feature = "test-support")]
     let display = driver.script.take_display_evidence();
     finish(driver, ran).map(|captures| WindowlessCaptures {
@@ -459,6 +522,13 @@ impl FrameContent for Content<'_> {
     }
 }
 
+struct ScreenOffer {
+    operations: PendingOffscreen,
+    image: Option<PendingImage>,
+    #[cfg(feature = "test-support")]
+    producer: Option<capture_offer::PendingProducer>,
+}
+
 struct PlayerRetainedDriver {
     host: DisunityHost,
     /// The device the window's offscreen work runs on. Declared after `host` so the host is
@@ -488,6 +558,8 @@ struct PlayerRetainedDriver {
     terminal_frame: Option<u64>,
     #[cfg(feature = "test-support")]
     display_request: Option<crate::window_script::DisplayRequest>,
+    #[cfg(feature = "test-support")]
+    producer_request: Option<AuthoredProducerRequest>,
 }
 
 impl PlayerRetainedDriver {
@@ -524,6 +596,8 @@ impl PlayerRetainedDriver {
             terminal_frame: None,
             #[cfg(feature = "test-support")]
             display_request: None,
+            #[cfg(feature = "test-support")]
+            producer_request: None,
         })
     }
 
@@ -705,27 +779,58 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
-        let terminal = self.terminal_frame == Some(frame);
-        let offer = if terminal {
-            let (operations, image) = self
-                .gpu
-                .frame_for_viewer_with_terminal(&mut self.host, self.ui.frame())?;
-            Some((operations, Some(image)))
-        } else {
-            self.gpu
-                .frame_for_viewer(&mut self.host, self.ui.frame())?
-                .map(|operations| (operations, None))
-        };
-        let check = offer.and_then(|(operations, image)| {
-            let receipt = viewer.admit_offscreen(operations);
-            (self.script.due_capture() == Some(frame))
-                .then(|| capture_offer::check(receipt, image, frame))
+        let check = self.screen_offer(frame)?.and_then(|offer| {
+            let receipt = viewer.admit_offscreen(offer.operations);
+            (self.script.due_capture() == Some(frame)).then(|| {
+                capture_offer::check(
+                    receipt,
+                    offer.image,
+                    frame,
+                    #[cfg(feature = "test-support")]
+                    offer.producer,
+                )
+            })
         });
         viewer.show_game_screen(self.gpu.game_screen());
         viewer
             .show_ui_layers(self.gpu.ui_layers())
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
         Ok(check)
+    }
+
+    fn screen_offer(&mut self, frame: u64) -> Result<Option<ScreenOffer>, PlayError> {
+        let ui = self.ui.frame();
+        if self.terminal_frame != Some(frame) {
+            return Ok(self
+                .gpu
+                .frame_for_viewer(&mut self.host, ui)?
+                .map(|operations| ScreenOffer {
+                    operations,
+                    image: None,
+                    #[cfg(feature = "test-support")]
+                    producer: None,
+                }));
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(request) = &self.producer_request {
+            let (operations, image, producer) =
+                self.gpu
+                    .frame_for_viewer_with_terminal_producer(&mut self.host, ui, request)?;
+            return Ok(Some(ScreenOffer {
+                operations,
+                image: Some(image),
+                producer,
+            }));
+        }
+        let (operations, image) = self
+            .gpu
+            .frame_for_viewer_with_terminal(&mut self.host, ui)?;
+        Ok(Some(ScreenOffer {
+            operations,
+            image: Some(image),
+            #[cfg(feature = "test-support")]
+            producer: None,
+        }))
     }
 
     /// Offers the viewer the render textures the UI's draws read, as the player's device holds them

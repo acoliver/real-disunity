@@ -8,6 +8,7 @@ const COPY_GROUP: u32 = 0;
 const COPY_BINDING: u32 = 0;
 const COPY_VERTICES: Range<u32> = 0..3;
 const COPY_INSTANCES: Range<u32> = 0..1;
+type CopyObserver = std::rc::Rc<dyn Fn(&CopySource)>;
 
 use crate::{
     FrameTargets, FullscreenDescriptor, PostError, Resources, Stage, StageFactory, StageSet,
@@ -62,7 +63,7 @@ pub struct CopySource {
     group: wgpu::BindGroup,
     bottom_first: bool,
     observed_binding: Option<ObservedBinding>,
-    observer: Option<std::rc::Rc<dyn Fn(&Self)>>,
+    observer: Option<CopyObserver>,
 }
 
 #[derive(Clone)]

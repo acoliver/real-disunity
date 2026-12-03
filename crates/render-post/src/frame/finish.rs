@@ -57,7 +57,7 @@ impl PrepareContext<'_> {
                             Work::Compute(compute) => compute.record(&mut pass)?,
                             work => {
                                 drop(pass);
-                                record_boundary(self.encoder, work, &mut retained)?;
+                                record_boundary(self.encoder, &work, &mut retained)?;
                                 staged = rest;
                                 continue 'runs;
                             }
@@ -66,7 +66,7 @@ impl PrepareContext<'_> {
                     // The final run is exhausted; drop the iterator before the pass.
                     break;
                 }
-                work => record_boundary(self.encoder, work, &mut retained)?,
+                work => record_boundary(self.encoder, &work, &mut retained)?,
             }
             staged = rest;
         }
@@ -141,10 +141,10 @@ impl<'a> Work<'a> {
 
 fn record_boundary(
     encoder: &mut wgpu::CommandEncoder,
-    work: Work<'_>,
+    work: &Work<'_>,
     retained: &mut Vec<wgpu::Buffer>,
 ) -> Result<(), FrameError> {
-    match work {
+    match *work {
         Work::Copy {
             source,
             destination,

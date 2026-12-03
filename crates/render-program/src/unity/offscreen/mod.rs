@@ -29,6 +29,7 @@ mod pass_report;
 mod plan;
 mod probe;
 mod procedural;
+pub mod producer;
 mod raster;
 mod readback;
 mod resample;
@@ -66,11 +67,18 @@ use constants_plan::{ConstantsLimits, ConstantsPlan};
 use counts::DrawCounts;
 use defaults::DefaultBuffers;
 use finish::Finish;
-use frame::{Mesh, OffscreenFrame, SourceTexture};
+use frame::{Mesh, OffscreenFrame, Record, SourceTexture};
 use meshes::MeshTable;
 use plan::{ProgramEntry, Services};
 use textures::TextureTable;
 use tracker::Tracker;
+
+type PlannedRecords = (
+    Vec<steps::Step>,
+    Vec<readback::TapRead>,
+    Vec<ResourceUse>,
+    Option<std::ops::Range<usize>>,
+);
 
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
@@ -82,6 +90,11 @@ pub use operations::{
 pub use probe::{
     CONSTANT_COLOR, CameraProbe, ClipCounts, MemberOrigin, Origin, PassSetup, ProgramProbe,
     SampledTexture, StateVariant, TriangleCounts,
+};
+pub use producer::{
+    AuthoredProducer, Backing, CheckedProducer, ColorCell, ColorOutput, ColorSlotFact, FirstEvent,
+    FirstEventKind, OperationFact, OperationWork, ProducerObservation, ProducerRefusal,
+    ResolveProducerError, ResolvedProducer, resolve_authored_producer,
 };
 #[cfg(feature = "test-support")]
 pub use readback::{PairedAtlas, PairedAtlasError};
@@ -114,6 +127,14 @@ pub struct OffscreenState {
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
 /// than this is uploaded in several buffers.
 const CONSTANTS_CHUNK: u64 = 32 << 20;
+
+struct AssemblyStorage {
+    tracker: Tracker,
+    constants: ConstantsPlan,
+    missing: BTreeSet<String>,
+    counts: DrawCounts,
+    shares: Vec<Arc<Reservation>>,
+}
 
 impl OffscreenState {
     #[must_use]
@@ -333,6 +354,7 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
+        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
         if !arena.belongs_to(runtime) {
             return Err(OffscreenError::from(ProgramError::ForeignArena).into());
@@ -350,53 +372,29 @@ impl OffscreenState {
             .device()
             .limits()
             .min_uniform_buffer_offset_alignment;
-        let mut tracker = Tracker::new(arena.lease());
-        let mut constants = ConstantsPlan::new(alignment, self.constants_limits(runtime));
-        let mut missing = BTreeSet::new();
-        let mut counts = DrawCounts::default();
-        let mut shares = Vec::new();
-        let (steps, taps, reads) = {
-            let mut services = Services {
-                runtime: &mut *runtime,
-                shaders: &mut self.shaders,
-                programs: &mut self.programs,
-                samplers: &mut self.samplers,
-                resample: &mut self.resample,
-                textures: &self.textures,
-                meshes: &self.meshes,
-                undeclared_textures: frame.undeclared_textures,
-                defaults,
-                tracker: &mut tracker,
-                constants: &mut constants,
-                missing: &mut missing,
-                counts: &mut counts,
-                shares: &mut shares,
-                probing: false,
-                constant_fragment: false,
-            };
-            // A 3D texture is for kernels; only a record that names it is refused.
-            for spec in &frame.render_textures {
-                if !spec.dimension.is_volume() {
-                    services.import(spec.id)?;
-                }
-            }
-            let (steps, taps) = steps::plan_steps(&mut services, frame)?;
-            (steps, taps, later_reads(&mut services, frame)?)
+        let mut assembly = AssemblyStorage {
+            tracker: Tracker::new(arena.lease()),
+            constants: ConstantsPlan::new(alignment, self.constants_limits(runtime)),
+            missing: BTreeSet::new(),
+            counts: DrawCounts::default(),
+            shares: Vec::new(),
         };
-        let (blocks, shared_blocks) = constants.block_counts();
-        let constants_use = ConstantsUse {
-            buffers: constants.chunks().len(),
-            bytes: constants.total_bytes(),
-            largest: constants.chunks().iter().map(Vec::len).max().unwrap_or(0) as u64,
-            blocks,
-            shared: shared_blocks,
-        };
+        let (steps, taps, reads, selected_range) =
+            self.plan_records(runtime, frame, defaults, selected.as_ref(), &mut assembly)?;
+        let AssemblyStorage {
+            mut tracker,
+            constants,
+            missing,
+            counts,
+            mut shares,
+        } = assembly;
+        let constants_use = constants_use(&constants);
         let planned_draws = steps.iter().map(steps::Step::planned_draws).sum();
         let mut operations = Vec::new();
         let mut constants_keys = Vec::new();
-        for (key, upload) in
-            self.upload_constants(runtime, &mut tracker, &constants, &mut shares)?
-        {
+        let uploads = self.upload_constants(runtime, &mut tracker, &constants, &mut shares)?;
+        let upload_count = uploads.len();
+        for (key, upload) in uploads {
             constants_keys.push(key);
             operations.push(upload);
         }
@@ -407,6 +405,14 @@ impl OffscreenState {
             constants: constants_keys,
         };
         operations.extend(finish.operations(steps)?);
+        let producer = make_producer_plan(
+            selected,
+            selected_range,
+            upload_count,
+            frame,
+            &operations,
+            &tracker,
+        );
         let written = tracker.written_textures();
         #[cfg(feature = "test-support")]
         let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
@@ -428,10 +434,56 @@ impl OffscreenState {
             taps,
             terminal: None,
             terminal_image: None,
+            producer,
             #[cfg(feature = "test-support")]
             original_roster,
         };
         Ok((operations, written))
+    }
+
+    fn plan_records(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        frame: &OffscreenFrame,
+        defaults: DefaultBuffers,
+        selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
+        storage: &mut AssemblyStorage,
+    ) -> Result<PlannedRecords, Refusal> {
+        let mut services = Services {
+            runtime,
+            shaders: &mut self.shaders,
+            programs: &mut self.programs,
+            samplers: &mut self.samplers,
+            resample: &mut self.resample,
+            textures: &self.textures,
+            meshes: &self.meshes,
+            undeclared_textures: frame.undeclared_textures,
+            defaults,
+            tracker: &mut storage.tracker,
+            constants: &mut storage.constants,
+            missing: &mut storage.missing,
+            counts: &mut storage.counts,
+            shares: &mut storage.shares,
+            probing: false,
+            constant_fragment: false,
+        };
+        // A 3D texture is for kernels; only a record that names it is refused.
+        for spec in &frame.render_textures {
+            if !spec.dimension.is_volume() {
+                services.import(spec.id)?;
+            }
+        }
+        let (steps, taps, selected_range) = steps::plan_steps(
+            &mut services,
+            frame,
+            selected.map(|(producer, _)| producer.record_index),
+        )?;
+        Ok((
+            steps,
+            taps,
+            later_reads(&mut services, frame)?,
+            selected_range,
+        ))
     }
 
     /// What the frame's constants must stay within: a block fits a uniform binding, a chunk fits a
@@ -538,6 +590,102 @@ impl OffscreenState {
         }
         Ok(handle)
     }
+}
+fn constants_use(plan: &ConstantsPlan) -> ConstantsUse {
+    let (blocks, shared) = plan.block_counts();
+    ConstantsUse {
+        buffers: plan.chunks().len(),
+        bytes: plan.total_bytes(),
+        largest: plan.chunks().iter().map(Vec::len).max().unwrap_or(0) as u64,
+        blocks,
+        shared,
+    }
+}
+
+fn make_producer_plan(
+    selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+    selected_steps: Option<std::ops::Range<usize>>,
+    upload_count: usize,
+    frame: &OffscreenFrame,
+    operations: &[TypedOperation],
+    tracker: &Tracker,
+) -> Option<producer::ProducerPlan> {
+    selected.map(|(selected, observation)| {
+        let steps = selected_steps.unwrap_or(0..0);
+        let original_indices = steps.start + upload_count..steps.end + upload_count;
+        let expected = producer_backing(tracker, selected);
+        let slots_proven =
+            producer_slots_proven(frame, selected, &original_indices, operations, tracker);
+        producer::ProducerPlan::new(
+            selected,
+            original_indices,
+            expected,
+            slots_proven,
+            observation,
+        )
+    })
+}
+
+fn producer_backing(
+    tracker: &Tracker,
+    selected: AuthoredProducer,
+) -> Option<(Backing, wgpu::Texture)> {
+    let imported = tracker.imported(selected.output.texture)?;
+    let color = imported.color?;
+    if imported.primary != color {
+        return None;
+    }
+    let texture = tracker.primary_texture(selected.output.texture)?.clone();
+    Some((
+        Backing {
+            allocation_id: color.id(),
+            generation: color.generation(),
+        },
+        texture,
+    ))
+}
+
+fn producer_slots_proven(
+    frame: &OffscreenFrame,
+    selected: AuthoredProducer,
+    original_indices: &std::ops::Range<usize>,
+    operations: &[TypedOperation],
+    tracker: &Tracker,
+) -> bool {
+    let Some(Record::Draws(list)) = frame.records.get(selected.record_index) else {
+        return false;
+    };
+    let slot = selected.output.slot;
+    let Some(expected) = list.target.colors.get(slot) else {
+        return false;
+    };
+    if expected.texture != selected.output.texture || expected.mip != selected.output.mip {
+        return false;
+    }
+    !original_indices.is_empty()
+        && original_indices.clone().all(|operation_index| {
+            let Some(TypedWork::Draws { pass, .. }) = operations
+                .get(operation_index)
+                .map(|operation| &operation.work)
+            else {
+                return false;
+            };
+            list.target.colors[..=slot]
+                .iter()
+                .enumerate()
+                .all(|(position, input)| {
+                    let Some(Some(color)) = pass.colors.get(position) else {
+                        return false;
+                    };
+                    let Some(imported) = tracker.imported(input.texture) else {
+                        return false;
+                    };
+                    input.mip == color.view.range().mips.start
+                        && imported.color == Some(color.view.allocation())
+                        && tracker.primary_texture(input.texture)
+                            == Some(color.view.view().texture())
+                })
+        })
 }
 
 /// The sampled reads of the ranges the host names, at the versions the frame leaves them.

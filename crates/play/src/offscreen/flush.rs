@@ -36,10 +36,11 @@ use worldrunner_render_program::unity::offscreen::{
 };
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, OffscreenWork};
 
-use super::adapter::{OffscreenAdapter, Settling, build, build_terminal};
+use super::AuthoredProducerRequest;
+use super::adapter::{BuiltOperations, OffscreenAdapter, Settling, build, build_terminal};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared, nonzero_words};
-use super::frame::{Adapted, Reclaimed, Report, is_test_render};
+use super::frame::{Adapted, ProducerSelection, Reclaimed, Report, is_test_render};
 use super::ids;
 use super::pass_notes;
 use super::pixels::{self, Copied, PixelAnswer, Wanted};
@@ -183,6 +184,13 @@ fn refuse_read(report: &mut Report, reason: &str) {
         .pixel_reads_refused
         .entry(reason.to_owned())
         .or_default() += 1;
+}
+
+pub(crate) type FrameBuild = (Option<BuiltOperations>, Report);
+
+enum FrameGoal<'a> {
+    Ordinary(&'a [crate::TargetRead]),
+    Terminal(Option<ProducerSelection<'a>>),
 }
 
 /// The player's side of a device: its runtime, arena, state and adapters.
@@ -416,7 +424,8 @@ impl OffscreenHost {
         settling: Settling,
         reads: &[crate::TargetRead],
     ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
-        self.build_frame(snapshot, assets, settling, reads, false)
+        self.build_frame(snapshot, assets, settling, FrameGoal::Ordinary(reads))
+            .map(|(built, report)| (built.map(|(operations, _)| operations), report))
             .map_err(|refusal| refusal.error)
     }
 
@@ -425,8 +434,11 @@ impl OffscreenHost {
         snapshot: &GraphicsSnapshot,
         assets: &dyn Assets,
         settling: Settling,
-    ) -> Result<(Option<OffscreenOperations>, Report), Refusal> {
-        self.build_frame(snapshot, assets, settling, &[], true)
+        request: Option<&AuthoredProducerRequest>,
+        host_work_count: usize,
+    ) -> Result<FrameBuild, Refusal> {
+        let goal = FrameGoal::Terminal(request.map(|request| (request, host_work_count)));
+        self.build_frame(snapshot, assets, settling, goal)
     }
 
     fn build_frame(
@@ -434,9 +446,12 @@ impl OffscreenHost {
         snapshot: &GraphicsSnapshot,
         assets: &dyn Assets,
         settling: Settling,
-        reads: &[crate::TargetRead],
-        terminal: bool,
-    ) -> Result<(Option<OffscreenOperations>, Report), Refusal> {
+        goal: FrameGoal<'_>,
+    ) -> Result<FrameBuild, Refusal> {
+        let (reads, producer) = match goal {
+            FrameGoal::Ordinary(reads) => (reads, None),
+            FrameGoal::Terminal(request) => (&[][..], request),
+        };
         let live_before = self.runtime.live_bytes();
         self.release_frame_buffers();
         let started = Instant::now();
@@ -444,12 +459,13 @@ impl OffscreenHost {
         let uploaded = self
             .frame_buffers
             .upload_material_buffers(&mut self.runtime, snapshot);
-        let mut adapted = self.adapter.adapt(
+        let mut adapted = self.adapter.adapt_frame(
             snapshot,
             assets,
             (&mut self.state, &mut self.runtime),
             (false, &uploaded.handles),
             settling,
+            producer,
         );
         adapted
             .report
@@ -465,21 +481,23 @@ impl OffscreenHost {
             self.adapter
                 .make_room(&mut self.state, &mut self.runtime, &adapted.frame, settling);
         adapted.report.reclaimed.add(reclaimed);
-        let built = if terminal {
-            build_terminal(
+        let selection = producer.and(adapted.authored_producer);
+        let built = match goal {
+            FrameGoal::Terminal(_) => build_terminal(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+                selection,
+            ),
+            FrameGoal::Ordinary(_) => build(
                 &mut self.state,
                 &mut self.runtime,
                 &self.arena,
                 &mut adapted,
             )
-        } else {
-            build(
-                &mut self.state,
-                &mut self.runtime,
-                &self.arena,
-                &mut adapted,
-            )
-            .map_err(Refusal::from)
+            .map(|operations| (operations, None))
+            .map_err(Refusal::from),
         };
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note(("frame", live_before), &adapted.report, error);
@@ -684,6 +702,7 @@ impl OffscreenHost {
             },
             report: Report::default(),
             placements: Vec::new(),
+            authored_producer: None,
         };
         let built = build(&mut self.state, &mut self.runtime, &self.arena, &mut part);
         // A refused segment still tells how many refusals and probes it cost and how long.

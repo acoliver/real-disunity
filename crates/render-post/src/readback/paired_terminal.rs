@@ -342,7 +342,7 @@ mod support {
         })
     }
 
-    pub fn admit(command: Command<'_>) -> Result<Option<Invocation>, Fault> {
+    pub fn admit(command: &Command<'_>) -> Result<Option<Invocation>, Fault> {
         ACTIVE.with_borrow_mut(|active| {
             let Some(arm) = active.as_mut() else {
                 return Ok(None);

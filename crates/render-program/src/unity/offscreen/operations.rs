@@ -40,6 +40,7 @@ pub struct OffscreenOperations {
     pub(super) taps: Vec<super::readback::TapRead>,
     pub(super) terminal: Option<Box<crate::offscreen::TerminalCheck>>,
     pub(super) terminal_image: Option<super::readback::PendingImage>,
+    pub(super) producer: Option<super::producer::ProducerPlan>,
     #[cfg(feature = "test-support")]
     pub(super) original_roster: Option<OriginalOperationRoster>,
 }
@@ -511,6 +512,7 @@ impl OffscreenOperations {
             exports: self.exports,
             shares: self.shares,
             terminal: self.terminal,
+            producer: self.producer,
             #[cfg(feature = "test-support")]
             paired_identity: None,
             #[cfg(feature = "test-support")]

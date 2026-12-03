@@ -213,7 +213,7 @@ impl Readback {
                 },
             };
             #[cfg(feature = "test-support")]
-            let invocation = match paired_terminal::admit(paired_terminal::Command {
+            let command = paired_terminal::Command {
                 source,
                 staging: &self.buffer,
                 lanes,
@@ -224,9 +224,10 @@ impl Readback {
                 extent: observed_extent,
                 expected_extent: self.size,
                 transaction: &current,
-            }) {
-                Ok(invocation) => invocation,
-                Err(_) => return Err(PostError::ReadbackSource.into()),
+            };
+            #[cfg(feature = "test-support")]
+            let Ok(invocation) = paired_terminal::admit(&command) else {
+                return Err(PostError::ReadbackSource.into());
             };
             #[cfg(feature = "test-support")]
             let emission = paired_terminal::begin_emission(&current, encoder);

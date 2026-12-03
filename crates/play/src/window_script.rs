@@ -19,7 +19,11 @@ use worldrunner_scene_viewer::{
     RetainedTick,
 };
 
-use crate::{PlayError, PlayerWindow, ScheduledKey, driver::Capture, keys::key_code};
+#[cfg(feature = "test-support")]
+use crate::AuthoredProducerOutcome;
+use crate::{
+    PlayError, PlayerWindow, ScheduledKey, TerminalCapture, driver::Capture, keys::key_code,
+};
 
 /// What one update of the viewer does with the game.
 #[derive(Debug, PartialEq, Eq)]
@@ -34,8 +38,13 @@ pub(crate) enum Turn {
     },
 }
 
-pub(crate) type CaptureCheck =
-    Box<dyn FnOnce() -> Result<Option<crate::retained_driver::TerminalCapture>, PlayError>>;
+pub(crate) type CaptureCheck = Box<dyn FnOnce() -> Result<Option<CheckedCapture>, PlayError>>;
+
+pub(crate) struct CheckedCapture {
+    pub(crate) terminal: TerminalCapture,
+    #[cfg(feature = "test-support")]
+    pub(crate) producer: Option<AuthoredProducerOutcome>,
+}
 
 #[cfg(feature = "test-support")]
 pub(crate) struct DisplayRequest {
@@ -70,7 +79,7 @@ pub(crate) struct WindowScript {
     /// Requested captures not delivered yet, by request id, with the game frame they belong to.
     pending: BTreeMap<u64, PendingCapture>,
     captures: Vec<Capture>,
-    terminal_captures: Vec<crate::retained_driver::TerminalCapture>,
+    terminal_captures: Vec<CheckedCapture>,
     #[cfg(feature = "test-support")]
     display_evidence: Option<crate::DisplayCaptureEvidence>,
     /// When the oldest outstanding capture was asked for.
@@ -351,9 +360,12 @@ impl WindowScript {
                         "selected display capture was not completed".into(),
                     ));
                 }
-                let terminal = terminal_capture.as_ref().ok_or_else(|| {
-                    PlayError::Invalid("selected display offer has no terminal image".into())
-                })?;
+                let terminal = &terminal_capture
+                    .as_ref()
+                    .ok_or_else(|| {
+                        PlayError::Invalid("selected display offer has no terminal image".into())
+                    })?
+                    .terminal;
                 if self.display_evidence.is_some() {
                     return Err(PlayError::Invalid(
                         "duplicate selected display capture".into(),
@@ -413,9 +425,7 @@ impl WindowScript {
         self.max_frames.is_some_and(|max| self.advanced >= max) && self.pending.is_empty()
     }
 
-    pub(crate) fn take_terminal_captures(
-        &mut self,
-    ) -> Vec<crate::retained_driver::TerminalCapture> {
+    pub(crate) fn take_terminal_captures(&mut self) -> Vec<CheckedCapture> {
         std::mem::take(&mut self.terminal_captures)
     }
 

@@ -32,7 +32,7 @@ fn observed(width: u32, height: u32) -> Observed {
     let row = u64::from(width) * 4;
     let pitch = row.next_multiple_of(256);
     let bytes_per_row = u32::try_from(pitch).ok();
-    let staging_size = pitch.checked_mul(u64::from(height)).unwrap_or(u64::MAX);
+    let staging_size = pitch.saturating_mul(u64::from(height));
     Observed {
         width,
         height,

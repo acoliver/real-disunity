@@ -32,6 +32,18 @@ thread_local! {
 static NEXT_INVOCATION: AtomicU64 = AtomicU64::new(1);
 static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
 
+/// Borrowed arguments for one native trace append, preserving the encode-loop observations.
+pub(super) struct Append<'a> {
+    pub packet: &'a CompiledOperations,
+    pub operation: &'a TypedOperation,
+    pub index: usize,
+    pub textures: &'a [ResourceUse],
+    pub buffers: &'a [BufferUse],
+    pub staging: Option<&'a wgpu::Buffer>,
+    pub emission_token: Option<EmissionToken>,
+    pub encoder: &'a wgpu::CommandEncoder,
+}
+
 /// Actual typed-work variant observed at the original native encode site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeOperationKind {
@@ -92,12 +104,12 @@ fn actual_descriptor_shape_matches(live: &super::LiveDrawPass) -> bool {
     live.actual_color_count == 1
         && live.actual_slot0_occupied
         && live.colors.len() == 1
-        && !live.has_depth
-        && !live.has_timestamps
-        && !live.has_occlusion_query
-        && !live.has_multiview
-        && !live.has_resolve
-        && !live.has_depth_slice
+        && !live.features.has_depth
+        && !live.features.has_timestamps
+        && !live.features.has_occlusion_query
+        && !live.features.has_multiview
+        && !live.attachments.has_resolve
+        && !live.attachments.has_depth_slice
 }
 
 fn has_typed_color(color: &super::LiveDrawColor) -> bool {
@@ -146,6 +158,23 @@ fn live_draw_matches(
         && !color.has_depth_slice
         && load_matches
 }
+
+/// One observed color attachment and its optional resolve view.
+type ColorAttachment<'a> = (
+    &'a CheckedView,
+    Option<u32>,
+    &'a AttachmentLoad,
+    &'a wgpu::StoreOp,
+    Option<&'a CheckedView>,
+);
+/// One observed depth attachment and its read-only fact.
+type DepthAttachment<'a> = (
+    &'a CheckedView,
+    Option<u32>,
+    &'a AttachmentLoad,
+    &'a wgpu::StoreOp,
+    bool,
+);
 
 impl NativeOperationRow {
     pub const fn raster_id(&self) -> RasterId {
@@ -218,18 +247,7 @@ impl NativeOperationRow {
     }
 
     /// An outer `None` means no raster pass or an out-of-range slot; an inner `None` is a hole.
-    pub fn color_attachment(
-        &self,
-        slot: usize,
-    ) -> Option<
-        Option<(
-            &CheckedView,
-            Option<u32>,
-            &AttachmentLoad,
-            &wgpu::StoreOp,
-            Option<&CheckedView>,
-        )>,
-    > {
+    pub fn color_attachment(&self, slot: usize) -> Option<Option<ColorAttachment<'_>>> {
         Some(
             self.raster
                 .as_ref()?
@@ -249,17 +267,7 @@ impl NativeOperationRow {
     }
 
     /// Outer `None` means no raster pass; inner `None` means no depth attachment.
-    pub fn depth_attachment(
-        &self,
-    ) -> Option<
-        Option<(
-            &CheckedView,
-            Option<u32>,
-            &AttachmentLoad,
-            &wgpu::StoreOp,
-            bool,
-        )>,
-    > {
+    pub fn depth_attachment(&self) -> Option<Option<DepthAttachment<'_>>> {
         Some(self.raster.as_ref()?.depth.as_ref().map(|depth| {
             (
                 &depth.view,
@@ -634,28 +642,27 @@ impl InvocationGuard {
                     let capture = self.capture.borrow();
                     emission.commit(&capture.publications, encoder)
                 };
-                match result {
-                    Ok(token) => Some(token),
-                    Err(_) => {
-                        refusal();
-                        None
-                    }
+                if let Ok(token) = result {
+                    Some(token)
+                } else {
+                    refusal();
+                    None
                 }
             }
         }
     }
 
-    pub(super) fn append(
-        &mut self,
-        packet: &CompiledOperations,
-        operation: &TypedOperation,
-        index: usize,
-        textures: &[ResourceUse],
-        buffers: &[BufferUse],
-        staging: &Option<wgpu::Buffer>,
-        emission_token: Option<EmissionToken>,
-        encoder: &wgpu::CommandEncoder,
-    ) {
+    pub(super) fn append(&mut self, append: &Append<'_>) {
+        let Append {
+            packet,
+            operation,
+            index,
+            textures,
+            buffers,
+            staging,
+            emission_token,
+            encoder,
+        } = *append;
         let mut state = self.capture.borrow_mut();
         let authenticated = Publications::for_encoder(encoder).is_ok_and(|root| {
             root.status() == TransactionStatus::Preparing
@@ -722,7 +729,7 @@ impl InvocationGuard {
             state.rows.clear();
             return;
         }
-        let Some(raster) = live_raster_snapshot(operation, textures) else {
+        let Ok(raster) = live_raster_snapshot(operation, textures) else {
             state.lifecycle.refusal();
             state.rows.clear();
             return;
@@ -736,7 +743,7 @@ impl InvocationGuard {
             texture_buffer_copy,
             textures: textures.to_vec(),
             buffers: buffers.to_vec(),
-            staging: staging.clone(),
+            staging: staging.cloned(),
             raster_bindings: operation.raster().map(|pass| pass.bindings.clone()),
             draws,
             id: operation.id,
@@ -780,15 +787,19 @@ impl Drop for InvocationGuard {
     }
 }
 
+type LiveRasterSnapshot = RasterSnapshot<RasterId, CheckedView, AttachmentLoad, wgpu::StoreOp>;
+
+struct InvalidRasterSnapshot;
+
 fn live_raster_snapshot(
     operation: &TypedOperation,
     accesses: &[ResourceUse],
-) -> Option<Option<RasterSnapshot<RasterId, CheckedView, AttachmentLoad, wgpu::StoreOp>>> {
+) -> Result<Option<LiveRasterSnapshot>, InvalidRasterSnapshot> {
     let Some(pass) = operation.raster() else {
-        return Some(None);
+        return Ok(None);
     };
     if pass.id != operation.id {
-        return None;
+        return Err(InvalidRasterSnapshot);
     }
     let raster = RasterSnapshot {
         id: pass.id,
@@ -823,9 +834,9 @@ fn live_raster_snapshot(
         .writers()
         .all(|(view, _)| checked_writer_access(view, accesses))
     {
-        return None;
+        return Err(InvalidRasterSnapshot);
     }
-    Some(Some(raster))
+    Ok(Some(raster))
 }
 
 fn validate_draw_events(
@@ -917,7 +928,7 @@ fn foreign_encoder() -> ContractError {
 
 #[cfg(test)]
 mod actual_descriptor_shape_tests {
-    use super::super::{LiveDrawPass, RasterId};
+    use super::super::{LiveAttachmentFeatures, LiveDrawFeatures, LiveDrawPass, RasterId};
     use super::{actual_descriptor_shape_matches, has_typed_color};
     use crate::StageId;
 
@@ -927,12 +938,16 @@ mod actual_descriptor_shape_tests {
             actual_color_count: 1,
             actual_slot0_occupied: true,
             colors: vec![None],
-            has_depth: false,
-            has_timestamps: false,
-            has_occlusion_query: false,
-            has_multiview: false,
-            has_resolve: false,
-            has_depth_slice: false,
+            features: LiveDrawFeatures {
+                has_depth: false,
+                has_timestamps: false,
+                has_occlusion_query: false,
+                has_multiview: false,
+            },
+            attachments: LiveAttachmentFeatures {
+                has_resolve: false,
+                has_depth_slice: false,
+            },
             binding_count: 0,
         }
     }
@@ -983,12 +998,12 @@ mod actual_descriptor_shape_tests {
     #[test]
     fn rejects_every_unexpected_actual_descriptor_feature() {
         for mutate in [
-            |facts: &mut LiveDrawPass| facts.has_resolve = true,
-            |facts: &mut LiveDrawPass| facts.has_depth_slice = true,
-            |facts: &mut LiveDrawPass| facts.has_depth = true,
-            |facts: &mut LiveDrawPass| facts.has_timestamps = true,
-            |facts: &mut LiveDrawPass| facts.has_occlusion_query = true,
-            |facts: &mut LiveDrawPass| facts.has_multiview = true,
+            |facts: &mut LiveDrawPass| facts.attachments.has_resolve = true,
+            |facts: &mut LiveDrawPass| facts.attachments.has_depth_slice = true,
+            |facts: &mut LiveDrawPass| facts.features.has_depth = true,
+            |facts: &mut LiveDrawPass| facts.features.has_timestamps = true,
+            |facts: &mut LiveDrawPass| facts.features.has_occlusion_query = true,
+            |facts: &mut LiveDrawPass| facts.features.has_multiview = true,
         ] {
             let mut facts = actual();
             mutate(&mut facts);

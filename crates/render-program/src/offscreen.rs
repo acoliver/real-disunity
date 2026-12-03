@@ -42,6 +42,8 @@ pub struct PendingOffscreen {
     pub(crate) shares: Vec<Arc<Reservation>>,
     #[cfg(feature = "unity")]
     pub(crate) terminal: Option<Box<TerminalCheck>>,
+    #[cfg(feature = "unity")]
+    pub(crate) producer: Option<crate::unity::offscreen::producer::ProducerPlan>,
     #[cfg(feature = "test-support")]
     pub(crate) paired_identity: Option<paired_identity::IdentityToken>,
     #[cfg(feature = "test-support")]
@@ -130,6 +132,8 @@ impl PendingOffscreen {
             .transpose()?;
         #[cfg(not(feature = "unity"))]
         let ordinary_indices = None;
+        #[cfg(feature = "unity")]
+        let producer = self.producer;
         let admitted = AdmittedOffscreen {
             compiled,
             ordinary_indices,
@@ -149,6 +153,14 @@ impl PendingOffscreen {
             original_roster: self.original_roster,
         };
         admitted.retain(encoder)?;
+        #[cfg(feature = "unity")]
+        if let Some(producer) = producer {
+            if let Some(indices) = admitted.ordinary_indices.as_deref() {
+                producer.settle(&admitted.compiled, indices);
+            } else {
+                producer.settle_missing_operation_map();
+            }
+        }
         Ok(admitted)
     }
 }

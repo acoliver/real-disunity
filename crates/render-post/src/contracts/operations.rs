@@ -7,17 +7,29 @@ pub use native_trace::{
 };
 #[cfg(feature = "test-support")]
 #[derive(Clone)]
+struct LiveDrawFeatures {
+    pub has_depth: bool,
+    pub has_timestamps: bool,
+    pub has_occlusion_query: bool,
+    pub has_multiview: bool,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone)]
+struct LiveAttachmentFeatures {
+    pub has_resolve: bool,
+    pub has_depth_slice: bool,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone)]
 pub(crate) struct LiveDrawPass {
     raster_id: RasterId,
     actual_color_count: usize,
     actual_slot0_occupied: bool,
     colors: Vec<Option<LiveDrawColor>>,
-    has_depth: bool,
-    has_timestamps: bool,
-    has_occlusion_query: bool,
-    has_multiview: bool,
-    has_resolve: bool,
-    has_depth_slice: bool,
+    features: LiveDrawFeatures,
+    attachments: LiveAttachmentFeatures,
     binding_count: usize,
 }
 
@@ -43,9 +55,8 @@ impl LiveDrawPass {
     pub(super) fn from_opened(
         pass: &RasterPass,
         descriptor: &wgpu::RenderPassDescriptor<'_>,
-        proof: super::raster::OpenedRasterProof,
+        _proof: super::raster::OpenedRasterProof,
     ) -> Self {
-        let _proof = proof;
         let colors: Vec<Option<LiveDrawColor>> = descriptor
             .color_attachments
             .iter()
@@ -64,7 +75,7 @@ impl LiveDrawPass {
                         typed_before: typed.and_then(|color| color.before),
                         typed_load: typed.map(|color| color.load),
                         typed_store: typed.map(|color| color.store),
-                        descriptor_load: actual.ops.load.clone(),
+                        descriptor_load: actual.ops.load,
                         descriptor_store: actual.ops.store,
                         has_resolve: actual.resolve_target.is_some(),
                         has_depth_slice: actual.depth_slice.is_some(),
@@ -72,8 +83,10 @@ impl LiveDrawPass {
                 })
             })
             .collect();
-        let has_resolve = colors.iter().flatten().any(|color| color.has_resolve);
-        let has_depth_slice = colors.iter().flatten().any(|color| color.has_depth_slice);
+        let attachments = LiveAttachmentFeatures {
+            has_resolve: colors.iter().flatten().any(|color| color.has_resolve),
+            has_depth_slice: colors.iter().flatten().any(|color| color.has_depth_slice),
+        };
         Self {
             raster_id: pass.id,
             actual_color_count: descriptor.color_attachments.len(),
@@ -82,12 +95,13 @@ impl LiveDrawPass {
                 .first()
                 .is_some_and(Option::is_some),
             colors,
-            has_depth: descriptor.depth_stencil_attachment.is_some(),
-            has_timestamps: descriptor.timestamp_writes.is_some(),
-            has_occlusion_query: descriptor.occlusion_query_set.is_some(),
-            has_multiview: descriptor.multiview_mask.is_some(),
-            has_resolve,
-            has_depth_slice,
+            features: LiveDrawFeatures {
+                has_depth: descriptor.depth_stencil_attachment.is_some(),
+                has_timestamps: descriptor.timestamp_writes.is_some(),
+                has_occlusion_query: descriptor.occlusion_query_set.is_some(),
+                has_multiview: descriptor.multiview_mask.is_some(),
+            },
+            attachments,
             binding_count: pass.bindings.len(),
         }
     }
@@ -377,16 +391,16 @@ impl CompiledOperations {
                     native_trace::refusal();
                     continue;
                 };
-                trace.append(
-                    self,
+                trace.append(&native_trace::Append {
+                    packet: self,
                     operation,
                     index,
                     textures,
                     buffers,
-                    staging,
+                    staging: staging.as_ref(),
                     emission_token,
                     encoder,
-                );
+                });
             }
         }
         #[cfg(feature = "test-support")]

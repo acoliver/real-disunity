@@ -30,6 +30,8 @@ use super::tap;
 use super::tracker::Tracker;
 use super::{CameraCauses, CameraDraws, UnmatchedPasses};
 
+pub(super) type PlannedSteps = (Vec<Step>, Vec<TapRead>, Option<Range<usize>>);
+
 /// One draw of a camera's pass.
 pub(super) struct CameraDraw {
     pub(super) shader: ShaderId,
@@ -107,20 +109,71 @@ pub(super) fn raster_id(name: &'static str, index: usize) -> RasterId {
 pub(super) fn plan_steps(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
-) -> Result<(Vec<Step>, Vec<TapRead>), Refusal> {
+    selected_record: Option<usize>,
+) -> Result<PlannedSteps, Refusal> {
     let mut steps = Vec::new();
     let mut taps = Vec::new();
     let mut globals = Globals {
         layer: &frame.globals,
         keywords: &frame.global_keywords,
     };
-    for (index, record) in frame.records.iter().enumerate() {
-        plan_record(svc, frame, (index, record), &mut globals, &mut steps)
-            .map_err(|error| Refusal::at(index, error))?;
+    let selected_range = if let Some(index) = selected_record.filter(|&i| i < frame.records.len()) {
+        let record = &frame.records[index];
+        plan_range(svc, frame, 0..index, &mut globals, &mut steps, &mut taps)?;
+        let before = steps.len();
+        plan_one(svc, frame, index, record, &mut globals, &mut steps)?;
+        let selected = before..steps.len();
         taps.extend(tap::plan_taps(svc, frame, index, &mut steps));
-    }
+        plan_range(
+            svc,
+            frame,
+            index + 1..frame.records.len(),
+            &mut globals,
+            &mut steps,
+            &mut taps,
+        )?;
+        Some(selected)
+    } else {
+        plan_range(
+            svc,
+            frame,
+            0..frame.records.len(),
+            &mut globals,
+            &mut steps,
+            &mut taps,
+        )?;
+        None
+    };
     taps.extend(tap::past_the_end(frame));
-    Ok((steps, taps))
+    Ok((steps, taps, selected_range))
+}
+
+fn plan_range<'a>(
+    svc: &mut Services<'_>,
+    frame: &'a OffscreenFrame,
+    range: Range<usize>,
+    globals: &mut Globals<'a>,
+    steps: &mut Vec<Step>,
+    taps: &mut Vec<TapRead>,
+) -> Result<(), Refusal> {
+    for index in range {
+        let record = &frame.records[index];
+        plan_one(svc, frame, index, record, globals, steps)?;
+        taps.extend(tap::plan_taps(svc, frame, index, steps));
+    }
+    Ok(())
+}
+
+fn plan_one<'a>(
+    svc: &mut Services<'_>,
+    frame: &'a OffscreenFrame,
+    index: usize,
+    record: &'a Record,
+    globals: &mut Globals<'a>,
+    steps: &mut Vec<Step>,
+) -> Result<(), Refusal> {
+    plan_record(svc, frame, (index, record), globals, steps)
+        .map_err(|error| Refusal::at(index, error))
 }
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that

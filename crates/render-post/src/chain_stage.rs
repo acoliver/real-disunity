@@ -364,7 +364,7 @@ impl Stage {
             } => {
                 let (groups, target) = &variants[usize::from(parity.odd())];
                 let views = views_of(target, output);
-                if let Some(audit) = audit.as_deref_mut() {
+                if let Some(audit) = audit {
                     audit.unexpected();
                 }
                 self.fullscreen_pass(encoder, stamp, (pipeline, groups), &views, None);

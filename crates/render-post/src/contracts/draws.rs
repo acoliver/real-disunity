@@ -102,6 +102,18 @@ impl CheckedDraw {
             .map(|target| target.as_ref().map(|target| target.write_mask))
     }
 
+    /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
+    pub fn has_indexed_color_write(&self, slot: usize) -> bool {
+        self.geometry.index.is_some()
+            && self.geometry.elements.start < self.geometry.elements.end
+            && self.geometry.instances.start < self.geometry.instances.end
+            && self
+                .targets
+                .get(slot)
+                .and_then(Option::as_ref)
+                .is_some_and(|target| !target.write_mask.is_empty())
+    }
+
     /// Attests the fixed atlas draw contract from this packet's original descriptor and geometry.
     /// `Some` carries the recorded ranges; stencil reference, scissor, and viewport remain inherited
     /// from the pass. Shader behavior, pass attachments, and inherited runtime values are outside

@@ -268,7 +268,7 @@ impl<'draw, 'opened, 'pass> DrawsLivePass<'draw, 'opened, 'pass> {
 
     #[cfg(feature = "test-support")]
     pub(super) fn provenance(&self) -> super::operations::LiveDrawPass {
-        let _ = self.opened.proof.private;
+        let () = self.opened.proof.private;
         super::operations::LiveDrawPass::from_opened(
             self.opened.checked,
             self.opened.descriptor,

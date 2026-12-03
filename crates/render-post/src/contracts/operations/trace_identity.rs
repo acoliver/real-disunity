@@ -1,9 +1,9 @@
-pub(super) fn exact_item<'a, T>(
-    owner: &'a [T],
+pub(super) fn exact_item<T>(
+    owner: &[T],
     expected_owner: usize,
     index: usize,
     expected_item: usize,
-) -> Option<&'a T> {
+) -> Option<&T> {
     let item = owner.get(index)?;
     (owner.as_ptr().addr() == expected_owner && std::ptr::from_ref(item).addr() == expected_item)
         .then_some(item)
@@ -21,7 +21,7 @@ mod tests {
 
         let observed = exact_item(&packet, owner, 0, item).unwrap();
 
-        assert!(std::ptr::eq(observed, &packet[0]));
+        assert!(std::ptr::eq(observed, &raw const packet[0]));
         assert_eq!(observed, "typed operation");
     }
 

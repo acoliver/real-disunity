@@ -110,10 +110,10 @@ fn validate_program(
             .map(|(_, entries)| entries)
             .ok_or_else(|| invalid("a variant has no matching compiled platform"))?;
         for index in [variant.blob_index, parameters] {
-            if !usize::try_from(index)
+            if usize::try_from(index)
                 .ok()
                 .and_then(|index| entries.get(index))
-                .is_some_and(|entry| !entry.range.is_empty())
+                .is_none_or(|entry| entry.range.is_empty())
             {
                 return Err(invalid("a variant names a missing or empty blob entry"));
             }
@@ -133,6 +133,17 @@ fn array<T>(
     }
     w.align();
     Ok(())
+}
+
+fn array_infallible<T>(
+    w: &mut ObjectWriter,
+    values: &[T],
+    mut item: impl FnMut(&mut ObjectWriter, &T),
+) -> WriteResult<()> {
+    array(w, values, |w, value| {
+        item(w, value);
+        Ok(())
+    })
 }
 
 fn strings(w: &mut ObjectWriter, values: &[String]) -> WriteResult<()> {
@@ -321,8 +332,8 @@ fn words(w: &mut ObjectWriter, values: &[u32]) -> WriteResult<()> {
 }
 
 fn write_parameters(w: &mut ObjectWriter, params: &ProgramParameters) -> WriteResult<()> {
-    array(w, &params.vectors, write_value)?;
-    array(w, &params.matrices, write_value)?;
+    array_infallible(w, &params.vectors, write_value)?;
+    array_infallible(w, &params.matrices, write_value)?;
     array(w, &params.textures, |w, texture| {
         w.i32(texture.name_index)
             .i32(texture.index)
@@ -332,9 +343,9 @@ fn write_parameters(w: &mut ObjectWriter, params: &ProgramParameters) -> WriteRe
             .align();
         Ok(())
     })?;
-    array(w, &params.buffers, write_binding)?;
+    array_infallible(w, &params.buffers, write_binding)?;
     array(w, &params.constant_buffers, write_buffer)?;
-    array(w, &params.constant_buffer_bindings, write_binding)?;
+    array_infallible(w, &params.constant_buffer_bindings, write_binding)?;
     array(w, &params.uavs, |w, param| {
         w.i32(param.name_index)
             .i32(param.index)
@@ -349,35 +360,33 @@ fn write_parameters(w: &mut ObjectWriter, params: &ProgramParameters) -> WriteRe
 
 fn write_buffer(w: &mut ObjectWriter, buffer: &ConstantBuffer) -> WriteResult<()> {
     w.i32(buffer.name_index);
-    array(w, &buffer.matrices, write_value)?;
-    array(w, &buffer.vectors, write_value)?;
+    array_infallible(w, &buffer.matrices, write_value)?;
+    array_infallible(w, &buffer.vectors, write_value)?;
     array(w, &buffer.structs, |w, param| {
         w.i32(param.name_index)
             .i32(param.index)
             .i32(param.array_size)
             .i32(param.struct_size);
-        array(w, &param.vectors, write_value)?;
-        array(w, &param.matrices, write_value)
+        array_infallible(w, &param.vectors, write_value)?;
+        array_infallible(w, &param.matrices, write_value)
     })?;
     w.i32(buffer.size).u8(u8::from(buffer.partial)).align();
     Ok(())
 }
 
-fn write_binding(w: &mut ObjectWriter, binding: &Binding) -> WriteResult<()> {
+fn write_binding(w: &mut ObjectWriter, binding: &Binding) {
     w.i32(binding.name_index)
         .i32(binding.index)
         .i32(binding.array_size);
-    Ok(())
 }
 
-fn write_value(w: &mut ObjectWriter, value: &ValueParam) -> WriteResult<()> {
+fn write_value(w: &mut ObjectWriter, value: &ValueParam) {
     w.i32(value.name_index)
         .i32(value.index)
         .i32(value.array_size)
         .u8(value.kind.to_ne_bytes()[0])
         .u8(value.dimension.to_ne_bytes()[0])
         .align();
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -392,6 +401,8 @@ fn write_compiled(
     compiled: &CompiledBlobs,
     platform_chunks: &[Vec<Vec<u8>>],
 ) -> WriteResult<()> {
+    type Column = fn(&Chunk) -> u32;
+
     let mut blob = Vec::new();
     let rows = platform_chunks
         .iter()
@@ -403,7 +414,6 @@ fn write_compiled(
         })
         .collect::<WriteResult<Vec<Vec<_>>>>()?;
     words(w, &compiled.platforms)?;
-    type Column = fn(&Chunk) -> u32;
     let columns: [Column; 3] = [|c| c.offset, |c| c.compressed, |c| c.decompressed];
     for column in columns {
         array(w, &rows, |w, row| {

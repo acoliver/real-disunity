@@ -811,16 +811,12 @@ impl<'a> PostChainDestinationAudit<'a> {
 
     /// Return the close-only verdict separately from original body success.
     pub fn close(self, original_body_succeeded: bool) -> PostChainDestinationClose {
-        let verdict = if self.slot.is_none() {
-            Err(PostChainDestinationError::ScopeNotStarted)
-        } else if let Some(fault) = self.fault {
-            Err(fault)
-        } else if self.output_count == 0 {
-            Err(PostChainDestinationError::MissingOutput)
-        } else if self.output_count != 1 {
-            Err(PostChainDestinationError::DuplicateOutput)
-        } else {
-            Ok(self.slot.expect("started scope has a selected slot"))
+        let verdict = match self.slot {
+            None => Err(PostChainDestinationError::ScopeNotStarted),
+            Some(_) if let Some(fault) = self.fault => Err(fault),
+            Some(_) if self.output_count == 0 => Err(PostChainDestinationError::MissingOutput),
+            Some(_) if self.output_count != 1 => Err(PostChainDestinationError::DuplicateOutput),
+            Some(slot) => Ok(slot),
         };
         PostChainDestinationClose {
             original_body_succeeded,

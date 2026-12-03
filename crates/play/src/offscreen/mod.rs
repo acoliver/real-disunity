@@ -95,8 +95,8 @@ mod volume_assets;
 mod tests;
 
 pub use adapter::OffscreenAdapter;
-pub(crate) use adapter::Settling;
 pub use adapter::build;
+pub(crate) use adapter::{BuiltOperations, ProducerDiagnostic, Settling};
 pub use assets::AssetError;
 pub use assets::Assets;
 pub use assets::Emptiness;
@@ -151,6 +151,7 @@ pub use environment::{ReflectionCube, add_environment};
 pub use flush::BufferWrite;
 pub use flush::FlushError;
 pub use flush::FlushOutcome;
+pub(crate) use flush::FrameBuild;
 pub use flush::OffscreenHost;
 pub use flush::UiRead;
 pub use frame::Adapted;
@@ -166,6 +167,10 @@ pub use frame::Skip;
 pub use frame::TEST_CLEAR;
 pub use frame::adapt;
 pub use frame::adapt_probing;
+#[cfg(feature = "test-support")]
+pub use frame::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use frame::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
 pub use kernels::PlayerKernels;
 pub use pixels::PixelAnswer;
 pub use pixels::REFUSED_BUDGET;

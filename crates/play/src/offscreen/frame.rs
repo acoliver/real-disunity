@@ -15,6 +15,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     Camera, Material, OffscreenFrame, Record, RenderDimension, RenderTextureSpec, Renderer,
     UndeclaredTextures,
 };
+use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
@@ -39,6 +40,13 @@ use super::record_sets::RecordSet;
 use super::script::Script;
 use super::stand_ins::StandInReason;
 use super::supplied::{SuppliedGlobal, add_supplied, host_filled};
+
+mod adaptation;
+
+pub use adaptation::{
+    AdaptProducerError, AuthoredProducerRequest, RequestedOutput, adapt, adapt_probing,
+};
+pub(super) use adaptation::{ProducerSelection, adapt_snapshot};
 
 pub use super::probe::{TEST_CLEAR, TEST_VARIANTS};
 pub use super::report::{Reclaimed, Report};
@@ -87,6 +95,8 @@ pub struct Settings {
     /// then takes its declared default as the linear form of that colour, as a colour the game
     /// sets does (the managed property store), and a Gamma project uses the default as authored.
     pub linear_colour_space: bool,
+    /// An optional exact authored work item whose mapped color output is observed.
+    pub authored_producer: Option<AuthoredProducerRequest>,
 }
 
 impl Settings {
@@ -278,6 +288,8 @@ pub struct Adapted {
     /// The dispatches and pixel reads of the snapshot, in call order. The frame holds none: a
     /// host that runs them splits `frame.records` at these places.
     pub placements: Vec<Placed>,
+    /// The selected authored output, or its exact refusal.
+    pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
 }
 
 /// The shape the world's description of a render texture states. A code the world does not
@@ -331,32 +343,6 @@ pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::id
     }
 }
 
-/// Maps `snapshot`.
-#[must_use]
-pub fn adapt(snapshot: &GraphicsSnapshot, available: &Available, settings: &Settings) -> Adapted {
-    adapt_probing(snapshot, available, settings, false)
-}
-
-/// Maps `snapshot`. With `probe`, the camera renders into the render textures a dispatch binds are
-/// examined: each is looked at on the CPU ([`CameraProbe`]) and drawn again into a scratch copy
-/// cleared to [`TEST_CLEAR`], so the texels the camera wrote show as differing from it.
-#[must_use]
-pub fn adapt_probing(
-    snapshot: &GraphicsSnapshot,
-    available: &Available,
-    settings: &Settings,
-    probe: bool,
-) -> Adapted {
-    let mut mapper = Mapper::new(snapshot, available, settings);
-    if probe {
-        mapper.probe_dispatch_targets();
-    }
-    mapper.records();
-    mapper.renderers();
-    mapper.skinned_renderers();
-    mapper.finish()
-}
-
 pub(super) struct Mapper<'a> {
     pub(super) snapshot: &'a GraphicsSnapshot,
     pub(super) available: &'a Available,
@@ -367,6 +353,7 @@ pub(super) struct Mapper<'a> {
     /// What the frame's commands have set so far.
     pub(super) script: Script,
     pub(super) placements: Vec<Placed>,
+    pub(super) authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
     cameras: BTreeMap<(ComponentHandle, [u32; 2], u32), CameraId>,
     /// The renderer sets of the snapshot's camera renders, by their index in the snapshot.
     pub(super) sets: BTreeMap<u32, Arc<BTreeSet<RendererId>>>,
@@ -441,6 +428,7 @@ impl<'a> Mapper<'a> {
             },
             script,
             placements: Vec::new(),
+            authored_producer: None,
             cameras: BTreeMap::new(),
             sets: BTreeMap::new(),
             queued: BTreeMap::new(),
@@ -984,6 +972,7 @@ impl<'a> Mapper<'a> {
             frame: self.frame,
             report: self.report,
             placements: self.placements,
+            authored_producer: self.authored_producer,
         }
     }
 }

@@ -53,6 +53,8 @@ pub use driver::{Capture, play_game_window};
 pub use gpu_device::compute_census;
 pub use gpu_player::{GpuLaunch, GpuWorkReport, PlayerGpu};
 pub use keys::key_code;
+#[cfg(feature = "test-support")]
+pub use offscreen::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
 pub use offscreen::{StandInLook, SuppliedGlobal};
 pub use player::{PlayerLaunch, PreparedPlayer, prepare_player, run_player};
 pub use player_meshes::{
@@ -61,9 +63,10 @@ pub use player_meshes::{
 pub use prepare::{Prepared, prepare};
 #[cfg(feature = "test-support")]
 pub use retained_driver::{
-    DisplayCaptureEvidence, DisplayCompositeReceipt, DisplayDeliveredEvidence,
-    DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState, DisplayStagesEvidence,
-    DisplaySubmittedEvidence, play_player_windowless_display_diagnostic,
+    AuthoredProducerOutcome, DisplayCaptureEvidence, DisplayCompositeReceipt,
+    DisplayDeliveredEvidence, DisplayDeliveryState, DisplayOfferEvidence, DisplayOfferState,
+    DisplayStagesEvidence, DisplaySubmittedEvidence, play_player_windowless_authored_producer,
+    play_player_windowless_display_diagnostic,
 };
 pub use retained_driver::{
     PlayerWindow, ScheduledKey, TerminalCapture, play_player_window, play_player_windowless,

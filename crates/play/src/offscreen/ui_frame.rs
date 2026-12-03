@@ -76,7 +76,7 @@ impl UiFrame {
             OffscreenWork::ClearRenderTarget {
                 color: true,
                 depth: false,
-                stencil: true,
+                stencil: false,
                 value: [0.0; 4],
                 depth_value: 1.0,
                 stencil_value: 0,
@@ -94,7 +94,7 @@ impl UiFrame {
                 width,
                 height,
                 format: ATLAS_FORMAT,
-                depth_bits: 24,
+                depth_bits: 0,
                 mip_count: 1,
                 auto_generate_mips: false,
                 srgb: true,
@@ -130,9 +130,9 @@ impl UiFrame {
 }
 
 /// The records of one run: the view that maps its rectangle of the viewport to its rectangle of
-/// the atlas, and one draw for each span. The view drops depth: UI geometry carries its canvas
-/// plane distance, which a depth range would clip away. The scissor confines stencil writes to
-/// this run's packed rectangle.
+/// the atlas, and one draw for each span. The view drops depth: the atlas has none to test, and
+/// a draw's corners carry the depth of its canvas's plane (100 for a camera canvas at that
+/// plane distance), which a depth range would clip away.
 fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
     let [x, y, width, height] = glam::UVec4::from(run.bounds).as_vec4().to_array();
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
@@ -144,9 +144,6 @@ fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork>
             projection: projection.to_cols_array(),
         },
         OffscreenWork::SetViewport {
-            rect: glam::UVec4::from(run.atlas).as_vec4().to_array(),
-        },
-        OffscreenWork::EnableScissor {
             rect: glam::UVec4::from(run.atlas).as_vec4().to_array(),
         },
     ];
@@ -161,7 +158,6 @@ fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork>
             instances: 1,
         });
     }
-    work.push(OffscreenWork::DisableScissor);
     work
 }
 

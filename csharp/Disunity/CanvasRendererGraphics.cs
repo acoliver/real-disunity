@@ -53,18 +53,26 @@ public sealed partial class CanvasRenderer
     /// destroyed one draws plain color; no texture draws plain color; any other texture (a cube, 3D or array texture,
     /// or one of no size) gives an identity with no texels, so the frame leaves its quads out. So does a one-texel alpha texture,
     /// the placeholder atlas of a dynamic font that has drawn no glyph (the engine's choice: it holds no glyph shape).
-    /// A material that writes no colour channel still sends its image identity so its shader can update stencil for
-    /// child graphics. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a distance-field
-    /// text material, whose scale is the atlas padding plus one) is marked as holding distance fields
+    /// So does a renderer whose first material writes no colour channel (the graphic of a mask that is not shown),
+    /// whatever the texture. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a
+    /// distance-field text material, whose scale is the atlas padding plus one) is marked as holding distance fields
     /// of spread scale minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
     private void SendTexture(Texture? texture)
     {
         var material = GetMaterial(0);
         if (texture is Texture2D { format: TextureFormat.Alpha8 } atlas && DistanceSpreadOf(material) is { } spread)
             atlas.MarkDistanceField(spread);
-        var (identity, kind) = DrawableTexture(texture);
-        if (material is not null && WritesNoColour(material) && DrawsNatively(material))
-            (identity, kind) = (DisunityHost.UndrawnTextureIdentity(material), ImageTexture);
+        var (identity, kind) = material is not null && WritesNoColour(material)
+            ? (DisunityHost.UndrawnTextureIdentity(material), ImageTexture)
+            : texture switch
+            {
+                null => (0UL, ImageTexture),
+                // A destroyed object is not null to a pattern, so the engine's own truth test decides.
+                RenderTexture target => target ? (target.WorldId, RenderTargetTexture) : (0UL, ImageTexture),
+                Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 } => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
+                Texture2D { width: > 0, height: > 0 } plain => (plain.RendererIdentity, ImageTexture),
+                _ => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
+            };
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_texture_write(DisunityHost.WorldHandle, Handle, identity, kind));
     }
 
@@ -72,20 +80,6 @@ public sealed partial class CanvasRenderer
         material is not null && material.HasProperty("_GradientScale") && material.GetFloat("_GradientScale") is var scale && scale > 1f
             ? (uint)MathF.Round(scale - 1f)
             : null;
-
-    private static (ulong Identity, uint Kind) DrawableTexture(Texture? texture) => texture switch
-    {
-        null => (0UL, ImageTexture),
-        RenderTexture target => target ? (target.WorldId, RenderTargetTexture) : (0UL, ImageTexture),
-        Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 } => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
-        Texture2D { width: > 0, height: > 0 } plain => (plain.RendererIdentity, ImageTexture),
-        _ => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
-    };
-
-    /// <summary>Whether the native overlay draws this material's graphic, which applies no colour mask: the same rule as the
-    /// world's, a shader with no source or the engine's UI shader. Only a game shader can draw a mask graphic stencil-only.</summary>
-    private static bool DrawsNatively(Material material) =>
-        material.shader is not { SourceFile: not null } shader || shader.name == "UI/Default";
 
     private static bool WritesNoColour(Material material) => material.HasProperty("_ColorMask") && material.GetInt("_ColorMask") == 0;
 }

@@ -374,13 +374,8 @@ if (args is ["screen-identity"])
     ScreenTests.Run();
     return;
 }
-if (args.Length is < 1 or > 2) { throw new ArgumentException("explicit native library path required"); }
+if (args.Length != 1) { throw new ArgumentException("explicit native library path required"); }
 DisunityHost.ConfigureNativeLibrary(args[0]);
-if (args is [_, "canvas-renderer-graphics"])
-{
-    CanvasRendererGraphicsTests.Run();
-    return;
-}
 AbiRevisionTests.RunAgainstNative();
 MathTests.Run();
 MathGeometryTests.Run();

@@ -102,7 +102,7 @@ pub fn stage_spirv(wgsl: &str, entry: &str, stage: naga::ShaderStage) -> Vec<u32
         .validate(&module)
         .unwrap();
     let options = spv::Options {
-        flags: spv::WriterFlags::empty(),
+        flags: spv::WriterFlags::DEBUG,
         ..spv::Options::default()
     };
     let pipeline = spv::PipelineOptions {

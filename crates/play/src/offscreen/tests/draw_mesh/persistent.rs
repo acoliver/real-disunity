@@ -23,7 +23,7 @@ fn next_draw(
 
 fn replace(meshes: &mut Meshes, mut mesh: MeshChannels, generation: u64) {
     mesh.generation = generation;
-    meshes.0.insert(MESH, mesh);
+    meshes.meshes.insert(MESH, mesh);
 }
 
 #[test]

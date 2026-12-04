@@ -246,10 +246,8 @@ fn read_layers_kernel() -> worldrunner_render_program::unity::module::StageProgr
 }
 
 #[test]
-#[cfg(debug_assertions)]
 fn sampled_dispatch_uniform_array_has_one_view_and_bounded_validation() {
     use worldrunner_render_gpu::submission::SubmissionAuthority;
-    use worldrunner_render_post::contracts::texture_validation_test_support::measure_texture_validation;
 
     const LAYERS: u32 = 256;
     const MIPS: u32 = 9;
@@ -262,15 +260,28 @@ fn sampled_dispatch_uniform_array_has_one_view_and_bounded_validation() {
     let frame = array([256, 1], LAYERS, MIPS);
     let kernel = read_array_grid_kernel();
     let (work, _, views) = sampled_dispatch(&mut rig, &frame, &kernel, [LAYERS, MIPS, 1]);
+    // The view count holds in every profile; the probe counter exists only with debug assertions.
+    assert_eq!(views, 1, "whole uniform array dispatch: {views} views");
     let encoder = rig.gpu.authority.begin(&rig.gpu.device).unwrap();
-    let (admitted, probes) = measure_texture_validation(|| work.admit(&encoder));
-    assert!(admitted.is_ok(), "the whole uniform array must be admitted");
-    eprintln!("uniform array: views={views} validation_probes={probes}");
-    assert_eq!(
-        (views, probes <= 3 * (LAYERS * MIPS) as usize),
-        (1, true),
-        "whole-array dispatch: {views} views, {probes} validation probes"
+    assert_bounded_admission(|| work.admit(&encoder).is_ok(), LAYERS * MIPS);
+}
+
+#[cfg(debug_assertions)]
+fn assert_bounded_admission(admit: impl FnOnce() -> bool, cells: u32) {
+    use worldrunner_render_post::contracts::texture_validation_test_support::measure_texture_validation;
+
+    let (admitted, probes) = measure_texture_validation(admit);
+    assert!(admitted, "the whole uniform array must be admitted");
+    eprintln!("uniform array: validation_probes={probes}");
+    assert!(
+        probes <= 3 * cells as usize,
+        "whole-array dispatch: {probes} validation probes for {cells} cells"
     );
+}
+
+#[cfg(not(debug_assertions))]
+fn assert_bounded_admission(admit: impl FnOnce() -> bool, _cells: u32) {
+    assert!(admit(), "the whole uniform array must be admitted");
 }
 
 #[test]

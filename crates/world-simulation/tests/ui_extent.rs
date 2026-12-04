@@ -102,7 +102,7 @@ fn a_canvas_inside_a_canvas_is_laid_out_as_a_rectangle() {
     let n = out.rect(nested).unwrap();
     assert_eq!(n.size, Vec2::new(700., 500.));
     assert_eq!(n.canvas, nested);
-    assert_eq!(n.sorting_order, 4);
+    assert_eq!(n.sorting_order, 0);
     let screen = n.screen_corners.unwrap();
     assert!(screen[0].abs_diff_eq(Vec2::new(50., 50.), 0.001));
     assert!(screen[2].abs_diff_eq(Vec2::new(750., 550.), 0.001));

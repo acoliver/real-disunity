@@ -64,8 +64,17 @@ fn host_texture(
 }
 
 fn draw(texture: UiTexture) -> UiDraw {
+    draw_with_color(texture, [1.; 4], None)
+}
+
+fn draw_with_color(
+    texture: UiTexture,
+    color: [f32; 4],
+    corner_colors: Option<[[f32; 4]; 4]>,
+) -> UiDraw {
     let side = f32::from(u16::try_from(SIDE).unwrap());
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -76,8 +85,8 @@ fn draw(texture: UiTexture) -> UiDraw {
             [0., side, 0.],
         ],
         uv_rect: [0., 0., 1., 1.],
-        color: [1.; 4],
-        corner_colors: None,
+        color,
+        corner_colors,
         extra_uv: Default::default(),
         distance_field: None,
         texture: Some(texture),
@@ -95,6 +104,15 @@ fn overlay(
 ) -> std::sync::Arc<UiOverlay> {
     let presentation = UiPresentation {
         draws: vec![draw(texture)],
+        ..UiPresentation::default()
+    };
+    let layers = worldrunner_world_simulation::ui::presentation::UiLayers::default();
+    std::sync::Arc::new(UiOverlay::from_presentation(&presentation, textures, &layers).unwrap())
+}
+
+fn overlay_draw(draw: UiDraw, textures: &BTreeMap<u64, SceneTexture>) -> std::sync::Arc<UiOverlay> {
+    let presentation = UiPresentation {
+        draws: vec![draw],
         ..UiPresentation::default()
     };
     let layers = worldrunner_world_simulation::ui::presentation::UiLayers::default();
@@ -279,6 +297,52 @@ fn an_srgb_target_matches_the_same_texel_stored_as_srgb() {
 #[test]
 fn a_linear_target_matches_the_same_texel_stored_as_linear() {
     target_matches_stored(wgpu::TextureFormat::Rgba8Unorm, TextureColorSpace::Linear);
+}
+
+#[test]
+fn srgba_vertex_tint_and_corner_colours_are_decoded_before_overlay_blending() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let white = stored(TextureColorSpace::Linear, [255; 4]);
+    let tint = [24.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0, 1.0];
+    let pixels = shown(
+        &context,
+        &overlay_draw(
+            draw_with_color(UiTexture::Image(1 << 40), tint, None),
+            &white,
+        ),
+        &[&[]],
+    );
+    let actual = at(&pixels, 1, 1);
+    for (channel, expected) in actual[..3].iter().zip([24, 16, 14]) {
+        assert!(channel.abs_diff(expected) <= 1, "{actual:?}");
+    }
+    assert_eq!(actual[3], 255);
+    let half_alpha = [24.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0, 0.5];
+    let pixels = shown(
+        &context,
+        &overlay_draw(
+            draw_with_color(UiTexture::Image(1 << 40), half_alpha, None),
+            &white,
+        ),
+        &[&[]],
+    );
+    assert_eq!(at(&pixels, 1, 1)[3], 128);
+
+    let white_tint = [1.0; 4];
+    let corners = [tint; 4];
+    let pixels = shown(
+        &context,
+        &overlay_draw(
+            draw_with_color(UiTexture::Image(1 << 40), white_tint, Some(corners)),
+            &white,
+        ),
+        &[&[]],
+    );
+    let actual = at(&pixels, 0, SIDE - 1);
+    for (channel, expected) in actual[..3].iter().zip([24, 16, 14]) {
+        assert!(channel.abs_diff(expected) <= 1, "{actual:?}");
+    }
 }
 
 #[test]

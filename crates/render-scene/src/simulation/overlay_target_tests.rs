@@ -8,6 +8,7 @@ fn target(bits: u64) -> RenderTextureId {
 
 fn draw(texture: UiTexture) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

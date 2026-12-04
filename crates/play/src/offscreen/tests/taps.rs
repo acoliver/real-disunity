@@ -65,7 +65,7 @@ fn frame_with_reads(host: &mut OffscreenHost, reads: &[TargetRead]) -> Taken {
     fill(&mut world, drawn, [1.0, 0.0, 0.0, 1.0]);
     fill(&mut world, drawn, [0.0, 1.0, 0.0, 1.0]);
     let (operations, report) = host
-        .frame(&snapshot(&mut world), &Quad, Settling::Wait, reads)
+        .frame((&snapshot(&mut world)).into(), &Quad, Settling::Wait, reads)
         .unwrap();
     let mut operations = operations.unwrap();
     let taps = operations.take_taps();

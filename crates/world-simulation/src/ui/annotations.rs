@@ -141,6 +141,7 @@ fn point(point: AnnotationPoint, view: &ResolvedView) -> Result<Option<Vec2>, Ui
 
 fn draw(corners: [[f32; 3]; 4], colour: [f32; 4]) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corners,

@@ -33,6 +33,8 @@ const LIMIT: u32 = 64;
 const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
+pub(super) mod globals;
+
 fn material(world: &World, id: MaterialId) -> UiMaterial {
     UiMaterial {
         id,
@@ -44,6 +46,7 @@ fn material(world: &World, id: MaterialId) -> UiMaterial {
 fn quad(material: Option<UiMaterial>, texture: Option<UiTexture>, rect: [f32; 4]) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -125,7 +128,11 @@ fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &Meshes) -
     });
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
-    let outcome = host.flush(&joined, &frame.assets(meshes)).unwrap();
+    let work = crate::offscreen::FrameWork {
+        snapshot: &joined,
+        ui: Some(frame),
+    };
+    let outcome = host.flush_work(work, &frame.assets(meshes)).unwrap();
     let answer = outcome
         .pixels
         .iter()

@@ -4,6 +4,7 @@ use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{Adapted, Available, Mapper, Settings};
+use crate::offscreen::FrameWork;
 
 /// The work and output expected at one original host ordinal.
 #[derive(Clone, Debug)]
@@ -47,11 +48,11 @@ pub fn adapt_probing(
     settings: &Settings,
     probe: bool,
 ) -> Adapted {
-    adapt_snapshot(snapshot, available, settings, probe, None)
+    adapt_snapshot(snapshot.into(), available, settings, probe, None)
 }
 
 pub(in crate::offscreen) fn adapt_snapshot(
-    snapshot: &GraphicsSnapshot,
+    FrameWork { snapshot, ui }: FrameWork<'_>,
     available: &Available,
     settings: &Settings,
     probe: bool,
@@ -67,7 +68,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
     if probe {
         mapper.probe_dispatch_targets();
     }
-    mapper.records(producer);
+    mapper.records(producer, ui);
     mapper.renderers();
     mapper.skinned_renderers();
     mapper.finish()

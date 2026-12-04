@@ -2,13 +2,14 @@
 //! or is placed (a dispatch, a pixel read) or is counted as left out.
 
 use std::collections::BTreeSet;
-use std::ops::Range;
 
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::offscreen::producer::{AuthoredProducer, ColorOutput};
 use worldrunner_world_simulation::graphics::{ComputeBindings, OffscreenWork, TextureRef};
 
+use super::UiFrame;
+use super::canvas_globals::CanvasGlobals;
 use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
 use super::ids;
 use super::pixels::{self, Wanted};
@@ -67,7 +68,11 @@ fn select_authored_output(
 impl Mapper<'_> {
     /// Maps every command of the snapshot, then generates the mips of the flagged textures that
     /// are still waiting for them.
-    pub(super) fn records(&mut self, producer: Option<ProducerSelection<'_>>) {
+    pub(super) fn records(
+        &mut self,
+        producer: Option<ProducerSelection<'_>>,
+        ui: Option<&UiFrame>,
+    ) {
         let selected = producer.and_then(|request| match pin_color(request, &self.snapshot.work) {
             Ok(selected) => {
                 self.authored_producer = Some(Err(AdaptProducerError::NoColorWriter));
@@ -78,55 +83,43 @@ impl Mapper<'_> {
                 None
             }
         });
-        if let Some((ordinal, output)) = selected {
-            self.map_ordinary_range(0..ordinal);
-            self.map_selected_work(ordinal, output);
-            self.map_ordinary_range(ordinal + 1..self.snapshot.work.len());
-        } else {
-            self.map_ordinary_range(0..self.snapshot.work.len());
+        let mut globals = CanvasGlobals::new(ui, &self.frame);
+        for (index, work) in self.snapshot.work.iter().enumerate() {
+            let selected = selected.filter(|(ordinal, _)| *ordinal == index);
+            self.map_work(index, work, selected, globals.as_mut());
         }
         let generated = self.mips_at_end();
         self.add_generated(generated);
     }
 
-    fn map_ordinary_range(&mut self, range: Range<usize>) {
-        for index in range {
-            let work = &self.snapshot.work[index];
-            if let OffscreenWork::Dispatch { bindings, .. } = work {
-                self.dispatch(index, bindings);
-                continue;
-            }
-            if let Some(wanted) = Wanted::of(work) {
-                self.pixel_read(index, wanted);
-                continue;
-            }
-            match self.record(index, work) {
-                Ok(records) => {
-                    *self
-                        .report
-                        .built_by_kind
-                        .entry(kind(work).to_owned())
-                        .or_default() += 1;
-                    self.append_records(records);
-                }
-                Err(skip) => self.count_skipped(work, skip),
-            }
+    fn map_work(
+        &mut self,
+        index: usize,
+        work: &OffscreenWork,
+        selected: Option<(usize, ColorOutput)>,
+        globals: Option<&mut CanvasGlobals<'_>>,
+    ) {
+        if let OffscreenWork::Dispatch { bindings, .. } = work {
+            self.dispatch(index, bindings);
+            return;
         }
-    }
-
-    fn map_selected_work(&mut self, index: usize, output: ColorOutput) {
-        let work = &self.snapshot.work[index];
-        match self.record(index, work) {
-            Ok(records) => {
-                *self
-                    .report
-                    .built_by_kind
-                    .entry(kind(work).to_owned())
-                    .or_default() += 1;
-                self.append_selected_records(records, (index, output));
-            }
-            Err(skip) => self.count_skipped(work, skip),
+        if let Some(wanted) = Wanted::of(work) {
+            self.pixel_read(index, wanted);
+            return;
         }
+        let records = match self.record(index, work) {
+            Ok(records) => records,
+            Err(skip) => {
+                self.count_skipped(work, skip);
+                return;
+            }
+        };
+        *self
+            .report
+            .built_by_kind
+            .entry(kind(work).to_owned())
+            .or_default() += 1;
+        self.append_records(work, records, selected, globals);
     }
 
     fn count_skipped(&mut self, work: &OffscreenWork, skip: Skip) {
@@ -138,22 +131,32 @@ impl Mapper<'_> {
             .or_default() += 1;
     }
 
-    fn append_records(&mut self, records: Vec<Record>) {
-        self.flush_record_globals(&records);
-        let records = self.with_auto_mips(records);
-        self.finish_records(records);
-    }
-
-    fn append_selected_records(
+    fn append_records(
         &mut self,
+        work: &OffscreenWork,
         records: Vec<Record>,
-        (ordinal, output): (usize, ColorOutput),
+        selected: Option<(usize, ColorOutput)>,
+        mut globals: Option<&mut CanvasGlobals<'_>>,
     ) {
-        self.flush_record_globals(&records);
+        if !records.is_empty()
+            && let Some(pending) = self.pending_globals()
+        {
+            if let Some(globals) = globals.as_deref_mut() {
+                globals.set_live(&pending);
+            }
+            self.frame.records.push(pending);
+        }
+        let scoped = globals.and_then(|globals| globals.scope(work, &records));
         let single_record = records.len() == 1;
         let records = self.with_auto_mips(records);
+        if let Some([before, _]) = &scoped {
+            self.frame.records.push(before.clone());
+        }
         // Generated mips precede the selected draw; they do not inherit its origin.
-        if single_record && let Some((record, prefix)) = records.split_last() {
+        if let Some((ordinal, output)) = selected
+            && single_record
+            && let Some((record, prefix)) = records.split_last()
+        {
             self.authored_producer = Some(select_authored_output(
                 ordinal,
                 output,
@@ -162,12 +165,8 @@ impl Mapper<'_> {
             ));
         }
         self.finish_records(records);
-    }
-
-    fn flush_record_globals(&mut self, records: &[Record]) {
-        if !records.is_empty() {
-            let globals = self.pending_globals();
-            self.frame.records.extend(globals);
+        if let Some([_, after]) = scoped {
+            self.frame.records.push(after);
         }
     }
 

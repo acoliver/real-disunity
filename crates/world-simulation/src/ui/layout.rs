@@ -1,5 +1,5 @@
 use super::{Canvas, CanvasMode, RectTransform, UiError, UiLayoutRules};
-use crate::{ComponentDesc, ObjectHandle, World, WorldError};
+use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
 use glam::{Mat4, UVec2, Vec2, Vec3};
 use std::collections::BTreeMap;
 
@@ -17,6 +17,8 @@ pub struct RectLayout {
     pub pixels_from_world: Option<Mat4>,
     /// The mode the rectangle is drawn in: its root canvas's, whatever a nested canvas's own.
     pub mode: CanvasMode,
+    /// Camera component of the root screen-space camera canvas, when present.
+    pub canvas_camera: Option<ComponentHandle>,
     pub sorting_layer: i32,
     pub sorting_order: i32,
     /// Hierarchy preorder among resolved rectangles, with siblings in `World::children` order.
@@ -292,25 +294,7 @@ impl World {
             if corners.iter().any(|p| !p.is_finite()) {
                 return Err(UiError::InvalidRect.into());
             }
-            let pixels_from_world = match settings.mode {
-                CanvasMode::ScreenSpaceOverlay => Some(Mat4::IDENTITY),
-                CanvasMode::ScreenSpaceCamera {
-                    camera,
-                    orthographic_size,
-                    ..
-                } => {
-                    let inverse = self.ui_camera(camera, canvases)?.inverse();
-                    let pixels_per_unit =
-                        f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
-                            / (2. * orthographic_size);
-                    Some(
-                        Mat4::from_translation((viewport.as_vec2() * 0.5).extend(0.))
-                            * Mat4::from_scale(Vec3::new(pixels_per_unit, pixels_per_unit, 1.))
-                            * inverse,
-                    )
-                }
-                CanvasMode::WorldSpace => None,
-            };
+            let pixels_from_world = self.pixels_from_world(settings.mode, viewport, canvases)?;
             let screen_corners =
                 pixels_from_world.map(|m| corners.map(|p| m.transform_point3(p).truncate()));
             output.push(RectLayout {
@@ -323,6 +307,7 @@ impl World {
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
+                canvas_camera: self.canvas_camera(settings.mode),
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -330,6 +315,33 @@ impl World {
             });
         }
         Ok(output)
+    }
+
+    fn pixels_from_world(
+        &self,
+        mode: CanvasMode,
+        viewport: UVec2,
+        canvases: &BTreeMap<ObjectHandle, Canvas>,
+    ) -> Result<Option<Mat4>, WorldError> {
+        Ok(match mode {
+            CanvasMode::ScreenSpaceOverlay => Some(Mat4::IDENTITY),
+            CanvasMode::ScreenSpaceCamera {
+                camera,
+                orthographic_size,
+                ..
+            } => {
+                let inverse = self.ui_camera(camera, canvases)?.inverse();
+                let pixels_per_unit =
+                    f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
+                        / (2. * orthographic_size);
+                Some(
+                    Mat4::from_translation((viewport.as_vec2() * 0.5).extend(0.))
+                        * Mat4::from_scale(Vec3::new(pixels_per_unit, pixels_per_unit, 1.))
+                        * inverse,
+                )
+            }
+            CanvasMode::WorldSpace => None,
+        })
     }
 
     fn resolve_ui_node(
@@ -418,6 +430,21 @@ impl World {
             }
             CanvasMode::WorldSpace => unreachable!(),
         })
+    }
+
+    fn canvas_camera(&self, mode: CanvasMode) -> Option<ComponentHandle> {
+        let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
+            return None;
+        };
+        self.live_object(camera)
+            .ok()?
+            .components
+            .iter()
+            .copied()
+            .find(|handle| {
+                self.component(*handle)
+                    .is_ok_and(|component| matches!(component.desc, ComponentDesc::Camera(_)))
+            })
     }
 
     fn ui_camera(

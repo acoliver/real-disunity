@@ -621,6 +621,7 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         UiDraw, UiDrawKind, UiMaterial, UiPresentation,
     };
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
@@ -754,7 +755,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let (writer, _) = gpu
         .offscreen
         .borrow_mut()
-        .frame(&snapshot, &host, Settling::Wait, &[])
+        .frame((&snapshot).into(), &host, Settling::Wait, &[])
         .unwrap();
     assert!(writer.is_some());
     let resized = gpu.game_screen().expect("the frame allocated a new screen");

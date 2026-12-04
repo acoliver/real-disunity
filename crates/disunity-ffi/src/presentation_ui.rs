@@ -103,6 +103,10 @@ pub struct DisunityUiDraw {
     pub material: u64,
     /// The generation of that material's state; zero when `material` is zero.
     pub material_generation: u64,
+    /// The canvas camera's native component identity; all zero for no camera.
+    pub canvas_camera_world: u64,
+    pub canvas_camera_slot: u32,
+    pub canvas_camera_generation: u32,
     /// The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
     /// in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
     /// `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.
@@ -224,18 +228,18 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         [triangle_u1, triangle_v1],
         [triangle_u2, triangle_v2],
     ] = draw.triangle_uv.unwrap_or([[0.; 2]; 3]);
-    let [
-        [corner_0_r, corner_0_g, corner_0_b, corner_0_a],
-        [corner_1_r, corner_1_g, corner_1_b, corner_1_a],
-        [corner_2_r, corner_2_g, corner_2_b, corner_2_a],
-        [corner_3_r, corner_3_g, corner_3_b, corner_3_a],
-    ] = draw.corner_colors.unwrap_or([[1.; 4]; 4]);
     let (distance_mode, distance_spread, distance_radius, effect) =
         draw.distance_field.map_or((0, 0., 0., [0.; 4]), |s| {
             (s.mode as u32, s.spread_px, s.radius_px, s.effect_color)
         });
     let [effect_r, effect_g, effect_b, effect_a] = effect;
+    let (canvas_camera_world, canvas_camera_slot, canvas_camera_generation) = draw
+        .canvas_camera
+        .map_or((0, 0, 0), |camera| camera.identity_parts());
     DisunityUiDraw {
+        canvas_camera_world,
+        canvas_camera_slot,
+        canvas_camera_generation,
         distance_mode,
         distance_spread,
         distance_radius,
@@ -267,6 +271,20 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         triangle_v1,
         triangle_u2,
         triangle_v2,
+        material: draw.material.map_or(0, |m| m.id.to_bits()),
+        material_generation: draw.material.map_or(0, |m| m.generation),
+        ..encode_corners(draw)
+    }
+}
+
+fn encode_corners(draw: &UiDraw) -> DisunityUiDraw {
+    let [
+        [corner_0_r, corner_0_g, corner_0_b, corner_0_a],
+        [corner_1_r, corner_1_g, corner_1_b, corner_1_a],
+        [corner_2_r, corner_2_g, corner_2_b, corner_2_a],
+        [corner_3_r, corner_3_g, corner_3_b, corner_3_a],
+    ] = draw.corner_colors.unwrap_or([[1.; 4]; 4]);
+    DisunityUiDraw {
         corner_colors_present: u32::from(draw.corner_colors.is_some()),
         corner_0_r,
         corner_0_g,
@@ -284,8 +302,6 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         corner_3_g,
         corner_3_b,
         corner_3_a,
-        material: draw.material.map_or(0, |m| m.id.to_bits()),
-        material_generation: draw.material.map_or(0, |m| m.generation),
         ..encode_extra_uv(draw.extra_uv)
     }
 }

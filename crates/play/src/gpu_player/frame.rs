@@ -9,8 +9,8 @@ use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingI
 
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{
-    Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, ProducerDiagnostic, Settling,
-    UiFrame,
+    Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork, ProducerDiagnostic,
+    Settling, UiFrame,
 };
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
@@ -159,11 +159,15 @@ impl PlayerGpu {
         let ui_assets = ui.map(|ui| ui.assets(host_assets));
         let assets: &dyn Assets = ui_assets.as_ref().map_or(host_assets, |assets| assets);
         let settling = delivery.settling();
+        let work = FrameWork {
+            snapshot: &snapshot,
+            ui,
+        };
         let built = match capture {
             Capture::None => self
                 .offscreen
                 .borrow_mut()
-                .frame(&snapshot, assets, settling, &reads)
+                .frame(work, assets, settling, &reads)
                 .map(|(operations, report)| FrameBuild {
                     built: operations.map(|operations| BuiltOperations {
                         operations,
@@ -173,7 +177,7 @@ impl PlayerGpu {
                 })
                 .map_err(Refusal::from),
             Capture::Terminal(request) => self.offscreen.borrow_mut().frame_with_terminal(
-                &snapshot,
+                work,
                 assets,
                 settling,
                 request,

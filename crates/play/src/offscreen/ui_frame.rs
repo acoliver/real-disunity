@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
+use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
     TextureSlot, WorldRenderTexture, WorldSampler, dimension,
@@ -55,6 +56,7 @@ pub struct UiFrame {
     work: Vec<OffscreenWork>,
     atlas: WorldRenderTexture,
     meshes: BTreeMap<u64, MeshChannels>,
+    pub(super) cameras: BTreeMap<(u64, u32), ComponentHandle>,
 }
 
 impl UiFrame {
@@ -83,9 +85,15 @@ impl UiFrame {
             },
         ];
         let mut meshes = BTreeMap::new();
+        let mut cameras = BTreeMap::new();
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
+            cameras.extend(
+                (0_u32..)
+                    .zip(&run.spans)
+                    .filter_map(|(submesh, span)| Some(((identity, submesh), span.canvas_camera?))),
+            );
             work.extend(run_work(plan, run, identity));
         }
         Some(Self {
@@ -104,7 +112,12 @@ impl UiFrame {
                 generation: 0,
             },
             meshes,
+            cameras,
         })
+    }
+
+    pub(super) fn draws_mesh(&self, mesh: u64) -> bool {
+        self.meshes.contains_key(&mesh)
     }
 
     /// The size of the atlas the work draws into, in pixels.
@@ -242,9 +255,10 @@ impl Vertices {
         let first = self.count;
         if let Some(uv) = draw.triangle_uv {
             for corner in 0..3 {
-                let colour = draw
-                    .corner_colors
-                    .map_or(draw.color, |colours| modulate(draw.color, colours[corner]));
+                let colour = draw.corner_colors.map_or_else(
+                    || ui_colour_to_linear(draw.color),
+                    |colours| modulate(draw.color, colours[corner]),
+                );
                 self.push(
                     draw.corners[corner],
                     colour,
@@ -260,9 +274,10 @@ impl Vertices {
         // v counts from the top row.
         let uv = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
         for corner in 0..4 {
-            let colour = draw
-                .corner_colors
-                .map_or(draw.color, |colours| modulate(draw.color, colours[corner]));
+            let colour = draw.corner_colors.map_or_else(
+                || ui_colour_to_linear(draw.color),
+                |colours| modulate(draw.color, colours[corner]),
+            );
             self.push(
                 draw.corners[corner],
                 colour,
@@ -305,11 +320,30 @@ impl Vertices {
     }
 }
 
+/// The authored vertex colour is the gamma-space product of the graphic colour and the corner
+/// colour, so the product is decoded once.
 fn modulate(left: [f32; 4], right: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|channel| left[channel] * right[channel])
+    ui_colour_to_linear(std::array::from_fn(|channel| {
+        left[channel] * right[channel]
+    }))
 }
 
-/// The assets of a UI frame: its run meshes, and the host's meshes and textures for the rest.
+fn ui_colour_to_linear(colour: [f32; 4]) -> [f32; 4] {
+    let decode = |channel: f32| {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [
+        decode(colour[0]),
+        decode(colour[1]),
+        decode(colour[2]),
+        colour[3],
+    ]
+}
+
 pub struct UiAssets<'a> {
     host: &'a dyn Assets,
     meshes: &'a BTreeMap<u64, MeshChannels>,
@@ -329,5 +363,19 @@ impl Assets for UiAssets<'_> {
 
     fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError> {
         self.host.sampler(identity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ui_colour_to_linear;
+
+    #[test]
+    fn ui_vertex_colour_decodes_rgb_and_preserves_alpha() {
+        let actual = ui_colour_to_linear([24.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0, 0.5]);
+        assert!((actual[0] - 0.0091).abs() < 0.0001);
+        assert!((actual[1] - 0.0052).abs() < 0.0001);
+        assert!((actual[2] - 0.0044).abs() < 0.0001);
+        assert!((actual[3] - 0.5).abs() < f32::EPSILON);
     }
 }

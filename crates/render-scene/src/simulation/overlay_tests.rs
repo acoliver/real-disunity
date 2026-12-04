@@ -11,6 +11,7 @@ const VIEWPORT: [u32; 2] = [64, 32];
 fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

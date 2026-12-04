@@ -192,8 +192,8 @@ pub struct Canvas {
     /// Unity's `Canvas.pixelPerfect`: on a screen-space canvas, each text is moved so its first
     /// glyph starts on a whole screen pixel. World-space canvases ignore it, as Unity's do.
     pub pixel_perfect: bool,
-    /// Unity's `Canvas.overrideSorting`: a nested canvas sorts by its own layer and order
-    /// instead of its parent's. The engine stores it; sorting does not read it yet.
+    /// Unity's `Canvas.overrideSorting`: a nested canvas uses its own sorting layer and order
+    /// instead of inheriting the effective pair from its parent.
     pub override_sorting: bool,
     /// Unity's `Canvas.targetDisplay`, stored and not used: the engine has one display.
     pub target_display: u32,

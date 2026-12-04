@@ -55,6 +55,7 @@ pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
 pub(crate) use lent_meshes::LentMesh;
 mod descriptors;
+pub use descriptors::validate_object_placement;
 mod dynamic;
 mod lent_meshes;
 mod lod_material;
@@ -719,48 +720,6 @@ mod test_hooks;
 pub(crate) use test_hooks::StreamingPreparation;
 #[cfg(test)]
 pub(crate) mod tests;
-
-fn validate_profile(scene: &RenderScene, pipelines: &ScenePipelines) -> Result<(), DrawError> {
-    if let Some(effects) = scene.effects() {
-        crate::frame::validate_stock_effects(effects)?;
-        if matches!(
-            effects.sky(),
-            worldrunner_render_plan::SceneSky::DomeTexture { .. }
-        ) && effects.atmosphere().is_none()
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect(
-                "dome sky requires atmosphere",
-            )
-            .into());
-        }
-        if crate::post::requested(effects)
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect(
-                "post-processing requires HDR",
-            )
-            .into());
-        }
-        if effects.atmosphere().is_some()
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect("sky requires HDR").into());
-        }
-        if effects.ssr().is_some_and(|settings| settings.enabled)
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect("SSR requires HDR").into());
-        }
-        if effects.water().is_some() && pipelines.color_format != wgpu::TextureFormat::Rgba16Float {
-            return Err(crate::frame::FrameError::UnsupportedEffect("water requires HDR").into());
-        }
-        if effects.ssao().is_some() && !pipelines.ssao {
-            return Err(crate::frame::FrameError::UnsupportedEffect("SSAO").into());
-        }
-    }
-
-    Ok(())
-}
 
 fn water_bodies(scene: &RenderScene) -> Vec<worldrunner_render_plan::SceneWaterBody> {
     scene

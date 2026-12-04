@@ -27,6 +27,21 @@ pub struct PipelineKey {
     pub double_sided: bool,
 }
 
+/// Raster winding is an instance property; the shader/material key stays unchanged.
+const WINDING_OFFSET: usize = PipelineKey::ALL.len();
+
+pub(crate) const fn with_winding(index: usize, mirrored: bool) -> usize {
+    index % WINDING_OFFSET + if mirrored { WINDING_OFFSET } else { 0 }
+}
+
+pub(crate) const fn mirrored(index: usize) -> bool {
+    index >= WINDING_OFFSET
+}
+
+pub(crate) const fn material_key(index: usize) -> PipelineKey {
+    PipelineKey::ALL[index % WINDING_OFFSET]
+}
+
 /// Compile-time sampling family for a material pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MaterialSampling {

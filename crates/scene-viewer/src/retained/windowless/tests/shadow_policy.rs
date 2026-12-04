@@ -26,11 +26,7 @@ fn shadow_host() -> RetainedHost {
     let base = crate::renderer::retained_tests::source();
     let original = base.geometry().objects()[0];
     let caster = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0, 0, 800],
-            scale_millionths: 200_000,
-            ..*original.transform()
-        },
+        SceneTransform::from_uniform_scale([0, 0, 800], 200_000),
         original.mesh(),
         original.material(),
     );

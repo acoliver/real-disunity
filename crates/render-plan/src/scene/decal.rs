@@ -218,11 +218,12 @@ mod tests {
     fn decal() -> SceneDecal {
         SceneDecal {
             priority: 0,
-            transform: SceneTransform {
-                position_millimeters: [0; 3],
-                rotation: super::super::SceneRotation::IDENTITY,
-                scale_millionths: 1_000_000,
-            },
+            transform: SceneTransform::from_rotation_scale(
+                [0; 3],
+                super::super::SceneRotation::IDENTITY,
+                1_000_000,
+            )
+            .unwrap(),
             dimensions_millimeters: [1000; 3],
             material: MaterialHandle::from_raw(0),
             axis: SceneDecalAxis::Z,
@@ -281,7 +282,7 @@ mod tests {
         d.angle_fade_micro = 200_001;
         assert!(d.validate().is_err());
         d = decal();
-        d.transform.scale_millionths = 0;
+        d.transform.basis_millionths = [[0; 3]; 3];
         assert!(d.validate().is_err());
     }
     #[test]

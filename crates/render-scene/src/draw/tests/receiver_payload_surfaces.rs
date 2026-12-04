@@ -48,15 +48,14 @@ pub(super) fn fixture() -> RenderScene {
     let mut objects = base.geometry().objects().to_vec();
     for index in 0..3_u32 {
         objects.push(SceneObject::new(
-            SceneTransform {
-                position_millimeters: [
+            SceneTransform::from_uniform_scale(
+                [
                     OFFSET[0] + i64::from(index) * 1_600 - 1_600,
                     OFFSET[1] - 3_500,
                     800,
                 ],
-                scale_millionths: 650_000,
-                ..identity()
-            },
+                650_000,
+            ),
             MeshHandle::from_raw(mesh),
             MaterialHandle::from_raw(first + index),
         ));

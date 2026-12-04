@@ -2,8 +2,8 @@ use super::*;
 use crate::scene::{
     MaterialHandle, MeshHandle, SceneAlphaMode, SceneGeometry, SceneLodMaterialSlot, SceneMaterial,
     SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts, SceneResources,
-    SceneRotation, SceneSpecularCube, SceneTexture, SceneTransform, SceneVertex, TexelFormat,
-    TextureColorSpace, TextureHandle,
+    SceneSpecularCube, SceneTexture, SceneTransform, SceneVertex, TexelFormat, TextureColorSpace,
+    TextureHandle,
 };
 
 fn texture(value: u8) -> SceneTexture {
@@ -60,11 +60,7 @@ fn mesh_with_slot(material: u32) -> SceneMesh {
 
 fn object(mesh: u32, material: u32) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(mesh),
         MaterialHandle::from_raw(material),
     )

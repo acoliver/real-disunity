@@ -58,6 +58,7 @@ fn presentation_conversion_preserves_and_validates_corner_metadata() {
             corners: [[8., 8., 0.], [24., 8., 0.], [24., 24., 0.], [8., 24., 0.]],
             uv_rect: [0., 0., 1., 1.],
             color: [0.5; 4],
+            desaturation: 0.,
             corner_colors: Some(colors),
             extra_uv: Default::default(),
             distance_field: None,
@@ -124,4 +125,26 @@ fn distance_metadata_requires_overlay_textures_and_affine_quads() {
     quad.uv_rect = [0., 0., 1., 1.];
     quad.corners.as_mut().unwrap()[2][0] = 15.;
     assert!(validate_quad(&quad, 0, 1).is_err());
+}
+
+#[test]
+fn desaturation_is_a_finite_unit_interval_value() {
+    let mut quad = DynamicQuad {
+        overlay: true,
+        ..DynamicQuad::default()
+    };
+    for desaturation in [f32::NAN, f32::INFINITY, -0.01, 1.01] {
+        quad.desaturation = desaturation;
+        assert!(matches!(
+            validate_quad(&quad, 4, 0),
+            Err(DynamicError::InvalidQuad {
+                index: 4,
+                field: "desaturation"
+            })
+        ));
+    }
+    for desaturation in [0., 0.5, 1.] {
+        quad.desaturation = desaturation;
+        assert!(validate_quad(&quad, 0, 0).is_ok());
+    }
 }

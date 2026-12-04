@@ -1,6 +1,6 @@
 use super::*;
 use crate::instances::test_owner::Owner;
-use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneRotation};
+use worldrunner_render_plan::{MaterialHandle, MeshHandle};
 
 fn candidate(batch: &mut InstanceBatch) -> super::super::history::Candidate {
     batch
@@ -25,11 +25,7 @@ fn skinned_batch() -> InstanceBatch {
 
 fn filled(mut batch: InstanceBatch) -> InstanceBatch {
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );

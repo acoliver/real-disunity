@@ -251,8 +251,6 @@ fn the_staging_a_read_of_a_render_texture_needs_is_its_rows_padded_to_the_copy_a
 
 #[test]
 fn a_foreign_authority_cannot_admit_an_offscreen_packet() {
-    use worldrunner_render_program::offscreen::AdmissionError;
-
     let mut rig = Rig::new();
     let frame = fixture(&mut rig, 1 << 1);
     let before = settle(&mut rig, &frame);
@@ -268,7 +266,7 @@ fn a_foreign_authority_cannot_admit_an_offscreen_packet() {
     assert!(
         matches!(
             error,
-            AdmissionError::Program(ProgramError::Lease(LeaseError::ForeignAuthority))
+            OffscreenError::Program(ProgramError::Lease(LeaseError::ForeignAuthority))
         ),
         "{error}"
     );

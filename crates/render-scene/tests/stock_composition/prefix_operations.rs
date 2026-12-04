@@ -72,7 +72,9 @@ fn gpu_stock_prefix_refuses_a_contribution_with_authored_program_work() {
     use worldrunner_render_post::contracts::{
         RasterId, ResourceLifetime, ResourceRegistry, TypedOperation, TypedWork,
     };
-    use worldrunner_render_post::{AuthoredEntry, FrameEntries, ProgramImports, StageId};
+    use worldrunner_render_post::{
+        AuthoredEntry, FrameEntries, FramePlan, PassEntry, PassSlot, ProgramImports, StageId,
+    };
 
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut frame = Frame::new();

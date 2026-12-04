@@ -267,8 +267,8 @@ fn invalid_dispatch_refuses_the_whole_authored_segment_before_recording() {
     )
     .unwrap();
     let mut frame = authority.begin(&device).unwrap();
-    let check = || {
-        let error = crate::encode_program_segment(&device, &mut frame, segment).unwrap_err();
+    let reject = |frame: &mut wgpu::CommandEncoder| {
+        let error = crate::encode_program_segment(&device, frame, segment).unwrap_err();
         assert!(
             matches!(error, FrameError::ResourceContract(ContractError::Pass { pass, source })
             if pass == invalid.id && matches!(*source, ContractError::Dispatch(groups) if groups == invalid_groups))
@@ -276,15 +276,12 @@ fn invalid_dispatch_refuses_the_whole_authored_segment_before_recording() {
     };
     #[cfg(feature = "test-support")]
     assert!(
-        crate::entry_observation::observe(check)
+        crate::entry_observation::observe(|| reject(&mut frame))
             .recordings
             .is_empty()
     );
     #[cfg(not(feature = "test-support"))]
-    {
-        check
-    }
-    ();
+    reject(&mut frame);
     frame.finish().cancel();
     assert_eq!(authority.submitted_serial(), 0);
 }

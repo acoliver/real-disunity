@@ -1,4 +1,5 @@
 use super::*;
+use worldrunner_render_program::unity::offscreen::producer::{RasterId, StageId};
 use worldrunner_scene_viewer::entry_observation::{
     ColorTarget, Observation, PassEntry, PassSlot, Recording, observe,
 };
@@ -131,8 +132,7 @@ fn assert_camera_route(recordings: &[Recording]) {
     assert_eq!(camera_route(recordings), Ok(()), "{recordings:?}");
 }
 
-fn fixture_workload() -> worldrunner_render_post::contracts::RasterId {
-    use worldrunner_render_post::contracts::{RasterId, StageId};
+fn fixture_workload() -> RasterId {
     RasterId::new(StageId::new("fixture", 0), 0)
 }
 

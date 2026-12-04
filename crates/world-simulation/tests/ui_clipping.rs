@@ -17,6 +17,7 @@ const VIEWPORT: [u32; 2] = [800, 600];
 fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
     UiVertex {
         position: [x, y, 0.],
+        normal: [0.; 3],
         uv: [u, v],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),

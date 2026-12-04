@@ -1,6 +1,6 @@
 //! The mesh a canvas renderer submits: vertices with a position in the element's local space,
 //! the texture coordinates the game set (four components of the first set and four of the
-//! second) and a colour, plus the triangle indices of the first sub-mesh.
+//! second), a normal and a colour, plus the triangle indices of the first sub-mesh.
 //! Graphics retain paired quads and all remaining triangle-list vertices.
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -46,6 +46,7 @@ impl UiExtraUv {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiVertex {
     pub position: [f32; 3],
+    pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub color: [f32; 4],
     pub extra_uv: UiExtraUv,
@@ -99,6 +100,7 @@ impl UiGeometry {
             vertex
                 .position
                 .iter()
+                .chain(&vertex.normal)
                 .chain(&vertex.uv)
                 .chain(&vertex.extra_uv.to_array())
                 .all(|value| value.is_finite())
@@ -205,6 +207,7 @@ fn content_fingerprint(vertices: &[UiVertex], indices: &[u32]) -> u64 {
     vertices.len().hash(&mut hash);
     for vertex in vertices {
         vertex.position.map(f32::to_bits).hash(&mut hash);
+        vertex.normal.map(f32::to_bits).hash(&mut hash);
         vertex.uv.map(f32::to_bits).hash(&mut hash);
         vertex.extra_uv.to_array().map(f32::to_bits).hash(&mut hash);
         vertex.color.map(f32::to_bits).hash(&mut hash);

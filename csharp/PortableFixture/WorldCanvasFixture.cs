@@ -10,6 +10,7 @@ internal sealed class WorldCanvasFixture : MonoBehaviour
     private Camera _base = null!, _overlay = null!;
     private Material _occluderMaterial = null!, _labelMaterial = null!;
     private Texture2D _fallback = null!;
+    private Material _instance = null!;
     private CanvasRenderer _label = null!;
     private Mesh _occluder = null!;
     private int _updates;
@@ -40,7 +41,8 @@ internal sealed class WorldCanvasFixture : MonoBehaviour
         var explicitImage = Image(new Color32(255, 255, 0, 255));
         var triangle = Triangle(new(-0.875f, -0.75f, 2), new(0.875f, -0.75f, 2), new(-0.875f, 0.5f, 2));
         triangle.colors = [new(1, 0, 1, 1), new(1, 0, 1, 1), new(1, 0, 1, 1)];
-        _label = Graphic(rect, WorldLayer, triangle, _labelMaterial, explicitImage);
+        _instance = new Material(_labelMaterial);
+        _label = Graphic(rect, WorldLayer, triangle, _instance, explicitImage);
         _label.EnableRectClipping(new Rect(-0.875f, -0.75f, 1.5f, 0.75f));
         Graphic(rect, ExcludedLayer,
             Triangle(new(0.25f, 0.125f, 2), new(0.875f, 0.125f, 2), new(0.25f, 0.875f, 2)),
@@ -93,9 +95,17 @@ internal sealed class WorldCanvasFixture : MonoBehaviour
         return image;
     }
 
+    private static Texture2D AlphaMask()
+    {
+        var image = new Texture2D(2, 1, TextureFormat.Alpha8, false, true) { filterMode = FilterMode.Point };
+        image.LoadRawTextureData(new byte[] { 255, 0 });
+        image.Apply();
+        return image;
+    }
+
     private static Mesh Triangle(Vector3 a, Vector3 b, Vector3 c) => new()
     {
-        vertices = [a, b, c], uv = [new(0, 0), new(1, 0), new(0, 1)], triangles = [0, 1, 2],
+        vertices = [a, b, c], normals = [Vector3.back, Vector3.back, Vector3.back], uv = [new(0, 0), new(1, 0), new(0, 1)], triangles = [0, 1, 2],
     };
 
     private static Mesh Quad(float left, float bottom, float right, float top, float depth) => new()
@@ -110,8 +120,9 @@ internal sealed class WorldCanvasFixture : MonoBehaviour
         if (++_updates is < 2 or > 4) return;
         if (_updates == 4)
         {
+            _instance.SetTexture(Shader.PropertyToID("_MainTex"), AlphaMask());
             if (_labelMaterial.mainTexture != _fallback)
-                throw new InvalidOperationException("the renderer changed its shared material texture");
+                throw new InvalidOperationException("editing the instance changed the shared material texture");
             _label.SetTexture(null);
         }
         var context = new ScriptableRenderContext();

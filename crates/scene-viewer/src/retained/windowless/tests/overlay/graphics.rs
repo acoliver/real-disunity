@@ -41,6 +41,7 @@ pub(super) fn graphic_world() -> (World, ObjectHandle) {
         .zip([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
         .map(|([x, y], uv)| UiVertex {
             position: [x, y, 0.],
+            normal: [0.; 3],
             uv,
             color: [1.; 4],
             extra_uv: UiExtraUv::default(),

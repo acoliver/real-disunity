@@ -8,6 +8,7 @@ use worldrunner_world_simulation::graphics::{UiExtraUv, UiGeometry};
 pub(super) struct UiVertices {
     pub(super) count: u32,
     positions: Vec<f32>,
+    normals: Vec<f32>,
     colours: Vec<f32>,
     uv0: Vec<f32>,
     uv1: Vec<f32>,
@@ -36,6 +37,7 @@ impl UiVertices {
     ) -> MeshChannels {
         let channels = [
             (0, 3, self.positions),
+            (1, 3, self.normals),
             (3, 4, self.colours),
             (4, 4, self.uv0),
             (5, 4, self.uv1),
@@ -45,6 +47,7 @@ impl UiVertices {
             vertex_count: self.count,
             channels: channels
                 .into_iter()
+                .filter(|(_, _, data)| !data.is_empty())
                 .map(|(number, dimension, data)| MeshChannel {
                     number,
                     dimension,
@@ -88,6 +91,7 @@ pub(super) fn canvas_channels(
     for v in geometry.vertices() {
         let colour = std::array::from_fn(|i| v.color[i] * tint[i]);
         vertices.push_native(v.position, colour, v.uv, v.extra_uv);
+        vertices.normals.extend(v.normal);
     }
     let indices = geometry.indices().to_vec();
     let count = u32::try_from(indices.len()).expect("validated canvas index limit");

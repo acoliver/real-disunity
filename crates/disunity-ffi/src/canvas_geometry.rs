@@ -14,7 +14,7 @@ use worldrunner_world_simulation::{
 
 /// One mesh vertex: its position in the element's local space, its first texture coordinate
 /// (`u`, `v`, then the third and fourth components `uv0_z` and `uv0_w`), the four components of
-/// its second texture coordinate (`uv1_*`; zeros for a mesh without one) and its colour.
+/// its second texture coordinate (`uv1_*`; zeros for a mesh without one) its colour and its local-space normal.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityUiVertex {
@@ -33,6 +33,9 @@ pub struct DisunityUiVertex {
     pub uv1_y: f32,
     pub uv1_z: f32,
     pub uv1_w: f32,
+    pub normal_x: f32,
+    pub normal_y: f32,
+    pub normal_z: f32,
 }
 
 /// What a renderer holds to draw: its texture (0 for none) with the kind that says what the
@@ -58,6 +61,7 @@ impl From<DisunityUiVertex> for UiVertex {
     fn from(v: DisunityUiVertex) -> Self {
         Self {
             position: [v.x, v.y, v.z],
+            normal: [v.normal_x, v.normal_y, v.normal_z],
             uv: [v.u, v.v],
             color: [v.r, v.g, v.b, v.a],
             extra_uv: UiExtraUv {
@@ -86,6 +90,9 @@ impl From<UiVertex> for DisunityUiVertex {
             uv1_y: v.extra_uv.uv1[1],
             uv1_z: v.extra_uv.uv1[2],
             uv1_w: v.extra_uv.uv1[3],
+            normal_x: v.normal[0],
+            normal_y: v.normal[1],
+            normal_z: v.normal[2],
         }
     }
 }

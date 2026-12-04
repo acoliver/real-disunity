@@ -44,6 +44,7 @@ fn canvas(world: &mut World, order: i32, mode: CanvasMode) -> ObjectHandle {
 fn graphic(world: &mut World, object: ObjectHandle, clip: Option<[f32; 4]>) {
     let vertices = [[-16., -16.], [16., -16.], [16., 16.], [-16., 16.]].map(|[x, y]| UiVertex {
         position: [x, y, 0.],
+        normal: [0.; 3],
         uv: [0., 0.],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),

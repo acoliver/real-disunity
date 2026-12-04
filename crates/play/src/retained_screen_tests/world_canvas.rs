@@ -22,19 +22,25 @@ struct VOut {
     @location(0) uv: vec2<f32>,
     @location(1) local: vec2<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) facing: f32,
 }
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
-                   @location(2) color: vec4<f32>) -> VOut {
+                   @location(2) color: vec4<f32>, @location(3) normal: vec3<f32>) -> VOut {
     var projected = draw.view_projection * draw.object_to_world * vec4<f32>(position, 1.0);
     projected.y = -projected.y;
-    return VOut(projected, uv, position.xy, color);
+    return VOut(projected, uv, position.xy, color, normal.z);
 }
-@fragment fn fs_main(in: VOut) -> @location(0) vec4<f32> {
+fn fs_color(in: VOut) -> vec4<f32> {
     if any(in.local < material.clip_rect.xy) || any(in.local > material.clip_rect.zw) { discard; }
     let texel = textureSampleLevel(image, image_sampler, in.uv, 0.0);
     if texel.a < 0.5 { discard; }
     return texel * in.color;
-}";
+}
+@fragment fn fs_canvas(in: VOut) -> @location(0) vec4<f32> {
+    let color = fs_color(in);
+    return vec4<f32>(color.rgb * max(-in.facing, 0.0), color.a);
+}
+@fragment fn fs_main(in: VOut) -> @location(0) vec4<f32> { return fs_color(in); }";
 
 fn canvas_shader(roles: &[&'static str]) -> SyntheticShader {
     let mut parameters = placed_blit_parameters("_MainTex");
@@ -42,8 +48,13 @@ fn canvas_shader(roles: &[&'static str]) -> SyntheticShader {
     let passes: Vec<_> = roles
         .iter()
         .map(|role| {
-            let mut spec = variant(&[], WORLD, "fs_main", parameters.clone());
-            spec.channels.push([3, 2]);
+            let entry = if role.starts_with("Canvas") && *role != "CanvasWriter" {
+                "fs_canvas"
+            } else {
+                "fs_main"
+            };
+            let mut spec = variant(&[], WORLD, entry, parameters.clone());
+            spec.channels.extend([[3, 2], [1, 3]]);
             PassSpec {
                 tags: vec![("LIGHTMODE", *role)],
                 variants: vec![spec],
@@ -184,7 +195,14 @@ fn assert_pixels(captures: &[Capture]) {
             14,
             42,
             MAGENTA,
-            "material fallback after clearing the override",
+            "the instance samples its replacement Alpha8 texture after clearing the override",
+        ),
+        (
+            2,
+            34,
+            42,
+            BLUE,
+            "the transparent side of the replacement atlas",
         ),
     ];
     let failures: Vec<_> = samples

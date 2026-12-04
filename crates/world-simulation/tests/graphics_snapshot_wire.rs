@@ -543,6 +543,7 @@ fn malformed_canvas_payloads_are_rejected_before_use() {
             UiGeometry::new(
                 vec![UiVertex {
                     position: [0., 1., 2.],
+                    normal: [0.; 3],
                     uv: [0., 1.],
                     color: [1.; 4],
                     extra_uv: UiExtraUv::default(),
@@ -565,7 +566,8 @@ fn malformed_canvas_payloads_are_rejected_before_use() {
         (0, 1 << 20, WireError::Truncated),
         (4, 2, WireError::InvalidCanvasGeometry),
         (8, f32::NAN.to_bits(), WireError::InvalidCanvasGeometry),
-        (8 + 60, 1, WireError::InvalidCanvasGeometry),
+        (8 + 12, f32::NAN.to_bits(), WireError::InvalidCanvasGeometry),
+        (8 + 72, 1, WireError::InvalidCanvasGeometry),
     ] {
         let mut invalid = bytes.clone();
         invalid[counts + offset..counts + offset + 4].copy_from_slice(&replacement.to_le_bytes());

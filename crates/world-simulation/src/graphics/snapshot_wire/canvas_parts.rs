@@ -44,7 +44,7 @@ impl Wire for RendererMesh {
     }
 }
 
-const VERTEX_BYTES: usize = (3 + 4 + 4 + 4) * size_of::<f32>();
+const VERTEX_BYTES: usize = (3 + 3 + 4 + 4 + 4) * size_of::<f32>();
 
 impl Wire for UiGeometry {
     fn write(&self, out: &mut Writer) -> Result<(), WireError> {
@@ -56,6 +56,7 @@ impl Wire for UiGeometry {
             .write(out)?;
         for v in self.vertices() {
             v.position.write(out)?;
+            v.normal.write(out)?;
             v.uv.write(out)?;
             v.extra_uv.uv0_zw.write(out)?;
             v.extra_uv.uv1.write(out)?;
@@ -91,6 +92,7 @@ impl Wire for UiGeometry {
 fn read_vertex(input: &mut Reader<'_>) -> Result<UiVertex, WireError> {
     Ok(UiVertex {
         position: <[f32; 3]>::read(input)?,
+        normal: <[f32; 3]>::read(input)?,
         uv: <[f32; 2]>::read(input)?,
         extra_uv: UiExtraUv {
             uv0_zw: <[f32; 2]>::read(input)?,

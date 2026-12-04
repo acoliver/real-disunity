@@ -22,6 +22,7 @@ fn geometry(marker: f32) -> Arc<UiGeometry> {
             [Vec3::ZERO, Vec3::X, Vec3::Y]
                 .map(|p| UiVertex {
                     position: p.to_array(),
+                    normal: [0., 0., -1.],
                     uv: [0.125, 0.75],
                     color: [1., 0.5, 0.25, 0.125],
                     extra_uv: UiExtraUv {

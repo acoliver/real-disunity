@@ -30,6 +30,7 @@ const CLIP: [f32; 4] = [-1., -0.5, 0.5, 1.];
 fn geometry(marker: f32) -> Arc<UiGeometry> {
     let vertices = [[-1., -0.5, 0.], [0.5, -0.5, 0.], [0., 1., 0.]].map(|position| UiVertex {
         position,
+        normal: [0., 0., -1.],
         uv: [0.125, 0.75],
         color: [0.25, 0.5, 0.75, 1.],
         extra_uv: UiExtraUv {
@@ -319,6 +320,7 @@ fn world_canvas_packs_native_channels_and_index_order() {
         channels,
         [
             (0, 3, &[-1., -0.5, 0., 0.5, -0.5, 0., 0., 1., 0.][..]),
+            (1, 3, &[0., 0., -1.].repeat(3)),
             (3, 4, &[0.25, 0.25, 0.75, 0.25].repeat(3)),
             (4, 4, &[0.125, 0.75, 3., 4.].repeat(3)),
             (5, 4, &[5., 6., 7., 8.].repeat(3)),

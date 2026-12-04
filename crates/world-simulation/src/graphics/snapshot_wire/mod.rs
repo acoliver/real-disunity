@@ -36,7 +36,8 @@ use codec::{Reader, Wire, Writer};
 /// Version 23 added each renderer's rendering-layer mask.
 /// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
 /// Version 25 carries the world origin of the sorting canvas with each leaf.
-pub const WIRE_VERSION: u32 = 25;
+/// Version 26 includes per-vertex normals in canvas geometry.
+pub const WIRE_VERSION: u32 = 26;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

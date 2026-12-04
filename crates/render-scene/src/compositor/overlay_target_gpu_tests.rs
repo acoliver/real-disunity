@@ -86,6 +86,7 @@ fn draw_with_color(
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
         corner_colors,
         extra_uv: Default::default(),
         distance_field: None,
@@ -370,4 +371,52 @@ fn a_stored_image_shows_its_first_row_at_the_top() {
     );
     assert_eq!(at(&pixels, 1, 0), RED);
     assert_eq!(at(&pixels, 1, SIDE - 1), BLUE);
+}
+
+#[test]
+fn back_buffer_blur_captures_earlier_ui_and_resumes_painter_order() {
+    use glam::{UVec2, Vec2};
+    use worldrunner_world_simulation::ui::presentation::UiLayers;
+    use worldrunner_world_simulation::ui::{
+        FontBook, UiBackBuffer, UiDrawLimits, UiDrawList, UiInsets, UiLimits, UiOrder, UiRect,
+    };
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let mut list = UiDrawList::new(
+        UVec2::splat(SIDE),
+        &fonts,
+        UiOrder::default(),
+        UiDrawLimits::default(),
+    )
+    .unwrap();
+    let full = UiRect {
+        origin: Vec2::ZERO,
+        size: UVec2::splat(SIDE).as_vec2(),
+    };
+    let blur = UiBackBuffer {
+        source: UiRect::new(0., 0., 1., 1.),
+        radius_px: 10.,
+        tint: [0.215_860_5, 1., 1., 1.], // sRGB 128 in linear space
+        scale: Vec2::ONE,
+        insets: UiInsets::default(),
+        desaturation: 0.,
+    };
+    list.solid_rect(full, [1., 0., 0., 1.]).unwrap();
+    list.back_buffer_rect(full, None, blur).unwrap();
+    list.back_buffer_rect(full, None, blur).unwrap();
+    list.solid_rect(UiRect::new(0., 0., 1., 1.), [0., 1., 0., 1.])
+        .unwrap();
+    let overlay = UiOverlay::from_presentation(
+        &list.finish().unwrap(),
+        &BTreeMap::new(),
+        &UiLayers::default(),
+    )
+    .unwrap();
+    let pixels = shown(&context, &std::sync::Arc::new(overlay), &[&[]]);
+    assert_eq!(at(&pixels, 0, 0), [0, 255, 0, 255]);
+    let pixel = at(&pixels, 1, 1);
+    assert!(pixel[0].abs_diff(61) <= 1, "{pixel:?}");
+    assert_eq!(pixel[1..], [0, 0, 255]);
 }

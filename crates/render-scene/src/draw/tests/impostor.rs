@@ -136,10 +136,7 @@ fn scene(masked: bool, rotation: SceneRotation) -> RenderScene {
         geometry: SceneGeometry::new(
             vec![card(Some(BillboardPolicy::YawLocked))],
             vec![SceneObject::new(
-                SceneTransform {
-                    rotation,
-                    ..identity()
-                },
+                SceneTransform::from_rotation_scale([0; 3], rotation, 1_000_000).unwrap(),
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )],

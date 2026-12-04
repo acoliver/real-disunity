@@ -249,11 +249,12 @@ fn prop(
     choose: impl FnOnce(&mut Stream) -> (u32, u32),
 ) -> SceneObject {
     let (w, z) = CIRCLE[usize::try_from(stream.range(0, 8)).expect("small")];
-    let transform = SceneTransform {
-        position_millimeters: [east, north, ground_height(east, north)],
-        rotation: SceneRotation { x: 0, y: 0, z, w },
-        scale_millionths: u64::try_from(stream.range(700_000, 1_400_000)).expect("positive"),
-    };
+    let transform = SceneTransform::from_rotation_scale(
+        [east, north, ground_height(east, north)],
+        SceneRotation { x: 0, y: 0, z, w },
+        stream.range(700_000, 1_400_000),
+    )
+    .unwrap();
     let (mesh, material) = choose(stream);
     SceneObject::new(
         transform,

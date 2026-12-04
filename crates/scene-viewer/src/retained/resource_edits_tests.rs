@@ -3,8 +3,8 @@ use crate::{ObjectId, SceneObjectEdit};
 use worldrunner_render_plan::{
     MaterialHandle, MeshHandle, RenderScene, SceneAlphaMode, SceneAppend, SceneGeometry,
     SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts,
-    SceneResources, SceneRotation, SceneSpecularCube, SceneTexture, SceneTransform, SceneVertex,
-    TexelFormat, TextureColorSpace, TextureHandle,
+    SceneResources, SceneSpecularCube, SceneTexture, SceneTransform, SceneVertex, TexelFormat,
+    TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_scene::draw::DrawError;
 
@@ -67,11 +67,7 @@ pub(crate) fn mesh(half: i64) -> SceneMesh {
 
 pub(crate) fn object(mesh: u32, material: u32) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(mesh),
         MaterialHandle::from_raw(material),
     )

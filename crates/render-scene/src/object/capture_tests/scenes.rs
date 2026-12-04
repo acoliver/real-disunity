@@ -5,12 +5,12 @@
 //! edge and an impostor frame blend all show in the pixels. Nothing here draws or compares.
 
 use worldrunner_render_plan::{
-    BillboardPolicy, MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode,
+    BillboardPolicy, MaterialHandle, MeshHandle, RenderScene, SceneAlphaMode,
     SceneAmbientOcclusion, SceneCamera, SceneDirection, SceneEffects, SceneEffectsParts,
     SceneGeometry, SceneImpostor, SceneImpostorLayout, SceneMaterial, SceneMaterialFeatures,
-    SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts, SceneResources,
-    SceneRotation, SceneSun, SceneTexture, SceneTint, SceneTransform, SceneVertex, SceneWind,
-    TexelFormat, TextureColorSpace, TextureHandle,
+    SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts, SceneResources, SceneSun,
+    SceneTexture, SceneTint, SceneTransform, SceneVertex, SceneWind, TexelFormat,
+    TextureColorSpace, TextureHandle,
 };
 
 use glam::{Vec2, Vec3};
@@ -25,7 +25,7 @@ const SPACING: i64 = 1_400;
 /// Cards stand on a row 1.5 m above the one below.
 const ROW: i64 = 1_500;
 /// Scale of a card, in millionths.
-const SCALE: u64 = 620_000;
+const SCALE: i64 = 620_000;
 /// How far the previous-frame placement of a moving card is from its current one.
 pub(in crate::object) const MOTION_MILLIMETERS: i64 = 150;
 
@@ -245,20 +245,14 @@ pub(in crate::object) fn placement(index: usize, count: usize, shift: i64) -> Sc
     let (column, row) = (index % columns, index / columns);
     let across =
         i64::try_from(column).expect("a few columns") * 2 - i64::try_from(columns).unwrap() + 1;
-    SceneTransform {
-        position_millimeters: [
+    SceneTransform::from_uniform_scale(
+        [
             across * SPACING / 2 + shift,
             0,
             i64::try_from(row).expect("two rows") * ROW,
         ],
-        rotation: SceneRotation {
-            x: 0,
-            y: 0,
-            z: 0,
-            w: ROTATION_MICRO_SCALE,
-        },
-        scale_millionths: SCALE,
-    }
+        SCALE,
+    )
 }
 
 /// Where card `index` of `count` lands in the `SIZE` by `SIZE` targets under `frame`: the left,
@@ -335,20 +329,14 @@ pub(in crate::object) fn grid(meshes: usize, materials: usize) -> RenderScene {
         .flat_map(|mesh| (0..materials).map(move |material| (mesh, material)))
         .map(|(mesh, material)| {
             SceneObject::new(
-                SceneTransform {
-                    position_millimeters: [
+                SceneTransform::from_uniform_scale(
+                    [
                         (step(material) * 2 - step(materials) + 1) * 450 + step(mesh) * 230,
                         step(mesh) * 260 + step(material) * 40,
                         0,
                     ],
-                    rotation: SceneRotation {
-                        x: 0,
-                        y: 0,
-                        z: 0,
-                        w: ROTATION_MICRO_SCALE,
-                    },
-                    scale_millionths: SCALE,
-                },
+                    SCALE,
+                ),
                 MeshHandle::from_raw(u32::try_from(mesh).expect("few meshes")),
                 MaterialHandle::from_raw(u32::try_from(material).expect("few materials")),
             )

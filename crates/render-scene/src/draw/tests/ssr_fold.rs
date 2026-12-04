@@ -72,11 +72,7 @@ fn fold_reflection_scene(fold: bool) -> RenderScene {
             vec![
                 base.geometry().objects()[0],
                 SceneObject::new(
-                    SceneTransform {
-                        position_millimeters: [-500, 1200, 500],
-                        scale_millionths: 2_000_000,
-                        ..identity()
-                    },
+                    SceneTransform::from_uniform_scale([-500, 1200, 500], 2_000_000),
                     MeshHandle::from_raw(1),
                     MaterialHandle::from_raw(2),
                 ),

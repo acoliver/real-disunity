@@ -1,6 +1,7 @@
 //! Immediate physical-pixel overlay snapshots built on the existing UI presentation.
 //! Submission order is painter order. Images are caller-owned immutable generations;
 //! glyph coverage is shared with the borrowed `FontBook` and owned by finished snapshots.
+mod back_buffer;
 mod images;
 mod placement;
 mod shapes;
@@ -215,6 +216,7 @@ impl<'fonts> UiDrawList<'fonts> {
             corners,
             uv_rect,
             color: self.effective(color),
+            desaturation: 0.,
             extra_uv: [UiExtraUv::default(); 4],
             corner_colors: None,
             distance_field: None,

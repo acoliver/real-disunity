@@ -60,66 +60,34 @@ fn lod_chains_must_be_contiguous_from_zero() {
 }
 
 #[test]
-fn transforms_require_normalized_rotation_and_positive_scale() {
-    assert!(
-        SceneTransform {
-            position_millimeters: [1, 2, 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        }
-        .validate()
-        .is_ok()
-    );
-    // A real quantized yaw of 45 degrees about +Z. Its squared norm misses
-    // the target by 532_889 micro-units squared, which no exact integer
-    // quaternion can avoid, so it must be accepted.
-    assert!(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation {
-                x: 0,
-                y: 0,
-                z: 382_683,
-                w: 923_880,
-            },
-            scale_millionths: 1_000_000,
-        }
-        .validate()
-        .is_ok()
-    );
+fn rotation_constructor_checks_normalization_and_scale() {
+    let yaw = SceneRotation {
+        x: 0,
+        y: 0,
+        z: 382_683,
+        w: 923_880,
+    };
+    assert!(SceneTransform::from_rotation_scale([0; 3], yaw, 1_000_000).is_ok());
+    let invalid = SceneRotation {
+        x: 0,
+        y: 0,
+        z: 0,
+        w: 999_000,
+    };
     assert!(matches!(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation {
-                x: 0,
-                y: 0,
-                z: 0,
-                w: 999_000,
-            },
-            scale_millionths: 1_000_000,
-        }
-        .validate(),
+        SceneTransform::from_rotation_scale([0; 3], invalid, 1_000_000),
         Err(SceneValidationError::RotationNotNormalized { .. })
     ));
-    assert!(matches!(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 0,
-        }
-        .validate(),
-        Err(SceneValidationError::RangeViolation { observed: 0, .. })
-    ));
+    assert_eq!(
+        SceneTransform::from_uniform_scale([0; 3], 0).validate(),
+        Err(SceneValidationError::SingularObjectTransform)
+    );
 }
 
 #[test]
 fn shadow_only_defaults_off_and_is_independent_of_casting() {
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );

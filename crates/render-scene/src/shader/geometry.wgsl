@@ -147,6 +147,15 @@ struct VertexOutput {
     @location(14) @interpolate(flat) capture_rotation_1: vec3<f32>,
 }
 
+fn scene_billboard_scale(linear: mat3x3<f32>) -> f32 {
+    return max(length(linear[0]), max(length(linear[1]), length(linear[2])));
+}
+
+fn scene_billboard_local(linear: mat3x3<f32>, local: vec3<f32>) -> vec3<f32> {
+    let mirrored = dot(linear[0], cross(linear[1], linear[2])) < 0.0;
+    return vec3<f32>(select(local.x, -local.x, mirrored), local.yz);
+}
+
 fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
     let model = mat4x4<f32>(
         instance.model_column_0,
@@ -166,9 +175,10 @@ fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutpu
     if billboard_mode != BILLBOARD_FIXED {
         // The authored rotation is replaced, not composed with: a billboard's
         // whole purpose is to face the camera whatever the placement said.
-        // Position and scale survive, and scale is one column's length because
-        // SceneTransform scales all three axes alike.
-        rotation = billboard_basis(billboard_mode, pivot) * length(model[0].xyz);
+        let scale = scene_billboard_scale(rotation);
+        let right = scene_billboard_local(rotation, vec3<f32>(1.0, 0.0, 0.0)).x;
+        let facing = billboard_basis(billboard_mode, pivot) * scale;
+        rotation = mat3x3<f32>(facing[0] * right, facing[1], facing[2]);
     }
 
     let world_position = pivot + rotation * vertex.position;
@@ -197,8 +207,9 @@ fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutpu
 fn material_vertex_pass(vertex: VertexInput, instance: InstanceInput, relief: bool) -> VertexOutput {
     var out = transform_vertex(vertex, instance);
     if material.impostor_grid.w != 0.0 && (vertex.lod_billboard_mode & 3u) != 0u {
-        let scale = length(instance.model_column_0.xyz);
-        let inverse = mat3x3<f32>(instance.model_column_0.xyz, instance.model_column_1.xyz, instance.model_column_2.xyz) * (1.0 / (scale * scale));
+        let linear = mat3x3<f32>(instance.model_column_0.xyz, instance.model_column_1.xyz, instance.model_column_2.xyz);
+        let scale = scene_billboard_scale(linear);
+        let inverse = linear * (1.0 / (scale * scale));
         let capture_center = instance.model_column_3.xyz + mat3x3<f32>(instance.model_column_0.xyz, instance.model_column_1.xyz, instance.model_column_2.xyz) * material.wind_field_mode.yzw;
         if any(material.wind_field_mode.yzw != vec3<f32>(0.0)) {
             var centered = instance;
@@ -221,7 +232,7 @@ fn material_vertex_pass(vertex: VertexInput, instance: InstanceInput, relief: bo
             let plane = (vertex.texcoord - 0.5) * material.impostor_settings.zw * (1.0-crop);
             out.texcoord = plane / material.impostor_settings.zw + 0.5;
             let shaped = vec3<f32>(plane.x, 0.0, plane.y);
-            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * shaped;
+            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * scene_billboard_local(linear, shaped);
             out.clip_position = frame.view_projection * vec4<f32>(out.world_position,1.0);
         }
         out.atlas_point = inverse * (out.world_position - capture_center);

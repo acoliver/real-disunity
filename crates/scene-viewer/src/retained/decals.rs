@@ -45,16 +45,12 @@ impl RetainedHost {
 mod tests {
     use super::*;
     use worldrunner_render_plan::{
-        MaterialHandle, SceneDecalAxis, SceneDecalReceivers, SceneRotation, SceneTransform,
+        MaterialHandle, SceneDecalAxis, SceneDecalReceivers, SceneTransform,
     };
     fn decal() -> SceneDecal {
         SceneDecal {
             priority: 0,
-            transform: SceneTransform {
-                position_millimeters: [0; 3],
-                rotation: SceneRotation::IDENTITY,
-                scale_millionths: 1_000_000,
-            },
+            transform: SceneTransform::IDENTITY,
             dimensions_millimeters: [1000; 3],
             material: MaterialHandle::from_raw(0),
             axis: SceneDecalAxis::Z,

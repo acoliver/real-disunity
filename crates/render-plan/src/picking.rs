@@ -1,6 +1,6 @@
 //! CPU queries against resident, undeformed LOD-zero triangle geometry.
 use crate::{RenderScene, SceneMeshLod, SceneObject, SceneTransform};
-use glam::{DVec3, Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Vec3};
 use worldrunner_camera::ScreenRay;
 
 /// Caller-selected identity. Retained initial objects use IDs `0..object_count`.
@@ -69,6 +69,8 @@ impl RenderScene {
         if !intersects_bounds(ray, center - extent, center + extent) {
             return;
         }
+        // The rasterizer reverses its front-face convention for a mirror. Inverse-
+        // transforming the ray cancels the same reversal, so local winding is authoritative.
         let inverse = model.inverse();
         let local = (
             inverse.transform_point3(ray.0),
@@ -164,20 +166,8 @@ fn intersect_triangle(
 
 /// Model matrix in the scene's unchanged Z-up metre basis, shared with rasterization.
 #[must_use]
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    reason = "converts authored integers to GPU float precision"
-)]
 pub fn model_matrix(transform: &SceneTransform) -> Mat4 {
-    let r = transform.rotation;
-    let q = [r.x, r.y, r.z, r.w].map(|value| (value as f64 / 1_000_000.0) as f32);
-    let rotation = Quat::from_array(q).normalize();
-    Mat4::from_scale_rotation_translation(
-        Vec3::splat((transform.scale_millionths as f64 / 1_000_000.0) as f32),
-        rotation,
-        vertex_meters(transform.position_millimeters).as_vec3(),
-    )
+    transform.model_matrix()
 }
 
 #[expect(

@@ -45,11 +45,7 @@ fn scene() -> RenderScene {
     let object = base.geometry().objects()[0];
     base.with_objects_and_effects(
         vec![SceneObject::new(
-            SceneTransform {
-                position_millimeters: [-400, 0, 0],
-                scale_millionths: 400_000,
-                ..*object.transform()
-            },
+            SceneTransform::from_uniform_scale([-400, 0, 0], 400_000),
             object.mesh(),
             object.material(),
         )],

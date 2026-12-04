@@ -62,6 +62,8 @@ pub enum InstanceError {
     /// An in-place edit attempted to change the placement's batch resources.
     #[error("in-place instance replacement must keep its mesh and material")]
     ResourcesChanged,
+    #[error(transparent)]
+    Placement(#[from] crate::frame::FrameError),
     /// The transform violates the scene domain's invariants.
     #[error(transparent)]
     Transform(#[from] SceneValidationError),
@@ -384,7 +386,11 @@ impl Instances {
                 resource: "material",
                 index: object.material().raw(),
             })?;
-        let key = (pipeline, mesh, material);
+        let key = (
+            crate::pipeline::with_winding(pipeline, object.transform().mirrored()),
+            mesh,
+            material,
+        );
         let batch = self.batch_for(key);
         let position = batch.add(object, visible);
         if let Some(descriptor) = descriptor {
@@ -495,13 +501,8 @@ impl Instances {
         handle: InstanceHandle,
         transform: SceneTransform,
     ) -> Result<(), InstanceError> {
-        let (key, position) = self.location(handle)?;
-        transform.validate()?;
-        self.batches
-            .get_mut(&key)
-            .expect("live batch")
-            .set_transform(position, transform);
-        Ok(())
+        let (object, _) = self.get(handle)?;
+        self.set_object(handle, object.with_transform(transform))
     }
 
     pub fn set_object(
@@ -513,20 +514,35 @@ impl Instances {
         object.transform().validate()?;
         self.contours.validate_id(object.contour_id())?;
         let batch = self.batches.get_mut(&key).expect("live batch");
-        let old = batch.get(position).0;
+        let (old, visible) = batch.get(position);
         if old.mesh() != object.mesh() || old.material() != object.material() {
             return Err(InstanceError::ResourcesChanged);
         }
         let descriptor = self.skin.check(&object)?;
-        batch.set_object(position, object);
-        if object.contour_id() == 0 {
-            self.contour_members.remove(&(key, position));
+        let pipeline = crate::pipeline::with_winding(key.0, object.transform().mirrored());
+        self.contour_members.remove(&(key, position));
+        let (key, position) = if pipeline == key.0 {
+            batch.set_object(position, object);
+            (key, position)
         } else {
+            let previous = batch.history.last_visible(position);
+            batch.remove(position);
+            let new_key = (pipeline, key.1, key.2);
+            let batch = self.batch_for(new_key);
+            let position = batch.add(object, visible);
+            batch.history.inherit_visible(position, previous);
+            self.slots[handle.slot].location = Some((new_key, position));
+            (new_key, position)
+        };
+        if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());
         }
         if let Some(descriptor) = descriptor {
-            batch.set_skin(position, descriptor);
+            self.batches
+                .get_mut(&key)
+                .expect("live batch")
+                .set_skin(position, descriptor);
         }
         Ok(())
     }

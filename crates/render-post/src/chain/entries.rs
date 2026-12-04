@@ -24,28 +24,7 @@ impl<F: StageFactory> PostChain<F> {
         declarations: &[crate::FeatureDeclaration],
     ) -> Result<(), crate::FrameError> {
         let passes = plan.entries.declared();
-        plan.entries.validate_identities()?;
-        let native = match plan.entries {
-            crate::FrameEntries::Declared(_) => {
-                crate::frame::validate_plan(
-                    &passes,
-                    declarations,
-                    plan.requested,
-                    plan.views,
-                    plan.operations,
-                )?;
-                None
-            }
-            crate::FrameEntries::Mixed { imports, .. } => {
-                if !plan.operations.is_empty() {
-                    return Err(crate::FrameError::UnsupportedEffect(
-                        "external groups in a program schedule",
-                    ));
-                }
-                crate::frame::validate_views(&passes, plan.views)?;
-                Some(imports.registry)
-            }
-        };
+        let native = validate_entry_inputs(plan, &passes, declarations)?;
         let completed = self.completed_geometry_prefix(encoder, plan)?;
         let mut local_registry = crate::contracts::ResourceRegistry::default();
         let registry = self
@@ -238,5 +217,34 @@ impl<F: StageFactory> PostChain<F> {
         }
         self.upload_slots[self.frame_slot].extend(context.finish());
         Ok(())
+    }
+}
+
+fn validate_entry_inputs<'a>(
+    plan: &crate::FramePlan<'a>,
+    passes: &[crate::PassDeclaration],
+    declarations: &[crate::FeatureDeclaration],
+) -> Result<Option<&'a crate::contracts::ResourceRegistry>, crate::FrameError> {
+    plan.entries.validate_identities()?;
+    match plan.entries {
+        crate::FrameEntries::Declared(_) => {
+            crate::frame::validate_plan(
+                passes,
+                declarations,
+                plan.requested,
+                plan.views,
+                plan.operations,
+            )?;
+            Ok(None)
+        }
+        crate::FrameEntries::Mixed { imports, .. } => {
+            if !plan.operations.is_empty() {
+                return Err(crate::FrameError::UnsupportedEffect(
+                    "external groups in a program schedule",
+                ));
+            }
+            crate::frame::validate_views(passes, plan.views)?;
+            Ok(Some(imports.registry))
+        }
     }
 }

@@ -253,11 +253,7 @@ pub(crate) fn source() -> RenderScene {
         SceneMeshLod::new(0, vertices, vec![0, 1, 2, 0, 2, 3], None).unwrap(),
     ])
     .unwrap();
-    let transform = SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    };
+    let transform = SceneTransform::IDENTITY;
     RenderScene::new(SceneParts {
         resources: SceneResources::new(vec![texture], vec![material]).unwrap(),
         geometry: SceneGeometry::new(

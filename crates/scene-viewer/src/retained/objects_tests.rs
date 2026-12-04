@@ -1,9 +1,7 @@
 use super::*;
 use crate::RetainedUpdate;
 use std::time::Duration;
-use worldrunner_render_plan::{
-    MaterialHandle, MeshHandle, SceneObject, SceneRotation, SceneTransform,
-};
+use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneObject, SceneTransform};
 
 fn host() -> RetainedHost {
     RetainedHost::with_preparation_limit(
@@ -16,11 +14,7 @@ fn host() -> RetainedHost {
 
 fn object_at(x: i64) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [x, 0, 0],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::from_uniform_scale([x, 0, 0], 1_000_000),
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )

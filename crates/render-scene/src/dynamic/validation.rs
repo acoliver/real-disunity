@@ -38,6 +38,9 @@ pub(crate) fn validate_quad(
     validate_overlay_depth(quad, index)?;
     validate_overlay_metadata(quad, index)?;
     let invalid = |field| DynamicError::InvalidQuad { index, field };
+    if !(0.0..=1.0).contains(&quad.desaturation) {
+        return Err(invalid("desaturation"));
+    }
     if !quad.position.into_iter().all(f32::is_finite) {
         return Err(invalid("position"));
     }

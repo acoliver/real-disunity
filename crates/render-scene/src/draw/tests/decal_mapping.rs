@@ -61,12 +61,17 @@ fn power_fade_and_double_sided_projection_match_plane_and_slope_pixel_oracles() 
             let mut d = decal();
             d.dimensions_millimeters = [4000; 3];
             d.edge_fade_micro = 0;
-            d.transform.rotation = SceneRotation {
-                x: 1_000_000,
-                y: 0,
-                z: 0,
-                w: 0,
-            };
+            d.transform = worldrunner_render_plan::SceneTransform::from_rotation_scale(
+                d.transform.position_millimeters,
+                SceneRotation {
+                    x: 1_000_000,
+                    y: 0,
+                    z: 0,
+                    w: 0,
+                },
+                1_000_000,
+            )
+            .unwrap();
             d.mapping.angle = SceneDecalAngle::Power {
                 threshold_micro: 1_000_000,
                 exponent_micro: 2_400_000,

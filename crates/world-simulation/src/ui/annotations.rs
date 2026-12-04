@@ -147,6 +147,7 @@ fn draw(corners: [[f32; 3]; 4], colour: [f32; 4]) -> UiDraw {
         corners,
         uv_rect: [0.; 4],
         color: colour,
+        desaturation: 0.,
         extra_uv: [UiExtraUv::default(); 4],
         texture: None,
         material: None,

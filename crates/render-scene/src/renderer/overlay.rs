@@ -7,16 +7,46 @@ pub(crate) fn build(
     material: &wgpu::BindGroupLayout,
     depth: bool,
 ) -> wgpu::RenderPipeline {
+    build_overlay(device, format, size, material, depth, None)
+}
+
+pub(crate) fn build_blur(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    material: &wgpu::BindGroupLayout,
+    blur: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    build_overlay(device, format, size, material, false, Some(blur))
+}
+
+fn build_overlay(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    material: &wgpu::BindGroupLayout,
+    depth: bool,
+    blur: Option<&wgpu::BindGroupLayout>,
+) -> wgpu::RenderPipeline {
     let depth_layout = depth.then(|| depth_layout(device));
-    let module = super::scene_shader(device, "native UI overlay", &source(depth));
+    let source = source(depth);
+    let shader = match blur {
+        Some(_) => format!("{source}\n{}", include_str!("../shader/overlay_blur.wgsl")),
+        None => source,
+    };
+    let module = super::scene_shader(device, "native UI overlay", &shader);
     let distance_layout = crate::dynamic::distance::layout(device);
+    let mut groups = vec![
+        depth_layout.as_ref(),
+        Some(material),
+        Some(&distance_layout),
+    ];
+    if let Some(blur) = blur {
+        groups.push(Some(blur));
+    }
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("native UI overlay"),
-        bind_group_layouts: &[
-            depth_layout.as_ref(),
-            Some(material),
-            Some(&distance_layout),
-        ],
+        bind_group_layouts: &groups,
         immediate_size: 0,
     });
     let vertices = crate::geometry::vertex_attributes();
@@ -43,7 +73,19 @@ pub(crate) fn build(
             attributes: &corners,
         }),
     ];
-    pipeline(device, &module, &layout, &buffers, format, size)
+    pipeline(
+        device,
+        &module,
+        &layout,
+        &buffers,
+        format,
+        size,
+        if blur.is_some() {
+            "fs_ui_blur"
+        } else {
+            "fs_ui_overlay"
+        },
+    )
 }
 fn pipeline(
     device: &wgpu::Device,
@@ -52,26 +94,39 @@ fn pipeline(
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
     format: wgpu::TextureFormat,
     size: [u32; 2],
+    fragment: &str,
 ) -> wgpu::RenderPipeline {
+    let constants = [
+        ("UI_WIDTH", f64::from(size[0])),
+        ("UI_HEIGHT", f64::from(size[1])),
+    ];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("native UI overlay"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module,
-            entry_point: Some("vs_ui_overlay"),
+            entry_point: Some(if fragment == "fs_ui_blur" {
+                "vs_ui_blur"
+            } else {
+                "vs_ui_overlay"
+            }),
             buffers,
             compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &[
-                    ("UI_WIDTH", f64::from(size[0])),
-                    ("UI_HEIGHT", f64::from(size[1])),
-                ],
+                constants: &constants,
                 ..Default::default()
             },
         },
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some("fs_ui_overlay"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            entry_point: Some(fragment),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: if fragment == "fs_ui_blur" {
+                    &constants
+                } else {
+                    &[]
+                },
+                ..Default::default()
+            },
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),

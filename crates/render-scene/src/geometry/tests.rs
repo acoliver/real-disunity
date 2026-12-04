@@ -45,12 +45,8 @@ fn lod_with(normal: [i64; 3], texcoord: [i64; 2]) -> SceneMeshLod {
 }
 
 /// Builds a transform with the given position, rotation and scale.
-fn transform(position: [i64; 3], rotation: SceneRotation, scale: u64) -> SceneTransform {
-    SceneTransform {
-        position_millimeters: position,
-        rotation,
-        scale_millionths: scale,
-    }
+fn transform(position: [i64; 3], rotation: SceneRotation, scale: i64) -> SceneTransform {
+    SceneTransform::from_rotation_scale(position, rotation, scale).unwrap()
 }
 
 #[test]
@@ -152,7 +148,7 @@ fn a_model_matrix_places_its_mesh_in_meters() {
     let matrix = model_matrix(&transform(
         [2_000, 3_000, -500],
         SceneRotation::IDENTITY,
-        MICRO as u64,
+        MICRO,
     ));
     let placed = matrix.transform_point3(Vec3::ZERO);
     assert!((placed - Vec3::new(2.0, 3.0, -0.5)).length() < 1e-6);
@@ -171,11 +167,7 @@ fn the_model_matrix_stays_in_the_scenes_z_up_frame() {
     // Applying it here too would apply it twice; applying it here instead
     // would leave vertices and placements in different frames, which is the
     // classic way to ship a world mirrored in a way nobody can localise.
-    let matrix = model_matrix(&transform(
-        [0, 0, 1_000],
-        SceneRotation::IDENTITY,
-        MICRO as u64,
-    ));
+    let matrix = model_matrix(&transform([0, 0, 1_000], SceneRotation::IDENTITY, MICRO));
     let placed = matrix.transform_point3(Vec3::ZERO);
     assert!(
         (placed.z - 1.0).abs() < 1e-6,
@@ -211,7 +203,7 @@ fn an_instance_is_packed_column_major_to_match_wgsl() {
     // WGSL reads a mat4x4 column by column. Packing rows would transpose every
     // placement, which reads on screen as objects rotated and displaced in a
     // way that still looks like geometry.
-    let placement = transform([1_000, 2_000, 3_000], SceneRotation::IDENTITY, MICRO as u64);
+    let placement = transform([1_000, 2_000, 3_000], SceneRotation::IDENTITY, MICRO);
     let packed = pack_instance(&placement);
     assert_eq!(packed.len() as u64, INSTANCE_STRIDE);
     let expected = model_matrix(&placement).to_cols_array();
@@ -270,7 +262,7 @@ fn a_rotation_within_quantization_tolerance_is_renormalized() {
         z: 500_000,
         w: 866_025,
     };
-    let matrix = model_matrix(&transform([0, 0, 0], rotation, MICRO as u64));
+    let matrix = model_matrix(&transform([0, 0, 0], rotation, MICRO));
     let length = matrix.transform_vector3(Vec3::X).length();
     assert!(
         (length - 1.0).abs() < 1e-5,

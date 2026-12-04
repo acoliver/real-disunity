@@ -133,3 +133,50 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
         Err(FrameError::MissingProducer(DESTINATION))
     ));
 }
+
+#[test]
+fn authored_packet_upload_reuses_the_admission_staging_buffer() {
+    use crate::operations_tests::{buffer, upload};
+
+    let (device, _) = crate::gpu_tests::gpu();
+    let destination = buffer(&device, 4, wgpu::BufferUsages::COPY_DST);
+    let mut registry = ResourceRegistry::default();
+    let key = registry
+        .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let upload = upload(registry.buffer_view(key, 0..4, 0).unwrap(), &[1, 2, 3, 4]);
+    let packet = registry.compile_operations(&device, &[upload]).unwrap();
+    let clear = declaration(PassSlot::Opaque, SOURCE);
+    let views = [AttachmentView::new(SOURCE, &texture(&device)).unwrap()];
+    let entries = [
+        AuthoredEntry::Feature(&clear),
+        AuthoredEntry::Program {
+            entry: PassEntry::new(PassSlot::GameProgram),
+            operation: &packet.operations()[0],
+        },
+    ];
+    let mut joined = registry.clone();
+    let raster = compile_entries(
+        &device,
+        FrameEntries::Mixed {
+            entries: &entries,
+            imports: ProgramImports {
+                registry: &registry,
+                original_packet: Some(&packet),
+                final_reads: &[],
+            },
+        },
+        &views,
+        &[],
+        &mut joined,
+    )
+    .unwrap();
+    let [_, StockPass::Program(program)] = raster.passes.as_slice() else {
+        panic!("the program upload must follow the feature entry");
+    };
+    assert_eq!(
+        program.upload_staging().unwrap(),
+        packet.staging[0].as_ref().unwrap(),
+        "the authored upload should use the one buffer staged at packet admission"
+    );
+}

@@ -23,7 +23,7 @@ use worldrunner_world_simulation::ui::{
 /// The textures the UI's graphics draw, by identity.
 pub(crate) fn graphic_textures(plan: &UiPresentation) -> impl Iterator<Item = u64> + '_ {
     plan.draws.iter().filter_map(|draw| match draw.texture {
-        Some(UiTexture::Image(id)) if draw.kind == UiDrawKind::Graphic => Some(id),
+        Some(UiTexture::Image(id)) => Some(id),
         _ => None,
     })
 }

@@ -578,7 +578,14 @@ impl SceneGpu {
                 match slots {
                     Some(slots) => pairs.extend(slots.iter().map(|slot| {
                         let material = slot.material().raw() as usize;
-                        (self.instances.pipelines[material], material, geometry)
+                        (
+                            crate::pipeline::with_winding(
+                                self.instances.pipelines[material],
+                                crate::pipeline::mirrored(pipeline),
+                            ),
+                            material,
+                            geometry,
+                        )
                     })),
                     None => {
                         pairs.insert((pipeline, material, geometry));

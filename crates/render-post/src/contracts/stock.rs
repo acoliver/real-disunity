@@ -1,9 +1,10 @@
 //! Stock declarations lower into the shared raster model without changing their operations. A
 //! compute pass lowers into the uses it reads and the storage writes it makes, at its position.
-use super::raster::{StockCompute, StockPass};
+use super::operations::ProgramEntry;
+use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
     AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment, RasterId,
-    RasterPass, ResourceRegistry, ResourceUse, TextureRange, UseKind,
+    RasterPass, ResourceRegistry, ResourceUse, TextureRange, TypedOperation, TypedWork, UseKind,
 };
 use super::{
     buffers::BufferVersions,
@@ -13,7 +14,7 @@ use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
     FeaturePass, FrameEntries, FrameError, PassDeclaration, ResourceRef, StageId,
-    frame::{EntryFeatures, Textures},
+    frame::{EntryFeatures, Product, Textures},
 };
 
 /// What the frame holds of one resource: its allocation, the view it attaches, and the version
@@ -260,6 +261,66 @@ struct Timeline<'a> {
     buffers: BufferVersions,
 }
 
+impl Timeline<'_> {
+    fn compile_program(
+        &mut self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        staged_upload: Option<&wgpu::Buffer>,
+    ) -> Result<ProgramEntry, FrameError> {
+        if matches!(
+            operation.work,
+            TypedWork::Raster(_) | TypedWork::Compute { .. }
+        ) {
+            return Err(ContractError::Pipeline.into());
+        }
+        let accesses = self
+            .registry
+            .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
+            .map_err(|source| pass_error(operation.id, source))?;
+        Ok(ProgramEntry::new(
+            device,
+            operation,
+            accesses,
+            staged_upload,
+        ))
+    }
+}
+
+impl Frame<'_> {
+    fn collect_program_products(
+        &self,
+        timeline: &mut Timeline<'_>,
+        program: &ProgramEntry,
+        views: &[AttachmentView],
+        pending: &mut PlanMap<ResourceRef, Product>,
+    ) -> Result<(), FrameError> {
+        for usage in program.texture_writes() {
+            for view in views
+                .iter()
+                .filter(|view| view.texture() == usage.view.view().texture())
+            {
+                let resource = view.resource();
+                let backing = usage.view.allocation();
+                if self.held(resource)?.key != backing {
+                    continue;
+                }
+                let range =
+                    TextureRange::single(resource.mip, resource.layer, wgpu::TextureAspect::All);
+                if usage.view.range().overlaps(&range) {
+                    let readable = timeline
+                        .textures
+                        .versions_of(timeline.registry, backing, (resource.mip, resource.layer))?
+                        .0
+                        .is_some();
+                    pending.insert(resource, Product::of_view(view, readable));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     ContractError::Pass {
         pass,
@@ -273,12 +334,17 @@ pub(crate) fn compile_entries(
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
-) -> Result<super::raster::StockRaster, FrameError> {
-    let native = match entries {
-        FrameEntries::Mixed { imports, .. } => Some(imports.registry),
+) -> Result<StockRaster, FrameError> {
+    let imports = match entries {
+        FrameEntries::Mixed { imports, .. } => Some(imports),
         FrameEntries::Declared(_) => None,
     };
-    let frame = Frame::import(registry, views, native)?;
+    let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
+    let staged_uploads: PlanMap<_, _> = imports
+        .and_then(|imports| imports.original_packet)
+        .into_iter()
+        .flat_map(super::CompiledOperations::staged_uploads)
+        .collect();
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -289,12 +355,12 @@ pub(crate) fn compile_entries(
     let declared = EntryFeatures::new(&declarations, features);
     let mut passes = Vec::with_capacity(declarations.len());
     let mut reads = Vec::with_capacity(declarations.len());
-    let mut declared_index = 0;
     let mut native_outputs = Vec::new();
-    let mut pending = crate::plan_hash::map_with_capacity(views.len());
+    let mut pending = map_with_capacity(views.len());
     for work in entries.ordered() {
         match work {
             AuthoredEntry::Feature(pass) => {
+                let declared_index = reads.len();
                 let (compiled, sampled) = frame.compile_feature(
                     (device, &mut timeline),
                     declared_index,
@@ -310,61 +376,19 @@ pub(crate) fn compile_entries(
                 }
                 passes.push(compiled);
                 reads.push(sampled);
-                declared_index += 1;
             }
             AuthoredEntry::Program { operation, .. } => {
-                if matches!(
-                    operation.work,
-                    super::TypedWork::Raster(_) | super::TypedWork::Compute { .. }
-                ) {
-                    return Err(ContractError::Pipeline.into());
-                }
-                let accesses = registry
-                    .validate_operation(
-                        device,
-                        operation,
-                        &mut timeline.textures,
-                        &mut timeline.buffers,
-                    )
-                    .map_err(|source| pass_error(operation.id, source))?;
-                let program = super::operations::ProgramEntry::new(device, operation, accesses);
-                for usage in program.texture_writes() {
-                    for view in views
-                        .iter()
-                        .filter(|view| view.texture() == usage.view.view().texture())
-                    {
-                        let resource = view.resource();
-                        if frame.held(resource)?.key != usage.view.allocation() {
-                            continue;
-                        }
-                        let range = TextureRange::single(
-                            resource.mip,
-                            resource.layer,
-                            wgpu::TextureAspect::All,
-                        );
-                        if usage.view.range().overlaps(&range) {
-                            let readable = timeline
-                                .textures
-                                .versions_of(
-                                    registry,
-                                    usage.view.allocation(),
-                                    (resource.mip, resource.layer),
-                                )?
-                                .0
-                                .is_some();
-                            pending
-                                .insert(resource, crate::frame::Product::of_view(view, readable));
-                        }
-                    }
-                }
+                let staged = staged_uploads.get(&std::ptr::from_ref(operation)).copied();
+                let program = timeline.compile_program(device, operation, staged)?;
+                frame.collect_program_products(&mut timeline, &program, views, &mut pending)?;
                 passes.push(StockPass::Program(Box::new(program)));
             }
         }
     }
-    if let FrameEntries::Mixed { imports, .. } = entries {
+    if let Some(imports) = imports {
         registry.validate_reads(imports.final_reads, &mut timeline.textures)?;
     }
-    Ok(super::raster::StockRaster {
+    Ok(StockRaster {
         passes,
         prepared,
         reads,
@@ -379,7 +403,7 @@ pub(crate) fn compile(
     views: &[AttachmentView],
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
-) -> Result<super::raster::StockRaster, ContractError> {
+) -> Result<StockRaster, ContractError> {
     compile_entries(
         device,
         FrameEntries::Declared(passes),

@@ -12,6 +12,9 @@ impl UiDrawList<'_> {
     ) -> Result<(), UiError> {
         destination.validate()?;
         let source = image.source(options.source)?;
+        if !(0.0..=1.0).contains(&options.desaturation) {
+            return Err(UiError::InvalidDesaturation);
+        }
         for color in options.colors {
             check_color(color)?;
         }
@@ -43,6 +46,7 @@ impl UiDrawList<'_> {
             UiDrawKind::Graphic,
         )?;
         draw.corner_colors = Some(options.colors);
+        draw.desaturation = options.desaturation;
         self.commit(vec![draw])
     }
 }

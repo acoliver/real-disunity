@@ -326,12 +326,15 @@ fn an_object_whose_mesh_is_not_converted_yet_waits_and_appears_when_it_is() {
     assert_eq!(appended_meshes(&later), 1);
 }
 
+#[path = "scene_tables_tests/affine.rs"]
+mod affine;
+
 #[test]
 fn an_object_with_a_matrix_the_scene_cannot_place_is_reported_and_left_out() {
     let mut tables = SceneTables::new().unwrap();
-    let mut sheared = at(0., 0., 0.);
-    sheared[4] = 0.5;
-    let objects = [object(7, 100, at(0., 0., 0.)), object(8, 100, sheared)];
+    let mut singular = at(0., 0., 0.);
+    singular[0] = 0.0;
+    let objects = [object(7, 100, at(0., 0., 0.)), object(8, 100, singular)];
     let first = update(&mut tables, &objects, &content(&[100]));
     assert_eq!(adds(&first).len(), 1);
     assert_eq!(first.skipped.len(), 1);

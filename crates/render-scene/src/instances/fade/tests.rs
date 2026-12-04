@@ -160,16 +160,17 @@ fn scalar_fade_boundaries_steps_and_quantization_never_cull_a_shader_survivor() 
 
 #[test]
 fn transformed_reference_clamp_and_instance_override_follow_uploaded_values() {
-    let transform = SceneTransform {
-        position_millimeters: [1000, 2000, 500],
-        rotation: SceneRotation {
+    let transform = SceneTransform::from_rotation_scale(
+        [1000, 2000, 500],
+        SceneRotation {
             x: 0,
             y: 0,
             z: 1_000_000,
             w: 0,
         },
-        scale_millionths: 2_000_000,
-    };
+        2_000_000,
+    )
+    .unwrap();
     let reference = SceneFadeReference::new([1000, 2000, 1000]);
     let mat = material()
         .with_fade_reference(reference)

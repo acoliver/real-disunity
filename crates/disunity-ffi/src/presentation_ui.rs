@@ -14,16 +14,22 @@ use worldrunner_world_simulation::ui::{
     presentation::{UiDraw, UiDrawKind},
 };
 
-fn draw_order(draw: &UiDraw) -> (i32, i32, usize, UiDrawKind) {
+fn draw_order(draw: &UiDraw) -> (i32, i32, usize, bool) {
     (
         draw.sorting_layer,
         draw.sorting_order,
         draw.hierarchy_order,
-        draw.kind,
+        draw.kind == UiDrawKind::Text,
     )
 }
 
 fn validate_draw(draw: &UiDraw, previous: Option<&UiDraw>) -> Result<(), crate::errors::AbiError> {
+    if matches!(
+        draw.kind,
+        UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
+    ) {
+        return Err("presentation UI ABI does not expose back-buffer draws".into());
+    }
     if previous.is_some_and(|before| draw_order(before) > draw_order(draw)) {
         return Err("presentation UI draw order is descending".into());
     }
@@ -258,6 +264,9 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
             match draw.kind {
                 UiDrawKind::Graphic => 0,
                 UiDrawKind::Text => 1,
+                UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice => {
+                    unreachable!("world UI extraction does not emit immediate back-buffer draws")
+                }
             }
         }) | (u32::from(draw.depth_test) << 2),
         hierarchy_order: draw.hierarchy_order as u64,

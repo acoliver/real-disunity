@@ -3,7 +3,9 @@ mod test_hooks;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use worldrunner_render_plan::{SceneObject, SceneTransform};
+use worldrunner_render_plan::SceneObject;
+#[cfg(test)]
+use worldrunner_render_plan::SceneTransform;
 
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
@@ -128,6 +130,7 @@ impl InstanceBatch {
         self.history.remove(position);
     }
 
+    #[cfg(test)]
     pub fn set_transform(&mut self, position: usize, transform: SceneTransform) {
         let (object, _) = self.get(position);
         self.set_object(position, object.with_transform(transform));

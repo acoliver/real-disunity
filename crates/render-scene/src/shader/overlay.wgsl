@@ -12,6 +12,7 @@ struct UiDistanceStyle {
     mode: u32,
     // Nonzero when the texture holds colour multiplied by its alpha, as a layer atlas does.
     premultiplied: u32,
+    desaturation: f32,
     effect: vec4<f32>,
 }
 @group(2) @binding(0) var<uniform> ui_distance: UiDistanceStyle;
@@ -30,14 +31,17 @@ fn ui_colour_to_linear(colour: vec4<f32>) -> vec4<f32> {
     );
 }
 UI_DEPTH_BINDINGS
-@vertex
-fn vs_ui_overlay(vertex: VertexInput, tint: InstanceTint, @location(12) corner_color: vec4<f32>) -> UiOverlayVertex {
+fn ui_overlay_vertex(vertex: VertexInput, linear_tint: vec4<f32>) -> UiOverlayVertex {
     var out: UiOverlayVertex;
     out.position = vec4<f32>(vertex.position.xy * 2.0 / vec2<f32>(UI_WIDTH, UI_HEIGHT) - 1.0, 0.0, 1.0);
     out.depth = vertex.position.z;
     out.uv = vertex.texcoord;
-    out.tint = ui_colour_to_linear(tint.tint * corner_color);
+    out.tint = linear_tint;
     return out;
+}
+@vertex
+fn vs_ui_overlay(vertex: VertexInput, tint: InstanceTint, @location(12) corner_color: vec4<f32>) -> UiOverlayVertex {
+    return ui_overlay_vertex(vertex, ui_colour_to_linear(tint.tint * corner_color));
 }
 fn distance_colour(alpha: f32, tint: vec4<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
     // Geometric derivatives stay defined at medial axes and constant/saturated samples.
@@ -72,6 +76,8 @@ fn fs_ui_overlay(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     if ui_distance.mode != 0u {
         colour = distance_colour(sample.a, input.tint, gx, gy);
     }
+    let luminance = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    colour = vec4<f32>(mix(colour.rgb, vec3<f32>(luminance), ui_distance.desaturation), colour.a);
     UI_DEPTH_TEST
     return colour;
 }

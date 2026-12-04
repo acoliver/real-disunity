@@ -147,6 +147,9 @@ impl UiDrawList<'_> {
         destination.validate()?;
         let source = image.source(style.source)?;
         check_color(style.color)?;
+        if !(0.0..=1.0).contains(&style.desaturation) {
+            return Err(UiError::InvalidDesaturation);
+        }
         let i = style.insets;
         if [i.left, i.top, i.right, i.bottom]
             .into_iter()
@@ -204,6 +207,7 @@ impl UiDrawList<'_> {
                     Some(UiTexture::Image(image.id.0)),
                     UiDrawKind::Graphic,
                 )?);
+                draws.last_mut().expect("just pushed UI slice").desaturation = style.desaturation;
             }
         }
         self.commit(draws)

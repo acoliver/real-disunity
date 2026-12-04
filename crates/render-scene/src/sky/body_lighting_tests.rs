@@ -170,11 +170,7 @@ fn ao_scene(intensity: u32, tint: SceneTint, ordinary: bool) -> RenderScene {
     .unwrap();
     let objects = if ordinary {
         vec![SceneObject::new(
-            SceneTransform {
-                position_millimeters: [0, 2000, 0],
-                rotation: SceneRotation::IDENTITY,
-                scale_millionths: 1_000_000,
-            },
+            SceneTransform::from_uniform_scale([0, 2000, 0], 1_000_000),
             MeshHandle::from_raw(0),
             MaterialHandle::from_raw(0),
         )]

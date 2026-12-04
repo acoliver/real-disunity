@@ -15,7 +15,8 @@ mod test_hooks;
 #[path = "gpu_tests.rs"]
 mod tests;
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
+use worldrunner_world_simulation::ui::presentation::{UiBlur, UiDrawKind};
 
 use glam::{Mat4, Quat, Vec3};
 use wgpu::{
@@ -105,6 +106,7 @@ struct QuadDraw {
     material: Option<BindGroup>,
     distance: Option<BindGroup>,
     depth_test: bool,
+    back_buffer: Option<UiDrawKind>,
     #[cfg(all(feature = "test-support", target_os = "linux"))]
     texture_slot: Option<usize>,
     #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -260,6 +262,7 @@ impl DynamicGpu {
         quads: &[DynamicQuad],
     ) -> Result<(), DynamicError> {
         let ordered = self.painter_order(device, quads)?;
+        validate_back_buffer_order(&ordered)?;
         let placeholder = bindings
             .placeholder
             .create_view(&TextureViewDescriptor::default());
@@ -508,6 +511,32 @@ impl DynamicGpu {
         }
     }
 
+    pub(crate) fn overlay_batches(
+        &self,
+    ) -> impl Iterator<Item = (Range<usize>, Option<UiBlur>)> + '_ {
+        self.draws
+            .chunk_by(|a, b| {
+                matches!(
+                    (a.back_buffer, b.back_buffer),
+                    (None, None) | (Some(_), Some(UiDrawKind::BackBufferSlice))
+                )
+            })
+            .scan(0, |start, batch| {
+                let range = *start..*start + batch.len();
+                *start = range.end;
+                let filter = match batch[0].back_buffer {
+                    None => None,
+                    Some(UiDrawKind::BackBuffer(filter)) => Some(filter),
+                    _ => unreachable!("validated back-buffer sequence"),
+                };
+                Some((range, filter))
+            })
+    }
+
+    pub(crate) fn overlay_range(&self) -> Range<usize> {
+        0..self.draws.len()
+    }
+
     /// Draws the quads into the overlay's pass with its own fixed `pipeline`, or with
     /// `depth_pipeline` for depth-tested annotations, each draw clipped to its rectangle, or to
     /// the whole `viewport` without one, and not at all when the rectangle leaves nothing of it.
@@ -522,19 +551,20 @@ impl DynamicGpu {
         pipeline: &wgpu::RenderPipeline,
         viewport: [u32; 2],
         depth_pipeline: Option<&wgpu::RenderPipeline>,
+        range: Range<usize>,
         #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<
             &PassWitness<'_>,
         >,
     ) -> (crate::draw::DrawCount, crate::draw::DrawCount) {
         let mut count = crate::draw::DrawCount::default();
         let mut tested = crate::draw::DrawCount::default();
-        if self.draws.is_empty() {
+        if range.is_empty() {
             return (count, tested);
         }
         pass.set_pipeline(pipeline);
         let index_buffer = self.indices.as_ref().expect("resident quads have indices");
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        for draw in &self.draws {
+        for draw in &self.draws[range] {
             let Some(depth_tested) = record_overlay_item(
                 pass,
                 draw,
@@ -659,7 +689,13 @@ impl QuadDraw {
         });
         let distance_upload = bindings.overlay_layout.map(|_| {
             let premultiplied = quad.texture.is_some() && quad.texture == bindings.layer;
-            super::distance::upload(device, queue, quad.distance_field, premultiplied)
+            super::distance::upload(
+                device,
+                queue,
+                quad.distance_field,
+                premultiplied,
+                quad.desaturation,
+            )
         });
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         let vertex_uv_bytes = project_vertex_uvs(&vertices);
@@ -687,6 +723,7 @@ impl QuadDraw {
             material,
             distance,
             depth_test: quad.depth_test,
+            back_buffer: quad.back_buffer,
             #[cfg(all(feature = "test-support", target_os = "linux"))]
             texture_slot: quad.texture,
             #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -806,8 +843,28 @@ fn set_scissor(
     Some([x, y, width, height])
 }
 
+fn validate_back_buffer_order(quads: &[&DynamicQuad]) -> Result<(), DynamicError> {
+    let mut capture = false;
+    for (index, quad) in quads.iter().enumerate() {
+        match quad.back_buffer {
+            Some(UiDrawKind::BackBuffer(_)) => capture = true,
+            Some(UiDrawKind::BackBufferSlice) if capture => (),
+            None => capture = false,
+            _ => {
+                return Err(DynamicError::InvalidQuad {
+                    index,
+                    field: "back-buffer slice order",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn compatible(a: &DynamicQuad, b: &DynamicQuad) -> bool {
-    a.depth_test == b.depth_test
+    a.back_buffer.is_none()
+        && b.back_buffer.is_none()
+        && a.depth_test == b.depth_test
         && a.clip_rect == b.clip_rect
         && a.texture == b.texture
         && a.corners == b.corners

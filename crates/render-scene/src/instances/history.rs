@@ -90,6 +90,21 @@ impl History {
         state.pending.insert(slot);
     }
 
+    pub(super) fn last_visible(&self, slot: usize) -> Option<Bytes> {
+        let state = self.state.borrow();
+        let visible = state.slots[slot].as_ref().expect("live history slot");
+        visible.reset.is_none().then_some(visible.visible).flatten()
+    }
+
+    pub(super) fn inherit_visible(&mut self, slot: usize, prior: Option<Bytes>) {
+        if let Some(prior) = prior {
+            let mut state = self.state.borrow_mut();
+            let visible = state.slots[slot].as_mut().expect("live history slot");
+            visible.visible = Some(prior);
+            visible.reset = None;
+        }
+    }
+
     pub fn edit(&mut self, slot: usize) {
         let mut state = self.state.borrow_mut();
         state.changed();

@@ -607,12 +607,17 @@ fn placed(x: i64, y: i64, size: u32) -> SceneDecal {
 /// A volume turned 45 degrees about the vertical, so its footprint is wider than its size.
 fn yawed(x: i64, y: i64, size: u32) -> SceneDecal {
     let mut turned = placed(x, y, size);
-    turned.transform.rotation = worldrunner_render_plan::SceneRotation {
-        x: 0,
-        y: 0,
-        z: 382_683,
-        w: 923_880,
-    };
+    turned.transform = SceneTransform::from_rotation_scale(
+        turned.transform.position_millimeters,
+        worldrunner_render_plan::SceneRotation {
+            x: 0,
+            y: 0,
+            z: 382_683,
+            w: 923_880,
+        },
+        1_000_000,
+    )
+    .unwrap();
     turned
 }
 

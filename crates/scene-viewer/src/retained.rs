@@ -555,6 +555,8 @@ impl RetainedHost {
                 "object references a nonresident resource".into(),
             ));
         }
+        worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
+            .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
         Ok(())
     }
 

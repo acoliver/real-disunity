@@ -8,10 +8,34 @@ use crate::presentation::CoverageTexture;
 use crate::{ComponentHandle, ObjectHandle};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiDrawKind {
     Graphic,
     Text,
+    /// The first quad of a rectangular blur; captures the display at this painter position.
+    BackBuffer(UiBlur),
+    /// Further nine-slice mask quads sampling the same capture.
+    BackBufferSlice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiBlur {
+    pub radius_px: f32,
+    pub scale: glam::Vec2,
+}
+
+impl UiBlur {
+    pub fn validate(self) -> Result<(), super::UiError> {
+        if !self.scale.is_finite() || self.scale.min_element() <= 0. {
+            return Err(super::UiError::InvalidImage);
+        }
+        let max = (300. * self.scale.x).round();
+        let min = (10. * self.scale.x).round().max(1.);
+        if !max.is_finite() || !(min..=max).contains(&self.radius_px) {
+            return Err(super::UiError::InvalidBlurRadius);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +51,8 @@ pub struct UiDraw {
     pub corners: [[f32; 3]; 4],
     pub uv_rect: [f32; 4],
     pub color: [f32; 4],
+    /// Linear blend from source colour to its Rec. 709 luminance, in 0..=1.
+    pub desaturation: f32,
     /// The extra texture coordinates the game set at each corner, in the order of `corners`
     /// (a triangle repeats its third corner). Zero for text and for meshes that set none.
     pub extra_uv: [UiExtraUv; 4],
@@ -49,10 +75,27 @@ impl UiDraw {
     /// A text draw names coverage and a graphic draw an image or render texture. A distance field
     /// needs a text draw over coverage without triangle UVs.
     pub fn validate(&self) -> Result<(), super::UiError> {
+        if !(0.0..=1.0).contains(&self.desaturation) {
+            return Err(super::UiError::InvalidDesaturation);
+        }
+        if let UiDrawKind::BackBuffer(blur) = self.kind {
+            blur.validate()?;
+        }
+        if matches!(
+            self.kind,
+            UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
+        ) && (self.depth_test || self.material.is_some() || self.triangle_uv.is_some())
+        {
+            return Err(super::UiError::InvalidImage);
+        }
         let paired = matches!(
             (self.kind, self.texture),
             (_, None)
                 | (UiDrawKind::Text, Some(UiTexture::Coverage(_)))
+                | (
+                    UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice,
+                    Some(UiTexture::Image(_))
+                )
                 | (
                     UiDrawKind::Graphic,
                     Some(UiTexture::Image(_) | UiTexture::Target(_))
@@ -154,7 +197,7 @@ impl UiPresentation {
                 draw.sorting_layer,
                 draw.sorting_order,
                 draw.hierarchy_order,
-                draw.kind,
+                draw.kind == UiDrawKind::Text,
             )
         });
         result
@@ -179,6 +222,7 @@ impl UiPresentation {
                     corners: [a.position, b.position, c.position, c.position],
                     uv_rect: [0.; 4],
                     color: a.color,
+                    desaturation: 0.,
                     extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
                     texture: graphic.texture,
                     material: graphic.material,
@@ -199,6 +243,7 @@ impl UiPresentation {
                     corners: quad.corners,
                     uv_rect: quad.uv_rect,
                     color: quad.color,
+                    desaturation: 0.,
                     extra_uv: quad.extra_uv,
                     texture: graphic.texture,
                     material: graphic.material,
@@ -229,6 +274,7 @@ impl UiPresentation {
                     corners: glyph.corners,
                     uv_rect: [uv[0][0], uv[2][1], uv[2][0], uv[0][1]],
                     color: std::array::from_fn(|i| text.color[i] * glyph.color[i]),
+                    desaturation: 0.,
                     extra_uv: [UiExtraUv::default(); 4],
                     texture: text.texture.as_ref().map(|_| UiTexture::Coverage(identity)),
                     material: None,

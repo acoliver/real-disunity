@@ -228,7 +228,7 @@ fn view_independent(
         reach,
     )
     .expanded(Vec3::splat(
-        impostor[2] * model_matrix(transform).x_axis.truncate().length(),
+        impostor[2] * crate::geometry::linear_stretch(model_matrix(transform)),
     ))
 }
 

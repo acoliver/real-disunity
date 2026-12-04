@@ -13,6 +13,8 @@ use worldrunner_render_post::{
 };
 use worldrunner_render_program::unity::runtime::AdmittedPrograms;
 
+mod omission;
+
 const STOCK: PassEntry = PassEntry::new(PassSlot::Opaque);
 const CALLER: PassEntry = PassEntry::nth(PassSlot::Opaque, 1);
 

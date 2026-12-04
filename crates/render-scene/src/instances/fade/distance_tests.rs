@@ -16,11 +16,12 @@ fn distance_bounds_enclose_shader_order_and_fma_at_transformed_fade_boundaries()
                 w: 707_107,
             },
         ] {
-            let transform = SceneTransform {
-                position_millimeters: [1_000_000, -2_000_000, 500],
+            let transform = SceneTransform::from_rotation_scale(
+                [1_000_000, -2_000_000, 500],
                 rotation,
                 scale_millionths,
-            };
+            )
+            .unwrap();
             check_reference(transform);
         }
     }
@@ -114,16 +115,17 @@ fn an_unreferenced_distance_starts_at_the_model_translation_bit_for_bit() {
         value ^= value << 17;
         let position = [0, 21, 42]
             .map(|shift| i64::try_from((value >> shift) % 5_000_000_000).unwrap() - 2_500_000);
-        let transform = SceneTransform {
-            position_millimeters: position,
-            rotation: SceneRotation {
+        let transform = SceneTransform::from_rotation_scale(
+            position,
+            SceneRotation {
                 x: 0,
                 y: 382_683,
                 z: 0,
                 w: 923_880,
             },
-            scale_millionths: 1 + value % 4_000_000,
-        };
+            i64::try_from(1 + value % 4_000_000).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             crate::geometry::millimeters_to_meters(position)
                 .to_array()

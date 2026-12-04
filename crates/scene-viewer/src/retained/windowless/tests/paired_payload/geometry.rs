@@ -21,6 +21,7 @@ fn draw(rect: [u32; 4], order: i32, color: [f32; 4]) -> UiDraw {
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),

@@ -18,14 +18,8 @@
 //!
 //! # Why there is no normal matrix
 //!
-//! Transforming a normal correctly generally needs the inverse transpose of
-//! the model matrix, because non-uniform scale shears normals away from their
-//! surface. [`SceneTransform`] carries a single `scale_millionths` applied to
-//! all three axes, and the inverse transpose of a rotation composed with a
-//! uniform scale is that same rotation scaled by a positive constant — which
-//! renormalising discards. So the model matrix transforms normals correctly on
-//! its own, and shipping a second matrix per instance would cost bandwidth to
-//! deliver a value already present.
+//! The vertex shader derives the inverse transpose from the packed linear
+//! basis. No second matrix or extra instance bytes are required.
 //!
 //! # Why billboard mode travels per vertex
 //!
@@ -209,6 +203,25 @@ pub fn model_matrix(transform: &SceneTransform) -> Mat4 {
 #[must_use]
 pub fn pack_instance(transform: &SceneTransform) -> Vec<u8> {
     pack_model_instance(model_matrix(transform))
+}
+
+pub(crate) fn max_column_length(model: Mat4) -> f32 {
+    model
+        .x_axis
+        .truncate()
+        .length()
+        .max(model.y_axis.truncate().length())
+        .max(model.z_axis.truncate().length())
+}
+
+// The maximum row sum of |A^T A| bounds the squared spectral norm.
+pub(crate) fn linear_stretch(model: Mat4) -> f32 {
+    let [a, b, c] = [model.x_axis, model.y_axis, model.z_axis].map(glam::Vec4::truncate);
+    [a, b, c]
+        .map(|axis| axis.dot(a).abs() + axis.dot(b).abs() + axis.dot(c).abs())
+        .into_iter()
+        .fold(0.0, f32::max)
+        .sqrt()
 }
 
 pub(crate) fn pack_model_instance(matrix: Mat4) -> Vec<u8> {

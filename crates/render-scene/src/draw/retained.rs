@@ -121,6 +121,22 @@ impl SceneGpu {
         self.frame_group = group.clone();
     }
 
+    fn validate_relief_placement(&self, object: SceneObject) -> Result<(), InstanceError> {
+        let (mesh, material) = (
+            object.mesh().raw() as usize,
+            object.material().raw() as usize,
+        );
+        object.transform().validate()?;
+        if let Some(selection) = self.mesh_selection.get(mesh)
+            && material < self.instances.pipelines.len()
+        {
+            super::descriptors::validate_relief(object, || {
+                selection.has_relief(&self.instances.pipelines, material)
+            })?;
+        }
+        Ok(())
+    }
+
     /// Adds a placement referencing this scene's existing mesh/material tables.
     /// Queue writes are deferred until [`Self::flush_instances`].
     pub fn add_instance(
@@ -128,6 +144,7 @@ impl SceneGpu {
         object: SceneObject,
         visible: bool,
     ) -> Result<InstanceHandle, InstanceError> {
+        self.validate_relief_placement(object)?;
         let handle = self.instances.add(object, visible)?;
         let added = self.caster_bounds(handle);
         self.record_caster_change(None, added);
@@ -159,7 +176,9 @@ impl SceneGpu {
         handle: InstanceHandle,
         transform: SceneTransform,
     ) -> Result<(), InstanceError> {
-        let old = *self.instances.get(handle)?.0.transform();
+        let object = self.instances.get(handle)?.0;
+        self.validate_relief_placement(object.with_transform(transform))?;
+        let old = *object.transform();
         let before = self.caster_bounds(handle);
         self.instances.set_transform(handle, transform)?;
         if old != transform {
@@ -169,7 +188,7 @@ impl SceneGpu {
         Ok(())
     }
 
-    /// Replaces all placement fields while preserving visibility and batch identity.
+    /// Replaces all placement fields while preserving visibility and handle identity.
     /// Mesh and material must be unchanged. Edits coalesce through the sparse flush.
     pub fn set_instance_object(
         &mut self,
@@ -177,6 +196,7 @@ impl SceneGpu {
         object: SceneObject,
     ) -> Result<(), InstanceError> {
         let old = self.instances.get(handle)?.0;
+        self.validate_relief_placement(object)?;
         let before = self.caster_bounds(handle);
         self.instances.set_object(handle, object)?;
         if old.lod_distance_scale_millionths() != object.lod_distance_scale_millionths() {

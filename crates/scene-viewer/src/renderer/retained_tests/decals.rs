@@ -70,11 +70,7 @@ fn unsupported_decal_normal_controls_preserve_scene_and_pending_edits() {
 fn decal(material: u32) -> SceneDecal {
     SceneDecal {
         priority: 0,
-        transform: SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        transform: SceneTransform::IDENTITY,
         dimensions_millimeters: [1000; 3],
         material: MaterialHandle::from_raw(material),
         axis: SceneDecalAxis::Z,

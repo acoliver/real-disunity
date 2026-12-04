@@ -9,22 +9,15 @@
 //! resolve to several scene objects, such as LOD levels or impostor cards drawn as separate
 //! retained objects.
 
-use glam::{Mat4, Quat, Vec3};
 use worldrunner_world_simulation::{MeshInstance, ObjectHandle, World, WorldError};
 
 use crate::{
-    MaterialHandle, MeshHandle, SceneObject, SceneRotation, SceneTint, SceneTransform,
-    SceneValidationError,
+    MaterialHandle, MeshHandle, SceneObject, SceneTint, SceneTransform, SceneValidationError,
 };
 
 /// Millimeters per world unit when the world is in meters.
 pub const METERS: f64 = 1_000.0;
 const MICRO: f64 = 1_000_000.0;
-/// Relative spread of the three axis scales that still counts as uniform.
-const UNIFORM_SCALE_TOLERANCE: f32 = 1.0e-4;
-/// Positions beyond this many millimeters have no exact `f64` integer image to round.
-const MAX_MILLIMETERS: f64 = 9.0e15;
-
 /// The scene table entries one mesh instance draws with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedMesh {
@@ -211,11 +204,19 @@ fn world_scene_transform(
     object: ObjectHandle,
     options: MeshExtractOptions,
 ) -> Result<SceneTransform, MeshExtractError> {
-    let transform = scene_transform(world.world_matrix(object)?, object, options)?;
-    transform
-        .validate()
-        .map_err(|source| MeshExtractError::Scene { object, source })?;
-    Ok(transform)
+    SceneTransform::from_matrix(world.world_matrix(object)?, options.millimeters_per_unit).map_err(
+        |source| match source {
+            SceneValidationError::ObjectTransformRange => MeshExtractError::Transform {
+                object,
+                reason: "transform is out of range",
+            },
+            SceneValidationError::SingularObjectTransform => MeshExtractError::Transform {
+                object,
+                reason: "transform has a singular basis",
+            },
+            source => MeshExtractError::Scene { object, source },
+        },
+    )
 }
 
 fn scene_tint(tint: [f32; 3]) -> Result<SceneTint, SceneValidationError> {
@@ -229,72 +230,4 @@ fn scene_tint(tint: [f32; 3]) -> Result<SceneTint, SceneValidationError> {
 )]
 fn micro(value: f64) -> u32 {
     (value * MICRO).round().clamp(0.0, f64::from(u32::MAX)) as u32
-}
-
-fn scene_transform(
-    matrix: Mat4,
-    object: ObjectHandle,
-    options: MeshExtractOptions,
-) -> Result<SceneTransform, MeshExtractError> {
-    let fail = |reason| MeshExtractError::Transform { object, reason };
-    let scales = [matrix.x_axis, matrix.y_axis, matrix.z_axis].map(|axis| axis.truncate().length());
-    let (low, high) = scales.iter().fold((f32::MAX, 0.0_f32), |(low, high), &s| {
-        (low.min(s), high.max(s))
-    });
-    if !high.is_finite() || low <= 0.0 {
-        return Err(fail("scale is zero or not finite"));
-    }
-    if high - low > UNIFORM_SCALE_TOLERANCE * high {
-        return Err(fail("scale is not uniform"));
-    }
-    if matrix.determinant() <= 0.0 {
-        return Err(fail("transform mirrors the object"));
-    }
-    let (_, rotation, translation) = matrix.to_scale_rotation_translation();
-    Ok(SceneTransform {
-        position_millimeters: position_millimeters(translation, options.millimeters_per_unit)
-            .ok_or(fail("position is out of range"))?,
-        rotation: scene_rotation(rotation),
-        scale_millionths: scale_millionths(scales[0]).ok_or(fail("scale is out of range"))?,
-    })
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the value is range-checked against MAX_MILLIMETERS before the cast"
-)]
-fn position_millimeters(translation: Vec3, millimeters_per_unit: f64) -> Option<[i64; 3]> {
-    let mut out = [0_i64; 3];
-    for (slot, axis) in out.iter_mut().zip(translation.to_array()) {
-        let millimeters = (f64::from(axis) * millimeters_per_unit).round();
-        if !millimeters.is_finite() || millimeters.abs() > MAX_MILLIMETERS {
-            return None;
-        }
-        *slot = millimeters as i64;
-    }
-    Some(out)
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the scale is positive and bounded by the range check before the cast"
-)]
-fn scale_millionths(scale: f32) -> Option<u64> {
-    let millionths = (f64::from(scale) * MICRO).round();
-    (1.0..=MAX_MILLIMETERS)
-        .contains(&millionths)
-        .then_some(millionths as u64)
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "unit quaternion components are within -1..=1, so micro-units fit i64"
-)]
-fn scene_rotation(rotation: Quat) -> SceneRotation {
-    let rotation = rotation.normalize();
-    let [x, y, z, w] = rotation
-        .to_array()
-        .map(|c| (f64::from(c) * MICRO).round() as i64);
-    SceneRotation { x, y, z, w }
 }

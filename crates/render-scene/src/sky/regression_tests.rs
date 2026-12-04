@@ -182,11 +182,7 @@ fn regression_b4_resident_frame_fog_controls_objects_sky_and_discs() {
         radiance_micro: [0, 1_000_000, 0],
     });
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [-1500, 2000, 0],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::from_uniform_scale([-1500, 2000, 0], 1_000_000),
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );
@@ -238,11 +234,7 @@ fn regression_b5_orthographic_wall_uses_parallel_rays_and_pixel_height() {
     sky.meshes.clear();
     sky.fog.as_mut().unwrap().falloff_micro_per_meter = 500_000;
     let wall = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0, 2000, 0],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 20_000_000,
-        },
+        SceneTransform::from_uniform_scale([0, 2000, 0], 20_000_000),
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );

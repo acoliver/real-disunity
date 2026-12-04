@@ -6,12 +6,8 @@
 //! `unity_ObjectToWorld` and `unity_MatrixVP` and writes a constant of its material, so every
 //! expected texel comes from the matrices, the colours and the blend factors, not from the output.
 
-use std::collections::BTreeMap;
-
 use glam::{Mat4, Vec3};
-use worldrunner_disunity_runtime::{
-    MeshChannel, MeshChannels, MeshRange, PlayerTexture, TextureSampler,
-};
+use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
 use worldrunner_render_program::unity::shader::ProgramShader;
 use worldrunner_render_program::unity::synthetic::shaders::{POSITION_AND_UV, no_cull, variant};
 use worldrunner_render_program::unity::synthetic::{
@@ -25,7 +21,6 @@ use worldrunner_world_simulation::graphics::{
 };
 
 use super::super::adapter::OffscreenAdapter;
-use super::super::assets::{AssetError, Assets};
 use super::super::compute::ComputeAdapter;
 use super::super::defaults::{DefaultTexture, ShaderFill, declared};
 use super::super::flush::{FlushOutcome, OffscreenHost};
@@ -49,8 +44,11 @@ mod dots;
 mod persistent;
 mod raster;
 mod screen;
+mod stored_assets;
 mod texcoords;
 mod ui_frame;
+
+use stored_assets::{Meshes, stored};
 
 /// A vertex stage that places its position by the draw's matrices and negates clip Y as every
 /// compiled player stage does, a fragment stage that writes the material's `_Tint` and one that
@@ -156,27 +154,6 @@ impl ShaderSupply for Shaders {
     }
 }
 
-/// The meshes the host stores, by identity.
-struct Meshes(BTreeMap<u64, MeshChannels>);
-
-impl Assets for Meshes {
-    fn mesh(&self, identity: u64, known: u64) -> Result<Option<MeshChannels>, AssetError> {
-        Ok(self
-            .0
-            .get(&identity)
-            .filter(|mesh| mesh.generation != known)
-            .cloned())
-    }
-
-    fn texture(&self, _: u64, _: u64) -> Result<Option<PlayerTexture>, AssetError> {
-        Ok(None)
-    }
-
-    fn sampler(&self, _: u64) -> Result<Option<TextureSampler>, AssetError> {
-        Ok(None)
-    }
-}
-
 /// A rectangle's extent along x and along y, each as its lowest and highest value.
 #[derive(Clone, Copy)]
 struct Rectangle {
@@ -246,10 +223,6 @@ const RIGHT_QUARTER: Rectangle = Rectangle {
 /// The left half of clip space under an identity view and projection.
 fn left_half() -> MeshChannels {
     mesh_of(&[LEFT])
-}
-
-fn stored(meshes: impl IntoIterator<Item = (u64, MeshChannels)>) -> Meshes {
-    Meshes(meshes.into_iter().collect())
 }
 
 /// A world with a render target bound and cleared to green.

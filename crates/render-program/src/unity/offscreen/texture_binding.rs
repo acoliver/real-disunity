@@ -260,12 +260,13 @@ impl Services<'_> {
         (states, any_unfiltered): (&HashMap<(u32, u32), Sampled>, bool),
         plan: &mut DrawPlan,
     ) {
+        let at = (slot.set, slot.binding);
+        let name = entry.sampler_names.get(&at).map(String::as_str);
+        let paired = states.get(&at);
         if kind == wgpu::SamplerBindingType::Comparison {
             // The runtime cannot create a comparison sampler for a program, so the draw lends
             // one: the shadow-map read of the texture the sampler is paired with.
-            let at = (slot.set, slot.binding);
-            let name = entry.comparison_names.get(&at).map(String::as_str);
-            let state = sampling::comparison_state(name, states.get(&at));
+            let state = sampling::comparison_state(name, paired);
             plan.samplers.push((
                 slot.set,
                 SamplerBinding {
@@ -276,8 +277,7 @@ impl Services<'_> {
             ));
             return;
         }
-        let state =
-            sampling::sampler_state(kind, states.get(&(slot.set, slot.binding)), any_unfiltered);
+        let state = sampling::sampler_state(kind, name, paired, any_unfiltered);
         plan.samplers.push((
             slot.set,
             SamplerBinding {

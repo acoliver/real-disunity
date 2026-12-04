@@ -9,7 +9,7 @@ use worldrunner_scene_viewer::entry_observation::{ColorTarget, PassSlot, Recordi
 const BLACK: [u8; 3] = [0, 0, 0];
 const MAGENTA: [u8; 3] = [255, 0, 255];
 
-fn fixture(stage: &std::path::Path) -> PathBuf {
+fn fixture(stage: &std::path::Path, flush: bool) -> PathBuf {
     let sample = ALBEDO.replace(
         "position.xy * draw.place.xy + draw.place.zw, position.z",
         "(uv * 2.0 - 1.0) * draw.place.xy + draw.place.zw, 0.0",
@@ -51,7 +51,12 @@ fn fixture(stage: &std::path::Path) -> PathBuf {
     let resources = serde_json::json!({"entries": entries, "assets": assets});
     std::fs::write(stage.join("resources.json"), resources.to_string()).unwrap();
     let request = stage.join("camera-canvas.fixture");
-    std::fs::write(&request, "portable-camera-canvas-v1\n").unwrap();
+    let kind = if flush {
+        "portable-camera-canvas-flush-v1"
+    } else {
+        "portable-camera-canvas-v1"
+    };
+    std::fs::write(&request, kind).unwrap();
     request
 }
 
@@ -97,7 +102,7 @@ fn check_pixels(image: &Capture, fresh: bool) {
 fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
     let _turn = fixture_turn();
     let stage = tempfile::tempdir().unwrap();
-    let request = fixture(stage.path());
+    let request = fixture(stage.path(), false);
     let settings = window(&[0, 1]);
     let (viewer, mut driver, gpu) = start_prepared_fixture(request, stage.path(), &settings);
     let trace = observe(|| {
@@ -177,4 +182,80 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
         check_pixels(&captures[index], index == 0);
         assert_eq!(draws, expected);
     }
+}
+
+#[test]
+fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path(), true);
+    let mut settings = window(&[0, 1]);
+    settings.max_frames = Some(2);
+    let (viewer, mut driver, gpu) = start_prepared_fixture(request, stage.path(), &settings);
+    let trace = observe(|| {
+        run_frames(viewer, &mut driver, gpu);
+    });
+    let captures = driver.script.finish().unwrap();
+    assert_eq!(
+        captures[0].rgb(12, 25),
+        [255, 0, 0],
+        "A must sample its pre-flush grab at its list draw"
+    );
+    assert_eq!(trace.captures.len(), 2);
+    let atlas = ColorTarget {
+        extent: [SIZE, SIZE * 2],
+        levels: 1,
+    };
+    let recorded: Vec<_> = trace
+        .recordings
+        .iter()
+        .filter(|r| matches!(r.recording, Recording::Draw { .. }))
+        .collect();
+    let mut transactions = recorded.chunk_by(|a, b| a.frame.same_transaction(&b.frame));
+    for (index, capture) in trace.captures.iter().enumerate() {
+        check_pixels(&captures[index], index == 0);
+        assert!(capture.ticket.is_complete());
+        let prefix = transactions.next().unwrap();
+        let suffix = transactions.next().unwrap();
+        let draws: Vec<_> = prefix
+            .iter()
+            .chain(suffix)
+            .map(|record| {
+                let Recording::Draw {
+                    color_targets,
+                    entry,
+                    ..
+                } = &record.recording
+                else {
+                    unreachable!("filtered draw recordings");
+                };
+                assert_eq!(entry.unwrap().slot(), PassSlot::GameProgram);
+                assert_eq!(color_targets.len(), 1);
+                (
+                    record.frame.same_transaction(&capture.frame),
+                    color_targets[0],
+                )
+            })
+            .collect();
+        let square = |size| ColorTarget {
+            extent: [size; 2],
+            levels: 1,
+        };
+        let mut expected = vec![
+            (false, square(8)),
+            (false, square(SIZE)),
+            (false, atlas),
+            (true, square(SIZE)),
+            (true, square(12)),
+            (true, square(SIZE)),
+            (true, atlas),
+            (true, square(SIZE)),
+            (true, atlas),
+        ];
+        if index == 1 {
+            expected.drain(..2);
+        }
+        assert_eq!(draws, expected, "frame {index}");
+    }
+    assert!(transactions.next().is_none());
 }

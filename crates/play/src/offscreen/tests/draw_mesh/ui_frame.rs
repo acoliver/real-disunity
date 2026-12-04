@@ -612,3 +612,52 @@ fn a_draw_gives_the_first_set_its_third_and_fourth_components_and_the_second_set
 fn a_draw_gives_the_second_set_all_four_components_per_corner() {
     check_texcoords("texcoords_second", 3);
 }
+
+fn rejected_camera_placement(events: &[i32]) -> String {
+    use worldrunner_world_simulation::presentation::Camera;
+
+    let mut world = world();
+    let object = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = world
+        .add_component(object, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
+    let red = flat(&mut world, [1., 0., 0., 1.]);
+    let mut draw = quad(Some(material(&world, red)), None, [0., 0., 8., 8.]);
+    draw.canvas_camera = Some(camera);
+    for &subset in events {
+        world
+            .record_offscreen(OffscreenWork::DrawCameraUi { camera, subset })
+            .unwrap();
+    }
+    let (plan, layers) = plan(vec![draw]);
+    let (frame, snapshot, _) = joined(&mut world, &plan, &layers);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let meshes = stored([]);
+    let work = crate::offscreen::FrameWork {
+        snapshot: &snapshot,
+        ui: Some(&frame),
+    };
+    let error = match host.flush_work(work, &frame.assets(&meshes)) {
+        Ok(_) => panic!("camera {camera:?} must not draw without exactly one UGUI placement"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains(&format!("camera {camera:?}")), "{error}");
+    error
+}
+
+#[test]
+fn camera_spans_without_a_matching_ui_draw_are_refused() {
+    for events in [&[][..], &[2][..]] {
+        let error = rejected_camera_placement(events);
+        assert!(error.contains("missing UI placement"), "{error}");
+        assert!(error.contains("no UGUI draw request"), "{error}");
+    }
+}
+
+#[test]
+fn camera_spans_with_two_ui_draws_for_one_camera_are_refused() {
+    let error = rejected_camera_placement(&[-1, 1]);
+    assert!(error.contains("ambiguous UI placement"), "{error}");
+    assert!(error.contains("host work 0 and 1"), "{error}");
+}

@@ -16,10 +16,12 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
     private int _updates;
+    private bool _flush;
 
-    internal static void Create()
+    internal static void Create(bool flush)
     {
         var fixture = DisunityHost.CreateGameObject().AddComponent<CameraCanvasFixture>();
+        fixture._flush = flush;
         fixture._sample = Resources.Load<Material>("fixture/canvas-sample")!;
         fixture._sample.SetColor("_Tint", Color.white);
         fixture._sample.SetVector("_Place", new Vector4(1, 1, 0, 0));
@@ -123,6 +125,15 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         }
         commands.EnableScissorRect(new Rect(4 + 16 * i, 4, 8, 8));
         commands.DrawRendererList(ui);
+        if (_flush && i == 0)
+        {
+            context.ExecuteCommandBuffer(commands);
+            context.Submit();
+            WorldCompute.Flush();
+            commands.Clear();
+            commands.SetRenderTarget(Screen);
+            commands.EnableScissorRect(new Rect(4, 4, 8, 8));
+        }
         commands.SetGlobalTexture(Grab, Texture2D.blackTexture);
         commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
         commands.DisableScissorRect();

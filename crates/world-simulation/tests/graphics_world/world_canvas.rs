@@ -289,6 +289,7 @@ fn assert_view(frame: &GraphicsSnapshot, draw: ComponentHandle, mat: MaterialId)
             component,
             geometry: data,
             tint,
+            ..
         } = &snapshot.renderers[1].mesh
         else {
             panic!("expected a canvas leaf")
@@ -390,4 +391,57 @@ fn change_membership(
         .unwrap();
     world.set_layer(leaf, LAYER).unwrap();
     cull(world, 9, MASK);
+}
+
+#[test]
+fn world_canvas_snapshot_keeps_root_translation_under_a_plain_parent() {
+    let mut world = world();
+    let parent_offset = Vec3::new(10., 0., -20.);
+    let parent = object(&mut world, 0, parent_offset, Quat::IDENTITY);
+    let root = rect(&mut world, 0, Some(parent), RectTransform::default());
+    let translation = Vec3::new(14., 6.81, -27.);
+    let scale = Vec3::splat(0.01);
+    let rotation = Quat::from_rotation_y(0.5);
+    world
+        .set_local_transform(
+            root,
+            LocalTransform {
+                translation,
+                scale,
+                rotation,
+            },
+        )
+        .unwrap();
+    world
+        .add_component(root, ComponentDesc::Canvas(Canvas::default()))
+        .unwrap();
+    let leaf = rect(
+        &mut world,
+        LAYER,
+        Some(root),
+        RectTransform {
+            anchored_position: Vec2::new(0., 50.),
+            ..RectTransform::default()
+        },
+    );
+    world
+        .add_component(
+            leaf,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                geometry: Some(geometry(1.)),
+                ..CanvasRenderer::default()
+            }),
+        )
+        .unwrap();
+    cull(&mut world, 1, MASK);
+    let frame = snapshot(&mut world);
+    let [view] = frame.renderers.as_slice() else {
+        panic!("expected one canvas leaf")
+    };
+    let expected =
+        Mat4::from_scale_rotation_translation(scale, rotation, parent_offset + translation)
+            * Mat4::from_translation(Vec3::Y * 50.);
+    assert_eq!(Mat4::from_cols_array(&view.local_to_world), expected);
+    let layout = world.ui_layout(glam::UVec2::new(1280, 720)).unwrap();
+    assert_eq!(layout.rect(leaf).unwrap().local_to_world, expected);
 }

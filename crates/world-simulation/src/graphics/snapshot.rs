@@ -53,6 +53,8 @@ pub enum RendererMesh {
         component: ComponentHandle,
         geometry: Arc<super::UiGeometry>,
         tint: [f32; 4],
+        /// World origin of the canvas that supplies this leaf’s sorting layer and order.
+        sort_origin: [f32; 3],
     },
 }
 

@@ -12,7 +12,10 @@ use crate::runtime::ProgramRuntime;
 use crate::sampler::SamplerState;
 
 use super::error::OffscreenError;
-use super::format::{depth_format, depth_format_with_stencil, render_color_format, source_format};
+use super::format::{
+    depth_format, depth_format_with_stencil, render_color_format, source_format,
+    standalone_stencil_depth,
+};
 use super::frame::{RenderDimension, RenderTextureSpec, SourceDimension, SourceTexture};
 
 /// A texture of the state and what its color and depth storage is.
@@ -500,12 +503,14 @@ fn render_bytes(spec: &RenderTextureSpec, device: &wgpu::Device) -> u64 {
 
 /// The format of the depth buffer of a render texture: under a color texture, the camera's own
 /// buffer, which has stencil where the depth bits allow it (see `depth_format_with_stencil`); without color, the texture itself, which has
-/// depth alone so that it can be sampled and copied.
+/// depth alone unless the primary format explicitly includes stencil.
 fn render_depth_format(
     spec: &RenderTextureSpec,
     features: wgpu::Features,
 ) -> Result<Option<wgpu::TextureFormat>, OffscreenError> {
-    if render_color_format(spec.graphics_format)?.is_some() {
+    if let Some(bits) = standalone_stencil_depth(spec.graphics_format) {
+        depth_format_with_stencil(bits, features)
+    } else if render_color_format(spec.graphics_format)?.is_some() {
         depth_format_with_stencil(spec.depth_bits, features)
     } else {
         depth_format(spec.depth_bits)

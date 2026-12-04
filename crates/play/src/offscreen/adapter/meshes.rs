@@ -96,6 +96,7 @@ impl OffscreenAdapter {
                     component,
                     geometry,
                     tint,
+                    ..
                 } => {
                     if let Some(identity) = self.canvas_ids.get_or_assign(*component) {
                         available.canvas_meshes.insert(*component, identity);

@@ -30,6 +30,7 @@ struct Node {
     rect: Option<RectTransform>,
     root: Option<(ObjectHandle, CanvasMode)>,
     sorting: (i32, i32),
+    sort_canvas: Option<ObjectHandle>,
     enabled: bool,
     alpha: f32,
 }
@@ -121,6 +122,11 @@ impl WorldGraphics {
                 component: component.handle,
                 geometry,
                 tint,
+                sort_origin: self.placements[&node.sort_canvas.unwrap_or(root)]
+                    .matrix
+                    .w_axis
+                    .truncate()
+                    .to_array(),
             },
             layer: u32::from(world.object_layer(object)?),
             rendering_layer_mask: 1,
@@ -188,12 +194,14 @@ fn read_node(
     let group = parts.group;
     let outer = parent.and_then(|p| p.root);
     let parent_alpha = parent.map_or(1., |p| p.alpha);
+    let own_sorting = canvas.filter(|c| outer.is_none() || (c.enabled && c.override_sorting));
     Ok(Node {
         rect,
         root: outer.or_else(|| canvas.map(|c| (object, c.mode))),
-        sorting: canvas
-            .filter(|c| outer.is_none() || (c.enabled && c.override_sorting))
-            .map_or_else(|| parent.map_or((0, 0), |p| p.sorting), sorting),
+        sorting: own_sorting.map_or_else(|| parent.map_or((0, 0), |p| p.sorting), sorting),
+        sort_canvas: own_sorting
+            .map(|_| object)
+            .or_else(|| parent.and_then(|p| p.sort_canvas)),
         enabled: world.live_object(object)?.active
             && parent.is_none_or(|p| p.enabled)
             && canvas.is_none_or(|c| c.enabled && rect.is_some()),

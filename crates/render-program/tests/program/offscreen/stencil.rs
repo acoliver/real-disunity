@@ -5,13 +5,14 @@
 //! its reference there, and a consuming draw over the whole target shows its color only where the
 //! stencil it reads equals its own reference under its masks.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, ShaderId};
+use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, ShaderId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Camera, Material, OffscreenFrame, Record, Renderer,
+    Attachment, Attachments, Camera, Clear, DrawList, DrawRaster, Instances, ListDraw, Material,
+    OffscreenFrame, Record, Renderer,
 };
 use worldrunner_render_program::unity::shader::ProgramShader;
 use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
@@ -287,5 +288,95 @@ fn a_target_without_a_stencil_buffer_ignores_the_stencil_state_as_unity_does() {
         let image = render(&mut rig, &items, depth_bits);
         assert!(columns_are(&image, LEFT, BLUE), "{depth_bits} bits, left");
         assert!(columns_are(&image, RIGHT, BLUE), "{depth_bits} bits, right");
+    }
+}
+
+fn material_state(state: &mut ShaderState) {
+    state.blend[0].color_mask = named(15.0, "_ColorMask");
+    state.stencil.both.compare = named(8.0, "_StencilComp");
+    state.stencil.both.pass = named(0.0, "_StencilOp");
+    state.stencil.reference = named(0.0, "_Stencil");
+    state.stencil.read_mask = named(255.0, "_StencilReadMask");
+    state.stencil.write_mask = named(255.0, "_StencilWriteMask");
+}
+
+fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
+    let writer = mark(LEFT, RED_TINT, 7.0);
+    let reader = consume(BLUE_TINT, 5.0);
+    let mut frame = frame(&[(writer, 0), (reader, 0)], &[], 0);
+    for (id, settings) in [(1, [0, 8, 2, 7, 255, 5]), (2, [15, 3, 0, 5, 7, 0])] {
+        let material = frame.materials.get_mut(&MaterialId(id)).unwrap();
+        for (name, value) in [
+            "_ColorMask",
+            "_StencilComp",
+            "_StencilOp",
+            "_Stencil",
+            "_StencilReadMask",
+            "_StencilWriteMask",
+        ]
+        .into_iter()
+        .zip(settings)
+        {
+            material
+                .properties
+                .values
+                .set(name, PropertyValue::Int(value));
+        }
+    }
+    let mut depth = texture(11, [SIZE, SIZE]);
+    depth.graphics_format = 92; // D24_UNorm_S8_UInt, the primary format of the separate attachment.
+    depth.depth_bits = 24;
+    frame.render_textures.push(depth);
+    let target = Attachments::single(
+        Some(Attachment {
+            texture: TARGET,
+            mip: 0,
+        }),
+        Some(Attachment {
+            texture: TextureId(11),
+            mip: 0,
+        }),
+    );
+    frame.records = vec![Record::Clear {
+        target: target.clone(),
+        clear: Clear {
+            color: Some([1., 1., 0., 1.]),
+            depth: Some(1.),
+            stencil: None,
+        },
+    }];
+    for id in 1..=if consume_mark { 2 } else { 1 } {
+        frame.records.push(Record::Draws(Arc::new(DrawList {
+            target: target.clone(),
+            raster: DrawRaster::default(),
+            values: PropertyLayer::default(),
+            front_face: wgpu::FrontFace::Cw,
+            draws: vec![ListDraw {
+                renderer: RendererId(id),
+                slot: 0,
+                material: None,
+                pass: alpha(),
+                instances: Instances::Count(1),
+                per_draw: PropertyLayer::default(),
+            }],
+        })));
+    }
+    frame
+}
+
+#[test]
+fn material_color_mask_and_stencil_work_with_a_separate_depth_target() {
+    let mut rig = rig(material_state, material_state);
+    for (consume_mark, left) in [(false, CLEAR), (true, BLUE)] {
+        let scene = material_stencil_frame(consume_mark);
+        let image = rig.run(&scene, &[(TARGET, 0, 0)]).unwrap().remove(0);
+        assert!(
+            columns_are(&image, LEFT, left),
+            "the mask writes stencil without touching color"
+        );
+        assert!(
+            columns_are(&image, RIGHT, CLEAR),
+            "the reader must fail the stencil test outside the mark"
+        );
     }
 }

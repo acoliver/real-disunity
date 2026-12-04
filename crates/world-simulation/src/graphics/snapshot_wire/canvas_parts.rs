@@ -19,9 +19,11 @@ impl Wire for RendererMesh {
                 component,
                 geometry,
                 tint,
+                sort_origin,
             } => {
                 1_u8.write(out)?;
                 component.write(out)?;
+                sort_origin.write(out)?;
                 tint.write(out)?;
                 geometry.write(out)
             }
@@ -33,6 +35,7 @@ impl Wire for RendererMesh {
             0 => Ok(Self::Asset(u64::read(input)?)),
             1 => Ok(Self::Canvas {
                 component: ComponentHandle::read(input)?,
+                sort_origin: <[f32; 3]>::read(input)?,
                 tint: <[f32; 4]>::read(input)?,
                 geometry: Arc::new(UiGeometry::read(input)?),
             }),

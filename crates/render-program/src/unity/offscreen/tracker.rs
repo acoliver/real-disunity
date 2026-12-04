@@ -209,7 +209,11 @@ impl Tracker {
         let range = TextureRange {
             mips,
             layers: 0..imported.layers,
-            aspect: wgpu::TextureAspect::All,
+            aspect: if imported.format.has_depth_aspect() && imported.format.has_stencil_aspect() {
+                wgpu::TextureAspect::DepthOnly
+            } else {
+                wgpu::TextureAspect::All
+            },
         };
         self.shared_view(imported.primary, range, version, Some(dimension))
     }

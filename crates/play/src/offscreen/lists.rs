@@ -38,8 +38,8 @@ use worldrunner_render_program::unity::offscreen::frame::ListDraw;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
-use worldrunner_world_simulation::graphics::RendererListDesc;
 use worldrunner_world_simulation::graphics::RendererView;
+use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
 use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 
@@ -360,7 +360,7 @@ impl<'a> Mapper<'a> {
                     slot,
                     queue,
                     sorting: (view.sorting_layer, view.sorting_order),
-                    distance: (origin_of(view) - eye).length_squared(),
+                    distance: (sort_origin(view) - eye).length_squared(),
                     tag,
                 });
             }
@@ -528,15 +528,21 @@ impl<'a> Mapper<'a> {
     }
 }
 
-/// Where a renderer's matrix places the origin of its mesh.
 fn origin_of(view: &RendererView) -> Vec3 {
-    let matrix = &view.local_to_world;
-    Vec3::new(matrix[12], matrix[13], matrix[14])
+    Vec3::from_slice(&view.local_to_world[12..15])
+}
+
+fn sort_origin(view: &RendererView) -> Vec3 {
+    match &view.mesh {
+        RendererMesh::Canvas { sort_origin, .. } => Vec3::from_array(*sort_origin),
+        RendererMesh::Asset(_) => origin_of(view),
+    }
 }
 
 /// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
 /// bit 1 by sorting layer and then by the order within it, lower first; then bit 4 back to front
-/// or else bit 8 front to back by the distance of the renderer's origin from the camera. The
+/// or else bit 8 front to back by distance from the camera. Leaves that share a sorting canvas
+/// share its distance key and retain hierarchy order, including stencil producers before children. The
 /// world keeps a renderer's sorting layer as its id, so layers are ordered by id. The other bits
 /// (state grouping, canvas order and priority) name keys a renderer here does not have. Equal
 /// keys keep the culling order.

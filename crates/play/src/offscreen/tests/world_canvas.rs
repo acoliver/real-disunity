@@ -97,7 +97,7 @@ fn canvas(world: &mut World) -> ComponentHandle {
         .unwrap()
 }
 
-fn add_list(world: &mut World, layer: u32, cull_id: u64) {
+fn add_list(world: &mut World, layer: u32, cull_id: u64, criteria: u32) {
     let mut desc = drawing(&["SRPDefaultUnlit"]);
     let RendererListDesc::Draw {
         cull,
@@ -114,7 +114,7 @@ fn add_list(world: &mut World, layer: u32, cull_id: u64) {
     *layer_mask = layer;
     *queue_min = 3000;
     *queue_max = 3999;
-    *sorting = 3;
+    *sorting = criteria;
     draw(world, desc);
 }
 
@@ -136,10 +136,10 @@ fn frame(world: &mut World) -> GraphicsSnapshot {
             options: 0,
         })
         .unwrap();
-    add_list(world, MASK, 5);
-    add_list(world, !MASK, 5);
-    add_list(world, u32::MAX, 5);
-    add_list(world, MASK, 6);
+    add_list(world, MASK, 5, 3);
+    add_list(world, !MASK, 5, 3);
+    add_list(world, u32::MAX, 5, 3);
+    add_list(world, MASK, 6, 3);
     draw(
         world,
         RendererListDesc::Shadow {
@@ -344,4 +344,44 @@ fn world_canvas_authored_alpha8_is_raw_while_stock_uses_coverage() {
         panic!("expected stock RGBA texels")
     };
     assert_eq!(bytes.as_ref(), [255, 255, 255, 4, 255, 255, 255, 255]);
+}
+
+#[test]
+fn world_canvas_transparent_sort_preserves_mask_before_its_child() {
+    let mut world = world();
+    let mask = canvas(&mut world);
+    let mask = world.component(mask).unwrap();
+    let object = mask.object;
+    let graphic = mask.desc.clone();
+    let child = world
+        .create_object(ObjectDesc {
+            layer: 7,
+            ..ObjectDesc::default()
+        })
+        .unwrap();
+    world
+        .set_parent(child, Some(object), ParentSpace::KeepLocal)
+        .unwrap();
+    world
+        .add_component(
+            child,
+            ComponentDesc::RectTransform(RectTransform {
+                anchored_position: Vec2::new(-8., 0.),
+                ..RectTransform::default()
+            }),
+        )
+        .unwrap();
+    world.add_component(child, graphic).unwrap();
+    scene_with_planes(&mut world, Mat4::IDENTITY, MASK, vec![]);
+    add_list(&mut world, MASK, 5, 3);
+    add_list(&mut world, MASK, 5, 23);
+    let mut room = Room::new(64 << 20);
+    let adapted = adapt(&mut room, &snapshot(&mut world));
+    let sequence = mesh_sequence(&adapted);
+    assert_eq!(sequence[0].len(), 2);
+    assert_ne!(sequence[0][0], sequence[0][1]);
+    assert_eq!(
+        sequence[1], sequence[0],
+        "a canvas child must not be drawn before its mask by distance sorting"
+    );
 }

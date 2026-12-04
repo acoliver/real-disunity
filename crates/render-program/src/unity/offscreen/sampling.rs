@@ -31,7 +31,10 @@ pub(super) fn read_unfilterable(
     use wgpu::TextureSampleType as Type;
     let filterable = Type::Float { filterable: true };
     let unfilterable = Type::Float { filterable: false };
-    let actual = format.sample_type(Some(wgpu::TextureAspect::All), Some(features));
+    let aspect = format
+        .has_depth_aspect()
+        .then_some(wgpu::TextureAspect::DepthOnly);
+    let actual = format.sample_type(aspect, Some(features));
     // A depth format reports the `Depth` sample type; through a colour slot it is read as a
     // non-filterable float, like a 32-bit float the device cannot filter.
     let cannot_filter = declared == unfilterable

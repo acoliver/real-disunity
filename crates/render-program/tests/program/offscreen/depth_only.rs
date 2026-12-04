@@ -132,6 +132,15 @@ fn a_depth_only_render_texture_of_24_bits_is_drawn_and_sampled_by_a_later_blit()
 }
 
 #[test]
+fn a_separate_depth_stencil_texture_can_be_sampled_by_a_later_blit() {
+    let mut rig = Rig::new();
+    let mut frame = depth_frame(&mut rig, LEFT_ONLY, 24);
+    frame.render_textures[0].graphics_format = 92;
+    let image = sample_depth(&mut frame, &mut rig, TARGET);
+    assert_sampled_depth(&image);
+}
+
+#[test]
 fn a_depth_copy_between_depth_only_render_textures_carries_the_depth() {
     let mut rig = Rig::new();
     let mut frame = depth_frame(&mut rig, LEFT_ONLY, 24);

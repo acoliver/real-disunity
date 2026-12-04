@@ -27,8 +27,8 @@ use worldrunner_world_simulation::ui::{
 };
 
 use super::assets::{AssetError, Assets};
-use super::ui_mesh::UiVertices;
 use super::builtins::{DEPTHLESS_PROJECTION_PARAMS, PROJECTION_PARAMS};
+use super::ui_mesh::UiVertices;
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 use worldrunner_disunity_runtime::{PlayerTexture, TextureSampler};
 

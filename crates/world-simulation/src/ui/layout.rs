@@ -109,6 +109,7 @@ pub(super) struct UiNodeParts {
 
 #[derive(Clone, Copy)]
 pub(super) struct UiPlacement {
+    is_rect: bool,
     size: Vec2,
     pivot: Vec2,
     pub(super) matrix: Mat4,
@@ -426,16 +427,21 @@ impl World {
         let mut size = Vec2::ZERO;
         let pivot = rect.map_or(Vec2::ZERO, |r| r.pivot);
         if let Some(r) = rect {
-            let parent_size = parent.map_or(Vec2::ZERO, |p| p.size);
-            size = r.size_delta + parent_size * (r.anchor_max - r.anchor_min);
-            let anchor = r.anchor_min + (r.anchor_max - r.anchor_min) * pivot;
-            let xy =
-                r.anchored_position + parent.map_or(Vec2::ZERO, |p| p.size * (anchor - p.pivot));
-            local.translation.x = xy.x;
-            local.translation.y = xy.y;
+            size = r.size_delta;
+            // Without a rectangle parent there is no anchor space. Keep the native TRS,
+            // just as managed Transform does when reading or writing localPosition.
+            if let Some(parent) = parent.filter(|p| p.is_rect) {
+                let span = r.anchor_max - r.anchor_min;
+                size += parent.size * span;
+                let anchor = r.anchor_min + span * pivot;
+                let xy = r.anchored_position + parent.size * (anchor - parent.pivot);
+                local.translation.x = xy.x;
+                local.translation.y = xy.y;
+            }
         }
         let matrix = parent.map_or(Mat4::IDENTITY, |p| p.matrix) * local.matrix();
         Ok(UiPlacement {
+            is_rect: rect.is_some(),
             size,
             pivot,
             matrix,

@@ -40,12 +40,20 @@ pub(crate) fn source_format(code: u32) -> Result<wgpu::TextureFormat, OffscreenE
     }
 }
 
-/// The color format of a render texture: `None` for `GraphicsFormat` 0, a target with only depth,
-/// else the format of the table.
+/// The depth/stencil formats that can be used as the primary storage of a render texture.
+pub(super) fn standalone_stencil_depth(code: u32) -> Option<u8> {
+    match code {
+        92 => Some(24), // D24_UNorm_S8_UInt
+        94 => Some(32), // D32_SFloat_S8_UInt
+        _ => None,
+    }
+}
+
+/// The color format of a render texture: `None` if its primary storage is depth or depth/stencil.
 pub(crate) fn render_color_format(
     code: u32,
 ) -> Result<Option<wgpu::TextureFormat>, OffscreenError> {
-    if code == 0 {
+    if code == 0 || standalone_stencil_depth(code).is_some() {
         return Ok(None);
     }
     color_format(code).map(Some)

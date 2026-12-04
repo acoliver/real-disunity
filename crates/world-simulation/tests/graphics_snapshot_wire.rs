@@ -538,6 +538,7 @@ fn malformed_canvas_payloads_are_rejected_before_use() {
     frame.renderers[0].mesh = RendererMesh::Canvas {
         component: *frame.cameras.keys().next().unwrap(),
         tint: marker,
+        sort_origin: [1., 2., 3.],
         geometry: Arc::new(
             UiGeometry::new(
                 vec![UiVertex {

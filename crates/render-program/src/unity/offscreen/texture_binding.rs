@@ -152,12 +152,9 @@ impl Services<'_> {
         let (imported, own) = self.import(input.texture)?;
         let stored = self.textures.get(input.texture)?.dimension;
         slot_dimension::refuse(name, input.texture, stored, view_dimension)?;
-        // A depth slot is read through a comparison sampler, which takes the depth aspect alone:
-        // the depth of a depth-only render texture, whose format has no stencil. A colour texture,
-        // and the depth buffer under one, have none to give.
-        let depth_only =
-            imported.format.has_depth_aspect() && !imported.format.has_stencil_aspect();
-        if sample_type == wgpu::TextureSampleType::Depth && !depth_only {
+        // A comparison sampler reads the primary texture’s depth aspect, whether or not the
+        // attachment also has stencil. The hidden depth buffer under color is not sampleable here.
+        if sample_type == wgpu::TextureSampleType::Depth && !imported.format.has_depth_aspect() {
             return Err(OffscreenError::UnsupportedBinding {
                 set: slot.set,
                 binding: slot.binding,

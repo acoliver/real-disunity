@@ -808,7 +808,7 @@ The `GraphicsFormat` codes are the engine's own managed `GraphicsFormat` values;
 Depth is 16 bits (`Depth16Unorm`), 24 or 32; any other count is a named error.
 A render texture with color and 24 depth bits has a `Depth24PlusStencil8` depth buffer, and one with 32 bits has `Depth32FloatStencil8` on a device with that feature and `Depth32Float`, without stencil, on one without.
 So a draw into a render texture with color and 24 or 32 depth bits can test and write 8 bits of stencil where the device allows it, and a 16-bit one has none.
-A depth-only render texture is the depth alone (`Depth16Unorm`, `Depth24Plus`, `Depth32Float`) so that it can be sampled and copied, and has no stencil.
+A render texture specified with format 0 is pure depth (`Depth16Unorm`, `Depth24Plus`, or `Depth32Float`). A separate attachment specified as D24/S8 (92) or D32/S8 (94, feature-dependent) keeps its stencil aspect. Shaders sampling its depth use a depth-aspect view.
 
 **Stencil on camera draws.** A pass's `Stencil` state is resolved per draw into the draw's state: the comparison, pass, fail and depth-fail operations (the serialized state carries each operation as a number from 0 to 7, which this engine maps to `Keep`, `Zero`, `Replace`, `IncrementClamp`, `DecrementClamp`, `Invert`, `IncrementWrap`, `DecrementWrap` in that order), the read and write masks and the reference, each of which may name a material property (`Ref [_StencilRef]`).
 A face takes its own value of a setting unless it holds the unset one (keep, `Disabled` or `Always`), and then the value set for both faces.
@@ -1007,7 +1007,7 @@ The alpha-blend test adds 0.5 step because lavapipe's fixed-point blend measured
     Mirrored transforms do not flip the winding.
     Multisampled, cube and 3D render textures are not covered.
     A camera or a blit draws into mip 0 of element 0; other mips and elements are reached by `CopyTexture`, which the array test does.
-  - The GraphicsFormat table has 4, 5, 8, 45, 48, 49 and 52, format 0 with depth bits as a depth-only target, and the depth sizes 16, 24 and 32; any other code is `OffscreenError::UnsupportedFormat`.
+  - The GraphicsFormat table has 4, 5, 8, 45, 48, 49 and 52, format 0 with depth bits as a pure depth target, explicit standalone depth/stencil formats 92 and 94, and depth sizes 16, 24 and 32; any other code is `OffscreenError::UnsupportedFormat`.
     Formats Old World asks for beyond these are not known from the unity-import report.
   - A blit without a material reads and writes the first level of the first layer only.
   - `later_reads` names the ranges a scene draw samples; the host must name them, because a scene draw that samples a render texture is not an operation.

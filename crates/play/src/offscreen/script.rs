@@ -231,6 +231,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::CameraRender { .. } => "CameraRender",
         OffscreenWork::Blit { .. } => "Blit",
         OffscreenWork::CopyTexture { .. } => "CopyTexture",
+        OffscreenWork::CopyTextureRegion { .. } => "CopyTextureRegion",
         OffscreenWork::Dispatch { .. } => "Dispatch",
         OffscreenWork::SetRenderTarget { .. } => "SetRenderTarget",
         OffscreenWork::ClearRenderTarget { .. } => "ClearRenderTarget",
@@ -326,6 +327,7 @@ impl Mapper<'_> {
             | OffscreenWork::Cull { .. }
             | OffscreenWork::Blit { .. }
             | OffscreenWork::CopyTexture { .. }
+            | OffscreenWork::CopyTextureRegion { .. }
             | OffscreenWork::Dispatch { .. }
             | OffscreenWork::ReadPixels { .. } => {
                 unreachable!("{} is mapped elsewhere", kind(work))

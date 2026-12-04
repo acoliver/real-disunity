@@ -33,6 +33,7 @@ use worldrunner_disunity_runtime::{PlayerTexture, TextureSampler};
 
 /// The slot a world never gives a render texture, with the generation 1 of a first one.
 const ATLAS_BITS: u64 = (1 << 32) | 0xFFFF_FFFF;
+const SCRATCH_BITS: u64 = (1 << 32) | 0xFFFF_FFFE;
 /// The identity of the first run's mesh. Engine meshes are named from `1 << 41` up.
 const FIRST_MESH: u64 = 1 << 62;
 /// The `GraphicsFormat` of 8-bit RGBA in sRGB, the format of every screen.
@@ -56,6 +57,7 @@ pub fn atlas_id() -> RenderTextureId {
 pub struct UiFrame {
     work: Vec<OffscreenWork>,
     atlas: WorldRenderTexture,
+    scratch: WorldRenderTexture,
     meshes: BTreeMap<u64, MeshChannels>,
     pub(super) cameras: BTreeMap<(u64, u32), ComponentHandle>,
 }
@@ -63,7 +65,7 @@ pub struct UiFrame {
 impl UiFrame {
     /// The work that draws the runs of `layers`, or `None` for a presentation with none.
     #[must_use]
-    pub fn new(plan: &UiPresentation, layers: &UiLayers) -> Option<Self> {
+    pub fn new(plan: &UiPresentation, layers: &UiLayers, screen: [u32; 2]) -> Option<Self> {
         if layers.runs.is_empty() {
             return None;
         }
@@ -95,13 +97,26 @@ impl UiFrame {
                     .zip(&run.spans)
                     .filter_map(|(submesh, span)| Some(((identity, submesh), span.canvas_camera?))),
             );
-            work.extend(run_work(run, identity));
+            work.extend(run_work(run, identity, screen));
         }
         Some(Self {
             work,
             atlas: WorldRenderTexture {
                 width,
                 height,
+                format: ATLAS_FORMAT,
+                depth_bits: 0,
+                mip_count: 1,
+                auto_generate_mips: false,
+                srgb: true,
+                dimension: dimension::TEX_2D,
+                volume_depth: 1,
+                sampler: WorldSampler::default(),
+                generation: 0,
+            },
+            scratch: WorldRenderTexture {
+                width: screen[0],
+                height: screen[1],
                 format: ATLAS_FORMAT,
                 depth_bits: 0,
                 mip_count: 1,
@@ -130,6 +145,7 @@ impl UiFrame {
     /// Adds the atlas and the work to `snapshot`, after the work the game recorded.
     pub fn join(&self, snapshot: &mut GraphicsSnapshot) {
         snapshot.render_textures.insert(atlas_id(), self.atlas);
+        snapshot.render_textures.insert(scratch_id(), self.scratch);
         snapshot.work.extend(self.work.iter().cloned());
     }
 
@@ -143,28 +159,53 @@ impl UiFrame {
     }
 }
 
-/// The records of one run: the view that maps its rectangle of the viewport to its rectangle of
-/// the atlas, and one draw for each span. The view drops depth: the atlas has none to test, and
-/// a draw's corners carry the depth of its canvas's plane (100 for a camera canvas at that
-/// plane distance), which a depth range would clip away.
-fn run_work(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
-    let [x, y, width, height] = glam::UVec4::from(run.bounds).as_vec4().to_array();
+/// The scratch render texture shared by every UI run in a frame.
+fn scratch_id() -> RenderTextureId {
+    RenderTextureId::from_bits(SCRATCH_BITS)
+}
+
+/// Draws each run in its screen-space rectangle, then copies those texels into the atlas slot.
+fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
+    let [bounds_x, bounds_y, bounds_width, bounds_height] = run.bounds;
+    let atlas = run.atlas;
+    let [screen_width, screen_height] =
+        screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
-        * Mat4::from_scale(Vec3::new(2.0 / width, 2.0 / height, 0.0))
-        * Mat4::from_translation(Vec3::new(-x, -y, 0.0));
+        * Mat4::from_scale(Vec3::new(2.0 / screen_width, 2.0 / screen_height, 0.0));
     let mut work = vec![
+        OffscreenWork::CopyTextureRegion {
+            source: TextureRef::Render(atlas_id()),
+            source_element: 0,
+            source_mip: 0,
+            source_origin: [atlas[0], atlas[1]],
+            target: TargetRef::Render(scratch_id()),
+            target_element: 0,
+            target_mip: 0,
+            target_origin: [bounds_x, bounds_y],
+            extent: [bounds_width, bounds_height],
+        },
+        OffscreenWork::SetRenderTarget {
+            color: vec![TargetRef::Render(scratch_id())],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        },
+        OffscreenWork::SetViewport {
+            rect: [0.0, 0.0, screen_width, screen_height],
+        },
         OffscreenWork::SetViewProjection {
             view: Mat4::IDENTITY.to_cols_array(),
             projection: projection.to_cols_array(),
         },
-        OffscreenWork::SetViewport {
-            rect: glam::UVec4::from(run.atlas).as_vec4().to_array(),
+        OffscreenWork::EnableScissor {
+            rect: [bounds_x, bounds_y, bounds_width, bounds_height]
+                .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX))),
         },
     ];
-    // The mesh uploads lower-left viewport pixels unchanged. Only the projection and viewport
-    // move the rasterized draw into the atlas. An unclipped run already carries the full viewport.
-    let [x, y, width, height] = glam::UVec4::from(run.clip).as_vec4().to_array();
-    let clip = [x, y, x + width, y + height];
+    let [clip_x, clip_y, clip_width, clip_height] = run.clip;
+    let clip = [clip_x, clip_y, clip_x + clip_width, clip_y + clip_height]
+        .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
     for (submesh, span) in (0_u32..).zip(&run.spans) {
         work.push(OffscreenWork::DrawMesh {
             mesh,
@@ -176,6 +217,20 @@ fn run_work(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
             instances: 1,
         });
     }
+    work.extend([
+        OffscreenWork::DisableScissor,
+        OffscreenWork::CopyTextureRegion {
+            source: TextureRef::Render(scratch_id()),
+            source_element: 0,
+            source_mip: 0,
+            source_origin: [bounds_x, bounds_y],
+            target: TargetRef::Render(atlas_id()),
+            target_element: 0,
+            target_mip: 0,
+            target_origin: [atlas[0], atlas[1]],
+            extent: [bounds_width, bounds_height],
+        },
+    ]);
     work
 }
 
@@ -382,6 +437,7 @@ mod vertex_tests {
     #[test]
     fn run_mesh_modulates_a_corner_colour_before_decoding_rgb() {
         let draw = UiDraw {
+            canvas_camera: None,
             kind: UiDrawKind::Graphic,
             depth_test: false,
             triangle_uv: None,

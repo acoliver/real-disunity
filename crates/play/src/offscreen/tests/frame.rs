@@ -148,7 +148,7 @@ fn records_keep_the_order_the_script_called_them_in() {
         .map(|record| match record {
             Record::CameraRender { .. } => "camera",
             Record::Blit { .. } => "blit",
-            Record::CopyTexture { .. } => "copy",
+            Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => "copy",
             Record::GenerateMips { .. } => "mips",
             Record::Clear { .. } => "clear",
             Record::Draws(_) => "draws",

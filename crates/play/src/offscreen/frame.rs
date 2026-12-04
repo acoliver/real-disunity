@@ -332,7 +332,9 @@ pub(super) fn is_scratch_render(record: &Record) -> bool {
 pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::ids::TextureId> {
     match *record {
         Record::CameraRender { target, .. } => vec![target],
-        Record::Blit { source, target, .. } | Record::CopyTexture { source, target, .. } => {
+        Record::Blit { source, target, .. }
+        | Record::CopyTexture { source, target, .. }
+        | Record::CopyTextureRegion { source, target, .. } => {
             vec![source, target]
         }
         Record::Clear { ref target, .. } => target.textures().collect(),
@@ -486,6 +488,30 @@ impl<'a> Mapper<'a> {
                 material,
                 pass,
             } => self.blit(source, target, *material, *pass),
+            OffscreenWork::CopyTextureRegion {
+                source,
+                source_element,
+                source_mip,
+                source_origin,
+                target,
+                target_element,
+                target_mip,
+                target_origin,
+                extent,
+            } => {
+                let (source, target) = (self.source(source)?, self.work_target(target)?);
+                Ok(vec![Record::CopyTextureRegion {
+                    source,
+                    source_element: *source_element,
+                    source_mip: *source_mip,
+                    source_origin: *source_origin,
+                    target,
+                    target_element: *target_element,
+                    target_mip: *target_mip,
+                    target_origin: *target_origin,
+                    extent: *extent,
+                }])
+            }
             OffscreenWork::CopyTexture {
                 source,
                 source_element,

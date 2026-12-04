@@ -22,6 +22,26 @@ fn copy(source: TextureId, target: TextureId, to: (u32, u32), from: (u32, u32)) 
     }
 }
 
+fn region_copy(
+    source: TextureId,
+    target: TextureId,
+    source_origin: [u32; 2],
+    target_origin: [u32; 2],
+    extent: [u32; 2],
+) -> Record {
+    Record::CopyTextureRegion {
+        source,
+        source_element: 0,
+        source_mip: 0,
+        source_origin,
+        target,
+        target_element: 0,
+        target_mip: 0,
+        target_origin,
+        extent,
+    }
+}
+
 fn array(size: [u32; 2], layers: u32, mips: u32) -> OffscreenFrame {
     let mut spec = texture(12, size);
     spec.dimension = RenderDimension::D2Array(layers);
@@ -165,4 +185,17 @@ fn a_depth_that_is_not_16_24_or_32_bits_is_a_named_error() {
         matches!(error, OffscreenError::UnsupportedDepth { bits: 8 }),
         "{error}"
     );
+}
+
+#[test]
+fn a_region_copy_moves_only_the_requested_source_rectangle_to_the_destination_rectangle() {
+    let mut rig = rig_with_sources();
+    let mut frame = array([6, 6], 1, 1);
+    frame.records = vec![region_copy(SOURCE, ARRAY, [2, 0], [3, 2], [2, 2])];
+    let result = rig.run(&frame, &[(ARRAY, 0, 0)]).unwrap();
+    assert_eq!(pixel(&result[0], 6, (3, 2)), GREEN);
+    assert_eq!(pixel(&result[0], 6, (4, 2)), GREEN);
+    assert_eq!(pixel(&result[0], 6, (3, 3)), GREEN);
+    assert_eq!(pixel(&result[0], 6, (2, 2)), ZERO);
+    assert_eq!(pixel(&result[0], 6, (3, 1)), ZERO);
 }

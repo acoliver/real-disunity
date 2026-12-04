@@ -90,7 +90,8 @@ fn writes_screen_colour(record: &Record) -> bool {
     match record {
         Record::CameraRender { target, .. }
         | Record::Blit { target, .. }
-        | Record::CopyTexture { target, .. } => *target == screen,
+        | Record::CopyTexture { target, .. }
+        | Record::CopyTextureRegion { target, .. } => *target == screen,
         Record::Clear { target, clear } => clear.color.is_some() && colour_is_screen(target),
         Record::Draws(list) => colour_is_screen(&list.target),
         Record::Procedural(draw) => colour_is_screen(&draw.target),

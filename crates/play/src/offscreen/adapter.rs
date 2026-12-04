@@ -378,7 +378,9 @@ fn stored_textures(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
     }
     for work in &snapshot.work {
         match work {
-            OffscreenWork::Blit { source, .. } | OffscreenWork::CopyTexture { source, .. } => {
+            OffscreenWork::Blit { source, .. }
+            | OffscreenWork::CopyTexture { source, .. }
+            | OffscreenWork::CopyTextureRegion { source, .. } => {
                 note(source);
             }
             OffscreenWork::Dispatch { bindings, .. } => {

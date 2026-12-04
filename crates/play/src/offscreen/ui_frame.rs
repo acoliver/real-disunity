@@ -27,6 +27,7 @@ use worldrunner_world_simulation::ui::{
 };
 
 use super::assets::{AssetError, Assets};
+use super::builtins::{DEPTHLESS_PROJECTION_PARAMS, PROJECTION_PARAMS};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 use worldrunner_disunity_runtime::{PlayerTexture, TextureSampler};
 
@@ -175,9 +176,14 @@ fn run_work(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
 }
 
 /// Each span gets the run's clip and, when the player stored its image, a main texture.
+/// The UI projection has no clip planes, so the view layer leaves `_ProjectionParams` unset.
+/// Supply its Y sign here before any material or global can provide the wrong row convention.
 fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperties {
     let mut block = ShaderProperties {
-        vectors: vec![(CLIP_RECT.to_owned(), clip)],
+        vectors: vec![
+            (CLIP_RECT.to_owned(), clip),
+            (PROJECTION_PARAMS.to_owned(), DEPTHLESS_PROJECTION_PARAMS),
+        ],
         ..ShaderProperties::default()
     };
     if let Some(UiTexture::Image(identity)) = texture

@@ -192,6 +192,10 @@ pub const MAIN_LIGHT_POSITION: &str = "_MainLightPosition";
 pub const MAIN_LIGHT_COLOR: &str = "_MainLightColor";
 pub const ORTHO_PARAMS: &str = "unity_OrthoParams";
 pub const PROJECTION_PARAMS: &str = "_ProjectionParams";
+/// Clip Y is negated by compiled stages before rasterization into bottom-first rows.
+const SCREEN_Y_SIGN: f32 = -1.0;
+/// A screen-position draw without camera clip planes still has a defined screen Y sign.
+pub(super) const DEPTHLESS_PROJECTION_PARAMS: [f32; 4] = [SCREEN_Y_SIGN, 0.0, 0.0, 0.0];
 pub const Z_BUFFER_PARAMS: &str = "_ZBufferParams";
 pub const SCREEN_PARAMS: &str = "_ScreenParams";
 pub const WORLD_TRANSFORM_PARAMS: &str = "unity_WorldTransformParams";
@@ -265,7 +269,7 @@ pub fn blit_layer() -> PropertyLayer {
     }
     layer.values.set(
         PROJECTION_PARAMS,
-        PropertyValue::Vector([-1.0, 0.0, 0.0, 0.0]),
+        PropertyValue::Vector(DEPTHLESS_PROJECTION_PARAMS),
     );
     layer
 }
@@ -320,7 +324,7 @@ pub fn view_layer(
     if let Some((near, far)) = clip_planes(projection) {
         layer.values.set(
             PROJECTION_PARAMS,
-            PropertyValue::Vector([-1.0, near, far, far.recip()]),
+            PropertyValue::Vector([SCREEN_Y_SIGN, near, far, far.recip()]),
         );
         layer.values.set(
             Z_BUFFER_PARAMS,

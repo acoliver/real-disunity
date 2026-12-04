@@ -2,9 +2,9 @@ use super::{capture, decal, source, texel};
 use crate::draw::tests::{context, effects, identity};
 use glam::{Quat, Vec3};
 use worldrunner_render_plan::{
-    MaterialHandle, RenderScene, SceneAlphaMode, SceneGeometry, SceneMaterial, SceneMaterialParts,
-    SceneMesh, SceneMeshLod, SceneObject, SceneResources, SceneTexture, TexelFormat,
-    TextureColorSpace, TextureHandle,
+    MaterialHandle, RenderScene, SceneAlphaMode, SceneDecal, SceneGeometry, SceneMaterial,
+    SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneResources, SceneTexture,
+    TexelFormat, TextureColorSpace, TextureHandle,
 };
 
 #[test]
@@ -219,23 +219,25 @@ fn normal_and_packed_maps_match_independently_baked_plane_and_slope_before_light
 }
 
 #[test]
-fn each_optional_channel_rejects_incompatible_shapes_and_color_formats() {
-    let _session = crate::test_support::SceneTestSession::acquire();
+fn each_optional_channel_rejects_a_third_shape() {
     let scene = mapped_scene(false);
     for channel in [2, 3] {
         let mut textures = scene.resources().textures().to_vec();
         let mut materials = scene.resources().materials().to_vec();
-        let mut bad = textures[channel].clone();
-        if let SceneTexture::Texels { width, bytes, .. } = &mut bad {
-            *width = 2;
-            *bytes = [bytes.as_ref(), bytes.as_ref()].concat().into();
+        for (width_multiplier, handle) in [(2, 4), (4, 5)] {
+            let mut texture = textures[channel].clone();
+            let SceneTexture::Texels { width, bytes, .. } = &mut texture else {
+                panic!("expected the mapped scene texels");
+            };
+            *width *= width_multiplier;
+            *bytes = bytes.repeat(width_multiplier as usize).into();
+            textures.push(texture);
+            materials.push(if channel == 2 {
+                material(Some(handle), Some(3), 0, 0)
+            } else {
+                material(Some(2), Some(handle), 0, 0)
+            });
         }
-        textures.push(bad);
-        materials.push(if channel == 2 {
-            material(Some(4), Some(3), 0, 0)
-        } else {
-            material(Some(2), Some(4), 0, 0)
-        });
         let scene = scene
             .with_resources(
                 SceneResources::new(textures, materials).unwrap(),
@@ -243,14 +245,20 @@ fn each_optional_channel_rejects_incompatible_shapes_and_color_formats() {
                 Some(effects()),
             )
             .unwrap();
-        let mut first = decal();
-        first.material = MaterialHandle::from_raw(1);
-        let mut second = first;
-        second.material = MaterialHandle::from_raw(2);
-        assert!(
-            crate::draw::validate_decal_materials(&scene.with_decals(vec![first, second]).unwrap())
-                .is_err()
-        );
+        let placements = (1..=3)
+            .map(|id| SceneDecal {
+                material: MaterialHandle::from_raw(id),
+                ..decal()
+            })
+            .collect();
+        assert!(matches!(
+            crate::draw::validate_decal_materials(&scene.with_decals(placements).unwrap()),
+            Err(crate::draw::DrawError::Frame(
+                crate::frame::FrameError::UnsupportedEffect(
+                    "decal channel exceeds two texture shapes"
+                )
+            ))
+        ));
     }
 }
 

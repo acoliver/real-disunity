@@ -25,14 +25,17 @@
 
 pub(crate) mod distance;
 mod gpu;
+pub(crate) mod gpu_work;
 mod overlay_scissor;
 mod sampling;
 mod unlit;
 pub(crate) mod validation;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use gpu::StandInProvenance;
-pub(crate) use gpu::{DynamicBindings, DynamicGpu, ExternalTexture, QuadTarget, SceneStaging};
-pub(crate) use sampling::create_sampler;
+pub(crate) use gpu::{
+    DynamicBindings, DynamicGpu, OverlayImages, OverlayStaging, QuadTarget, SceneStaging,
+};
+
 pub(crate) use unlit::UnlitRuntime;
 
 /// One unlit alpha-blended quad in canonical Z-up scene space.

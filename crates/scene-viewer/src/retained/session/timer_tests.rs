@@ -169,6 +169,26 @@ fn paused_and_occluded_sessions_deliver_without_ticks() {
 }
 
 #[test]
+fn background_session_keeps_its_view_when_occluded() {
+    for keep_drawing in [false, true] {
+        let mut host = host();
+        host.set_keep_drawing_while_occluded(keep_drawing);
+        let mut driver = Driver::default();
+        let mut session = Session::new(host, &mut driver);
+        session.input(RetainedInput::Focused(false));
+        assert!(session.host.view().unwrap().is_some());
+        session.input(RetainedInput::Occluded(true));
+        assert_eq!(session.host.view().unwrap().is_some(), keep_drawing);
+        session.input(RetainedInput::Resized([0, 64]));
+        assert!(session.host.view().unwrap().is_none());
+        session.input(RetainedInput::Resized([64, 64]));
+        assert_eq!(session.host.view().unwrap().is_some(), keep_drawing);
+        session.input(RetainedInput::Occluded(false));
+        assert!(session.host.view().unwrap().is_some());
+    }
+}
+
+#[test]
 fn admission_is_bounded_and_rejects_zero_intervals_and_overflow() {
     let mut host = host();
     assert_eq!(

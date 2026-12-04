@@ -106,7 +106,7 @@ fn compute(device: &wgpu::Device, f: &Fixture, version: u32) -> TypedOperation {
         crate::contracts::RasterId::new(crate::StageId::new("scratch dispatch", 0), version),
         TypedWork::Compute {
             pipeline,
-            bindings: vec![group],
+            bindings: vec![(0, group)],
             workgroups: [1, 1, 1],
         },
     );
@@ -252,4 +252,46 @@ fn disjoint_buffer_ranges_are_allowed_but_overlaps_fail() {
         ),
         ContractError::Hazard(_)
     ));
+}
+
+#[test]
+fn a_read_only_buffer_import_can_be_upgraded_for_a_later_dispatch_write() {
+    let (device, _) = device();
+    let buffer = buffer(
+        &device,
+        16,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    let mut registry = ResourceRegistry::default();
+    let draw_key = registry
+        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))
+        .unwrap();
+    let binding = BufferBinding {
+        binding: 0,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        view: registry.buffer_view(draw_key, 0..16, 1).unwrap(),
+        kind: BufferBindingKind::Storage(AccessMode::ReadWrite),
+        dynamic_offset: None,
+    };
+    assert!(matches!(
+        CheckedBindings::build_with_buffers(
+            &device,
+            &registry,
+            &[],
+            std::slice::from_ref(&binding)
+        ),
+        Err(ContractError::ReadOnly(_))
+    ));
+
+    registry
+        .upgrade_buffer_lifetime(draw_key, ResourceLifetime::PersistentMutable)
+        .unwrap();
+    let dispatch_key = registry
+        .import_buffer(&buffer, ResourceLifetime::PersistentMutable, Some(0))
+        .unwrap();
+    assert_eq!(
+        dispatch_key, draw_key,
+        "one backing buffer keeps one identity"
+    );
+    assert!(CheckedBindings::build_with_buffers(&device, &registry, &[], &[binding],).is_ok());
 }

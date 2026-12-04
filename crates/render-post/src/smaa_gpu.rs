@@ -21,32 +21,14 @@ struct Pass<'a> {
 
 impl Builder<'_> {
     fn stage(&self, pass: &Pass<'_>) -> Stage {
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(pass.entry),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some(pass.entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &self.constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(pass.format.into())],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let pipeline = crate::fullscreen_pipeline::build(
+            self.device,
+            &self.module,
+            pass.entry,
+            pass.entry,
+            &self.constants,
+            &[Some(pass.format.into())],
+        );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(pass.entry),
             layout: &pipeline.get_bind_group_layout(0),

@@ -1,7 +1,7 @@
 use super::*;
 use worldrunner_render_program::unity::offscreen::producer::{RasterId, StageId};
 use worldrunner_scene_viewer::entry_observation::{
-    ColorTarget, Observation, PassEntry, PassSlot, Recording, observe,
+    ColorTarget, Observation, PassEntry, PassSlot, Record, Recording, observe,
 };
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -437,8 +437,12 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
         run.shutdown().unwrap();
     });
     let captures = driver.script.finish().unwrap();
+    assert_authored_resize(&captures, &trace);
+}
+
+fn assert_authored_resize(captures: &[Capture], trace: &Observation) {
     let center = |frame| {
-        let image = capture_of(&captures, frame);
+        let image = capture_of(captures, frame);
         image.rgb(image.width / 2, image.height / 2)
     };
     assert_eq!(center(0), RED);
@@ -447,7 +451,7 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
         RED,
         "resize cannot inherit the retired screen's readiness"
     );
-    assert_eq!(capture_of(&captures, 2).width, SIZE * 2);
+    assert_eq!(capture_of(captures, 2).width, SIZE * 2);
     assert_eq!(center(2), BLUE);
     assert_eq!(center(3), BLUE);
     let draws: Vec<_> = trace
@@ -460,6 +464,10 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
         .collect();
     assert_eq!(draws.len(), 2);
     assert!(!draws[0].frame.same_transaction(&draws[1].frame));
+    assert_resized_draws(draws, trace);
+}
+
+fn assert_resized_draws(draws: Vec<&Record>, trace: &Observation) {
     for draw in draws {
         assert!(
             matches!(draw.recording, Recording::Draw { entry: Some(entry), .. } if entry.slot() == PassSlot::GameProgram)
@@ -468,12 +476,8 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
             draw.frame.status(),
             worldrunner_render_gpu::submission::TransactionStatus::Submitted
         );
-        assert!(
-            trace
-                .captures
-                .iter()
-                .all(|capture| capture.ticket.is_complete()
-                    && !capture.frame.same_transaction(&draw.frame))
-        );
+        assert!(trace.captures.iter().all(|capture| {
+            capture.ticket.is_complete() && !capture.frame.same_transaction(&draw.frame)
+        }));
     }
 }

@@ -186,9 +186,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     );
 }
 
-#[test]
-fn authored_program_schedule_accepts_checked_compute_entries() {
-    let (device, _) = crate::gpu_tests::gpu();
+fn compute_operation(device: &wgpu::Device, ordinal: u32, workgroups: [u32; 3]) -> TypedOperation {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("authored compute fixture"),
         source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
@@ -199,7 +197,7 @@ fn authored_program_schedule_accepts_checked_compute_entries() {
         label: Some("authored compute fixture"),
     });
     let pipeline = crate::compute_pipeline(
-        &device,
+        device,
         crate::ComputeDescriptor {
             label: None,
             layout: &layout,
@@ -208,14 +206,20 @@ fn authored_program_schedule_accepts_checked_compute_entries() {
             constants: &[],
         },
     );
-    let operation = TypedOperation::new(
-        RasterId::new(StageId::new("authored compute", 0), 0),
+    TypedOperation::new(
+        RasterId::new(StageId::new("authored compute", 0), ordinal),
         TypedWork::Compute {
             pipeline,
             bindings: Vec::new(),
-            workgroups: [1, 1, 1],
+            workgroups,
         },
-    );
+    )
+}
+
+#[test]
+fn authored_program_schedule_accepts_checked_compute_entries() {
+    let (device, _) = crate::gpu_tests::gpu();
+    let operation = compute_operation(&device, 0, [1, 1, 1]);
     let entries = [AuthoredEntry::Program {
         entry: PassEntry::new(PassSlot::GameProgram),
         operation: &operation,
@@ -233,4 +237,54 @@ fn authored_program_schedule_accepts_checked_compute_entries() {
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     crate::encode_program_segment(&device, &mut encoder, segment).unwrap();
     let _commands = encoder.finish();
+}
+
+#[test]
+fn invalid_dispatch_refuses_the_whole_authored_segment_before_recording() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = worldrunner_render_gpu::submission::SubmissionAuthority::new(queue);
+    let valid = compute_operation(&device, 0, [1, 1, 1]);
+    let invalid_groups = [0, 1, 1];
+    let invalid = compute_operation(&device, 1, invalid_groups);
+    let entries = [
+        AuthoredEntry::Program {
+            entry: PassEntry::new(PassSlot::GameProgram),
+            operation: &valid,
+        },
+        AuthoredEntry::Program {
+            entry: PassEntry::nth(PassSlot::GameProgram, 1),
+            operation: &invalid,
+        },
+    ];
+    let registry = ResourceRegistry::default();
+    let segment = crate::ProgramSegment::new(
+        &entries,
+        ProgramImports {
+            registry: &registry,
+            original_packet: None,
+            final_reads: &[],
+        },
+    )
+    .unwrap();
+    let mut frame = authority.begin(&device).unwrap();
+    let check = || {
+        let error = crate::encode_program_segment(&device, &mut frame, segment).unwrap_err();
+        assert!(
+            matches!(error, FrameError::ResourceContract(ContractError::Pass { pass, source })
+            if pass == invalid.id && matches!(*source, ContractError::Dispatch(groups) if groups == invalid_groups))
+        );
+    };
+    #[cfg(feature = "test-support")]
+    assert!(
+        crate::entry_observation::observe(check)
+            .recordings
+            .is_empty()
+    );
+    #[cfg(not(feature = "test-support"))]
+    {
+        check
+    }
+    ();
+    frame.finish().cancel();
+    assert_eq!(authority.submitted_serial(), 0);
 }

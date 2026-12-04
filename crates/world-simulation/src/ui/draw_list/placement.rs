@@ -6,12 +6,12 @@ use glam::Vec2;
 /// Accumulated placement of one stack entry, from the root down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Placed {
-    Visible { scale: f32, offset: Vec2 },
+    Visible { scale: Vec2, offset: Vec2 },
     Hidden,
 }
 impl Placed {
     pub(super) const IDENTITY: Self = Self::Visible {
-        scale: 1.,
+        scale: Vec2::ONE,
         offset: Vec2::ZERO,
     };
 
@@ -22,7 +22,7 @@ impl Placed {
             UiPlacement::Hidden => return Ok(Self::Hidden),
             UiPlacement::Affine { scale, offset } => (scale, offset),
         };
-        if !scale.is_finite() || scale <= 0. || !offset.is_finite() {
+        if !scale.is_finite() || scale.min_element() <= 0. || !offset.is_finite() {
             return Err(UiError::InvalidRect);
         }
         let Self::Visible {
@@ -34,7 +34,7 @@ impl Placed {
         };
         let (scale, offset) = (outer_scale * scale, outer_offset + outer_scale * offset);
         // Overflow or underflow in a deep composition is as invalid as a bad input.
-        if !scale.is_finite() || scale <= 0. || !offset.is_finite() {
+        if !scale.is_finite() || scale.min_element() <= 0. || !offset.is_finite() {
             return Err(UiError::InvalidRect);
         }
         Ok(Self::Visible { scale, offset })
@@ -43,7 +43,7 @@ impl Placed {
         self == Self::Hidden
     }
     pub(super) fn changes_scale(self) -> bool {
-        matches!(self, Self::Visible { scale, .. } if scale.total_cmp(&1.).is_ne())
+        matches!(self, Self::Visible { scale, .. } if scale != Vec2::ONE)
     }
     fn point(self, p: Vec2) -> Option<Vec2> {
         match self {

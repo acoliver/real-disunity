@@ -1,5 +1,5 @@
 use worldrunner_world_simulation::ComponentHandle;
-use worldrunner_world_simulation::graphics::RenderTextureId;
+use worldrunner_world_simulation::graphics::{GraphicsSnapshot, RenderTextureId};
 use worldrunner_world_simulation::presentation::Camera;
 
 use super::super::super::ordered_globals_gpu::set_last;
@@ -9,9 +9,10 @@ use super::super::{
     record, slot, synthetic_shader, target, variant,
 };
 use super::{
-    MESH, Mat4, OffscreenWork, RED, TargetRef, TextureRef, World, draw, draw_mesh, flat, left_half,
-    material, plan, quad, stored, world,
+    MESH, Mat4, OffscreenWork, PlayerKernels, RED, TargetRef, TextureRef, UiFrame, World, atlas_id,
+    draw_mesh, flat, flush_atlas, host, joined, left_half, material, plan, quad, stored, world,
 };
+use crate::offscreen::tests::draw_mesh::Meshes;
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 
@@ -129,25 +130,83 @@ fn camera_canvas_samples_globals_at_its_last_draw_and_overlay_samples_at_frame_e
     fallback.canvas_camera = Some(unrendered);
     // These three draws share a material, texture and clip rectangle.
     let (plan, layers) = plan(vec![from_camera, overlay, fallback]);
-    let atlas = draw(&mut world, &plan, &layers, &stored([(MESH, left_half())]));
-
+    let (frame, snapshot, _) = joined(&mut world, &plan, &layers);
+    let meshes = stored([(MESH, left_half())]);
+    let atlas = flush_atlas(&frame, snapshot.clone(), &meshes);
     assert!(
         atlas.outcome.report.failures.is_empty(),
         "{:?}",
         atlas.outcome.report.examples
     );
+    assert_canvas_globals(atlas.width, &atlas.texels);
+    let (width, texels) = authored_atlas(&frame, &snapshot, &meshes);
+    assert_canvas_globals(width, &texels);
+}
+
+fn assert_canvas_globals(width: u32, texels: &[[u8; 4]]) {
+    let at = |column, row| texels[(row * width + column) as usize];
+    let is = |[x, y, w, h]: [u32; 4], expected| {
+        (y..y + h).all(|row| (x..x + w).all(|column| at(column, row) == expected))
+    };
     assert!(
-        atlas.is([2, 0, 2, 2], BLACK),
+        is([2, 0, 2, 2], BLACK),
         "overlay draw uses frame-end globals"
     );
     assert!(
-        atlas.is([4, 0, 2, 2], BLACK),
+        is([4, 0, 2, 2], BLACK),
         "unrendered camera uses frame-end globals"
     );
-    assert_eq!(
-        atlas.at(0, 0),
-        RED,
-        "camera canvas uses globals at its last draw"
-    );
-    assert!(atlas.is([0, 0, 2, 2], RED));
+    assert_eq!(at(0, 0), RED, "camera canvas uses globals at its last draw");
+    assert!(is([0, 0, 2, 2], RED));
+}
+
+fn authored_atlas(
+    frame: &UiFrame,
+    snapshot: &GraphicsSnapshot,
+    meshes: &Meshes,
+) -> (u32, Vec<[u8; 4]>) {
+    use crate::offscreen::{FrameWork, Settling, ids};
+    use worldrunner_render_scene::compositor::FrameRenderer;
+    use worldrunner_scene_viewer::entry_observation::{FrameEntries, FramePlan};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let work = FrameWork {
+        snapshot,
+        ui: Some(frame),
+    };
+    let (operations, report) = host
+        .frame(work, &frame.assets(meshes), Settling::Wait, &[])
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.examples);
+    let mut operations = operations.unwrap();
+    let read = operations
+        .read_back(ids::render_texture(atlas_id()), 0, 0)
+        .unwrap();
+    let runtime = host.runtime_mut();
+    let device = runtime.device();
+    let mut encoder = runtime.authority().begin(device).unwrap();
+    let admitted = operations.admit(&encoder).unwrap();
+    let entries: Vec<_> = admitted.entries().collect();
+    let plan = FramePlan {
+        entries: FrameEntries::Mixed {
+            entries: &entries,
+            imports: admitted.imports(),
+        },
+        views: &[],
+        requested: &[],
+        operations: &[],
+    };
+    FrameRenderer::new(device)
+        .encode_frozen(device, &mut encoder, &plan, &mut [])
+        .unwrap();
+    encoder.finish().submit().unwrap();
+    assert_eq!(read.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    let [width, _] = read.size();
+    let texels = read
+        .bytes(device)
+        .chunks_exact(4)
+        .map(|texel| texel.try_into().unwrap())
+        .collect();
+    (width, texels)
 }

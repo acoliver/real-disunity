@@ -3,14 +3,19 @@
 use std::cell::{Cell, RefCell};
 use worldrunner_render_gpu::{flight::CompletionTicket, submission::Publications};
 
-use crate::{DrawContext, PassEntry, contracts::RasterId};
+use crate::{
+    DrawContext, PassEntry,
+    contracts::{RasterPass, TypedOperation},
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recording {
     Entry(PassEntry),
-    ExternalOperation(RasterId),
+    ExternalOperation {
+        color_targets: Vec<ColorTarget>,
+    },
     Draw {
-        workload: RasterId,
+        color_targets: Vec<ColorTarget>,
         entry: Option<PassEntry>,
     },
 }
@@ -75,17 +80,42 @@ pub(crate) fn external<T>(run: impl FnOnce() -> T) -> T {
     run()
 }
 
-pub(crate) fn operation(id: RasterId) {
-    if EXTERNAL.get() {
-        record(Recording::ExternalOperation(id));
+pub(crate) fn operation(operation: &TypedOperation) {
+    if EXTERNAL.get() && observing() {
+        record(Recording::ExternalOperation {
+            color_targets: operation.raster().map_or_else(Vec::new, color_targets),
+        });
     }
 }
 
-pub(crate) fn draw(workload: RasterId, context: Option<&DrawContext>) {
-    record(Recording::Draw {
-        workload,
-        entry: context.map(|context| context.entry),
-    });
+pub(crate) fn draw(pass: &RasterPass, context: Option<&DrawContext>) {
+    if observing() {
+        record(Recording::Draw {
+            color_targets: color_targets(pass),
+            entry: context.map(|context| context.entry),
+        });
+    }
+}
+
+/// Backing texture shape, independent of the packet's record order and subresource views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorTarget {
+    pub extent: [u32; 2],
+    pub levels: u32,
+}
+
+fn color_targets(pass: &RasterPass) -> Vec<ColorTarget> {
+    pass.colors
+        .iter()
+        .flatten()
+        .map(|color| {
+            let texture = color.view.view().texture();
+            ColorTarget {
+                extent: [texture.width(), texture.height()],
+                levels: texture.mip_level_count(),
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn record(recording: Recording) {

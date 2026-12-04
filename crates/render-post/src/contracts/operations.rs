@@ -248,7 +248,7 @@ impl TypedOperation {
             work,
         }
     }
-    pub(super) fn raster(&self) -> Option<&RasterPass> {
+    pub(crate) fn raster(&self) -> Option<&RasterPass> {
         match &self.work {
             TypedWork::Raster(pass)
             | TypedWork::Draws { pass, .. }
@@ -363,7 +363,7 @@ impl CompiledOperations {
             #[cfg(feature = "test-support")]
             {
                 native_trace::before_operation(index);
-                crate::entry_observation::operation(operation.id);
+                crate::entry_observation::operation(operation);
             }
             let stamp = timer
                 .as_deref_mut()
@@ -428,7 +428,7 @@ impl TypedOperation {
                     for draw in draws {
                         draw.encode_witnessed(render);
                         #[cfg(feature = "test-support")]
-                        crate::entry_observation::draw(self.id, context);
+                        crate::entry_observation::draw(pass, context);
                     }
                 });
             }

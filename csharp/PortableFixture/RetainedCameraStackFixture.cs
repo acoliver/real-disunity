@@ -8,7 +8,11 @@ namespace PortableFixture;
 internal sealed class RetainedCameraStackFixture : MonoBehaviour
 {
     private static readonly Color Sentinel = new(1f, 0f, 1f, 1f);
-    private readonly RenderTexture _intermediate = new(8, 8, 0, RenderTextureFormat.ARGB32);
+    private readonly RenderTexture _intermediate = new(8, 8, 0, RenderTextureFormat.ARGB32)
+    {
+        useMipMap = true,
+        autoGenerateMips = false,
+    };
     private readonly RenderTexture _grab = new(8, 8, 0, RenderTextureFormat.ARGB32);
     private Material _marker = null!;
     private Mesh _mesh = null!;

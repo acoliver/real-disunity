@@ -590,7 +590,6 @@ fn render_frames(
                     entries: crate::FrameEntries::Declared(passes),
                     views,
                     requested: &[],
-                    operations: &[],
                 },
                 &mut [],
             )

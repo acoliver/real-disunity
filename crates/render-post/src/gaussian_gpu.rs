@@ -212,31 +212,14 @@ impl<'a> GaussianPyramid<'a> {
     }
 
     fn pipeline(&self, p: &Pass<'_>) -> wgpu::RenderPipeline {
-        self.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(p.entry),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some(p.entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: p.constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            })
+        crate::fullscreen_pipeline::build(
+            self.device,
+            &self.module,
+            p.entry,
+            p.entry,
+            p.constants,
+            &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+        )
     }
 
     fn pass(&mut self, p: Pass<'_>) {

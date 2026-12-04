@@ -149,7 +149,6 @@ fn refuse_substitution(
                     )),
                     views: std::slice::from_ref(&substitution.original),
                     requested: &[],
-                    operations: &[],
                 },
                 features: &mut [],
             },

@@ -52,12 +52,6 @@ pub enum FrameError {
         pass: PassEntry,
         resource: ResourceRef,
     },
-    /// A geometry pass attaches a texture that operations groups write.
-    #[error("pass {pass} attaches {resource:?}, which operations write; passes may only read it")]
-    OffscreenWrite {
-        pass: PassEntry,
-        resource: ResourceRef,
-    },
     /// A preparation staged a write of a view the plan did not declare prepared.
     #[error("prepared write {0:?} was not declared by the plan")]
     UnplannedWrite(ResourceRef),

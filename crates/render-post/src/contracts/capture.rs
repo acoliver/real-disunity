@@ -39,7 +39,8 @@ impl ResourceRegistry {
             operations: compiled.operations.split_off(prefix.len()),
             labels: compiled.labels.split_off(prefix.len()),
             accesses: compiled.accesses.split_off(prefix.len()),
-            staging: compiled.staging.split_off(prefix.len()),
+            device: device.clone(),
+            staging: std::sync::OnceLock::new(),
         };
         let writes = CaptureWrites::new(
             compiled.write_keys(),

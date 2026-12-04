@@ -1,11 +1,9 @@
 //! A record of the plans a frame hands to the executor, for the tests that pin the stock
 //! schedule. Each plan is described by its entries in submission order, the attachments each
-//! entry names with how it loads them, the effects the planned features declare and where the
-//! operations group is positioned.
+//! entry names with how it loads them, and the effects the planned features declare.
 use std::cell::RefCell;
 use worldrunner_render_post::{
-    AttachmentDeclaration, AttachmentLoad, BorrowedFeature, OperationsGroup, PassDeclaration,
-    ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, BorrowedFeature, PassDeclaration, ResourceRef,
 };
 
 /// One plan as the executor received it.
@@ -15,29 +13,19 @@ pub(crate) struct SubmittedPlan {
     pub prefix: bool,
     pub passes: Vec<String>,
     pub effects: Vec<&'static str>,
-    pub operations_before: Vec<Option<String>>,
 }
 
 thread_local! {
     static SUBMITTED: RefCell<Vec<SubmittedPlan>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn record(
-    prefix: bool,
-    passes: &[PassDeclaration],
-    features: &[BorrowedFeature<'_>],
-    operations: &[OperationsGroup<'_>],
-) {
+pub(crate) fn record(prefix: bool, passes: &[PassDeclaration], features: &[BorrowedFeature<'_>]) {
     let plan = SubmittedPlan {
         prefix,
         passes: passes.iter().map(describe).collect(),
         effects: features
             .iter()
             .flat_map(|feature| feature.declaration.effects.iter().copied())
-            .collect(),
-        operations_before: operations
-            .iter()
-            .map(|group| group.before.map(|entry| format!("{entry:?}")))
             .collect(),
     };
     SUBMITTED.with_borrow_mut(|plans| plans.push(plan));
@@ -95,7 +83,6 @@ pub(crate) struct Pin {
     pub prefix: bool,
     pub passes: &'static [&'static str],
     pub effects: &'static [&'static str],
-    pub operations: &'static [Option<&'static str>],
 }
 
 /// The plans as a pin list, for taking a new pin from a frame.
@@ -113,8 +100,8 @@ fn source(plans: &[SubmittedPlan]) -> String {
         }
         let _ = write!(
             text,
-            "        ],\n        effects: &{:?},\n        operations: &{:?},\n    }},\n",
-            plan.effects, plan.operations_before
+            "        ],\n        effects: &{:?},\n    }},\n",
+            plan.effects
         );
     }
     text.push_str("]\n");
@@ -128,12 +115,6 @@ pub(crate) fn assert_pinned(name: &str, actual: &[SubmittedPlan], pinned: &[Pin]
             actual.prefix == pin.prefix
                 && actual.passes == pin.passes
                 && actual.effects == pin.effects
-                && actual.operations_before.len() == pin.operations.len()
-                && actual
-                    .operations_before
-                    .iter()
-                    .zip(pin.operations)
-                    .all(|(actual, pin)| actual.as_deref() == *pin)
         });
     assert!(
         matches,

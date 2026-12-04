@@ -211,7 +211,7 @@ impl CameraTaaFrame {
         .unwrap();
         assert_no_scene_velocity(&stock.plan());
         let plan = stock.plan();
-        let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+        let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
         let (declaration, frame) = (stock.declaration(), stock.frame());
         let offscreen = stock.take_offscreen_operations();
         self.renderer
@@ -250,7 +250,7 @@ fn camera_taa_scene() -> RenderScene {
 
 fn assert_no_scene_velocity(plan: &FramePlan<'_>) {
     let velocity = ResourceRef::new("scene velocity");
-    for pass in plan.passes {
+    for pass in plan.entries.declared().iter() {
         assert_ne!(
             pass.color.as_ref().map(|attachment| &attachment.resource),
             Some(&velocity)
@@ -267,7 +267,7 @@ fn assert_no_scene_velocity(plan: &FramePlan<'_>) {
 
 fn empty_plan() -> FramePlan<'static> {
     FramePlan {
-        passes: &[],
+        entries: worldrunner_render_post::FrameEntries::Declared(&[]),
         views: &[],
         requested: &[],
         operations: &[],

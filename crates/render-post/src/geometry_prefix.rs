@@ -10,7 +10,7 @@ impl GeometryPrefix {
     pub(crate) fn new(frame: Publications, plan: &FramePlan<'_>) -> Self {
         Self {
             frame,
-            passes: plan.passes.to_vec(),
+            passes: plan.entries.declared().into_owned(),
             views: plan.views.to_vec(),
         }
     }
@@ -26,8 +26,8 @@ impl GeometryPrefix {
         let mut entries = Vec::new();
         for produced in self.passes {
             // A depth-only consumer need not include metadata in its suffix plan.
-            let Some(pass) = plan
-                .passes
+            let declared = plan.entries.declared();
+            let Some(pass) = declared
                 .iter()
                 .find(|pass| pass.entry() == produced.entry())
             else {
@@ -92,7 +92,7 @@ impl<F: super::StageFactory> super::PostChain<F> {
             .as_ref()
             .filter(|prefix| prefix.frame.same_frame(&frame))
             .map(|prefix| FramePlan {
-                passes: &prefix.passes,
+                entries: crate::FrameEntries::Declared(&prefix.passes),
                 views: &prefix.views,
                 requested: &[],
                 operations: &[],

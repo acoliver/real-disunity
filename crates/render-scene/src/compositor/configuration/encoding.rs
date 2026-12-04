@@ -217,7 +217,7 @@ impl FrameEncoding<'_> {
         let mut stock =
             super::super::prepare_stock_scene(self.0, device, encoder, scene, attachments, frame)?;
         let plan = stock.plan();
-        let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+        let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
         let (declaration, frame) = (stock.declaration(), stock.frame());
         let offscreen = stock.take_offscreen_operations();
         self.0.encode_frame(

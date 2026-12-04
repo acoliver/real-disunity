@@ -38,7 +38,7 @@ fn encode_without_forwarding(
     )
     .unwrap();
     let plan = stock.plan();
-    let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let (declaration, uniform) = (stock.declaration(), stock.frame());
     let omitted = match omission {
         Omission::LeaveInStock => None,

@@ -194,7 +194,7 @@ fn validate_effects(
 ///     frame,
 /// )?;
 /// let plan = stock.plan();
-/// let (mut passes, mut views) = (plan.passes.to_vec(), plan.views.to_vec());
+/// let (mut passes, mut views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
 /// let (declaration, uniform) = (stock.declaration(), stock.frame());
 /// passes.push(caller_pass);
 /// views.push(caller_view);
@@ -231,7 +231,7 @@ impl StockSceneFeature<'_> {
     #[must_use]
     pub fn plan(&self) -> FramePlan<'_> {
         FramePlan {
-            passes: &self.passes,
+            entries: worldrunner_render_post::FrameEntries::Declared(&self.passes),
             views: &self.views,
             requested: &[],
             operations: &[],

@@ -167,7 +167,7 @@ pub(super) fn encode_game_screen(
         device,
         encoder,
         &FramePlan {
-            passes: std::slice::from_ref(&opaque),
+            entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&opaque)),
             views: &views,
             requested: &[],
             operations: group.as_slice(),

@@ -248,12 +248,12 @@ mod upload_staging_limit_tests;
 #[cfg(test)]
 mod upload_staging_tests;
 pub use frame::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, BuildContext,
-    ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass, FrameError,
-    FrameFeature, FrameOperations, FramePlan, GamePlace, OperationsGroup, OperationsOutput,
-    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedAccess, PreparedCommands,
-    PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite, ResourceRef, SampledRead,
-    StorageWrite, validate_frame,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
+    BuildContext, ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass,
+    FrameEntries, FrameError, FrameFeature, FrameOperations, FramePlan, GamePlace, OperationsGroup,
+    OperationsOutput, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedAccess,
+    PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
+    ProgramImports, ResourceRef, SampledRead, StorageWrite, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

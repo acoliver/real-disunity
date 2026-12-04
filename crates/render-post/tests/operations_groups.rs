@@ -217,7 +217,7 @@ impl Rig {
             &self.device,
             &mut encoder,
             &FramePlan {
-                passes: &self.passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&self.passes),
                 views: &self.views,
                 requested: &[],
                 operations: groups,
@@ -261,7 +261,7 @@ fn a_group_before_the_first_entry_runs_first_and_its_commands_land_in_the_frame(
             &rig.device,
             &mut encoder,
             &FramePlan {
-                passes: &rig.passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&rig.passes),
                 views: &rig.views,
                 requested: &[],
                 operations: &[before(first, &ops)],
@@ -385,7 +385,7 @@ fn a_group_in_the_prefix_plan_runs_with_the_prefix_and_is_not_repeated_after_it(
             &rig.device,
             &mut encoder,
             &FramePlan {
-                passes: &rig.passes[..1],
+                entries: worldrunner_render_post::FrameEntries::Declared(&rig.passes[..1]),
                 views: &rig.views[..1],
                 requested: &[],
                 operations: &[before(first, &ops)],
@@ -401,7 +401,7 @@ fn a_group_in_the_prefix_plan_runs_with_the_prefix_and_is_not_repeated_after_it(
             &rig.device,
             &mut encoder,
             &FramePlan {
-                passes: &rig.passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&rig.passes),
                 views: &rig.views,
                 requested: &[],
                 operations: &[],
@@ -432,7 +432,7 @@ fn a_group_positioned_before_a_prefix_entry_runs_before_the_first_pass_the_suffi
             &rig.device,
             &mut encoder,
             &FramePlan {
-                passes: &rig.passes[..1],
+                entries: worldrunner_render_post::FrameEntries::Declared(&rig.passes[..1]),
                 views: &rig.views[..1],
                 requested: &[],
                 operations: &[],
@@ -450,7 +450,7 @@ fn a_group_positioned_before_a_prefix_entry_runs_before_the_first_pass_the_suffi
             &rig.device,
             &mut encoder,
             &FramePlan {
-                passes: &rig.passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&rig.passes),
                 views: &rig.views,
                 requested: &[],
                 operations: &[before(first, &ops)],
@@ -613,7 +613,7 @@ impl Reads {
             &self.rig.device,
             &mut encoder,
             &FramePlan {
-                passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
                 operations: groups,

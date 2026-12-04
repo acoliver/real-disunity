@@ -95,7 +95,7 @@ fn encode_composed(
     )
     .unwrap();
     let plan = stock.plan();
-    let (mut passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (mut passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let pass = caller_pass(&passes);
     let caller_declaration = caller_declaration(&pass);
     passes.push(pass);

@@ -1,0 +1,134 @@
+use super::*;
+use crate::contracts::{ResourceLifetime, Semantic, TextureCopy, TypedOperation, TypedWork};
+use crate::{PassEntry, PassSlot, ProgramImports};
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const SOURCE: ResourceRef = ResourceRef::new("mixed source");
+const DESTINATION: ResourceRef = ResourceRef::new("mixed destination");
+
+fn texture(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("mixed schedule texture"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+fn declaration(slot: PassSlot, resource: ResourceRef) -> PassDeclaration {
+    let mut declaration = PassDeclaration::new(slot);
+    declaration.color = Some(AttachmentDeclaration {
+        resource,
+        format: FORMAT,
+        size: [4, 4],
+        samples: 1,
+        read_only: false,
+        load: AttachmentLoad::ClearColor(wgpu::Color::BLUE),
+        store: wgpu::StoreOp::Store,
+    });
+    declaration
+}
+
+#[test]
+fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reader() {
+    let (device, _) = crate::gpu_tests::gpu();
+    let (source, destination) = (texture(&device), texture(&device));
+    let mut registry = ResourceRegistry::default();
+    let copy_view = |registry: &mut ResourceRegistry, texture: &wgpu::Texture| {
+        let key = registry
+            .import(
+                texture,
+                ResourceLifetime::FrameLocal,
+                Semantic::LinearColor,
+                None,
+                &[],
+            )
+            .unwrap();
+        TextureCopy::whole(
+            registry
+                .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
+                .unwrap(),
+        )
+    };
+    let source_copy = copy_view(&mut registry, &source);
+    let destination_copy = copy_view(&mut registry, &destination);
+    let transfer = TypedOperation::new(
+        RasterId::new(StageId::new("mixed copy", 0), 0),
+        TypedWork::CopyTexture {
+            source: source_copy,
+            destination: destination_copy.clone(),
+        },
+    );
+    let first = declaration(PassSlot::Opaque, SOURCE);
+    let last = declaration(PassSlot::TransparentAlpha, ResourceRef::new("mixed last"));
+    let views = [
+        AttachmentView::new(SOURCE, &source).unwrap(),
+        AttachmentView::new(DESTINATION, &destination).unwrap(),
+        AttachmentView::new(last.color.as_ref().unwrap().resource, &texture(&device)).unwrap(),
+    ];
+    let features = [FeatureDeclaration {
+        effects: vec![],
+        passes: vec![FeaturePass {
+            reads: vec![DESTINATION],
+            ..FeaturePass::new(PassSlot::TransparentAlpha)
+        }],
+    }];
+    let entry = AuthoredEntry::Program {
+        entry: PassEntry::new(PassSlot::GameProgram),
+        operation: &transfer,
+    };
+    let correct = [
+        AuthoredEntry::Feature(&first),
+        entry,
+        AuthoredEntry::Feature(&last),
+    ];
+    let early_copy = [
+        entry,
+        AuthoredEntry::Feature(&first),
+        AuthoredEntry::Feature(&last),
+    ];
+    let early_sample = [
+        AuthoredEntry::Feature(&first),
+        AuthoredEntry::Feature(&last),
+        entry,
+    ];
+    let compile = |entries| {
+        compile_entries(
+            &device,
+            FrameEntries::Mixed {
+                entries,
+                imports: ProgramImports {
+                    registry: &registry,
+                    final_reads: &[],
+                },
+            },
+            &views,
+            &features,
+            &mut registry.clone(),
+        )
+    };
+    let compiled = compile(&correct).unwrap();
+    let sampled = compiled.sampled_views();
+    assert_eq!(sampled.len(), 1);
+    assert_eq!(sampled[0].allocation(), destination_copy.view.allocation());
+    assert_eq!(sampled[0].version(), destination_copy.view.version());
+    assert!(
+        matches!(compile(&early_copy), Err(FrameError::ResourceContract(ContractError::Pass { source, .. }))
+        if matches!(*source, ContractError::Producer(_)))
+    );
+    assert!(matches!(
+        compile(&early_sample),
+        Err(FrameError::MissingProducer(DESTINATION))
+    ));
+}

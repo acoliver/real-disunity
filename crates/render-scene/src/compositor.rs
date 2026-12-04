@@ -710,7 +710,7 @@ impl FrameRenderer {
                 device,
                 encoder,
                 &worldrunner_render_post::FramePlan {
-                    passes: &schedule.passes,
+                    entries: worldrunner_render_post::FrameEntries::Declared(&schedule.passes),
                     views,
                     requested: &[],
                     operations: head.as_slice(),
@@ -755,7 +755,7 @@ impl FrameRenderer {
             device,
             encoder,
             &worldrunner_render_post::FramePlan {
-                passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
                 operations: &[],

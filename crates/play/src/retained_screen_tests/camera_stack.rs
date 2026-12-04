@@ -94,7 +94,7 @@ fn assert_camera_route(recordings: &[Recording]) {
     let authored = native
         .iter()
         .filter(|(index, _, entry)| {
-            *index < opaque && entry.is_some_and(|entry| matches!(entry.slot(), PassSlot::Game(_)))
+            *index < opaque && entry.is_some_and(|entry| entry.slot() == PassSlot::GameProgram)
         })
         .count();
     let external = recordings

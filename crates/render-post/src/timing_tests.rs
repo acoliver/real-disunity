@@ -587,7 +587,7 @@ fn render_frames(
                 device,
                 &mut encoder,
                 &FramePlan {
-                    passes,
+                    entries: crate::FrameEntries::Declared(passes),
                     views,
                     requested: &[],
                     operations: &[],

@@ -60,7 +60,7 @@ impl Rig<'_> {
         self.draw(slot, viewpoint(pose));
         let passes = plan_trace::take()
             .into_iter()
-            .flat_map(|plan| plan.passes)
+            .flat_map(|plan| plan.entries.declared().into_owned())
             .collect();
         let caller = self.own_caller();
         Frame {

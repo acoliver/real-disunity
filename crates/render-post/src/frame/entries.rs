@@ -1,0 +1,93 @@
+//! The frozen order of feature declarations and native program work.
+
+use std::borrow::Cow;
+
+use crate::contracts::{ResourceRegistry, ResourceUse, TypedOperation};
+
+use super::{FrameError, PassDeclaration, PassEntry, PassSlot};
+
+/// An individually addressed item of the authored frame.
+#[derive(Clone, Copy)]
+pub enum AuthoredEntry<'a> {
+    Feature(&'a PassDeclaration),
+    /// The execution identity is independent of the operation's producer identity.
+    Program {
+        entry: PassEntry,
+        operation: &'a TypedOperation,
+    },
+}
+
+impl AuthoredEntry<'_> {
+    pub const fn entry(self) -> PassEntry {
+        match self {
+            Self::Feature(pass) => pass.entry(),
+            Self::Program { entry, .. } => entry,
+        }
+    }
+}
+
+/// Registry and final external reads of native work contributed to this frame. Imports retain
+/// their actual backing identities, ranges, initial versions and leases.
+#[derive(Clone, Copy)]
+pub struct ProgramImports<'a> {
+    pub registry: &'a ResourceRegistry,
+    pub final_reads: &'a [ResourceUse],
+}
+
+/// A single order. The declaration-only representation borrows stock planners' existing slice
+/// directly; both representations compile and record through the same loops.
+#[derive(Clone, Copy)]
+pub enum FrameEntries<'a> {
+    Declared(&'a [PassDeclaration]),
+    Mixed {
+        entries: &'a [AuthoredEntry<'a>],
+        imports: ProgramImports<'a>,
+    },
+}
+
+impl<'a> FrameEntries<'a> {
+    pub fn declared(self) -> Cow<'a, [PassDeclaration]> {
+        match self {
+            Self::Declared(passes) => Cow::Borrowed(passes),
+            Self::Mixed { entries, .. } => Cow::Owned(
+                entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        AuthoredEntry::Feature(pass) => Some((*pass).clone()),
+                        AuthoredEntry::Program { .. } => None,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    pub fn ordered(self) -> impl Iterator<Item = AuthoredEntry<'a>> {
+        let (declared, mixed) = match self {
+            Self::Declared(declared) => (declared, &[][..]),
+            Self::Mixed { entries, .. } => (&[][..], entries),
+        };
+        declared
+            .iter()
+            .map(AuthoredEntry::Feature)
+            .chain(mixed.iter().copied())
+    }
+
+    pub(crate) fn validate_identities(self) -> Result<(), FrameError> {
+        let Self::Mixed { entries, .. } = self else {
+            return Ok(());
+        };
+        let mut ids = crate::plan_hash::set_with_capacity(entries.len());
+        for work in entries {
+            let entry = work.entry();
+            if (entry.slot() == PassSlot::GameProgram)
+                != matches!(work, AuthoredEntry::Program { .. })
+            {
+                return Err(FrameError::AttachmentContract(entry));
+            }
+            if !ids.insert(entry) {
+                return Err(FrameError::DuplicatePass(entry));
+            }
+        }
+        Ok(())
+    }
+}

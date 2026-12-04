@@ -81,7 +81,7 @@ fn encode_suffix(
         *uniform,
     )?;
     let plan = stock.plan();
-    let (mut passes, mut views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (mut passes, mut views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let (pass, sampler_view) = Sampler::pass(&frame.caller);
     passes.push(pass);
     views.extend([sampler_view, retained.clone()]);
@@ -236,7 +236,7 @@ fn gpu_stock_prefix_encodes_contribution_operations_once_and_sampler_reads_the_r
         work: &operation,
     };
     let contribution = FramePlan {
-        passes: &[],
+        entries: worldrunner_render_post::FrameEntries::Declared(&[]),
         views: std::slice::from_ref(&retained),
         requested: &[],
         operations: std::slice::from_ref(&group),

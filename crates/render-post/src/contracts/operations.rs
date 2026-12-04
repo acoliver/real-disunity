@@ -376,7 +376,7 @@ impl CompiledOperations {
                 encoder,
                 self.staging[index].as_ref(),
                 stamp.as_ref(),
-                &self.labels[index],
+                (&self.labels[index], None),
                 &mut draw,
             );
             #[cfg(feature = "test-support")]
@@ -418,16 +418,17 @@ impl TypedOperation {
         encoder: &mut wgpu::CommandEncoder,
         staging: Option<&wgpu::Buffer>,
         stamp: Option<&crate::timing::Stamp>,
-        label: &str,
+        (label, context): (&str, Option<&crate::DrawContext>),
         draw: &mut impl FnMut(RasterId, &mut wgpu::RenderPass<'_>),
     ) {
+        let _ = context;
         match &self.work {
             TypedWork::Draws { pass, draws } => {
                 pass.encode_named(encoder, stamp, label, |render| {
                     for draw in draws {
                         draw.encode_witnessed(render);
                         #[cfg(feature = "test-support")]
-                        crate::entry_observation::draw(self.id, None);
+                        crate::entry_observation::draw(self.id, context);
                     }
                 });
             }
@@ -538,6 +539,74 @@ impl TypedOperation {
         }
     }
 }
+pub(super) struct ProgramEntry {
+    operation: TypedOperation,
+    staging: Option<wgpu::Buffer>,
+    accesses: super::operation_validation::Accesses,
+}
+
+impl ProgramEntry {
+    #[cfg(test)]
+    pub(super) fn id(&self) -> RasterId {
+        self.operation.id
+    }
+
+    pub(super) fn new(
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        accesses: super::operation_validation::Accesses,
+    ) -> Self {
+        Self {
+            operation: operation.clone(),
+            staging: stage_upload(device, operation),
+            accesses,
+        }
+    }
+
+    pub(super) fn texture_writes(&self) -> impl Iterator<Item = &ResourceUse> {
+        self.accesses
+            .0
+            .iter()
+            .filter(|usage| usage.access != super::AccessMode::Read)
+    }
+
+    pub(super) fn validate_writes(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), ContractError> {
+        for usage in &self.accesses.0 {
+            usage.view.retain_lease(encoder)?;
+        }
+        let textures = self.texture_writes().map(|usage| usage.view.allocation());
+        let buffers = self
+            .accesses
+            .1
+            .iter()
+            .filter(|usage| usage.access != super::AccessMode::Read)
+            .map(|usage| usage.view.allocation());
+        super::capture::validate_writes(
+            encoder,
+            textures.chain(buffers).map(super::capture::write_key),
+        )
+    }
+
+    pub(super) fn encode(
+        &self,
+        context: &crate::DrawContext,
+        encoder: &mut wgpu::CommandEncoder,
+        stamp: Option<&crate::timing::Stamp>,
+    ) {
+        let label = crate::PassId::Geometry(context.entry).encoder_label();
+        self.operation.encode(
+            encoder,
+            self.staging.as_ref(),
+            stamp,
+            (label.as_ref(), Some(context)),
+            &mut |_, _| unreachable!("validated typed work"),
+        );
+    }
+}
+
 fn timestamp_boundary(
     encoder: &mut wgpu::CommandEncoder,
     stamp: Option<&crate::timing::Stamp>,
@@ -566,17 +635,21 @@ pub(super) fn stage_uploads(
 ) -> Vec<Option<wgpu::Buffer>> {
     operations
         .iter()
-        .map(|op| match &op.work {
-            TypedWork::Upload { bytes, .. } => Some(device.create_buffer_init(
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("ordered upload staging"),
-                    contents: bytes,
-                    usage: wgpu::BufferUsages::COPY_SRC,
-                },
-            )),
-            _ => None,
-        })
+        .map(|operation| stage_upload(device, operation))
         .collect()
+}
+
+fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {
+    let TypedWork::Upload { bytes, .. } = &operation.work else {
+        return None;
+    };
+    Some(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ordered upload staging"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::COPY_SRC,
+        }),
+    )
 }
 
 /// Records one compute dispatch under `label`, binding each checked group in order.

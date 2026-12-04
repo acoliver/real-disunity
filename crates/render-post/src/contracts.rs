@@ -33,7 +33,7 @@ pub use async_readback::AsyncReadback;
 #[cfg(feature = "test-support")]
 pub use async_readback::paired_map::{MapFault, PairedMaps};
 pub use bindings::{CheckedBindings, TextureBinding, TextureBindingKind};
-pub use buffer_bindings::{BufferBinding, BufferBindingKind};
+pub use buffer_bindings::{BufferBinding, BufferBindingKind, ReflectedBindings};
 pub use buffers::{BufferUse, BufferUseKind, BufferView};
 pub use fullscreen::{FullscreenVertices, VertexStream};
 pub use operations::{CompiledOperations, TypedOperation, TypedWork};

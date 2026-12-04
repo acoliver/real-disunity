@@ -52,6 +52,17 @@ impl BufferBinding {
         })
     }
 }
+
+pub struct ReflectedBindings<'a> {
+    pub device: &'a wgpu::Device,
+    pub registry: &'a ResourceRegistry,
+    pub textures: &'a [TextureBinding],
+    pub buffers: &'a [BufferBinding],
+    pub samplers: &'a [super::SamplerBinding],
+    pub layout: &'a wgpu::BindGroupLayout,
+    pub entries: &'a [wgpu::BindGroupLayoutEntry],
+}
+
 impl CheckedBindings {
     pub fn build_with_buffers(
         device: &wgpu::Device,
@@ -73,20 +84,12 @@ impl CheckedBindings {
 
     /// Builds the group from checked resources against the pipeline's reflected layout.
     /// Reflection may require a smaller minimum size than the bound buffer range.
-    pub fn build_reflected(
-        device: &wgpu::Device,
-        registry: &ResourceRegistry,
-        textures: &[TextureBinding],
-        buffers: &[BufferBinding],
-        samplers: &[super::SamplerBinding],
-        layout: &wgpu::BindGroupLayout,
-        entries: &[wgpu::BindGroupLayoutEntry],
-    ) -> Result<Self, ContractError> {
+    pub fn build_reflected(request: ReflectedBindings<'_>) -> Result<Self, ContractError> {
         Self::build_resources(
-            device,
-            registry,
-            (textures, buffers, samplers),
-            Some((layout, entries)),
+            request.device,
+            request.registry,
+            (request.textures, request.buffers, request.samplers),
+            Some((request.layout, request.entries)),
         )
     }
 

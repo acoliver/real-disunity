@@ -3,8 +3,9 @@
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
     AccessMode, BufferBinding, BufferBindingKind, BufferUse, BufferUseKind, CheckedBindings,
-    CheckedView, ContractError, RasterId, ResourceLifetime, ResourceUse, SamplerBinding, Semantic,
-    TextureBinding, TextureBindingKind, TextureRange, TypedOperation, TypedWork, UseKind,
+    CheckedView, ContractError, RasterId, ReflectedBindings, ResourceLifetime, ResourceUse,
+    SamplerBinding, Semantic, TextureBinding, TextureBindingKind, TextureRange, TypedOperation,
+    TypedWork, UseKind,
 };
 
 use crate::bind::{check_bound, check_texture};
@@ -107,6 +108,17 @@ impl Group {
                 binding: slot.binding,
             })?
             .resource;
+        self.add_resource(runtime, tracker, slot, resource, uses)
+    }
+
+    fn add_resource(
+        &mut self,
+        runtime: &ProgramRuntime,
+        tracker: &mut Tracker,
+        slot: &Slot,
+        resource: Resource,
+        uses: &mut DispatchBindings,
+    ) -> Result<(), OffscreenError> {
         match (slot.ty, resource) {
             (wgpu::BindingType::Buffer { ty, .. }, Resource::Buffer(handle)) => {
                 let entry = runtime.store.buffer(handle)?;
@@ -159,15 +171,15 @@ impl Group {
         tracker: &Tracker,
         layout: &wgpu::BindGroupLayout,
     ) -> Result<CheckedBindings, ContractError> {
-        CheckedBindings::build_reflected(
-            runtime.device(),
-            &tracker.registry,
-            &self.textures,
-            &self.buffers,
-            &self.samplers,
+        CheckedBindings::build_reflected(ReflectedBindings {
+            device: runtime.device(),
+            registry: &tracker.registry,
+            textures: &self.textures,
+            buffers: &self.buffers,
+            samplers: &self.samplers,
             layout,
-            &self.slots,
-        )
+            entries: &self.slots,
+        })
     }
 }
 
@@ -301,14 +313,21 @@ fn append_texture_uses(
         AccessMode::ReadWrite => uses.push(ResourceUse::read_write(view.clone(), before, usage)),
         AccessMode::Read => {
             for mip in 0..mips {
-                let version = tracker.cell(key, mip, 0);
-                if (1..layers).any(|layer| tracker.cell(key, mip, layer) != version) {
-                    return Err(ContractError::Binding(key));
+                for layer in 0..layers {
+                    let version = tracker.cell(key, mip, layer);
+                    let range = TextureRange::single(mip, layer, view.range().aspect);
+                    let subresource = tracker.shared_view(
+                        key,
+                        range,
+                        version,
+                        Some(if layers == 1 {
+                            view.dimension()
+                        } else {
+                            wgpu::TextureViewDimension::D2
+                        }),
+                    )?;
+                    uses.push(ResourceUse::read(subresource, usage));
                 }
-                let mut range = view.range().clone();
-                range.mips = mip..mip + 1;
-                let level = tracker.shared_view(key, range, version, Some(view.dimension()))?;
-                uses.push(ResourceUse::read(level, usage));
             }
         }
     }

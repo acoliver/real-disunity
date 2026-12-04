@@ -85,19 +85,23 @@ fn covered(uses: &[ResourceUse], view: &CheckedView, kind: UseKind, access: Acce
         let mut level = view.range.clone();
         level.mips = mip..mip + 1;
         usage.view.allocation == view.allocation
-            && usage.view.range.contains(&level)
+            && level.contains(&usage.view.range)
+            && usage.view.range.layers.len() == 1
             && usage.kind == kind
             && usage.access == access
     };
     let base = view.range.mips.start;
-    uses.iter()
-        .any(|usage| matches(&usage, base) && usage.view.version == view.version)
-        && view
-            .range
-            .mips
-            .clone()
-            .skip(1)
-            .all(|mip| uses.iter().any(|usage| matches(&usage, mip)))
+    view.range.mips.clone().all(|mip| {
+        view.range.layers.clone().all(|layer| {
+            uses.iter().any(|usage| {
+                matches(&usage, mip)
+                    && usage.view.range.layers.start == layer
+                    && (mip != base
+                        || layer != view.range.layers.start
+                        || usage.view.version == view.version)
+            })
+        })
+    })
 }
 
 pub(super) fn check_layout(

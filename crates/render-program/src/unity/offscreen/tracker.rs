@@ -159,6 +159,9 @@ impl Tracker {
         initial: Option<u32>,
     ) -> Result<AllocationKey, ContractError> {
         if let Some(key) = self.buffers.get(buffer) {
+            if lifetime == ResourceLifetime::PersistentMutable {
+                self.registry.upgrade_buffer_lifetime(*key, lifetime)?;
+            }
             return Ok(*key);
         }
         let key = self.registry.import_buffer(buffer, lifetime, initial)?;

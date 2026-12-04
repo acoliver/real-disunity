@@ -43,6 +43,7 @@ const TEXTURE_COORDINATES: u32 = 4;
 const SECOND_TEXTURE_COORDINATES: u32 = 5;
 /// The property a UI shader samples its draw's image through.
 const MAIN_TEXTURE: &str = "_MainTex";
+const CLIP_RECT: &str = "_ClipRect";
 
 /// The render texture the runs are drawn into.
 #[must_use]
@@ -94,7 +95,7 @@ impl UiFrame {
                     .zip(&run.spans)
                     .filter_map(|(submesh, span)| Some(((identity, submesh), span.canvas_camera?))),
             );
-            work.extend(run_work(plan, run, identity));
+            work.extend(run_work(run, identity));
         }
         Some(Self {
             work,
@@ -146,7 +147,7 @@ impl UiFrame {
 /// the atlas, and one draw for each span. The view drops depth: the atlas has none to test, and
 /// a draw's corners carry the depth of its canvas's plane (100 for a camera canvas at that
 /// plane distance), which a depth range would clip away.
-fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
+fn run_work(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
     let [x, y, width, height] = glam::UVec4::from(run.bounds).as_vec4().to_array();
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
         * Mat4::from_scale(Vec3::new(2.0 / width, 2.0 / height, 0.0))
@@ -160,6 +161,10 @@ fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork>
             rect: glam::UVec4::from(run.atlas).as_vec4().to_array(),
         },
     ];
+    // The mesh uploads lower-left viewport pixels unchanged. Only the projection and viewport
+    // move the rasterized draw into the atlas. An unclipped run already carries the full viewport.
+    let [x, y, width, height] = glam::UVec4::from(run.clip).as_vec4().to_array();
+    let clip = [x, y, x + width, y + height];
     for (submesh, span) in (0_u32..).zip(&run.spans) {
         work.push(OffscreenWork::DrawMesh {
             mesh,
@@ -167,29 +172,31 @@ fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork>
             material: span.material.id,
             submesh,
             pass: -1,
-            block: main_texture(plan.draws[span.draws.start].texture).map(Box::new),
+            block: Some(Box::new(span_properties(clip, span.texture))),
             instances: 1,
         });
     }
     work
 }
 
-/// The block that gives a draw its image, when it has one the player stored.
-fn main_texture(texture: Option<UiTexture>) -> Option<ShaderProperties> {
-    let Some(UiTexture::Image(identity)) = texture else {
-        return None;
+/// Each span gets the run's clip and, when the player stored its image, a main texture.
+fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperties {
+    let mut block = ShaderProperties {
+        vectors: vec![(CLIP_RECT.to_owned(), clip)],
+        ..ShaderProperties::default()
     };
-    let identity = Some(identity).filter(|identity| *identity >= FIRST_PLAYER_TEXTURE)?;
-    Some(ShaderProperties {
-        textures: vec![(
+    if let Some(UiTexture::Image(identity)) = texture
+        && identity >= FIRST_PLAYER_TEXTURE
+    {
+        block.textures.push((
             MAIN_TEXTURE.to_owned(),
             TextureSlot {
                 texture: TextureRef::Asset(identity),
                 ..TextureSlot::default()
             },
-        )],
-        ..ShaderProperties::default()
-    })
+        ));
+    }
+    block
 }
 
 /// The mesh of a run: the draws of each span in the order the plan has them, a sub-mesh for each

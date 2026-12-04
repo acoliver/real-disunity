@@ -146,7 +146,6 @@ fn a_prepared_view_counts_as_produced_and_no_pass_may_clear_it() {
             std::slice::from_ref(&feature),
             &[],
             &views(&device, view.clone()),
-            &[],
         )
     };
     assert_eq!(

@@ -297,6 +297,7 @@ fn rendered_backlight_has_parallel_orthographic_and_diverging_perspective_rays()
                     near_meters: 0.1,
                     far_meters: 100.0,
                 },
+                [0.0, 0.0, 1.0],
                 Viewport {
                     width: TARGET,
                     height: TARGET,

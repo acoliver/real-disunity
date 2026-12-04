@@ -290,6 +290,7 @@ fn view() -> SceneView {
             near_meters: 0.1,
             far_meters: 100.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: SIZE,
             height: SIZE,

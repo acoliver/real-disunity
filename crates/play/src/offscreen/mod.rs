@@ -93,7 +93,7 @@ mod ui_frame;
 mod volume_assets;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use adapter::OffscreenAdapter;
 pub use adapter::build;

@@ -60,7 +60,7 @@ pub(super) fn build(
             id("terrain page mip", mip),
             TypedWork::Compute {
                 pipeline: pipeline.clone(),
-                bindings: vec![group],
+                bindings: vec![(0, group)],
                 workgroups: [width.div_ceil(8), height.div_ceil(8), 1],
             },
         );

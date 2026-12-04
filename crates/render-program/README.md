@@ -693,17 +693,16 @@ A second scheduler writing into the encoder before `encode_scene` is excluded by
 host adapter       maps the world export to an OffscreenFrame (`play`'s `offscreen` module; this crate does not read world-simulation)
 unity::offscreen::OffscreenState::build(runtime, arena, frame)       the one entry point: resolution, packing, versions
    -> OffscreenOperations { operations, later_reads, .. }    typed operations in call order, before the scene
-OffscreenOperations::admit(encoder)                ResourceRegistry::compile_operations_with_reads
+PendingOffscreen::admit(encoder)                   validate and retain the packet
    -> AdmittedOffscreen
-SceneGpu::admit_offscreen(admitted)                next to admit_programs
-FrameEncoding::encode_scene(..)                    encodes the operations with the frame's pass timer, then the stock scene
+retained: mix packet entries into the scene plan  record in authored order with frame timing
+local: encode_program_segment                     record on the player's encoder
 frame.finish().submit()                            the frame's one submission
 ```
 
-`render-scene`'s `FrameEncoding::encode_scene` already calls `FrameRenderer::encode_frame` after it has encoded other preparation work into the same encoder (terrain geometry, sky, terrain pages).
-The offscreen operations are encoded in the same place, before the stock operations.
-The pass timer lives in the post chain (`TimingState`), so the contract gets one entry point that encodes a compiled list with the frame's timer (`TimingState::encode_checked`).
-The passes then appear in `FrameTiming::passes` as `PassId::Operation`.
+Individual `GameProgram` entries contribute to `FrameTiming::passes` as `PassId::Geometry`.
+A synchronous flush appends checked dispatches and readbacks to its packets before admission.
+See [the frame executor](../../dev-docs/rendering/frame-executor.md) for submission boundaries.
 
 ### Mapping to the contract
 
@@ -743,8 +742,6 @@ A runtime-owned texture is imported with `import_leased` and the arena's lease, 
   `Fullscreen` drew three vertices with no vertex buffer, which a pipeline whose vertex stage has inputs cannot use
 - `ResourceRegistry::compile_operations_with_reads`: A scene draw that samples a render texture is recorded by the stock pass, which is not an operation.
   The host declares its reads, and the same version rules that check operations check them: a read before any write, a read of a stale version and a read of a range a later operation writes are errors
-- `TimingState::encode_checked`: The frame's pass timer is inside the post chain.
-  A host outside render-post had no way to give `CompiledOperations::encode` the frame's timer
 
 Each has its own test in `crates/render-post`; see the [render-post README](../render-post/README.md).
 

@@ -276,7 +276,8 @@ pub struct CompiledOperations {
     pub(super) operations: Vec<TypedOperation>,
     pub(super) labels: Vec<String>,
     pub(super) accesses: Vec<(Vec<ResourceUse>, Vec<BufferUse>)>,
-    pub(super) staging: Vec<Option<wgpu::Buffer>>,
+    pub(super) device: wgpu::Device,
+    pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
 }
 impl CompiledOperations {
     /// Restricted adapter entry point. Raw raster callbacks must use the legacy entry point.
@@ -371,6 +372,11 @@ impl CompiledOperations {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
         })?;
+        // Authored frames use this snapshot for provenance and stage their own typed entries.
+        // Only callers of the standalone list encoder need this separate staging.
+        let staging = self
+            .staging
+            .get_or_init(|| stage_uploads(&self.device, &self.operations));
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
             native_trace::before_operation(index);
@@ -383,7 +389,7 @@ impl CompiledOperations {
                 .and_then(|trace| trace.begin_emission(encoder));
             operation.encode(
                 encoder,
-                self.staging[index].as_ref(),
+                staging[index].as_ref(),
                 stamp.as_ref(),
                 (&self.labels[index], None),
                 &mut draw,
@@ -398,7 +404,7 @@ impl CompiledOperations {
                     native_trace::refusal();
                     continue;
                 };
-                let Some(staging) = self.staging.get(index) else {
+                let Some(staging) = staging.get(index) else {
                     native_trace::refusal();
                     continue;
                 };
@@ -672,7 +678,7 @@ fn timestamp_boundary(
         });
     }
 }
-pub(super) fn stage_uploads(
+fn stage_uploads(
     device: &wgpu::Device,
     operations: &[TypedOperation],
 ) -> Vec<Option<wgpu::Buffer>> {

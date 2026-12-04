@@ -12,6 +12,29 @@ pub fn encode_program_segment(
     let raster =
         crate::contracts::stock::compile_entries(device, schedule, &[], &[], &mut registry)?;
     raster.preflight_programs(encoder)?;
+    record_schedule(
+        schedule,
+        &raster,
+        encoder,
+        &[],
+        |_| None,
+        |_, _, _, _| unreachable!("program segment shape validated"),
+    )
+}
+
+fn record_schedule(
+    schedule: crate::FrameEntries<'_>,
+    raster: &crate::contracts::StockRaster,
+    encoder: &mut wgpu::CommandEncoder,
+    completed: &[crate::PassEntry],
+    mut stamp: impl FnMut(crate::PassEntry) -> Option<crate::timing::Stamp>,
+    mut feature: impl FnMut(
+        usize,
+        &crate::PassDeclaration,
+        &mut wgpu::CommandEncoder,
+        Option<&crate::timing::Stamp>,
+    ) -> Result<(), crate::FrameError>,
+) -> Result<(), crate::FrameError> {
     #[cfg(feature = "test-support")]
     let mut trace = match schedule {
         crate::FrameEntries::Mixed { imports, .. } => imports
@@ -20,45 +43,30 @@ pub fn encode_program_segment(
         crate::FrameEntries::Declared(_) => None,
     };
     for (index, work) in schedule.ordered().enumerate() {
-        let crate::AuthoredEntry::Program { entry, operation } = work else {
-            unreachable!("program segment shape validated")
-        };
-        record_program_entry(
-            &raster,
-            index,
-            entry,
-            operation,
-            encoder,
-            None,
-            #[cfg(feature = "test-support")]
-            trace.as_mut(),
-        );
+        let entry = work.entry();
+        if completed.contains(&entry) {
+            continue;
+        }
+        let stamp = stamp(entry);
+        match work {
+            crate::AuthoredEntry::Feature(pass) => feature(index, pass, encoder, stamp.as_ref())?,
+            crate::AuthoredEntry::Program { operation, .. } => {
+                raster.encode_program(
+                    index,
+                    (operation, &crate::DrawContext::new(entry)),
+                    encoder,
+                    stamp.as_ref(),
+                    #[cfg(feature = "test-support")]
+                    trace.as_mut(),
+                );
+            }
+        }
     }
     #[cfg(feature = "test-support")]
     if let Some(trace) = trace {
         trace.finish();
     }
     Ok(())
-}
-
-fn record_program_entry(
-    raster: &crate::contracts::StockRaster,
-    index: usize,
-    entry: crate::PassEntry,
-    operation: &crate::contracts::TypedOperation,
-    encoder: &mut wgpu::CommandEncoder,
-    stamp: Option<&crate::timing::Stamp>,
-    #[cfg(feature = "test-support")] trace: Option<&mut crate::contracts::ProgramTrace<'_>>,
-) {
-    let context = crate::DrawContext::new(entry);
-    raster.encode_program(
-        index,
-        (operation, &context),
-        encoder,
-        stamp,
-        #[cfg(feature = "test-support")]
-        trace,
-    );
 }
 use super::PostChain;
 use crate::StageFactory;
@@ -135,55 +143,29 @@ impl<F: StageFactory> PostChain<F> {
         borrowed: &[crate::BorrowedFeature<'_>],
         completed: &[crate::PassEntry],
     ) -> Result<(), crate::FrameError> {
-        #[cfg(feature = "test-support")]
-        let mut trace = match plan.entries {
-            crate::FrameEntries::Mixed { imports, .. } => imports
-                .original_packet
-                .and_then(|packet| crate::contracts::ProgramTrace::begin(packet, encoder)),
-            crate::FrameEntries::Declared(_) => None,
-        };
-        for (index, work) in plan.entries.ordered().enumerate() {
-            let entry = work.entry();
-            if completed.contains(&entry) {
-                continue;
-            }
-            let stamp = self.stamp(crate::PassId::Geometry(entry));
-            let context = crate::DrawContext::new(entry);
-            let declaration = match work {
-                crate::AuthoredEntry::Feature(declaration) => declaration,
-                crate::AuthoredEntry::Program { operation, .. } => {
-                    record_program_entry(
+        record_schedule(
+            plan.entries,
+            raster,
+            encoder,
+            completed,
+            |entry| self.stamp(crate::PassId::Geometry(entry)),
+            |index, declaration, encoder, stamp| {
+                let entry = declaration.entry();
+                if declaration.compute.is_some() {
+                    raster.encode_stock_compute(index, entry, encoder, stamp, |pass| {
+                        compute.record(entry, pass)
+                    })
+                } else {
+                    self.record_feature_raster(
+                        (index, &crate::DrawContext::new(entry)),
                         raster,
-                        index,
-                        entry,
-                        operation,
                         encoder,
-                        stamp.as_ref(),
-                        #[cfg(feature = "test-support")]
-                        trace.as_mut(),
-                    );
-                    continue;
+                        stamp,
+                        borrowed,
+                    )
                 }
-            };
-            if declaration.compute.is_some() {
-                raster.encode_stock_compute(index, entry, encoder, stamp.as_ref(), |pass| {
-                    compute.record(entry, pass)
-                })?;
-                continue;
-            }
-            self.record_feature_raster(
-                (index, &context),
-                raster,
-                encoder,
-                stamp.as_ref(),
-                borrowed,
-            )?;
-        }
-        #[cfg(feature = "test-support")]
-        if let Some(trace) = trace {
-            trace.finish();
-        }
-        Ok(())
+            },
+        )
     }
 
     fn record_feature_raster(

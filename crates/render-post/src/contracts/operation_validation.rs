@@ -6,7 +6,7 @@ use super::{buffers::BufferVersions, validation::Versions};
 
 pub(super) type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
 impl ResourceRegistry {
-    /// Validates the entire authored list before allocating immutable upload staging.
+    /// Validates the entire list without allocating executable staging.
     pub fn compile_operations(
         &self,
         device: &wgpu::Device,
@@ -53,7 +53,8 @@ impl ResourceRegistry {
                 .map(|operation| crate::PassId::Operation(operation.id).to_string())
                 .collect(),
             accesses,
-            staging: super::operations::stage_uploads(device, operations),
+            device: device.clone(),
+            staging: std::sync::OnceLock::new(),
         })
     }
     pub(super) fn validate_reads(

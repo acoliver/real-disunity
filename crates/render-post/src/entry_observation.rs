@@ -5,7 +5,7 @@ use worldrunner_render_gpu::{flight::CompletionTicket, submission::Publications}
 
 use crate::{
     DrawContext, PassEntry,
-    contracts::{RasterPass, TypedOperation},
+    contracts::{RasterId, RasterPass, TypedOperation},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,10 +14,23 @@ pub enum Recording {
     ExternalOperation {
         color_targets: Vec<ColorTarget>,
     },
+    Work {
+        kind: WorkKind,
+        workload: RasterId,
+        entry: Option<PassEntry>,
+    },
     Draw {
+        workload: RasterId,
         color_targets: Vec<ColorTarget>,
         entry: Option<PassEntry>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkKind {
+    Dispatch,
+    TextureReadback,
+    BufferReadback,
 }
 
 #[derive(Debug)]
@@ -91,6 +104,7 @@ pub(crate) fn operation(operation: &TypedOperation) {
 pub(crate) fn draw(pass: &RasterPass, context: Option<&DrawContext>) {
     if observing() {
         record(Recording::Draw {
+            workload: pass.id,
             color_targets: color_targets(pass),
             entry: context.map(|context| context.entry),
         });

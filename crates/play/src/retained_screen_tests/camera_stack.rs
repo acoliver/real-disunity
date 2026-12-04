@@ -107,6 +107,7 @@ fn camera_route(recordings: &[Recording]) -> Result<(), CameraRouteError> {
             Recording::Draw {
                 color_targets,
                 entry,
+                ..
             } if color_targets.contains(&INTERMEDIATE) => Some((index, *entry)),
             _ => None,
         });
@@ -130,8 +131,14 @@ fn assert_camera_route(recordings: &[Recording]) {
     assert_eq!(camera_route(recordings), Ok(()), "{recordings:?}");
 }
 
+fn fixture_workload() -> worldrunner_render_post::contracts::RasterId {
+    use worldrunner_render_post::contracts::{RasterId, StageId};
+    RasterId::new(StageId::new("fixture", 0), 0)
+}
+
 fn marker_draw(entry: Option<PassEntry>) -> Recording {
     Recording::Draw {
+        workload: fixture_workload(),
         color_targets: vec![INTERMEDIATE],
         entry,
     }
@@ -211,6 +218,7 @@ fn camera_route_accepts_unrelated_external_work() {
             color_targets: color_targets.clone(),
         },
         Recording::Draw {
+            workload: fixture_workload(),
             color_targets,
             entry: None,
         },
@@ -392,6 +400,7 @@ fn assert_stock_draws(recordings: &[Recording], expected: &[(PassEntry, ColorTar
             Recording::Draw {
                 entry,
                 color_targets,
+                ..
             } => Some((*entry, color_targets.as_slice())),
             _ => None,
         })
@@ -401,4 +410,74 @@ fn assert_stock_draws(recordings: &[Recording], expected: &[(PassEntry, ColorTar
         .map(|(entry, target)| (Some(*entry), std::slice::from_ref(target)))
         .collect();
     assert_eq!(draws, expected, "{recordings:?}");
+}
+
+#[test]
+fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
+    use crate::gpu_player::authored_flush_tests::marker_resources;
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = marker_resources(stage.path(), "resize");
+    let (viewer, mut driver, (gpu, authority)) =
+        start_prepared_fixture(request, stage.path(), &window(&[0, 1, 2, 3]));
+    let trace = observe(|| {
+        let mut run = viewer.windowless(&mut driver, Some(gpu)).unwrap();
+        let deadline = Instant::now() + Duration::from_mins(1);
+        for (frame, submissions) in [2, 1, 2, 1].into_iter().enumerate() {
+            let before = authority.submitted_serial();
+            while !run.frame().unwrap() {
+                run.poll().unwrap();
+                assert!(Instant::now() < deadline, "frame {frame} did not submit");
+            }
+            assert_eq!(authority.submitted_serial(), before + submissions);
+            while !authority.settled_through(before + submissions) {
+                run.poll().unwrap();
+                assert!(Instant::now() < deadline, "frame {frame} did not settle");
+            }
+            if frame == 0 {
+                run.resize([SIZE * 2, SIZE]).unwrap();
+            }
+        }
+        run.shutdown().unwrap();
+    });
+    let captures = driver.script.finish().unwrap();
+    let center = |frame| {
+        let image = capture_of(&captures, frame);
+        image.rgb(image.width / 2, image.height / 2)
+    };
+    assert_eq!(center(0), RED);
+    assert_ne!(
+        center(1),
+        RED,
+        "resize cannot inherit the retired screen's readiness"
+    );
+    assert_eq!(capture_of(&captures, 2).width, SIZE * 2);
+    assert_eq!(center(2), BLUE);
+    assert_eq!(center(3), BLUE);
+    let draws: Vec<_> = trace
+        .recordings
+        .iter()
+        .filter(|r| {
+            matches!(r.recording,
+        Recording::Draw { workload, .. } if workload.stage.name == "offscreen list")
+        })
+        .collect();
+    assert_eq!(draws.len(), 2);
+    assert!(!draws[0].frame.same_transaction(&draws[1].frame));
+    for draw in draws {
+        assert!(
+            matches!(draw.recording, Recording::Draw { entry: Some(entry), .. } if entry.slot() == PassSlot::GameProgram)
+        );
+        assert_eq!(
+            draw.frame.status(),
+            worldrunner_render_gpu::submission::TransactionStatus::Submitted
+        );
+        assert!(
+            trace
+                .captures
+                .iter()
+                .all(|capture| capture.ticket.is_complete()
+                    && !capture.frame.same_transaction(&draw.frame))
+        );
+    }
 }

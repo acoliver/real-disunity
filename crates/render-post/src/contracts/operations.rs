@@ -491,7 +491,26 @@ impl TypedOperation {
                 timestamp_boundary(encoder, stamp, label, false);
             }
         }
+        #[cfg(feature = "test-support")]
+        self.observe_work(context);
     }
+
+    #[cfg(feature = "test-support")]
+    fn observe_work(&self, context: Option<&crate::DrawContext>) {
+        use crate::entry_observation::{self, Recording, WorkKind};
+        let kind = match self.work {
+            TypedWork::Compute { .. } => WorkKind::Dispatch,
+            TypedWork::ReadbackTexture { .. } => WorkKind::TextureReadback,
+            TypedWork::ReadbackBuffer { .. } => WorkKind::BufferReadback,
+            _ => return,
+        };
+        entry_observation::record(Recording::Work {
+            kind,
+            workload: self.id,
+            entry: context.map(|context| context.entry),
+        });
+    }
+
     fn encode_transfer(&self, encoder: &mut wgpu::CommandEncoder, staging: Option<&wgpu::Buffer>) {
         match &self.work {
             TypedWork::CopyBuffer {

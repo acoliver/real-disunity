@@ -34,8 +34,16 @@ pub(crate) fn shader_source<'a>(
     }
     let mut source = source.to_owned();
     for (channel, bit) in [("albedo", 21), ("normal", 22), ("surface", 23)] {
+        let sample = format!("textureSampleGrad(scene_decal_{channel}, scene_decal_sampler, uv,");
+        // The rewrite targets decals_sample.wgsl's one sample per channel; if that text changes,
+        // a silent no-op would sample only the first shape array.
+        assert_eq!(
+            source.matches(sample.as_str()).count(),
+            1,
+            "decals_sample.wgsl must sample scene_decal_{channel} exactly once"
+        );
         source = source.replace(
-            &format!("textureSampleGrad(scene_decal_{channel}, scene_decal_sampler, uv,"),
+            &sample,
             &format!("scene_sample_decal_{channel}((decal.selection.w >> {bit}u) & 1u, uv,"),
         );
     }
@@ -188,5 +196,50 @@ impl Channel {
             Self::Normal => matches!(format, F::Bc5RgUnorm | F::Rg8Unorm),
             Self::Surface => matches!(format, F::Bc1RgbaUnorm | F::Bc3RgbaUnorm | F::Rgba8Unorm),
         }
+    }
+}
+
+#[cfg(test)]
+mod shader_source_tests {
+    use super::shader_source;
+
+    fn composed() -> String {
+        format!(
+            "{}\n{}",
+            include_str!("../../shader/decals.wgsl"),
+            include_str!("../../shader/decals_sample.wgsl")
+        )
+    }
+
+    fn two_shape_limits() -> wgpu::Limits {
+        wgpu::Limits {
+            max_sampled_textures_per_shader_stage: super::TWO_SHAPE_BUDGET,
+            ..wgpu::Limits::default()
+        }
+    }
+
+    #[test]
+    fn every_channel_sample_is_routed_through_its_shape_switch() {
+        let source = composed();
+        let rewritten = shader_source(&source, &two_shape_limits());
+        for (channel, bit) in [("albedo", 21), ("normal", 22), ("surface", 23)] {
+            // Only the appended switch's default branch still samples the first array directly.
+            let direct =
+                format!("textureSampleGrad(scene_decal_{channel}, scene_decal_sampler, uv,");
+            assert_eq!(rewritten.matches(direct.as_str()).count(), 1, "{channel}");
+            assert!(rewritten.contains(&format!(
+                "scene_sample_decal_{channel}((decal.selection.w >> {bit}u) & 1u, uv,"
+            )));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "must sample scene_decal_surface exactly once")]
+    fn a_changed_sample_site_fails_instead_of_sampling_one_array() {
+        let source = composed().replace(
+            "textureSampleGrad(scene_decal_surface, scene_decal_sampler, uv,",
+            "textureSampleGrad(scene_decal_surface, scene_decal_sampler, (uv),",
+        );
+        let _ = shader_source(&source, &two_shape_limits());
     }
 }

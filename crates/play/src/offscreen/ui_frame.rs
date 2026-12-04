@@ -351,6 +351,7 @@ fn ui_colour_to_linear(colour: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// The assets of a UI frame: its run meshes, and the host's meshes and textures for the rest.
 pub struct UiAssets<'a> {
     host: &'a dyn Assets,
     meshes: &'a BTreeMap<u64, MeshChannels>,
@@ -370,6 +371,41 @@ impl Assets for UiAssets<'_> {
 
     fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError> {
         self.host.sampler(identity)
+    }
+}
+
+#[cfg(test)]
+mod vertex_tests {
+    use super::Vertices;
+    use worldrunner_world_simulation::ui::presentation::{UiDraw, UiDrawKind};
+
+    #[test]
+    fn run_mesh_modulates_a_corner_colour_before_decoding_rgb() {
+        let draw = UiDraw {
+            kind: UiDrawKind::Graphic,
+            depth_test: false,
+            triangle_uv: None,
+            corners: [[0.0, 0.0, 0.0]; 4],
+            uv_rect: [0.0; 4],
+            color: [0.8, 0.5, 0.25, 0.6],
+            distance_field: None,
+            corner_colors: Some([[0.5, 0.4, 0.8, 0.5]; 4]),
+            extra_uv: Default::default(),
+            texture: None,
+            material: None,
+            sorting_layer: 0,
+            sorting_order: 0,
+            hierarchy_order: 0,
+            clip_rect: [0; 4],
+        };
+        let mut vertices = Vertices::default();
+        vertices.add(&draw, &mut Vec::new());
+
+        let expected = [0.132_868_33, 0.033_104_762, 0.033_104_762, 0.3];
+        assert_eq!(&vertices.colours[..4], &expected);
+        assert_eq!(&vertices.colours[4..8], &expected);
+        assert_eq!(&vertices.colours[8..12], &expected);
+        assert_eq!(&vertices.colours[12..], &expected);
     }
 }
 

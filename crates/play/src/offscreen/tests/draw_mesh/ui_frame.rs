@@ -6,6 +6,8 @@
 //! and `layers` blends a second pass by its alpha. Every expected texel comes from the tints, the
 //! rectangles and the clear, with channel values of 0 or 1 that any encoding keeps.
 
+use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialId, OffscreenWork, TargetRef, TextureRef,
 };
@@ -18,9 +20,11 @@ use worldrunner_world_simulation::ui::{
 use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace};
 
 use super::super::super::flush::FlushOutcome;
+use super::super::super::frame::{Settings, adapt};
+use super::super::super::ids;
 use super::super::super::kernels::PlayerKernels;
 use super::super::super::ui_frame::{UiFrame, atlas_id};
-use super::super::support::{snapshot, world};
+use super::super::support::{available, snapshot, world};
 use super::{
     BLUE, GREEN, MESH, Mat4, RED, World, byte, draw_mesh, flat, host, identity_view, left_half,
     scene, stored,
@@ -592,6 +596,101 @@ fn check_texcoords(file: &str, first: usize) {
             );
         }
     }
+}
+
+#[test]
+fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let (plan, layers) = plan(vec![quad(
+        Some(material(&world, red)),
+        None,
+        [2., 3., 5., 4.],
+    )]);
+    let frame = UiFrame::new(&plan, &layers).unwrap();
+    world
+        .set_global_property(
+            worldrunner_world_simulation::graphics::PropertyValue::Vector(
+                "_ProjectionParams".to_owned(),
+                [1.0, 0.3, 1000.0, 0.001],
+            ),
+        )
+        .unwrap();
+    let mut snapshot = snapshot(&mut world);
+    snapshot.include_materials(
+        &world,
+        plan.draws
+            .iter()
+            .filter_map(|draw| draw.material)
+            .map(|m| m.id),
+    );
+    frame.join(&mut snapshot);
+    let mut available = available(&snapshot, 1, &[]);
+    let mesh = 1_u64 << 62;
+    available.meshes.insert(mesh);
+    available.sub_meshes.insert(mesh, vec![6]);
+    let adapted = adapt(
+        &snapshot,
+        &available,
+        &Settings {
+            screen: Some([1280, 720]),
+            ..Settings::default()
+        },
+    );
+    let draw = adapted
+        .frame
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::Draws(draw) => Some(draw),
+            _ => None,
+        })
+        .expect("the game-material UI run is drawn");
+
+    assert_eq!(frame.atlas_size(), [8, 8]);
+    assert_eq!(
+        draw.target.colors[0].texture,
+        ids::render_texture(atlas_id())
+    );
+    assert_eq!(layers.runs[0].atlas, [0, 0, 5, 4]);
+    assert_eq!(
+        draw.values.values.get("_ScreenParams"),
+        Some(&PropertyValue::Vector([
+            1280.0,
+            720.0,
+            1.0 + 1.0 / 1280.0,
+            1.0 + 1.0 / 720.0,
+        ])),
+        "the shader's screen globals describe the display, not the atlas"
+    );
+    assert_eq!(
+        draw.values.values.get("_ProjectionParams"),
+        Some(&PropertyValue::Vector([-1.0, 0.0, 0.0, 0.0])),
+        "the UI projection replaces a global left by an earlier camera"
+    );
+    let renderer = &adapted.frame.renderers[&draw.draws[0].renderer];
+    assert_eq!(
+        renderer.per_draw.values.get("unity_ObjectToWorld"),
+        Some(&PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()))
+    );
+    let PropertyValue::Matrix(view) = draw.values.values.get("unity_MatrixV").unwrap() else {
+        panic!("UI view matrix is not a matrix");
+    };
+    assert_eq!(
+        view.map(f32::to_bits),
+        Mat4::IDENTITY.to_cols_array().map(f32::to_bits)
+    );
+    let PropertyValue::Matrix(view_projection) = draw.values.values.get("unity_MatrixVP").unwrap()
+    else {
+        panic!("UI view-projection matrix is not a matrix");
+    };
+    let viewport = layers.runs[0].atlas;
+    let width = f32::from(u16::try_from(viewport[2]).unwrap());
+    let height = f32::from(u16::try_from(viewport[3]).unwrap());
+    let x_pixels_per_canvas_pixel = view_projection[0].abs() * width * 0.5;
+    let y_pixels_per_canvas_pixel = view_projection[5].abs() * height * 0.5;
+    assert_eq!(x_pixels_per_canvas_pixel.to_bits(), 1.0_f32.to_bits());
+    assert_eq!(y_pixels_per_canvas_pixel.to_bits(), 1.0_f32.to_bits());
 }
 
 #[test]

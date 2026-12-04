@@ -141,8 +141,15 @@ fn check_pixels(image: &RgbaImage, baseline: &RgbaImage, quad: &UiDraw) {
             [1. - v, 0., u, v - u]
         };
         let colors = quad.corner_colors.unwrap();
+        // UI vertex colours are sRGB-encoded: each corner's tint product is decoded
+        // to linear before interpolation; alpha is not decoded.
         let tint: [f32; 4] = std::array::from_fn(|c| {
-            quad.color[c] * (0..4).map(|i| weights[i] * colors[i][c]).sum::<f32>()
+            (0..4)
+                .map(|i| {
+                    let product = quad.color[c] * colors[i][c];
+                    weights[i] * if c == 3 { product } else { decode(product) }
+                })
+                .sum::<f32>()
         });
         let background = pixel(baseline, x, y);
         let expected: [f32; 4] = std::array::from_fn(|c| {
@@ -164,7 +171,10 @@ fn check_pixels(image: &RgbaImage, baseline: &RgbaImage, quad: &UiDraw) {
     }
 }
 fn linear(byte: u8) -> f32 {
-    let v = f32::from(byte) / 255.;
+    decode(f32::from(byte) / 255.)
+}
+
+fn decode(v: f32) -> f32 {
     if v <= 0.04045 {
         v / 12.92
     } else {

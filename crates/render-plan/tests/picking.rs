@@ -56,11 +56,7 @@ fn scene() -> RenderScene {
 
 fn object(z: i64) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0, 0, z],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::from_uniform_scale([0, 0, z], 1_000_000),
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )
@@ -123,16 +119,17 @@ fn nearest_hit_ties_filters_and_misses() {
 #[test]
 fn translated_rotated_scaled_and_nonuniform_geometry() {
     let scene = scene();
-    let transform = SceneTransform {
-        position_millimeters: [3000, 2000, 1000],
-        rotation: SceneRotation {
+    let transform = SceneTransform::from_rotation_scale(
+        [3000, 2000, 1000],
+        SceneRotation {
             x: 0,
             y: 707_107,
             z: 0,
             w: 707_107,
         },
-        scale_millionths: 2_000_000,
-    };
+        2_000_000,
+    )
+    .unwrap();
     let ray = ScreenRay {
         origin_meters: Vec3::new(10.0, 2.0, 1.0),
         direction: Vec3::NEG_X,
@@ -309,4 +306,82 @@ fn measure_pick_cost() {
             start.elapsed()
         );
     }
+}
+
+#[test]
+fn affine_picking_hits_the_stretched_box_past_its_local_bounds() {
+    let source = scene();
+    let vertices = [-1000, 1000]
+        .into_iter()
+        .flat_map(|z| {
+            [[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]].map(|[x, y]| SceneVertex {
+                position_millimeters: [x, y, z],
+                normal_micro: [0, 0, 1_000_000],
+                tangent_micro: None,
+                texcoord_micro: [0; 2],
+            })
+        })
+        .collect();
+    let indices = vec![
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6,
+        3, 0, 4, 3, 4, 7,
+    ];
+    let lod = SceneMeshLod::new(0, vertices, indices, None).unwrap();
+    let geometry = SceneGeometry::new(vec![SceneMesh::new(vec![lod]).unwrap()], vec![]).unwrap();
+    let scene = source
+        .with_resources(source.resources().clone(), geometry, None)
+        .unwrap();
+    let placement = SceneTransform::from_basis(
+        [0; 3],
+        [[2_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 3_000_000]],
+    );
+    let ray = ScreenRay {
+        origin_meters: Vec3::new(1.75, 0.0, 10.0),
+        ..ray()
+    };
+    let hit = scene
+        .pick(
+            ray,
+            [(ObjectId(0), object(0).with_transform(placement))],
+            |_| true,
+        )
+        .unwrap();
+    assert!(
+        hit.point_meters
+            .abs_diff_eq(Vec3::new(1.75, 0.0, 3.0), 1e-6)
+    );
+}
+
+#[test]
+fn affine_picking_keeps_the_mirrored_triangle_front_visible() {
+    let position = [-2000, 0, 0];
+    let placement = SceneTransform::from_basis(
+        position,
+        [[-1_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]],
+    );
+    let objects = [(ObjectId(0), object(0).with_transform(placement))];
+    let scene = scene();
+    let front = ScreenRay {
+        origin_meters: Vec3::new(-1.25, -0.75, 10.0),
+        ..ray()
+    };
+    let hit = scene.pick(front, objects, |_| true).unwrap();
+    assert!((hit.barycentric[0] - 0.8125).abs() < 1e-6, "{hit:?}");
+    let back = ScreenRay {
+        origin_meters: Vec3::new(-1.25, -0.75, -10.0),
+        direction: Vec3::Z,
+    };
+    assert!(scene.pick(back, objects, |_| true).is_none());
+}
+
+#[test]
+fn affine_validation_rejects_dependent_nonzero_columns() {
+    assert!(
+        SceneTransform::from_basis(
+            [0; 3],
+            [[1_000_000, 0, 0], [1_000_000, 0, 0], [0, 0, 1_000_000]]
+        )
+        .validate()
+        .is_err()
+    );
 }

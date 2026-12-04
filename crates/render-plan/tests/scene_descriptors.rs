@@ -96,11 +96,7 @@ fn material_layer_uses_existing_material_identity() {
 
 #[test]
 fn instance_tint_and_card_round_trip_without_basis_changes() {
-    let transform = SceneTransform {
-        position_millimeters: [-1000, 2000, 3000],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 2_000_000,
-    };
+    let transform = SceneTransform::from_uniform_scale([-1000, 2000, 3000], 2_000_000);
     let tint = SceneTint::new([0, 500_000, 1_000_000]).unwrap();
     let object = SceneObject::new(
         transform,

@@ -34,6 +34,7 @@ use worldrunner_render_plan::{
     SceneTexture, SceneTransform, SceneVertex, TerrainLodPolicy, TextureColorSpace,
     TextureEncoding, TextureHandle,
 };
+mod affine;
 mod alpha_coverage;
 mod alpha_factor;
 mod anisotropy;
@@ -359,10 +360,7 @@ fn turned_away() -> SceneRotation {
 
 /// Builds a scene holding one single-sided card under the given policy.
 fn card_scene(billboard: Option<BillboardPolicy>, rotation: SceneRotation) -> RenderScene {
-    let placement = SceneTransform {
-        rotation,
-        ..identity()
-    };
+    let placement = SceneTransform::from_rotation_scale([0; 3], rotation, 1_000_000).unwrap();
     let object = SceneObject::new(
         placement,
         MeshHandle::from_raw(0),
@@ -383,16 +381,7 @@ fn card_scene(billboard: Option<BillboardPolicy>, rotation: SceneRotation) -> Re
 }
 
 fn identity() -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [0, 0, 0],
-        rotation: SceneRotation {
-            x: 0,
-            y: 0,
-            z: 0,
-            w: ROTATION_MICRO_SCALE,
-        },
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::IDENTITY
 }
 
 fn camera() -> SceneCamera {

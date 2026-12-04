@@ -13,11 +13,7 @@ use worldrunner_world_simulation::{
     World, WorldSettings,
 };
 
-const IDENTITY: SceneTransform = SceneTransform {
-    position_millimeters: [0; 3],
-    rotation: SceneRotation::IDENTITY,
-    scale_millionths: 1_000_000,
-};
+const IDENTITY: SceneTransform = SceneTransform::IDENTITY;
 
 /// A host that draws every instance as `layers` objects with different policies, the way a host
 /// draws LOD levels and an impostor card for one world object.
@@ -125,8 +121,12 @@ fn template_fields_survive_and_only_the_transform_changes() {
     );
     let t = scene.transform();
     assert_eq!(t.position_millimeters, [1500, -2250, 3000]);
-    assert_eq!(t.scale_millionths, 2_000_000);
-    assert_ne!(t.rotation, SceneRotation::IDENTITY);
+    assert!(
+        t.model_matrix()
+            .x_axis
+            .truncate()
+            .abs_diff_eq(Vec3::Y * 2.0, 1e-6)
+    );
     // Everything but the transform equals the template.
     assert_eq!(scene.with_transform(IDENTITY), template);
 }
@@ -164,7 +164,17 @@ fn a_millimeter_world_gives_the_same_transform_as_a_meter_world() {
     let in_meters = only(&wm, a, MeshExtractOptions::default());
     let in_millimeters = only(&wmm, b, units(1.0));
     assert_eq!(in_meters.transform(), in_millimeters.transform());
-    assert_eq!(in_millimeters.transform().scale_millionths, 2_000_000);
+    assert!(
+        (in_millimeters
+            .transform()
+            .model_matrix()
+            .x_axis
+            .truncate()
+            .length()
+            - 2.0)
+            .abs()
+            < 1e-6
+    );
 }
 
 #[test]
@@ -193,7 +203,7 @@ fn units_apply_to_translation_and_never_to_scale() {
     );
     for (per_unit, expected) in [(0.5, 1), (1.0, 2), (10.0, 20), (1000.0, 2000)] {
         let t = *only(&w, object, units(per_unit)).transform();
-        assert_eq!(t.scale_millionths, 3_000_000);
+        assert_eq!(t.basis_millionths[0][0], 3_000_000);
         assert_eq!(t.position_millimeters[0], expected);
     }
     let default = *only(&w, object, MeshExtractOptions::default()).transform();
@@ -255,16 +265,17 @@ fn an_empty_template_list_draws_nothing() {
 struct Placer;
 
 fn placed_transform(index: u32, mesh: u64) -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [i64::try_from(mesh).unwrap() * 7, -3, i64::from(index)],
-        rotation: SceneRotation {
+    SceneTransform::from_rotation_scale(
+        [i64::try_from(mesh).unwrap() * 7, -3, i64::from(index)],
+        SceneRotation {
             x: 0,
             y: 707_107,
             z: 0,
             w: 707_107,
         },
-        scale_millionths: 2_500_000 + u64::from(index),
-    }
+        2_500_000 + i64::from(index),
+    )
+    .unwrap()
 }
 
 impl MeshResolver for Placer {
@@ -302,7 +313,7 @@ fn placed_templates_ignore_a_world_transform_a_scene_object_cannot_hold() {
     let object = drawn(
         &mut w,
         LocalTransform {
-            scale: Vec3::new(1.0, 2.0, 3.0),
+            scale: Vec3::new(0.0, 2.0, 3.0),
             ..LocalTransform::default()
         },
     );

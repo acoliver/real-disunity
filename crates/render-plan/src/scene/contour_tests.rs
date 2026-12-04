@@ -18,11 +18,7 @@ fn contour_defaults_and_all_ids_have_exact_integer_state() {
     assert!(SceneContours::new([0, 1080], vec![None; 256]).is_err());
     assert!(SceneContours::new([1920, 0], vec![None; 256]).is_err());
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );

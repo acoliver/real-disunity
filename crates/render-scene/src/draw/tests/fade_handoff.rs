@@ -11,7 +11,7 @@ pub(super) fn handoff_scene(
     impostor: bool,
     directions: &[SceneFadeDirection],
 ) -> RenderScene {
-    let base = card_scene(Some(BillboardPolicy::YawLocked), identity().rotation);
+    let base = card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY);
     let threshold = SceneTexture::Texels {
         format: TexelFormat::R8Unorm,
         color_space: TextureColorSpace::Linear,
@@ -165,7 +165,7 @@ fn separate_objects_partition_forward_and_shadow_without_holes_or_overlap() {
 fn default_direction_keeps_uniform_storage_instance_and_render_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let base = card_scene(Some(BillboardPolicy::YawLocked), identity().rotation);
+    let base = card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY);
     let material = base.resources().materials()[0];
     let explicit = material.with_fade_direction(SceneFadeDirection::Inclusive);
     assert_eq!(
@@ -203,9 +203,9 @@ fn local_reference_rotates_scales_and_clamps_eye_at_literal_fade_boundaries() {
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     for (scale, height, north) in [(500_000, 500, 1000), (1_500_000, 1500, 3000)] {
         for rotated in [false, true] {
-            let placement = SceneTransform {
-                scale_millionths: scale,
-                rotation: if rotated {
+            let placement = SceneTransform::from_rotation_scale(
+                identity().position_millimeters,
+                if rotated {
                     SceneRotation {
                         x: 0,
                         y: 0,
@@ -213,10 +213,11 @@ fn local_reference_rotates_scales_and_clamps_eye_at_literal_fade_boundaries() {
                         w: 0,
                     }
                 } else {
-                    identity().rotation
+                    SceneRotation::IDENTITY
                 },
-                ..identity()
-            };
+                scale,
+            )
+            .unwrap();
             let local = if rotated {
                 [-1000, -2000, 1000]
             } else {
@@ -270,7 +271,7 @@ fn assert_reference_mask(
     })
     .unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, layouts).unwrap();
-    let height = i64::try_from(placement.scale_millionths).unwrap() / 1000;
+    let height = placement.basis_millionths[2][2] / 1000;
     gpu.set_frame(
         context.queue(),
         frame_from(CameraPose {

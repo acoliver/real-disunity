@@ -2,11 +2,7 @@ use super::*;
 use worldrunner_render_plan::*;
 
 fn placement() -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::IDENTITY
 }
 fn mesh() -> SceneMesh {
     let vertices = [[-100, -100, 0], [100, 100, 200], [0; 3]]

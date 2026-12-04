@@ -1012,19 +1012,21 @@ presented camera's `renderShadows` (see `crates/play/README.md`).
 `DirectionalShadowSettings::refresh_policy` defaults to
 `CascadeRefreshPolicy::default()`: every cascade renders every submitted frame.
 An opt-in policy declares four frame intervals and periodic phases, a maximum
-number of ordinary non-near refreshes, a light-angle threshold in radians and
-an XY projection-motion threshold in texels. For example, intervals `[1, 2, 4, 4]`,
-phases `[0, 0, 1, 3]` and `max_non_near: 1` refresh the near layer each frame
-and stagger the three farther layers. Policy validation rejects zero intervals,
-out-of-range phases, invalid thresholds and periodic slots that exceed the budget.
-Unused cascade slots must also form a valid policy.
+number of ordinary non-near refreshes and a light-angle threshold in radians.
+For example, intervals `[1, 2, 4, 4]`, phases `[0, 0, 1, 3]` and
+`max_non_near: 1` refresh the near layer each frame and stagger the three farther
+layers. Policy validation rejects zero intervals, out-of-range phases, invalid
+thresholds and periodic slots that exceed the budget. Unused cascade slots must
+also form a valid policy.
 
 Initialization, explicit `invalidate_shadows`, changed settings or cascade
 layout, map resolution, target extent, caster membership, light direction beyond
-the threshold, depth projection changes and fitted XY motion beyond the texel
-threshold force immediate refresh. Forced refreshes bypass the periodic budget.
-Depth projection changes are conservative, including orientation changes affecting
-the depth row. Camera-split fits retain their existing stable texel snapping.
+the threshold and depth projection changes refresh immediately. Depth projection
+changes are conservative, including orientation changes affecting the depth row.
+Fitted XY motion alone follows each cascade's periodic slot. A retained far map
+keeps its rendered matrix and depth bias until its slot or a correctness
+invalidation refreshes it. Camera-split fits retain their existing stable texel
+snapping.
 Each reused layer retains its last rendered matrix and depth bias; receiver
 uploads use those values together. Refresh evidence advances only on successful
 submission. Submit encoders in preparation order, as required by frame admission.

@@ -12,7 +12,6 @@ fn policy() -> worldrunner_render_shadow::CascadeRefreshPolicy {
         phases: [0; 4],
         max_non_near: 3,
         light_delta_radians: 0.1,
-        projection_delta_texels: 4.0,
     }
 }
 

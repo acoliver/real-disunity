@@ -249,14 +249,15 @@ fn levels(texture: &PlayerTexture) -> Result<Vec<Level<'_>>, PlayerTextureError>
 
 /// The base level of a texture the managed engine stored as RGBA8 texels, rows bottom first as
 /// the engine stores them. Formats are read as [`player_scene_texture`] reads them: RGBA32, RGB24
-/// and Alpha8 directly, DXT1, DXT5, BC7 and BC4 decoded.
+/// and Alpha8 directly, DXT1, DXT5, BC7 and BC4 decoded. Authored shaders receive raw
+/// Alpha8 values, including signed distance data.
 pub fn player_rgba8(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureError> {
     let base = Level {
         width: texture.width,
         height: texture.height,
         bytes: &texture.bytes,
     };
-    level_rgba8(texture.format, texture.distance_spread, base)
+    level_rgba8(texture.format, 0, base)
 }
 
 /// The RGBA8 texels of one level of a texture of engine `TextureFormat` `format`, rows bottom first.

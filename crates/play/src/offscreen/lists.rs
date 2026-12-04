@@ -161,10 +161,11 @@ impl<'a> Mapper<'a> {
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places
     /// it at.
     fn corners_of(&self, view: &RendererView) -> Vec<Vec3> {
-        let worldrunner_world_simulation::graphics::RendererMesh::Asset(mesh) = view.mesh else {
-            return vec![origin_of(view)];
-        };
-        match self.available.bounds.get(&mesh) {
+        match self
+            .available
+            .mesh_identity(view)
+            .and_then(|mesh| self.available.bounds.get(&mesh))
+        {
             Some(bounds) => bounds.corners(&view.local_to_world).to_vec(),
             None => vec![origin_of(view)],
         }

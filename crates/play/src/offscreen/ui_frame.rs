@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{Mat4, Vec3};
-use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
+use worldrunner_disunity_runtime::{MeshChannels, MeshRange};
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
     TextureSlot, WorldRenderTexture, WorldSampler, dimension,
@@ -27,6 +27,7 @@ use worldrunner_world_simulation::ui::{
 };
 
 use super::assets::{AssetError, Assets};
+use super::ui_mesh::UiVertices;
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 use worldrunner_disunity_runtime::{PlayerTexture, TextureSampler};
 
@@ -36,10 +37,6 @@ const ATLAS_BITS: u64 = (1 << 32) | 0xFFFF_FFFF;
 const FIRST_MESH: u64 = 1 << 62;
 /// The `GraphicsFormat` of 8-bit RGBA in sRGB, the format of every screen.
 const ATLAS_FORMAT: u32 = 4;
-/// The vertex channel numbers of the colour and of the first and second texture coordinate sets.
-const COLOUR: u32 = 3;
-const TEXTURE_COORDINATES: u32 = 4;
-const SECOND_TEXTURE_COORDINATES: u32 = 5;
 /// The property a UI shader samples its draw's image through.
 const MAIN_TEXTURE: &str = "_MainTex";
 const CLIP_RECT: &str = "_ClipRect";
@@ -197,7 +194,7 @@ fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperti
 /// The mesh of a run: the draws of each span in the order the plan has them, a sub-mesh for each
 /// span. A UI quad winds clockwise from its lower left corner, the engine's front face.
 fn mesh_of(plan: &UiPresentation, run: &UiRun) -> MeshChannels {
-    let mut vertices = Vertices::default();
+    let mut vertices = UiVertices::default();
     let mut indices = Vec::new();
     let mut ranges = Vec::new();
     for span in &run.spans {
@@ -212,46 +209,11 @@ fn mesh_of(plan: &UiPresentation, run: &UiRun) -> MeshChannels {
             topology: 0,
         });
     }
-    MeshChannels {
-        generation: vertices.generation(&indices),
-        vertex_count: vertices.count,
-        channels: vec![
-            MeshChannel {
-                number: 0,
-                dimension: 3,
-                data: vertices.positions,
-            },
-            MeshChannel {
-                number: COLOUR,
-                dimension: 4,
-                data: vertices.colours,
-            },
-            MeshChannel {
-                number: TEXTURE_COORDINATES,
-                dimension: 4,
-                data: vertices.coordinates,
-            },
-            MeshChannel {
-                number: SECOND_TEXTURE_COORDINATES,
-                dimension: 4,
-                data: vertices.second_coordinates,
-            },
-        ],
-        indices,
-        ranges,
-    }
+    let generation = vertices.generation(&indices);
+    vertices.finish(generation, indices, ranges)
 }
 
-#[derive(Default)]
-struct Vertices {
-    count: u32,
-    positions: Vec<f32>,
-    colours: Vec<f32>,
-    coordinates: Vec<f32>,
-    second_coordinates: Vec<f32>,
-}
-
-impl Vertices {
+impl UiVertices {
     /// Adds the vertices of `draw` and the indices that wind its triangles clockwise.
     fn add(&mut self, draw: &UiDraw, indices: &mut Vec<u32>) {
         let first = self.count;
@@ -291,34 +253,9 @@ impl Vertices {
         indices.extend([first, first + 3, first + 2, first + 2, first + 1, first]);
     }
 
-    /// One vertex. The texture coordinates of the plan count from the top row; the engine's
-    /// count from the bottom row. The other components the game set are the game's own values.
-    fn push(&mut self, position: [f32; 3], colour: [f32; 4], uv: [f32; 2], extra: UiExtraUv) {
-        self.count += 1;
-        self.positions.extend(position);
-        self.colours.extend(colour);
-        self.coordinates
-            .extend([uv[0], 1.0 - uv[1], extra.uv0_zw[0], extra.uv0_zw[1]]);
-        self.second_coordinates.extend(extra.uv1);
-    }
-
-    /// A number that differs whenever the mesh does, so that the adapter uploads the mesh again
-    /// when its draws change and keeps the upload while they do not. Never zero, which is the
-    /// generation of a mesh no frame has seen.
-    fn generation(&self, indices: &[u32]) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for value in self
-            .positions
-            .iter()
-            .chain(&self.colours)
-            .chain(&self.coordinates)
-            .chain(&self.second_coordinates)
-        {
-            value.to_bits().hash(&mut hasher);
-        }
-        indices.hash(&mut hasher);
-        hasher.finish().max(1)
+    /// The plan's V counts from the top row; authored mesh V counts from the bottom.
+    fn push(&mut self, position: [f32; 3], colour: [f32; 4], [u, v]: [f32; 2], extra: UiExtraUv) {
+        self.push_native(position, colour, [u, 1. - v], extra);
     }
 }
 

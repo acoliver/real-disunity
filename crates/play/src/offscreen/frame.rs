@@ -159,6 +159,7 @@ pub struct ShaderInfo {
 pub struct Available {
     pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
     pub meshes: BTreeSet<u64>,
+    pub(super) canvas_meshes: BTreeMap<ComponentHandle, u64>,
     pub textures: BTreeSet<u64>,
     /// The stored textures the host holds no usable texture of because it could not upload them,
     /// by why. A texture the engine stored nothing of is in neither set.
@@ -182,6 +183,16 @@ pub struct Available {
     /// Whether the device filters 32-bit float textures, which decides whether the mips of one
     /// can be generated.
     pub float32_filterable: bool,
+}
+
+impl Available {
+    pub(super) fn mesh_identity(&self, view: &RendererView) -> Option<u64> {
+        use worldrunner_world_simulation::graphics::RendererMesh;
+        match view.mesh {
+            RendererMesh::Asset(mesh) => ids::non_canvas_mesh(mesh),
+            RendererMesh::Canvas { component, .. } => self.canvas_meshes.get(&component).copied(),
+        }
+    }
 }
 
 /// Why a record was left out.
@@ -829,9 +840,10 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn renderer(&mut self, view: &RendererView) -> Result<Renderer, RendererSkip> {
-        let worldrunner_world_simulation::graphics::RendererMesh::Asset(mesh) = view.mesh else {
-            return Err(RendererSkip::MeshUnavailable);
-        };
+        let mesh = self
+            .available
+            .mesh_identity(view)
+            .ok_or(RendererSkip::MeshUnavailable)?;
         if !self.available.meshes.contains(&mesh) {
             return Err(RendererSkip::MeshUnavailable);
         }

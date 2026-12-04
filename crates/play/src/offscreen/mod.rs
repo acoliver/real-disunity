@@ -90,6 +90,7 @@ mod supplied;
 mod taps;
 mod trace;
 mod ui_frame;
+mod ui_mesh;
 mod volume_assets;
 
 #[cfg(test)]

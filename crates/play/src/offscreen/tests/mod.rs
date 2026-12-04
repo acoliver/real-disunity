@@ -84,3 +84,4 @@ mod unread_globals;
 mod view_params;
 mod viewport;
 mod volumes;
+mod world_canvas;

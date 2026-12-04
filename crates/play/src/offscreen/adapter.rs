@@ -54,6 +54,7 @@ pub struct OffscreenAdapter {
     settings: Settings,
     shaders: BTreeMap<WorldShaderId, (ShaderSource, ShaderInfo)>,
     meshes: BTreeMap<u64, Stored>,
+    canvas_ids: meshes::CanvasIds,
     /// The box of each uploaded mesh's vertices.
     bounds: BTreeMap<u64, Bounds>,
     /// The index count of each sub-mesh of each uploaded mesh, by range number.
@@ -105,6 +106,7 @@ impl OffscreenAdapter {
             settings,
             shaders: BTreeMap::new(),
             meshes: BTreeMap::new(),
+            canvas_ids: meshes::CanvasIds::default(),
             bounds: BTreeMap::new(),
             sub_meshes: BTreeMap::new(),
             textures: BTreeMap::new(),
@@ -203,12 +205,13 @@ impl OffscreenAdapter {
             &live_targets,
         );
         self.register_shaders(snapshot, state, &mut available, &mut notes);
-        let meshes = named_meshes(snapshot);
+        let meshes = self.named_meshes(snapshot, &mut available, &mut notes);
         let wanted = stored_textures(snapshot);
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
-        self.stamp(&meshes, &wanted);
+        self.stamp(&meshes.ids, &wanted);
         self.register_meshes(meshes, assets, (state, runtime), &mut notes, settling);
+        self.canvas_ids.retain_uploaded(&self.meshes);
         self.register_defaults(state, runtime, &mut notes);
         self.register_textures(&wanted, assets, (state, runtime), &mut notes, settling);
         self.available_assets(&mut available, &wanted);
@@ -327,25 +330,6 @@ impl OffscreenAdapter {
             }
         }
     }
-}
-
-/// The identities of the meshes the snapshot's renderers and mesh draws name.
-fn named_meshes(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
-    let drawn = snapshot.work.iter().filter_map(|work| match work {
-        OffscreenWork::DrawMesh { mesh, .. } | OffscreenWork::DrawMeshBatch { mesh, .. } => {
-            Some(*mesh)
-        }
-        _ => None,
-    });
-    snapshot
-        .renderers
-        .iter()
-        .filter_map(|renderer| match renderer.mesh {
-            worldrunner_world_simulation::graphics::RendererMesh::Asset(mesh) => Some(mesh),
-            _ => None,
-        })
-        .chain(drawn)
-        .collect()
 }
 
 fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {

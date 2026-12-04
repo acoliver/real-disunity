@@ -19,7 +19,7 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
     })
     .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     let effects = host.scene().effects().unwrap().clone();
     let next = effects
         .clone()
@@ -31,7 +31,7 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
     host.apply(crate::RetainedUpdate::Settings(Box::new(next.clone())))
         .unwrap();
     assert!(host.readiness.queue.back().unwrap().scene.is_none());
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert!(renderer.streaming.retired.is_empty());
     assert_eq!(
@@ -160,7 +160,7 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
             .uploaded_bytes
             > 0
     );
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
 }
 

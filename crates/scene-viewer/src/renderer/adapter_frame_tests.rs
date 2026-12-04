@@ -34,7 +34,7 @@ fn adapter_frame_windowless_targets_use_selected_samples_and_scale_from_first_fr
     assert_eq!(frame.size, [32, 16]);
     assert_eq!(frame.output_extent(), [64, 32]);
     assert_eq!(host.options().frame_profile, selected_frame().frame_profile);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(renderer.presentation.scheduler.configuration().frame, frame);
     renderer.drain().unwrap();
 }

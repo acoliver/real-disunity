@@ -175,7 +175,7 @@ pub(super) fn capture_outputs(
     let recipe =
         RetainedCaptureRecipe::new(1, 1, CaptureJitter::None, false, outputs, 1024 * 1024).unwrap();
     host.request_capture_recipe(0, recipe).unwrap();
-    assert!(renderer.render_retained(host).unwrap());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(host).unwrap();
     let Some(RetainedEvent::Capture {

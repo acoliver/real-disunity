@@ -54,7 +54,7 @@ fn clear() -> OffscreenFrame {
 
 fn render_frame(host: &mut RetainedHost, renderer: &mut Renderer) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    while !renderer.render_retained(host).unwrap() {
+    while renderer.render_retained(host).unwrap().is_none() {
         renderer.poll().unwrap();
         assert!(std::time::Instant::now() < deadline, "frame timed out");
         std::thread::yield_now();
@@ -206,7 +206,7 @@ fn queued_fitting_disable_recovers_pending_offscreen_packet_without_readmission(
     )))
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     assert_eq!(host.ready_generation(), 1);
     assert!(

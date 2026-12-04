@@ -171,7 +171,7 @@ impl Group {
         tracker: &Tracker,
         layout: &wgpu::BindGroupLayout,
     ) -> Result<CheckedBindings, ContractError> {
-        CheckedBindings::build_reflected(ReflectedBindings {
+        CheckedBindings::build_reflected(&ReflectedBindings {
             device: runtime.device(),
             registry: &tracker.registry,
             textures: &self.textures,

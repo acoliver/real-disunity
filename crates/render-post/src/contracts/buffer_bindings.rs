@@ -84,7 +84,7 @@ impl CheckedBindings {
 
     /// Builds the group from checked resources against the pipeline's reflected layout.
     /// Reflection may require a smaller minimum size than the bound buffer range.
-    pub fn build_reflected(request: ReflectedBindings<'_>) -> Result<Self, ContractError> {
+    pub fn build_reflected(request: &ReflectedBindings<'_>) -> Result<Self, ContractError> {
         Self::build_resources(
             request.device,
             request.registry,

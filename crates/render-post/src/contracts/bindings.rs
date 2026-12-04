@@ -76,29 +76,21 @@ impl CheckedBindings {
     }
 }
 
-/// Whether the pass declares a use for every level of a bound view. The base level's use is at
-/// the view's version; each later level may be covered by a use at the version that level was
-/// written at, so a mip chain whose levels were written one at a time binds as one view. The
-/// versions themselves are checked against the frame's writes with the uses.
+/// Whether the pass declares a use for every subresource of a bound view. The first cell's use
+/// is at the view's version; other cells may each be at the version they were written at.
 fn covered(uses: &[ResourceUse], view: &CheckedView, kind: UseKind, access: AccessMode) -> bool {
-    let matches = |usage: &&ResourceUse, mip: u32| {
-        let mut level = view.range.clone();
-        level.mips = mip..mip + 1;
-        usage.view.allocation == view.allocation
-            && level.contains(&usage.view.range)
-            && usage.view.range.layers.len() == 1
-            && usage.kind == kind
-            && usage.access == access
-    };
-    let base = view.range.mips.start;
+    let base = (view.range.mips.start, view.range.layers.start);
     view.range.mips.clone().all(|mip| {
         view.range.layers.clone().all(|layer| {
+            let mut cell = view.range.clone();
+            cell.mips = mip..mip + 1;
+            cell.layers = layer..layer + 1;
             uses.iter().any(|usage| {
-                matches(&usage, mip)
-                    && usage.view.range.layers.start == layer
-                    && (mip != base
-                        || layer != view.range.layers.start
-                        || usage.view.version == view.version)
+                usage.view.allocation == view.allocation
+                    && usage.view.range.contains(&cell)
+                    && usage.kind == kind
+                    && usage.access == access
+                    && ((mip, layer) != base || usage.view.version == view.version)
             })
         })
     })

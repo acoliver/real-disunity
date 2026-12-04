@@ -1,4 +1,3 @@
-use super::raster::StockPass;
 use super::{
     AccessMode, AllocationKey, CheckedView, CompiledRaster, ContractError, RasterPass,
     ResourceLifetime, ResourceRegistry, ResourceUse, UseKind,
@@ -9,6 +8,33 @@ use crate::plan_hash::PlanMap;
 type Cell = (AllocationKey, u32, u32, u8);
 #[derive(Default)]
 pub(super) struct Versions(PlanMap<Cell, (Option<u32>, Option<u32>)>);
+
+impl Versions {
+    pub(super) fn versions_of(
+        &self,
+        registry: &ResourceRegistry,
+        key: AllocationKey,
+        (mip, layer): (u32, u32),
+    ) -> Result<(Option<u32>, Option<u32>), ContractError> {
+        let allocation = registry.allocation(key)?;
+        let aspects = aspect_cells(allocation.texture.format(), wgpu::TextureAspect::All);
+        let mut cells = aspects.iter().map(|aspect| {
+            self.0
+                .get(&(key, mip, layer, *aspect))
+                .copied()
+                .unwrap_or((allocation.initial, allocation.initial))
+        });
+        let (first, mut high) = cells.next().expect("texture has an aspect");
+        let mut current = first;
+        for (readable, version) in cells {
+            if readable != first {
+                current = None;
+            }
+            high = high.max(version);
+        }
+        Ok((current, high))
+    }
+}
 
 impl ResourceRegistry {
     /// Checks all declarations before uploads or command encoding. Never sorts or culls.
@@ -80,38 +106,9 @@ impl ResourceRegistry {
         self.validate_accesses(device, &pass.accesses(), versions)
     }
 
-    /// As [`Self::validate_raster_after`], for a stock schedule, whose compute passes have no
-    /// attachments: what each samples and writes is checked as a raster pass's uses are.
-    pub(super) fn validate_stock_after(
-        &self,
-        device: &wgpu::Device,
-        leading: &[ResourceUse],
-        passes: &[StockPass],
-    ) -> Result<(), ContractError> {
-        let mut versions = Versions::default();
-        for usage in leading {
-            self.check_view(&usage.view)?;
-            validate_usage(self, usage)?;
-            validate_versions(self, usage, &mut versions)?;
-        }
-        for pass in passes {
-            let validated = match pass {
-                StockPass::Raster(raster) => self.validate_pass(device, raster, &mut versions),
-                StockPass::Compute(compute) => {
-                    self.validate_accesses(device, &compute.uses, &mut versions)
-                }
-            };
-            validated.map_err(|source| ContractError::Pass {
-                pass: pass.id(),
-                source: Box::new(source),
-            })?;
-        }
-        Ok(())
-    }
-
     /// Checks what one pass samples and writes: each use against its view, and against the
     /// earlier uses of the pass that overlap it, then the versions it reads and makes.
-    fn validate_accesses(
+    pub(super) fn validate_accesses(
         &self,
         device: &wgpu::Device,
         accesses: &[ResourceUse],

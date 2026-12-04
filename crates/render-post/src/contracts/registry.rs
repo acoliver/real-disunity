@@ -11,6 +11,7 @@ pub(super) fn next_key() -> AllocationKey {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Allocation {
     pub key: AllocationKey,
     pub texture: wgpu::Texture,
@@ -22,7 +23,7 @@ pub(super) struct Allocation {
 }
 
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ResourceRegistry {
     pub(super) allocations: Vec<Allocation>,
     pub(super) buffers: Vec<super::buffers::BufferAllocation>,
@@ -30,6 +31,68 @@ pub struct ResourceRegistry {
     retired: Vec<(AllocationKey, wgpu::Texture)>,
 }
 impl ResourceRegistry {
+    pub(super) fn import_stock(
+        &mut self,
+        texture: &wgpu::Texture,
+        initial: Option<u32>,
+        native: Option<&Self>,
+    ) -> Result<AllocationKey, ContractError> {
+        if let Some(entry) = native.and_then(|native| {
+            native
+                .allocations
+                .iter()
+                .find(|entry| entry.texture == *texture)
+        }) {
+            return self.allocation(entry.key).map(|entry| entry.key);
+        }
+        self.import(
+            texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            initial,
+            &[],
+        )
+    }
+
+    pub(crate) fn join(&mut self, native: &Self) -> Result<(), ContractError> {
+        for entry in &native.allocations {
+            if let Some(old) = self
+                .allocations
+                .iter()
+                .find(|old| old.texture == entry.texture || old.key == entry.key)
+            {
+                if old.key != entry.key
+                    || old.texture != entry.texture
+                    || old.initial != entry.initial
+                {
+                    return Err(ContractError::Identity(entry.key));
+                }
+            } else {
+                self.allocations.push(entry.clone());
+            }
+        }
+        for entry in &native.buffers {
+            if let Some(old) = self
+                .buffers
+                .iter()
+                .find(|old| old.buffer == entry.buffer || old.key == entry.key)
+            {
+                if old.key != entry.key
+                    || old.buffer != entry.buffer
+                    || old.initial != entry.initial
+                {
+                    return Err(ContractError::Identity(entry.key));
+                }
+            } else {
+                self.buffers.push(entry.clone());
+            }
+        }
+        self.retired.extend(native.retired.iter().cloned());
+        self.retired_buffers
+            .extend(native.retired_buffers.iter().cloned());
+        Ok(())
+    }
+
     /// Registers a caller-owned texture. `view_formats` are the reinterpreting view formats it
     /// was created with, empty for none.
     pub fn import(

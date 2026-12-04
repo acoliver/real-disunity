@@ -159,7 +159,7 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
             &device,
             &mut encoder,
             &FramePlan {
-                passes: &passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &[],
                 operations: &[],
@@ -234,7 +234,7 @@ fn a_repeated_entry_is_refused_before_any_feature_prepares_or_draws() {
             &device,
             &mut encoder,
             &FramePlan {
-                passes: &passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &[],
                 operations: &[],
@@ -290,7 +290,7 @@ fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_tha
             &device,
             &mut encoder,
             &FramePlan {
-                passes: &passes[..1],
+                entries: worldrunner_render_post::FrameEntries::Declared(&passes[..1]),
                 views: &views[..1],
                 requested: &[],
                 operations: &[],
@@ -306,7 +306,7 @@ fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_tha
             &device,
             &mut encoder,
             &FramePlan {
-                passes: &passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &[],
                 operations: &[],
@@ -392,7 +392,7 @@ fn a_feature_declared_in_two_entries_of_one_role_tells_them_apart() {
             &device,
             &mut encoder,
             &FramePlan {
-                passes: &passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &[],
                 operations: &[],

@@ -625,20 +625,18 @@ impl FrameRenderer {
     /// Camera-aware composition for stock and external features, including
     /// declaration-requested snapshots. The optional binding in `input` supplies shared shadows.
     ///
-    /// `head` is work that records commands of its own, encoded by the executor immediately
-    /// before the first pass of the ordered frame. A `None` head supplies no work; it does not
-    /// discover operations retained by borrowed features. Forward any
+    /// `program` supplies authored entries ahead of the stock feature passes. Forward any
     /// [`StockSceneFeature::take_offscreen_operations`] result here.
     ///
     /// # Errors
-    /// Validation and preparation errors, or an error returned while recording `head`. Abandon
+    /// Validation and preparation errors, or a refused program entry. Abandon
     /// the frame on failure.
     pub fn encode_frame(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         plan: PassPlan<'_>,
-        head: Option<&dyn worldrunner_render_post::FrameOperations>,
+        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
         features: &mut [BorrowedFeature<'_>],
         input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
@@ -699,10 +697,7 @@ impl FrameRenderer {
         let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
         let views = views.as_slice();
         self.publish_game_snapshots(schedule.request);
-        let head = head.map(|work| worldrunner_render_post::OperationsGroup {
-            before: schedule.first,
-            work,
-        });
+        let authored = offscreen::AuthoredProgram::new(program, &schedule.passes);
         {
             let mut combined = planned.features(features);
             frozen::encode_frozen_plan(
@@ -710,10 +705,10 @@ impl FrameRenderer {
                 device,
                 encoder,
                 &worldrunner_render_post::FramePlan {
-                    passes: &schedule.passes,
+                    entries: authored.order(&schedule.passes),
                     views,
                     requested: &[],
-                    operations: head.as_slice(),
+                    operations: &[],
                 },
                 &mut combined,
             )?;
@@ -755,7 +750,7 @@ impl FrameRenderer {
             device,
             encoder,
             &worldrunner_render_post::FramePlan {
-                passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
                 operations: &[],

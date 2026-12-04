@@ -31,7 +31,7 @@ fn capture_hold_keeps_queued_fitting_disable_from_admitting_offscreen_work() {
     let authority = renderer.context.submission().clone();
     let (operations, _, _runtime) = clearing_operations(&device, &authority);
     let serial = authority.submitted_serial();
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     assert!(matches!(
         renderer.render_retained(&mut host),
         Err(crate::ViewerError::UnsupportedScene(
@@ -76,7 +76,7 @@ fn offscreen_work_added_between_accumulated_samples_is_rejected_while_fitted() {
     let authority = renderer.context.submission().clone();
     let (operations, _, _runtime) = clearing_operations(&device, &authority);
     let serial = authority.submitted_serial();
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     assert!(matches!(
         renderer.render_retained(&mut host),
         Err(crate::ViewerError::UnsupportedScene(

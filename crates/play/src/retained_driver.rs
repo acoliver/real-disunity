@@ -780,7 +780,7 @@ impl PlayerRetainedDriver {
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
         let check = self.screen_offer(frame)?.and_then(|offer| {
-            let receipt = viewer.admit_offscreen(offer.operations);
+            let receipt = viewer.offer_program_entries(offer.operations);
             (self.script.due_capture() == Some(frame)).then(|| {
                 capture_offer::check(
                     receipt,

@@ -91,7 +91,7 @@ fn encode_suffix(
         scene.uniform,
     )?;
     let plan = stock.plan();
-    let (mut passes, mut views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (mut passes, mut views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     passes.push(substitution.pass.clone());
     views.push(substitution.replacement.clone());
     let (declaration, frame) = (stock.declaration(), stock.frame());
@@ -144,7 +144,9 @@ fn refuse_substitution(
             scene.uniform,
             PrefixContribution {
                 plan: &FramePlan {
-                    passes: std::slice::from_ref(&substitution.pass),
+                    entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(
+                        &substitution.pass,
+                    )),
                     views: std::slice::from_ref(&substitution.original),
                     requested: &[],
                     operations: &[],

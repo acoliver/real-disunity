@@ -414,7 +414,7 @@ fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
         &rig.device,
         &mut encoder,
         &FramePlan {
-            passes: &passes,
+            entries: crate::FrameEntries::Declared(&passes),
             views: &views,
             requested: &[],
             operations: &[],
@@ -600,7 +600,7 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
                 &rig.device,
                 encoder,
                 &FramePlan {
-                    passes: &passes,
+                    entries: crate::FrameEntries::Declared(&passes),
                     views: &views,
                     requested: &[],
                     operations: &[],

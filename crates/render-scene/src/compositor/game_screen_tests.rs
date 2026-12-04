@@ -1,10 +1,13 @@
 use super::{GameScreenComposite, attachment};
 use crate::device::GpuContext;
-use std::cell::Cell;
+use worldrunner_render_post::contracts::{
+    ColorAttachment, RasterId, RasterPass, ResourceLifetime, ResourceRegistry, Semantic,
+    TextureRange, TypedOperation, TypedWork,
+};
 use worldrunner_render_post::{
-    AttachmentView, BorrowedFeature, DrawContext, FeatureDeclaration, FeaturePass, FrameConfig,
-    FrameError, FrameFeature, FrameOperations, FramePlan, OperationsGroup, OperationsOutput,
-    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, Readback, ResourceRef,
+    AttachmentView, AuthoredEntry, BorrowedFeature, DrawContext, FeatureDeclaration, FeaturePass,
+    FrameConfig, FrameEntries, FrameError, FrameFeature, FramePlan, PassDeclaration, PassEntry,
+    PassSlot, PrepareContext, PreparedFeature, ProgramImports, Readback, ResourceRef, StageId,
     color_texture,
 };
 
@@ -56,56 +59,88 @@ fn screen_colour() -> wgpu::Color {
     }
 }
 
+const WRITER: PassEntry = PassEntry::new(PassSlot::GameProgram);
+
 struct ScreenWrite {
-    view: wgpu::TextureView,
-    color: wgpu::Color,
-    calls: Cell<u32>,
+    registry: ResourceRegistry,
+    clear: TypedOperation,
 }
 
 impl ScreenWrite {
     fn new(screen: &wgpu::Texture, color: wgpu::Color) -> Self {
+        let mut registry = ResourceRegistry::default();
+        let key = registry
+            .import(
+                screen,
+                ResourceLifetime::PersistentMutable,
+                Semantic::Unspecified,
+                None,
+                &[],
+            )
+            .unwrap();
+        let view = registry
+            .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
+            .unwrap();
+        let id = RasterId::new(StageId::new("synthetic game screen", 0), 0);
+        let pass = RasterPass {
+            id,
+            colors: vec![Some(ColorAttachment {
+                view,
+                before: None,
+                load: worldrunner_render_post::AttachmentLoad::ClearColor(color),
+                store: wgpu::StoreOp::Store,
+                resolve: None,
+            })],
+            depth: None,
+            uses: Vec::new(),
+            bindings: Vec::new(),
+        };
         Self {
-            view: screen.create_view(&wgpu::TextureViewDescriptor::default()),
-            color,
-            calls: Cell::new(0),
+            registry,
+            clear: TypedOperation::new(
+                id,
+                TypedWork::Draws {
+                    pass,
+                    draws: Vec::new(),
+                },
+            ),
         }
     }
-    fn before_composite(&self) -> OperationsGroup<'_> {
-        OperationsGroup {
-            before: Some(ENTRY),
-            work: self,
+
+    fn entry(&self) -> AuthoredEntry<'_> {
+        AuthoredEntry::Program {
+            entry: WRITER,
+            operation: &self.clear,
+        }
+    }
+
+    fn plan<'a>(
+        &'a self,
+        entries: &'a [AuthoredEntry<'a>],
+        views: &'a [AttachmentView],
+    ) -> FramePlan<'a> {
+        FramePlan {
+            entries: FrameEntries::Mixed {
+                entries,
+                imports: ProgramImports {
+                    registry: &self.registry,
+                    final_reads: &[],
+                    original_packet: None,
+                },
+            },
+            views,
+            requested: &[],
         }
     }
 }
 
-impl FrameOperations for ScreenWrite {
-    fn produces(&self) -> &[OperationsOutput] {
-        static OUTPUTS: [OperationsOutput; 1] =
-            [OperationsOutput::new(SCREEN, OUTPUT, [SIZE, SIZE])];
-        &OUTPUTS
-    }
-
-    fn encode_operations(
-        &self,
-        _: Option<&worldrunner_render_post::TimingState>,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<(), FrameError> {
-        self.calls.set(self.calls.get() + 1);
-        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("synthetic game screen"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(self.color),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        Ok(())
-    }
+fn writer_count(observation: &worldrunner_render_post::entry_observation::Observation) -> usize {
+    use worldrunner_render_post::entry_observation::Recording;
+    observation
+        .recordings
+        .iter()
+        .filter(|record| record.recording == Recording::Entry(WRITER))
+        .count()
 }
 
 struct Overlay(wgpu::RenderPipeline);
@@ -246,17 +281,14 @@ fn multisampled_composite_targets_are_refused_by_the_frame_contract() {
 }
 
 #[test]
-fn current_operation_screen_is_composited_and_later_overlay_wins() {
+fn current_authored_screen_is_composited_and_later_overlay_wins() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut rig = Rig::new();
     let context = rig.context.clone();
     let device = context.device();
     let screen = color_texture(device, "game screen", [SIZE, SIZE], OUTPUT);
-    let source = AttachmentView::new(SCREEN, &screen)
-        .unwrap()
-        .with_retained_contents();
+    let source = AttachmentView::new(SCREEN, &screen).unwrap();
     let writer = ScreenWrite::new(&screen, screen_colour());
-    let group = writer.before_composite();
     let (pass, target) = scene_pass(&rig);
     let mut overlay_pass = pass.clone();
     overlay_pass.occurrence = 1;
@@ -271,20 +303,27 @@ fn current_operation_screen_is_composited_and_later_overlay_wins() {
         },
         prepared: &mut draw,
     }];
-    let passes = [pass, overlay_pass];
+    let entries = [
+        writer.entry(),
+        AuthoredEntry::Feature(&pass),
+        AuthoredEntry::Feature(&overlay_pass),
+    ];
     let views = [target, source];
     let output = output_texture(device);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let before = context.submission().submitted_serial();
-    let plan = FramePlan {
-        entries: worldrunner_render_post::FrameEntries::Declared(&passes),
-        views: &views,
-        requested: &[],
-        operations: &[group],
-    };
-    submit_frame(&mut rig, &context, &plan, &mut borrowed, &output_view).unwrap();
+    let recorded = worldrunner_render_post::entry_observation::observe(|| {
+        submit_frame(
+            &mut rig,
+            &context,
+            &writer.plan(&entries, &views),
+            &mut borrowed,
+            &output_view,
+        )
+        .unwrap();
+    });
     assert_eq!(context.submission().submitted_serial(), before + 1);
-    assert_eq!(writer.calls.get(), 1);
+    assert_eq!(writer_count(&recorded), 1);
     assert_linear_centre(&context, rig.renderer.targets().scene().texture());
     let image = pixels(&context, &output);
     assert_eq!(pixel(&image, 1, 1), [255, 0, 0, 255]);
@@ -337,7 +376,6 @@ fn bottom_first_srgba_screen_scales_with_top_first_output() {
         entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
         views: &views,
         requested: &[],
-        operations: &[],
     };
     submit_frame(&mut rig, &context, &plan, &mut [], &output_view).unwrap();
     let image = pixels(&context, &output);
@@ -374,50 +412,50 @@ fn retained_screen_composites_without_a_current_frame_writer() {
     let context = rig.context.clone();
     let device = context.device();
     let screen = color_texture(device, "retained game screen", [SIZE, SIZE], OUTPUT);
-    let source = AttachmentView::new(SCREEN, &screen)
-        .unwrap()
-        .with_retained_contents();
+    let source = AttachmentView::new(SCREEN, &screen).unwrap();
     let writer = ScreenWrite::new(&screen, screen_colour());
-    let group = writer.before_composite();
     let (pass, target) = scene_pass(&rig);
     let views = [target, source];
     let output = output_texture(device);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
-    let plan = FramePlan {
-        entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
-        views: &views,
-        requested: &[],
-        operations: &[group],
-    };
-    submit_frame(&mut rig, &context, &plan, &mut [], &output_view).unwrap();
+    let feature = AuthoredEntry::Feature(&pass);
+    let recorded = worldrunner_render_post::entry_observation::observe(|| {
+        submit_frame(
+            &mut rig,
+            &context,
+            &writer.plan(&[writer.entry(), feature], &views),
+            &mut [],
+            &output_view,
+        )
+        .unwrap();
+    });
+    assert_eq!(writer_count(&recorded), 1);
     let first = pixels(&context, &output);
     let abandoned = ScreenWrite::new(&screen, wgpu::Color::BLACK);
-    cancel_frame(
-        &mut rig,
-        &context,
-        &FramePlan {
-            entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
-            views: &views,
-            requested: &[],
-            operations: &[abandoned.before_composite()],
-        },
-        &output_view,
-    );
-
-    let plan = FramePlan {
-        entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
-        views: &views,
-        requested: &[],
-        operations: &[],
-    };
-    submit_frame(&mut rig, &context, &plan, &mut [], &output_view).unwrap();
-    assert_eq!(writer.calls.get(), 1);
-    let image = pixels(&context, &output);
+    let cancelled = worldrunner_render_post::entry_observation::observe(|| {
+        cancel_frame(
+            &mut rig,
+            &context,
+            &abandoned.plan(&[abandoned.entry(), feature], &views),
+            &output_view,
+        );
+    });
     assert_eq!(
-        abandoned.calls.get(),
+        writer_count(&cancelled),
         1,
         "the cancelled encoder recorded the writer"
     );
+
+    let plan = FramePlan {
+        entries: FrameEntries::Declared(std::slice::from_ref(&pass)),
+        views: &[views[0].clone(), views[1].clone().with_retained_contents()],
+        requested: &[],
+    };
+    let retained = worldrunner_render_post::entry_observation::observe(|| {
+        submit_frame(&mut rig, &context, &plan, &mut [], &output_view).unwrap();
+    });
+    assert_eq!(writer_count(&retained), 0);
+    let image = pixels(&context, &output);
     assert_eq!(
         image, first,
         "cancellation did not replace retained screen contents"
@@ -435,37 +473,25 @@ fn missing_or_late_screen_writers_are_refused_before_encoding() {
         let device = context.device();
         let screen = color_texture(device, "unwritten screen", [SIZE, SIZE], OUTPUT);
         let source = AttachmentView::new(SCREEN, &screen).unwrap();
-        let source = if late {
-            source.with_retained_contents()
-        } else {
-            source
-        };
         let writer = ScreenWrite::new(&screen, wgpu::Color::WHITE);
-        let groups = if late {
-            vec![OperationsGroup {
-                before: None,
-                work: &writer,
-            }]
-        } else {
-            vec![]
-        };
         let (pass, target) = scene_pass(&rig);
+        let mut entries = vec![AuthoredEntry::Feature(&pass)];
+        if late {
+            entries.push(writer.entry());
+        }
         let output = output_texture(device).create_view(&wgpu::TextureViewDescriptor::default());
         let before = context.submission().submitted_serial();
-        let result = submit_frame(
-            &mut rig,
-            &context,
-            &FramePlan {
-                entries: worldrunner_render_post::FrameEntries::Declared(&[pass]),
-                views: &[target, source],
-                requested: &[],
-                operations: &groups,
-            },
-            &mut [],
-            &output,
-        );
-        assert_eq!(result, Err(FrameError::MissingProducer(SCREEN)));
-        assert_eq!(writer.calls.get(), 0);
+        let trace = worldrunner_render_post::entry_observation::observe(|| {
+            let result = submit_frame(
+                &mut rig,
+                &context,
+                &writer.plan(&entries, &[target, source]),
+                &mut [],
+                &output,
+            );
+            assert_eq!(result, Err(FrameError::MissingProducer(SCREEN)));
+        });
+        assert_eq!(writer_count(&trace), 0);
         assert_eq!(context.submission().submitted_serial(), before);
     }
 }
@@ -492,7 +518,6 @@ fn a_discarded_screen_is_refused_before_compositing() {
             entries: worldrunner_render_post::FrameEntries::Declared(&[producer, pass]),
             views: &[target, source],
             requested: &[],
-            operations: &[],
         },
         &mut [],
         &output,
@@ -541,26 +566,20 @@ fn replacing_the_screen_allocation_rebinds_the_named_source() {
         (wgpu::Color::WHITE, [255; 4]),
     ] {
         let screen = color_texture(device, "replacement screen", [SIZE, SIZE], OUTPUT);
-        let source = AttachmentView::new(SCREEN, &screen)
-            .unwrap()
-            .with_retained_contents();
+        let source = AttachmentView::new(SCREEN, &screen).unwrap();
         let writer = ScreenWrite::new(&screen, colour);
-        submit_frame(
-            &mut rig,
-            &context,
-            &FramePlan {
-                entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(
-                    &pass,
-                )),
-                views: &[target.clone(), source],
-                requested: &[],
-                operations: &[writer.before_composite()],
-            },
-            &mut [],
-            &output_view,
-        )
-        .unwrap();
-        assert_eq!(writer.calls.get(), 1);
+        let trace = worldrunner_render_post::entry_observation::observe(|| {
+            let entries = [writer.entry(), AuthoredEntry::Feature(&pass)];
+            submit_frame(
+                &mut rig,
+                &context,
+                &writer.plan(&entries, &[target.clone(), source]),
+                &mut [],
+                &output_view,
+            )
+            .unwrap();
+        });
+        assert_eq!(writer_count(&trace), 1);
         assert_eq!(
             pixel(&pixels(&context, &output), SIZE / 2, SIZE / 2),
             expected

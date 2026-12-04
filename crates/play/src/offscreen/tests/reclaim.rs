@@ -177,7 +177,7 @@ impl Room {
             .unwrap();
         let mut frame = self.device.1.begin(&self.device.0).unwrap();
         let admitted = operations.admit(&frame).unwrap();
-        admitted.encode(None, &mut frame).unwrap();
+        admitted.encode_authored(&mut frame).unwrap();
         frame.finish().submit().unwrap();
     }
 

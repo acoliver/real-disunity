@@ -251,6 +251,11 @@ pub enum RetainedEvent {
     Presented {
         frame: u64,
     },
+    /// An ordinary desktop frame was submitted offscreen while the surface was occluded.
+    /// It updates frame statistics without changing what is displayed or pickable.
+    RenderedOffscreen {
+        frame: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -311,7 +316,8 @@ pub struct RetainedHost {
     input_state: input::InputState,
     size: [u32; 2],
     exit: bool,
-    occluded: bool,
+    pub(crate) occluded: bool,
+    pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
@@ -333,6 +339,12 @@ impl RetainedHost {
             winit::window::WindowLevel::Normal
         };
         self
+    }
+
+    /// Keeps updates and drawing active at nonzero extent even while the window is occluded.
+    /// Disabled by default. Occluded frames are submitted without native presentation.
+    pub fn set_keep_drawing_while_occluded(&mut self, enabled: bool) {
+        self.keep_drawing_while_occluded = enabled;
     }
 
     /// Selects shader time independently of CPU edit generations.
@@ -598,10 +610,13 @@ impl RetainedHost {
         events
     }
 
-    /// Whether a frame can be drawn now: a scene is staged and the surface is visible and
-    /// nonempty. This is the condition under which [`Self::view`] returns a view.
+    pub(crate) fn visibility_allows_drawing(&self) -> bool {
+        !self.occluded || self.keep_drawing_while_occluded
+    }
+
+    /// Whether a staged scene has nonzero extent and visibility allows drawing.
     pub(crate) fn has_view_extent(&self) -> bool {
-        self.initial_scene.is_some() && !self.size.contains(&0) && !self.occluded
+        self.initial_scene.is_some() && !self.size.contains(&0) && self.visibility_allows_drawing()
     }
 
     pub fn view(&self) -> Result<Option<SceneView>, ViewerError> {

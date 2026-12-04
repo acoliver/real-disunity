@@ -78,7 +78,7 @@ fn producer(
         id("texture producer"),
         TypedWork::Compute {
             pipeline,
-            bindings: vec![bindings],
+            bindings: vec![(0, bindings)],
             workgroups: [2, 2, 1],
         },
     );

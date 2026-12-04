@@ -67,7 +67,7 @@ fn camera(host: &RetainedHost, continuity: CameraContinuity) -> RetainedUpdate {
 
 fn submit(renderer: &mut Renderer, host: &mut RetainedHost) {
     renderer.drain().unwrap();
-    assert!(renderer.render_retained(host).unwrap());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();
 }
 
@@ -75,7 +75,7 @@ fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, exec
     renderer.drain().unwrap();
     let ready = renderer
         .execution
-        .acquire(&renderer.context)
+        .acquire(&renderer.context, super::execution::SurfaceOutput::Drawable)
         .unwrap()
         .unwrap();
     renderer.publish_retained(host).unwrap();

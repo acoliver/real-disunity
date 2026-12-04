@@ -5,7 +5,7 @@ use super::{
 use crate::AttachmentLoad;
 use crate::plan_hash::PlanMap;
 
-type Cell = (AllocationKey, u32, u32, u8);
+pub(super) type Cell = (AllocationKey, u32, u32, u8);
 #[derive(Default)]
 pub(super) struct Versions(PlanMap<Cell, (Option<u32>, Option<u32>)>);
 
@@ -115,41 +115,17 @@ impl ResourceRegistry {
         accesses: &[ResourceUse],
         versions: &mut Versions,
     ) -> Result<(), ContractError> {
-        for (index, usage) in accesses.iter().enumerate() {
+        let mut hazards = super::texture_hazards::TextureHazards::new(device, accesses);
+        for usage in accesses {
             self.check_view(&usage.view)?;
             validate_usage(self, usage)?;
-            for previous in &accesses[..index] {
-                if previous.view.allocation == usage.view.allocation
-                    && previous.view.range.overlaps(&usage.view.range)
-                {
-                    validate_overlap(device, previous, usage)?;
-                }
-            }
+            hazards.check(usage)?;
         }
         for usage in accesses {
             validate_versions(self, usage, versions)?;
         }
         Ok(())
     }
-}
-
-pub(super) fn validate_overlap(
-    device: &wgpu::Device,
-    previous: &ResourceUse,
-    usage: &ResourceUse,
-) -> Result<(), ContractError> {
-    if previous.access != AccessMode::Read || usage.access != AccessMode::Read {
-        return Err(ContractError::Hazard(usage.view.allocation));
-    }
-    // GLES lacks read-only depth/stencil attachment transitions. The other
-    // supported rendering backends expose this capability unconditionally.
-    if device.adapter_info().backend == wgpu::Backend::Gl
-        && (previous.kind == UseKind::Attachment || usage.kind == UseKind::Attachment)
-        && previous.kind != usage.kind
-    {
-        return Err(ContractError::DepthSampling(usage.view.allocation));
-    }
-    Ok(())
 }
 
 pub(super) fn validate_usage(
@@ -212,7 +188,10 @@ pub(super) fn validate_versions(
     }
     Ok(())
 }
-fn aspect_cells(format: wgpu::TextureFormat, aspect: wgpu::TextureAspect) -> &'static [u8] {
+pub(super) fn aspect_cells(
+    format: wgpu::TextureFormat,
+    aspect: wgpu::TextureAspect,
+) -> &'static [u8] {
     match aspect {
         wgpu::TextureAspect::DepthOnly => &[1],
         wgpu::TextureAspect::StencilOnly => &[2],

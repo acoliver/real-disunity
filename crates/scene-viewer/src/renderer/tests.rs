@@ -201,7 +201,7 @@ fn present_retained(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         renderer.poll().unwrap();
-        if renderer.render_retained(host).unwrap() {
+        if renderer.render_retained(host).unwrap().is_some() {
             break;
         }
         assert!(Instant::now() < deadline, "retained frame timed out");
@@ -377,15 +377,18 @@ fn assert_deferred_recovery(
         queue.present(frame);
     }
     assert_eq!(presenter.configuration_generation(), generation);
-    for outcome in [
-        wgpu::CurrentSurfaceTexture::Timeout,
-        wgpu::CurrentSurfaceTexture::Occluded,
-    ] {
-        assert!(matches!(
-            presenter.handle_acquired(device, outcome).unwrap(),
-            AcquiredFrame::Skip
-        ));
-    }
+    assert!(matches!(
+        presenter
+            .handle_acquired(device, wgpu::CurrentSurfaceTexture::Timeout)
+            .unwrap(),
+        AcquiredFrame::Skip
+    ));
+    assert!(matches!(
+        presenter
+            .handle_acquired(device, wgpu::CurrentSurfaceTexture::Occluded)
+            .unwrap(),
+        AcquiredFrame::Occluded
+    ));
     assert!(matches!(
         presenter
             .handle_acquired(device, wgpu::CurrentSurfaceTexture::Outdated)

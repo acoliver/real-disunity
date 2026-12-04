@@ -836,3 +836,7 @@ mod stand_in_tests;
 #[cfg(test)]
 #[path = "gpu_player_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gpu_player_tests/authored_flush.rs"]
+pub(crate) mod authored_flush_tests;

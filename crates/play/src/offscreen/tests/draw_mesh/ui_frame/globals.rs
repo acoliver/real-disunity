@@ -382,7 +382,6 @@ fn authored_atlas(
         },
         views: &[],
         requested: &[],
-        operations: &[],
     };
     FrameRenderer::new(device)
         .encode_frozen(device, &mut encoder, &plan, &mut [])

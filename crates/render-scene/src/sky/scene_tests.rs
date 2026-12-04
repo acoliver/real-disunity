@@ -399,7 +399,7 @@ fn dome_texture_is_linear_and_uses_the_existing_scene_upload() {
 }
 
 pub(super) fn view() -> SceneView {
-    SceneView::orthographic_with_up(
+    SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, 0, 0],
             target_millimeters: [0, 1000, 0],
@@ -533,7 +533,7 @@ fn dome_longitudes_poles_and_camera_translation_use_scene_z_up() {
         ([0, 0, -1000], [0.0, 1.0, 0.0], [0, 0, 255]),
     ] {
         for eye in [[0, 0, 0], [3000, 4000, 5000]] {
-            let camera = SceneView::orthographic_with_up(
+            let camera = SceneView::orthographic(
                 CameraPose {
                     eye_millimeters: eye,
                     target_millimeters: std::array::from_fn(|i| eye[i] + direction[i]),

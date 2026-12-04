@@ -15,7 +15,7 @@ const LANDMARKS: [([f32; 3], [f32; 4], [u8; 4]); 3] = [
 ];
 
 fn view(viewport: Viewport) -> SceneView {
-    SceneView::orthographic_with_up(
+    SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, -10_000, 0],
             target_millimeters: [0, 0, 0],

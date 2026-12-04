@@ -1,18 +1,21 @@
 use worldrunner_world_simulation::ComponentHandle;
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, RenderTextureId};
+use worldrunner_world_simulation::graphics::{GraphicsSnapshot, PropertyValue, RenderTextureId};
 use worldrunner_world_simulation::presentation::Camera;
 
-use super::super::super::ordered_globals_gpu::set_last;
-use super::super::super::support::camera;
+use crate::offscreen::assets::Assets;
+use crate::player_textures::FIRST_PLAYER_TEXTURE;
+
+use super::super::super::assets::texture;
+use super::super::super::support::{camera, set_global_in_earlier_take, texture_slot};
 use super::super::{
     ARGB32, FRAGMENT, PassSpec, ResourceKind, SyntheticShader, WGSL, binding, no_cull, parameters,
     record, slot, synthetic_shader, target, variant,
 };
 use super::{
-    MESH, Mat4, OffscreenWork, PlayerKernels, RED, TargetRef, TextureRef, UiFrame, World, atlas_id,
-    draw_mesh, flat, flush_atlas, host, joined, left_half, material, plan, quad, stored, world,
+    Atlas, BLUE, GREEN, MESH, Mat4, OffscreenWork, PlayerKernels, RED, TargetRef, TextureRef,
+    UiFrame, World, atlas_id, draw, draw_mesh, flat, flush_atlas, host, joined, left_half,
+    material, plan, quad, stored, world,
 };
-use crate::offscreen::tests::draw_mesh::Meshes;
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 
@@ -82,16 +85,174 @@ fn new_camera(world: &mut World) -> ComponentHandle {
     )
 }
 
+const RESET: TextureRef = TextureRef::Asset(FIRST_PLAYER_TEXTURE);
+
+fn start_with_asset(world: &mut World) {
+    set_global_in_earlier_take(
+        world,
+        PropertyValue::Texture("_Last".into(), texture_slot(RESET)),
+    );
+}
+
+fn write_last(world: &mut World, texture: TextureRef) {
+    // Preserve every command, even when no draw separates the writes.
+    record(
+        world,
+        OffscreenWork::SetGlobal(PropertyValue::Texture(
+            "_Last".into(),
+            texture_slot(texture),
+        )),
+    );
+}
+
+fn cull(world: &mut World, camera: ComponentHandle, id: u64) {
+    record(
+        world,
+        OffscreenWork::Cull {
+            id,
+            camera,
+            culling_mask: u32::MAX,
+            planes: Vec::new(),
+            options: 0,
+        },
+    );
+}
+
+fn sample_atlas(
+    world: &mut World,
+    cameras: &[Option<ComponentHandle>],
+    asset_color: [u8; 4],
+) -> Atlas {
+    let sample = super::super::material(world, "ui_global", [1.; 4], [0.; 4]);
+    let sampler = Some(material(world, sample));
+    let draws = cameras.iter().zip(0_u16..).map(|(&camera, index)| {
+        let mut draw = quad(sampler, None, [2. * f32::from(index), 0., 2., 2.]);
+        draw.canvas_camera = camera;
+        draw
+    });
+    let (plan, layers) = plan(draws.collect());
+    let mut assets = stored([]);
+    assets.textures.insert(
+        FIRST_PLAYER_TEXTURE,
+        texture(4, true, asset_color.repeat(2)),
+    );
+    let atlas = draw(world, &plan, &layers, &assets);
+    assert!(
+        atlas.outcome.report.failures.is_empty(),
+        "{:?}",
+        atlas.outcome.report.examples
+    );
+    atlas
+}
+
 #[test]
-fn camera_canvas_samples_globals_at_its_last_draw_and_overlay_samples_at_frame_end() {
+fn camera_canvases_sample_the_frame_grab_before_reset() {
+    let mut world = world();
+    start_with_asset(&mut world);
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    let source = new_camera(&mut world);
+    let canvas = new_camera(&mut world);
+    let other = new_camera(&mut world);
+    cull(&mut world, source, 1);
+    write_last(&mut world, TextureRef::Render(red));
+    cull(&mut world, canvas, 2);
+    write_last(&mut world, RESET);
+    cull(&mut world, other, 3);
+
+    let atlas = sample_atlas(&mut world, &[Some(canvas), None, Some(other)], BLACK);
+    assert!(
+        atlas.is([2, 0, 2, 2], BLACK),
+        "overlay samples the reset asset"
+    );
+    assert_eq!(
+        atlas.at(0, 0),
+        RED,
+        "the grab precedes the canvas camera's cull"
+    );
+    assert!(atlas.is([0, 0, 2, 2], RED));
+    assert!(
+        atlas.is([4, 0, 2, 2], RED),
+        "both camera canvases sample the grab"
+    );
+}
+
+#[test]
+fn camera_canvas_samples_the_unrestored_frame_global() {
+    let mut world = world();
+    start_with_asset(&mut world);
+    let blue = filled(&mut world, [0., 0., 1., 1.]);
+    let camera = new_camera(&mut world);
+    write_last(&mut world, TextureRef::Render(blue));
+
+    let atlas = sample_atlas(&mut world, &[Some(camera), None], BLACK);
+    assert!(atlas.is([0, 0, 2, 2], BLUE), "camera canvas samples blue");
+    assert!(atlas.is([2, 0, 2, 2], BLUE), "overlay samples blue");
+}
+
+#[test]
+fn camera_canvas_keeps_an_unchanged_frame_start_global() {
+    let mut world = world();
+    start_with_asset(&mut world);
+    let camera = new_camera(&mut world);
+    cull(&mut world, camera, 1);
+
+    let atlas = sample_atlas(&mut world, &[Some(camera)], BLUE);
+    assert!(atlas.is([0, 0, 2, 2], BLUE));
+}
+
+#[test]
+fn camera_canvas_samples_the_last_different_value_after_a_reset() {
+    let mut world = world();
+    start_with_asset(&mut world);
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    let green = filled(&mut world, [0., 1., 0., 1.]);
+    let camera = new_camera(&mut world);
+    write_last(&mut world, TextureRef::Render(red));
+    write_last(&mut world, TextureRef::Render(green));
+    cull(&mut world, camera, 1);
+    write_last(&mut world, RESET);
+
+    let atlas = sample_atlas(&mut world, &[Some(camera), None], BLACK);
+    assert_eq!(
+        atlas.at(0, 0),
+        GREEN,
+        "green was the last value before the reset"
+    );
+    assert!(atlas.is([0, 0, 2, 2], GREEN));
+    assert!(atlas.is([2, 0, 2, 2], BLACK));
+}
+
+#[test]
+fn camera_canvas_uses_the_atlas_value_when_the_frame_started_unset() {
+    let mut world = world();
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    let camera = new_camera(&mut world);
+    let other = new_camera(&mut world);
+    cull(&mut world, camera, 1);
+    write_last(&mut world, TextureRef::Render(red));
+    cull(&mut world, other, 2);
+    write_last(&mut world, RESET);
+
+    let atlas = sample_atlas(&mut world, &[Some(camera), None], BLACK);
+    assert_eq!(
+        atlas.at(0, 0),
+        BLACK,
+        "black differs from the unset frame start"
+    );
+    assert!(atlas.is([0, 0, 4, 2], BLACK));
+}
+
+#[test]
+fn camera_canvas_overlay_and_unrendered_camera_sample_the_atlas_value() {
     let mut world = world();
     let red = filled(&mut world, [1., 0., 0., 1.]);
     let black = filled(&mut world, [0., 0., 0., 1.]);
+    let blue = filled(&mut world, [0., 0., 1., 1.]);
     let output = target(&mut world, ARGB32);
     let canvas_camera = new_camera(&mut world);
     let other_camera = new_camera(&mut world);
     let unrendered = new_camera(&mut world);
-    set_last(&mut world, TextureRef::Render(black));
+    write_last(&mut world, TextureRef::Render(black));
     record(
         &mut world,
         OffscreenWork::CameraRender {
@@ -109,10 +270,10 @@ fn camera_canvas_samples_globals_at_its_last_draw_and_overlay_samples_at_frame_e
             buffers: None,
         },
     );
-    set_last(&mut world, TextureRef::Render(red));
+    write_last(&mut world, TextureRef::Render(red));
     let paint = flat(&mut world, [1.; 4]);
     draw_mesh(&mut world, (MESH, Mat4::IDENTITY), paint, (0, -1));
-    set_last(&mut world, TextureRef::Render(black));
+    write_last(&mut world, TextureRef::Render(blue));
     record(
         &mut world,
         OffscreenWork::CameraRender {
@@ -149,21 +310,21 @@ fn assert_canvas_globals(width: u32, texels: &[[u8; 4]]) {
         (y..y + h).all(|row| (x..x + w).all(|column| at(column, row) == expected))
     };
     assert!(
-        is([2, 0, 2, 2], BLACK),
+        is([2, 0, 2, 2], BLUE),
         "overlay draw uses frame-end globals"
     );
     assert!(
-        is([4, 0, 2, 2], BLACK),
+        is([4, 0, 2, 2], BLUE),
         "unrendered camera uses frame-end globals"
     );
-    assert_eq!(at(0, 0), RED, "camera canvas uses globals at its last draw");
-    assert!(is([0, 0, 2, 2], RED));
+    assert_eq!(at(0, 0), BLUE, "camera canvas uses globals at the atlas");
+    assert!(is([0, 0, 2, 2], BLUE));
 }
 
 fn authored_atlas(
     frame: &UiFrame,
     snapshot: &GraphicsSnapshot,
-    meshes: &Meshes,
+    assets: &dyn Assets,
 ) -> (u32, Vec<[u8; 4]>) {
     use crate::offscreen::{FrameWork, Settling, ids};
     use worldrunner_render_scene::compositor::FrameRenderer;
@@ -176,7 +337,7 @@ fn authored_atlas(
         ui: Some(frame),
     };
     let (operations, report) = host
-        .frame(work, &frame.assets(meshes), Settling::Wait, &[])
+        .frame(work, &frame.assets(assets), Settling::Wait, &[])
         .unwrap();
     assert!(report.failures.is_empty(), "{:?}", report.examples);
     let mut operations = operations.unwrap();

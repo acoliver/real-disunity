@@ -196,14 +196,15 @@ impl Renderer {
         self.frame_time = time;
         self.presentation.scheduler.set_frame_time(time);
         self.prepare_camera_history(host);
-        self.encode_recipe_sample(host, &view, ready, (outputs.as_slice(), readiness.misses))
+        self.encode_recipe_sample(host, &view, ready, outputs.as_slice(), readiness.misses)
     }
     fn encode_recipe_sample(
         &mut self,
         host: &mut RetainedHost,
         view: &SceneView,
         ready: crate::renderer::execution::ReadyFrame,
-        (outputs, misses): (&[crate::CaptureOutput], ViewMisses),
+        outputs: &[crate::CaptureOutput],
+        misses: ViewMisses,
     ) -> Result<bool, ViewerError> {
         let mut image = Products::new(
             self.context.device(),

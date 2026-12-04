@@ -97,7 +97,7 @@ impl Mapper<'_> {
         index: usize,
         work: &OffscreenWork,
         selected: Option<(usize, ColorOutput)>,
-        globals: Option<&mut CanvasGlobals<'_>>,
+        mut globals: Option<&mut CanvasGlobals<'_>>,
     ) {
         if let OffscreenWork::Dispatch { bindings, .. } = work {
             self.dispatch(index, bindings);
@@ -119,6 +119,9 @@ impl Mapper<'_> {
             .built_by_kind
             .entry(kind(work).to_owned())
             .or_default() += 1;
+        if let (Some(globals), OffscreenWork::SetGlobal(value)) = (globals.as_deref_mut(), work) {
+            globals.observe_write(value, self.global_values());
+        }
         self.append_records(work, records, selected, globals);
     }
 

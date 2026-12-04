@@ -39,6 +39,7 @@ const READ: u64 = 7;
 
 pub(super) mod clip_rect;
 pub(super) mod globals;
+pub(super) mod screen_space;
 
 fn material(world: &World, id: MaterialId) -> UiMaterial {
     UiMaterial {

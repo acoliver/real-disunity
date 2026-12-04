@@ -16,7 +16,7 @@ use worldrunner_scene_viewer::entry_observation::{PassSlot, Record, Recording, W
 fn fixture(directory: &Path) -> std::path::PathBuf {
     let mut variant_code = Variant::new(
         &code(
-            r#"
+            r"
 @group(0) @binding(0) var input: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> output: array<u32>;
 @group(0) @binding(2) var image: texture_storage_2d<rgba8unorm, write>;
@@ -25,7 +25,7 @@ fn fixture(directory: &Path) -> std::path::PathBuf {
     let exact = all(marker == vec4<f32>(1., 0., 0., 1.));
     output[id.y * 4u + id.x] = select(0u, 37u, exact);
     textureStore(image, vec2<i32>(id.xy), vec4<f32>(0., f32(exact), 0., 1.));
-}"#,
+}",
         ),
         [2, 2, 1],
     );
@@ -137,9 +137,9 @@ fn assert_route(records: &[Record], split: bool) {
     .map(position);
     assert!(order.is_sorted());
     for record in draws.into_iter().chain(typed) {
-        let entry = match record.recording {
-            Recording::Draw { entry, .. } | Recording::Work { entry, .. } => entry,
-            _ => unreachable!(),
+        let (Recording::Draw { entry, .. } | Recording::Work { entry, .. }) = record.recording
+        else {
+            unreachable!();
         };
         assert!(entry.is_some_and(|entry| entry.slot() == PassSlot::GameProgram));
         assert_eq!(record.frame.status(), TransactionStatus::Submitted);

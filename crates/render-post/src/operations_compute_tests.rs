@@ -106,7 +106,7 @@ fn compute(device: &wgpu::Device, f: &Fixture, version: u32) -> TypedOperation {
         crate::contracts::RasterId::new(crate::StageId::new("scratch dispatch", 0), version),
         TypedWork::Compute {
             pipeline,
-            bindings: vec![group],
+            bindings: vec![(0, group)],
             workgroups: [1, 1, 1],
         },
     );

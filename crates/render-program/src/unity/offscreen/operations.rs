@@ -498,6 +498,42 @@ impl OffscreenOperations {
         &self.missing
     }
 
+    /// A packet containing only the work appended to a submission boundary.
+    pub fn empty_segment(
+        runtime: &crate::runtime::ProgramRuntime,
+        arena: &crate::runtime::ProgramArena,
+    ) -> Self {
+        Self {
+            device: runtime.device().clone(),
+            authority: runtime.authority().clone(),
+            lease: arena.lease(),
+            tracker: Tracker::new(arena.lease()),
+            operations: Vec::new(),
+            reads: Vec::new(),
+            exports: Vec::new(),
+            shares: Vec::new(),
+            missing: Vec::new(),
+            counts: DrawCounts::default(),
+            constants_use: ConstantsUse::default(),
+            planned_draws: 0,
+            taps: Vec::new(),
+            terminal: None,
+            terminal_image: None,
+            producer: None,
+            #[cfg(feature = "test-support")]
+            original_roster: None,
+        }
+    }
+
+    pub(super) fn append_tail(&mut self, operation: TypedOperation) {
+        self.operations.push(operation);
+        // Local tails have no paired producer contract. They are compiled with the packet.
+        #[cfg(feature = "test-support")]
+        {
+            self.original_roster = None;
+        }
+    }
+
     /// Hands the operations and their exports to a consumer that admits them on its own frame.
     /// Finish adapter-side reporting, readbacks and exports before handing off the packet.
     #[must_use]

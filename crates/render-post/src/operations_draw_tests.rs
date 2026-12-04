@@ -78,7 +78,7 @@ fn producer(
         id("texture producer"),
         TypedWork::Compute {
             pipeline,
-            bindings: vec![bindings],
+            bindings: vec![(0, bindings)],
             workgroups: [2, 2, 1],
         },
     );
@@ -125,7 +125,7 @@ fn consumer(
         })],
         depth: None,
         uses: vec![ResourceUse::read(source, UseKind::Sampled)],
-        bindings: vec![bindings],
+        bindings: vec![(0, bindings)],
     };
     TypedOperation::new(
         pass.id,

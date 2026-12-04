@@ -194,7 +194,7 @@ pub enum TypedWork {
     },
     Compute {
         pipeline: wgpu::ComputePipeline,
-        bindings: Vec<CheckedBindings>,
+        bindings: Vec<(u32, CheckedBindings)>,
         workgroups: [u32; 3],
     },
     CopyBuffer {
@@ -258,7 +258,9 @@ impl TypedOperation {
     }
     pub(super) fn bindings(&self) -> Vec<&CheckedBindings> {
         let mut result: Vec<_> = match &self.work {
-            TypedWork::Compute { bindings, .. } => bindings.iter().collect(),
+            TypedWork::Compute { bindings, .. } => {
+                bindings.iter().map(|(_, group)| group).collect()
+            }
             _ => self
                 .raster()
                 .map_or_else(Vec::new, |pass| pass.bindings.iter().collect()),
@@ -699,7 +701,7 @@ fn encode_compute(
     encoder: &mut wgpu::CommandEncoder,
     stamp: Option<&crate::timing::Stamp>,
     label: &str,
-    (pipeline, bindings): (&wgpu::ComputePipeline, &[CheckedBindings]),
+    (pipeline, bindings): (&wgpu::ComputePipeline, &[(u32, CheckedBindings)]),
     workgroups: [u32; 3],
 ) {
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -707,12 +709,8 @@ fn encode_compute(
         timestamp_writes: stamp.map(crate::timing::Stamp::compute),
     });
     pass.set_pipeline(pipeline);
-    for (index, binding) in bindings.iter().enumerate() {
-        pass.set_bind_group(
-            u32::try_from(index).expect("validated bind group count"),
-            binding.group(),
-            binding.dynamic_offsets(),
-        );
+    for (index, binding) in bindings {
+        pass.set_bind_group(*index, binding.group(), binding.dynamic_offsets());
     }
     pass.dispatch_workgroups(workgroups[0], workgroups[1], workgroups[2]);
 }

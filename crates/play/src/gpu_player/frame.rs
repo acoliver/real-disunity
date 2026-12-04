@@ -323,17 +323,17 @@ impl PlayerGpu {
         (reads, labels): Reads<'_>,
     ) -> Result<Finished, String> {
         let taps = operations.take_taps();
-        let mut frame = self
+        let frame = self
             .authority
             .begin(&self.device)
             .map_err(|error| error.to_string())?;
         let admitted = operations
             .admit(&frame)
             .map_err(|error| error.to_string())?;
-        admitted
-            .encode_authored(&mut frame)
+        let prepared = admitted
+            .prepare_authored(frame)
             .map_err(|error| error.to_string())?;
-        let submission = frame.finish().submit().map_err(|error| error.to_string())?;
+        let submission = prepared.submit().map_err(|error| error.to_string())?;
         self.offscreen.borrow_mut().frame_submitted();
         self.device
             .poll(wgpu::PollType::Wait {

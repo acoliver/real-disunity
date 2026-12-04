@@ -1,0 +1,113 @@
+//! Builds the typed tails on the ordinary segment's resource timeline, then submits the packet.
+
+use super::*;
+use crate::offscreen::compute::nonzero_words;
+
+impl OffscreenHost {
+    pub(super) fn submit(
+        &mut self,
+        operations: Option<OffscreenOperations>,
+        dispatch: Option<(&Prepared, usize)>,
+        probe: Option<&Probe>,
+        wanted: Option<Wanted>,
+    ) -> Result<Submitted, FlushError> {
+        if operations.is_none() && dispatch.is_none() && wanted.is_none() {
+            return Ok(Submitted::default());
+        }
+        let mut operations = operations.unwrap_or_else(|| self.empty_segment());
+        let before = probe.map(|probe| probe.record(&self.runtime, &mut operations));
+        if let Some((dispatch, ordinal)) = dispatch {
+            operations.dispatch(&mut self.runtime, dispatch.request(), ordinal_id(ordinal))?;
+        }
+        let read = wanted.map(|wanted| self.copy_for(wanted, &mut operations));
+        let submission = self.enqueue(operations)?;
+        Ok(Submitted {
+            before,
+            read,
+            submission: Some(submission),
+        })
+    }
+
+    fn empty_segment(&self) -> OffscreenOperations {
+        OffscreenOperations::empty_segment(&self.runtime, &self.arena)
+    }
+
+    fn enqueue(
+        &self,
+        operations: OffscreenOperations,
+    ) -> Result<wgpu::SubmissionIndex, FlushError> {
+        let frame = self
+            .runtime
+            .authority()
+            .begin(self.runtime.device())
+            .map_err(ProgramError::from)?;
+        let admitted = operations.admit(&frame)?;
+        let prepared = admitted.prepare_authored(frame)?;
+        Ok(prepared.submit().map_err(ProgramError::from)?)
+    }
+
+    fn copy_for(
+        &self,
+        wanted: Wanted,
+        operations: &mut OffscreenOperations,
+    ) -> Result<Copied, String> {
+        let handle = self
+            .state
+            .texture_handle(ids::render_texture(wanted.texture))
+            .ok_or(pixels::REFUSED_NO_TEXTURE)?;
+        let copy = operations
+            .read_runtime_texture(
+                &self.runtime,
+                handle,
+                "flush pixel readback",
+                u32::try_from(wanted.request).unwrap_or(u32::MAX),
+            )
+            .map_err(|error| match error {
+                OffscreenError::Program(error) => pixels::no_copy(&error),
+                other => other.to_string(),
+            })?;
+        Ok(Copied::new(wanted, copy))
+    }
+
+    /// The final submission copies every bound buffer. Only changed contents return to the host.
+    pub(super) fn read_back(
+        &mut self,
+        buffers: &GpuBuffers,
+        traces: &mut [DispatchTrace],
+    ) -> Result<Vec<BufferWrite>, FlushError> {
+        let bound: Vec<_> = buffers.bound().collect();
+        if bound.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut operations = self.empty_segment();
+        let mut pending = Vec::new();
+        for (ordinal, (id, handle, original)) in bound.into_iter().enumerate() {
+            let read =
+                operations.read_runtime_buffer(&self.runtime, handle, ordinal_id(ordinal))?;
+            pending.push((id, original, read));
+        }
+        let submission = self.enqueue(operations)?;
+        let mut writes = Vec::new();
+        for (id, original, read) in pending {
+            let bytes = read.resolve(submission.clone())?;
+            for trace in traces.iter_mut().filter(|trace| trace.outcome == "ran") {
+                for buffer in trace
+                    .buffers
+                    .iter_mut()
+                    .filter(|buffer| buffer.id == Some(id))
+                {
+                    buffer.nonzero_after = Some(nonzero_words(&bytes));
+                    trace.read_back = true;
+                }
+            }
+            if bytes != original {
+                writes.push(BufferWrite { id, bytes });
+            }
+        }
+        Ok(writes)
+    }
+}
+
+fn ordinal_id(ordinal: usize) -> u32 {
+    u32::try_from(ordinal).expect("bounded flush work")
+}

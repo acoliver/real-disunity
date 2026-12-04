@@ -68,6 +68,38 @@ impl CheckedBindings {
         buffers: &[BufferBinding],
         samplers: &[super::SamplerBinding],
     ) -> Result<Self, ContractError> {
+        Self::build_resources(device, registry, (textures, buffers, samplers), None)
+    }
+
+    /// Builds the group from checked resources against the pipeline's reflected layout.
+    /// Reflection may require a smaller minimum size than the bound buffer range.
+    pub fn build_reflected(
+        device: &wgpu::Device,
+        registry: &ResourceRegistry,
+        textures: &[TextureBinding],
+        buffers: &[BufferBinding],
+        samplers: &[super::SamplerBinding],
+        layout: &wgpu::BindGroupLayout,
+        entries: &[wgpu::BindGroupLayoutEntry],
+    ) -> Result<Self, ContractError> {
+        Self::build_resources(
+            device,
+            registry,
+            (textures, buffers, samplers),
+            Some((layout, entries)),
+        )
+    }
+
+    fn build_resources(
+        device: &wgpu::Device,
+        registry: &ResourceRegistry,
+        (textures, buffers, samplers): (
+            &[TextureBinding],
+            &[BufferBinding],
+            &[super::SamplerBinding],
+        ),
+        reflected: Option<(&wgpu::BindGroupLayout, &[wgpu::BindGroupLayoutEntry])>,
+    ) -> Result<Self, ContractError> {
         let mut layout_entries = texture_layouts(device, registry, textures)?;
         let mut sorted = buffers.to_vec();
         sorted.sort_by_key(|entry| entry.binding);
@@ -88,10 +120,16 @@ impl CheckedBindings {
         }
         check_buffer_limits(device, &sorted)?;
         super::samplers::append_layouts(device, &mut layout_entries, samplers)?;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("checked resource layout"),
-            entries: &layout_entries,
-        });
+        let layout = if let Some((layout, reflected)) = reflected {
+            check_reflected_layout(&layout_entries, reflected)?;
+            layout_entries = reflected.to_vec();
+            layout.clone()
+        } else {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("checked resource layout"),
+                entries: &layout_entries,
+            })
+        };
         let entries = binding_entries(textures, &sorted, samplers);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("checked resources"),
@@ -288,4 +326,36 @@ fn binding_entries<'a>(
         resource: wgpu::BindingResource::Sampler(&entry.sampler.sampler),
     }));
     entries
+}
+
+fn check_reflected_layout(
+    checked: &[wgpu::BindGroupLayoutEntry],
+    reflected: &[wgpu::BindGroupLayoutEntry],
+) -> Result<(), ContractError> {
+    if checked.len() != reflected.len()
+        || !checked.iter().all(|entry| {
+            reflected.iter().any(|reflected| {
+                let mut reflected = *reflected;
+                if let (
+                    wgpu::BindingType::Buffer {
+                        min_binding_size, ..
+                    },
+                    wgpu::BindingType::Buffer {
+                        min_binding_size: bound,
+                        ..
+                    },
+                ) = (&mut reflected.ty, entry.ty)
+                {
+                    if *min_binding_size > bound {
+                        return false;
+                    }
+                    *min_binding_size = bound;
+                }
+                reflected == *entry
+            })
+        })
+    {
+        return Err(ContractError::Pipeline);
+    }
+    Ok(())
 }

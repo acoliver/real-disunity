@@ -38,7 +38,7 @@ use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, 
 
 use super::adapter::{BuiltOperations, OffscreenAdapter, Settling, build, build_terminal};
 use super::assets::Assets;
-use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared, nonzero_words};
+use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared};
 use super::frame::{Adapted, ProducerSelection, Reclaimed, Report, is_test_render};
 use super::ids;
 use super::pass_notes;
@@ -54,6 +54,7 @@ use super::{AuthoredProducerRequest, FrameWork};
 
 mod parts;
 mod screen_view;
+mod submission;
 mod ui_read;
 
 pub use ui_read::UiRead;
@@ -522,8 +523,8 @@ impl OffscreenHost {
     /// Runs the work of `snapshot` to completion and returns the compute buffers it changed.
     ///
     /// # Errors
-    /// Fails when the records do not build together or the GPU refuses the work. Nothing is
-    /// written then.
+    /// Fails when the records do not build together or the GPU refuses the work. Earlier
+    /// enqueued parts still take effect; no CPU results from this flush are applied.
     pub fn flush(
         &mut self,
         snapshot: &GraphicsSnapshot,
@@ -646,7 +647,12 @@ impl OffscreenHost {
                 self.make_room_for_read(wanted, &mut adapted.report);
             }
             let submitted = Instant::now();
-            let result = self.submit(operations, prepared.as_ref(), probe.as_ref(), wanted)?;
+            let result = self.submit(
+                operations,
+                prepared.as_ref().zip(work),
+                probe.as_ref(),
+                wanted,
+            )?;
             adapted.report.phases.submit += submitted.elapsed();
             self.note_screen_written(wrote_screen);
             result.resolve(
@@ -853,101 +859,5 @@ impl OffscreenHost {
         // A read waits for its own submission, which follows every other, so it can wait now.
         self.adapter
             .make_room_for(&mut self.state, &mut self.runtime, bytes, Settling::Wait)
-    }
-
-    /// Records the operations, then the dispatch, then the copy a pixel read wants into one frame
-    /// and submits it. The probe's second read is recorded between the operations and the
-    /// dispatch.
-    fn submit(
-        &mut self,
-        operations: Option<OffscreenOperations>,
-        dispatch: Option<&Prepared>,
-        probe: Option<&Probe>,
-        wanted: Option<Wanted>,
-    ) -> Result<Submitted, FlushError> {
-        if operations.is_none() && dispatch.is_none() && wanted.is_none() {
-            return Ok(Submitted::default());
-        }
-        let authority = self.runtime.authority().clone();
-        let device = self.runtime.device().clone();
-        let mut frame = authority.begin(&device).map_err(ProgramError::from)?;
-        // The admitted operations stay alive until the frame is submitted.
-        let admitted = operations
-            .map(|operations| operations.admit(&frame))
-            .transpose()?;
-        if let Some(admitted) = &admitted {
-            admitted
-                .encode_authored(&mut frame)
-                .map_err(|error| OffscreenError::Unknown(error.to_string()))?;
-        }
-        let before = probe
-            .filter(|_| dispatch.is_some())
-            .map(|probe| probe.record(&self.runtime, &mut frame));
-        if let Some(dispatch) = dispatch {
-            self.runtime.dispatch(&mut frame, &dispatch.request())?;
-        }
-        let read = wanted.map(|wanted| self.copy_for(wanted, &mut frame));
-        let submission = frame.finish().submit().map_err(ProgramError::from)?;
-        Ok(Submitted {
-            before,
-            read,
-            submission: Some(submission),
-        })
-    }
-
-    /// Records the copy of the render texture a pixel read wants, after everything in `frame`.
-    fn copy_for(&self, wanted: Wanted, frame: &mut wgpu::CommandEncoder) -> Result<Copied, String> {
-        let handle = self
-            .state
-            .texture_handle(ids::render_texture(wanted.texture))
-            .ok_or(pixels::REFUSED_NO_TEXTURE)?;
-        let copy = self
-            .runtime
-            .read_texture(frame, handle)
-            .map_err(|error| pixels::no_copy(&error))?;
-        Ok(Copied::new(wanted, copy))
-    }
-
-    /// Copies every bound compute buffer back with one more submission, waits for it alone and
-    /// returns the buffers whose bytes changed.
-    fn read_back(
-        &mut self,
-        buffers: &GpuBuffers,
-        traces: &mut [DispatchTrace],
-    ) -> Result<Vec<BufferWrite>, FlushError> {
-        let bound: Vec<_> = buffers.bound().collect();
-        if bound.is_empty() {
-            return Ok(Vec::new());
-        }
-        let authority = self.runtime.authority().clone();
-        let device = self.runtime.device().clone();
-        let mut frame = authority.begin(&device).map_err(ProgramError::from)?;
-        let mut pending = Vec::new();
-        for (id, handle, original) in &bound {
-            pending.push((
-                *id,
-                *original,
-                self.runtime.read_buffer(&mut frame, *handle)?,
-            ));
-        }
-        let submission = frame.finish().submit().map_err(ProgramError::from)?;
-        let mut writes = Vec::new();
-        for (id, original, read) in pending {
-            let bytes = read.resolve(submission.clone())?;
-            for trace in traces.iter_mut().filter(|trace| trace.outcome == "ran") {
-                for buffer in trace
-                    .buffers
-                    .iter_mut()
-                    .filter(|buffer| buffer.id == Some(id))
-                {
-                    buffer.nonzero_after = Some(nonzero_words(&bytes));
-                    trace.read_back = true;
-                }
-            }
-            if bytes != original {
-                writes.push(BufferWrite { id, bytes });
-            }
-        }
-        Ok(writes)
     }
 }

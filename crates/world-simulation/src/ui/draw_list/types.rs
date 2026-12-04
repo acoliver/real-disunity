@@ -108,6 +108,8 @@ impl UiFlip {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiImageOptions {
     pub source: Option<UiRect>,
+    /// Blend from source colour to Rec. 709 luminance, in 0..=1.
+    pub desaturation: f32,
     /// Linear RGBA in destination BL/BR/TR/TL order. Flips only affect sampling.
     pub colors: [[f32; 4]; 4],
     pub flip: UiFlip,
@@ -119,6 +121,7 @@ impl Default for UiImageOptions {
     fn default() -> Self {
         Self {
             source: None,
+            desaturation: 0.,
             colors: [[1.; 4]; 4],
             flip: UiFlip::None,
             rotation_radians: 0.,
@@ -149,6 +152,8 @@ pub enum UiSliceCenter {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiNineSlice {
     pub source: Option<UiRect>,
+    /// Blend from source colour to Rec. 709 luminance, in 0..=1.
+    pub desaturation: f32,
     pub insets: UiInsets,
     pub scale: Vec2,
     pub mode: UiSliceMode,
@@ -160,6 +165,7 @@ impl Default for UiNineSlice {
     fn default() -> Self {
         Self {
             source: None,
+            desaturation: 0.,
             insets: UiInsets::default(),
             scale: Vec2::ONE,
             mode: UiSliceMode::Stretch,
@@ -245,4 +251,19 @@ impl Default for UiDrawLimits {
             max_characters: 4096,
         }
     }
+}
+
+/// A display-space blur, optionally composited through an image's alpha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiBackBuffer {
+    /// Mask source in texels. A positive placeholder rectangle is allowed without a mask.
+    pub source: UiRect,
+    /// Physical-pixel radius, already multiplied by the horizontal UI scale and rounded.
+    pub radius_px: f32,
+    /// Linear straight-alpha tint.
+    pub tint: [f32; 4],
+    /// UI scale (1 at authored size), used for mask borders and blur resolution.
+    pub scale: Vec2,
+    pub insets: UiInsets,
+    pub desaturation: f32,
 }

@@ -234,6 +234,7 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
                 &pipeline,
                 [SIZE, SIZE],
                 None,
+                staged.overlay_range(),
                 #[cfg(all(feature = "test-support", target_os = "linux"))]
                 None,
             )

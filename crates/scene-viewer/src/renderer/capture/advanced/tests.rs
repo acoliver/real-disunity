@@ -54,7 +54,7 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let serial = authority.submitted_serial();
 
     assert!(!renderer.render_retained(&mut host).unwrap());

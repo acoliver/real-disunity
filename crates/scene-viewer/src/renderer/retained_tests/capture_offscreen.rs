@@ -20,7 +20,7 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let id = host
         .request_capture_recipe(
             0,
@@ -79,7 +79,7 @@ fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     host.request_capture_recipe(
         0,
         RetainedCaptureRecipe::new(

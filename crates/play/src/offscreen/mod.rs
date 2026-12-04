@@ -19,7 +19,7 @@
 //!    stored textures the managed engine holds ([`Assets`]) and maps the snapshot
 //!    ([`frame::adapt`]) onto an `OffscreenFrame`, with a [`Report`] of what it left out.
 //! 3. [`build`] turns the frame into `OffscreenOperations`; `admit` and
-//!    `SceneGpu::admit_offscreen` then take them as render-program documents.
+//!    `SceneGpu::offer_program_entries` then take them as render-program documents.
 //!
 //! A flush also answers the world's pixel reads in place among the work (see the `pixels` module).
 //!

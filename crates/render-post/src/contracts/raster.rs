@@ -336,7 +336,7 @@ impl StockPass {
         match self {
             Self::Raster(pass) => pass.id,
             Self::Compute(pass) => pass.id,
-            Self::Program(pass) => pass.id(),
+            Self::Program(_) => unreachable!("test stock identity"),
         }
     }
 }
@@ -366,14 +366,22 @@ impl StockRaster {
     pub(crate) fn encode_program(
         &self,
         index: usize,
-        context: &crate::DrawContext,
+        (operation, context): (&super::TypedOperation, &crate::DrawContext),
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
+        #[cfg(feature = "test-support")] trace: Option<&mut super::ProgramTrace<'_>>,
     ) {
         let StockPass::Program(pass) = &self.passes[index] else {
             unreachable!("declared feature")
         };
-        pass.encode(context, encoder, stamp);
+        pass.encode(
+            operation,
+            context,
+            encoder,
+            stamp,
+            #[cfg(feature = "test-support")]
+            trace,
+        );
     }
 
     /// What each pass samples, at the pass's index in the frame's passes.

@@ -104,6 +104,13 @@ impl<F: StageFactory> PostChain<F> {
     ) -> Result<(), crate::FrameError> {
         let timing = self.timing_state();
         let mut groups = crate::frame::OperationsSchedule::new(passes, plan.operations);
+        #[cfg(feature = "test-support")]
+        let mut trace = match plan.entries {
+            crate::FrameEntries::Mixed { imports, .. } => imports
+                .original_packet
+                .and_then(|packet| crate::contracts::ProgramTrace::begin(packet, encoder)),
+            crate::FrameEntries::Declared(_) => None,
+        };
         for (index, work) in plan.entries.ordered().enumerate() {
             let entry = work.entry();
             if completed.contains(&entry) {
@@ -112,9 +119,19 @@ impl<F: StageFactory> PostChain<F> {
             groups.encode_before(index, &timing, encoder)?;
             let stamp = self.stamp(crate::PassId::Geometry(entry));
             let context = crate::DrawContext::new(entry);
-            let crate::AuthoredEntry::Feature(declaration) = work else {
-                raster.encode_program(index, &context, encoder, stamp.as_ref());
-                continue;
+            let declaration = match work {
+                crate::AuthoredEntry::Feature(declaration) => declaration,
+                crate::AuthoredEntry::Program { operation, .. } => {
+                    raster.encode_program(
+                        index,
+                        (operation, &context),
+                        encoder,
+                        stamp.as_ref(),
+                        #[cfg(feature = "test-support")]
+                        trace.as_mut(),
+                    );
+                    continue;
+                }
             };
             if declaration.compute.is_some() {
                 raster.encode_stock_compute(index, entry, encoder, stamp.as_ref(), |pass| {
@@ -122,62 +139,83 @@ impl<F: StageFactory> PostChain<F> {
                 })?;
                 continue;
             }
-            #[cfg(feature = "test-support")]
-            crate::entry_observation::record(crate::entry_observation::Recording::Entry(
-                context.entry,
-            ));
-            #[cfg(feature = "test-support")]
-            raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |mut draw| {
-                for feature in borrowed.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature.prepared.draw_stock(&context, draw.reborrow());
-                }
-                for feature in self.features.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature
-                        .prepared
-                        .as_ref()
-                        .expect("validated feature build")
-                        .draw(&context, draw.pass_mut());
-                }
-            })?;
-            #[cfg(not(feature = "test-support"))]
-            raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |pass| {
-                for feature in borrowed.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature.prepared.draw(&context, pass);
-                }
-                for feature in self.features.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature
-                        .prepared
-                        .as_ref()
-                        .expect("validated feature build")
-                        .draw(&context, pass);
-                }
-            })?;
+            self.record_feature_raster(
+                (index, &context),
+                raster,
+                encoder,
+                stamp.as_ref(),
+                borrowed,
+            )?;
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(trace) = trace {
+            trace.finish();
         }
         groups.encode_rest(&timing, encoder)
+    }
+
+    fn record_feature_raster(
+        &self,
+        (index, context): (usize, &crate::DrawContext),
+        raster: &crate::contracts::StockRaster,
+        encoder: &mut wgpu::CommandEncoder,
+        stamp: Option<&crate::timing::Stamp>,
+        borrowed: &[crate::BorrowedFeature<'_>],
+    ) -> Result<(), crate::FrameError> {
+        let entry = context.entry;
+        #[cfg(feature = "test-support")]
+        crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
+        #[cfg(feature = "test-support")]
+        raster.encode_stock_pass(index, entry, encoder, stamp, |mut draw| {
+            for feature in borrowed.iter().filter(|feature| {
+                feature
+                    .declaration
+                    .passes
+                    .iter()
+                    .any(|pass| pass.entry() == entry)
+            }) {
+                feature.prepared.draw_stock(context, draw.reborrow());
+            }
+            for feature in self.features.iter().filter(|feature| {
+                feature
+                    .declaration
+                    .passes
+                    .iter()
+                    .any(|pass| pass.entry() == entry)
+            }) {
+                feature
+                    .prepared
+                    .as_ref()
+                    .expect("validated feature build")
+                    .draw(context, draw.pass_mut());
+            }
+        })?;
+        #[cfg(not(feature = "test-support"))]
+        raster.encode_stock_pass(index, entry, encoder, stamp, |pass| {
+            for feature in borrowed.iter().filter(|feature| {
+                feature
+                    .declaration
+                    .passes
+                    .iter()
+                    .any(|pass| pass.entry() == entry)
+            }) {
+                feature.prepared.draw(context, pass);
+            }
+            for feature in self.features.iter().filter(|feature| {
+                feature
+                    .declaration
+                    .passes
+                    .iter()
+                    .any(|pass| pass.entry() == entry)
+            }) {
+                feature
+                    .prepared
+                    .as_ref()
+                    .expect("validated feature build")
+                    .draw(context, pass);
+            }
+        })?;
+        Ok(())
     }
 
     fn finish_feature_draws(

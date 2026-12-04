@@ -70,7 +70,7 @@ fn a_screen_the_handed_operations_wrote_replaces_the_stock_scene_and_the_ui_draw
 
     run.host_mut()
         .show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     let before = authority.submitted_serial();
     let mut submitted = false;
     let shown = super::capture_with(&mut run, &events, |run| {
@@ -114,8 +114,8 @@ fn a_screen_whose_writer_was_replaced_before_any_frame_took_it_is_not_shown() {
 
     run.host_mut()
         .show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    run.host_mut().admit_offscreen(dropped);
-    run.host_mut().admit_offscreen(replacement);
+    run.host_mut().offer_program_entries(dropped);
+    run.host_mut().offer_program_entries(replacement);
     let shown = super::capture(&mut run, &events).1;
     let later = super::capture(&mut run, &events).1;
     run.shutdown().unwrap();
@@ -141,7 +141,7 @@ fn a_new_allocation_starts_without_contents_and_shows_the_stock_scene() {
     let baseline = super::capture(&mut run, &events).1;
     run.host_mut()
         .show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     assert!(all(&super::capture(&mut run, &events).1, YELLOW));
 
     let resized = GameScreen::new(blank(&device, 16), false).unwrap();
@@ -167,7 +167,7 @@ fn a_screen_the_handed_operations_did_not_export_is_not_marked_written() {
 
     run.host_mut()
         .show_game_screen(Some(GameScreen::new(unwritten, false).unwrap()));
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     let shown = super::capture(&mut run, &events).1;
     let later = super::capture(&mut run, &events).1;
     run.shutdown().unwrap();
@@ -192,7 +192,7 @@ fn work_exporting_a_withdrawn_screen_runs_in_a_stock_frame() {
     run.host_mut()
         .show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
     run.host_mut().show_game_screen(None);
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     let shown = super::capture(&mut run, &events).1;
     run.shutdown().unwrap();
 
@@ -274,7 +274,7 @@ fn an_ordinary_frame_that_shows_the_screen_is_one_submission_and_no_readback() {
     let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
     run.host_mut()
         .show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
 
     for frame in 0..3 {
         let before = authority.submitted_serial();

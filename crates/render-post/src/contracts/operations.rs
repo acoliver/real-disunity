@@ -1,5 +1,5 @@
 #[cfg(feature = "test-support")]
-mod native_trace;
+pub(crate) mod native_trace;
 #[cfg(feature = "test-support")]
 pub use native_trace::{
     NativeDrawCommand, NativeOperationKind, NativeOperationRow, NativeTextureBufferCopy,
@@ -540,24 +540,17 @@ impl TypedOperation {
     }
 }
 pub(super) struct ProgramEntry {
-    operation: TypedOperation,
     staging: Option<wgpu::Buffer>,
     accesses: super::operation_validation::Accesses,
 }
 
 impl ProgramEntry {
-    #[cfg(test)]
-    pub(super) fn id(&self) -> RasterId {
-        self.operation.id
-    }
-
     pub(super) fn new(
         device: &wgpu::Device,
         operation: &TypedOperation,
         accesses: super::operation_validation::Accesses,
     ) -> Self {
         Self {
-            operation: operation.clone(),
             staging: stage_upload(device, operation),
             accesses,
         }
@@ -592,18 +585,32 @@ impl ProgramEntry {
 
     pub(super) fn encode(
         &self,
+        operation: &TypedOperation,
         context: &crate::DrawContext,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
+        #[cfg(feature = "test-support")] trace: Option<&mut native_trace::ProgramTrace<'_>>,
     ) {
         let label = crate::PassId::Geometry(context.entry).encoder_label();
-        self.operation.encode(
+        #[cfg(feature = "test-support")]
+        let emission = trace.as_ref().and_then(|trace| trace.before(encoder));
+        operation.encode(
             encoder,
             self.staging.as_ref(),
             stamp,
             (label.as_ref(), Some(context)),
             &mut |_, _| unreachable!("validated typed work"),
         );
+        #[cfg(feature = "test-support")]
+        if let Some(trace) = trace {
+            trace.after(
+                operation,
+                &self.accesses,
+                self.staging.as_ref(),
+                emission,
+                encoder,
+            );
+        }
     }
 }
 

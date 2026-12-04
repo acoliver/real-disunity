@@ -60,7 +60,7 @@ fn frame(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer, index: us
     );
     let passes = plan_trace::take()
         .into_iter()
-        .flat_map(|plan| plan.entries.declared().into_owned())
+        .flat_map(|plan| plan.passes)
         .collect();
     Frame {
         passes,

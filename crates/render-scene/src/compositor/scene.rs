@@ -203,7 +203,7 @@ fn validate_effects(
 ///     device,
 ///     encoder,
 ///     PassPlan { passes: &passes, views: &views },
-///     offscreen.as_ref().map(|work| work as &dyn FrameOperations),
+///     offscreen.as_ref(),
 ///     &mut [
 ///         BorrowedFeature { declaration, prepared: &mut stock },
 ///         BorrowedFeature { declaration: caller_declaration, prepared: &mut caller },
@@ -239,11 +239,8 @@ impl StockSceneFeature<'_> {
     }
 
     /// Takes the admitted offscreen work retained during preparation, at most once.
-    /// Keep it alive and pass its `FrameOperations` reference as the head of
-    /// [`FrameRenderer::encode_frame`]; it is not included in [`Self::plan`].
-    /// Retaining or taking this work does not encode it. A `None` head still records the
-    /// stock draws without refreshing their offscreen inputs. Forward any returned work
-    /// on the preparation encoder before the stock passes, or abandon the frame.
+    /// Keep it alive through [`FrameRenderer::encode_frame`], which authors its entries ahead
+    /// of stock passes. Use the encoder on which the work was prepared.
     #[must_use]
     pub fn take_offscreen_operations(
         &mut self,

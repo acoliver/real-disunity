@@ -4,7 +4,7 @@
 //! texture it exports. An export is checked against what the operations wrote: a cell no
 //! operation wrote has nothing for a scene pass to read.
 
-use worldrunner_render_post::{OperationsOutput, ResourceRef};
+use worldrunner_render_post::ResourceRef;
 
 use crate::ids::TextureId;
 use crate::offscreen::Export;
@@ -18,12 +18,12 @@ impl OffscreenOperations {
     pub fn exports(&self, resource: ResourceRef) -> bool {
         self.exports
             .iter()
-            .any(|export| export.output.resource == resource)
+            .any(|export| export.resource == resource)
     }
 
     /// Names one mip and layer of a texture of the frame, which the operations write, as
-    /// `resource` in the frame plan. The admitted work reports it as an output
-    /// (`FrameOperations::produces`), so a scene pass the plan places after the work may sample it.
+    /// `resource` for the consumer choosing which screen to present. The frame compiler checks
+    /// the physical producer at the consumer entry.
     ///
     /// # Errors
     /// Fails when the texture is not one the frame uses, has no such mip and layer, or the
@@ -71,14 +71,7 @@ impl OffscreenOperations {
             .primary_texture(texture)
             .ok_or(OffscreenError::UnknownTexture(texture))?
             .clone();
-        self.exports.push(Export {
-            output: OperationsOutput::new(
-                resource,
-                imported.format,
-                imported.size.map(|side| (side >> mip).max(1)),
-            ),
-            texture,
-        });
+        self.exports.push(Export { resource, texture });
         Ok(())
     }
 }

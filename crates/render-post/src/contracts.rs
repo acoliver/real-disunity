@@ -18,6 +18,8 @@ mod buffers;
 mod declared_texture;
 mod operation_validation;
 mod operations;
+#[cfg(feature = "test-support")]
+pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;
 mod registry;
 pub use declared_texture::DeclaredTexture;

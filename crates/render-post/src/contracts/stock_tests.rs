@@ -111,6 +111,7 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
                 imports: ProgramImports {
                     registry: &registry,
                     final_reads: &[],
+                    original_packet: None,
                 },
             },
             &views,

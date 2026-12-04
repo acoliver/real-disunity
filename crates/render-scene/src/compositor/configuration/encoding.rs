@@ -227,9 +227,7 @@ impl FrameEncoding<'_> {
                 passes: &passes,
                 views: &views,
             },
-            offscreen
-                .as_ref()
-                .map(|work| work as &dyn worldrunner_render_post::FrameOperations),
+            offscreen.as_ref(),
             &mut [BorrowedFeature {
                 declaration,
                 prepared: &mut stock,

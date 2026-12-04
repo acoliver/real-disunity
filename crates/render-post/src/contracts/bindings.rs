@@ -86,6 +86,8 @@ fn covered(uses: &[ResourceUse], view: &CheckedView, kind: UseKind, access: Acce
             cell.mips = mip..mip + 1;
             cell.layers = layer..layer + 1;
             uses.iter().any(|usage| {
+                #[cfg(debug_assertions)]
+                super::texture_validation_test_support::probe();
                 usage.view.allocation == view.allocation
                     && usage.view.range.contains(&cell)
                     && usage.kind == kind

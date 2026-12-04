@@ -24,6 +24,9 @@ mod raster;
 mod registry;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod texture_validation_test_support;
 mod transfers;
 mod validation;
 

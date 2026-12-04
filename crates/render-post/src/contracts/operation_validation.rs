@@ -149,6 +149,8 @@ fn validate_textures(
         registry.check_view(&usage.view)?;
         super::validation::validate_usage(registry, usage)?;
         for previous in &accesses[..index] {
+            #[cfg(debug_assertions)]
+            super::texture_validation_test_support::probe();
             if previous.view.allocation == usage.view.allocation
                 && previous.view.range.overlaps(&usage.view.range)
             {

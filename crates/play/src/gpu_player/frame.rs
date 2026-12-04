@@ -331,7 +331,7 @@ impl PlayerGpu {
             .admit(&frame)
             .map_err(|error| error.to_string())?;
         admitted
-            .encode(None, &mut frame)
+            .encode_authored(&mut frame)
             .map_err(|error| error.to_string())?;
         let submission = frame.finish().submit().map_err(|error| error.to_string())?;
         self.offscreen.borrow_mut().frame_submitted();

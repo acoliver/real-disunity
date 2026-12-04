@@ -104,7 +104,7 @@ fn a_cancelled_frame_leaves_the_target_the_counters_and_the_arena_as_they_were()
     let authority = rig.gpu.authority.clone();
     let mut encoder = authority.begin(&rig.gpu.device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
-    admitted.encode(None, &mut encoder).unwrap();
+    admitted.encode_authored(&mut encoder).unwrap();
     // The frame holds the arena while it is being recorded.
     assert_eq!(
         rig.arena.retire().unwrap_err(),

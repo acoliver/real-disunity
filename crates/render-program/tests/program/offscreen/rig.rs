@@ -93,7 +93,7 @@ impl Rig {
         let authority = self.gpu.authority.clone();
         let mut encoder = authority.begin(&self.gpu.device).unwrap();
         let admitted = operations.admit(&encoder)?;
-        admitted.encode(None, &mut encoder)?;
+        admitted.encode_authored(&mut encoder)?;
         encoder.finish().submit().unwrap();
         Ok(pending
             .into_iter()

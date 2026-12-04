@@ -877,8 +877,8 @@ impl OffscreenHost {
             .transpose()?;
         if let Some(admitted) = &admitted {
             admitted
-                .encode(None, &mut frame)
-                .map_err(OffscreenError::from)?;
+                .encode_authored(&mut frame)
+                .map_err(|error| OffscreenError::Unknown(error.to_string()))?;
         }
         let before = probe
             .filter(|_| dispatch.is_some())

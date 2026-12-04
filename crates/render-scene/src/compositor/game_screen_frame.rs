@@ -12,7 +12,7 @@
 use super::game_screen_sampling::GameScreenSampling;
 #[cfg(feature = "test-support")]
 use super::game_screen_sampling::SamplingRefusal;
-use super::offscreen::take_offscreen;
+use super::offscreen::{AuthoredProgram, take_offscreen};
 use super::{FrameRenderer, GameScreenComposite};
 use crate::draw::SceneGpu;
 #[cfg(feature = "test-support")]
@@ -21,7 +21,7 @@ use std::{cell::RefCell, rc::Rc};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, BuildContext, FeatureDeclaration, FrameError, FrameFeature,
-    FramePlan, OperationsGroup, PassDeclaration, PassEntry, PassSlot, PreparedFeature, ResourceRef,
+    FramePlan, PassDeclaration, PassEntry, PassSlot, PreparedFeature, ResourceRef,
 };
 
 const ENTRY: PassEntry = PassEntry::new(PassSlot::Opaque);
@@ -139,21 +139,8 @@ pub(super) fn encode_game_screen(
         ));
     }
     renderer.prepare_scene_inputs(device, scene);
-    let group = offscreen.as_ref().map(|work| OperationsGroup {
-        before: Some(ENTRY),
-        work,
-    });
     let mut screen_view = AttachmentView::new(pass.resource, screen)?;
-    // Exported views must be marked retained. The plan only makes their contents
-    // readable after the group that produces them, including on the first write.
-    if retained
-        || group.as_ref().is_some_and(|g| {
-            g.work
-                .produces()
-                .iter()
-                .any(|out| out.resource == pass.resource)
-        })
-    {
+    if retained {
         screen_view = screen_view.with_retained_contents();
     }
     #[cfg(feature = "test-support")]
@@ -163,14 +150,16 @@ pub(super) fn encode_game_screen(
     let mut opaque = PassDeclaration::new(PassSlot::Opaque);
     opaque.color = Some(renderer.color_attachment(color.resource(), color));
     let views = [color.clone(), screen_view];
+    let passes = std::slice::from_ref(&opaque);
+    let program = AuthoredProgram::new(offscreen.as_ref(), passes);
     let result = renderer.encode_frozen(
         device,
         encoder,
         &FramePlan {
-            passes: std::slice::from_ref(&opaque),
+            entries: program.order(passes),
             views: &views,
             requested: &[],
-            operations: group.as_slice(),
+            operations: &[],
         },
         &mut [BorrowedFeature {
             declaration: pass.declaration.clone(),

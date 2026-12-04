@@ -44,6 +44,6 @@ pub(super) fn encode_frozen_plan(
     features: &mut [BorrowedFeature<'_>],
 ) -> Result<(), FrameError> {
     #[cfg(test)]
-    plan_trace::record(false, plan.passes, features, plan.operations);
+    plan_trace::record(false, &plan.entries.declared(), features, plan.operations);
     chain.encode_frozen(device, encoder, plan, features)
 }

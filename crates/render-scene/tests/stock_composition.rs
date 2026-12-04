@@ -248,7 +248,7 @@ impl Frame {
             *uniform,
         )?;
         let plan = stock.plan();
-        let (mut passes, mut views) = (plan.passes.to_vec(), plan.views.to_vec());
+        let (mut passes, mut views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
         let (pass, view) = Sampler::pass(&self.caller);
         passes.push(pass);
         views.push(view);
@@ -427,7 +427,8 @@ impl Frame {
 }
 
 fn prepass_depth_of(plan: &FramePlan<'_>) -> ResourceRef {
-    plan.passes
+    plan.entries
+        .declared()
         .iter()
         .find(|pass| pass.entry() == PassEntry::new(PassSlot::DepthNormalPrepass))
         .and_then(|pass| pass.depth.as_ref())
@@ -437,7 +438,7 @@ fn prepass_depth_of(plan: &FramePlan<'_>) -> ResourceRef {
 
 fn empty_plan() -> FramePlan<'static> {
     FramePlan {
-        passes: &[],
+        entries: worldrunner_render_post::FrameEntries::Declared(&[]),
         views: &[],
         requested: &[],
         operations: &[],
@@ -638,7 +639,9 @@ impl Contribution {
 
     fn plan(&self) -> FramePlan<'_> {
         FramePlan {
-            passes: std::slice::from_ref(&self.pass),
+            entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(
+                &self.pass,
+            )),
             views: std::slice::from_ref(&self.view),
             requested: &[],
             operations: &[],
@@ -755,7 +758,8 @@ fn gpu_a_prefix_contribution_is_encoded_with_the_prefix_and_found_completed_by_t
                 uniform,
             )?;
             let plan = stock.plan();
-            let (mut passes, mut views) = (plan.passes.to_vec(), plan.views.to_vec());
+            let (mut passes, mut views) =
+                (plan.entries.declared().into_owned(), plan.views.to_vec());
             passes.push(contribution.pass.clone());
             views.push(contribution.view.clone());
             let (declaration, stock_frame) = (stock.declaration(), stock.frame());

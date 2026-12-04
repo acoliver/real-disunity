@@ -207,7 +207,7 @@ fn a_positioned_group_is_timed_between_the_passes_around_it() {
             &device,
             &mut encoder,
             &FramePlan {
-                passes: &[first_pass, second_pass],
+                entries: crate::FrameEntries::Declared(&[first_pass, second_pass]),
                 views: &[first_view, second_view],
                 requested: &[],
                 operations: &[OperationsGroup {

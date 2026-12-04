@@ -324,7 +324,7 @@ Lit objects, foliage and impostors draw through `render-program` in the forward 
 
 ## Player offscreen operations
 
-`SceneGpu::admit_offscreen` carries an `AdmittedOffscreen` from
+`SceneGpu::offer_program_entries` carries an `AdmittedOffscreen` from
 `worldrunner-render-program` into the next frame encoded with this scene:
 camera renders into render textures, `Graphics.Blit` material passes and texture
 copies, already checked by the render-post executor's contract as
@@ -1102,7 +1102,7 @@ retained settings publication, including removal and consumer changes.
 
 ## Composing with the stock scene
 
-A caller outside the crate can draw its own passes around the stock scene and read what the stock scene produced. `compositor::prepare_stock_scene` takes the inputs `FrameEncoding::encode_scene` takes and returns a `StockSceneFeature`, an opaque `PreparedFeature` with `declaration()`, `plan()` and `frame()`. Clone the plan's passes and views, append the caller's own, save the declaration and frame uniform, then take `stock.take_offscreen_operations()`. Keep that owned work alive through encoding and pass `offscreen.as_ref().map(|work| work as &dyn FrameOperations)` as the head of `FrameRenderer::encode_frame`, with `FrameInput { uniform, shadow: None }` as its input and `PassPlan { passes, views }` over the extended lists as its plan. Borrow the stock feature mutably in a `BorrowedFeature` beside the caller's features for that call. The offscreen work is separate from `plan()` and can be taken only once; the executor records admitted camera, blit and copy work before the stock passes in the same frame. `encode_scene` follows this path with no caller additions. The feature owns the pipelines it selected and holds the scene exclusively until it is dropped, with no borrow of the renderer.
+A caller outside the crate can draw its own passes around the stock scene and read what the stock scene produced. `compositor::prepare_stock_scene` takes the inputs `FrameEncoding::encode_scene` takes and returns a `StockSceneFeature`, an opaque `PreparedFeature` with `declaration()`, `plan()` and `frame()`. Clone the plan's passes and views, append the caller's own, save the declaration and frame uniform, then take `stock.take_offscreen_operations()`. Keep that owned work alive through encoding and pass `offscreen.as_ref()` as the authored program input of `FrameRenderer::encode_frame`, with `FrameInput { uniform, shadow: None }` as its input and `PassPlan { passes, views }` over the extended lists as its plan. Borrow the stock feature mutably in a `BorrowedFeature` beside the caller's features for that call. The offscreen work is separate from `plan()` and can be taken only once; the executor records each admitted camera, blit and copy entry before the stock passes in the same frame. `encode_scene` follows this path with no caller additions. The feature owns the pipelines it selected and holds the scene exclusively until it is dropped, with no borrow of the renderer.
 
 Retaining or taking admitted offscreen work does not execute it. A `None` head in `encode_frame` records the stock draws without refreshing their offscreen inputs. Forward any returned work on the preparation encoder before the stock passes, or abandon the frame. The omission characterizations in `src/draw/tests/program_frame/offscreen/composition/omission.rs` cover both leaving work in the feature and taking it without forwarding; the parent test keeps the forwarded pixel, pass-order and single-submission control.
 

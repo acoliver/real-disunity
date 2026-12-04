@@ -159,7 +159,7 @@ fn offscreen_work_handed_to_the_host_runs_in_the_next_rendered_frame() {
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
 
     let before = authority.submitted_serial();
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     render_frame(&mut host, &mut renderer);
     renderer.drain().unwrap();
     assert!(
@@ -189,7 +189,7 @@ fn queued_fitting_disable_recovers_pending_offscreen_packet_without_readmission(
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     assert!(matches!(
         renderer.render_retained(&mut host),
         Err(crate::ViewerError::UnsupportedScene(
@@ -232,7 +232,7 @@ fn accumulated_capture_rejects_offscreen_after_queued_fitting_publication() {
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     host.apply(crate::RetainedUpdate::Settings(Box::new(
         crate::renderer::sdsm_tests::fitted_scene()
             .effects()
@@ -281,7 +281,7 @@ fn offscreen_work_refuses_depth_fitted_frame_before_submission() {
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
     let before = authority.submitted_serial();
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
 
     assert!(matches!(
         renderer.render_retained(&mut host),

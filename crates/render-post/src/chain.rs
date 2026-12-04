@@ -1,3 +1,4 @@
+mod entries;
 mod frozen;
 #[path = "geometry_prefix.rs"]
 mod geometry_prefix;
@@ -552,6 +553,11 @@ impl<F: StageFactory> PostChain<F> {
         borrowed: &mut [crate::BorrowedFeature<'_>],
     ) -> Result<(), crate::FrameError> {
         self.geometry_prefix = None;
+        if matches!(plan.entries, crate::FrameEntries::Mixed { .. }) {
+            return Err(crate::FrameError::UnsupportedEffect(
+                "native work in a geometry prefix",
+            ));
+        }
         let parked = self.park_non_prefix_features();
         let result = self.encode_geometry(device, encoder, plan, borrowed);
         self.restore_parked_features(parked);
@@ -560,149 +566,6 @@ impl<F: StageFactory> PostChain<F> {
             self.geometry_prefix = Some(geometry_prefix::GeometryPrefix::new(frame, plan));
         }
         result
-    }
-
-    /// Validates the complete frame before any feature prepares or draws.
-    /// Borrowed resident features precede retained registrations in a slot.
-    pub fn encode_geometry(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: &crate::FramePlan<'_>,
-        borrowed: &mut [crate::BorrowedFeature<'_>],
-    ) -> Result<(), crate::FrameError> {
-        let declarations = self.declarations(borrowed);
-        crate::frame::validate_plan(
-            plan.passes,
-            &declarations,
-            plan.requested,
-            plan.views,
-            plan.operations,
-        )?;
-        self.encode_validated(device, encoder, plan, borrowed, &declarations)
-    }
-
-    /// Encodes a plan that has passed validation.
-    fn encode_validated(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: &crate::FramePlan<'_>,
-        borrowed: &mut [crate::BorrowedFeature<'_>],
-        declarations: &[crate::FeatureDeclaration],
-    ) -> Result<(), crate::FrameError> {
-        let crate::FramePlan {
-            passes,
-            views,
-            operations,
-            ..
-        } = *plan;
-        let completed = self.completed_geometry_prefix(encoder, plan)?;
-        let mut local_registry = crate::contracts::ResourceRegistry::default();
-        let registry = self
-            .capture_resources
-            .as_mut()
-            .unwrap_or(&mut local_registry);
-        let raster =
-            crate::contracts::stock::compile(device, passes, views, declarations, registry)?;
-        let compute = self.prepare_features(
-            device,
-            encoder,
-            borrowed,
-            (plan, &raster, declarations),
-            &completed,
-        )?;
-        let timing = self.timing_state();
-        let mut groups = crate::frame::OperationsSchedule::new(passes, operations);
-        for (index, declaration) in passes.iter().enumerate() {
-            let entry = declaration.entry();
-            if completed.contains(&entry) {
-                continue;
-            }
-            groups.encode_before(index, &timing, encoder)?;
-            let stamp = self.stamp(crate::PassId::Geometry(entry));
-            if declaration.compute.is_some() {
-                raster.encode_stock_compute(index, entry, encoder, stamp.as_ref(), |pass| {
-                    compute.record(entry, pass)
-                })?;
-                continue;
-            }
-            let context = crate::DrawContext::new(entry);
-            #[cfg(feature = "test-support")]
-            raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |mut draw| {
-                for feature in borrowed.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature.prepared.draw_stock(&context, draw.reborrow());
-                }
-                for feature in self.features.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature
-                        .prepared
-                        .as_ref()
-                        .expect("validated feature build")
-                        .draw(&context, draw.pass_mut());
-                }
-            })?;
-            #[cfg(not(feature = "test-support"))]
-            raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |pass| {
-                for feature in borrowed.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature.prepared.draw(&context, pass);
-                }
-                for feature in self.features.iter().filter(|feature| {
-                    feature
-                        .declaration
-                        .passes
-                        .iter()
-                        .any(|pass| pass.entry() == entry)
-                }) {
-                    feature
-                        .prepared
-                        .as_ref()
-                        .expect("validated feature build")
-                        .draw(&context, pass);
-                }
-            })?;
-        }
-        groups.encode_rest(&timing, encoder)?;
-        self.finish_feature_draws(device, encoder, borrowed, &completed)
-    }
-
-    fn finish_feature_draws(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        borrowed: &mut [crate::BorrowedFeature<'_>],
-        completed: &[crate::PassEntry],
-    ) -> Result<(), crate::FrameError> {
-        let mut context = crate::PrepareContext::new(device, encoder)?;
-        for feature in borrowed {
-            feature.prepared.finish_draws(&mut context);
-        }
-        for feature in self.active_features(completed) {
-            feature
-                .prepared
-                .as_mut()
-                .expect("validated feature build")
-                .finish_draws(&mut context);
-        }
-        self.upload_slots[self.frame_slot].extend(context.finish());
-        Ok(())
     }
 }
 

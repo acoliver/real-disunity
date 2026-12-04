@@ -30,7 +30,7 @@ fn an_accumulated_capture_runs_the_queued_screen_writer_and_shows_the_screen() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
 
     let image = completed(&mut host, &mut renderer, recipe(2, 1, CaptureJitter::None))
         .srgb8
@@ -53,7 +53,7 @@ fn every_temporal_sample_shows_the_screen_the_first_sample_wrote() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
 
     let image = completed(&mut host, &mut renderer, recipe(1, 3, CaptureJitter::None))
         .srgb8
@@ -77,7 +77,7 @@ fn an_accumulated_capture_does_not_show_a_screen_the_host_withdrew() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     ordinary_frame(&mut host, &mut renderer);
     host.show_game_screen(None);
 
@@ -134,7 +134,7 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let id = host
         .request_capture_recipe(1, recipe(2, 1, CaptureJitter::None))
         .unwrap();
@@ -192,7 +192,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
     let authority = renderer.context.submission().clone();
     let (ops, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(ops);
+    host.offer_program_entries(ops);
     let before = authority.submitted_serial();
     let warmup_frame = renderer.streaming.captures.next_frame();
 
@@ -256,7 +256,7 @@ fn an_ordinary_screen_frame_makes_pages_ready_for_a_queued_capture() {
     let authority = renderer.context.submission().clone();
     let (ops, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(ops);
+    host.offer_program_entries(ops);
     assert!(renderer.render_retained(&mut host).unwrap());
     assert!(renderer.streaming.captures.active.is_none());
     assert!(host.captures.waiting.iter().any(|r| r.0 == id));

@@ -114,7 +114,7 @@ impl Rig {
                     device,
                     encoder,
                     &FramePlan {
-                        passes: plan.0,
+                        entries: worldrunner_render_post::FrameEntries::Declared(plan.0),
                         views: plan.1,
                         requested: &[],
                         operations: &[],

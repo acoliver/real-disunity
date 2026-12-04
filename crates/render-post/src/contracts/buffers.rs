@@ -64,6 +64,7 @@ impl BufferUse {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct BufferAllocation {
     pub key: AllocationKey,
     pub buffer: wgpu::Buffer,

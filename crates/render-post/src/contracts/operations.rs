@@ -307,6 +307,16 @@ impl CompiledOperations {
         &self.operations
     }
 
+    /// Pairs immutable operation identities with the buffers already staged at packet compilation.
+    pub(super) fn staged_uploads(
+        &self,
+    ) -> impl Iterator<Item = (*const TypedOperation, &wgpu::Buffer)> {
+        self.operations
+            .iter()
+            .zip(&self.staging)
+            .filter_map(|(op, staging)| Some((std::ptr::from_ref(op), staging.as_ref()?)))
+    }
+
     /// Validated accesses for one typed operation. Detached later reads have no operation index.
     pub fn operation_accesses(&self, index: usize) -> Option<(&[ResourceUse], &[BufferUse])> {
         self.operations.get(index)?;
@@ -545,13 +555,19 @@ pub(super) struct ProgramEntry {
 }
 
 impl ProgramEntry {
+    #[cfg(test)]
+    pub(super) fn upload_staging(&self) -> Option<&wgpu::Buffer> {
+        self.staging.as_ref()
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
         operation: &TypedOperation,
         accesses: super::operation_validation::Accesses,
+        staged: Option<&wgpu::Buffer>,
     ) -> Self {
         Self {
-            staging: stage_upload(device, operation),
+            staging: staged.cloned().or_else(|| stage_upload(device, operation)),
             accesses,
         }
     }

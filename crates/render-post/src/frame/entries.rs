@@ -31,6 +31,7 @@ impl AuthoredEntry<'_> {
 #[derive(Clone, Copy)]
 pub struct ProgramImports<'a> {
     pub registry: &'a ResourceRegistry,
+    /// The admitted packet, when supplied, shares staging with entries borrowing its operations.
     pub original_packet: Option<&'a crate::contracts::CompiledOperations>,
     pub final_reads: &'a [ResourceUse],
 }

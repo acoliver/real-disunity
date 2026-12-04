@@ -99,12 +99,14 @@ fn camera_canvas_screen_sampling_keeps_the_top_of_a_camera_texture_at_the_top() 
     let separator = quad(None, None, [0., 0., 1., 1.]);
     let mut sample = quad(as_ui(sampling), None, [2., 2., 4., 4.]);
     sample.clip_rect = [0, 0, SIZE, SIZE];
-    sample.canvas_camera = Some(camera(
-        &mut world,
-        Camera::default(),
-        Vec3::ZERO,
-        Quat::IDENTITY,
-    ));
+    let canvas_camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    sample.canvas_camera = Some(canvas_camera);
+    world
+        .record_offscreen(OffscreenWork::DrawCameraUi {
+            camera: canvas_camera,
+            subset: 1,
+        })
+        .unwrap();
     let plan = UiPresentation {
         draws: vec![first, separator, sample],
         ..Default::default()
@@ -129,7 +131,7 @@ fn assert_atlas_sampling(
         .unwrap();
     let mut snapshot = snapshot(world);
     snapshot.include_materials(world, materials);
-    frame.join(&mut snapshot);
+    frame.register(&mut snapshot);
     snapshot.work.push(OffscreenWork::ReadPixels {
         request: ATLAS_READ,
         texture: atlas_id(),
@@ -139,11 +141,13 @@ fn assert_atlas_sampling(
         height,
     });
     let directory = tempfile::tempdir().unwrap();
-    let outcome = host(directory.path())
+    let mut host = host(directory.path());
+    let outcome = host
         .flush_work(
             FrameWork {
                 snapshot: &snapshot,
                 ui: Some(frame),
+                batch: crate::offscreen::UiBatch::Whole,
             },
             &frame.assets(&Quads),
         )
@@ -153,16 +157,20 @@ fn assert_atlas_sampling(
         "{:?}",
         outcome.report.failures
     );
-    let pixels = |request| {
-        &outcome
-            .pixels
-            .iter()
-            .find(|read| read.request == request)
-            .unwrap()
-            .rgba
-    };
-    assert_edges(pixels(source_read), "camera texture");
-    assert_edges(pixels(ATLAS_READ), "atlas run samples camera texture");
+    let atlas_pixels = &outcome
+        .pixels
+        .iter()
+        .find(|read| read.request == ATLAS_READ)
+        .unwrap()
+        .rgba;
+    let camera_pixels = &outcome
+        .pixels
+        .iter()
+        .find(|read| read.request == source_read)
+        .unwrap()
+        .rgba;
+    assert_edges(camera_pixels, "camera texture");
+    assert_edges(atlas_pixels, "atlas run samples camera texture");
 }
 
 fn assert_edges(rgba: &[f32], label: &str) {

@@ -32,7 +32,7 @@ use crate::{
     app::Content, renderer::Renderer,
 };
 use std::time::Instant;
-use winit::event::{DeviceEvent, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, MouseButton, Touch, TouchPhase, WindowEvent};
 use worldrunner_render_scene::Viewport;
 
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -74,6 +74,7 @@ pub(crate) struct Session<'a> {
     paired_delivery: paired_delivery_original::Delivery,
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     paired_original: Option<OriginalGuard>,
+    primary_touch: Option<(DeviceId, u64)>,
 }
 
 impl<'a> Session<'a> {
@@ -122,6 +123,7 @@ impl<'a> Session<'a> {
             paired_delivery: paired_delivery_original::Delivery::new(),
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             paired_original: None,
+            primary_touch: None,
         }
     }
 
@@ -130,6 +132,9 @@ impl<'a> Session<'a> {
     }
 
     pub(super) fn input(&mut self, input: RetainedInput) {
+        if matches!(input, RetainedInput::Focused(false)) {
+            self.primary_touch = None;
+        }
         for input in self.host.input(input) {
             if let Err(error) = self.notify(&RetainedEvent::Input(input)) {
                 self.failure = Some(error);
@@ -138,6 +143,33 @@ impl<'a> Session<'a> {
         }
     }
 
+    fn touch(&mut self, touch: &Touch) {
+        let id = (touch.device_id, touch.id);
+        let button = |pressed| RetainedInput::Button {
+            button: MouseButton::Left,
+            pressed,
+        };
+        let position = RetainedInput::PointerMoved([touch.location.x, touch.location.y]);
+        if touch.phase == TouchPhase::Started && self.primary_touch.is_none() {
+            self.primary_touch = Some(id);
+            self.input(position);
+            self.input(button(true));
+        } else if self.primary_touch == Some(id) {
+            match touch.phase {
+                TouchPhase::Moved => self.input(position),
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.primary_touch = None;
+                    self.input(if touch.phase == TouchPhase::Ended {
+                        position
+                    } else {
+                        RetainedInput::PointerCancelled
+                    });
+                    self.input(button(false));
+                }
+                TouchPhase::Started => {}
+            }
+        }
+    }
     fn committed_key_text(&mut self, text: Option<&str>, pressed: bool) {
         if !self.host.command_modifier_held()
             && !self.host.input_state.text.composing
@@ -316,6 +348,11 @@ impl Content for Session<'_> {
             physical_size: [size.width, size.height],
         });
     }
+    #[cfg(target_os = "android")]
+    fn window_detached(&mut self) {
+        self.host.input_state.window = super::input::WindowControlTarget::Pending;
+    }
+
     fn device_event(&mut self, event: &DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = event {
             self.input(RetainedInput::RawMotion([delta.0, delta.1]));
@@ -334,6 +371,10 @@ impl Content for Session<'_> {
         self.input(RetainedInput::Resized(size));
     }
     fn event(&mut self, event: &WindowEvent, _viewport: Option<Viewport>) {
+        if let WindowEvent::Touch(touch) = event {
+            self.touch(touch);
+            return;
+        }
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
             let size = self
                 .host

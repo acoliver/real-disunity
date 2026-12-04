@@ -121,7 +121,6 @@ fn gpu_stock_prefix_refuses_a_contribution_with_authored_program_work() {
         },
         views: &[],
         requested: &[],
-        operations: &[],
     };
     let authority = frame.context.submission().clone();
     let serial = authority.submitted_serial();

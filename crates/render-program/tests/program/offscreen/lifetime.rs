@@ -257,12 +257,9 @@ fn a_foreign_authority_cannot_admit_an_offscreen_packet() {
     let serial = rig.gpu.authority.submitted_serial();
     let foreign = crate::common::Gpu::new();
     let encoder = foreign.authority.begin(&foreign.device).unwrap();
-    let error = rig
-        .build(&frame)
-        .unwrap()
-        .admit(&encoder)
-        .err()
-        .expect("foreign admission");
+    let Err(error) = rig.build(&frame).unwrap().admit(&encoder) else {
+        panic!("a foreign authority cannot admit the packet");
+    };
     assert!(
         matches!(
             error,

@@ -351,14 +351,16 @@ fn a_flush_that_fails_after_a_submission_wrote_the_screen_still_marks_it_written
     let before = host.authority().submitted_serial();
     let result = host.flush(&snapshot, &stored([(MESH, mesh_of(&[TOP]))]));
 
-    let error = result.err().expect("the draw's segment is refused");
+    let Err(error) = result else {
+        panic!("the draw's segment must be refused");
+    };
     assert!(error.to_string().contains("constants"), "{error}");
     assert_eq!(host.authority().submitted_serial(), before + 1);
+    assert!(host.screen_written(), "the clear's segment was submitted");
     assert_eq!(
         host.read_screen(0).unwrap().rgba,
         [0, 255, 0, 255].repeat(16)
     );
-    assert!(host.screen_written(), "the clear's segment was submitted");
 }
 
 #[test]

@@ -194,12 +194,14 @@ fn authored_headless_draw_and_tap_share_one_submission() {
         "{:?}",
         gpu.report()
     );
-    let report = gpu.report();
-    assert_eq!(report.dispatches, 1, "snapshot dispatch was counted");
-    assert!(!report.notes.contains_key("dispatches ran"));
-    assert_eq!(report.pixel_reads, 0);
-    assert!(report.pixel_reads_refused.is_empty());
-    assert_eq!(report.reads_unwritten, 0);
+    {
+        let report = gpu.report();
+        assert_eq!(report.dispatches, 1, "snapshot dispatch was counted");
+        assert!(!report.notes.contains_key("dispatches ran"));
+        assert_eq!(report.pixel_reads, 0);
+        assert!(report.pixel_reads_refused.is_empty());
+        assert_eq!(report.reads_unwritten, 0);
+    }
     assert_eq!(gpu.drawn_screen(), Some(0));
     let native: Vec<_> = trace
         .recordings

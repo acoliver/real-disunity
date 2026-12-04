@@ -12,7 +12,8 @@ pub(super) fn validate(
     layout
         .validate(limits, metadata_colors)
         .map_err(FrameError::UnsupportedEffect)?;
-    let required = program::forward_sampled_textures(terrain, screen(metadata_colors), true);
+    let required =
+        program::forward_sampled_textures(terrain, screen(metadata_colors), true, limits);
     if required > limits.max_sampled_textures_per_shader_stage {
         return Err(FrameError::UnsupportedEffect(
             "receiver forward sampled texture count",
@@ -30,7 +31,7 @@ pub(super) fn card_reject(
 ) -> bool {
     // GL cannot sample a depth texture that is also the current read-only attachment.
     backend != wgpu::Backend::Gl
-        && program::forward_sampled_textures(None, screen(metadata_colors), true)
+        && program::forward_sampled_textures(None, screen(metadata_colors), true, limits)
             < limits.max_sampled_textures_per_shader_stage
 }
 
@@ -71,7 +72,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            program::forward_sampled_textures(Some(Surface::Layered), Screen::Reflection, true),
+            program::forward_sampled_textures(
+                Some(Surface::Layered),
+                Screen::Reflection,
+                true,
+                &limits
+            ),
             17
         );
         assert!(matches!(
@@ -93,11 +99,16 @@ mod tests {
         }
         assert!(validate(&limits, ReceiverLayout::Opposing, 1, Some(Surface::Layered)).is_ok());
         assert_eq!(
-            program::forward_sampled_textures(Some(Surface::Layered), Screen::Reflection, false),
+            program::forward_sampled_textures(
+                Some(Surface::Layered),
+                Screen::Reflection,
+                false,
+                &limits
+            ),
             15
         );
         assert_eq!(
-            program::forward_sampled_textures(None, Screen::Reflection, true),
+            program::forward_sampled_textures(None, Screen::Reflection, true, &limits),
             15
         );
     }

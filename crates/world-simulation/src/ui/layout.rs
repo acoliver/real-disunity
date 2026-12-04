@@ -377,6 +377,10 @@ impl World {
                 // A canvas inside another canvas is nested: it is laid out as a rectangle of its
                 // parent and drawn the way its root canvas is.
                 c.mode = root.mode;
+                if !c.override_sorting {
+                    c.sorting_layer = root.sorting_layer;
+                    c.sorting_order = root.sorting_order;
+                }
             } else if c.mode != CanvasMode::WorldSpace {
                 // A screen canvas fills the screen wherever it sits in the hierarchy.
                 let factor = c.scale.factor(viewport)?;

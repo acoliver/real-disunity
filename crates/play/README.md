@@ -496,6 +496,8 @@ Game-material draws on screen-space camera canvases use the shader globals in ef
 If a global has returned to its value at the start of the frame's offscreen work, the camera canvas uses the last different value it held during that work, if any.
 Overlay and world-space draws use the frame-end globals.
 Global keywords use their frame-end state for all draws in the atlas.
+The depthless UI projection supplies `_ProjectionParams = (-1, 0, 0, 0)` per draw so a shader deriving sampling coordinates from clip position uses the bottom-first row order of render textures.
+These clip positions are local to the run.
 The atlas draws stay after the game's offscreen records and composite in UI sort order.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.

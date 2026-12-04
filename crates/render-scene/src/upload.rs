@@ -19,53 +19,58 @@ const PLACEHOLDER_TEXEL: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 
 /// Builds the layout for per-frame state, matching `@group(0)` in the shader.
 pub fn frame_bind_group_layout(device: &Device) -> BindGroupLayout {
+    let mut entries = vec![
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        decal_texture_entry(2),
+        decal_texture_entry(4),
+        decal_texture_entry(5),
+        BindGroupLayoutEntry {
+            binding: 3,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        // The previous-frame block. Binding 1 already carries the decal list, so this
+        // takes the next free slot. A shader that never names it is unaffected.
+        BindGroupLayoutEntry {
+            binding: 6,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(
+                    crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
+                ),
+            },
+            count: None,
+        },
+    ];
+    entries.extend(
+        crate::draw::decals::extra_bindings(&device.limits())
+            .map(|(binding, _)| decal_texture_entry(binding)),
+    );
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("frame"),
-        entries: &[
-            BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            BindGroupLayoutEntry {
-                binding: 1,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            decal_texture_entry(2),
-            decal_texture_entry(4),
-            decal_texture_entry(5),
-            BindGroupLayoutEntry {
-                binding: 3,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            // The previous-frame block. Binding 1 already carries the decal list, so this
-            // takes the next free slot. A shader that never names it is unaffected.
-            BindGroupLayoutEntry {
-                binding: 6,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
-                    ),
-                },
-                count: None,
-            },
-        ],
+        entries: &entries,
     })
 }
 

@@ -154,41 +154,47 @@ pub unsafe extern "C" fn disunity_canvas_renderer_geometry_write(
     })
 }
 
-/// Sets the texture the renderer draws with. Kind 0 is a stored image: `identity` is a player
-/// texture identity, or 0 for plain colour. Kind 1 is a render texture: `identity` is the id of a
-/// render texture the world holds. Any other kind, and a render texture the world does not hold,
-/// is rejected and leaves the renderer unchanged.
+/// Sets both sampled textures atomically: the screen graphic and the explicit authored override.
+/// For either pair, kind 0 names a stored player image, or identity 0 for no texture. Kind 1
+/// names a render texture held by the world. An invalid pair leaves both textures unchanged.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_canvas_renderer_texture_write(
     world: u64,
     handle: u64,
     identity: u64,
     kind: u32,
+    authored_identity: u64,
+    authored_kind: u32,
 ) -> DisunityResult {
     update(world, handle, |native, renderer| {
-        renderer.graphic_texture = match kind {
-            texture_kind::IMAGE if identity == 0 => None,
-            texture_kind::IMAGE if identity >= FIRST_PLAYER_TEXTURE => {
-                Some(UiTexture::Image(identity))
-            }
-            texture_kind::IMAGE => {
-                return Err(
-                    "a canvas renderer draws with a player texture identity or none".into(),
-                );
-            }
-            texture_kind::TARGET => {
-                let target = RenderTextureId::from_bits(identity);
-                native.render_texture(target)?;
-                Some(UiTexture::Target(target))
-            }
-            _ => {
-                return Err(
-                    "a canvas renderer texture kind is 0 (image) or 1 (render texture)".into(),
-                );
-            }
-        };
+        let graphic = sampled_texture(native, identity, kind)?;
+        let authored = sampled_texture(native, authored_identity, authored_kind)?;
+        renderer.graphic_texture = graphic;
+        renderer.authored_texture = authored;
         Ok(())
     })
+}
+
+fn sampled_texture(
+    native: &World,
+    identity: u64,
+    kind: u32,
+) -> Result<Option<UiTexture>, AbiError> {
+    match kind {
+        texture_kind::IMAGE if identity == 0 => Ok(None),
+        texture_kind::IMAGE if identity >= FIRST_PLAYER_TEXTURE => {
+            Ok(Some(UiTexture::Image(identity)))
+        }
+        texture_kind::IMAGE => {
+            Err("a canvas renderer draws with a player texture identity or none".into())
+        }
+        texture_kind::TARGET => {
+            let target = RenderTextureId::from_bits(identity);
+            native.render_texture(target)?;
+            Ok(Some(UiTexture::Target(target)))
+        }
+        _ => Err("a canvas renderer texture kind is 0 (image) or 1 (render texture)".into()),
+    }
 }
 
 /// Reports the renderer's texture and mesh sizes and copies the vertices when `capacity` is

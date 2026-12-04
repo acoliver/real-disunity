@@ -45,7 +45,7 @@ fn disunity_canvas_renderer_inherited_alpha(world: u64, handle: u64, output: *mu
 fn disunity_canvas_renderer_material_read(world: u64, handle: u64, pop: u32, index: u32, output: *mut u64) -> DisunityResult
 fn disunity_canvas_renderer_material_write(world: u64, handle: u64, pop: u32, index: u32, instance: u64, world_material: u64) -> DisunityResult
 fn disunity_canvas_renderer_read(world: u64, handle: u64, output: *mut DisunityCanvasRenderer) -> DisunityResult
-fn disunity_canvas_renderer_texture_write(world: u64, handle: u64, identity: u64, kind: u32) -> DisunityResult
+fn disunity_canvas_renderer_texture_write(world: u64, handle: u64, identity: u64, kind: u32, authored_identity: u64, authored_kind: u32) -> DisunityResult
 fn disunity_canvas_renderer_write(world: u64, handle: u64, value: *const DisunityCanvasRenderer) -> DisunityResult
 fn disunity_canvas_scale_factor(world: u64, handle: u64, width: u32, height: u32, output: *mut f32) -> DisunityResult
 fn disunity_canvas_scale_read(world: u64, handle: u64, output: *mut DisunityCanvasScale) -> DisunityResult

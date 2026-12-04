@@ -6,8 +6,11 @@ use glam::{Mat4, Vec3};
 
 use super::graphics::hierarchy_order;
 use super::layout::UiPlacement;
-use super::{Canvas, CanvasMode, CanvasRenderer, RectTransform};
-use crate::graphics::{PropertyValue, RendererMesh, RendererView, ShaderProperties};
+use super::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiTexture};
+use crate::graphics::{
+    MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties, TextureRef,
+    TextureSlot,
+};
 use crate::shadows::CASTS_NO_SHADOW;
 use crate::{ComponentSnapshot, ObjectHandle, World, WorldError};
 
@@ -100,16 +103,15 @@ impl WorldGraphics {
             return Ok(None);
         };
         let leaf_matrix = self.placement(world, object)?;
-        let property_block = if let Some(clip) = renderer.clip_rect {
-            let root_matrix = self.placements[&root].matrix;
-            let clip = local_clip(leaf_matrix.inverse() * root_matrix, clip)
-                .ok_or(super::UiError::UnsupportedWorldClip)?;
-            let mut block = ShaderProperties::default();
-            block.set(PropertyValue::Vector("_ClipRect".into(), clip))?;
-            Some(block)
-        } else {
-            None
-        };
+        let clip = renderer
+            .clip_rect
+            .map(|rect| {
+                let root_matrix = self.placements[&root].matrix;
+                local_clip(leaf_matrix.inverse() * root_matrix, rect)
+                    .ok_or(super::UiError::UnsupportedWorldClip)
+            })
+            .transpose()?;
+        let property_block = draw_properties(clip, renderer.authored_texture)?;
         let mut tint = renderer.color;
         tint[3] = alpha(renderer) * node.alpha;
         let geometry = Arc::clone(renderer.geometry.as_ref().expect("checked triangles"));
@@ -135,6 +137,35 @@ impl WorldGraphics {
             slot_blocks: BTreeMap::new(),
         }))
     }
+}
+
+fn draw_properties(
+    clip: Option<[f32; 4]>,
+    texture: Option<UiTexture>,
+) -> Result<Option<ShaderProperties>, WorldError> {
+    let texture = match texture {
+        Some(UiTexture::Image(id)) => Some(TextureRef::Asset(id)),
+        Some(UiTexture::Target(id)) => Some(TextureRef::Render(id)),
+        Some(UiTexture::Coverage(_)) => return Err(super::UiError::InvalidCanvasRenderer.into()),
+        None => None,
+    };
+    if clip.is_none() && texture.is_none() {
+        return Ok(None);
+    }
+    let mut block = ShaderProperties::default();
+    if let Some(clip) = clip {
+        block.set(PropertyValue::Vector("_ClipRect".into(), clip))?;
+    }
+    if let Some(texture) = texture {
+        block.set(PropertyValue::Texture(
+            MAIN_TEXTURE.into(),
+            TextureSlot {
+                texture,
+                ..TextureSlot::default()
+            },
+        ))?;
+    }
+    Ok(Some(block))
 }
 
 impl Node {

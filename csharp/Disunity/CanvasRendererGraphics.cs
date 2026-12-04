@@ -57,24 +57,30 @@ public sealed partial class CanvasRenderer
     /// whatever the texture. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a
     /// distance-field text material, whose scale is the atlas padding plus one) is marked as holding distance fields
     /// of spread scale minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
-    private void SendTexture(Texture? texture)
+    private void SendTexture(Texture? texture, Texture? authoredTexture)
     {
         var material = GetMaterial(0);
         if (texture is Texture2D { format: TextureFormat.Alpha8 } atlas && DistanceSpreadOf(material) is { } spread)
             atlas.MarkDistanceField(spread);
         var (identity, kind) = material is not null && WritesNoColour(material)
             ? (DisunityHost.UndrawnTextureIdentity(material), ImageTexture)
-            : texture switch
-            {
-                null => (0UL, ImageTexture),
-                // A destroyed object is not null to a pattern, so the engine's own truth test decides.
-                RenderTexture target => target ? (target.WorldId, RenderTargetTexture) : (0UL, ImageTexture),
-                Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 } => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
-                Texture2D { width: > 0, height: > 0 } plain => (plain.RendererIdentity, ImageTexture),
-                _ => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
-            };
-        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_texture_write(DisunityHost.WorldHandle, Handle, identity, kind));
+            : texture is Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 }
+                ? (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture)
+                : SampledTexture(texture);
+        // Only screen graphics use the mask and placeholder suppression above.
+        var (authoredIdentity, authoredKind) = SampledTexture(authoredTexture);
+        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_texture_write(
+            DisunityHost.WorldHandle, Handle, identity, kind, authoredIdentity, authoredKind));
     }
+
+    private static (ulong Identity, uint Kind) SampledTexture(Texture? texture) => texture switch
+    {
+        null => (0UL, ImageTexture),
+        // A destroyed object is not null to a pattern, so the engine's own truth test decides.
+        RenderTexture target => target ? (target.WorldId, RenderTargetTexture) : (0UL, ImageTexture),
+        Texture2D { width: > 0, height: > 0 } plain => (plain.RendererIdentity, ImageTexture),
+        _ => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
+    };
 
     private static uint? DistanceSpreadOf(Material? material) =>
         material is not null && material.HasProperty("_GradientScale") && material.GetFloat("_GradientScale") is var scale && scale > 1f

@@ -50,8 +50,6 @@ mod plan_hash;
 mod raster_capture_tests;
 mod timing;
 #[cfg(test)]
-mod timing_operations_tests;
-#[cfg(test)]
 mod timing_test_support;
 pub use timing::{
     FrameTiming, PassId, PassTimer, PassTiming, StageId, TIMING_RING_SIZE, TimingError, TimingMode,
@@ -253,10 +251,10 @@ mod upload_staging_tests;
 pub use frame::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
     BuildContext, ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass,
-    FrameEntries, FrameError, FrameFeature, FrameOperations, FramePlan, GamePlace, OperationsGroup,
-    OperationsOutput, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedAccess,
-    PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
-    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StorageWrite, validate_frame,
+    FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace, PassDeclaration, PassEntry,
+    PassSlot, PrepareContext, PreparedAccess, PreparedCommands, PreparedCompute, PreparedFeature,
+    PreparedRefusal, PreparedWrite, ProgramImports, ProgramSegment, ResourceRef, SampledRead,
+    StorageWrite, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

@@ -109,7 +109,6 @@ impl<F: StageFactory> PostChain<F> {
                 declarations,
                 plan.requested,
                 plan.views,
-                &[],
                 &raster.native_outputs,
             )?;
             raster.preflight_programs(encoder)?;
@@ -121,13 +120,7 @@ impl<F: StageFactory> PostChain<F> {
             (plan, &raster, declarations),
             &completed,
         )?;
-        self.record_entries(
-            encoder,
-            plan,
-            (&passes, &raster, &compute),
-            borrowed,
-            &completed,
-        )?;
+        self.record_entries(encoder, plan, (&raster, &compute), borrowed, &completed)?;
         self.finish_feature_draws(device, encoder, borrowed, &completed)
     }
 
@@ -135,16 +128,13 @@ impl<F: StageFactory> PostChain<F> {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         plan: &crate::FramePlan<'_>,
-        (passes, raster, compute): (
-            &[crate::PassDeclaration],
+        (raster, compute): (
             &crate::contracts::StockRaster,
             &crate::frame::ComputeStaging,
         ),
         borrowed: &[crate::BorrowedFeature<'_>],
         completed: &[crate::PassEntry],
     ) -> Result<(), crate::FrameError> {
-        let timing = self.timing_state();
-        let mut groups = crate::frame::OperationsSchedule::new(passes, plan.operations);
         #[cfg(feature = "test-support")]
         let mut trace = match plan.entries {
             crate::FrameEntries::Mixed { imports, .. } => imports
@@ -157,7 +147,6 @@ impl<F: StageFactory> PostChain<F> {
             if completed.contains(&entry) {
                 continue;
             }
-            groups.encode_before(index, &timing, encoder)?;
             let stamp = self.stamp(crate::PassId::Geometry(entry));
             let context = crate::DrawContext::new(entry);
             let declaration = match work {
@@ -194,7 +183,7 @@ impl<F: StageFactory> PostChain<F> {
         if let Some(trace) = trace {
             trace.finish();
         }
-        groups.encode_rest(&timing, encoder)
+        Ok(())
     }
 
     fn record_feature_raster(
@@ -297,16 +286,10 @@ fn validate_entry_inputs<'a>(
                 declarations,
                 plan.requested,
                 plan.views,
-                plan.operations,
             )?;
             Ok(None)
         }
         crate::FrameEntries::Mixed { imports, .. } => {
-            if !plan.operations.is_empty() {
-                return Err(crate::FrameError::UnsupportedEffect(
-                    "external groups in a program schedule",
-                ));
-            }
             crate::frame::validate_views(passes, plan.views)?;
             Ok(Some(imports.registry))
         }

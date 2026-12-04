@@ -364,7 +364,7 @@ top, matching the bottom-first row order of the player screen.
 
 Place the composite at the existing opaque entry and omit the stock opaque feature
 from that authored plan. Add UI at a later entry that loads the same target. Plans
-without a registered composite retain their existing behavior. A current-frame writer exports the screen through a `FrameOperations` group
+without a registered composite retain their existing behavior. A current-frame writer exports the screen through authored `GameProgram` entries
 positioned before the composite. It must supply the matching retained view. A retained view can also supply the last
 submitted screen in a frame without a current writer. Operation, composite and UI
 commands use the frame's encoder and submission authority. Unsupported source or

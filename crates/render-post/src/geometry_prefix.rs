@@ -95,7 +95,6 @@ impl<F: super::StageFactory> super::PostChain<F> {
                 entries: crate::FrameEntries::Declared(&prefix.passes),
                 views: &prefix.views,
                 requested: &[],
-                operations: &[],
             }))
     }
 }

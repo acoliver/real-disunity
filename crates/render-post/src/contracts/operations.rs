@@ -373,10 +373,7 @@ impl CompiledOperations {
         })?;
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
-            {
-                native_trace::before_operation(index);
-                crate::entry_observation::operation(operation);
-            }
+            native_trace::before_operation(index);
             let stamp = timer
                 .as_deref_mut()
                 .and_then(|timer| timer.stamp(crate::PassId::Operation(operation.id)));

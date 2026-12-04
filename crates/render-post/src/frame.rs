@@ -12,7 +12,6 @@ mod game;
 mod index;
 #[cfg(test)]
 mod index_tests;
-mod operations;
 #[cfg(test)]
 mod prefix_participant_tests;
 mod prepare;
@@ -26,12 +25,6 @@ pub use error::FrameError;
 pub(crate) use frozen::validate_stock_order;
 pub use game::{GamePlace, SampledRead};
 pub(crate) use index::{EntryFeatures, Textures};
-pub use operations::FrameOperations;
-pub(crate) use operations::GroupOutputs;
-pub use operations::OperationsGroup;
-pub use operations::OperationsOutput;
-pub(crate) use operations::OperationsSchedule;
-pub(crate) use operations::validate_operations;
 pub use prepare::PrepareContext;
 use prepare::Staged;
 pub use prepared::PreparedAccess;
@@ -236,7 +229,7 @@ pub fn validate_frame(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
 ) -> Result<(), FrameError> {
-    validate_products(passes, features, requested, &[], &[], &[])
+    validate_products(passes, features, requested, &[], &[])
 }
 
 /// The checks `encode_geometry` makes before anything is prepared, in its order.
@@ -245,10 +238,8 @@ pub(crate) fn validate_plan(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
 ) -> Result<(), FrameError> {
-    validate_operations(passes, views, operations)?;
-    validate_products(passes, features, requested, views, operations, &[])?;
+    validate_products(passes, features, requested, views, &[])?;
     validate_views(passes, views)
 }
 
@@ -258,9 +249,8 @@ pub(crate) fn validate_frame_inputs(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
 ) -> Result<(), FrameError> {
-    validate_products(passes, features, requested, views, operations, &[])
+    validate_products(passes, features, requested, views, &[])
 }
 
 pub(crate) fn validate_products(
@@ -268,7 +258,6 @@ pub(crate) fn validate_products(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
     native_outputs: &[(usize, ResourceRef, Product)],
 ) -> Result<(), FrameError> {
     validate_transparency(features)?;
@@ -280,13 +269,10 @@ pub(crate) fn validate_products(
     if let Some(entry) = entries.unauthored() {
         return Err(FrameError::MissingPass(entry));
     }
-    let outputs = GroupOutputs::new(passes, operations);
-    let mut produced = initial_products(views, &outputs)?;
+    let mut produced = initial_products(views);
     let mut attachments = Vec::new();
     let mut native_outputs = native_outputs.iter().peekable();
     for (index, pass) in passes.iter().enumerate() {
-        outputs.refuse_writes(pass)?;
-        produced.extend(outputs.left_before(index));
         while let Some(&(_, resource, product)) = native_outputs.next_if(|(at, _, _)| *at == index)
         {
             produced.insert(resource, product);
@@ -320,23 +306,12 @@ fn validate_requested_effects(
     Ok(())
 }
 
-fn initial_products(
-    views: &[AttachmentView],
-    outputs: &GroupOutputs,
-) -> Result<Produced, FrameError> {
-    if let Some(view) = views
-        .iter()
-        .find(|view| view.prepared && outputs.writes(view.resource()))
-    {
-        return Err(FrameError::AttachmentHazard(view.resource()));
-    }
-    // A retained view a group writes has contents only from the group's position on. A prepared
-    // view holds the contents its preparation writes before the frame's first pass.
+fn initial_products(views: &[AttachmentView]) -> Produced {
     let mut produced: Produced = map_with_capacity(views.len());
     produced.extend(
         views
             .iter()
-            .filter(|view| (view.retained || view.prepared) && !outputs.writes(view.resource()))
+            .filter(|view| view.retained || view.prepared)
             .map(|view| {
                 (
                     view.resource(),
@@ -349,7 +324,7 @@ fn initial_products(
                 )
             }),
     );
-    Ok(produced)
+    produced
 }
 
 fn validate_raster_products<'a>(
@@ -814,6 +789,4 @@ pub struct FramePlan<'a> {
     pub entries: FrameEntries<'a>,
     pub views: &'a [AttachmentView],
     pub requested: &'a [&'static str],
-    /// Operations groups the executor encodes at their positions in `passes`.
-    pub operations: &'a [OperationsGroup<'a>],
 }

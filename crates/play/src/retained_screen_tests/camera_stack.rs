@@ -86,7 +86,7 @@ fn recordings(observation: &Observation, index: usize) -> Vec<Recording> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CameraRouteError {
-    ExternalMarker,
+    ContextFreeMarker,
     MissingMarker,
     RepeatedMarker,
     WrongEntry,
@@ -95,10 +95,10 @@ enum CameraRouteError {
 
 fn camera_route(recordings: &[Recording]) -> Result<(), CameraRouteError> {
     if recordings.iter().any(|event| {
-        matches!(event, Recording::ExternalOperation { color_targets }
+        matches!(event, Recording::Draw { color_targets, entry: None, .. }
             if color_targets.contains(&INTERMEDIATE))
     }) {
-        return Err(CameraRouteError::ExternalMarker);
+        return Err(CameraRouteError::ContextFreeMarker);
     }
     let mut marker = recordings
         .iter()
@@ -144,16 +144,10 @@ fn marker_draw(entry: Option<PassEntry>) -> Recording {
     }
 }
 
-fn external_marker() -> Recording {
-    Recording::ExternalOperation {
-        color_targets: vec![INTERMEDIATE],
-    }
-}
-
 #[test]
 fn camera_route_rejects_fallback_only() {
-    let events = [external_marker(), Recording::Entry(OPAQUE)];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::ExternalMarker));
+    let events = [marker_draw(None), Recording::Entry(OPAQUE)];
+    assert_eq!(camera_route(&events), Err(CameraRouteError::ContextFreeMarker));
 }
 
 #[test]
@@ -170,15 +164,14 @@ fn camera_route_rejects_double_record_at_different_authored_entries() {
 }
 
 #[test]
-fn camera_route_rejects_double_record_across_authored_and_external_routes() {
+fn camera_route_rejects_double_record_with_a_context_free_draw() {
     let events = [
         Recording::Entry(MARKER_ENTRY),
         marker_draw(Some(MARKER_ENTRY)),
-        external_marker(),
         marker_draw(None),
         Recording::Entry(OPAQUE),
     ];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::ExternalMarker));
+    assert_eq!(camera_route(&events), Err(CameraRouteError::ContextFreeMarker));
 }
 
 #[test]
@@ -208,15 +201,12 @@ fn camera_route_requires_the_marker_before_opaque_zero() {
 }
 
 #[test]
-fn camera_route_accepts_unrelated_external_work() {
+fn camera_route_accepts_an_unrelated_context_free_draw() {
     let color_targets = vec![ColorTarget {
         extent: INTERMEDIATE.extent,
         levels: 1,
     }];
     let events = [
-        Recording::ExternalOperation {
-            color_targets: color_targets.clone(),
-        },
         Recording::Draw {
             workload: fixture_workload(),
             color_targets,

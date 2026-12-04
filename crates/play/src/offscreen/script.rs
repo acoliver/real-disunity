@@ -16,11 +16,9 @@ use std::sync::Arc;
 use glam::Mat4;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::layers::PropertyLayer;
-use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::unity::offscreen::frame::Attachment;
 use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::Clear;
-use worldrunner_render_program::unity::offscreen::frame::GlobalState;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::offscreen::frame::RenderDimension;
 use worldrunner_render_program::unity::offscreen::frame::RenderTextureSpec;
@@ -28,21 +26,20 @@ use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::CameraBuffers;
 use worldrunner_world_simulation::graphics::MAX_COLOR_TARGETS;
 use worldrunner_world_simulation::graphics::OffscreenWork;
-use worldrunner_world_simulation::graphics::PropertyValue as WorldValue;
 use worldrunner_world_simulation::graphics::RendererListDesc;
 use worldrunner_world_simulation::graphics::TargetRef;
-use worldrunner_world_simulation::graphics::TextureRef;
 use worldrunner_world_simulation::graphics::WorldRenderTexture;
 use worldrunner_world_simulation::graphics::WorldSampler;
 use worldrunner_world_simulation::graphics::dimension;
 
-use super::assets::sampler_of_world;
 use super::frame::Mapper;
 use super::frame::RendererSkip;
 use super::frame::Skip;
 use super::ids;
-use super::properties::set_value;
 use super::raster::RasterScript;
+
+mod globals;
+use globals::Globals;
 
 /// The temporary render textures of a frame: the live one under each property name id, and every
 /// allocation's description. An id is the name id and the number of allocations of that name before
@@ -150,14 +147,6 @@ pub(super) fn covers(rect: [f32; 4], size: [u32; 2]) -> bool {
     x <= 0.0 && y <= 0.0 && x + width >= target_width && y + height >= target_height
 }
 
-/// The global values and keywords as the commands left them, and whether a record has yet to
-/// carry the change.
-struct Globals {
-    layer: PropertyLayer,
-    keywords: BTreeSet<String>,
-    dirty: bool,
-}
-
 /// The renderers a culling record sorted, as indices into the snapshot's renderers.
 #[derive(Default)]
 pub(super) struct Culled {
@@ -209,11 +198,7 @@ impl Script {
             viewport: None,
             raster: RasterScript::default(),
             camera: None,
-            globals: Globals {
-                layer: globals,
-                keywords: keywords.iter().cloned().collect(),
-                dirty: false,
-            },
+            globals: Globals::new(globals, keywords),
             temporaries: Temporaries::default(),
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
@@ -343,29 +328,9 @@ impl Mapper<'_> {
                 face,
                 slice,
             } => self.set_render_target(color, depth.as_ref(), (*mip, *face, *slice))?,
-            OffscreenWork::SetGlobal(value) => {
-                if let WorldValue::Texture(name, _) = value {
-                    self.report.global_reads.set.insert(name.clone());
-                }
-                let temporary = self.temporary_global(value)?;
-                let globals = &mut self.script.globals;
-                match temporary {
-                    Some((name, input)) => {
-                        globals.layer.none_textures.remove(&name);
-                        globals.layer.textures.insert(name, input);
-                    }
-                    None => set_value(&mut globals.layer, value, &mut self.textures),
-                }
-                globals.dirty = true;
-            }
+            OffscreenWork::SetGlobal(value) => self.set_global(value)?,
             OffscreenWork::SetGlobalKeyword { name, enabled } => {
-                let globals = &mut self.script.globals;
-                let changed = if *enabled {
-                    globals.keywords.insert(name.clone())
-                } else {
-                    globals.keywords.remove(name)
-                };
-                globals.dirty |= changed;
+                self.script.globals.set_keyword(name, *enabled);
             }
             OffscreenWork::AllocateTemporary { name_id, desc } => {
                 self.script.temporaries.allocate(*name_id, *desc);
@@ -391,42 +356,6 @@ impl Mapper<'_> {
             _ => unreachable!("{} makes a record", kind(work)),
         }
         Ok(())
-    }
-
-    /// The globals record that carries the changes since the last one, if there are any.
-    pub(super) fn pending_globals(&mut self) -> Option<Record> {
-        let globals = &mut self.script.globals;
-        if !globals.dirty {
-            return None;
-        }
-        globals.dirty = false;
-        Some(Record::Globals(Arc::new(GlobalState {
-            values: globals.layer.clone(),
-            keywords: globals.keywords.iter().cloned().collect(),
-        })))
-    }
-
-    /// The name and input of a global texture that names a temporary render texture, read with the
-    /// sampler it was allocated with; `None` for any other value.
-    fn temporary_global(&self, value: &WorldValue) -> Result<Option<(String, TextureInput)>, Skip> {
-        let WorldValue::Texture(name, slot) = value else {
-            return Ok(None);
-        };
-        let TextureRef::Temporary(name_id) = slot.texture else {
-            return Ok(None);
-        };
-        let texture = self
-            .script
-            .temporaries
-            .resolve(name_id)
-            .ok_or(Skip::UnknownTemporary)?;
-        let sampler = self
-            .script
-            .temporaries
-            .described
-            .get(&texture)
-            .map(|desc| sampler_of_world(&desc.sampler));
-        Ok(Some((name.clone(), TextureInput { texture, sampler })))
     }
 
     /// The texture a target names for `role`, or `None` for no target. The camera target is the

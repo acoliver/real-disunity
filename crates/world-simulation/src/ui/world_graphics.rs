@@ -182,7 +182,10 @@ fn read_node(
     object: ObjectHandle,
     parent: Option<Node>,
 ) -> Result<Node, WorldError> {
-    let (rect, canvas, group) = world.ui_parts_at(object)?;
+    let parts = world.ui_parts_at(object)?;
+    let rect = parts.rect;
+    let canvas = parts.canvas;
+    let group = parts.group;
     let outer = parent.and_then(|p| p.root);
     let parent_alpha = parent.map_or(1., |p| p.alpha);
     Ok(Node {

@@ -101,11 +101,11 @@ struct Resolved {
     visible: bool,
 }
 
-type UiNodeParts = (
-    Option<RectTransform>,
-    Option<Canvas>,
-    Option<super::CanvasGroup>,
-);
+pub(super) struct UiNodeParts {
+    pub(super) rect: Option<RectTransform>,
+    pub(super) canvas: Option<Canvas>,
+    pub(super) group: Option<super::CanvasGroup>,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct UiPlacement {
@@ -196,7 +196,7 @@ impl World {
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
         for &node in nodes {
-            let (rect, canvas, _) = self.ui_parts_at(node)?;
+            let UiNodeParts { rect, canvas, .. } = self.ui_parts_at(node)?;
             rects.extend(rect.map(|rect| (node, rect)));
             canvases.extend(canvas.map(|canvas| (node, canvas)));
         }
@@ -204,16 +204,20 @@ impl World {
     }
 
     pub(super) fn ui_parts_at(&self, node: ObjectHandle) -> Result<UiNodeParts, WorldError> {
-        let mut parts = (None, None, None);
+        let mut parts = UiNodeParts {
+            rect: None,
+            canvas: None,
+            group: None,
+        };
         let node_pending = self.lifetime.objects.contains(&node);
         for &handle in &self.live_object(node)?.components {
             if !node_pending && self.lifetime.components.contains(&handle) {
                 continue;
             }
             match self.component(handle)?.desc {
-                ComponentDesc::RectTransform(rect) => parts.0 = Some(rect),
-                ComponentDesc::Canvas(canvas) => parts.1 = Some(canvas),
-                ComponentDesc::CanvasGroup(group) if group.enabled => parts.2 = Some(group),
+                ComponentDesc::RectTransform(rect) => parts.rect = Some(rect),
+                ComponentDesc::Canvas(canvas) => parts.canvas = Some(canvas),
+                ComponentDesc::CanvasGroup(group) if group.enabled => parts.group = Some(group),
                 _ => {}
             }
         }

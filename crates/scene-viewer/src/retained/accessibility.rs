@@ -53,6 +53,11 @@ impl Accessibility {
             proxy,
         ));
     }
+    #[cfg(target_os = "android")]
+    pub(crate) fn detach(&mut self) {
+        self.adapter = None;
+    }
+
     pub(crate) fn process_event(
         &mut self,
         window: &winit::window::Window,

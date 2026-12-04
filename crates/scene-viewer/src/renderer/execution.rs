@@ -22,7 +22,7 @@ pub(super) struct OutputFrame {
 pub(super) struct SurfaceExecution {
     pub(super) presenter: Presenter<'static>,
     instance: wgpu::Instance,
-    window: Arc<Window>,
+    window: Option<Arc<Window>>,
     flight: FrameAdmission,
     recreated: bool,
     #[cfg(all(test, target_os = "linux"))]
@@ -40,7 +40,7 @@ impl SurfaceExecution {
         Ok(Self {
             presenter,
             instance,
-            window,
+            window: Some(window),
             recreated: false,
             flight: FrameAdmission::new(capacity)
                 .map_err(|error| ViewerError::Gpu(error.to_string()))?,
@@ -48,6 +48,26 @@ impl SurfaceExecution {
             acquisitions: std::collections::VecDeque::new(),
             _event_thread: PhantomData,
         })
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn detach_surface(&mut self) {
+        self.presenter.detach_surface();
+        self.window = None;
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn attach_surface(&mut self, window: Arc<Window>) -> Result<(), ViewerError> {
+        let surface = self.instance.create_surface(window.clone())?;
+        self.presenter
+            .attach_surface(surface)
+            .map_err(surface_error)?;
+        self.window = Some(window);
+        Ok(())
+    }
+
+    fn window(&self) -> &Arc<Window> {
+        self.window.as_ref().expect("attached surface window")
     }
 
     pub fn submit_prepared(
@@ -60,7 +80,7 @@ impl SurfaceExecution {
             .flight
             .submit_prepared(ready.admission, prepared)
             .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-        self.window.pre_present_notify();
+        self.window().pre_present_notify();
         context
             .queue()
             .present(ready.frame.surface.expect("surface frame"));
@@ -163,7 +183,7 @@ impl SurfaceOps for NativeSurface<'_> {
         ) {
             let surface = execution
                 .instance
-                .create_surface(execution.window.clone())?;
+                .create_surface(execution.window().clone())?;
             let capabilities = surface.get_capabilities(self.context.adapter());
             execution
                 .presenter

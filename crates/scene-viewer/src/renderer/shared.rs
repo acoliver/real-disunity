@@ -51,7 +51,7 @@ async fn own<'a>(
         Option<&[wgpu::Backend]>,
     ) -> Result<Resolved<'a>, ViewerError>,
 ) -> Result<SurfaceContext<'a>, ViewerError> {
-    let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display));
+    let descriptor = crate::start::window_instance_descriptor(display);
     let backends = descriptor.backends;
     let instance = wgpu::Instance::new(descriptor);
     let surface = instance.create_surface(window.clone())?;

@@ -70,10 +70,7 @@ fn invalid_edits_preserve_state_and_resource_tables() {
     let source = scene(SceneAlphaMode::Opaque, false, 1);
     let mut instances = Instances::new(&source);
     let handle = instances.handles().next().unwrap();
-    let invalid = SceneTransform {
-        scale_millionths: 0,
-        ..identity()
-    };
+    let invalid = SceneTransform::from_uniform_scale(identity().position_millimeters, 0);
     assert!(matches!(
         instances.set_transform(handle, invalid),
         Err(InstanceError::Transform(_))

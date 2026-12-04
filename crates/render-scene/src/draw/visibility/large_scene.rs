@@ -217,11 +217,12 @@ fn position(rng: &mut Rng, clusters: &[[i64; 2]]) -> [i64; 3] {
 
 fn placement(rng: &mut Rng, clusters: &[[i64; 2]], meshes: u32) -> SceneObject {
     let (z, w) = YAWS[rng.index(YAWS.len())];
-    let transform = SceneTransform {
-        position_millimeters: position(rng, clusters),
-        rotation: SceneRotation { x: 0, y: 0, z, w },
-        scale_millionths: 500_000 + u64::from(rng.below(1_500_000)),
-    };
+    let transform = SceneTransform::from_rotation_scale(
+        position(rng, clusters),
+        SceneRotation { x: 0, y: 0, z, w },
+        500_000 + i64::from(rng.below(1_500_000)),
+    )
+    .unwrap();
     let mesh = rng.below(meshes);
     // Each mesh draws with a handful of materials, as a game's prefabs do.
     let material = (mesh * 3 + rng.below(3)) % MATERIALS;

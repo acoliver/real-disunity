@@ -51,16 +51,7 @@ fn effects() -> SceneEffects {
 }
 
 fn identity() -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [0, 0, 0],
-        rotation: SceneRotation {
-            x: 0,
-            y: 0,
-            z: 0,
-            w: ROTATION_MICRO_SCALE,
-        },
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::IDENTITY
 }
 
 fn vertex(position: [i64; 3], texcoord: [i64; 2]) -> SceneVertex {

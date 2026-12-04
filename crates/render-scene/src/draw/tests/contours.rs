@@ -52,11 +52,10 @@ fn source(id: u8, shape: Shape, prepass: bool) -> RenderScene {
     if occluder {
         let hidden = matches!(shape, Shape::Hidden);
         objects.push(SceneObject::new(
-            SceneTransform {
-                position_millimeters: if hidden { [0, 0, -125] } else { [250, 0, -125] },
-                scale_millionths: if hidden { 1_000_000 } else { 500_000 },
-                ..identity()
-            },
+            SceneTransform::from_uniform_scale(
+                if hidden { [0, 0, -125] } else { [250, 0, -125] },
+                if hidden { 1_000_000 } else { 500_000 },
+            ),
             MeshHandle::from_raw(0),
             MaterialHandle::from_raw(1),
         ));

@@ -228,7 +228,7 @@ fn a_mesh_table_without_a_free_handle_leaves_the_renderer_out() {
 fn a_renderer_the_scene_cannot_place_is_neither_drawn_nor_left_out() {
     let mut tables = SceneTables::new().unwrap();
     let mut bad = textured(1, 0);
-    bad.local_to_world[4] = 0.5;
+    bad.local_to_world[0] = 0.0;
     let first = update(&mut tables, &[bad, textured(2, 0)], &content(&[100]));
     assert_eq!(first.skipped.len(), 1);
     let census = tables.census();

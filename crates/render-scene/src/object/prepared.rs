@@ -211,13 +211,16 @@ impl PreparedObjects {
         if !context.is_caster() {
             return (pipeline, material);
         }
-        let key = caster_key(PipelineKey::ALL[pipeline]);
+        let key = caster_key(crate::pipeline::material_key(pipeline));
         let material = if key.masked {
             material
         } else {
             self.caster_classes[material]
         };
-        (key.index(), material)
+        (
+            crate::pipeline::with_winding(key.index(), crate::pipeline::mirrored(pipeline)),
+            material,
+        )
     }
 
     /// The prepared pipeline of the pair, made on first use and found in a map afterwards.
@@ -324,12 +327,19 @@ impl PreparedObjects {
         material: usize,
         geometry: GeometryLayout,
     ) -> Result<PreparedPipeline, ProgramError> {
-        let key = PipelineKey::ALL[index];
+        let key = crate::pipeline::material_key(index);
         let program = context.program(runtime, key, geometry)?;
         let set_key = self.set(runtime, context, &program, material)?;
         let sets = self.sets.borrow();
         let layout = vertex_layout(context.previous_transforms(), geometry);
-        let state = context.state(key);
+        let mut state = context.state(key);
+        if crate::pipeline::mirrored(index) {
+            use wgpu::FrontFace;
+            state.raster.front_face = match state.raster.front_face {
+                FrontFace::Ccw => FrontFace::Cw,
+                FrontFace::Cw => FrontFace::Ccw,
+            };
+        }
         let owners: [Keepalive; 1] = [self.tables[material].clone()];
         runtime.prepare_pipeline(
             &PipelineDraw {

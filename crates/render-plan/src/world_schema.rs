@@ -37,13 +37,10 @@ impl SceneTransform {
     ) -> Result<Self, SceneValidationError> {
         let [x, y, z, w] = rotation_xyzw_micro;
         let [x, y, z] = scene_vector_from_world(frame, [x, y, z])?;
-        let transform = Self {
-            position_millimeters: scene_vector_from_world(frame, position_xyz_millimeters)?,
-            rotation: SceneRotation { x, y, z, w },
-            scale_millionths,
-        };
-        transform.validate()?;
-        Ok(transform)
+        let position = scene_vector_from_world(frame, position_xyz_millimeters)?;
+        let scale = i64::try_from(scale_millionths)
+            .map_err(|_| SceneValidationError::ObjectTransformRange)?;
+        Self::from_rotation_scale(position, SceneRotation { x, y, z, w }, scale)
     }
 }
 
@@ -99,15 +96,9 @@ mod tests {
         .unwrap();
         assert_eq!(placement.position_millimeters, [2_000, 5_000, 3_000]);
         assert_eq!(
-            placement.rotation,
-            SceneRotation {
-                x: 0,
-                y: 0,
-                z: 707_107,
-                w: 707_107
-            }
+            placement.basis_millionths,
+            [[0, 2_000_000, 0], [-2_000_000, 0, 0], [0, 0, 2_000_000]]
         );
-        assert_eq!(placement.scale_millionths, 2_000_000);
         let vertex = SceneVertex::from_world_schema(
             FRAME,
             [1_000, 0, 0],
@@ -118,11 +109,6 @@ mod tests {
         assert_eq!(vertex.position_millimeters, [1_000, 0, 0]);
         assert_eq!(vertex.normal_micro, [0, 0, 1_000_000]);
         assert_eq!(vertex.texcoord_micro, [250_000, 750_000]);
-        // A positive schema Y yaw becomes positive scene Z yaw, so east turns north.
-        let q = placement.rotation;
-        let rotated_east = [q.w * q.w - q.z * q.z, 2 * q.w * q.z, 0];
-        assert_eq!(rotated_east[0], 0);
-        assert!(rotated_east[1] > 0);
     }
 
     #[test]

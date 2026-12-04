@@ -2,23 +2,18 @@
 //!
 //! The presentation already puts both in the frame's view basis (Z up, left handed), the basis
 //! the player's mesh vertices are drawn in once their object matrix is applied, so the matrix
-//! decomposes into the scene's own placement without a further basis change.
+//! converts to the scene's own placement without a further basis change.
 
 use worldrunner_camera::{CameraLens, CameraState};
-use worldrunner_render_plan::{SceneCamera, SceneRotation, SceneTransform};
+use worldrunner_render_plan::{SceneCamera, SceneTransform, SceneValidationError};
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::OrbitLimits;
 
 use crate::player_meshes::round_to_i64;
 
-const MICRO: f64 = 1_000_000.0;
 const MILLIMETERS_PER_METER: f64 = 1_000.0;
 /// Columns shorter than this have no direction to turn.
 const MIN_SCALE: f64 = 1.0e-9;
-/// How far two axes may stray from perpendicular, and two scales from equal, before the matrix
-/// counts as sheared or non-uniformly scaled. A matrix built from `f32` parts is exact to a few
-/// parts in ten million.
-const TOLERANCE: f64 = 1.0e-3;
 /// The distance ahead of the eye that the orbit centres on when the view meets no ground.
 const LEVEL_TARGET_METERS: f64 = 10.0;
 const MIN_TARGET_METERS: f64 = 1.0;
@@ -27,137 +22,15 @@ const MAX_TARGET_METERS: f64 = 100_000.0;
 /// past its elevation limit, so a steeper view looks from further out instead.
 const MAX_VIEW_ELEVATION: f64 = 1.4;
 
-/// Why a matrix has no scene placement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum TransformError {
-    #[error("the matrix has a zero scale")]
-    ZeroScale,
-    #[error("the matrix shears the mesh")]
-    Shear,
-    #[error("the matrix scales the axes differently, and the scene scales uniformly")]
-    NonUniformScale,
-    #[error("the matrix mirrors the mesh")]
-    Mirrored,
-    #[error("the matrix holds a value beyond the scene's range")]
-    OutOfRange,
-}
-
 type Vec3 = [f64; 3];
 
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
 fn length(a: Vec3) -> f64 {
-    dot(a, a).sqrt()
+    glam::DVec3::from_array(a).length()
 }
 
-fn column(matrix: &[f32; 16], index: usize) -> Vec3 {
-    let start = index * 4;
-    [
-        f64::from(matrix[start]),
-        f64::from(matrix[start + 1]),
-        f64::from(matrix[start + 2]),
-    ]
-}
-
-/// Splits a column-major affine matrix into the scene's millimeter position, rotation and
-/// uniform scale. A matrix with shear, a zero scale, different scales per axis or a mirror has
-/// no such placement.
-pub fn scene_transform(matrix: &[f32; 16]) -> Result<SceneTransform, TransformError> {
-    if matrix.iter().any(|value| !value.is_finite()) {
-        return Err(TransformError::OutOfRange);
-    }
-    let columns = [column(matrix, 0), column(matrix, 1), column(matrix, 2)];
-    let scales = columns.map(length);
-    if scales.iter().any(|scale| *scale < MIN_SCALE) {
-        return Err(TransformError::ZeroScale);
-    }
-    let axes: [Vec3; 3] = std::array::from_fn(|i| columns[i].map(|part| part / scales[i]));
-    if [(0, 1), (0, 2), (1, 2)]
-        .iter()
-        .any(|(a, b)| dot(axes[*a], axes[*b]).abs() > TOLERANCE)
-    {
-        return Err(TransformError::Shear);
-    }
-    let mean = scales.iter().sum::<f64>() / 3.0;
-    if scales
-        .iter()
-        .any(|scale| (scale - mean).abs() > TOLERANCE * mean)
-    {
-        return Err(TransformError::NonUniformScale);
-    }
-    if dot(cross(axes[0], axes[1]), axes[2]) < 0.0 {
-        return Err(TransformError::Mirrored);
-    }
-    let scale = round_to_i64(mean * MICRO).and_then(|micro| u64::try_from(micro).ok());
-    let position = [12, 13, 14].map(|at| {
-        round_to_i64(f64::from(matrix[at]) * MILLIMETERS_PER_METER)
-            .ok_or(TransformError::OutOfRange)
-    });
-    Ok(SceneTransform {
-        position_millimeters: [position[0]?, position[1]?, position[2]?],
-        rotation: rotation(axes)?,
-        scale_millionths: scale
-            .filter(|scale| *scale > 0)
-            .ok_or(TransformError::ZeroScale)?,
-    })
-}
-
-/// The unit quaternion, with `w` not negative, of the rotation whose columns are `axes`.
-fn rotation(axes: [Vec3; 3]) -> Result<SceneRotation, TransformError> {
-    // `entry(row, column)` of the rotation matrix.
-    let entry = |row: usize, col: usize| axes[col][row];
-    let trace = entry(0, 0) + entry(1, 1) + entry(2, 2);
-    let parts: [f64; 4] = if trace > 0.0 {
-        let norm = (trace + 1.0).sqrt() * 2.0;
-        [
-            (entry(2, 1) - entry(1, 2)) / norm,
-            (entry(0, 2) - entry(2, 0)) / norm,
-            (entry(1, 0) - entry(0, 1)) / norm,
-            norm / 4.0,
-        ]
-    } else if entry(0, 0) > entry(1, 1) && entry(0, 0) > entry(2, 2) {
-        let norm = (1.0 + entry(0, 0) - entry(1, 1) - entry(2, 2)).sqrt() * 2.0;
-        [
-            norm / 4.0,
-            (entry(0, 1) + entry(1, 0)) / norm,
-            (entry(0, 2) + entry(2, 0)) / norm,
-            (entry(2, 1) - entry(1, 2)) / norm,
-        ]
-    } else if entry(1, 1) > entry(2, 2) {
-        let norm = (1.0 + entry(1, 1) - entry(0, 0) - entry(2, 2)).sqrt() * 2.0;
-        [
-            (entry(0, 1) + entry(1, 0)) / norm,
-            norm / 4.0,
-            (entry(1, 2) + entry(2, 1)) / norm,
-            (entry(0, 2) - entry(2, 0)) / norm,
-        ]
-    } else {
-        let norm = (1.0 + entry(2, 2) - entry(0, 0) - entry(1, 1)).sqrt() * 2.0;
-        [
-            (entry(0, 2) + entry(2, 0)) / norm,
-            (entry(1, 2) + entry(2, 1)) / norm,
-            norm / 4.0,
-            (entry(1, 0) - entry(0, 1)) / norm,
-        ]
-    };
-    let sign = if parts[3] < 0.0 { -1.0 } else { 1.0 };
-    let micro = |part: f64| round_to_i64(part * sign * MICRO).ok_or(TransformError::OutOfRange);
-    Ok(SceneRotation {
-        x: micro(parts[0])?,
-        y: micro(parts[1])?,
-        z: micro(parts[2])?,
-        w: micro(parts[3])?,
-    })
+/// Preserves the object's signed linear basis and translation without a basis change.
+pub fn scene_transform(matrix: &[f32; 16]) -> Result<SceneTransform, SceneValidationError> {
+    SceneTransform::from_matrix(glam::Mat4::from_cols_array(matrix), MILLIMETERS_PER_METER)
 }
 
 /// Why a camera cannot be shown.

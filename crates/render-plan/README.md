@@ -57,15 +57,15 @@ from the supplied origin. Camera screen rays start on the near plane.
 Each mesh LOD caches its local bounds at construction. A query transforms the
 LOD-zero bounds to a world AABB, rejects nonintersecting placements, then tests
 indexed triangles with a double-precision ray in local space. It uses the same
-model matrix as rasterization, including quaternion normalization and float
-unit conversion. Exact distance ties choose the lowest `ObjectId`, then the
+affine model matrix as rasterization, including float unit conversion. Exact distance ties choose the lowest `ObjectId`, then the
 lowest triangle index. Single-sided materials reject back faces; LOD material
 slots override the placement material. Misses return `None`.
 
 This query uses undeformed LOD-zero geometry. It does not sample texture alpha,
-shader wind, fade dithering, billboard replacements, terrain or water. Transform
-scale is positive and uniform, as required by `SceneTransform`; non-uniform
-scaling must already be in resident vertex positions. It allocates no spatial
+shader wind, fade dithering, billboard replacements, terrain or water. `SceneTransform` stores a signed linear basis in millionths and translation in
+millimetres. After inverse-transforming the ray, the authored local winding
+matches rasterization, which flips its front-face convention for mirrored
+placements. The query allocates no spatial
 index or per-query triangle storage. Worst-case work is O(objects * triangles),
 with O(objects) bounds rejection when all objects miss. The `measure_pick_cost`
 test prints timings for 1000 objects with 100 triangles each, both all-hit bounds

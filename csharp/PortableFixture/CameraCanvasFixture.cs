@@ -13,7 +13,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly RenderTexture[] _targets = [new(8, 8, 0), new(12, 12, 0)];
     private readonly RenderTexture[] _grabs = [new(8, 8, 0), new(12, 12, 0)];
     private Material _sample = null!;
-    private Material _paint = null!;
+    private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
     private int _updates;
 
@@ -23,7 +23,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         fixture._sample = Resources.Load<Material>("fixture/canvas-sample")!;
         fixture._sample.SetColor("_Tint", Color.white);
         fixture._sample.SetVector("_Place", new Vector4(1, 1, 0, 0));
-        fixture._paint = Resources.Load<Material>("fixture/canvas-paint")!;
+        var markerMaterial = Resources.Load<Material>("fixture/canvas-paint")!;
         fixture._quad = Quad(-1, -1, 2);
         for (int i = 0; i < 2; i++)
         {
@@ -34,7 +34,8 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
             var marker = DisunityHost.CreateGameObject();
             marker.layer = 8 + i;
             marker.AddComponent<MeshFilter>().sharedMesh = fixture._quad;
-            var paint = new Material(fixture._paint);
+            var paint = new Material(markerMaterial);
+            fixture._paint[i] = paint;
             paint.SetColor("_Tint", i == 0 ? Color.red : Color.green);
             paint.SetVector("_Place", new Vector4(1, 1, 0, 0));
             marker.AddComponent<MeshRenderer>().sharedMaterial = paint;
@@ -74,16 +75,28 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         commands.SetRenderTarget(Screen);
         commands.ClearRenderTarget(false, true, Sentinel);
         context.ExecuteCommandBuffer(commands);
+        if (_updates >= 3)
+        {
+            // Repeat A's cull without consuming a UI list, and replace B's grab contents.
+            Cull(context, _cameras[0]);
+            _paint[1].SetColor("_Tint", Color.blue);
+        }
         for (int i = 0; i < _cameras.Length; i++) DrawCamera(context, i);
         context.Submit();
+    }
+
+    private static CullingResults Cull(ScriptableRenderContext context, Camera camera)
+    {
+        if (!camera.TryGetCullingParameters(out var culling)) throw new InvalidOperationException("fixture camera has no cull");
+        return context.Cull(ref culling);
     }
 
     private void DrawCamera(ScriptableRenderContext context, int i)
     {
         var camera = _cameras[i];
-        if (!camera.TryGetCullingParameters(out var culling)) throw new InvalidOperationException("fixture camera has no cull");
-        var culled = context.Cull(ref culling);
-        var drawing = new DrawingSettings(new ShaderTagId("Alpha"), new SortingSettings(camera)
+        var culled = Cull(context, camera);
+        bool resetBeforeUi = i == 0 && _updates >= 3;
+        var drawing = new DrawingSettings(new ShaderTagId(resetBeforeUi ? "Empty" : "Alpha"), new SortingSettings(camera)
             { criteria = SortingCriteria.CommonTransparent });
         var parameters = new RendererListParams(culled, drawing, new FilteringSettings(RenderQueueRange.transparent));
         var transparent = context.CreateRendererList(ref parameters);
@@ -92,16 +105,25 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         commands.SetRenderTarget(_targets[i]);
         commands.ClearRenderTarget(false, true, Sentinel);
         commands.DrawRendererList(transparent);
-        commands.Blit(_targets[i], _grabs[i]);
-        commands.SetGlobalTexture(Grab, _grabs[i]);
+        if (!resetBeforeUi)
+        {
+            commands.Blit(_targets[i], _grabs[i]);
+            commands.SetGlobalTexture(Grab, _grabs[i]);
+        }
+        else
+        {
+            // There is no intervening raster work: the event itself must observe black.
+            commands.SetGlobalTexture(Grab, Texture2D.blackTexture);
+        }
         commands.SetRenderTarget(Screen);
-        commands.EnableScissorRect(new Rect(4 + 16 * i, 0, 8, 4));
-        commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
-        commands.SetRenderTarget(_targets[i]);
+        if (!resetBeforeUi)
+        {
+            commands.EnableScissorRect(new Rect(4 + 16 * i, 0, 8, 4));
+            commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
+        }
+        commands.EnableScissorRect(new Rect(4 + 16 * i, 4, 8, 8));
         commands.DrawRendererList(ui);
         commands.SetGlobalTexture(Grab, Texture2D.blackTexture);
-        commands.SetRenderTarget(Screen);
-        commands.EnableScissorRect(new Rect(4 + 16 * i, 4, 8, 8));
         commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
         commands.DisableScissorRect();
         context.ExecuteCommandBuffer(commands);

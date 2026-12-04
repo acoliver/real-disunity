@@ -55,7 +55,9 @@ fn fixture(stage: &std::path::Path) -> PathBuf {
     request
 }
 
-fn check_pixels(image: &Capture) {
+fn check_pixels(image: &Capture, fresh: bool) {
+    let a = if fresh { [255, 0, 0] } else { BLACK };
+    let b = if fresh { [0, 255, 0] } else { [0, 0, 255] };
     assert_eq!(image.rgb(30, 2), MAGENTA, "untouched screen sentinel");
     assert_eq!(
         image.rgb(8, 55),
@@ -69,22 +71,26 @@ fn check_pixels(image: &Capture) {
     );
     assert_eq!(
         image.rgb(8, 62),
-        [255, 0, 0],
-        "host probe confirms red grab before the UI request"
+        if fresh { a } else { MAGENTA },
+        "red grab probe only runs in the first frame"
     );
     assert_eq!(
         image.rgb(24, 62),
-        [0, 255, 0],
-        "host probe confirms green grab before the UI request"
+        b,
+        "host probe confirms B's current grab before the UI request"
     );
     assert_eq!(image.rgb(50, 25), BLACK, "overlay samples frame-end black");
-    assert_eq!(image.rgb(30, 25), [0, 255, 0], "B samples its own grab");
+    assert_eq!(image.rgb(30, 25), b, "B samples its own current grab");
     assert_eq!(
         image.rgb(24, 25),
-        [0, 255, 0],
+        b,
         "B overlaps A at its higher sort position"
     );
-    assert_eq!(image.rgb(12, 25), [255, 0, 0], "A samples its own grab");
+    assert_eq!(
+        image.rgb(12, 25),
+        a,
+        "A samples its grab, or black when its draw follows the reset"
+    );
 }
 
 #[test]
@@ -152,7 +158,7 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
                 },
             )
         };
-        let expected = [
+        let mut expected = vec![
             transparent(8),
             screen,
             atlas,
@@ -163,9 +169,12 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
             screen,
             atlas,
         ];
+        if index == 1 {
+            expected.drain(..2); // A consumed an empty transparent list and did not produce a grab.
+        }
         // Evaluate the recording witness even if the pixel assertion detects the regression.
         eprintln!("composed frame {index} draw order: {draws:?}");
-        check_pixels(&captures[index]);
+        check_pixels(&captures[index], index == 0);
         assert_eq!(draws, expected);
     }
 }

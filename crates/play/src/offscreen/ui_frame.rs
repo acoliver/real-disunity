@@ -13,11 +13,10 @@
 //! a UI shader reads every component the game set as it reads a canvas's. A draw is a quad of
 //! four vertices, or a triangle of three.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
-use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
     TextureSlot, WorldRenderTexture, WorldSampler, dimension,
@@ -59,7 +58,7 @@ pub struct UiFrame {
     atlas: WorldRenderTexture,
     scratch: WorldRenderTexture,
     meshes: BTreeMap<u64, MeshChannels>,
-    pub(super) cameras: BTreeMap<(u64, u32), ComponentHandle>,
+    pub(super) camera_draws: BTreeSet<(u64, u32)>,
 }
 
 impl UiFrame {
@@ -88,14 +87,14 @@ impl UiFrame {
             },
         ];
         let mut meshes = BTreeMap::new();
-        let mut cameras = BTreeMap::new();
+        let mut camera_draws = BTreeSet::new();
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
-            cameras.extend(
+            camera_draws.extend(
                 (0_u32..)
                     .zip(&run.spans)
-                    .filter_map(|(submesh, span)| Some(((identity, submesh), span.canvas_camera?))),
+                    .filter_map(|(submesh, span)| span.canvas_camera.map(|_| (identity, submesh))),
             );
             work.extend(run_work(run, identity, screen));
         }
@@ -128,12 +127,8 @@ impl UiFrame {
                 generation: 0,
             },
             meshes,
-            cameras,
+            camera_draws,
         })
-    }
-
-    pub(super) fn draws_mesh(&self, mesh: u64) -> bool {
-        self.meshes.contains_key(&mesh)
     }
 
     /// The size of the atlas the work draws into, in pixels.

@@ -12,10 +12,12 @@ use worldrunner_world_simulation::ui::presentation::{
     UiDraw, UiLayers, UiMaterial, UiPresentation,
 };
 
+use crate::offscreen::assets::{AssetError, Assets};
+
 use super::super::{
-    AssetError, Assets, FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VERTEX,
-    VariantParameters, binding, constant_buffer, matrix_member, no_cull, shader, slot,
-    synthetic_shader, variant, vector_member,
+    FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VERTEX, VariantParameters, binding,
+    constant_buffer, matrix_member, no_cull, shader, slot, synthetic_shader, variant,
+    vector_member,
 };
 use super::{
     OffscreenWork, RED, SIDE, UiTexture, World, ZERO, flush_atlas, joined, material, plan, quad,

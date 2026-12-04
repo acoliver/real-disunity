@@ -4,11 +4,11 @@ use worldrunner_world_simulation::graphics::TextureRef;
 
 use super::super::super::ordered_globals_gpu::set_last;
 use super::super::{
-    AssetError, Assets, FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VariantParameters,
-    binding, flat, material as shader_material, no_cull, parameters, slot, synthetic_shader,
-    variant,
+    FRAGMENT, PassSpec, ResourceKind, SyntheticShader, VariantParameters, binding, flat,
+    material as shader_material, no_cull, parameters, slot, synthetic_shader, variant,
 };
 use super::{Atlas, draw, material as ui_material, plan, quad, stored, world};
+use crate::offscreen::assets::{AssetError, Assets};
 
 const SCREEN_GRADIENT: u64 = (1 << 42) + 17;
 const SHADER: &str = "

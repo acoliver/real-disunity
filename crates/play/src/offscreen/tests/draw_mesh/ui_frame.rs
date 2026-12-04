@@ -122,7 +122,11 @@ fn joined(
 }
 
 /// Flushes a joined snapshot with the meshes the game stores and reads the atlas back.
-fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &dyn super::Assets) -> Atlas {
+fn flush_atlas(
+    frame: &UiFrame,
+    mut joined: GraphicsSnapshot,
+    meshes: &dyn crate::offscreen::assets::Assets,
+) -> Atlas {
     let [width, height] = frame.atlas_size();
     joined.work.push(OffscreenWork::ReadPixels {
         request: READ,
@@ -160,7 +164,7 @@ fn draw(
     world: &mut World,
     plan: &UiPresentation,
     layers: &UiLayers,
-    meshes: &dyn super::Assets,
+    meshes: &dyn crate::offscreen::assets::Assets,
 ) -> Atlas {
     let (frame, snapshot, _) = joined(world, plan, layers);
     flush_atlas(&frame, snapshot, meshes)

@@ -492,8 +492,10 @@ already full at that limit) and is named once as
 Each material span supplies `_ClipRect` as `[xmin, ymin, xmax, ymax]` in the same lower-left viewport pixels as its mesh vertices.
 Without a UI clip, those bounds cover the full viewport. The span supplies the clip even when it has no stored image to bind as `_MainTex`.
 
-Game-material draws on screen-space camera canvases use the shader globals in effect at their camera's last recorded draw in the frame.
-Overlay draws and draws without matching camera work use the frame-end globals.
+Game-material draws on screen-space camera canvases use the shader globals in effect at their atlas draw.
+If a global has returned to its value at the start of the frame's offscreen work, the camera canvas uses the last different value it held during that work, if any.
+Overlay and world-space draws use the frame-end globals.
+Global keywords use their frame-end state for all draws in the atlas.
 The atlas draws stay after the game's offscreen records and composite in UI sort order.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.

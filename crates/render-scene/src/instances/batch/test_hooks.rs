@@ -3,7 +3,7 @@
 use super::*;
 
 impl InstanceBatch {
-    pub fn visible_ranges(&self) -> Vec<Range<u32>> {
+    pub(crate) fn visible_ranges(&self) -> Vec<Range<u32>> {
         ranges(
             self.placements
                 .iter()
@@ -13,11 +13,11 @@ impl InstanceBatch {
         )
     }
 
-    pub fn pending_ranges(&self) -> Vec<Range<u32>> {
+    pub(crate) fn pending_ranges(&self) -> Vec<Range<u32>> {
         self.pending_ranges_for(Publications::current().as_ref())
     }
 
-    pub fn dirty_count(&self) -> usize {
+    pub(crate) fn dirty_count(&self) -> usize {
         self.dirty.len()
     }
 }

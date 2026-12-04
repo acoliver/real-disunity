@@ -3,7 +3,7 @@
 use super::*;
 
 impl SlotBounds {
-    pub fn is_cached(&self, position: usize) -> bool {
+    pub(crate) fn is_cached(&self, position: usize) -> bool {
         self.valid.get(position).copied().unwrap_or(false)
     }
 }

@@ -38,11 +38,10 @@ pub(super) fn placement(index: i64) -> SceneObject {
     let far = (index / 2) % 2 == 1;
     // Neighbouring cards overlap on screen, so their depths differ and no draw order can tie.
     let depth = 100 * index + if far { 0 } else { -12_000 };
-    let transform = SceneTransform {
-        position_millimeters: [-5_950 + 1_700 * index, depth, 0],
-        scale_millionths: if far { 3_000_000 } else { 1_000_000 },
-        ..identity()
-    };
+    let transform = SceneTransform::from_uniform_scale(
+        [-5_950 + 1_700 * index, depth, 0],
+        if far { 3_000_000 } else { 1_000_000 },
+    );
     let material = if index % 2 == 0 { 0 } else { 2 };
     SceneObject::new(
         transform,

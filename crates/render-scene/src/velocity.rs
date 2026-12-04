@@ -127,7 +127,8 @@ fn scene_card_position(camera: vec3<f32>, mode: u32, model: mat4x4<f32>, local: 
     if material.impostor_grid.w != 0.0 {
         center += mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz) * material.wind_field_mode.yzw;
     }
-    return center + billboard_basis_from(camera, mode, center) * length(model[0].xyz) * local;
+    let linear = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+    return center + billboard_basis_from(camera, mode, center) * scene_billboard_scale(linear) * scene_billboard_local(linear, local);
 }
 fn scene_object_world_delta(vertex: VertexInput, position: vec3<f32>, instance: InstanceInput) -> vec3<f32> {
     var before = instance;
@@ -193,8 +194,8 @@ pub(crate) fn vertex_source(source: &str) -> String {
     let source = source.anchored(
         "velocity::vertex_source",
         1,
-        "            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * shaped;",
-        "            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * shaped;\n            scene_card_local = shaped;",
+        "            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * scene_billboard_local(linear, shaped);",
+        "            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * scene_billboard_local(linear, shaped);\n            scene_card_local = shaped;",
     );
     let source = source.anchored(
         "velocity::vertex_source",

@@ -74,11 +74,7 @@ fn retained_shadow_direction_changes_pixels_without_rebuilding_geometry() {
 fn shadow_scene(base: &RenderScene) -> RenderScene {
     let original = base.geometry().objects()[0];
     let caster = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0, 0, 800],
-            scale_millionths: 200_000,
-            ..*original.transform()
-        },
+        SceneTransform::from_uniform_scale([0, 0, 800], 200_000),
         original.mesh(),
         original.material(),
     );

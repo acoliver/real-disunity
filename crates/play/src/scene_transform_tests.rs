@@ -2,11 +2,10 @@ use glam::DVec3;
 use worldrunner_camera::{
     CameraLens, CameraPose, CameraState, ViewConvention, ViewHandedness, Viewport,
 };
+use worldrunner_render_plan::{SceneTransform, SceneValidationError};
 use worldrunner_scene_viewer::{OrbitCamera, OrbitLimits};
 
-use crate::scene_transform::{
-    CameraError, TransformError, orbit_limits, scene_camera, scene_transform,
-};
+use crate::scene_transform::{CameraError, orbit_limits, scene_camera, scene_transform};
 
 const IDENTITY: [f32; 16] = [
     1., 0., 0., 0., //
@@ -42,11 +41,7 @@ fn turned(axis: usize, degrees: f32, scale: f32) -> [f32; 16] {
 fn the_identity_matrix_places_the_mesh_at_the_origin_unturned_and_unscaled() {
     let transform = scene_transform(&IDENTITY).unwrap();
     assert_eq!(transform.position_millimeters, [0, 0, 0]);
-    assert_eq!(
-        transform.rotation,
-        worldrunner_render_plan::SceneRotation::IDENTITY
-    );
-    assert_eq!(transform.scale_millionths, 1_000_000);
+    assert_eq!(transform, SceneTransform::IDENTITY);
 }
 
 #[test]
@@ -56,69 +51,14 @@ fn the_translation_column_is_metres_and_becomes_millimeters() {
 }
 
 #[test]
-fn a_quarter_turn_about_each_axis_becomes_the_matching_quaternion() {
-    let half = 707_107;
-    for (axis, expected) in [(0, [half, 0, 0]), (1, [0, half, 0]), (2, [0, 0, half])] {
-        let rotation = scene_transform(&turned(axis, 90.0, 1.0)).unwrap().rotation;
-        assert!(
-            close(rotation.x, expected[0], 2)
-                && close(rotation.y, expected[1], 2)
-                && close(rotation.z, expected[2], 2)
-                && close(rotation.w, half, 2),
-            "axis {axis}: {rotation:?}"
-        );
-    }
-}
-
-#[test]
-fn the_opposite_turn_flips_the_vector_part_and_keeps_w_positive() {
-    let rotation = scene_transform(&turned(2, -90.0, 1.0)).unwrap().rotation;
-    assert!(close(rotation.z, -707_107, 2), "{rotation:?}");
-    assert!(rotation.w > 0, "{rotation:?}");
-}
-
-#[test]
-fn a_reverse_turn_past_a_quarter_keeps_w_positive_on_every_axis() {
+fn rotations_and_uniform_scale_round_trip() {
     for axis in 0..3 {
-        let rotation = scene_transform(&turned(axis, -135.0, 1.0))
-            .unwrap()
-            .rotation;
-        let parts = [rotation.x, rotation.y, rotation.z];
-        assert!(rotation.w > 0, "axis {axis}: {rotation:?}");
-        assert!(close(rotation.w, 382_683, 3), "axis {axis}: {rotation:?}");
-        assert!(close(parts[axis], -923_880, 3), "axis {axis}: {rotation:?}");
+        for degrees in [90.0, -90.0, -135.0, 180.0] {
+            assert_round_trip(turned(axis, degrees, 1.0));
+        }
     }
-}
-
-#[test]
-fn a_half_turn_keeps_a_normalised_quaternion() {
-    for axis in 0..3 {
-        let transform = scene_transform(&turned(axis, 180.0, 1.0)).unwrap();
-        assert!(transform.validate().is_ok(), "axis {axis}");
-    }
-}
-
-#[test]
-fn a_uniform_scale_is_read_in_millionths_and_leaves_the_rotation_alone() {
-    let transform = scene_transform(&turned(2, 90.0, 2.5)).unwrap();
-    assert_eq!(transform.scale_millionths, 2_500_000);
-    assert!(close(transform.rotation.z, 707_107, 2));
-}
-
-#[test]
-fn turn_scale_and_translation_combine() {
-    let matrix = with_translation(turned(1, 90.0, 0.5), [10.0, 20.0, 30.0]);
-    let transform = scene_transform(&matrix).unwrap();
-    assert_eq!(transform.position_millimeters, [10_000, 20_000, 30_000]);
-    assert_eq!(transform.scale_millionths, 500_000);
-    assert!(close(transform.rotation.y, 707_107, 2));
-}
-
-#[test]
-fn a_matrix_with_shear_is_rejected() {
-    let mut matrix = IDENTITY;
-    matrix[4] = 0.5;
-    assert_eq!(scene_transform(&matrix), Err(TransformError::Shear));
+    assert_round_trip(turned(2, 90.0, 2.5));
+    assert_round_trip(with_translation(turned(1, 90.0, 0.5), [10.0, 20.0, 30.0]));
 }
 
 #[test]
@@ -127,30 +67,54 @@ fn a_zero_scale_is_rejected() {
     matrix[0] = 0.0;
     matrix[5] = 0.0;
     matrix[10] = 0.0;
-    assert_eq!(scene_transform(&matrix), Err(TransformError::ZeroScale));
-}
-
-#[test]
-fn different_scales_per_axis_are_rejected_as_the_scene_scales_uniformly() {
-    let mut matrix = IDENTITY;
-    matrix[0] = 2.0;
     assert_eq!(
         scene_transform(&matrix),
-        Err(TransformError::NonUniformScale)
+        Err(SceneValidationError::SingularObjectTransform)
     );
 }
 
 #[test]
-fn a_mirroring_matrix_is_rejected() {
-    let mut matrix = IDENTITY;
-    matrix[0] = -1.0;
-    assert_eq!(scene_transform(&matrix), Err(TransformError::Mirrored));
+fn affine_object_matrices_retain_non_uniform_mirrored_and_sheared_bases() {
+    let mut anisotropic = IDENTITY;
+    anisotropic[0] = 2.0;
+    anisotropic[10] = 3.0;
+    assert_round_trip(anisotropic);
+
+    let mut mirrored = IDENTITY;
+    mirrored[0] = -1.0;
+    assert_round_trip(mirrored);
+
+    let mut sheared = IDENTITY;
+    sheared[4] = 0.25;
+    assert_round_trip(sheared);
+}
+
+fn assert_round_trip(matrix: [f32; 16]) {
+    let transform = scene_transform(&matrix).unwrap();
+    let actual = worldrunner_render_plan::picking::model_matrix(&transform);
+    assert!(actual.abs_diff_eq(glam::Mat4::from_cols_array(&matrix), 1e-6));
+}
+
+#[test]
+fn quantization_rejects_dependent_columns_even_with_nonzero_lengths() {
+    let dependent = |delta| {
+        let mut matrix = IDENTITY;
+        matrix[4] = 1.0;
+        matrix[5] = delta;
+        matrix
+    };
+    assert!(scene_transform(&dependent(0.000_002)).is_ok());
+    assert!(scene_transform(&dependent(0.000_000_4)).is_err());
+    assert!(scene_transform(&dependent(0.0)).is_err());
 }
 
 #[test]
 fn a_position_beyond_the_scene_range_is_rejected() {
     let matrix = with_translation(IDENTITY, [f32::INFINITY, 0.0, 0.0]);
-    assert_eq!(scene_transform(&matrix), Err(TransformError::OutOfRange));
+    assert_eq!(
+        scene_transform(&matrix),
+        Err(SceneValidationError::ObjectTransformRange)
+    );
 }
 
 fn state(eye: [f64; 3], forward: [f64; 3], lens: CameraLens) -> CameraState {

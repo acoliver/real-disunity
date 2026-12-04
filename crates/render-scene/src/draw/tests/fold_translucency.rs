@@ -208,11 +208,10 @@ fn transformed_fold_weights(position: [i64; 3], scale: u32) {
         let scene = folded_placement(
             height,
             250_000,
-            Some(SceneTransform {
-                position_millimeters: position,
-                scale_millionths: u64::from(scale),
-                ..identity()
-            }),
+            Some(SceneTransform::from_uniform_scale(
+                position,
+                i64::from(scale),
+            )),
         );
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
         let world_z = position[2] + height * i64::from(scale) / 1_000_000;

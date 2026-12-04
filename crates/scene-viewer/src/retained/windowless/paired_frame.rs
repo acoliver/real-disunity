@@ -1,4 +1,5 @@
 use super::WindowlessRetained;
+#[cfg(all(test, target_os = "linux"))]
 use crate::ViewerError;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -7,6 +8,7 @@ mod sequence;
 
 impl WindowlessRetained<'_> {
     /// Freeze the original renderer's cursor before arming the delivery witness.
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn paired_next_frame(&self) -> Result<u64, ViewerError> {
         self.ensure_open()?;
         let (renderer, session) = self.paired_cursors();
@@ -18,6 +20,7 @@ impl WindowlessRetained<'_> {
         Ok(renderer)
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn paired_cursors(&self) -> (u64, u64) {
         (self.renderer.paired_next_frame(), self.session.frame)
     }

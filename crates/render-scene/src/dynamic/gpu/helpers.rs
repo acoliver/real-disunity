@@ -85,10 +85,10 @@ pub(super) fn record_overlay_item(
     #[cfg(all(feature = "test-support", target_os = "linux"))] index_buffer: &Buffer,
     #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<&PassWitness<'_>>,
 ) -> Option<bool> {
-    // The applied scissor is only read by the test-support pass witness.
-    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    // The applied scissor is recorded by the Linux witness or the cross-platform test recorder.
+    #[cfg(all(feature = "test-support", any(test, target_os = "linux")))]
     let effective_scissor = set_scissor(pass, draw.clip_rect, viewport)?;
-    #[cfg(not(all(feature = "test-support", target_os = "linux")))]
+    #[cfg(not(all(feature = "test-support", any(test, target_os = "linux"))))]
     set_scissor(pass, draw.clip_rect, viewport)?;
     let selected_pipeline = if draw.depth_test {
         depth_pipeline.expect("prepared depth-tested overlay pipeline")

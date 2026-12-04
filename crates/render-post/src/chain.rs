@@ -1,4 +1,5 @@
 mod entries;
+pub use entries::encode_program_segment;
 mod frozen;
 #[path = "geometry_prefix.rs"]
 mod geometry_prefix;

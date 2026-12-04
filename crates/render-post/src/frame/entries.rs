@@ -93,3 +93,36 @@ impl<'a> FrameEntries<'a> {
         Ok(())
     }
 }
+
+/// An ordered program-only segment recorded into one caller-owned encoder.
+#[derive(Clone, Copy)]
+pub struct ProgramSegment<'a> {
+    entries: &'a [AuthoredEntry<'a>],
+    imports: ProgramImports<'a>,
+}
+
+impl<'a> ProgramSegment<'a> {
+    pub fn new(
+        entries: &'a [AuthoredEntry<'a>],
+        imports: ProgramImports<'a>,
+    ) -> Result<Self, FrameError> {
+        let schedule = FrameEntries::Mixed { entries, imports };
+        schedule.validate_identities()?;
+        if entries
+            .iter()
+            .any(|entry| !matches!(entry, AuthoredEntry::Program { .. }))
+        {
+            return Err(FrameError::UnsupportedEffect(
+                "feature declarations in a program segment",
+            ));
+        }
+        Ok(Self { entries, imports })
+    }
+
+    pub(crate) const fn schedule(self) -> FrameEntries<'a> {
+        FrameEntries::Mixed {
+            entries: self.entries,
+            imports: self.imports,
+        }
+    }
+}

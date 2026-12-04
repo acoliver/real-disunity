@@ -180,3 +180,52 @@ fn authored_packet_upload_reuses_the_admission_staging_buffer() {
         "the authored upload should use the one buffer staged at packet admission"
     );
 }
+
+#[test]
+fn authored_program_schedule_accepts_checked_compute_entries() {
+    let (device, _) = crate::gpu_tests::gpu();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("authored compute fixture"),
+        source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        bind_group_layouts: &[],
+        immediate_size: 0,
+        label: Some("authored compute fixture"),
+    });
+    let pipeline = crate::compute_pipeline(
+        &device,
+        crate::ComputeDescriptor {
+            label: None,
+            layout: &layout,
+            module: &module,
+            entry: "main",
+            constants: &[],
+        },
+    );
+    let operation = TypedOperation::new(
+        RasterId::new(StageId::new("authored compute", 0), 0),
+        TypedWork::Compute {
+            pipeline,
+            bindings: Vec::new(),
+            workgroups: [1, 1, 1],
+        },
+    );
+    let entries = [AuthoredEntry::Program {
+        entry: PassEntry::new(PassSlot::GameProgram),
+        operation: &operation,
+    }];
+    let imports_registry = ResourceRegistry::default();
+    let segment = crate::ProgramSegment::new(
+        &entries,
+        ProgramImports {
+            registry: &imports_registry,
+            final_reads: &[],
+            original_packet: None,
+        },
+    )
+    .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    crate::encode_program_segment(&device, &mut encoder, segment).unwrap();
+    let _commands = encoder.finish();
+}

@@ -61,7 +61,10 @@ mod bloom_builder;
 pub use bloom_builder::BloomPyramid;
 mod bloom_policy;
 mod chain;
-pub use chain::{PostChainDestinationAudit, PostChainDestinationClose, PostChainDestinationError};
+pub use chain::{
+    PostChainDestinationAudit, PostChainDestinationClose, PostChainDestinationError,
+    encode_program_segment,
+};
 mod copy;
 pub use bloom_policy::{
     BloomLevelSelection, BloomPolicies, BloomReduction, BloomTerminal, BloomTintPass, BrightCurve,
@@ -253,7 +256,7 @@ pub use frame::{
     FrameEntries, FrameError, FrameFeature, FrameOperations, FramePlan, GamePlace, OperationsGroup,
     OperationsOutput, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedAccess,
     PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
-    ProgramImports, ResourceRef, SampledRead, StorageWrite, validate_frame,
+    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StorageWrite, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

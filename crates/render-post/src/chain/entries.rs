@@ -1,3 +1,65 @@
+/// Compiles and records a checked native program segment into the caller's encoder.
+pub fn encode_program_segment(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    segment: crate::ProgramSegment<'_>,
+) -> Result<(), crate::FrameError> {
+    let schedule = segment.schedule();
+    let mut registry = crate::contracts::ResourceRegistry::default();
+    if let crate::FrameEntries::Mixed { imports, .. } = schedule {
+        registry.join(imports.registry)?;
+    }
+    let raster =
+        crate::contracts::stock::compile_entries(device, schedule, &[], &[], &mut registry)?;
+    raster.preflight_programs(encoder)?;
+    #[cfg(feature = "test-support")]
+    let mut trace = match schedule {
+        crate::FrameEntries::Mixed { imports, .. } => imports
+            .original_packet
+            .and_then(|packet| crate::contracts::ProgramTrace::begin(packet, encoder)),
+        crate::FrameEntries::Declared(_) => None,
+    };
+    for (index, work) in schedule.ordered().enumerate() {
+        let crate::AuthoredEntry::Program { entry, operation } = work else {
+            unreachable!("program segment shape validated")
+        };
+        record_program_entry(
+            &raster,
+            index,
+            entry,
+            operation,
+            encoder,
+            None,
+            #[cfg(feature = "test-support")]
+            trace.as_mut(),
+        );
+    }
+    #[cfg(feature = "test-support")]
+    if let Some(trace) = trace {
+        trace.finish();
+    }
+    Ok(())
+}
+
+fn record_program_entry(
+    raster: &crate::contracts::StockRaster,
+    index: usize,
+    entry: crate::PassEntry,
+    operation: &crate::contracts::TypedOperation,
+    encoder: &mut wgpu::CommandEncoder,
+    stamp: Option<&crate::timing::Stamp>,
+    #[cfg(feature = "test-support")] trace: Option<&mut crate::contracts::ProgramTrace<'_>>,
+) {
+    let context = crate::DrawContext::new(entry);
+    raster.encode_program(
+        index,
+        (operation, &context),
+        encoder,
+        stamp,
+        #[cfg(feature = "test-support")]
+        trace,
+    );
+}
 use super::PostChain;
 use crate::StageFactory;
 
@@ -101,9 +163,11 @@ impl<F: StageFactory> PostChain<F> {
             let declaration = match work {
                 crate::AuthoredEntry::Feature(declaration) => declaration,
                 crate::AuthoredEntry::Program { operation, .. } => {
-                    raster.encode_program(
+                    record_program_entry(
+                        raster,
                         index,
-                        (operation, &context),
+                        entry,
+                        operation,
                         encoder,
                         stamp.as_ref(),
                         #[cfg(feature = "test-support")]

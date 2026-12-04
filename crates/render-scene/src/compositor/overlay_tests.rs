@@ -57,6 +57,7 @@ fn check_abandonment(depth_test: bool, clip_rect: Option<[u32; 4]>) {
             context.submission(),
             &std::sync::Arc::new(UiOverlay {
                 textures: vec![],
+                texture_indices: std::collections::BTreeMap::new(),
                 quads: vec![DynamicQuad {
                     overlay: true,
                     depth_test,

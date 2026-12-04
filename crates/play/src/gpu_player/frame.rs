@@ -115,8 +115,7 @@ impl PlayerGpu {
     /// the window. Operations the viewer replaces before it renders never run, and the viewer
     /// counts only a screen it submitted a write to.
     ///
-    /// `ui` is the work that draws the runs of UI draws a game's shader draws. It runs after the
-    /// frame's own work, into the layer atlas ([`Self::ui_layers`]), in the same operations.
+    /// `ui` is the work that draws the runs of UI draws a game's shader draws. It runs at the camera UI draw positions and the non-camera tail, into the layer atlas ([`Self::ui_layers`]), in the same operations.
     ///
     /// # Errors
     /// As [`Self::frame`].
@@ -139,12 +138,12 @@ impl PlayerGpu {
         let mut snapshot = host.graphics_snapshot()?;
         let host_work_count = snapshot.work.len();
         if let Some(ui) = ui {
-            ui.join(&mut snapshot);
+            ui.register(&mut snapshot);
         }
         self.ui_atlas.set(ui.map(UiFrame::atlas_size));
         self.begin(delivery);
         let reads = self.reads_due(delivery);
-        if snapshot.work.is_empty() {
+        if snapshot.work.is_empty() && ui.is_none() {
             let mut report = self.report.borrow_mut();
             refuse(&reads, "the frame has no offscreen work").add_to(&mut report);
             // A flush earlier in the update may have drawn into the screen.

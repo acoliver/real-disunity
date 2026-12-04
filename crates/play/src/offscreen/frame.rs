@@ -43,6 +43,7 @@ use super::supplied::{SuppliedGlobal, add_supplied, host_filled};
 
 mod adaptation;
 
+pub(crate) use adaptation::FrameWork;
 pub use adaptation::{
     AdaptProducerError, AuthoredProducerRequest, RequestedOutput, adapt, adapt_probing,
 };
@@ -290,6 +291,7 @@ pub struct Adapted {
     pub placements: Vec<Placed>,
     /// The selected authored output, or its exact refusal.
     pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
+    pub(super) ui_error: Option<String>,
 }
 
 /// The shape the world's description of a render texture states. A code the world does not
@@ -973,6 +975,7 @@ impl<'a> Mapper<'a> {
             report: self.report,
             placements: self.placements,
             authored_producer: self.authored_producer,
+            ui_error: None,
         }
     }
 }

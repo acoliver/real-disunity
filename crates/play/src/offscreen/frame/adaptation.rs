@@ -4,7 +4,20 @@ use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{Adapted, Available, Mapper, Settings};
-use crate::offscreen::FrameWork;
+use crate::offscreen::UiFrame;
+
+/// A host snapshot and the optional UI work authored while mapping it.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameWork<'a> {
+    pub(crate) snapshot: &'a GraphicsSnapshot,
+    pub(crate) ui: Option<&'a UiFrame>,
+}
+
+impl<'a> From<&'a GraphicsSnapshot> for FrameWork<'a> {
+    fn from(snapshot: &'a GraphicsSnapshot) -> Self {
+        Self { snapshot, ui: None }
+    }
+}
 
 /// The work and output expected at one original host ordinal.
 #[derive(Clone, Debug)]
@@ -29,7 +42,7 @@ pub enum AdaptProducerError {
     UnsupportedResolve,
 }
 
-/// A request and the length of the work list before any UI work was appended.
+/// A request and the length of the original host work list.
 pub(in crate::offscreen) type ProducerSelection<'a> = (&'a AuthoredProducerRequest, usize);
 
 /// Maps `snapshot`.
@@ -68,8 +81,10 @@ pub(in crate::offscreen) fn adapt_snapshot(
     if probe {
         mapper.probe_dispatch_targets();
     }
-    mapper.records(producer, ui);
+    let ui_error = mapper.records(producer, ui).err();
     mapper.renderers();
     mapper.skinned_renderers();
-    mapper.finish()
+    let mut adapted = mapper.finish();
+    adapted.ui_error = ui_error;
+    adapted
 }

@@ -196,7 +196,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     public RendererList CreateUIOverlayRendererList(Camera camera, UISubset uiSubset)
     {
         ArgumentNullException.ThrowIfNull(camera);
-        return new RendererList { CameraUi = (camera.WorldLink.Id, uiSubset) };
+        return new RendererList { CameraUi = (camera.Handle, uiSubset) };
     }
 
     /// <summary>An invalid list reports <see cref="RendererListStatus.kRendererListInvalid"/>. A valid list reports

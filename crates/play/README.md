@@ -483,7 +483,7 @@ A texture stored
 later becomes visible without changing the UI draw.
 A UI draw whose material has a shader of the game's own (a shader with a source
 other than `UI/Default`) is drawn by that shader: the player records the runs of such draws
-as offscreen work after the game's own work, into a layer texture that is the size of the screen while the runs fit it and grows (up to
+as authored offscreen work into a layer texture that is the size of the screen while the runs fit it and grows (up to
 the device's texture limit) when they do not, and
 the overlay shows that texture where each run sorts. The run report counts the draws by shader
 name in one line, `UI draws with a game material by shader (last frame)`. A run is left out only
@@ -494,13 +494,14 @@ already full at that limit) and is named once as
 Each material span supplies `_ClipRect` as `[xmin, ymin, xmax, ymax]` in the same lower-left viewport pixels as its mesh vertices.
 Without a UI clip, those bounds cover the full viewport. The span supplies the clip even when it has no stored image to bind as `_MainTex`.
 
-Game-material draws on screen-space camera canvases use the shader globals in effect at their atlas draw.
-If a global has returned to its value at the start of the frame's offscreen work, the camera canvas uses the last different value it held during that work, if any.
-Overlay and world-space draws use the frame-end globals.
-Global keywords use their frame-end state for all draws in the atlas.
+Screen Space - Camera spans are authored where the owning camera's UI renderer list is drawn.
+The pipeline places the request after its transparent work. Each span uses the globals and keywords
+in effect there. The atlas is cleared once, and its draws leave the camera's targets and raster
+state intact. Draws without a camera owner still run at the frame tail with frame-end globals.
+The viewer composites the atlas rectangles in UI sort order. A visible camera span requires one
+unambiguous UGUI draw request for its owner in the retained work stream.
 The depthless UI projection supplies `_ProjectionParams = (-1, 0, 0, 0)` per draw so a shader deriving sampling coordinates from clip position uses the bottom-first row order of render textures.
 These clip positions are local to the run.
-The atlas draws stay after the game's offscreen records and composite in UI sort order.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.
 Other images, text and 3D

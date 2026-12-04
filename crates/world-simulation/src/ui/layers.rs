@@ -17,7 +17,7 @@ pub struct UiSpan {
     pub draws: Range<usize>,
 }
 
-/// Consecutive draws with a game material and one clip rectangle. The program draws them into
+/// Consecutive draws with a game material, one camera owner and one clip rectangle. The program draws them into
 /// `atlas`, and the overlay shows that rectangle at the sort position of the first draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiRun {
@@ -144,7 +144,7 @@ fn grown([width, height]: [u32; 2], max_side: u32) -> [u32; 2] {
     }
 }
 
-/// The ranges of consecutive draws that have a material and one clip rectangle.
+/// Consecutive material draws sharing clip and owner can blend in the same atlas rectangle.
 fn run_ranges(draws: &[UiDraw]) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = vec![];
     for (index, draw) in draws.iter().enumerate() {
@@ -152,7 +152,11 @@ fn run_ranges(draws: &[UiDraw]) -> Vec<Range<usize>> {
             continue;
         }
         match runs.last_mut() {
-            Some(run) if run.end == index && draws[run.start].clip_rect == draw.clip_rect => {
+            Some(run)
+                if run.end == index
+                    && draws[run.start].clip_rect == draw.clip_rect
+                    && draws[run.start].canvas_camera == draw.canvas_camera =>
+            {
                 run.end += 1;
             }
             _ => runs.push(index..index + 1),

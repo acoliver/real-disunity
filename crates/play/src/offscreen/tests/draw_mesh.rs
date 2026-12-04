@@ -122,7 +122,6 @@ fn synthetic(file: &str) -> SyntheticShader {
         }
         "sampled" => block::sampled_passes(),
         "ui_clip" => ui_frame::clip_rect::sampling_pass(),
-        "ui_global" => ui_frame::globals::sampling_passes(),
         "instanced" => buffers::instanced_passes(),
         name if name.starts_with("texcoords_") => texcoords::passes(name),
         "dots" => dots::passes(),

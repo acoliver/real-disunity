@@ -1,7 +1,7 @@
 //! The UI frame: the runs of UI draws that a game's shader draws, as offscreen work.
 //!
 //! A run (see `UiLayers`) is drawn into its rectangle of the layer atlas by the game's own
-//! program, after the frame's own work, and the viewer's overlay shows that rectangle at the sort
+//! program, at its camera UI request or at the non-camera tail. The viewer shows that rectangle at the sort
 //! position of the run's first draw. The work is the world's own offscreen language, so the
 //! adapter maps it with the code that maps every other frame: the shader, the material's values
 //! and the built-in values such as the time are the ones a world frame has.
@@ -13,13 +13,14 @@
 //! a UI shader reads every component the game set as it reads a canvas's. A draw is a quad of
 //! four vertices, or a triangle of three.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use worldrunner_world_simulation::ComponentHandle;
 
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
-    TextureSlot, WorldRenderTexture, WorldSampler, dimension,
+    GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TextureRef, TextureSlot,
+    WorldRenderTexture, WorldSampler, dimension,
 };
 use worldrunner_world_simulation::ui::{
     UiExtraUv, UiTexture,
@@ -54,10 +55,9 @@ pub fn atlas_id() -> RenderTextureId {
 /// The work of one frame's runs, and the meshes it draws.
 #[derive(Clone, Debug)]
 pub struct UiFrame {
-    work: Vec<OffscreenWork>,
+    work: BTreeMap<Option<ComponentHandle>, Vec<OffscreenWork>>,
     atlas: WorldRenderTexture,
     meshes: BTreeMap<u64, MeshChannels>,
-    pub(super) camera_draws: BTreeSet<(u64, u32)>,
 }
 
 impl UiFrame {
@@ -68,34 +68,15 @@ impl UiFrame {
             return None;
         }
         let [width, height] = layers.atlas_size;
-        let mut work = vec![
-            OffscreenWork::SetRenderTarget {
-                color: vec![TargetRef::Render(atlas_id())],
-                depth: None,
-                mip: 0,
-                face: -1,
-                slice: -1,
-            },
-            OffscreenWork::ClearRenderTarget {
-                color: true,
-                depth: false,
-                stencil: false,
-                value: [0.0; 4],
-                depth_value: 1.0,
-                stencil_value: 0,
-            },
-        ];
+        let mut work = BTreeMap::<_, Vec<_>>::new();
         let mut meshes = BTreeMap::new();
-        let mut camera_draws = BTreeSet::new();
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
-            camera_draws.extend(
-                (0_u32..)
-                    .zip(&run.spans)
-                    .filter_map(|(submesh, span)| span.canvas_camera.map(|_| (identity, submesh))),
-            );
-            work.extend(run_work(run, identity));
+            let owner = plan.draws[run.draws.start].canvas_camera;
+            work.entry(owner)
+                .or_default()
+                .extend(run_work(run, identity));
         }
         Some(Self {
             work,
@@ -113,7 +94,6 @@ impl UiFrame {
                 generation: 0,
             },
             meshes,
-            camera_draws,
         })
     }
 
@@ -123,10 +103,25 @@ impl UiFrame {
         [self.atlas.width, self.atlas.height]
     }
 
-    /// Adds the atlas and the work to `snapshot`, after the work the game recorded.
-    pub fn join(&self, snapshot: &mut GraphicsSnapshot) {
+    /// Registers the atlas without changing the original work ordinals.
+    pub fn register(&self, snapshot: &mut GraphicsSnapshot) {
         snapshot.render_textures.insert(atlas_id(), self.atlas);
-        snapshot.work.extend(self.work.iter().cloned());
+    }
+
+    pub(super) fn owners(&self) -> impl Iterator<Item = ComponentHandle> + '_ {
+        self.work.keys().filter_map(|owner| *owner)
+    }
+
+    pub(super) fn draws(&self, owner: Option<ComponentHandle>) -> Option<&[OffscreenWork]> {
+        self.work.get(&owner).map(Vec::as_slice)
+    }
+
+    pub(super) fn work(&self) -> impl Iterator<Item = &OffscreenWork> {
+        self.work.values().flatten()
+    }
+
+    pub(super) fn meshes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.meshes.keys().copied()
     }
 
     /// The assets of the frame: the run meshes, and `host`'s for everything else.

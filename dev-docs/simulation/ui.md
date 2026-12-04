@@ -651,12 +651,17 @@ existing material and shader reads into `UiPresentation::shaders`, because the d
 record carries identities only.
 
 UI draws with a game shader are drawn by that shader. `UiPresentation::layers(viewport,
-atlas)` groups the consecutive draws that name a material and share a clip rectangle into
+atlas)` groups the consecutive draws that name a material and share a clip rectangle and camera owner into
 runs, each with the bounding rectangle that shows (viewport and clip applied) and a place in
 the layer atlas by next-fit shelf packing. A run that has no visible pixel is dropped, and a
 run that does not fit the atlas is listed in `too_large`. A run holds spans of consecutive
 draws of one material, image and canvas camera identity. The player (`offscreen::UiFrame`) turns the runs into
-offscreen work after the game's own records: the atlas is cleared to transparent, and for each
+authored offscreen work. `CreateUIOverlayRendererList` retains the camera and subset. Consuming the
+list through a command buffer records a `DrawCameraUi` event at its actual position. The adapter
+inserts that owner's spans at the UGUI event, using the ordinary ordered shader globals and keywords.
+Non-camera spans stay at the tail. Missing or duplicate placements for a visible camera span refuse
+the frame's offscreen work. Splitting owner changes into separate runs keeps blend order in the
+viewer composite even when camera execution and UI sorting differ. The atlas is cleared once, and for each
 run one view maps the run's rectangle of the viewport to its rectangle of the atlas and each
 span is a `DrawMesh` of the run's mesh (position, colour and first coordinate set of the draws)
 with the span's material, whose `_MainTex` is the span's image. The materials and shaders come

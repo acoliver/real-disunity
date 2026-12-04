@@ -1,5 +1,6 @@
 using System.Text;
 using Disunity.Native;
+using UnityEngine.Rendering;
 
 namespace UnityEngine;
 

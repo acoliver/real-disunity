@@ -9,11 +9,11 @@ use worldrunner_render_program::unity::offscreen::producer::{AuthoredProducer, C
 use worldrunner_world_simulation::graphics::{ComputeBindings, OffscreenWork, TextureRef};
 
 use super::UiFrame;
-use super::canvas_globals::CanvasGlobals;
 use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
 use super::ids;
 use super::pixels::{self, Wanted};
 use super::script::kind;
+use super::ui_authoring::UiSchedule;
 use super::{AdaptProducerError, RequestedOutput};
 
 /// Pins one exact original work item before classifying what it could write.
@@ -72,7 +72,7 @@ impl Mapper<'_> {
         &mut self,
         producer: Option<ProducerSelection<'_>>,
         ui: Option<&UiFrame>,
-    ) {
+    ) -> Result<(), String> {
         let selected = producer.and_then(|request| match pin_color(request, &self.snapshot.work) {
             Ok(selected) => {
                 self.authored_producer = Some(Err(AdaptProducerError::NoColorWriter));
@@ -83,25 +83,27 @@ impl Mapper<'_> {
                 None
             }
         });
-        let mut globals = CanvasGlobals::new(ui, &self.frame);
+        let mut atlas = UiSchedule::new(ui);
         for (index, work) in self.snapshot.work.iter().enumerate() {
-            let selected = selected.filter(|(ordinal, _)| *ordinal == index);
-            self.map_work(index, work, selected, globals.as_mut());
+            if let OffscreenWork::DrawCameraUi { camera, subset } = work {
+                atlas.camera(self, *camera, *subset, index)?;
+            } else {
+                let selected = selected.filter(|(ordinal, _)| *ordinal == index);
+                self.map_work(index, work, selected);
+            }
         }
+        atlas.tail(self, self.snapshot.work.len())?;
         let generated = self.mips_at_end();
         self.add_generated(generated);
+        Ok(())
     }
 
-    fn map_work(
+    pub(super) fn map_work(
         &mut self,
         index: usize,
         work: &OffscreenWork,
         selected: Option<(usize, ColorOutput)>,
-        mut globals: Option<&mut CanvasGlobals<'_>>,
     ) {
-        if let OffscreenWork::DrawCameraUi { .. } = work {
-            return;
-        }
         if let OffscreenWork::Dispatch { bindings, .. } = work {
             self.dispatch(index, bindings);
             return;
@@ -122,10 +124,7 @@ impl Mapper<'_> {
             .built_by_kind
             .entry(kind(work).to_owned())
             .or_default() += 1;
-        if let (Some(globals), OffscreenWork::SetGlobal(value)) = (globals.as_deref_mut(), work) {
-            globals.observe_write(value, self.global_values());
-        }
-        self.append_records(work, records, selected, globals);
+        self.append_records(records, selected);
     }
 
     fn count_skipped(&mut self, work: &OffscreenWork, skip: Skip) {
@@ -137,27 +136,14 @@ impl Mapper<'_> {
             .or_default() += 1;
     }
 
-    fn append_records(
-        &mut self,
-        work: &OffscreenWork,
-        records: Vec<Record>,
-        selected: Option<(usize, ColorOutput)>,
-        mut globals: Option<&mut CanvasGlobals<'_>>,
-    ) {
+    fn append_records(&mut self, records: Vec<Record>, selected: Option<(usize, ColorOutput)>) {
         if !records.is_empty()
             && let Some(pending) = self.pending_globals()
         {
-            if let Some(globals) = globals.as_deref_mut() {
-                globals.set_live(&pending);
-            }
             self.frame.records.push(pending);
         }
-        let scoped = globals.and_then(|globals| globals.scope(work, &records));
         let single_record = records.len() == 1;
         let records = self.with_auto_mips(records);
-        if let Some([before, _]) = &scoped {
-            self.frame.records.push(before.clone());
-        }
         // Generated mips precede the selected draw; they do not inherit its origin.
         if let Some((ordinal, output)) = selected
             && single_record
@@ -171,9 +157,6 @@ impl Mapper<'_> {
             ));
         }
         self.finish_records(records);
-        if let Some([_, after]) = scoped {
-            self.frame.records.push(after);
-        }
     }
 
     fn finish_records(&mut self, records: Vec<Record>) {

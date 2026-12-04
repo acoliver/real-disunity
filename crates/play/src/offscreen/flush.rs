@@ -476,6 +476,10 @@ impl OffscreenHost {
             .report
             .count_many("materialbuffer:BufferUpload", uploaded.refused);
         adapted.report.phases.adapt = started.elapsed();
+        if let Some(error) = adapted.ui_error.take() {
+            self.release_frame_buffers();
+            return Err(OffscreenError::Unknown(error).into());
+        }
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {
             self.release_frame_buffers();
@@ -567,7 +571,10 @@ impl OffscreenHost {
         );
         adapted.report.reclaimed.add(reclaimed);
         adapted.report.phases.adapt = started.elapsed();
-        let result = self.run(snapshot, &mut adapted, &mut buffers);
+        let result = match adapted.ui_error.take() {
+            Some(error) => Err(OffscreenError::Unknown(error).into()),
+            None => self.run(snapshot, &mut adapted, &mut buffers),
+        };
         let error = result.as_ref().err().map(ToString::to_string);
         // The buffers can go once the GPU has finished with them, and the next flush then
         // allocates on top of what is live, not of what this one released.
@@ -732,6 +739,7 @@ impl OffscreenHost {
             report: Report::default(),
             placements: Vec::new(),
             authored_producer: None,
+            ui_error: None,
         };
         let built = build(&mut self.state, &mut self.runtime, &self.arena, &mut part);
         // A refused segment still tells how many refusals and probes it cost and how long.

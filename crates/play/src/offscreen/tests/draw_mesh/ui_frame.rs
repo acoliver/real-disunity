@@ -7,7 +7,7 @@
 //! rectangles and the clear, with channel values of 0 or 1 that any encoding keeps.
 
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, MaterialId, OffscreenWork, TargetRef, TextureRef,
+    GraphicsSnapshot, MaterialId, OffscreenWork, TextureRef,
 };
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
@@ -34,7 +34,6 @@ const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
 pub(super) mod clip_rect;
-pub(super) mod globals;
 
 fn material(world: &World, id: MaterialId) -> UiMaterial {
     UiMaterial {
@@ -117,7 +116,7 @@ fn joined(
         plan.draws.iter().filter_map(|d| d.material).map(|m| m.id),
     );
     let own = frame_snapshot.work.len();
-    frame.join(&mut frame_snapshot);
+    frame.register(&mut frame_snapshot);
     (frame, frame_snapshot, own)
 }
 
@@ -128,14 +127,6 @@ fn flush_atlas(
     meshes: &dyn crate::offscreen::assets::Assets,
 ) -> Atlas {
     let [width, height] = frame.atlas_size();
-    joined.work.push(OffscreenWork::ReadPixels {
-        request: READ,
-        texture: atlas_id(),
-        x: 0,
-        y: 0,
-        width,
-        height,
-    });
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
     let work = crate::offscreen::FrameWork {
@@ -143,7 +134,16 @@ fn flush_atlas(
         ui: Some(frame),
     };
     let outcome = host.flush_work(work, &frame.assets(meshes)).unwrap();
-    let answer = outcome
+    joined.work = vec![OffscreenWork::ReadPixels {
+        request: READ,
+        texture: atlas_id(),
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }];
+    let read = host.flush(&joined, meshes).unwrap();
+    let answer = read
         .pixels
         .iter()
         .find(|answer| answer.request == READ)
@@ -328,7 +328,7 @@ fn a_run_lands_in_its_atlas_rectangle_and_not_where_it_sits_on_screen() {
 }
 
 #[test]
-fn the_ui_frame_runs_after_the_games_own_work_and_leaves_it_alone() {
+fn overlay_ui_runs_after_the_games_own_work_and_preserves_host_ordinals() {
     let (mut world, _drawn) = scene();
     identity_view(&mut world);
     let blue = flat(&mut world, [0.0, 0.0, 1.0, 1.0]);
@@ -341,10 +341,10 @@ fn the_ui_frame_runs_after_the_games_own_work_and_leaves_it_alone() {
     )]);
     let (frame, snapshot, own) = joined(&mut world, &plan, &layers);
     assert!(own > 0, "the game recorded work of its own");
-    assert!(
-        matches!(&snapshot.work[own], OffscreenWork::SetRenderTarget { color, .. }
-            if *color == [TargetRef::Render(atlas_id())]),
-        "the UI frame starts by binding the atlas, after the game's records"
+    assert_eq!(
+        snapshot.work.len(),
+        own,
+        "UI work does not splice the snapshot"
     );
 
     let atlas = flush_atlas(&frame, snapshot, &stored([(MESH, left_half())]));
@@ -373,12 +373,8 @@ fn a_draws_image_is_the_main_texture_of_its_span() {
         quad(Some(used), None, [4., 0., 2., 2.]),
     ]);
     let frame = UiFrame::new(&plan, &layers).unwrap();
-    let mut joined = snapshot(&mut world);
-    frame.join(&mut joined);
-
-    let blocks: Vec<_> = joined
-        .work
-        .iter()
+    let blocks: Vec<_> = frame
+        .work()
         .filter_map(|work| match work {
             OffscreenWork::DrawMesh { block, .. } => Some(
                 block

@@ -56,11 +56,6 @@ impl Mapper<'_> {
         Ok(())
     }
 
-    /// The mapped global values, including writes that have yet to produce a record.
-    pub(in crate::offscreen) fn global_values(&self) -> &PropertyLayer {
-        &self.script.globals.layer
-    }
-
     /// The globals record that carries the changes since the last one, if there are any.
     pub(in crate::offscreen) fn pending_globals(&mut self) -> Option<Record> {
         let globals = &mut self.script.globals;

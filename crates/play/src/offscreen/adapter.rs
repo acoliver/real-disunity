@@ -24,7 +24,6 @@ use worldrunner_world_simulation::graphics::{
     ShaderSource, TextureRef,
 };
 
-use super::FrameWork;
 use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
@@ -38,6 +37,7 @@ use super::record_names;
 use super::script::temporary_ids;
 use super::shaders::{ShaderLoader, ShaderSupply};
 use super::stand_ins::StandInReason;
+use super::{FrameWork, UiFrame};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod meshes;
@@ -203,8 +203,9 @@ impl OffscreenAdapter {
             &live_targets,
         );
         self.register_shaders(snapshot, state, &mut available, &mut notes);
-        let meshes = named_meshes(snapshot);
-        let wanted = stored_textures(snapshot);
+        let mut meshes = named_meshes(snapshot);
+        meshes.extend(work.ui.into_iter().flat_map(UiFrame::meshes));
+        let wanted = stored_textures(work);
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes, &wanted);
@@ -354,7 +355,7 @@ fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {
 }
 
 /// The identities of the stored textures the snapshot's properties and records name.
-fn stored_textures(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
+fn stored_textures(FrameWork { snapshot, ui }: FrameWork<'_>) -> BTreeSet<u64> {
     let mut found = BTreeSet::new();
     let mut note = |texture: &TextureRef| {
         if let TextureRef::Asset(identity) = texture {
@@ -376,7 +377,11 @@ fn stored_textures(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
     if let Some(reflection) = &snapshot.environment.reflection {
         note(reflection.source());
     }
-    for work in &snapshot.work {
+    for work in snapshot
+        .work
+        .iter()
+        .chain(ui.into_iter().flat_map(UiFrame::work))
+    {
         match work {
             OffscreenWork::Blit { source, .. } | OffscreenWork::CopyTexture { source, .. } => {
                 note(source);

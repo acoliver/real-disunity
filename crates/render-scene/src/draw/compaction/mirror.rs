@@ -423,7 +423,7 @@ impl Mirror {
         let base = u64::from(state.layout.base(key)) * STRIDE;
         let current = batch.buffer.as_deref().expect("flushed instance buffer");
         let records = (batch.bytes.len() as u64 / STRIDE).min(u64::from(reserved(current)));
-        context.copy_buffer_region(current, 0, &**buffers.current, base, records * STRIDE);
+        context.copy_buffer_region(current, 0, &buffers.current, base, records * STRIDE);
         if previous {
             let source = batch.previous.as_deref().expect("flushed previous buffer");
             let target: &Buffer = buffers

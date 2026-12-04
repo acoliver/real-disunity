@@ -7,7 +7,7 @@ impl PageState {
         self.slot_inspections.set(self.slot_inspections.get() + 1);
     }
 
-    pub fn take_slot_inspections(&self) -> usize {
+    pub(crate) fn take_slot_inspections(&self) -> usize {
         self.slot_inspections.replace(0)
     }
 

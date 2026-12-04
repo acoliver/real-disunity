@@ -9,13 +9,13 @@ impl Instances {
     }
 
     /// How many times `ready_for` has scanned the batches rather than reusing a passing scan.
-    pub fn ready_scans(&self) -> usize {
+    pub(crate) fn ready_scans(&self) -> usize {
         self.ready.scans()
     }
 
     /// The sum of every batch's history version, which rises with each change `ready_for` reads
     /// of the history.
-    pub fn history_versions(&self) -> u64 {
+    pub(crate) fn history_versions(&self) -> u64 {
         self.sum(&self.totals.history, InstanceBatch::history_version)
     }
 

@@ -114,7 +114,12 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     let (plan, layers) = fixture(&mut world);
     assert_eq!(layers.runs[1].atlas, [2, 0, 6, 7]);
     assert_eq!(layers.runs[2].atlas, [0, 7, 3, 4]);
-    let (_, snapshot, _) = joined(&mut world, &plan, &layers);
+    let (frame, snapshot, host_work) = joined(&mut world, &plan, &layers);
+    assert_eq!(
+        snapshot.work.len(),
+        host_work,
+        "atlas registration preserves host work"
+    );
     let synthetic = sampling_pass();
     let mut shader = ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap();
     let pass = shader.resolve(&PassSelector::Index(0), &[]).unwrap();
@@ -129,8 +134,9 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     let refused = BTreeMap::new();
     let mut textures = properties::Textures::new(&snapshot.render_textures, &available, &refused);
     let empty = ShaderProperties::default();
-    let draws: Vec<_> = snapshot
-        .work
+    let draws: Vec<_> = frame
+        .draws(None)
+        .expect("the fixture has non-camera UI spans")
         .iter()
         .filter_map(|work| match work {
             OffscreenWork::DrawMesh { block, .. } => Some(block.as_deref().unwrap_or(&empty)),

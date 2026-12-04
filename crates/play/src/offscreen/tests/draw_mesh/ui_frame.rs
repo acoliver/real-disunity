@@ -44,7 +44,11 @@ fn material(world: &World, id: MaterialId) -> UiMaterial {
 }
 
 /// A white graphic draw of the rectangle `x, y, width, height` of the viewport, lower left origin.
-fn quad(material: Option<UiMaterial>, texture: Option<UiTexture>, rect: [f32; 4]) -> UiDraw {
+pub(in crate::offscreen::tests) fn quad(
+    material: Option<UiMaterial>,
+    texture: Option<UiTexture>,
+    rect: [f32; 4],
+) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
         canvas_camera: None,
@@ -410,7 +414,11 @@ fn square(half: f32) -> std::sync::Arc<UiGeometry> {
     std::sync::Arc::new(UiGeometry::new(vertices, vec![0, 1, 2, 2, 3, 0]).unwrap())
 }
 
-fn ui_element(world: &mut World, parent: ObjectHandle, parts: Vec<ComponentDesc>) {
+pub(in crate::offscreen::tests) fn ui_element(
+    world: &mut World,
+    parent: ObjectHandle,
+    parts: Vec<ComponentDesc>,
+) {
     let object = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(

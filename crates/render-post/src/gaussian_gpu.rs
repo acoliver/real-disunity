@@ -73,7 +73,9 @@ impl<'a> GaussianPyramid<'a> {
         {
             let scratch = self.texture([target.texture().width(), target.texture().height()]);
             self.blur_level(
-                (index, levels[index], bloom.policies),
+                index,
+                levels[index],
+                bloom.policies,
                 target,
                 &scratch,
                 lower.as_ref(),
@@ -124,12 +126,13 @@ impl<'a> GaussianPyramid<'a> {
 
     fn blur_level(
         &mut self,
-        config: (usize, GaussianLevel, crate::BloomPolicies),
+        index: usize,
+        level: GaussianLevel,
+        policies: crate::BloomPolicies,
         target: &wgpu::TextureView,
         scratch: &wgpu::TextureView,
         lower: Option<&wgpu::TextureView>,
     ) {
-        let (index, level, policies) = config;
         let weights_for = |extent| {
             policies
                 .kernel

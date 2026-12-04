@@ -59,7 +59,8 @@ pub(crate) fn slots(
                 targets,
                 slot,
                 wgpu::TextureFormat::Rgba8UnormSrgb,
-                (1.0, ToneMap::Reinhard),
+                1.0,
+                ToneMap::Reinhard,
             )
         })
         .collect();

@@ -423,7 +423,7 @@ impl Mirror {
         let base = u64::from(state.layout.base(key)) * STRIDE;
         let current = batch.buffer.as_deref().expect("flushed instance buffer");
         let records = (batch.bytes.len() as u64 / STRIDE).min(u64::from(reserved(current)));
-        context.copy_buffer_region((current, 0), (&**buffers.current, base), records * STRIDE);
+        context.copy_buffer_region(current, 0, &**buffers.current, base, records * STRIDE);
         if previous {
             let source = batch.previous.as_deref().expect("flushed previous buffer");
             let target: &Buffer = buffers
@@ -431,7 +431,7 @@ impl Mirror {
                 .as_deref()
                 .expect("allocated previous mirror");
             let records = records.min(u64::from(reserved(source)));
-            context.copy_buffer_region((source, 0), (target, base), records * STRIDE);
+            context.copy_buffer_region(source, 0, target, base, records * STRIDE);
         }
         if skin {
             let stream = batch
@@ -443,7 +443,7 @@ impl Mirror {
             // The stream holds the same slots as the instance buffer, a descriptor each.
             let records = records.min(source.size() / SKIN_STRIDE);
             let base = u64::from(state.layout.base(key)) * SKIN_STRIDE;
-            context.copy_buffer_region((source, 0), (target, base), records * SKIN_STRIDE);
+            context.copy_buffer_region(source, 0, target, base, records * SKIN_STRIDE);
         }
         state.held.insert(key, held);
     }

@@ -7,6 +7,7 @@
 //! how much a frame can prepare. Inside one pass wgpu-core gives each dispatch its own usage scope
 //! and the barriers it needs after the dispatches before it, so a dispatch still reads what the
 //! one before it wrote.
+use super::prepare::BufferRegion;
 use super::{FrameError, PrepareContext, PreparedCompute, Staged, prepared};
 
 /// The label of the compute pass a run of staged compute work shares. Each staged item in it is
@@ -77,8 +78,8 @@ impl PrepareContext<'_> {
 /// One staged item classified once, at the point it is reached in staging order.
 enum Work<'a> {
     Copy {
-        source: &'a (wgpu::Buffer, u64),
-        destination: &'a (wgpu::Buffer, u64),
+        source: &'a BufferRegion,
+        destination: &'a BufferRegion,
         bytes: u64,
     },
     TextureCopy {
@@ -151,13 +152,13 @@ fn record_boundary(
             bytes,
         } => {
             encoder.copy_buffer_to_buffer(
-                &source.0,
-                source.1,
-                &destination.0,
-                destination.1,
+                &source.buffer,
+                source.offset,
+                &destination.buffer,
+                destination.offset,
                 bytes,
             );
-            retained.push(source.0.clone());
+            retained.push(source.buffer.clone());
         }
         Work::TextureCopy {
             source,

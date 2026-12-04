@@ -297,7 +297,8 @@ impl HdrPost {
         targets: &FrameTargets,
         slot: usize,
         format: wgpu::TextureFormat,
-        display: (f64, crate::ToneMap),
+        fixed_exposure: f64,
+        tone_map: crate::ToneMap,
     ) -> StageSet {
         let mut set = StageSet::default();
         let exposure = &self.exposure[slot];
@@ -337,7 +338,9 @@ impl HdrPost {
             &scene,
             &self.settings,
             exposure,
-            (format, display.0, display.1),
+            format,
+            fixed_exposure,
+            tone_map,
         );
         set
     }

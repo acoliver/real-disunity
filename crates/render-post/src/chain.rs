@@ -9,6 +9,7 @@ pub use resources::{BufferSpec, Resources};
 
 #[path = "chain_stage.rs"]
 mod stage;
+pub(crate) use stage::StageOutput;
 pub use stage::{Operation, Stage, StageTarget, Variant};
 
 #[derive(Default, Debug)]

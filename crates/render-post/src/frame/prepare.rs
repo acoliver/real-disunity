@@ -5,10 +5,15 @@ use super::{
 };
 
 /// One operation staged by a preparation, encoded in staging order.
+pub(super) struct BufferRegion {
+    pub buffer: wgpu::Buffer,
+    pub offset: u64,
+}
+
 pub(super) enum Staged {
     Copy {
-        source: (wgpu::Buffer, u64),
-        destination: (wgpu::Buffer, u64),
+        source: BufferRegion,
+        destination: BufferRegion,
         bytes: u64,
     },
     TextureCopy {
@@ -115,20 +120,28 @@ impl<'a> PrepareContext<'a> {
         self.device
     }
     pub fn copy_buffer(&mut self, source: &wgpu::Buffer, destination: &wgpu::Buffer, bytes: u64) {
-        self.copy_buffer_region((source, 0), (destination, 0), bytes);
+        self.copy_buffer_region(source, 0, destination, 0, bytes);
     }
     /// Stages a copy of `bytes` bytes between buffer offsets, encoded after the copies staged
     /// before it. A gather that reads bytes uploaded in this context therefore sees them.
     /// Offsets and `bytes` must be multiples of `wgpu::COPY_BUFFER_ALIGNMENT`.
     pub fn copy_buffer_region(
         &mut self,
-        source: (&wgpu::Buffer, u64),
-        destination: (&wgpu::Buffer, u64),
+        source: &wgpu::Buffer,
+        source_offset: u64,
+        destination: &wgpu::Buffer,
+        destination_offset: u64,
         bytes: u64,
     ) {
         self.staged.push(Staged::Copy {
-            source: (source.0.clone(), source.1),
-            destination: (destination.0.clone(), destination.1),
+            source: BufferRegion {
+                buffer: source.clone(),
+                offset: source_offset,
+            },
+            destination: BufferRegion {
+                buffer: destination.clone(),
+                offset: destination_offset,
+            },
             bytes,
         });
     }
@@ -193,8 +206,14 @@ impl<'a> PrepareContext<'a> {
         }
         let source = self.publications.stage_upload(self.device, bytes);
         self.staged.push(Staged::Copy {
-            source,
-            destination: (destination.clone(), offset),
+            source: BufferRegion {
+                buffer: source.0,
+                offset: source.1,
+            },
+            destination: BufferRegion {
+                buffer: destination.clone(),
+                offset,
+            },
             bytes: size,
         });
     }

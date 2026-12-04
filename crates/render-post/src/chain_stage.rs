@@ -12,6 +12,12 @@ pub enum StageTarget {
     Triple(wgpu::TextureView, wgpu::TextureView, wgpu::TextureView),
 }
 
+/// The format used to build a fullscreen pass and its destination.
+pub(crate) struct StageOutput {
+    pub format: wgpu::TextureFormat,
+    pub target: StageTarget,
+}
+
 /// A linear authored sequence, not a render graph. Bind groups carry explicit caller layouts.
 #[derive(Debug)]
 pub enum Operation {

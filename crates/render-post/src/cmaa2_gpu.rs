@@ -5,7 +5,7 @@
 //! pass that resolves the queued blends while it writes the output.
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-use crate::{Cmaa2Settings, Operation, Stage, StageId, StageSet, StageTarget};
+use crate::{Cmaa2Settings, Operation, Stage, StageId, StageOutput, StageSet};
 
 /// Stage names, in execution order. Identities are stable for timing.
 pub(crate) const STAGES: [&str; 5] = [
@@ -198,11 +198,7 @@ impl Builder<'_> {
         }
     }
 
-    fn present(
-        &self,
-        entries: &[wgpu::BindGroupEntry<'_>],
-        output: (wgpu::TextureFormat, StageTarget),
-    ) -> Stage {
+    fn present(&self, entries: &[wgpu::BindGroupEntry<'_>], output: StageOutput) -> Stage {
         let name = STAGES[4];
         let pipeline = crate::fullscreen_pipeline::build(
             self.device,
@@ -210,14 +206,14 @@ impl Builder<'_> {
             name,
             name,
             &self.constants,
-            &[Some(output.0.into())],
+            &[Some(output.format.into())],
         );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(name),
             layout: &pipeline.get_bind_group_layout(0),
             entries,
         });
-        Stage::fullscreen(StageId::new(name, 0), &pipeline, &[&group], output.1)
+        Stage::fullscreen(StageId::new(name, 0), &pipeline, &[&group], output.target)
     }
 }
 
@@ -274,7 +270,7 @@ impl Schedule<'_> {
     }
 
     /// The fullscreen pass reads the heads and items through read-only bindings.
-    fn present(&self, output: (wgpu::TextureFormat, StageTarget)) -> Stage {
+    fn present(&self, output: StageOutput) -> Stage {
         let inputs = &self.inputs;
         self.builder.present(
             &[
@@ -314,7 +310,7 @@ pub(crate) fn append(
     source: &wgpu::TextureView,
     size: [u32; 2],
     cmaa2: Cmaa2Settings,
-    output: (wgpu::TextureFormat, StageTarget),
+    output: StageOutput,
 ) {
     let schedule = Schedule {
         builder: Builder {

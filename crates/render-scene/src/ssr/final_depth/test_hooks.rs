@@ -3,7 +3,7 @@
 use super::*;
 
 impl FinalDepth {
-    pub fn encode_for_test(
+    pub(crate) fn encode_for_test(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,

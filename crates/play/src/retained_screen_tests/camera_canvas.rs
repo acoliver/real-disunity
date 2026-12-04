@@ -9,7 +9,7 @@ use worldrunner_scene_viewer::entry_observation::{ColorTarget, PassSlot, Recordi
 const BLACK: [u8; 3] = [0, 0, 0];
 const MAGENTA: [u8; 3] = [255, 0, 255];
 
-fn fixture(stage: &std::path::Path, flush: bool) -> PathBuf {
+fn fixture(stage: &std::path::Path, kind: &str) -> PathBuf {
     let sample = ALBEDO.replace(
         "position.xy * draw.place.xy + draw.place.zw, position.z",
         "(uv * 2.0 - 1.0) * draw.place.xy + draw.place.zw, 0.0",
@@ -51,11 +51,6 @@ fn fixture(stage: &std::path::Path, flush: bool) -> PathBuf {
     let resources = serde_json::json!({"entries": entries, "assets": assets});
     std::fs::write(stage.join("resources.json"), resources.to_string()).unwrap();
     let request = stage.join("camera-canvas.fixture");
-    let kind = if flush {
-        "portable-camera-canvas-flush-v1"
-    } else {
-        "portable-camera-canvas-v1"
-    };
     std::fs::write(&request, kind).unwrap();
     request
 }
@@ -102,7 +97,7 @@ fn check_pixels(image: &Capture, fresh: bool) {
 fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
     let _turn = fixture_turn();
     let stage = tempfile::tempdir().unwrap();
-    let request = fixture(stage.path(), false);
+    let request = fixture(stage.path(), "portable-camera-canvas-v1");
     let settings = window(&[0, 1]);
     let (viewer, mut driver, gpu) = start_prepared_fixture(request, stage.path(), &settings);
     let trace = observe(|| {
@@ -188,7 +183,7 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
 fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
     let _turn = fixture_turn();
     let stage = tempfile::tempdir().unwrap();
-    let request = fixture(stage.path(), true);
+    let request = fixture(stage.path(), "portable-camera-canvas-flush-v1");
     let mut settings = window(&[0, 1]);
     settings.max_frames = Some(2);
     let (viewer, mut driver, gpu) = start_prepared_fixture(request, stage.path(), &settings);
@@ -258,4 +253,44 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
         assert_eq!(draws, expected, "frame {index}");
     }
     assert!(transactions.next().is_none());
+}
+
+#[test]
+fn missing_camera_canvas_placement_rejects_the_retained_capture() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let prepared = PreparedPlayer {
+        config: fixture_config(),
+        request: fixture(stage.path(), "portable-camera-canvas-missing-v1"),
+        data: stage.path().to_owned(),
+        screen: None,
+        gpu: GpuLaunch::default(),
+    };
+    let mut settings = window(&[]);
+    let paths = [0, 1, 2].map(|frame| stage.path().join(format!("screen-{frame}.png")));
+    settings.capture_files = (0..).zip(paths.iter().cloned()).collect();
+
+    let result = crate::play_player_windowless(&prepared, &settings);
+
+    assert!(
+        paths[0].is_file(),
+        "the valid first frame should be captured"
+    );
+    assert!(
+        !paths[1].exists() && !paths[2].exists(),
+        "the missing UI placement must not publish the partial frame or any later capture; wrote {:?}",
+        paths.each_ref().map(|path| path.is_file())
+    );
+    let message = result
+        .expect_err("the missing placement must end the run")
+        .to_string();
+    assert!(message.contains("frame 1: frame refused"), "{message}");
+    assert!(
+        message.contains("missing UI placement for camera"),
+        "{message}"
+    );
+    assert!(
+        message.contains("no UGUI draw request in host work"),
+        "{message}"
+    );
 }

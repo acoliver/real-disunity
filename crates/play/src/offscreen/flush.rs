@@ -478,7 +478,13 @@ impl OffscreenHost {
         adapted.report.phases.adapt = started.elapsed();
         if let Some(error) = adapted.ui_error.take() {
             self.release_frame_buffers();
-            return Err(OffscreenError::Unknown(error).into());
+            let error = OffscreenError::Unknown(error);
+            self.note(
+                ("frame", live_before),
+                &adapted.report,
+                Some(error.to_string()),
+            );
+            return Err(error.into());
         }
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {

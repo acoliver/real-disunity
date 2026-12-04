@@ -504,6 +504,8 @@ The depthless UI projection supplies `_ProjectionParams = (-1, 0, 0, 0)` per dra
 These clip positions are local to the run.
 A synchronous flush prepares current canvas data and records any consumed spans before it returns.
 The display batch keeps those atlas pixels and refuses a later request for the same visible camera or a layout change that invalidates its flushed spans.
+A refused UI placement ends a capture run before it can write a screen from earlier work or a
+synchronous prefix. The error names the frame and the placement that failed.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.
 Other images, text and 3D

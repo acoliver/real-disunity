@@ -17,12 +17,13 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
     private int _updates;
-    private bool _flush;
+    internal enum Mode { Whole, Flush, Missing }
+    private Mode _mode;
 
-    internal static void Create(bool flush)
+    internal static void Create(Mode mode)
     {
         var fixture = DisunityHost.CreateGameObject().AddComponent<CameraCanvasFixture>();
-        fixture._flush = flush;
+        fixture._mode = mode;
         fixture._sample = Resources.Load<Material>("fixture/canvas-sample")!;
         fixture._sample.SetColor("_Tint", Color.white);
         fixture._sample.SetVector("_Place", new Vector4(1, 1, 0, 0));
@@ -128,8 +129,9 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
             commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
         }
         commands.EnableScissorRect(new Rect(4 + 16 * i, 4, 8, 8));
-        commands.DrawRendererList(ui);
-        if (_flush && i == 0)
+        // The second frame still culls and draws A's transparent list but never consumes its UI list.
+        if (!(_mode == Mode.Missing && resetBeforeUi)) commands.DrawRendererList(ui);
+        if (_mode != Mode.Whole && i == 0)
         {
             context.ExecuteCommandBuffer(commands);
             context.Submit();

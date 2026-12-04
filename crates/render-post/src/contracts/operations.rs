@@ -310,13 +310,18 @@ impl CompiledOperations {
         &self.operations
     }
 
-    /// Pairs immutable operation identities with the buffers already staged at packet compilation.
+    fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
+        self.staging
+            .get_or_init(|| stage_uploads(&self.device, &self.operations))
+    }
+
+    /// Stage the packet once for either authored or standalone recording.
     pub(super) fn staged_uploads(
         &self,
     ) -> impl Iterator<Item = (*const TypedOperation, &wgpu::Buffer)> {
         self.operations
             .iter()
-            .zip(&self.staging)
+            .zip(self.upload_buffers())
             .filter_map(|(op, staging)| Some((std::ptr::from_ref(op), staging.as_ref()?)))
     }
 
@@ -372,11 +377,7 @@ impl CompiledOperations {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
         })?;
-        // Authored frames use this snapshot for provenance and stage their own typed entries.
-        // Only callers of the standalone list encoder need this separate staging.
-        let staging = self
-            .staging
-            .get_or_init(|| stage_uploads(&self.device, &self.operations));
+        let staging = self.upload_buffers();
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
             native_trace::before_operation(index);

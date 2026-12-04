@@ -147,7 +147,10 @@ fn marker_draw(entry: Option<PassEntry>) -> Recording {
 #[test]
 fn camera_route_rejects_fallback_only() {
     let events = [marker_draw(None), Recording::Entry(OPAQUE)];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::ContextFreeMarker));
+    assert_eq!(
+        camera_route(&events),
+        Err(CameraRouteError::ContextFreeMarker)
+    );
 }
 
 #[test]
@@ -171,7 +174,10 @@ fn camera_route_rejects_double_record_with_a_context_free_draw() {
         marker_draw(None),
         Recording::Entry(OPAQUE),
     ];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::ContextFreeMarker));
+    assert_eq!(
+        camera_route(&events),
+        Err(CameraRouteError::ContextFreeMarker)
+    );
 }
 
 #[test]

@@ -77,25 +77,25 @@ fn assert_route(records: &[Record], split: bool) {
         .filter(|record| matches!(record.recording, Recording::Draw { .. }))
         .collect();
     assert_eq!(draws.len(), 3, "two draws of A, one draw of B");
-    let kinds = |recording| match recording {
-        Recording::Work { kind, entry, .. } => Some((kind, entry)),
+    let kinds = |recording: &Recording| match recording {
+        Recording::Work { kind, entry, .. } => Some((*kind, *entry)),
         _ => None,
     };
     let typed: Vec<_> = records
         .iter()
-        .filter(|record| kinds(record.recording).is_some())
+        .filter(|record| kinds(&record.recording).is_some())
         .collect();
     let dispatches: Vec<_> = typed
         .iter()
-        .filter(|record| kinds(record.recording).unwrap().0 == WorkKind::Dispatch)
+        .filter(|record| kinds(&record.recording).unwrap().0 == WorkKind::Dispatch)
         .collect();
     let texture_reads = typed
         .iter()
-        .filter(|record| kinds(record.recording).unwrap().0 == WorkKind::TextureReadback)
+        .filter(|record| kinds(&record.recording).unwrap().0 == WorkKind::TextureReadback)
         .count();
     let buffer_reads = typed
         .iter()
-        .filter(|record| kinds(record.recording).unwrap().0 == WorkKind::BufferReadback)
+        .filter(|record| kinds(&record.recording).unwrap().0 == WorkKind::BufferReadback)
         .count();
     assert!(
         dispatches.len() == 1 && texture_reads >= 2 && buffer_reads == 1,
@@ -108,7 +108,7 @@ fn assert_route(records: &[Record], split: bool) {
     let reads: Vec<_> = typed
         .iter()
         .filter(|record| {
-            kinds(record.recording).unwrap().0 == WorkKind::TextureReadback
+            kinds(&record.recording).unwrap().0 == WorkKind::TextureReadback
                 && !record.frame.same_transaction(&dispatch.frame)
         })
         .collect();
@@ -121,7 +121,7 @@ fn assert_route(records: &[Record], split: bool) {
     assert!(reads[1].frame.same_transaction(&draws[2].frame));
     let buffers: Vec<_> = typed
         .iter()
-        .filter(|record| kinds(record.recording).unwrap().0 == WorkKind::BufferReadback)
+        .filter(|record| kinds(&record.recording).unwrap().0 == WorkKind::BufferReadback)
         .collect();
     assert_eq!(buffers.len(), 1);
     assert!(!buffers[0].frame.same_transaction(&reads[1].frame));

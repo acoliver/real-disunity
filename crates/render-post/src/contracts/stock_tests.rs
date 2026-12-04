@@ -135,7 +135,7 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
 }
 
 #[test]
-fn authored_packet_upload_reuses_the_admission_staging_buffer() {
+fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     use crate::operations_tests::{buffer, upload};
 
     let (device, _) = crate::gpu_tests::gpu();
@@ -146,6 +146,7 @@ fn authored_packet_upload_reuses_the_admission_staging_buffer() {
         .unwrap();
     let upload = upload(registry.buffer_view(key, 0..4, 0).unwrap(), &[1, 2, 3, 4]);
     let packet = registry.compile_operations(&device, &[upload]).unwrap();
+    assert!(packet.staging.get().is_none(), "admission only validates");
     let clear = declaration(PassSlot::Opaque, SOURCE);
     let views = [AttachmentView::new(SOURCE, &texture(&device)).unwrap()];
     let entries = [
@@ -174,10 +175,14 @@ fn authored_packet_upload_reuses_the_admission_staging_buffer() {
     let [_, StockPass::Program(program)] = raster.passes.as_slice() else {
         panic!("the program upload must follow the feature entry");
     };
+    assert!(
+        packet.staging.get().is_some(),
+        "authored compilation stages the upload"
+    );
     assert_eq!(
         program.upload_staging().unwrap(),
-        packet.staging[0].as_ref().unwrap(),
-        "the authored upload should use the one buffer staged at packet admission"
+        packet.staged_uploads().next().unwrap().1,
+        "authored and standalone recording should share the packet upload buffer"
     );
 }
 

@@ -263,12 +263,7 @@ fn validate_entry_inputs<'a>(
     plan.entries.validate_identities()?;
     match plan.entries {
         crate::FrameEntries::Declared(_) => {
-            crate::frame::validate_plan(
-                passes,
-                declarations,
-                plan.requested,
-                plan.views,
-            )?;
+            crate::frame::validate_plan(passes, declarations, plan.requested, plan.views)?;
             Ok(None)
         }
         crate::FrameEntries::Mixed { imports, .. } => {

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use worldrunner_world_simulation::graphics::MaterialId;
 use worldrunner_world_simulation::ui::UiTexture;
 use worldrunner_world_simulation::ui::presentation::{
-    UiDraw, UiDrawKind, UiMaterial, UiPresentation,
+    UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation,
 };
 
 const VIEWPORT: [u32; 2] = [64, 32];
@@ -171,4 +171,27 @@ fn runs_in_a_grown_atlas_sample_their_own_rectangles_of_it() {
         .collect();
     expected.sort_by(|left, right| left.partial_cmp(right).unwrap());
     assert_eq!(sampled, expected);
+}
+
+#[test]
+fn back_buffer_rejects_an_unresolved_mask_identity() {
+    let mut masked = draw(None, [0., 0., 4., 4.], (1, 0));
+    masked.kind = UiDrawKind::BackBuffer(worldrunner_world_simulation::ui::presentation::UiBlur {
+        radius_px: 150.,
+        scale: glam::Vec2::ONE,
+    });
+    masked.texture = Some(UiTexture::Image(42));
+    let plan = UiPresentation {
+        draws: vec![masked],
+        ..UiPresentation::default()
+    };
+    let error =
+        UiOverlay::from_presentation(&plan, &BTreeMap::new(), &UiLayers::default()).unwrap_err();
+    assert!(matches!(
+        error,
+        crate::dynamic::DynamicError::InvalidQuad {
+            field: "unresolved UI texture identity",
+            ..
+        }
+    ));
 }

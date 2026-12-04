@@ -8,6 +8,8 @@ pub enum UiError {
     InvalidColor,
     #[error("UI desaturation is outside 0..=1")]
     InvalidDesaturation,
+    #[error("UI blur radius is outside the scaled 10..=300 range")]
+    InvalidBlurRadius,
     #[error("invalid image source, insets or tile scale")]
     InvalidImage,
     #[error("draw-list expanded vertex budget exceeded")]

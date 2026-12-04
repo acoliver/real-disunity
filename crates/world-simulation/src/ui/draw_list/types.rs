@@ -252,3 +252,18 @@ impl Default for UiDrawLimits {
         }
     }
 }
+
+/// A display-space blur, optionally composited through an image's alpha.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiBackBuffer {
+    /// Mask source in texels. A positive placeholder rectangle is allowed without a mask.
+    pub source: UiRect,
+    /// Physical-pixel radius, already multiplied by the horizontal UI scale and rounded.
+    pub radius_px: f32,
+    /// Linear straight-alpha tint.
+    pub tint: [f32; 4],
+    /// UI scale (1 at authored size), used for mask borders and blur resolution.
+    pub scale: Vec2,
+    pub insets: UiInsets,
+    pub desaturation: f32,
+}

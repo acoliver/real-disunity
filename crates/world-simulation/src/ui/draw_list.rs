@@ -1,6 +1,7 @@
 //! Immediate physical-pixel overlay snapshots built on the existing UI presentation.
 //! Submission order is painter order. Images are caller-owned immutable generations;
 //! glyph coverage is shared with the borrowed `FontBook` and owned by finished snapshots.
+mod back_buffer;
 mod images;
 mod placement;
 mod shapes;

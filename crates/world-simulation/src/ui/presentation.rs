@@ -8,10 +8,34 @@ use crate::presentation::CoverageTexture;
 use crate::{ComponentHandle, ObjectHandle};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiDrawKind {
     Graphic,
     Text,
+    /// The first quad of a rectangular blur; captures the display at this painter position.
+    BackBuffer(UiBlur),
+    /// Further nine-slice mask quads sampling the same capture.
+    BackBufferSlice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiBlur {
+    pub radius_px: f32,
+    pub scale: glam::Vec2,
+}
+
+impl UiBlur {
+    pub fn validate(self) -> Result<(), super::UiError> {
+        if !self.scale.is_finite() || self.scale.min_element() <= 0. {
+            return Err(super::UiError::InvalidImage);
+        }
+        let max = (300. * self.scale.x).round();
+        let min = (10. * self.scale.x).round().max(1.);
+        if !max.is_finite() || !(min..=max).contains(&self.radius_px) {
+            return Err(super::UiError::InvalidBlurRadius);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,10 +78,24 @@ impl UiDraw {
         if !(0.0..=1.0).contains(&self.desaturation) {
             return Err(super::UiError::InvalidDesaturation);
         }
+        if let UiDrawKind::BackBuffer(blur) = self.kind {
+            blur.validate()?;
+        }
+        if matches!(
+            self.kind,
+            UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
+        ) && (self.depth_test || self.material.is_some() || self.triangle_uv.is_some())
+        {
+            return Err(super::UiError::InvalidImage);
+        }
         let paired = matches!(
             (self.kind, self.texture),
             (_, None)
                 | (UiDrawKind::Text, Some(UiTexture::Coverage(_)))
+                | (
+                    UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice,
+                    Some(UiTexture::Image(_))
+                )
                 | (
                     UiDrawKind::Graphic,
                     Some(UiTexture::Image(_) | UiTexture::Target(_))
@@ -159,7 +197,7 @@ impl UiPresentation {
                 draw.sorting_layer,
                 draw.sorting_order,
                 draw.hierarchy_order,
-                draw.kind,
+                draw.kind == UiDrawKind::Text,
             )
         });
         result

@@ -211,11 +211,14 @@ fn image_and_nine_slice_desaturation_are_captured_per_draw() {
     list.nine_slice(image(), UiRect::new(20., 0., 16., 12.), style)
         .unwrap();
     let presentation = list.finish().unwrap();
-    assert_eq!(presentation.draws[0].desaturation, 0.5);
+    assert_eq!(
+        presentation.draws[0].desaturation.to_bits(),
+        0.5f32.to_bits()
+    );
     assert!(
         presentation.draws[1..]
             .iter()
-            .all(|draw| draw.desaturation == 1.)
+            .all(|draw| draw.desaturation.to_bits() == 1f32.to_bits())
     );
 }
 

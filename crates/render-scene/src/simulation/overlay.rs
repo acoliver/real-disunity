@@ -10,7 +10,7 @@ use worldrunner_world_simulation::ui::{
 };
 
 /// The overlay texture each kind of draw and texture got when first named.
-type TextureIndices = BTreeMap<(UiDrawKind, UiTexture), usize>;
+type TextureIndices = BTreeMap<UiTexture, usize>;
 
 /// A quad that samples a render texture, and which of the overlay's target slots it reads.
 struct TargetQuad {
@@ -194,7 +194,7 @@ impl UiOverlay {
             }
             return Ok(None);
         };
-        let key = (draw.kind, texture);
+        let key = texture;
         if let Some(&index) = indices.get(&key) {
             return Ok(Some(index));
         }
@@ -220,7 +220,7 @@ fn flipped(mut quad: DynamicQuad) -> DynamicQuad {
 fn check_distance(draw: &UiDraw, plan: &UiPresentation, index: usize) -> Result<(), DynamicError> {
     draw.validate().map_err(|_| DynamicError::InvalidQuad {
         index,
-        field: "distance_field",
+        field: "UI draw style",
     })?;
     let Some(style) = draw.distance_field else {
         return Ok(());
@@ -303,6 +303,10 @@ fn dynamic_quad(draw: &UiDraw, texture: Option<usize>) -> DynamicQuad {
         uv_rect: draw.uv_rect,
         tint: draw.color,
         desaturation: draw.desaturation,
+        back_buffer: match draw.kind {
+            UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice => Some(draw.kind),
+            _ => None,
+        },
         corner_colors: draw.corner_colors,
         distance_field: draw.distance_field,
         texture,

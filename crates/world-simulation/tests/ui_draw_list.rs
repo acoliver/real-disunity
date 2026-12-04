@@ -1,7 +1,10 @@
 //! Immediate overlay fixtures. No GPU or window is created.
 #![cfg(feature = "ui")]
+#[path = "ui_draw_list/back_buffer.rs"]
+mod back_buffer;
 #[path = "ui_draw_list/clips.rs"]
 mod clips;
+
 #[path = "ui_draw_list/edges.rs"]
 mod edges;
 #[path = "ui_draw_list/images.rs"]

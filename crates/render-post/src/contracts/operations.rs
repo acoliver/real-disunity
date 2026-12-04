@@ -627,6 +627,8 @@ impl ProgramEntry {
     ) {
         let label = crate::PassId::Geometry(context.entry).encoder_label();
         #[cfg(feature = "test-support")]
+        crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
+        #[cfg(feature = "test-support")]
         let emission = trace.as_ref().and_then(|trace| trace.before(encoder));
         operation.encode(
             encoder,

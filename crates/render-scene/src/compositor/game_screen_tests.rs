@@ -365,7 +365,9 @@ fn bottom_first_srgba_screen_scales_with_top_first_output() {
         },
         screen.size(),
     );
-    let source = AttachmentView::new(SCREEN, &screen).unwrap();
+    let source = AttachmentView::new(SCREEN, &screen)
+        .unwrap()
+        .with_retained_contents();
     let (pass, target) = scene_pass(&rig);
     let views = [target, source];
     let output = output_texture(device);

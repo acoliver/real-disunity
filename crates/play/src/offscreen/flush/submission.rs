@@ -1,6 +1,10 @@
 //! Builds the typed tails on the ordinary segment's resource timeline, then submits the packet.
 
-use super::*;
+use super::{
+    Assets, BufferWrite, Copied, DispatchTrace, FlushError, GpuBuffers, OffscreenError,
+    OffscreenHost, OffscreenOperations, Prepared, Probe, ProgramError, Submitted, Wanted, ids,
+    pixels,
+};
 use crate::offscreen::compute::nonzero_words;
 
 impl OffscreenHost {

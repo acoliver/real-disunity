@@ -67,6 +67,7 @@ fn adjacent_frame(context: &GpuContext, offsets: &[i64]) -> Vec<Vec<u8>> {
                     near_meters: 1.0,
                     far_meters: 16_385.0,
                 },
+                [0.0, 0.0, 1.0],
                 viewport,
             )
             .unwrap()

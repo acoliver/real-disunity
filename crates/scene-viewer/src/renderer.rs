@@ -276,7 +276,8 @@ impl Renderer {
         if let Some(host) = host.as_deref() {
             self.streaming.ui.offer(
                 &self.context,
-                (&mut self.resident, &mut self.presentation),
+                &mut self.resident,
+                &mut self.presentation,
                 &host.ui_targets,
             )?;
         }

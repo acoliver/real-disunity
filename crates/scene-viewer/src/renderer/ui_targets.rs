@@ -19,7 +19,8 @@ impl UiStaging {
     pub(super) fn stage(
         &mut self,
         context: &GpuContext,
-        (resident, presentation): (&mut Resident, &mut Presentation),
+        resident: &mut Resident,
+        presentation: &mut Presentation,
         overlay: &Arc<UiOverlay>,
     ) -> Result<(), ViewerError> {
         super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)?;
@@ -32,7 +33,8 @@ impl UiStaging {
     pub(super) fn offer(
         &mut self,
         context: &GpuContext,
-        (resident, presentation): (&mut Resident, &mut Presentation),
+        resident: &mut Resident,
+        presentation: &mut Presentation,
         targets: &[UiTarget],
     ) -> Result<(), ViewerError> {
         let before = std::mem::replace(&mut self.offered, targets.to_vec());

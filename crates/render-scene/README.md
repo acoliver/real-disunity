@@ -548,10 +548,22 @@ RGB scales affect only written albedo; all written channels share the same
 weight. Unwritten channels retain the receiver values. `ReceiverWorld` normal
 correction operates in world space independently of these controls.
 
+Placed decal textures are grouped independently for albedo, normal and
+roughness/metalness by format, width, height and mip count. Each group keeps the
+original texels and full mip chain. A channel supports at most two shapes, and
+CPU preparation rejects a third with `decal channel exceeds two texture shapes`.
+The device must expose 20 sampled textures per shader stage to bind the second
+set of arrays alongside the existing forward effects. A lower-limit device
+still supports one shape per channel and rejects two with
+`decal channel shape arrays exceed device texture-stage budget`.
+
 The uniform has a 16-byte header and 160-byte volumes. In `selection.x`, bits
 0..1 select receivers, 2..21 hold the alpha cutoff and 22 enables its test.
 In `selection.w`, bits 0..7 and 8..15 hold normal and surface layers, 16..18
 hold the inverted write mask, 19 selects `ReceiverWorld` and 20 selects `OpacityEdge`.
+Bits 21 through 23 select the albedo, normal and surface arrays, respectively.
+`selection.y` carries the albedo layer. Optional channels encode layer plus one;
+zero means no map, and each optional array supports at most 255 layers.
 
 ## Editing resident placements
 

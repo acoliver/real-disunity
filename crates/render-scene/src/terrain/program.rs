@@ -320,10 +320,10 @@ fn palette_bindings() -> Vec<ResourceBinding> {
 }
 
 /// What the shader reads from the frame group, set 0.
-pub(crate) fn frame_bindings() -> ResourceLayout {
+pub(crate) fn frame_bindings(limits: &wgpu::Limits) -> ResourceLayout {
     use wgpu::TextureViewDimension::D2Array;
     let (fragment, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
-    ResourceLayout::new(vec![
+    let mut bindings = vec![
         declare(
             BindingAddress { set: 0, binding: 0 },
             semantic::FRAME,
@@ -364,7 +364,18 @@ pub(crate) fn frame_bindings() -> ResourceLayout {
             fragment,
             float(D2Array),
         ),
-    ])
+    ];
+    bindings.extend(
+        crate::draw::decals::extra_bindings(limits).map(|(binding, semantic)| {
+            declare(
+                BindingAddress { set: 0, binding },
+                semantic,
+                fragment,
+                float(D2Array),
+            )
+        }),
+    );
+    ResourceLayout::new(bindings)
 }
 
 /// What the shader reads from the shadow map group, set 2.
@@ -541,6 +552,7 @@ pub(crate) fn forward_sampled_textures(
     terrain: Option<Surface>,
     screen: Screen,
     receiver: bool,
+    limits: &wgpu::Limits,
 ) -> u32 {
     let textures = |bindings: &[ResourceBinding]| {
         u32::try_from(
@@ -556,7 +568,7 @@ pub(crate) fn forward_sampled_textures(
     };
     // Object material layout: five surface maps and the fragment relief map.
     let material = terrain.map_or(6, |surface| textures(&material_bindings(surface)).max(6));
-    textures(&frame_bindings().bindings)
+    textures(&frame_bindings(limits).bindings)
         + material
         + textures(&shadow_bindings(receiver).bindings)
         + textures(&screen.bindings().bindings)
@@ -674,7 +686,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: frame_bindings(),
+            bindings: frame_bindings(&description.device.limits()),
         }];
         if let Some(shadow) = &description.shadow {
             sets.push(ExternalSet {
@@ -712,15 +724,15 @@ impl Context {
             return Ok(program.clone());
         }
         let description = &self.0.description;
-        let composed: std::sync::Arc<str> =
-            source::compose(surface, &description.terrain_source).into();
+        let composed = source::compose(surface, &description.terrain_source);
+        let composed = crate::draw::decals::shader_source(&composed, &description.device.limits());
         let declarations = || StageDeclarations {
             resources: ResourceLayout::new(material_bindings(surface)),
             constants: Vec::new(),
         };
         let vertex = StageProgram::new(
             StageModule {
-                source: StageSource::Wgsl(composed),
+                source: StageSource::Wgsl(composed.into()),
                 entry_point: VERTEX_ENTRY.to_owned(),
                 kind: StageKind::Vertex,
             },

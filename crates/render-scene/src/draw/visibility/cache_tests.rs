@@ -38,21 +38,29 @@ fn object(placement: SceneTransform) -> SceneObject {
 
 fn placements() -> [SceneTransform; 3] {
     let mut turned = transform([1_234, -567, 8_901]);
-    turned.rotation = SceneRotation {
-        x: 0,
-        y: 382_683,
-        z: 0,
-        w: 923_880,
-    };
-    turned.scale_millionths = 2_500_000;
+    turned = SceneTransform::from_rotation_scale(
+        turned.position_millimeters,
+        SceneRotation {
+            x: 0,
+            y: 382_683,
+            z: 0,
+            w: 923_880,
+        },
+        2_500_000,
+    )
+    .unwrap();
     let mut small = transform([-40_000, 3_000, 0]);
-    small.rotation = SceneRotation {
-        x: 0,
-        y: 0,
-        z: 707_107,
-        w: 707_107,
-    };
-    small.scale_millionths = 300_000;
+    small = SceneTransform::from_rotation_scale(
+        small.position_millimeters,
+        SceneRotation {
+            x: 0,
+            y: 0,
+            z: 707_107,
+            w: 707_107,
+        },
+        300_000,
+    )
+    .unwrap();
     [transform([0; 3]), turned, small]
 }
 
@@ -262,3 +270,29 @@ fn every_edit_refreshes_cached_bounds_for_selection_and_casters() {
 }
 
 mod skip_tests;
+
+#[test]
+fn affine_visibility_and_caster_bounds_contain_the_stretched_corner() {
+    let selection = MeshSelection::new(&mesh());
+    let transform = SceneTransform::from_basis(
+        [1000, 0, 0],
+        [
+            [2_000_000, 0, 0],
+            [500_000, 1_000_000, 0],
+            [0, 0, 3_000_000],
+        ],
+    );
+    let mut instances = Instances::new(&scene());
+    let handle = instances.add(object(transform), true).unwrap();
+    let corner = Vec3::new(1.3, 0.2, 0.9);
+    let visible = selection.world_bounds(&transform);
+    let caster = super::casters::caster_placement(&instances, &[selection], handle)
+        .unwrap()
+        .bounds;
+    for bounds in [visible, caster] {
+        assert!(
+            corner.cmpge(bounds.min).all() && corner.cmple(bounds.max).all(),
+            "{corner:?} outside {bounds:?}"
+        );
+    }
+}

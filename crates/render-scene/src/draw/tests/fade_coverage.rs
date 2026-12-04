@@ -41,7 +41,7 @@ use worldrunner_render_plan::{
 };
 
 fn threshold_scene(impostor: bool, quantized: bool, jitter: [i32; 2]) -> RenderScene {
-    let base = card_scene(Some(BillboardPolicy::YawLocked), identity().rotation);
+    let base = card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY);
     let mut textures = base.resources().textures().to_vec();
     textures.push(SceneTexture::Texels {
         format: TexelFormat::R8Unorm,

@@ -110,16 +110,7 @@ fn quad(half: i64) -> SceneMesh {
 
 fn object(position: [i64; 3], mesh: u32) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: position,
-            rotation: SceneRotation {
-                x: 0,
-                y: 0,
-                z: 0,
-                w: ROTATION_MICRO_SCALE,
-            },
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::from_uniform_scale(position, 1_000_000),
         MeshHandle::from_raw(mesh),
         MaterialHandle::from_raw(mesh),
     )

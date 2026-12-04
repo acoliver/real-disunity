@@ -5,12 +5,11 @@ use worldrunner::scene::{
         shadows::{CascadeRefreshPolicy, DirectionalShadowSettings},
     },
     plan::{
-        MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode,
-        SceneAmbient, SceneAntiAlias, SceneCamera, SceneColor, SceneColorGrading, SceneEffects,
-        SceneEffectsParts, SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh,
-        SceneMeshLod, SceneObject, SceneParts, SceneResources, SceneRotation, SceneShadowCascades,
-        SceneSky, SceneSun, SceneTexture, SceneTransform, SceneVertex, TexelFormat,
-        TextureColorSpace, TextureHandle,
+        MaterialHandle, MeshHandle, RenderScene, SceneAlphaMode, SceneAmbient, SceneAntiAlias,
+        SceneCamera, SceneColor, SceneColorGrading, SceneEffects, SceneEffectsParts, SceneGeometry,
+        SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject, SceneParts,
+        SceneResources, SceneShadowCascades, SceneSky, SceneSun, SceneTexture, SceneTransform,
+        SceneVertex, TexelFormat, TextureColorSpace, TextureHandle,
     },
     viewer::{
         OrbitLimits, OrbitNavigation, PresentMode, RetainedDriver, RetainedEvent,
@@ -90,16 +89,7 @@ fn effects(terrain: bool) -> SceneEffects {
 }
 
 fn identity() -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: SceneRotation {
-            x: 0,
-            y: 0,
-            z: 0,
-            w: ROTATION_MICRO_SCALE,
-        },
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::IDENTITY
 }
 
 /// A vertex given in Y-up (x, up, z) millimetres, placed in the scene's Z-up basis

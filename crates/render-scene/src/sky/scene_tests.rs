@@ -153,11 +153,7 @@ pub(super) fn objects(enabled: bool) -> Vec<SceneObject> {
         [[-1333, 2000, 0], [1333, 6000, 0]]
             .map(|position_millimeters| {
                 SceneObject::new(
-                    SceneTransform {
-                        position_millimeters,
-                        rotation: SceneRotation::IDENTITY,
-                        scale_millionths: 700_000,
-                    },
+                    SceneTransform::from_uniform_scale(position_millimeters, 700_000),
                     MeshHandle::from_raw(0),
                     MaterialHandle::from_raw(0),
                 )

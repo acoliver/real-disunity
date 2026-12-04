@@ -484,9 +484,6 @@ impl SceneGpu {
             source,
         };
         skin.admit(&replacement.needs).map_err(refuse)?;
-        if replacement.skeletons.is_empty() {
-            return Ok(());
-        }
         for (_, object, _) in self
             .instances
             .batches
@@ -494,8 +491,15 @@ impl SceneGpu {
             .filter(|(key, _)| key.1 == index)
             .flat_map(|(_, batch)| batch.placements())
         {
-            skin.check_pose(&replacement.skeletons, &object)
-                .map_err(|error| refuse(error.into()))?;
+            super::descriptors::validate_relief(object, || {
+                replacement
+                    .selection
+                    .has_relief(&self.instances.pipelines, object.material().raw() as usize)
+            })?;
+            if !replacement.skeletons.is_empty() {
+                skin.check_pose(&replacement.skeletons, &object)
+                    .map_err(|error| refuse(error.into()))?;
+            }
         }
         Ok(())
     }

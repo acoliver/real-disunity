@@ -3,16 +3,11 @@ use super::*;
 use crate::instances::{InstanceHandle, Instances, test_owner::Owner};
 use worldrunner_render_plan::{
     MaterialHandle, MeshHandle, RenderScene, SceneGeometry, SceneParts, SceneResources,
-    SceneRotation,
 };
 
 fn object() -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )

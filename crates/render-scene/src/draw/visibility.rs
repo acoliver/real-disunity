@@ -195,7 +195,7 @@ impl MeshSelection {
     ) -> Bounds {
         let [shaped_radius, capture_radius] = shape;
         let model = model_matrix(transform);
-        let scale = model.x_axis.truncate().length();
+        let scale = crate::geometry::linear_stretch(model);
         let mut bounds = self
             .world_bounds(transform)
             .expanded(Vec3::splat(reach * scale));
@@ -221,7 +221,7 @@ impl MeshSelection {
         let model = model_matrix(transform);
         let bounds = if let Some(radius) = self.billboard_radius {
             let center = model.w_axis.truncate();
-            let extent = Vec3::splat(radius * model.x_axis.truncate().length());
+            let extent = Vec3::splat(radius * crate::geometry::max_column_length(model));
             Bounds {
                 min: center - extent,
                 max: center + extent,
@@ -460,19 +460,25 @@ mod group_tests;
 #[cfg(test)]
 mod pin_tests;
 
+impl MeshSelection {
+    pub(super) fn has_relief(&self, pipelines: &[usize], material: usize) -> bool {
+        let relief = |index| crate::pipeline::material_key(pipelines[index]).relief;
+        self.material_slots.iter().any(|slots| {
+            slots.as_ref().map_or_else(
+                || relief(material),
+                |slots| {
+                    slots
+                        .iter()
+                        .any(|slot| relief(slot.material().raw() as usize))
+                },
+            )
+        })
+    }
+}
+
 pub(super) fn has_relief(instances: &Instances, meshes: &[MeshSelection]) -> bool {
     instances.batches.iter().any(|(key, batch)| {
-        batch.has_instances()
-            && (crate::pipeline::PipelineKey::ALL[key.0].relief
-                || meshes[key.1]
-                    .material_slots
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .any(|slot| {
-                        let pipeline = instances.pipelines[slot.material().raw() as usize];
-                        crate::pipeline::PipelineKey::ALL[pipeline].relief
-                    }))
+        batch.has_instances() && meshes[key.1].has_relief(&instances.pipelines, key.2)
     })
 }
 

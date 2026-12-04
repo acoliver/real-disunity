@@ -101,6 +101,7 @@ mod foliage_wind;
 mod foliage_wind_tests;
 mod geometry;
 mod scene_geometry;
+mod transform;
 pub use scene_geometry::SceneGeometry;
 mod append;
 pub use append::SceneAppend;
@@ -158,7 +159,7 @@ pub use effects::{
 pub use error::SceneValidationError;
 pub use geometry::{
     BillboardPolicy, MeshHandle, ROTATION_MICRO_SCALE, SceneMesh, SceneMeshLod, SceneObject,
-    SceneRotation, SceneTransform, SceneVertex,
+    SceneRotation, SceneVertex,
 };
 mod sampler;
 pub use resource::{
@@ -171,6 +172,7 @@ pub use sampler::{TextureAnisotropy, TextureFilter, TextureSampler, TextureWrap}
 pub use terrain::{
     SceneTerrain, SceneTerrainAppearance, SceneTerrainParts, SceneTerrainSurface, TerrainLodPolicy,
 };
+pub use transform::SceneTransform;
 /// Authored parts adopted by [`RenderScene::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneParts {

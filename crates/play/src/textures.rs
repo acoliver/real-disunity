@@ -256,7 +256,7 @@ pub fn player_rgba8(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureErr
         height: texture.height,
         bytes: &texture.bytes,
     };
-    level_rgba8(texture.format, texture.distance_spread, base)
+    level_rgba8(texture.format, 0, base)
 }
 
 /// The RGBA8 texels of one level of a texture of engine `TextureFormat` `format`, rows bottom first.

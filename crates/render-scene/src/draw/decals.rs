@@ -269,7 +269,14 @@ impl Decals {
                 SceneDecalAxis::Y => Vec3::Y,
                 SceneDecalAxis::Z => Vec3::Z,
             };
-            values.extend(model.transform_vector3(axis).normalize().to_array());
+            values.extend(
+                model
+                    .inverse()
+                    .transpose()
+                    .transform_vector3(axis)
+                    .normalize()
+                    .to_array(),
+            );
             values.push(unit(decal.edge_fade_micro));
             values.extend([
                 surface[0],

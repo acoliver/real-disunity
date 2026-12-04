@@ -1,6 +1,7 @@
 //! Capability admission is checked before any upload or allocation.
+use super::{DrawError, ScenePipelines};
 use crate::frame::FrameError;
-use worldrunner_render_plan::{RenderScene, SceneMaterialFeatures};
+use worldrunner_render_plan::{RenderScene, SceneMaterialFeatures, SceneObject};
 
 /// Checks the capabilities of each material's features before anything is uploaded.
 pub(crate) fn validate_materials(
@@ -14,8 +15,47 @@ pub(crate) fn validate_materials(
     Ok(())
 }
 
+pub(super) fn validate_relief(
+    object: SceneObject,
+    has_relief: impl FnOnce() -> bool,
+) -> Result<(), FrameError> {
+    if (object.transform().mirrored() || !object.transform().is_uniform()) && has_relief() {
+        return Err(FrameError::UnsupportedEffect(
+            "relief requires a uniform, orientation-preserving transform",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates placement restrictions after the caller validates the resource handles.
+pub fn validate_object_placement(
+    scene: &RenderScene,
+    object: SceneObject,
+) -> Result<(), FrameError> {
+    validate_relief(object, || {
+        let materials = scene.resources().materials();
+        let uses_relief = |material: worldrunner_render_plan::MaterialHandle| {
+            materials[material.raw() as usize]
+                .impostor()
+                .is_some_and(|atlas| atlas.relief().is_some())
+        };
+        scene.geometry().meshes()[object.mesh().raw() as usize]
+            .lods()
+            .iter()
+            .any(|lod| {
+                lod.material_slots().map_or_else(
+                    || uses_relief(object.material()),
+                    |slots| slots.iter().any(|slot| uses_relief(slot.material())),
+                )
+            })
+    })
+}
+
 pub(crate) fn validate(scene: &RenderScene) -> Result<(), FrameError> {
     validate_materials(scene.resources().materials())?;
+    for &object in scene.geometry().objects() {
+        validate_object_placement(scene, object)?;
+    }
     if let Some(terrain) = scene.terrain() {
         for surface in terrain.surfaces() {
             let material = &scene.resources().materials()[surface.material().raw() as usize];
@@ -167,6 +207,51 @@ fn validate_linear(
             ));
         }
     }
+    Ok(())
+}
+
+pub(super) fn validate_profile(
+    scene: &RenderScene,
+    pipelines: &ScenePipelines,
+) -> Result<(), DrawError> {
+    if let Some(effects) = scene.effects() {
+        crate::frame::validate_stock_effects(effects)?;
+        if matches!(
+            effects.sky(),
+            worldrunner_render_plan::SceneSky::DomeTexture { .. }
+        ) && effects.atmosphere().is_none()
+        {
+            return Err(crate::frame::FrameError::UnsupportedEffect(
+                "dome sky requires atmosphere",
+            )
+            .into());
+        }
+        if crate::post::requested(effects)
+            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
+        {
+            return Err(crate::frame::FrameError::UnsupportedEffect(
+                "post-processing requires HDR",
+            )
+            .into());
+        }
+        if effects.atmosphere().is_some()
+            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
+        {
+            return Err(crate::frame::FrameError::UnsupportedEffect("sky requires HDR").into());
+        }
+        if effects.ssr().is_some_and(|settings| settings.enabled)
+            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
+        {
+            return Err(crate::frame::FrameError::UnsupportedEffect("SSR requires HDR").into());
+        }
+        if effects.water().is_some() && pipelines.color_format != wgpu::TextureFormat::Rgba16Float {
+            return Err(crate::frame::FrameError::UnsupportedEffect("water requires HDR").into());
+        }
+        if effects.ssao().is_some() && !pipelines.ssao {
+            return Err(crate::frame::FrameError::UnsupportedEffect("SSAO").into());
+        }
+    }
+
     Ok(())
 }
 

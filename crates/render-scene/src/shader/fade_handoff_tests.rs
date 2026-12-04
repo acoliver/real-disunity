@@ -5,7 +5,7 @@ use crate::pipeline::MaterialUniform;
 use worldrunner_render_plan::{
     MaterialHandle, MeshHandle, SceneAlphaMode, SceneFadeBand, SceneFadeCoverage,
     SceneFadeDirection, SceneFadeQuantization, SceneImpostor, SceneImpostorLayout, SceneMaterial,
-    SceneMaterialParts, SceneObject, SceneRotation, SceneTransform, TextureHandle,
+    SceneMaterialParts, SceneObject, SceneTransform, TextureHandle,
 };
 
 fn material() -> SceneMaterial {
@@ -68,16 +68,7 @@ fn mixed_source_step_bands_partition_every_hashed_and_r8_threshold() {
 
 fn mixed_sources(band: SceneFadeBand) -> (Vec<u8>, SceneMaterial) {
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation {
-                x: 0,
-                y: 0,
-                z: 0,
-                w: 1_000_000,
-            },
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )

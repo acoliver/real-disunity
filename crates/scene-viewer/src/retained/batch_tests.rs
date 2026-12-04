@@ -1,5 +1,5 @@
 use super::*;
-use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneRotation, SceneTransform};
+use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneTransform};
 
 fn host(limit: usize) -> RetainedHost {
     RetainedHost::with_preparation_limit(
@@ -12,11 +12,7 @@ fn host(limit: usize) -> RetainedHost {
 
 fn object_at(x: i64) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [x, 0, 0],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::from_uniform_scale([x, 0, 0], 1_000_000),
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )

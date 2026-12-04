@@ -5,6 +5,7 @@
 //! data. Level indices, triangle lists, and handle references are validated
 //! by construction.
 
+use super::SceneTransform;
 use super::skinning::{SceneSkinInfluence, SkeletonHandle, SkinPoseHandle};
 use crate::scene::error::SceneValidationError;
 use crate::scene::resource::MaterialHandle;
@@ -447,53 +448,6 @@ impl SceneRotation {
                 part: "scene rotation",
             })
         }
-    }
-}
-
-/// Canonical rigid placement: millimeter position, quantized rotation, uniform scale.
-///
-/// # Coordinate frame
-///
-/// Scene geometry is expressed in the **native right-handed Z-up frame**:
-/// `x` is east, `y` is north, and `z` is elevation. This frame is used
-/// uniformly by [`SceneTransform::position_millimeters`], by
-/// [`SceneRotation`] axes, and by [`SceneVertex::position_millimeters`], so a
-/// transform and the mesh it places always agree.
-///
-/// The frame is deliberately *not* converted to a renderer's Y-up basis here.
-/// Converting per placement would round-trip every coordinate through a basis
-/// change for no gain, and mixing converted transforms with unconverted mesh
-/// vertices is the classic way to ship a mirrored world. A consumer that needs
-/// a Y-up basis must apply the change once, at the view level, as
-/// `B(x, y, z) = (x, z, -y)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SceneTransform {
-    /// Canonical position in whole millimeters, native Z-up (east, north, elevation).
-    pub position_millimeters: [i64; 3],
-    /// Orientation, normalized to within the quantization tolerance.
-    pub rotation: SceneRotation,
-    /// Strictly positive uniform scale in millionths.
-    pub scale_millionths: u64,
-}
-
-impl SceneTransform {
-    /// Validates rotation normalization and scale positivity.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SceneValidationError`] when the rotation is unnormalized or
-    /// the scale is zero.
-    pub fn validate(&self) -> Result<(), SceneValidationError> {
-        self.rotation.validate()?;
-        if self.scale_millionths == 0 {
-            return Err(SceneValidationError::RangeViolation {
-                part: "scene transform scale_millionths",
-                minimum: 1,
-                maximum: u64::MAX,
-                observed: 0,
-            });
-        }
-        Ok(())
     }
 }
 

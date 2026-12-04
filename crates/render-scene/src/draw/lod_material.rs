@@ -201,7 +201,10 @@ impl SceneGpu {
             for slot in slots {
                 let material = slot.material().raw() as usize;
                 sink.draw(Draw {
-                    pipeline: self.instances.pipelines[material],
+                    pipeline: crate::pipeline::with_winding(
+                        self.instances.pipelines[material],
+                        crate::pipeline::mirrored(pipeline),
+                    ),
                     material,
                     geometry: lod.layout,
                     indices: first + slot.indices().start..first + slot.indices().end,

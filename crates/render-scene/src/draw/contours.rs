@@ -50,7 +50,13 @@ impl SceneGpu {
                             .iter()
                             .map(|slot| {
                                 let material = slot.material().raw() as usize;
-                                (self.instances.pipelines[material], material)
+                                (
+                                    crate::pipeline::with_winding(
+                                        self.instances.pipelines[material],
+                                        crate::pipeline::mirrored(pipeline),
+                                    ),
+                                    material,
+                                )
                             })
                             .collect()
                     },

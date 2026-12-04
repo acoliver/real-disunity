@@ -1,7 +1,7 @@
 use super::*;
 use worldrunner_render_plan::{
     MaterialHandle, MeshHandle, SceneContourStyle, SceneContours, SceneGeometry, SceneParts,
-    SceneResources, SceneRotation,
+    SceneResources,
 };
 
 fn empty() -> Instances {
@@ -20,11 +20,7 @@ fn empty() -> Instances {
 
 fn object() -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )
@@ -61,10 +57,10 @@ fn contour_atomic_edits_membership_removal_and_slot_reuse() {
     assert_eq!(instances.contours, styles());
     assert_eq!(instances.contour_members, members);
     assert_eq!(instances.get(handle).unwrap().0, selected);
-    let invalid = selected.with_transform(SceneTransform {
-        scale_millionths: 0,
-        ..*selected.transform()
-    });
+    let invalid = selected.with_transform(SceneTransform::from_uniform_scale(
+        selected.transform().position_millimeters,
+        0,
+    ));
     assert!(instances.set_object(handle, invalid).is_err());
     assert_eq!(instances.contour_members, members);
     instances.set_visible(handle, false).unwrap();

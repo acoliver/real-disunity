@@ -12,6 +12,23 @@ use worldrunner_world_simulation::{
     },
 };
 
+/// Records a camera UI renderer-list consumption in command order. `subset` carries the
+/// managed UI subset mask unchanged. The snapshot's work ordinal identifies the draw position.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_offscreen_draw_camera_ui(
+    world: u64,
+    camera: u64,
+    subset: i32,
+) -> DisunityResult {
+    mutate(world, |s| {
+        s.native.record_offscreen(OffscreenWork::DrawCameraUi {
+            camera: component(s, camera)?,
+            subset,
+        })?;
+        Ok(())
+    })
+}
+
 /// Records a culling of the world's renderers for `camera` under the handle `id`, which later
 /// records of the frame name the result by. The host culls by the layers in `culling_mask`, the
 /// `plane_count` planes at `planes` (4 floats each: a unit normal and a distance) and the

@@ -99,6 +99,9 @@ impl Mapper<'_> {
         selected: Option<(usize, ColorOutput)>,
         mut globals: Option<&mut CanvasGlobals<'_>>,
     ) {
+        if let OffscreenWork::DrawCameraUi { .. } = work {
+            return;
+        }
         if let OffscreenWork::Dispatch { bindings, .. } = work {
             self.dispatch(index, bindings);
             return;

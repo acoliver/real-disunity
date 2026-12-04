@@ -156,6 +156,7 @@ fn disunity_offscreen_allocate_temporary(world: u64, name_id: i32, desc: *const 
 fn disunity_offscreen_clear_render_target(world: u64, flags: u32, value: *const f32, depth_value: f32, stencil_value: u32) -> DisunityResult
 fn disunity_offscreen_cull(world: u64, id: u64, camera: u64, culling_mask: u32, planes: *const f32, plane_count: u32, options: u32) -> DisunityResult
 fn disunity_offscreen_disable_scissor(world: u64) -> DisunityResult
+fn disunity_offscreen_draw_camera_ui(world: u64, camera: u64, subset: i32) -> DisunityResult
 fn disunity_offscreen_draw_mesh(world: u64, mesh: u64, matrix: *const f32, material: u64, submesh: u32, pass: i32) -> DisunityResult
 fn disunity_offscreen_draw_mesh_batch(world: u64, batch: *const DisunityDrawBatch, names: *const u8, words: *const u32, visible: *const u32, tags: *const u8) -> DisunityResult
 fn disunity_offscreen_draw_mesh_instanced(world: u64, mesh: u64, matrix: *const f32, material: u64, submesh: u32, pass: i32, instances: u32) -> DisunityResult

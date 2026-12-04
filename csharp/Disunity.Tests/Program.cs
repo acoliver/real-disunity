@@ -313,6 +313,7 @@ CheckImport("disunity_renderer_list_create_draw", u64, AbiType("DisunityDrawRend
 CheckImport("disunity_renderer_list_create_shadow", u64, AbiType("DisunityShadowRendererList").MakePointerType(), f32.MakePointerType(), u64.MakePointerType());
 CheckImport("disunity_shadow_query", AbiType("DisunityShadowRequest").MakePointerType(), f32.MakePointerType(), AbiType("DisunityShadowCaster").MakePointerType(), AbiType("DisunityShadowResult").MakePointerType(), f32.MakePointerType());
 CheckImport("disunity_offscreen_draw_renderer_list", u64, u64);
+CheckImport("disunity_offscreen_draw_camera_ui", u64, u64, typeof(int));
 CheckImport("disunity_render_texture_read_pixels", u64, u64, u32, u32, u32, u32, u64.MakePointerType());
 CheckImport("disunity_render_texture_pixels_write", u64, u64, f32.MakePointerType(), u32);
 CheckImport("disunity_render_texture_pixels_take", u64, u64, f32.MakePointerType(), u32, u32.MakePointerType());

@@ -18,10 +18,10 @@ use crate::PreparedPlayer;
 use crate::gpu_device::{SharedDevice, headless};
 use crate::player::window_gpu;
 
-#[path = "retained_screen_tests/camera_stack.rs"]
-mod camera_stack;
 #[path = "retained_screen_tests/camera_canvas.rs"]
 mod camera_canvas;
+#[path = "retained_screen_tests/camera_stack.rs"]
+mod camera_stack;
 
 const SIZE: u32 = 64;
 /// The game frames a window of the screen fixture plays, the last of which is captured.

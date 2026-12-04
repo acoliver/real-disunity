@@ -16,17 +16,16 @@ public struct RendererList : IEquatable<RendererList>
     /// <summary>The batch draws the list takes from its view, recorded after the list when it is drawn; null when the view has none to ask.</summary>
     internal BatchListDraws? Batches;
 
-    /// <summary>The camera's screen-space overlay UI, which the engine's UI presentation draws after the cameras, so drawing
-    /// the list records nothing.</summary>
-    internal bool UiOverlay;
+    /// <summary>A camera UI request whose position is determined when drawn.</summary>
+    internal (ulong Camera, UISubset Subset)? CameraUi;
 
     public static readonly RendererList nullRendererList = default;
 
-    public readonly bool isValid => Id != 0 || UiOverlay;
+    public readonly bool isValid => Id != 0 || CameraUi.HasValue;
 
-    public readonly bool Equals(RendererList other) => Id == other.Id && UiOverlay == other.UiOverlay;
+    public readonly bool Equals(RendererList other) => Id == other.Id && CameraUi == other.CameraUi;
     public override readonly bool Equals(object? obj) => obj is RendererList other && Equals(other);
-    public override readonly int GetHashCode() => HashCode.Combine(Id, UiOverlay);
+    public override readonly int GetHashCode() => HashCode.Combine(Id, CameraUi);
     public static bool operator ==(RendererList left, RendererList right) => left.Equals(right);
     public static bool operator !=(RendererList left, RendererList right) => !left.Equals(right);
 }

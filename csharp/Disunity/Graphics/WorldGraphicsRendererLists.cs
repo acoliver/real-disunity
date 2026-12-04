@@ -58,5 +58,8 @@ internal static unsafe partial class WorldGraphics
     }
 
     /// <summary>Records that the list draws into the targets bound at this point of the offscreen list.</summary>
+    internal static void RecordCameraUi(ulong camera, UISubset subset) =>
+        Check(NativeBindings.disunity_offscreen_draw_camera_ui(World, camera, (int)subset));
+
     internal static void RecordDrawList(ulong list) => Check(NativeBindings.disunity_offscreen_draw_renderer_list(World, list));
 }

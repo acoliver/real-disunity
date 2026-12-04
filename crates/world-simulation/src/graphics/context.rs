@@ -45,6 +45,7 @@ impl World {
                 }
                 Ok(())
             }
+            OffscreenWork::DrawCameraUi { camera, .. } => self.check_camera(*camera),
             OffscreenWork::SetupCamera {
                 camera,
                 view,

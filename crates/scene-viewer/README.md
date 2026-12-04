@@ -785,7 +785,7 @@ domain transfer, reciprocal and quantization behavior.
 
 `ViewerStart::new` makes the event loop before the window. `ViewerStart::gpu` gives its `SharedGpu`. `SharedGpu::adapter` chooses the adapter once, without a surface and without a device, so a caller can size its requirements to what the adapter offers. `SharedGpu::device(options, requirements)` then makes the one device, for the viewer's needs combined with the caller's, and returns it with its `SubmissionAuthority`; a later call returns the same device. `RetainedHost::run(start, driver)` runs the window on that device and checks that the adapter can present to the window. A start that made no device leaves the viewer to make its own.
 
-`RetainedHost::admit_offscreen(operations)` offers a format-neutral
+`RetainedHost::offer_program_entries(operations)` offers a format-neutral
 `render_program::offscreen::PendingOffscreen` built on the shared device. The
 viewer admits and encodes it on its own recording before the scene passes. An
 ordinary frame, accumulated capture sample, or capture warmup can take the

@@ -271,9 +271,7 @@ impl ShadowFrameResources<'_> {
                 passes: &schedule.passes,
                 views: &schedule.views,
             },
-            offscreen
-                .as_ref()
-                .map(|work| work as &dyn worldrunner_render_post::FrameOperations),
+            offscreen.as_ref(),
             &mut [BorrowedFeature {
                 declaration: schedule.declaration,
                 prepared: &mut feature,

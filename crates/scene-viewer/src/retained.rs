@@ -621,12 +621,12 @@ impl RetainedHost {
     }
 
     /// Hands the player's offscreen work for the next frame the viewer renders. That frame admits
-    /// it on its own recording and runs it before its first pass, in the same submission, so its
+    /// it on its own recording and places each operation before its first scene pass, in the same submission, so its
     /// render textures are written before the scene samples them. A later call replaces work no
     /// frame took. The returned receipt reports replacement, refusal, cancellation or the exact
     /// completion ticket for the submission that enqueued the offer. The operations must come from
     /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
-    pub fn admit_offscreen(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
+    pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
         self.offscreen.offer(operations).into_public()
     }
 
@@ -634,7 +634,7 @@ impl RetainedHost {
     /// next. While a screen with contents is offered a frame shows it in place of the stock scene
     /// and the UI draws over it, with no copy through the CPU. A screen has contents once an
     /// earlier frame that carried operations exporting this texture as [`crate::GAME_SCREEN`] was
-    /// submitted (an export of another texture under that name is dropped and counts for nothing),
+    /// submitted (an export of another texture under that name does not publish the offered screen),
     /// or when the offer says submitted work wrote it (see [`crate::GameScreen::new`]). Until then,
     /// and in a frame whose operations do not reach the viewer, the stock scene shows. Offering a
     /// different texture, such as the one a resize makes, starts without contents. A capture of

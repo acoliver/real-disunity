@@ -277,7 +277,7 @@ fn current_operation_screen_is_composited_and_later_overlay_wins() {
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let before = context.submission().submitted_serial();
     let plan = FramePlan {
-        passes: &passes,
+        entries: worldrunner_render_post::FrameEntries::Declared(&passes),
         views: &views,
         requested: &[],
         operations: &[group],
@@ -334,7 +334,7 @@ fn bottom_first_srgba_screen_scales_with_top_first_output() {
     let output = output_texture(device);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let plan = FramePlan {
-        passes: std::slice::from_ref(&pass),
+        entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
         views: &views,
         requested: &[],
         operations: &[],
@@ -384,7 +384,7 @@ fn retained_screen_composites_without_a_current_frame_writer() {
     let output = output_texture(device);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
     let plan = FramePlan {
-        passes: std::slice::from_ref(&pass),
+        entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
         views: &views,
         requested: &[],
         operations: &[group],
@@ -396,7 +396,7 @@ fn retained_screen_composites_without_a_current_frame_writer() {
         &mut rig,
         &context,
         &FramePlan {
-            passes: std::slice::from_ref(&pass),
+            entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
             views: &views,
             requested: &[],
             operations: &[abandoned.before_composite()],
@@ -405,7 +405,7 @@ fn retained_screen_composites_without_a_current_frame_writer() {
     );
 
     let plan = FramePlan {
-        passes: std::slice::from_ref(&pass),
+        entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(&pass)),
         views: &views,
         requested: &[],
         operations: &[],
@@ -456,7 +456,7 @@ fn missing_or_late_screen_writers_are_refused_before_encoding() {
             &mut rig,
             &context,
             &FramePlan {
-                passes: &[pass],
+                entries: worldrunner_render_post::FrameEntries::Declared(&[pass]),
                 views: &[target, source],
                 requested: &[],
                 operations: &groups,
@@ -489,7 +489,7 @@ fn a_discarded_screen_is_refused_before_compositing() {
         &mut rig,
         &context,
         &FramePlan {
-            passes: &[producer, pass],
+            entries: worldrunner_render_post::FrameEntries::Declared(&[producer, pass]),
             views: &[target, source],
             requested: &[],
             operations: &[],
@@ -549,7 +549,9 @@ fn replacing_the_screen_allocation_rebinds_the_named_source() {
             &mut rig,
             &context,
             &FramePlan {
-                passes: std::slice::from_ref(&pass),
+                entries: worldrunner_render_post::FrameEntries::Declared(std::slice::from_ref(
+                    &pass,
+                )),
                 views: &[target.clone(), source],
                 requested: &[],
                 operations: &[writer.before_composite()],

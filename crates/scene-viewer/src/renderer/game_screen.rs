@@ -143,24 +143,6 @@ impl Frames {
             .is_some_and(|(screen, work)| work.exports_texture(GAME_SCREEN, screen))
     }
 
-    /// The operations as the frame hosts them, and whether they write the offered screen. An
-    /// export under [`GAME_SCREEN`] that does not name the offered texture is dropped: the
-    /// frame's plan hosts no view for it, so it would fail validation, or count another texture
-    /// as written.
-    fn screen_writer(
-        &self,
-        operations: Option<PendingOffscreen>,
-    ) -> (Option<PendingOffscreen>, bool) {
-        let writes = self.writes_offered(operations.as_ref());
-        let operations = operations.map(|mut operations| {
-            if !writes {
-                operations.withdraw_export(GAME_SCREEN);
-            }
-            operations
-        });
-        (operations, writes)
-    }
-
     pub(super) fn covers_stock_scene(&self) -> bool {
         self.ledger.has_submitted_screen()
     }
@@ -186,7 +168,8 @@ impl Frames {
         ),
     ) -> Result<(), ViewerError> {
         let (context, view, targets) = scene;
-        let (operations, writes) = self.screen_writer(work.operations);
+        let operations = work.operations;
+        let writes = self.writes_offered(operations.as_ref());
         let show = self.ledger.plan(writes);
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let (paired, route) = paired;
@@ -227,7 +210,7 @@ impl Frames {
             if let Some(paired) = paired {
                 paired.observe(&admitted)?;
             }
-            resident.scene_mut().admit_offscreen(admitted);
+            resident.scene_mut().offer_program_entries(admitted);
         }
         let Some((show, color)) = composite else {
             return resident.render(context, view, targets, encoder, scheduler);

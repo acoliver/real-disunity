@@ -49,7 +49,7 @@ fn the_shadowed_path_runs_the_players_offscreen_work_in_the_frames_one_submissio
     fixture.renderer.begin_timing(7).unwrap();
     scene
         .scene_mut()
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),
         fixture.renderer.targets().scene().texture(),

@@ -305,10 +305,12 @@ pub struct CompiledRaster {
 pub(crate) enum StockPass {
     Raster(Box<RasterPass>),
     Compute(StockCompute),
+    Program(Box<super::operations::ProgramEntry>),
 }
 
 /// A compute pass of a stock schedule: what it samples and the storage writes it makes.
 pub(crate) struct StockCompute {
+    #[cfg(test)]
     pub(super) id: RasterId,
     pub(super) uses: Vec<ResourceUse>,
 }
@@ -328,11 +330,13 @@ impl StockCompute {
         )
     }
 }
+#[cfg(test)]
 impl StockPass {
-    pub(super) const fn id(&self) -> RasterId {
+    pub(super) fn id(&self) -> RasterId {
         match self {
             Self::Raster(pass) => pass.id,
             Self::Compute(pass) => pass.id,
+            Self::Program(_) => unreachable!("test stock identity"),
         }
     }
 }
@@ -344,8 +348,42 @@ pub(crate) struct StockRaster {
     pub(super) prepared: Vec<ResourceUse>,
     /// What each pass samples, at the pass's index, with the subresource each read declares.
     pub(super) reads: Vec<Vec<crate::SampledRead>>,
+    pub(crate) native_outputs: Vec<(usize, crate::ResourceRef, crate::frame::Product)>,
 }
 impl StockRaster {
+    pub(crate) fn preflight_programs(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), ContractError> {
+        for pass in &self.passes {
+            if let StockPass::Program(pass) = pass {
+                pass.validate_writes(encoder)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_program(
+        &self,
+        index: usize,
+        (operation, context): (&super::TypedOperation, &crate::DrawContext),
+        encoder: &mut wgpu::CommandEncoder,
+        stamp: Option<&crate::timing::Stamp>,
+        #[cfg(feature = "test-support")] trace: Option<&mut super::ProgramTrace<'_>>,
+    ) {
+        let StockPass::Program(pass) = &self.passes[index] else {
+            unreachable!("declared feature")
+        };
+        pass.encode(
+            operation,
+            context,
+            encoder,
+            stamp,
+            #[cfg(feature = "test-support")]
+            trace,
+        );
+    }
+
     /// What each pass samples, at the pass's index in the frame's passes.
     pub(crate) fn sampled_reads(&self) -> &[Vec<crate::SampledRead>] {
         &self.reads
@@ -393,7 +431,7 @@ impl StockRaster {
     fn raster_passes(&self) -> impl Iterator<Item = &RasterPass> {
         self.passes.iter().filter_map(|pass| match pass {
             StockPass::Raster(pass) => Some(&**pass),
-            StockPass::Compute(_) => None,
+            StockPass::Compute(_) | StockPass::Program(_) => None,
         })
     }
     #[cfg(test)]
@@ -410,7 +448,7 @@ impl StockRaster {
                     .depth
                     .as_ref()
                     .map(|depth| (depth.before, depth.view.version())),
-                StockPass::Compute(_) => None,
+                StockPass::Compute(_) | StockPass::Program(_) => None,
             })
             .collect()
     }

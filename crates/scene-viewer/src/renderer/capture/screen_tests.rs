@@ -83,7 +83,7 @@ fn attachments_are_refused_before_the_queued_screen_writer_is_taken() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     host.request_capture_recipe(0, attachments()).unwrap();
 
     assert_refused(&mut host, &mut renderer);
@@ -101,7 +101,7 @@ fn attachments_are_captured_from_the_stock_scene_while_the_screen_has_no_content
     host.show_game_screen(Some(screen));
     let device = renderer.context.device().clone();
     let (other, image, _runtime) = clearing_operations(&device, renderer.context.submission());
-    host.admit_offscreen(other);
+    host.offer_program_entries(other);
     let id = host.request_capture_recipe(0, attachments()).unwrap();
 
     assert!(renderer.render_retained(&mut host).unwrap());
@@ -128,7 +128,7 @@ fn lighting_only_capture_is_refused_before_the_screen_writer_is_taken() {
     let device = renderer.context.device().clone();
     let (ops, texture, _runtime) = screen_operations(&device, renderer.context.submission());
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(ops);
+    host.offer_program_entries(ops);
     let lighting = RetainedCaptureRecipe::new(
         1,
         1,
@@ -206,7 +206,7 @@ fn attachments_are_captured_when_the_queued_writer_exports_another_texture() {
     let authority = renderer.context.submission().clone();
     let (operations, _written, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(blank(&device), false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let id = host.request_capture_recipe(0, attachments()).unwrap();
 
     assert!(renderer.render_retained(&mut host).unwrap());

@@ -4,6 +4,7 @@ use crate::plan_hash::{PlanMap, map_with_capacity, set_with_capacity};
 use std::sync::{Arc, OnceLock};
 
 mod compute;
+mod entries;
 mod error;
 mod finish;
 mod frozen;
@@ -20,6 +21,7 @@ mod registered;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
+pub use entries::{AuthoredEntry, FrameEntries, ProgramImports};
 pub use error::FrameError;
 pub(crate) use frozen::validate_stock_order;
 pub use game::{GamePlace, SampledRead};
@@ -67,6 +69,8 @@ pub enum PassSlot {
     /// frame follows from that place, not from this enum's order; passes in one place run in the
     /// order of their entries' occurrences.
     Game(GamePlace),
+    /// One checked operation contributed by a game program. Its position is authored explicitly.
+    GameProgram,
 }
 
 /// Identity of one entry in an authored pass list: a role plus which appearance of
@@ -232,7 +236,7 @@ pub fn validate_frame(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
 ) -> Result<(), FrameError> {
-    validate_frame_inputs(passes, features, requested, &[], &[])
+    validate_products(passes, features, requested, &[], &[], &[])
 }
 
 /// The checks `encode_geometry` makes before anything is prepared, in its order.
@@ -244,16 +248,28 @@ pub(crate) fn validate_plan(
     operations: &[OperationsGroup<'_>],
 ) -> Result<(), FrameError> {
     validate_operations(passes, views, operations)?;
-    validate_frame_inputs(passes, features, requested, views, operations)?;
+    validate_products(passes, features, requested, views, operations, &[])?;
     validate_views(passes, views)
 }
 
+#[cfg(test)]
 pub(crate) fn validate_frame_inputs(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
     operations: &[OperationsGroup<'_>],
+) -> Result<(), FrameError> {
+    validate_products(passes, features, requested, views, operations, &[])
+}
+
+pub(crate) fn validate_products(
+    passes: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+    requested: &[&'static str],
+    views: &[AttachmentView],
+    operations: &[OperationsGroup<'_>],
+    native_outputs: &[(usize, ResourceRef, Product)],
 ) -> Result<(), FrameError> {
     validate_transparency(features)?;
     let entries = index::EntryFeatures::new(passes, features);
@@ -298,9 +314,14 @@ pub(crate) fn validate_frame_inputs(
             }),
     );
     let mut attachments = Vec::new();
+    let mut native_outputs = native_outputs.iter().peekable();
     for (index, pass) in passes.iter().enumerate() {
         outputs.refuse_writes(pass)?;
         produced.extend(outputs.left_before(index));
+        while let Some(&(_, resource, product)) = native_outputs.next_if(|(at, _, _)| *at == index)
+        {
+            produced.insert(resource, product);
+        }
         if let Some(compute) = &pass.compute {
             compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
             continue;
@@ -328,13 +349,26 @@ type Produced = PlanMap<ResourceRef, Product>;
 
 /// The shape and storage a pass left a resource with.
 #[derive(Clone, Copy)]
-struct Product {
+pub(crate) struct Product {
     format: wgpu::TextureFormat,
     size: [u32; 2],
     samples: u32,
     store: wgpu::StoreOp,
 }
 impl Product {
+    pub(crate) fn of_view(view: &AttachmentView, stored: bool) -> Self {
+        Self {
+            format: view.format(),
+            size: view.size(),
+            samples: view.texture().sample_count(),
+            store: if stored {
+                wgpu::StoreOp::Store
+            } else {
+                wgpu::StoreOp::Discard
+            },
+        }
+    }
+
     const fn of(attachment: &AttachmentDeclaration) -> Self {
         Self {
             format: attachment.format,
@@ -746,7 +780,7 @@ fn unique_views(
 
 /// Complete borrowed geometry contract, validated before feature preparation.
 pub struct FramePlan<'a> {
-    pub passes: &'a [PassDeclaration],
+    pub entries: FrameEntries<'a>,
     pub views: &'a [AttachmentView],
     pub requested: &'a [&'static str],
     /// Operations groups the executor encodes at their positions in `passes`.

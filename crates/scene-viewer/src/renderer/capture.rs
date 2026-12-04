@@ -38,6 +38,10 @@ impl Pending {
         }
         let image = products.srgb8.expect("plain capture");
         #[cfg(feature = "test-support")]
+        if let Some(display) = &self.image.display {
+            display.observe_delivery(&self.ticket);
+        }
+        #[cfg(feature = "test-support")]
         let display_diagnostic = self.display_points.map(|points| {
             let result = self
                 .image

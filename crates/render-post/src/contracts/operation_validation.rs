@@ -4,7 +4,7 @@ use super::{
 };
 use super::{buffers::BufferVersions, validation::Versions};
 
-type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
+pub(super) type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
 impl ResourceRegistry {
     /// Validates the entire authored list before allocating immutable upload staging.
     pub fn compile_operations(
@@ -56,7 +56,7 @@ impl ResourceRegistry {
             staging: super::operations::stage_uploads(device, operations),
         })
     }
-    fn validate_reads(
+    pub(super) fn validate_reads(
         &self,
         reads: &[ResourceUse],
         textures: &mut Versions,
@@ -73,7 +73,7 @@ impl ResourceRegistry {
         }
         Ok(())
     }
-    fn validate_operation(
+    pub(super) fn validate_operation(
         &self,
         device: &wgpu::Device,
         operation: &TypedOperation,

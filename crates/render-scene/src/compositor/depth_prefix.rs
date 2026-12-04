@@ -121,7 +121,7 @@ impl StockDepthPrefix {
     #[must_use]
     pub fn plan(&self) -> FramePlan<'_> {
         FramePlan {
-            passes: &self.schedule.passes,
+            entries: worldrunner_render_post::FrameEntries::Declared(&self.schedule.passes),
             views: &self.views,
             requested: &[],
             operations: &[],
@@ -258,7 +258,7 @@ impl FrameRenderer {
         self.plan_game_prefix(frame, &mut passes, &mut views)?;
         if let Some(contribution) = contribution {
             let plan = contribution.plan;
-            passes.extend_from_slice(plan.passes);
+            passes.extend_from_slice(&plan.entries.declared());
             views.extend_from_slice(plan.views);
             requested.extend_from_slice(plan.requested);
             operations.extend_from_slice(plan.operations);
@@ -296,7 +296,7 @@ impl FrameRenderer {
             device,
             encoder,
             &FramePlan {
-                passes: &passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &requested,
                 operations: &operations,
@@ -357,11 +357,11 @@ impl FrameRenderer {
         let Some(prefix) = self.chain.geometry_prefix_plan(encoder)? else {
             return Ok(None);
         };
-        if !lists(prefix.passes, PassSlot::Game(GamePlace::AfterDepthPrepass)) {
+        let declarations = prefix.entries.declared();
+        if !lists(&declarations, PassSlot::Game(GamePlace::AfterDepthPrepass)) {
             return Ok(None);
         }
-        let prepass = prefix
-            .passes
+        let prepass = declarations
             .iter()
             .find(|pass| pass.slot == PassSlot::DepthNormalPrepass)
             .ok_or(FrameError::MissingPass(PassEntry::new(
@@ -400,7 +400,7 @@ impl FrameRenderer {
         features: &mut [BorrowedFeature<'_>],
     ) -> Result<(), FrameError> {
         #[cfg(test)]
-        super::plan_trace::record(true, plan.passes, features, plan.operations);
+        super::plan_trace::record(true, &plan.entries.declared(), features, plan.operations);
         self.chain
             .encode_geometry_prefix(device, encoder, plan, features)
     }

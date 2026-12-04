@@ -152,7 +152,8 @@ fn assert_prefix_plan(prefix: &StockDepthPrefix) {
     assert_eq!(
         prefix
             .plan()
-            .passes
+            .entries
+            .declared()
             .iter()
             .map(PassDeclaration::entry)
             .collect::<Vec<_>>(),
@@ -226,7 +227,7 @@ fn encode_suffix(
         scene.uniform,
     )?;
     let plan = stock.plan();
-    let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let (declaration, frame) = (stock.declaration(), stock.frame());
     let offscreen = stock.take_offscreen_operations();
     scene.frame.encode_frame(
@@ -250,7 +251,7 @@ fn encode_suffix(
 
 fn empty_plan() -> FramePlan<'static> {
     FramePlan {
-        passes: &[],
+        entries: worldrunner_render_post::FrameEntries::Declared(&[]),
         views: &[],
         requested: &[],
         operations: &[],

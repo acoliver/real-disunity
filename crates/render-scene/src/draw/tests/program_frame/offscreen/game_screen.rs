@@ -67,7 +67,7 @@ fn show(
     if let Some(operations) = operations {
         fixture
             .gpu
-            .admit_offscreen(operations.admit(&recording).unwrap());
+            .offer_program_entries(operations.admit(&recording).unwrap());
     }
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),

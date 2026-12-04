@@ -40,6 +40,8 @@ pub enum UiError {
     InvalidCanvasGroup,
     #[error("invalid CanvasRenderer")]
     InvalidCanvasRenderer,
+    #[error("world CanvasRenderer clip must be nonsingular and axis-aligned in leaf XY")]
+    UnsupportedWorldClip,
     #[error("invalid viewport")]
     InvalidViewport,
     #[error("camera must be outside a Canvas and have a nonsingular rigid transform")]

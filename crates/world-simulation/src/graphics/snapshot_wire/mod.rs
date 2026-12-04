@@ -10,6 +10,7 @@
 //! A decoder refuses truncated or corrupt input with a named [`WireError`]; it never panics and
 //! never allocates more than the input it was given can fill.
 mod array_parts;
+mod canvas_parts;
 mod codec;
 mod command_parts;
 mod context_parts;
@@ -33,7 +34,8 @@ use codec::{Reader, Wire, Writer};
 /// `skinned_not_drawn`, the count of skinned renderers the sets leave out. Version 20 added work kind 23,
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
 /// Version 23 added each renderer's rendering-layer mask.
-pub const WIRE_VERSION: u32 = 23;
+/// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
+pub const WIRE_VERSION: u32 = 24;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 
@@ -68,6 +70,8 @@ pub enum WireError {
     AllocationFailed,
     #[error("a renderer set names the renderer {0}, which the snapshot does not list")]
     RendererOutOfRange(u32),
+    #[error("invalid indexed canvas geometry")]
+    InvalidCanvasGeometry,
 }
 
 /// Encodes a snapshot.

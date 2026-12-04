@@ -340,7 +340,10 @@ fn named_meshes(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
     snapshot
         .renderers
         .iter()
-        .map(|renderer| renderer.mesh)
+        .filter_map(|renderer| match renderer.mesh {
+            worldrunner_world_simulation::graphics::RendererMesh::Asset(mesh) => Some(mesh),
+            _ => None,
+        })
         .chain(drawn)
         .collect()
 }

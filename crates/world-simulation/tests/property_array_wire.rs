@@ -199,7 +199,7 @@ fn every_location() -> GraphicsSnapshot {
     );
     snapshot.renderers.push(RendererView {
         local_to_world: [0.0; 16],
-        mesh: 5,
+        mesh: worldrunner_world_simulation::graphics::RendererMesh::Asset(5),
         layer: 0,
         rendering_layer_mask: 1,
         shadow_casting_mode: 1,

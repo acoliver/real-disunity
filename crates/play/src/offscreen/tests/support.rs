@@ -187,7 +187,14 @@ pub fn available(snapshot: &GraphicsSnapshot, passes: usize, textures: &[u64]) -
                 )
             })
             .collect(),
-        meshes: snapshot.renderers.iter().map(|r| r.mesh).collect(),
+        meshes: snapshot
+            .renderers
+            .iter()
+            .filter_map(|r| match r.mesh {
+                worldrunner_world_simulation::graphics::RendererMesh::Asset(id) => Some(id),
+                worldrunner_world_simulation::graphics::RendererMesh::Canvas { .. } => None,
+            })
+            .collect(),
         textures: textures.iter().copied().collect::<BTreeSet<_>>(),
         refused_textures: BTreeMap::new(),
         default_textures: DefaultTexture::ALL.into_iter().collect(),

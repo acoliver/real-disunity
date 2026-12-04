@@ -829,7 +829,10 @@ impl<'a> Mapper<'a> {
     }
 
     pub(super) fn renderer(&mut self, view: &RendererView) -> Result<Renderer, RendererSkip> {
-        if !self.available.meshes.contains(&view.mesh) {
+        let worldrunner_world_simulation::graphics::RendererMesh::Asset(mesh) = view.mesh else {
+            return Err(RendererSkip::MeshUnavailable);
+        };
+        if !self.available.meshes.contains(&mesh) {
             return Err(RendererSkip::MeshUnavailable);
         }
         // A slot with no material draws nothing, but the frame's slots are positional: a gap
@@ -860,7 +863,7 @@ impl<'a> Mapper<'a> {
             });
         let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut self.textures);
         Ok(Renderer {
-            mesh: ids::mesh(view.mesh),
+            mesh: ids::mesh(mesh),
             materials: slots,
             layer: view.layer,
             block,

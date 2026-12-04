@@ -14,7 +14,7 @@ mod faces;
 mod faces_render;
 mod font_data;
 mod fonts;
-mod geometry;
+use crate::ui_geometry as geometry;
 mod graphics;
 mod group;
 mod interaction;
@@ -25,6 +25,7 @@ mod material;
 mod positioning;
 pub mod presentation;
 mod scroll;
+pub(crate) mod world_graphics;
 pub use interaction::{
     UiAccessAction, UiAccessRequest, UiAnnouncement, UiNodeId, UiRole, UiSemanticNode,
     UiSemanticTree, UiSemanticUpdate, UiSemanticValue, UiSemantics, UiStyle,
@@ -193,7 +194,7 @@ pub struct Canvas {
     /// glyph starts on a whole screen pixel. World-space canvases ignore it, as Unity's do.
     pub pixel_perfect: bool,
     /// Unity's `Canvas.overrideSorting`: a nested canvas sorts by its own layer and order
-    /// instead of its parent's. The engine stores it; sorting does not read it yet.
+    /// instead of its parent's in authored world-space renderer lists.
     pub override_sorting: bool,
     /// Unity's `Canvas.targetDisplay`, stored and not used: the engine has one display.
     pub target_display: u32,

@@ -21,6 +21,11 @@ use std::collections::BTreeMap;
 use glam::Mat4;
 
 use super::OffscreenWork;
+#[cfg(feature = "ui")]
+use crate::ui::{
+    CanvasMode,
+    world_graphics::{WorldGraphics, alpha, has_triangles},
+};
 use crate::{
     ComponentDesc, ComponentHandle, MeshFilter, MeshRenderer, ObjectHandle, RendererKind, World,
     WorldError,
@@ -37,9 +42,33 @@ pub(crate) enum DrawInput {
     /// A mesh filter that has a drawn mesh. Which mesh it is does not matter to a set: the mesh
     /// is read when the snapshot is taken.
     MeshedFilter,
+    #[cfg(feature = "ui")]
+    Canvas { world_space: bool, enabled: bool },
+    #[cfg(feature = "ui")]
+    CanvasGroup {
+        alpha_bits: u32,
+        ignores_parent: bool,
+    },
+    #[cfg(feature = "ui")]
+    ShownCanvasRenderer,
+    #[cfg(feature = "ui")]
+    RectTransform,
 }
 
 impl ComponentDesc {
+    #[cfg(feature = "ui")]
+    pub(crate) fn affects_canvas_membership(&self) -> bool {
+        matches!(
+            self.draw_input(),
+            Some(
+                DrawInput::Canvas { .. }
+                    | DrawInput::CanvasGroup { .. }
+                    | DrawInput::RectTransform
+                    | DrawInput::ShownCanvasRenderer
+            )
+        )
+    }
+
     /// What this component contributes to deciding which renderers draw, or `None` when it
     /// contributes nothing: a mesh renderer that is enabled and not forced off, a skinned one
     /// only when it names a drawn mesh, or a mesh filter that has a drawn mesh. A component that
@@ -53,6 +82,24 @@ impl ComponentDesc {
                 RendererKind::Particle => None,
             },
             Self::MeshFilter(filter) => filter_draws(filter).map(|_| DrawInput::MeshedFilter),
+            #[cfg(feature = "ui")]
+            Self::RectTransform(_) => Some(DrawInput::RectTransform),
+            #[cfg(feature = "ui")]
+            Self::Canvas(canvas) => Some(DrawInput::Canvas {
+                world_space: canvas.mode == CanvasMode::WorldSpace,
+                enabled: canvas.enabled,
+            }),
+            #[cfg(feature = "ui")]
+            Self::CanvasGroup(group) if group.enabled => Some(DrawInput::CanvasGroup {
+                alpha_bits: group.alpha.to_bits(),
+                ignores_parent: group.flags.ignore_parent_groups,
+            }),
+            #[cfg(feature = "ui")]
+            Self::CanvasRenderer(renderer)
+                if !renderer.flags.cull && has_triangles(renderer) && alpha(renderer) > 0. =>
+            {
+                Some(DrawInput::ShownCanvasRenderer)
+            }
             _ => None,
         }
     }
@@ -180,28 +227,47 @@ impl World {
         set
     }
 
-    /// The mesh renderers that draw now on a layer `mask` admits.
+    /// The mesh and canvas renderers that draw now on a layer `mask` admits.
     fn drawable_renderers(&self, mask: u32) -> Vec<ComponentHandle> {
-        self.published_components()
-            .filter_map(|component| {
-                let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
-                    return None;
-                };
-                (self.admits(mask, component.object)
-                    && self.drawn_mesh(component.object, renderer).is_some())
-                .then_some(component.handle)
-            })
-            .collect()
+        let mut drawn = Vec::new();
+        #[cfg(feature = "ui")]
+        let (mut ancestry, mut canvases) = (WorldGraphics::default(), Vec::new());
+        for component in self.published_components() {
+            let object = component.object;
+            match &component.desc {
+                ComponentDesc::MeshRenderer(renderer)
+                    if self.admits(mask, object) && self.drawn_mesh(object, renderer).is_some() =>
+                {
+                    drawn.push(component.handle);
+                }
+                #[cfg(feature = "ui")]
+                ComponentDesc::CanvasRenderer(renderer)
+                    if component.desc.draw_input() == Some(DrawInput::ShownCanvasRenderer)
+                        && !self.lifetime.components.contains(&component.handle)
+                        && self.layer_admits(mask, object)
+                        && ancestry.admits(self, object, renderer) =>
+                {
+                    canvases.push((object, component.handle));
+                }
+                _ => {}
+            }
+        }
+        #[cfg(feature = "ui")]
+        drawn.extend(WorldGraphics::ordered(self, canvases));
+        drawn
     }
 
     /// Whether `object` is active in the hierarchy on a layer `mask` admits.
     fn admits(&self, mask: u32, object: ObjectHandle) -> bool {
+        self.layer_admits(mask, object) && self.active_in_hierarchy(object).unwrap_or(false)
+    }
+
+    fn layer_admits(&self, mask: u32, object: ObjectHandle) -> bool {
         let Ok(layer) = self.object_layer(object) else {
             return false;
         };
         mask.checked_shr(u32::from(layer))
             .is_some_and(|bits| bits & 1 == 1)
-            && self.active_in_hierarchy(object).unwrap_or(false)
     }
 
     /// The identity of the mesh `renderer` draws when it is switched on, or `None` when it is not

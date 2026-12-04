@@ -9,12 +9,12 @@ use super::super::super::assets::texture;
 use super::super::super::support::{camera, set_global_in_earlier_take, texture_slot};
 use super::super::{
     ARGB32, FRAGMENT, PassSpec, ResourceKind, SyntheticShader, WGSL, binding, no_cull, parameters,
-    record, slot, synthetic_shader, target, variant,
+    record, slot, stored_assets::Meshes, synthetic_shader, target, variant,
 };
 use super::{
     Atlas, BLUE, GREEN, MESH, Mat4, OffscreenWork, PlayerKernels, RED, TargetRef, TextureRef,
-    UiFrame, World, atlas_id, draw, draw_mesh, flat, flush_atlas, host, joined, left_half,
-    material, plan, quad, stored, world,
+    UiFrame, World, atlas_id, draw_mesh, flat, flush_atlas, host, joined, left_half, material,
+    plan, quad, stored, world,
 };
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
@@ -118,11 +118,11 @@ fn cull(world: &mut World, camera: ComponentHandle, id: u64) {
     );
 }
 
-fn sample_atlas(
+fn sampling_frame(
     world: &mut World,
     cameras: &[Option<ComponentHandle>],
     asset_color: [u8; 4],
-) -> Atlas {
+) -> (UiFrame, GraphicsSnapshot, Meshes) {
     let sample = super::super::material(world, "ui_global", [1.; 4], [0.; 4]);
     let sampler = Some(material(world, sample));
     let draws = cameras.iter().zip(0_u16..).map(|(&camera, index)| {
@@ -136,7 +136,17 @@ fn sample_atlas(
         FIRST_PLAYER_TEXTURE,
         texture(4, true, asset_color.repeat(2)),
     );
-    let atlas = draw(world, &plan, &layers, &assets);
+    let (frame, snapshot, _) = joined(world, &plan, &layers);
+    (frame, snapshot, assets)
+}
+
+fn sample_atlas(
+    world: &mut World,
+    cameras: &[Option<ComponentHandle>],
+    asset_color: [u8; 4],
+) -> Atlas {
+    let (frame, snapshot, assets) = sampling_frame(world, cameras, asset_color);
+    let atlas = flush_atlas(&frame, snapshot, &assets);
     assert!(
         atlas.outcome.report.failures.is_empty(),
         "{:?}",
@@ -200,18 +210,22 @@ fn camera_canvas_keeps_an_unchanged_frame_start_global() {
     assert!(atlas.is([0, 0, 2, 2], BLUE));
 }
 
+fn reset_after_two_writes(world: &mut World) -> ComponentHandle {
+    start_with_asset(world);
+    let red = filled(world, [1., 0., 0., 1.]);
+    let green = filled(world, [0., 1., 0., 1.]);
+    let camera = new_camera(world);
+    write_last(world, TextureRef::Render(red));
+    write_last(world, TextureRef::Render(green));
+    cull(world, camera, 1);
+    write_last(world, RESET);
+    camera
+}
+
 #[test]
 fn camera_canvas_samples_the_last_different_value_after_a_reset() {
     let mut world = world();
-    start_with_asset(&mut world);
-    let red = filled(&mut world, [1., 0., 0., 1.]);
-    let green = filled(&mut world, [0., 1., 0., 1.]);
-    let camera = new_camera(&mut world);
-    write_last(&mut world, TextureRef::Render(red));
-    write_last(&mut world, TextureRef::Render(green));
-    cull(&mut world, camera, 1);
-    write_last(&mut world, RESET);
-
+    let camera = reset_after_two_writes(&mut world);
     let atlas = sample_atlas(&mut world, &[Some(camera), None], BLACK);
     assert_eq!(
         atlas.at(0, 0),
@@ -220,6 +234,18 @@ fn camera_canvas_samples_the_last_different_value_after_a_reset() {
     );
     assert!(atlas.is([0, 0, 2, 2], GREEN));
     assert!(atlas.is([2, 0, 2, 2], BLACK));
+}
+
+#[test]
+fn authored_atlas_scopes_the_last_different_value_to_the_camera_canvas() {
+    let mut world = world();
+    let camera = reset_after_two_writes(&mut world);
+    let (frame, snapshot, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
+    let (width, texels) = authored_atlas(&frame, &snapshot, &assets);
+    for row in 0..2 {
+        let start = row * width as usize;
+        assert_eq!(&texels[start..start + 4], &[GREEN, GREEN, BLACK, BLACK]);
+    }
 }
 
 #[test]

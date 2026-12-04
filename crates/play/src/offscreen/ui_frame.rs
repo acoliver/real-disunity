@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
+use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
     TextureSlot, WorldRenderTexture, WorldSampler, dimension,
@@ -55,6 +56,7 @@ pub struct UiFrame {
     work: Vec<OffscreenWork>,
     atlas: WorldRenderTexture,
     meshes: BTreeMap<u64, MeshChannels>,
+    pub(super) cameras: BTreeMap<(u64, u32), ComponentHandle>,
 }
 
 impl UiFrame {
@@ -83,9 +85,15 @@ impl UiFrame {
             },
         ];
         let mut meshes = BTreeMap::new();
+        let mut cameras = BTreeMap::new();
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
+            cameras.extend(
+                (0_u32..)
+                    .zip(&run.spans)
+                    .filter_map(|(submesh, span)| Some(((identity, submesh), span.canvas_camera?))),
+            );
             work.extend(run_work(plan, run, identity));
         }
         Some(Self {
@@ -104,7 +112,12 @@ impl UiFrame {
                 generation: 0,
             },
             meshes,
+            cameras,
         })
+    }
+
+    pub(super) fn draws_mesh(&self, mesh: u64) -> bool {
+        self.meshes.contains_key(&mesh)
     }
 
     /// The size of the atlas the work draws into, in pixels.

@@ -655,7 +655,7 @@ atlas)` groups the consecutive draws that name a material and share a clip recta
 runs, each with the bounding rectangle that shows (viewport and clip applied) and a place in
 the layer atlas by next-fit shelf packing. A run that has no visible pixel is dropped, and a
 run that does not fit the atlas is listed in `too_large`. A run holds spans of consecutive
-draws of one material and one image. The player (`offscreen::UiFrame`) turns the runs into
+draws of one material, image and canvas camera identity. The player (`offscreen::UiFrame`) turns the runs into
 offscreen work after the game's own records: the atlas is cleared to transparent, and for each
 run one view maps the run's rectangle of the viewport to its rectangle of the atlas and each
 span is a `DrawMesh` of the run's mesh (position, colour and first coordinate set of the draws)

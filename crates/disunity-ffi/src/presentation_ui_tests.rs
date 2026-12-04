@@ -11,6 +11,7 @@ fn triangle_copy_out(depth_test: bool) {
     use worldrunner_world_simulation::ui::presentation::UiPresentation;
     let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test,
         corner_colors: None,
@@ -119,6 +120,7 @@ fn ui_copy_out_requires_a_prepared_live_frame_and_valid_outputs() {
 
 fn snapshot_draw(order: i32, hierarchy: usize) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
@@ -283,9 +285,9 @@ fn metadata_colors(meta: DisunityUiDraw) -> [[f32; 4]; 4] {
 }
 
 #[test]
-fn distance_metadata_keeps_its_layout_at_revision_12() {
+fn ui_draw_metadata_matches_the_abi_layout() {
     use std::mem::{align_of, offset_of, size_of};
-    assert_eq!(size_of::<DisunityUiDraw>(), 272);
+    assert_eq!(size_of::<DisunityUiDraw>(), 288);
     assert_eq!(align_of::<DisunityUiDraw>(), 8);
     assert_eq!(offset_of!(DisunityUiDraw, distance_mode), 124);
     assert_eq!(offset_of!(DisunityUiDraw, distance_spread), 128);
@@ -295,8 +297,11 @@ fn distance_metadata_keeps_its_layout_at_revision_12() {
     assert_eq!(offset_of!(DisunityUiDraw, texture_kind), 152);
     assert_eq!(offset_of!(DisunityUiDraw, material), 160);
     assert_eq!(offset_of!(DisunityUiDraw, material_generation), 168);
-    assert_eq!(offset_of!(DisunityUiDraw, corner_0_uv0_z), 176);
-    assert_eq!(offset_of!(DisunityUiDraw, corner_3_uv1_w), 268);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_world), 176);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_slot), 184);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_generation), 188);
+    assert_eq!(offset_of!(DisunityUiDraw, corner_0_uv0_z), 192);
+    assert_eq!(offset_of!(DisunityUiDraw, corner_3_uv1_w), 284);
 }
 
 #[test]

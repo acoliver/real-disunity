@@ -9,6 +9,7 @@ fn draw(rect: [u32; 4], order: i32, color: [f32; 4]) -> UiDraw {
     let [x, y, w, h] =
         rect.map(|value| f32::from(u16::try_from(value).expect("fixture coordinates fit in u16")));
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

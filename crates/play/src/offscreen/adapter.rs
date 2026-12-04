@@ -24,6 +24,7 @@ use worldrunner_world_simulation::graphics::{
     ShaderSource, TextureRef,
 };
 
+use super::FrameWork;
 use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
@@ -152,6 +153,18 @@ impl OffscreenAdapter {
         (self.meshes.len(), self.bounds.len(), self.sub_meshes.len())
     }
 
+    #[cfg(test)]
+    pub(crate) fn adapt(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        assets: &dyn Assets,
+        gpu: (&mut OffscreenState, &mut ProgramRuntime),
+        inputs: (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
+        settling: Settling,
+    ) -> Adapted {
+        self.adapt_frame(snapshot.into(), assets, gpu, inputs, settling, None)
+    }
+
     /// Registers what the snapshot needs with `state`, then maps it. What cannot be loaded or
     /// uploaded is counted in the report's failures and left out of the frame.
     ///
@@ -159,33 +172,16 @@ impl OffscreenAdapter {
     /// `buffers` are the compute buffers the host uploaded for the materials that bind them,
     /// which the frame's materials name by handle. `settling` is the way the uploads that need
     /// room get the GPU to finish with the storage they give back.
-    pub(crate) fn adapt(
-        &mut self,
-        snapshot: &GraphicsSnapshot,
-        assets: &dyn Assets,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
-        (probe, buffers): (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
-        settling: Settling,
-    ) -> Adapted {
-        self.adapt_frame(
-            snapshot,
-            assets,
-            (state, runtime),
-            (probe, buffers),
-            settling,
-            None,
-        )
-    }
-
     pub(super) fn adapt_frame(
         &mut self,
-        snapshot: &GraphicsSnapshot,
+        work: FrameWork<'_>,
         assets: &dyn Assets,
         (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
         (probe, buffers): (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
         settling: Settling,
         producer: Option<ProducerSelection<'_>>,
     ) -> Adapted {
+        let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
         let mut available = Available::default();
@@ -215,6 +211,28 @@ impl OffscreenAdapter {
         self.register_meshes(meshes, assets, (state, runtime), &mut notes, settling);
         self.register_defaults(state, runtime, &mut notes);
         self.register_textures(&wanted, assets, (state, runtime), &mut notes, settling);
+        self.available_assets(&mut available, &wanted);
+        available.default_textures = self.defaults.clone();
+        available.test_variants = probe && !self.variants_made;
+        available.buffers.clone_from(buffers);
+        available.float32_filterable = runtime
+            .device()
+            .features()
+            .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        if !self.blit_mesh {
+            let blit = state.set_mesh(runtime, BLIT_MESH, &blit_mesh());
+            self.blit_mesh = blit.is_ok();
+        }
+        let mut adapted = adapt_snapshot(work, &available, &self.settings, probe, producer);
+        self.variants_made |= !adapted.frame.probe.variants.is_empty();
+        for spec in &adapted.frame.render_textures {
+            self.targets.insert(spec.id, self.epoch);
+        }
+        adapted.report.absorb_failures(notes);
+        adapted
+    }
+
+    fn available_assets(&self, available: &mut Available, wanted: &BTreeSet<u64>) {
         available.meshes = usable(&self.meshes);
         available.bounds = self
             .bounds
@@ -241,24 +259,6 @@ impl OffscreenAdapter {
             .filter(|(identity, _)| wanted.contains(identity))
             .map(|(identity, reason)| (*identity, *reason))
             .collect();
-        available.default_textures = self.defaults.clone();
-        available.test_variants = probe && !self.variants_made;
-        available.buffers.clone_from(buffers);
-        available.float32_filterable = runtime
-            .device()
-            .features()
-            .contains(wgpu::Features::FLOAT32_FILTERABLE);
-        if !self.blit_mesh {
-            let blit = state.set_mesh(runtime, BLIT_MESH, &blit_mesh());
-            self.blit_mesh = blit.is_ok();
-        }
-        let mut adapted = adapt_snapshot(snapshot, &available, &self.settings, probe, producer);
-        self.variants_made |= !adapted.frame.probe.variants.is_empty();
-        for spec in &adapted.frame.render_textures {
-            self.targets.insert(spec.id, self.epoch);
-        }
-        adapted.report.absorb_failures(notes);
-        adapted
     }
 
     fn register_shaders(

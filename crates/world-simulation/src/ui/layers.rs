@@ -2,15 +2,17 @@
 use super::material::UiMaterial;
 use super::presentation::{UiDraw, UiPresentation};
 use super::texture::UiTexture;
+use crate::ComponentHandle;
 use glam::{UVec2, Vec2};
 use std::ops::Range;
 
-/// Consecutive draws of one material and one image inside a run. The program reads the image as
+/// Consecutive draws of one material, image and camera inside a run. The program reads the image as
 /// the draw's main texture, so a draw of another image starts another span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiSpan {
     pub material: UiMaterial,
     pub texture: Option<UiTexture>,
+    pub canvas_camera: Option<ComponentHandle>,
     /// Indices into `UiPresentation::draws`.
     pub draws: Range<usize>,
 }
@@ -165,13 +167,19 @@ fn spans(draws: &[UiDraw], run: &Range<usize>) -> Vec<UiSpan> {
     for index in run.clone() {
         let material = draws[index].material.expect("a run holds material draws");
         let texture = draws[index].texture;
+        let canvas_camera = draws[index].canvas_camera;
         match spans.last_mut() {
-            Some(span) if span.material == material && span.texture == texture => {
+            Some(span)
+                if span.material == material
+                    && span.texture == texture
+                    && span.canvas_camera == canvas_camera =>
+            {
                 span.draws.end += 1;
             }
             _ => spans.push(UiSpan {
                 material,
                 texture,
+                canvas_camera,
                 draws: index..index + 1,
             }),
         }

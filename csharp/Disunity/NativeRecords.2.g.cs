@@ -704,6 +704,12 @@ namespace Disunity.Native
         /// </summary>
         public ulong material_generation;
         /// <summary>
+        ///  The canvas camera's native component identity; all zero for no camera.
+        /// </summary>
+        public ulong canvas_camera_world;
+        public uint canvas_camera_slot;
+        public uint canvas_camera_generation;
+        /// <summary>
         ///  The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
         ///  in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
         ///  `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.

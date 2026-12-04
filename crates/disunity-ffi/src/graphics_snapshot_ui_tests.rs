@@ -6,6 +6,7 @@ use worldrunner_world_simulation::ui::presentation::{
 
 fn draw(material: Option<UiMaterial>) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,

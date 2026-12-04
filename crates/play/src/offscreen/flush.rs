@@ -36,7 +36,6 @@ use worldrunner_render_program::unity::offscreen::{
 };
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, OffscreenWork};
 
-use super::AuthoredProducerRequest;
 use super::adapter::{BuiltOperations, OffscreenAdapter, Settling, build, build_terminal};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared, nonzero_words};
@@ -51,6 +50,7 @@ use super::screen::writes_screen;
 use super::sink::BufferSink;
 use super::taps;
 use super::trace::WorkTrace;
+use super::{AuthoredProducerRequest, FrameWork};
 
 mod parts;
 mod screen_view;
@@ -423,31 +423,31 @@ impl OffscreenHost {
     /// Fails with the error of the records that are left when they still do not build together.
     pub(crate) fn frame(
         &mut self,
-        snapshot: &GraphicsSnapshot,
+        work: FrameWork<'_>,
         assets: &dyn Assets,
         settling: Settling,
         reads: &[crate::TargetRead],
     ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
-        self.build_frame(snapshot, assets, settling, FrameGoal::Ordinary(reads))
+        self.build_frame(work, assets, settling, FrameGoal::Ordinary(reads))
             .map(|built| (built.built.map(|built| built.operations), built.report))
             .map_err(|refusal| refusal.error)
     }
 
     pub(crate) fn frame_with_terminal(
         &mut self,
-        snapshot: &GraphicsSnapshot,
+        work: FrameWork<'_>,
         assets: &dyn Assets,
         settling: Settling,
         request: Option<&AuthoredProducerRequest>,
         host_work_count: usize,
     ) -> Result<FrameBuild, Refusal> {
         let goal = FrameGoal::Terminal(request.map(|request| (request, host_work_count)));
-        self.build_frame(snapshot, assets, settling, goal)
+        self.build_frame(work, assets, settling, goal)
     }
 
     fn build_frame(
         &mut self,
-        snapshot: &GraphicsSnapshot,
+        work: FrameWork<'_>,
         assets: &dyn Assets,
         settling: Settling,
         goal: FrameGoal<'_>,
@@ -462,9 +462,9 @@ impl OffscreenHost {
         self.frame_writes_screen = false;
         let uploaded = self
             .frame_buffers
-            .upload_material_buffers(&mut self.runtime, snapshot);
+            .upload_material_buffers(&mut self.runtime, work.snapshot);
         let mut adapted = self.adapter.adapt_frame(
-            snapshot,
+            work,
             assets,
             (&mut self.state, &mut self.runtime),
             (false, &uploaded.handles),
@@ -529,6 +529,15 @@ impl OffscreenHost {
         snapshot: &GraphicsSnapshot,
         assets: &dyn Assets,
     ) -> Result<FlushOutcome, FlushError> {
+        self.flush_work(snapshot.into(), assets)
+    }
+
+    pub(super) fn flush_work(
+        &mut self,
+        work: FrameWork<'_>,
+        assets: &dyn Assets,
+    ) -> Result<FlushOutcome, FlushError> {
+        let snapshot = work.snapshot;
         let live_before = self.runtime.live_bytes();
         let started = Instant::now();
         // The render textures a kernel writes need storage binding usage when they are made.
@@ -538,12 +547,13 @@ impl OffscreenHost {
         // of them finds it held.
         let mut buffers = GpuBuffers::default();
         let uploaded = buffers.upload_material_buffers(&mut self.runtime, snapshot);
-        let mut adapted = self.adapter.adapt(
-            snapshot,
+        let mut adapted = self.adapter.adapt_frame(
+            work,
             assets,
             (&mut self.state, &mut self.runtime),
             (true, &uploaded.handles),
             Settling::Wait,
+            None,
         );
         adapted
             .report

@@ -490,6 +490,10 @@ name in one line, `UI draws with a game material by shader (last frame)`. A run 
 when its size cannot be had on the device (a side beyond the texture limit, or a texture
 already full at that limit) and is named once as
 `UI material <id> (shader <name>) is left out: its run of <w>x<h> pixels does not fit the layer atlas, which grows to at most <n> pixels a side`.
+
+Game-material draws on screen-space camera canvases use the shader globals in effect at their camera's last recorded draw in the frame.
+Overlay draws and draws without matching camera work use the frame-end globals.
+The atlas draws stay after the game's offscreen records and composite in UI sort order.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.
 Other images, text and 3D

@@ -35,7 +35,8 @@ pub(super) fn extract(
                 plan,
                 budget,
                 view,
-                (from, to),
+                from,
+                to,
                 [width, head_length, head_width],
                 colour,
             )?;
@@ -68,7 +69,8 @@ fn arrow(
     plan: &mut UiPresentation,
     budget: &mut Budget,
     view: &ResolvedView,
-    endpoints: (super::AnnotationPoint, super::AnnotationPoint),
+    from: super::AnnotationPoint,
+    to: super::AnnotationPoint,
     dimensions: [f32; 3],
     colour: [f32; 4],
 ) -> Result<(), UiError> {
@@ -77,7 +79,7 @@ fn arrow(
         positive(value)?;
     }
     colour_valid(colour)?;
-    if let (Some(a), Some(b)) = (point(endpoints.0, view)?, point(endpoints.1, view)?) {
+    if let (Some(a), Some(b)) = (point(from, view)?, point(to, view)?) {
         let direction = (b - a).try_normalize().ok_or(UiError::InvalidAnnotation)?;
         let base = if head_length >= a.distance(b) {
             a

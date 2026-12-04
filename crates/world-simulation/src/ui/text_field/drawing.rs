@@ -40,7 +40,7 @@ impl UiRouter {
                 continue;
             }
             let focused = self.text_target(world, &plan.layout)? == Some(*object);
-            field.append(world, fonts, plan, (*object, focused), style)?;
+            field.append(world, fonts, plan, *object, focused, style)?;
         }
         plan.texts
             .sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
@@ -94,10 +94,11 @@ impl UiTextField {
         world: &World,
         fonts: &FontBook,
         plan: &mut UiRenderPlan,
-        target: (crate::ObjectHandle, bool),
+        target: crate::ObjectHandle,
+        focused: bool,
         style: TextFieldStyle,
     ) -> Result<(), WorldError> {
-        let rect = plan.layout.rect(target.0).expect("resolved field");
+        let rect = plan.layout.rect(target).expect("resolved field");
         if rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay || rect.size.min_element() <= 0. {
             return Err(UiError::InvalidRect.into());
         }
@@ -122,7 +123,7 @@ impl UiTextField {
             }
         }
         let mut quads = Vec::new();
-        if target.1 {
+        if focused {
             let range = self.selection();
             if !range.is_empty() && self.preedit.is_empty() {
                 quads.push(quad(

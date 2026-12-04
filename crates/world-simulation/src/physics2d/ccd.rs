@@ -116,12 +116,12 @@ fn plane_interval(
 fn safe_interval(
     a: &Shape,
     b: &Shape,
-    motions: (Option<&Motion>, Option<&Motion>),
+    ma: Option<&Motion>,
+    mb: Option<&Motion>,
     normal: Vec2,
     time: f32,
     horizon: f32,
 ) -> f64 {
-    let (ma, mb) = motions;
     let (a, ra) = rates(a, ma, normal, time);
     let (b, rb) = rates(b, mb, normal, time);
     [
@@ -170,7 +170,7 @@ pub(super) fn sweep(
         if gap <= 1e-5 {
             return Ok(Some((time, normal)));
         }
-        let safe = safe_interval(&sa, &sb, (ma, mb), normal, time, horizon - time);
+        let safe = safe_interval(&sa, &sb, ma, mb, normal, time, horizon - time);
         if safe == 0.0 {
             return Ok(Some((time, normal)));
         }

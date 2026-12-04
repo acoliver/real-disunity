@@ -96,7 +96,9 @@ pub fn extract_annotations(
                     &mut budget,
                     fonts,
                     view,
-                    (*anchor, run, *alignment),
+                    *anchor,
+                    run,
+                    *alignment,
                 )?;
             }
             primitive => shapes::extract(&mut result, &mut budget, primitive, view)?,

@@ -384,8 +384,15 @@ fn list_draws(
             written: cells,
             dots: None,
         };
-        let ids = (material, item.renderer, item.slot);
-        let mut planned = item_draws(svc, frame, &look, ids, &item.instances)?;
+        let mut planned = item_draws(
+            svc,
+            frame,
+            &look,
+            material,
+            item.renderer,
+            item.slot,
+            &item.instances,
+        )?;
         for draw in &mut planned {
             draw.raster = raster;
         }
@@ -399,13 +406,15 @@ fn item_draws(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     look: &Look<'_>,
-    ids: (MaterialId, RendererId, usize),
+    material: MaterialId,
+    renderer: RendererId,
+    slot: usize,
     instances: &Instances,
 ) -> Result<Vec<CameraDraw>, OffscreenError> {
     match instances {
         Instances::Count(0) => Ok(Vec::new()),
         Instances::Count(count) => {
-            let planned = planned_draw(svc, frame, look, ids)?;
+            let planned = planned_draw(svc, frame, look, (material, renderer, slot))?;
             Ok(planned
                 .into_iter()
                 .map(|mut draw| {
@@ -414,7 +423,7 @@ fn item_draws(
                 })
                 .collect())
         }
-        Instances::Dots(batch) => dots::draws(svc, frame, look, ids, batch),
+        Instances::Dots(batch) => dots::draws(svc, frame, look, material, renderer, slot, batch),
     }
 }
 

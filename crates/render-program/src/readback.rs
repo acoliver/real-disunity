@@ -198,7 +198,7 @@ impl LevelCopy {
     }
 
     fn staging_bytes(self) -> u64 {
-        u64::from(self.padded_row()) * u64::from(self.blocks[1])
+        u64::from(self.padded_row()) * u64::from(self.block_rows())
     }
 
     fn layout(self, format: wgpu::TextureFormat) -> ImageLayout {

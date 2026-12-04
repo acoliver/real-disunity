@@ -91,10 +91,9 @@ impl Rig {
             .map(|&(texture, mip, layer)| operations.read_back(texture, mip, layer))
             .collect::<Result<_, _>>()?;
         let authority = self.gpu.authority.clone();
-        let mut encoder = authority.begin(&self.gpu.device).unwrap();
+        let encoder = authority.begin(&self.gpu.device).unwrap();
         let admitted = operations.admit(&encoder)?;
-        admitted.encode_authored(&mut encoder)?;
-        encoder.finish().submit().unwrap();
+        admitted.prepare_authored(encoder)?.submit().unwrap();
         Ok(pending
             .into_iter()
             .map(|image| image.bytes(&self.gpu.device))

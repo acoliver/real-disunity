@@ -125,7 +125,7 @@ fn consumer(
         })],
         depth: None,
         uses: vec![ResourceUse::read(source, UseKind::Sampled)],
-        bindings: vec![(0, bindings)],
+        bindings: vec![bindings],
     };
     TypedOperation::new(
         pass.id,

@@ -251,21 +251,14 @@ impl AdmittedOffscreen {
 
     /// Records and finishes this packet on its active recording, discarding it on any GPU
     /// validation error before the caller can enqueue it.
-    #[cfg(feature = "unity")]
     pub fn prepare_authored(
         &self,
         mut frame: worldrunner_render_gpu::submission::RecordingFrame,
-    ) -> Result<
-        worldrunner_render_gpu::submission::PreparedFrame,
-        crate::unity::offscreen::OffscreenError,
-    > {
-        let prepared = crate::runtime::guarded(&self.device, || {
-            self.encode_authored(&mut frame).map_err(|error| {
-                crate::unity::offscreen::OffscreenError::Unknown(error.to_string())
-            })?;
+    ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ProgramError> {
+        crate::runtime::guarded(&self.device, || {
+            self.encode_authored(&mut frame)?;
             Ok(frame.finish())
-        })?;
-        prepared
+        })?
     }
 }
 

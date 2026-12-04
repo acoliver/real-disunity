@@ -1,7 +1,7 @@
 //! A public stock-prefix contribution cannot read snapshots produced by the suffix.
 use super::{Contribution, Frame, callers::Probe, fixture::view, unwrap_preparation};
 use std::{cell::RefCell, rc::Rc};
-use worldrunner_render_post::{FrameError, ResourceRef};
+use worldrunner_render_post::{BorrowedFeature, FrameError, ResourceRef};
 use worldrunner_render_scene::compositor::{PrefixContribution, PrefixScene};
 
 /// A pass of the stock depth prefix cannot read the frame's snapshots: the prefix completes the

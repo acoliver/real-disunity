@@ -154,7 +154,7 @@ impl UiLayoutRules {
                 .max(Vec2::ZERO);
             let offset = (scroll.offset + shift * Vec2::new(1., -1.)).clamp(Vec2::ZERO, max);
             self.scroll_to(&current, viewport, offset)?;
-            current = world.ui_layout_with(layout.viewport, self)?;
+            current = world.ui_layout(layout.viewport, self)?;
         }
         Ok(())
     }

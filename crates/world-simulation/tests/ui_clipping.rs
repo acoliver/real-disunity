@@ -86,7 +86,12 @@ fn draw(world: &mut World, object: ObjectHandle, renderer: CanvasRenderer) {
 }
 
 fn graphics(world: &World) -> Vec<UiGraphic> {
-    let layout = world.ui_layout(UVec2::from(VIEWPORT)).unwrap();
+    let layout = world
+        .ui_layout(
+            UVec2::from(VIEWPORT),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     extract_graphics(world, &layout).unwrap()
 }
 

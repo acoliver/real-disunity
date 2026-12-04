@@ -105,11 +105,8 @@ struct Resolved {
 
 impl World {
     /// Resolves completed live state without mutating serialized local transforms.
-    pub fn ui_layout(&self, viewport: UVec2) -> Result<UiLayout, WorldError> {
-        self.ui_layout_with(viewport, &UiLayoutRules::default())
-    }
-    /// Resolve native menu rules in the same rectangle pass as authored transforms.
-    pub fn ui_layout_with(
+    /// Resolves native menu rules in the same rectangle pass as authored transforms.
+    pub fn ui_layout(
         &self,
         viewport: UVec2,
         rules: &UiLayoutRules,

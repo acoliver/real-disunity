@@ -105,6 +105,17 @@ fn assert_route(records: &[Record], split: bool) {
     let dispatch = dispatches[0];
     assert_eq!(draws[0].frame.same_transaction(&dispatch.frame), !split);
     assert!(draws[1].frame.same_transaction(&dispatch.frame));
+    assert_read_order(records, &draws, &typed, dispatch, &kinds);
+    assert_submitted_game_entries(draws.into_iter().chain(typed));
+}
+
+fn assert_read_order(
+    records: &[Record],
+    draws: &[&Record],
+    typed: &[&Record],
+    dispatch: &Record,
+    kinds: &impl Fn(&Recording) -> Option<(WorkKind, Option<PassEntry>)>,
+) {
     let reads: Vec<_> = typed
         .iter()
         .filter(|record| {
@@ -136,7 +147,10 @@ fn assert_route(records: &[Record], split: bool) {
     ]
     .map(position);
     assert!(order.is_sorted());
-    for record in draws.into_iter().chain(typed) {
+}
+
+fn assert_submitted_game_entries<'a>(records: impl Iterator<Item = &'a Record>) {
+    for record in records {
         let (Recording::Draw { entry, .. } | Recording::Work { entry, .. }) = record.recording
         else {
             unreachable!();

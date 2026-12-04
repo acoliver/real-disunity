@@ -491,6 +491,9 @@ when its size cannot be had on the device (a side beyond the texture limit, or a
 already full at that limit) and is named once as
 `UI material <id> (shader <name>) is left out: its run of <w>x<h> pixels does not fit the layer atlas, which grows to at most <n> pixels a side`.
 
+Each material span supplies `_ClipRect` as `[xmin, ymin, xmax, ymax]` in the same lower-left viewport pixels as its mesh vertices.
+Without a UI clip, those bounds cover the full viewport. The span supplies the clip even when it has no stored image to bind as `_MainTex`.
+
 Game-material draws on screen-space camera canvases use the shader globals in effect at their camera's last recorded draw in the frame.
 Overlay draws and draws without matching camera work use the frame-end globals.
 The atlas draws stay after the game's offscreen records and composite in UI sort order.

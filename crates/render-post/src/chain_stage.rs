@@ -225,7 +225,8 @@ impl Stage {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
-        (pipeline, groups): (&wgpu::RenderPipeline, &[wgpu::BindGroup]),
+        pipeline: &wgpu::RenderPipeline,
+        groups: &[wgpu::BindGroup],
         views: &[&wgpu::TextureView],
         audit: Option<(
             &mut super::PostChainDestinationAudit<'_>,
@@ -361,7 +362,7 @@ impl Stage {
                 let observer = audit
                     .as_deref_mut()
                     .map(|audit| (audit, matches!(target, StageTarget::Output), output));
-                self.fullscreen_pass(encoder, stamp, (pipeline, groups), &views, observer);
+                self.fullscreen_pass(encoder, stamp, pipeline, groups, &views, observer);
             }
             Operation::FullscreenAlternating {
                 pipeline,
@@ -373,7 +374,7 @@ impl Stage {
                 if let Some(audit) = audit {
                     audit.unexpected();
                 }
-                self.fullscreen_pass(encoder, stamp, (pipeline, groups), &views, None);
+                self.fullscreen_pass(encoder, stamp, pipeline, groups, &views, None);
             }
         }
     }

@@ -180,7 +180,9 @@ pub(crate) fn append(
     device: &wgpu::Device,
     set: &mut StageSet,
     targets: &crate::FrameTargets,
-    (settings, history, uniform): (TaaSettings, &SharedHistory, &wgpu::Buffer),
+    settings: TaaSettings,
+    history: &SharedHistory,
+    uniform: &wgpu::Buffer,
     temporal: Option<&wgpu::Buffer>,
 ) -> SceneColor {
     let config = targets.config();
@@ -188,9 +190,9 @@ pub(crate) fn append(
     let bank = history.acquire(device, HistoryKey::new(config.size, output, config.samples));
     if let (Some(_), Some(camera)) = (output, temporal) {
         let parity = history.parity();
-        append_temporal(device, set, targets, (&bank, &parity), (uniform, camera))
+        append_temporal(device, set, targets, &bank, &parity, uniform, camera)
     } else {
-        append_native(device, set, targets, (settings, &bank, uniform))
+        append_native(device, set, targets, settings, &bank, uniform)
     }
 }
 
@@ -198,8 +200,10 @@ fn append_temporal(
     device: &wgpu::Device,
     set: &mut StageSet,
     targets: &crate::FrameTargets,
-    (bank, parity): (&TaaHistory, &HistoryParity),
-    (uniform, camera): (&wgpu::Buffer, &wgpu::Buffer),
+    bank: &TaaHistory,
+    parity: &HistoryParity,
+    uniform: &wgpu::Buffer,
+    camera: &wgpu::Buffer,
 ) -> SceneColor {
     let alternate = bank
         .alternate
@@ -258,7 +262,9 @@ fn append_native(
     device: &wgpu::Device,
     set: &mut StageSet,
     targets: &crate::FrameTargets,
-    (settings, bank, uniform): (TaaSettings, &TaaHistory, &wgpu::Buffer),
+    settings: TaaSettings,
+    bank: &TaaHistory,
+    uniform: &wgpu::Buffer,
 ) -> SceneColor {
     let config = targets.config();
     let depth_history = bank

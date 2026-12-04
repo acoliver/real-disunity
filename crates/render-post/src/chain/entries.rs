@@ -1,6 +1,14 @@
 use super::PostChain;
 use crate::StageFactory;
 
+#[derive(Clone, Copy)]
+struct EntryRecording<'a, 'frame> {
+    plan: &'a crate::FramePlan<'frame>,
+    passes: &'a [crate::PassDeclaration],
+    raster: &'a crate::contracts::StockRaster,
+    compute: &'a crate::frame::ComputeStaging,
+}
+
 impl<F: StageFactory> PostChain<F> {
     /// Validates the complete frame before any feature prepares or draws.
     /// Borrowed resident features precede retained registrations in a slot.
@@ -56,13 +64,21 @@ impl<F: StageFactory> PostChain<F> {
             device,
             encoder,
             borrowed,
-            (plan, &raster, declarations),
+            crate::chain::FeaturePreparation {
+                plan,
+                raster: &raster,
+                declarations,
+            },
             &completed,
         )?;
         self.record_entries(
             encoder,
-            plan,
-            (&passes, &raster, &compute),
+            EntryRecording {
+                plan,
+                passes: &passes,
+                raster: &raster,
+                compute: &compute,
+            },
             borrowed,
             &completed,
         )?;
@@ -72,15 +88,16 @@ impl<F: StageFactory> PostChain<F> {
     fn record_entries(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        plan: &crate::FramePlan<'_>,
-        (passes, raster, compute): (
-            &[crate::PassDeclaration],
-            &crate::contracts::StockRaster,
-            &crate::frame::ComputeStaging,
-        ),
+        recording: EntryRecording<'_, '_>,
         borrowed: &[crate::BorrowedFeature<'_>],
         completed: &[crate::PassEntry],
     ) -> Result<(), crate::FrameError> {
+        let EntryRecording {
+            plan,
+            passes,
+            raster,
+            compute,
+        } = recording;
         let timing = self.timing_state();
         let mut groups = crate::frame::OperationsSchedule::new(passes, plan.operations);
         #[cfg(feature = "test-support")]
@@ -103,7 +120,8 @@ impl<F: StageFactory> PostChain<F> {
                 crate::AuthoredEntry::Program { operation, .. } => {
                     raster.encode_program(
                         index,
-                        (operation, &context),
+                        operation,
+                        &context,
                         encoder,
                         stamp.as_ref(),
                         #[cfg(feature = "test-support")]
@@ -118,13 +136,7 @@ impl<F: StageFactory> PostChain<F> {
                 })?;
                 continue;
             }
-            self.record_feature_raster(
-                (index, &context),
-                raster,
-                encoder,
-                stamp.as_ref(),
-                borrowed,
-            )?;
+            self.record_feature_raster(index, &context, raster, encoder, stamp.as_ref(), borrowed)?;
         }
         #[cfg(feature = "test-support")]
         if let Some(trace) = trace {
@@ -135,7 +147,8 @@ impl<F: StageFactory> PostChain<F> {
 
     fn record_feature_raster(
         &self,
-        (index, context): (usize, &crate::DrawContext),
+        index: usize,
+        context: &crate::DrawContext,
         raster: &crate::contracts::StockRaster,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,

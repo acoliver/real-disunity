@@ -340,7 +340,8 @@ impl<'a> Filters<'a> {
         self.set.stages.push(scene_color::fullscreen_stage(
             crate::StageId::new(p.entry, p.level),
             &pipeline,
-            (&reads, &groups),
+            &reads,
+            &groups,
             p.target,
         ));
     }

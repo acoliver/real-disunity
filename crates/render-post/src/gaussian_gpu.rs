@@ -234,7 +234,8 @@ impl<'a> GaussianPyramid<'a> {
         self.set.stages.push(scene_color::fullscreen_stage(
             StageId::new(p.entry, p.level),
             &pipeline,
-            (&reads, &groups),
+            &reads,
+            &groups,
             StageTarget::Texture(p.target.clone()),
         ));
     }

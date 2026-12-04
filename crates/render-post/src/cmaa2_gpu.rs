@@ -182,7 +182,8 @@ impl Builder<'_> {
         &self,
         name: &'static str,
         entries: &[wgpu::BindGroupEntry<'_>],
-        (arguments, offset): (&wgpu::Buffer, u64),
+        arguments: &wgpu::Buffer,
+        offset: u64,
     ) -> Stage {
         let (pipeline, group) = self.pipeline_and_group(name, entries);
         Stage {
@@ -294,7 +295,8 @@ impl Schedule<'_> {
                 buffer_entry(6, &inputs.heads),
                 buffer_entry(7, &inputs.items),
             ],
-            (&inputs.arguments, 0),
+            &inputs.arguments,
+            0,
         )
     }
 }

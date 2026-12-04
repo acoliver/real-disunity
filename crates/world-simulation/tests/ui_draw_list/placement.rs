@@ -7,6 +7,12 @@ const RECT: UiRect = UiRect {
 
 fn affine(scale: f32, x: f32, y: f32) -> UiPlacement {
     UiPlacement::Affine {
+        scale: Vec2::splat(scale),
+        offset: Vec2::new(x, y),
+    }
+}
+fn affine_axes(scale: Vec2, x: f32, y: f32) -> UiPlacement {
+    UiPlacement::Affine {
         scale,
         offset: Vec2::new(x, y),
     }
@@ -73,6 +79,36 @@ fn nested_affines_compose_as_scale_product_and_inner_offset_scaled_by_outer() {
     // scale 6, offset (10 + 2 * 1, 20 + 2 * 2).
     assert_bounds(&p.draws[0], [18., 30., 12., 12.]);
     assert_bounds(&p.draws[1], [12., 22., 4., 4.]);
+}
+
+#[test]
+fn non_uniform_placements_compose_each_axis_independently() {
+    let fonts = fonts();
+    let mut l = list(&fonts);
+    l.push_placement(affine_axes(Vec2::new(2., 0.5), 10., 20.))
+        .unwrap();
+    l.push_placement(affine_axes(Vec2::new(3., 4.), 1., 2.))
+        .unwrap();
+    solid(&mut l, UiRect::new(1., 1., 2., 2.));
+    l.pop_modifier().unwrap();
+    l.pop_modifier().unwrap();
+    let p = l.finish().unwrap();
+    assert_bounds(&p.draws[0], [18., 23., 12., 4.]);
+}
+
+#[test]
+fn non_uniform_placement_scales_quad_and_clip_per_axis() {
+    let fonts = fonts();
+    let mut l = list(&fonts);
+    l.push_placement(affine_axes(Vec2::new(2., 0.5), 10., 10.))
+        .unwrap();
+    l.push_clip(UiRect::new(0., 0., 20., 20.)).unwrap();
+    solid(&mut l, UiRect::new(2., 2., 10., 8.));
+    l.pop_clip().unwrap();
+    l.pop_modifier().unwrap();
+    let p = l.finish().unwrap();
+    assert_bounds(&p.draws[0], [14., 11., 20., 4.]);
+    assert_eq!(p.draws[0].clip_rect, [10, 60, 40, 10]);
 }
 
 #[test]
@@ -219,9 +255,14 @@ fn hidden_clips_are_empty_and_stay_balanced() {
 fn invalid_scale_and_offset_are_rejected_without_touching_the_stack() {
     let fonts = fonts();
     let mut l = list(&fonts);
-    for scale in [0., -1., f32::NAN, f32::INFINITY] {
+    for scale in [
+        Vec2::new(1., 0.),
+        Vec2::new(-1., 1.),
+        Vec2::new(f32::NAN, 1.),
+        Vec2::new(1., f32::INFINITY),
+    ] {
         assert_eq!(
-            l.push_placement(affine(scale, 0., 0.)),
+            l.push_placement(affine_axes(scale, 0., 0.)),
             Err(UiError::InvalidRect)
         );
     }
@@ -330,6 +371,19 @@ fn text_translates_and_scales_but_refuses_effects_under_a_scale() {
     ] {
         assert_eq!(draw_text(&mut l, effect), Err(UiError::PlacementTextEffect));
     }
+    l.pop_modifier().unwrap();
+    l.push_placement(affine_axes(Vec2::new(1., 0.5), 0., 0.))
+        .unwrap();
+    assert_eq!(
+        draw_text(
+            &mut l,
+            UiTextEffect::Outline {
+                color: [0., 0., 0., 1.],
+                size: 1.,
+            }
+        ),
+        Err(UiError::PlacementTextEffect)
+    );
     l.pop_modifier().unwrap();
     let p = l.finish().unwrap();
     // Four passes of the same glyph run: plain, translated, translated with an

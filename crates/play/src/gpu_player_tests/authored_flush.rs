@@ -194,6 +194,12 @@ fn authored_headless_draw_and_tap_share_one_submission() {
         "{:?}",
         gpu.report()
     );
+    let report = gpu.report();
+    assert_eq!(report.dispatches, 1, "snapshot dispatch was counted");
+    assert!(!report.notes.contains_key("dispatches ran"));
+    assert_eq!(report.pixel_reads, 0);
+    assert!(report.pixel_reads_refused.is_empty());
+    assert_eq!(report.reads_unwritten, 0);
     assert_eq!(gpu.drawn_screen(), Some(0));
     let native: Vec<_> = trace
         .recordings
@@ -219,4 +225,42 @@ fn authored_headless_draw_and_tap_share_one_submission() {
     let idle = observe(|| gpu.frame(&mut host).unwrap());
     assert!(idle.recordings.is_empty());
     assert_eq!(gpu.authority.submitted_serial(), before_idle);
+}
+
+#[test]
+fn authored_headless_refusal_leaves_the_target_read_unwritten() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = marker_resources(stage.path(), "headless");
+    let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
+    gpu.set_screen(Some([8, 4]));
+    gpu.offscreen.borrow_mut().set_constants_limit(8);
+    let file = stage.path().join("refused.png");
+    gpu.set_reads(vec![crate::TargetRead {
+        frame: 0,
+        record: 2,
+        file: file.clone(),
+    }]);
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host).unwrap();
+    host.run_slice(&request).unwrap();
+    host.advance(16_000_000, 1_000_000_000).unwrap();
+    let before = gpu.authority.submitted_serial();
+    let trace = observe(|| gpu.frame(&mut host).unwrap());
+    let refusal = gpu.take_refusal().expect("frame refusal");
+    assert!(refusal.contains("constants"), "{refusal}");
+    assert!(gpu.take_refusal().is_none());
+    let report = gpu.report();
+    assert_eq!(report.refused_works, 1);
+    assert_eq!(report.reads_unwritten, 1);
+    assert!(
+        report
+            .errors
+            .keys()
+            .any(|error| error.contains("constants"))
+    );
+    assert!(trace.recordings.is_empty());
+    assert_eq!(gpu.authority.submitted_serial(), before);
+    assert_eq!(gpu.drawn_screen(), None);
+    assert!(!file.exists());
 }

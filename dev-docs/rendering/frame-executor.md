@@ -151,6 +151,10 @@ buffers return to the host. A failed segment gives no CPU results from the flush
 submissions remain effective. Headless delivery submits one packet with its in-order taps and waits
 on that submission. Idle delivery has no packet to submit.
 
+Screen readiness is published after enqueue for the submitted screen backing.
+The retained composite can sample that backing in later frames, including idle frames, without replaying the flush writer.
+Resizing requires a write to the replacement backing before the composite can sample it.
+
 `StockDepthPrefix` uses the shared stock prefix author and snapshots its checked attachment views. Its contribution can add feature declarations; mixed entries are refused with `FrameError::UnsupportedEffect("native work in a geometry prefix")`. A suffix can omit completed entries; any completed entry it repeats must preserve its color, additional-color and depth declarations and their backing views. A changed declaration is `AttachmentContract(entry)` and a changed backing is `AttachmentView(resource)`, before caller preparation. Completion from another frame is ignored.
 
 Declare every pass and sampled resource before preparation. Build pipelines through `BuildContext`; use `PrepareContext::resource` for checked snapshot views. Stage uploads during `prepare` and publish resident state only in `commit`. `PrepareContext::completed_in_prefix` takes a `PassEntry` and identifies entries already encoded by a validated geometry prefix belonging to this same frame, including a capture continuation. Features can preserve execution observations for those entries without inheriting a previous submitted frame. The executor opens passes and owns attachments. Features receive no queue and cannot submit or change attachments. Snapshot consumers require the HDR profile. External features must provide matching metadata passes to participate as SSR receivers.

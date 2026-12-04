@@ -248,3 +248,32 @@ fn the_staging_a_read_of_a_render_texture_needs_is_its_rows_padded_to_the_copy_a
     assert_eq!(rig.state.read_bytes(TARGET), Some(256 * 8));
     assert_eq!(rig.state.read_bytes(TextureId(99)), None);
 }
+
+#[test]
+fn a_foreign_authority_cannot_admit_an_offscreen_packet() {
+    use worldrunner_render_program::offscreen::AdmissionError;
+
+    let mut rig = Rig::new();
+    let frame = fixture(&mut rig, 1 << 1);
+    let before = settle(&mut rig, &frame);
+    let serial = rig.gpu.authority.submitted_serial();
+    let foreign = crate::common::Gpu::new();
+    let encoder = foreign.authority.begin(&foreign.device).unwrap();
+    let error = rig
+        .build(&frame)
+        .unwrap()
+        .admit(&encoder)
+        .err()
+        .expect("foreign admission");
+    assert!(
+        matches!(
+            error,
+            AdmissionError::Program(ProgramError::Lease(LeaseError::ForeignAuthority))
+        ),
+        "{error}"
+    );
+    encoder.finish().cancel();
+    assert_eq!(foreign.authority.submitted_serial(), 0);
+    assert_eq!(rig.gpu.authority.submitted_serial(), serial);
+    assert_eq!(settle(&mut rig, &frame), before);
+}

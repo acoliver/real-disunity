@@ -629,6 +629,10 @@ impl<F: StageFactory> PostChain<F> {
             }
             let context = crate::DrawContext::new(entry);
             #[cfg(feature = "test-support")]
+            crate::entry_observation::record(crate::entry_observation::Recording::Entry(
+                context.entry,
+            ));
+            #[cfg(feature = "test-support")]
             raster.encode_stock_pass(index, entry, encoder, stamp.as_ref(), |mut draw| {
                 for feature in borrowed.iter().filter(|feature| {
                     feature

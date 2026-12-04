@@ -224,6 +224,8 @@ pub(crate) use hdr_post::{adapt_exposure, target_exposure};
 pub use tone_map::{ToneMap, ToneMapOutput};
 pub use upscale::SpatialUpscale;
 use worldrunner_render_plan::post::{UpscaleMode, UpscaleSettings};
+#[cfg(feature = "test-support")]
+pub mod entry_observation;
 mod frame;
 #[cfg(test)]
 mod frame_mip_tests;

@@ -60,6 +60,10 @@ pub use navigation::OrbitNavigation;
 pub use wgpu::PresentMode;
 use worldrunner_render_plan::{RenderScene, SceneCamera};
 pub use worldrunner_render_post::{NativeRcasSettings, RcasDomain, ToneMap};
+#[cfg(feature = "test-support")]
+pub mod entry_observation {
+    pub use worldrunner_render_post::{PassSlot, entry_observation::*};
+}
 pub use worldrunner_render_scene::compositor::FrameProfile;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
 

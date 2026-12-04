@@ -214,6 +214,9 @@ impl<'a> OperationsSchedule<'a> {
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(), FrameError> {
         while let Some((_, work)) = self.pending.pop_front_if(|(at, _)| *at <= index) {
+            #[cfg(feature = "test-support")]
+            crate::entry_observation::external(|| work.encode_operations(Some(timing), encoder))?;
+            #[cfg(not(feature = "test-support"))]
             work.encode_operations(Some(timing), encoder)?;
         }
         Ok(())

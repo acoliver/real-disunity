@@ -18,6 +18,9 @@ use crate::PreparedPlayer;
 use crate::gpu_device::{SharedDevice, headless};
 use crate::player::window_gpu;
 
+#[path = "retained_screen_tests/camera_stack.rs"]
+mod camera_stack;
+
 const SIZE: u32 = 64;
 /// The game frames a window of the screen fixture plays, the last of which is captured.
 const FRAMES: u64 = 4;
@@ -87,10 +90,22 @@ type Started = (
 fn start_fixture(request: &str, window: &PlayerWindow) -> Started {
     let data = tempfile::tempdir().unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    start_prepared_fixture(
+        root.join("csharp/PortableFixture").join(request),
+        data.path(),
+        window,
+    )
+}
+
+fn start_prepared_fixture(
+    request: PathBuf,
+    data: &std::path::Path,
+    window: &PlayerWindow,
+) -> Started {
     let prepared = PreparedPlayer {
         config: fixture_config(),
-        request: root.join("csharp/PortableFixture").join(request),
-        data: data.path().to_owned(),
+        request,
+        data: data.to_owned(),
         screen: None,
         gpu: GpuLaunch::default(),
     };

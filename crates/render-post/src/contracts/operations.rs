@@ -361,7 +361,10 @@ impl CompiledOperations {
         })?;
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
-            native_trace::before_operation(index);
+            {
+                native_trace::before_operation(index);
+                crate::entry_observation::operation(operation.id);
+            }
             let stamp = timer
                 .as_deref_mut()
                 .and_then(|timer| timer.stamp(crate::PassId::Operation(operation.id)));
@@ -423,6 +426,8 @@ impl TypedOperation {
                 pass.encode_named(encoder, stamp, label, |render| {
                     for draw in draws {
                         draw.encode_witnessed(render);
+                        #[cfg(feature = "test-support")]
+                        crate::entry_observation::draw(self.id, None);
                     }
                 });
             }

@@ -26,7 +26,6 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::configuration::Configuration;

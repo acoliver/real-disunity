@@ -430,7 +430,7 @@ fn window_player(size: [u32; 2]) -> (SharedGpu, SubmissionAuthority, PlayerGpu, 
 }
 
 /// Boots the screen fixture on `gpu`, as `play_screen_fixture` does, and advances its first update.
-fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
+fn started_screen_fixture(gpu: &PlayerGpu) -> worldrunner_disunity_runtime::DisunityHost {
     let mut host = booted_fixture_host();
     gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

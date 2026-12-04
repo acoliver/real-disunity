@@ -141,6 +141,7 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
         corners: quad.corners,
         uv_rect: quad.uv_rect,
         color: quad.color,
+        desaturation: 0.,
         extra_uv: decode_extra_uv(&meta)?,
         texture: decode_texture(kind, meta.texture_kind, &quad)?,
         material: decode_material(&meta)?,

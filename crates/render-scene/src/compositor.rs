@@ -537,8 +537,15 @@ impl FrameRenderer {
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
     ) -> Result<(), PostError> {
+        let back_buffer = self.overlay.back_buffer_view();
+        // The paired trace authenticates one overlay pass against the original output.
+        // Blur frames have several passes and are outside that fixture's contract.
         #[cfg(all(feature = "test-support", target_os = "linux"))]
-        let overlay_observation = overlay_trace::Encoding::begin()?;
+        let overlay_observation = if back_buffer.is_none() {
+            overlay_trace::Encoding::begin()?
+        } else {
+            None
+        };
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
             .map_err(FrameError::from)?;
         let factory = self.chain.factory();
@@ -555,9 +562,10 @@ impl FrameRenderer {
         })
         .map_err(FrameError::from)?;
         self.encode_resolve(encoder);
-        self.chain.encode(encoder, output);
+        let display = back_buffer.unwrap_or(output);
+        self.chain.encode(encoder, display);
         #[cfg(feature = "test-support")]
-        paired_pre::after_chain(encoder, output)?;
+        paired_pre::after_chain(encoder, display)?;
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         self.overlay
             .encode(encoder, output, overlay_observation.as_ref())?;

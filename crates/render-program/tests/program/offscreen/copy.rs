@@ -1,6 +1,11 @@
 //! `Graphics.CopyTexture`: whole-mip copies between elements of texture arrays.
 
 use worldrunner_render_program::ids::TextureId;
+use worldrunner_render_program::runtime::{BoundResource, DispatchRequest, ProgramRuntime};
+use worldrunner_render_program::unity::module::StageKind;
+use worldrunner_unity_serialized::shader_parameters::{ResourceKind, VariantParameters};
+
+use crate::common::{player_binding, same, slot, stage, words_to_bytes};
 use worldrunner_render_program::unity::offscreen::frame::{
     OffscreenFrame, Record, RenderDimension,
 };
@@ -165,4 +170,77 @@ fn a_depth_that_is_not_16_24_or_32_bits_is_a_named_error() {
         matches!(error, OffscreenError::UnsupportedDepth { bits: 8 }),
         "{error}"
     );
+}
+
+#[test]
+fn authored_dispatch_reads_copied_and_untouched_array_layers() {
+    let mut rig = rig_with_sources();
+    rig.state
+        .set_texture(&mut rig.runtime, &source(7, [4, 4], GREEN.repeat(16)))
+        .unwrap();
+    let mut frame = array([4, 4], 2, 1);
+    // Seed layer zero in a preceding submission so only layer one advances in the next one.
+    frame.records = vec![copy(TextureId(7), ARRAY, (0, 0), (0, 0))];
+    rig.run(&frame, &[]).unwrap();
+    frame.records = vec![copy(SOURCE, ARRAY, (1, 0), (0, 0))];
+    let program =
+        ProgramRuntime::compute_program(&rig.runtime, &read_layers_kernel().neutral().unwrap())
+            .unwrap();
+    let output = rig.runtime.create_buffer("layer colors", &[0; 32]).unwrap();
+    let input = rig.state.texture_handle(ARRAY).unwrap();
+    let mut work = rig.build(&frame).unwrap();
+    work.dispatch(
+        &mut rig.runtime,
+        DispatchRequest {
+            program: &program,
+            bindings: &[
+                BoundResource::texture(0, 0, input),
+                BoundResource::buffer(0, 1, output),
+            ],
+            groups: [1, 1, 1],
+        },
+        0,
+    )
+    .expect("dispatch must sample layers with different versions after a copy");
+    let read = work.read_runtime_buffer(&rig.runtime, output, 0).unwrap();
+    let encoder = rig.gpu.authority.begin(&rig.gpu.device).unwrap();
+    let submission = work
+        .admit(&encoder)
+        .unwrap()
+        .prepare_authored(encoder)
+        .unwrap()
+        .submit()
+        .unwrap();
+    let expected = GREEN
+        .into_iter()
+        .chain(RED)
+        .map(u32::from)
+        .collect::<Vec<_>>();
+    assert_eq!(read.resolve(submission).unwrap(), words_to_bytes(&expected));
+}
+
+fn read_layers_kernel() -> worldrunner_render_program::unity::module::StageProgram {
+    stage(
+        "@group(0) @binding(0) var layers: texture_2d_array<f32>;
+         @group(0) @binding(1) var<storage, read_write> colors: array<vec4<u32>>;
+         @compute @workgroup_size(2) fn main(@builtin(local_invocation_index) i: u32) {
+             colors[i] = vec4<u32>(255. * textureLoad(layers, vec2<i32>(0), i32(i), 0));
+         }",
+        ("main", StageKind::Compute),
+        vec![same(0, 0), same(0, 1)],
+        VariantParameters {
+            constant_buffers: vec![],
+            bindings: vec![
+                player_binding(
+                    "layers",
+                    slot(0, 0, 0),
+                    ResourceKind::Texture {
+                        sampler: None,
+                        dimension: 10,
+                    },
+                ),
+                player_binding("colors", slot(0, 1, 0), ResourceKind::Buffer),
+            ],
+        },
+    )
 }

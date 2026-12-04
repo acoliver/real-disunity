@@ -1,6 +1,6 @@
 use super::{
     AccessMode, CheckedView, ContractError, RasterPass, ResourceLifetime, ResourceRegistry,
-    ResourceUse, Semantic, UseKind,
+    ResourceUse, Semantic, TextureRange, UseKind,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -76,28 +76,55 @@ impl CheckedBindings {
     }
 }
 
-/// Whether the pass declares a use for every level of a bound view. The base level's use is at
-/// the view's version; each later level may be covered by a use at the version that level was
-/// written at, so a mip chain whose levels were written one at a time binds as one view. The
-/// versions themselves are checked against the frame's writes with the uses.
+/// Whether the pass declares a use for every subresource of a bound view. The first cell's use
+/// is at the view's version; other cells may each be at the version they were written at.
 fn covered(uses: &[ResourceUse], view: &CheckedView, kind: UseKind, access: AccessMode) -> bool {
-    let matches = |usage: &&ResourceUse, mip: u32| {
-        let mut level = view.range.clone();
-        level.mips = mip..mip + 1;
-        usage.view.allocation == view.allocation
-            && usage.view.range.contains(&level)
-            && usage.kind == kind
-            && usage.access == access
-    };
-    let base = view.range.mips.start;
-    uses.iter()
-        .any(|usage| matches(&usage, base) && usage.view.version == view.version)
-        && view
-            .range
-            .mips
-            .clone()
-            .skip(1)
-            .all(|mip| uses.iter().any(|usage| matches(&usage, mip)))
+    let bound = &view.range;
+    let mut coverage = None;
+    for usage in uses {
+        #[cfg(debug_assertions)]
+        super::texture_validation_test_support::probe();
+        let declared = &usage.view.range;
+        if usage.view.allocation != view.allocation
+            || usage.kind != kind
+            || usage.access != access
+            || (declared.aspect != bound.aspect && declared.aspect != wgpu::TextureAspect::All)
+            || !declared.overlaps(bound)
+        {
+            continue;
+        }
+        let matches_base = usage.view.version == view.version;
+        if matches_base && declared.contains(bound) {
+            return true;
+        }
+        let cells =
+            coverage.get_or_insert_with(|| vec![false; bound.mips.len() * bound.layers.len()]);
+        mark_coverage(cells, bound, declared, matches_base);
+    }
+    coverage.is_some_and(|cells| {
+        cells.into_iter().all(|covered| {
+            #[cfg(debug_assertions)]
+            super::texture_validation_test_support::probe();
+            covered
+        })
+    })
+}
+
+/// Mark the clipped layer interval in each mip row. Only a matching version can cover cell zero.
+fn mark_coverage(
+    cells: &mut [bool],
+    bound: &TextureRange,
+    declared: &TextureRange,
+    matches_base: bool,
+) {
+    let start = declared.layers.start.saturating_sub(bound.layers.start) as usize;
+    let end = (declared.layers.end.min(bound.layers.end) - bound.layers.start) as usize;
+    let mips = declared.mips.start.max(bound.mips.start)..declared.mips.end.min(bound.mips.end);
+    for mip in mips {
+        let row = (mip - bound.mips.start) as usize * bound.layers.len();
+        let first = (row + start).max(usize::from(!matches_base));
+        cells[first..row + end].fill(true);
+    }
 }
 
 pub(super) fn check_layout(

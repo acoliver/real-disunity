@@ -117,7 +117,6 @@ impl Rig {
                         entries: worldrunner_render_post::FrameEntries::Declared(plan.0),
                         views: plan.1,
                         requested: &[],
-                        operations: &[],
                     },
                     features,
                 )

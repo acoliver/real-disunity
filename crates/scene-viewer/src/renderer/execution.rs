@@ -7,6 +7,13 @@ use worldrunner_render_gpu::{
 
 use super::{GpuContext, ViewerError, surface_error};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SurfaceOutput {
+    Drawable,
+    DrawableOrOffscreen,
+    Offscreen,
+}
+
 pub(super) struct ReadyFrame {
     pub admission: Admission,
     pub frame: OutputFrame,
@@ -25,6 +32,7 @@ pub(super) struct SurfaceExecution {
     window: Option<Arc<Window>>,
     flight: FrameAdmission,
     recreated: bool,
+    offscreen: Option<wgpu::Texture>,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) acquisitions: std::collections::VecDeque<wgpu::CurrentSurfaceTexture>,
     _event_thread: PhantomData<Rc<()>>,
@@ -42,6 +50,7 @@ impl SurfaceExecution {
             instance,
             window: Some(window),
             recreated: false,
+            offscreen: None,
             flight: FrameAdmission::new(capacity)
                 .map_err(|error| ViewerError::Gpu(error.to_string()))?,
             #[cfg(all(test, target_os = "linux"))]
@@ -80,10 +89,10 @@ impl SurfaceExecution {
             .flight
             .submit_prepared(ready.admission, prepared)
             .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-        self.window().pre_present_notify();
-        context
-            .queue()
-            .present(ready.frame.surface.expect("surface frame"));
+        if let Some(frame) = ready.frame.surface {
+            self.window().pre_present_notify();
+            context.queue().present(frame);
+        }
         Ok(ticket)
     }
 
@@ -100,7 +109,11 @@ impl SurfaceExecution {
         Ok(())
     }
 
-    pub fn acquire(&mut self, context: &GpuContext) -> Result<Option<ReadyFrame>, ViewerError> {
+    pub fn acquire(
+        &mut self,
+        context: &GpuContext,
+        output: SurfaceOutput,
+    ) -> Result<Option<ReadyFrame>, ViewerError> {
         let _configuration = if self.presenter.has_pending_transition() {
             match context.submission().try_configuration() {
                 Ok(guard) => Some(guard),
@@ -114,16 +127,10 @@ impl SurfaceExecution {
         let mut surface = NativeSurface {
             execution: self,
             context,
+            output,
         };
-        acquire_frame(&mut surface, &flight).map(|ready| {
-            ready.map(|(admission, frame)| ReadyFrame {
-                admission,
-                frame: OutputFrame {
-                    texture: frame.texture.clone(),
-                    surface: Some(frame),
-                },
-            })
-        })
+        acquire_frame(&mut surface, &flight)
+            .map(|ready| ready.map(|(admission, frame)| ReadyFrame { admission, frame }))
     }
 }
 
@@ -163,9 +170,31 @@ fn acquire_frame<S: SurfaceOps>(
 struct NativeSurface<'a> {
     execution: &'a mut SurfaceExecution,
     context: &'a GpuContext,
+    output: SurfaceOutput,
+}
+
+impl NativeSurface<'_> {
+    fn offscreen_frame(&mut self) -> OutputFrame {
+        let config = self.execution.presenter.configuration();
+        let size = [config.width, config.height];
+        let target = &mut self.execution.offscreen;
+        if target.as_ref().is_none_or(|texture| {
+            [texture.width(), texture.height()] != size || texture.format() != config.format
+        }) {
+            *target = Some(super::target::texture(
+                self.context.device(),
+                size,
+                config.format,
+            ));
+        }
+        OutputFrame {
+            texture: target.as_ref().expect("offscreen output allocated").clone(),
+            surface: None,
+        }
+    }
 }
 impl SurfaceOps for NativeSurface<'_> {
-    type Frame = wgpu::SurfaceTexture;
+    type Frame = OutputFrame;
     fn suspended(&self) -> bool {
         self.execution.presenter.is_suspended()
     }
@@ -194,23 +223,40 @@ impl SurfaceOps for NativeSurface<'_> {
         Ok(())
     }
     fn acquire(&mut self) -> Result<Option<Self::Frame>, ViewerError> {
+        if self.output == SurfaceOutput::Offscreen {
+            return Ok(Some(self.offscreen_frame()));
+        }
+        let outcome = self.acquire_drawable()?;
+        Ok(match outcome {
+            AcquiredFrame::Frame(frame) => {
+                self.execution.offscreen = None;
+                Some(OutputFrame {
+                    texture: frame.texture.clone(),
+                    surface: Some(frame),
+                })
+            }
+            AcquiredFrame::Occluded if self.output == SurfaceOutput::DrawableOrOffscreen => {
+                Some(self.offscreen_frame())
+            }
+            _ => None,
+        })
+    }
+}
+
+impl NativeSurface<'_> {
+    fn acquire_drawable(&mut self) -> Result<AcquiredFrame, ViewerError> {
         #[cfg(all(test, target_os = "linux"))]
         if let Some(outcome) = self.execution.acquisitions.pop_front() {
-            self.execution
+            return self
+                .execution
                 .presenter
                 .handle_acquired(self.context.device(), outcome)
-                .map_err(surface_error)?;
-            return Ok(None);
+                .map_err(surface_error);
         }
-        match self
-            .execution
+        self.execution
             .presenter
             .acquire(self.context.device())
-            .map_err(surface_error)?
-        {
-            AcquiredFrame::Frame(frame) => Ok(Some(frame)),
-            _ => Ok(None),
-        }
+            .map_err(surface_error)
     }
 }
 

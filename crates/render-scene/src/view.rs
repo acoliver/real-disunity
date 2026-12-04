@@ -123,17 +123,8 @@ impl SceneView {
         }
     }
 
-    /// Resolves an orthographic lens using the same canonical Z-up view basis.
+    /// Resolves an orthographic lens; canonical Z-up is `[0.0, 0.0, 1.0]` and sets camera roll.
     pub fn orthographic(
-        pose: CameraPose,
-        lens: OrthographicLens,
-        viewport: Viewport,
-    ) -> Result<Self, ViewError> {
-        Self::orthographic_with_up(pose, lens, SCENE_UP.to_array(), viewport)
-    }
-
-    /// Resolves an orthographic camera with an explicit canonical up direction for roll.
-    pub fn orthographic_with_up(
         pose: CameraPose,
         lens: OrthographicLens,
         up: [f32; 3],

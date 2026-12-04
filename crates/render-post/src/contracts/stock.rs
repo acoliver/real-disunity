@@ -268,10 +268,7 @@ impl Timeline<'_> {
         operation: &TypedOperation,
         staged_upload: Option<&wgpu::Buffer>,
     ) -> Result<ProgramEntry, FrameError> {
-        if matches!(
-            operation.work,
-            TypedWork::Raster(_) | TypedWork::Compute { .. }
-        ) {
+        if matches!(operation.work, TypedWork::Raster(_)) {
             return Err(ContractError::Pipeline.into());
         }
         let accesses = self

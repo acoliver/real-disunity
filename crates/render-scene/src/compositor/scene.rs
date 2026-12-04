@@ -234,7 +234,6 @@ impl StockSceneFeature<'_> {
             entries: worldrunner_render_post::FrameEntries::Declared(&self.passes),
             views: &self.views,
             requested: &[],
-            operations: &[],
         }
     }
 

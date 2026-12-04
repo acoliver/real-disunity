@@ -35,12 +35,12 @@ pub(crate) fn shader_source<'a>(
     let mut source = source.to_owned();
     for (channel, bit) in [("albedo", 21), ("normal", 22), ("surface", 23)] {
         let sample = format!("textureSampleGrad(scene_decal_{channel}, scene_decal_sampler, uv,");
-        // The rewrite targets decals_sample.wgsl's one sample per channel; if that text changes,
-        // a silent no-op would sample only the first shape array.
-        assert_eq!(
-            source.matches(sample.as_str()).count(),
-            1,
-            "decals_sample.wgsl must sample scene_decal_{channel} exactly once"
+        // The rewrite targets decals_sample.wgsl's samples (composed sources such as the terrain
+        // program's carry it more than once); if that text changes, a silent no-op would sample
+        // only the first shape array.
+        assert!(
+            source.contains(sample.as_str()),
+            "decals_sample.wgsl must sample scene_decal_{channel} through `{sample}`"
         );
         source = source.replace(
             &sample,
@@ -234,12 +234,36 @@ mod shader_source_tests {
     }
 
     #[test]
-    #[should_panic(expected = "must sample scene_decal_surface exactly once")]
+    #[should_panic(expected = "must sample scene_decal_surface through")]
     fn a_changed_sample_site_fails_instead_of_sampling_one_array() {
         let source = composed().replace(
             "textureSampleGrad(scene_decal_surface, scene_decal_sampler, uv,",
             "textureSampleGrad(scene_decal_surface, scene_decal_sampler, (uv),",
         );
         let _ = shader_source(&source, &two_shape_limits());
+    }
+}
+
+#[cfg(test)]
+mod composed_twice_tests {
+    #[test]
+    fn a_source_carrying_the_decal_samples_twice_rewrites_both() {
+        let source = format!(
+            "{}\n{}\n{}",
+            include_str!("../../shader/decals.wgsl"),
+            include_str!("../../shader/decals_sample.wgsl"),
+            include_str!("../../shader/decals_sample.wgsl")
+        );
+        let limits = wgpu::Limits {
+            max_sampled_textures_per_shader_stage: super::TWO_SHAPE_BUDGET,
+            ..wgpu::Limits::default()
+        };
+        let rewritten = super::shader_source(&source, &limits);
+        assert_eq!(
+            rewritten
+                .matches("scene_sample_decal_albedo((decal.selection.w >> 21u) & 1u, uv,")
+                .count(),
+            2
+        );
     }
 }

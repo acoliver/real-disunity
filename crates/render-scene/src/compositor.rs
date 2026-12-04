@@ -36,6 +36,9 @@ mod overlay;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use overlay::OverlayOwnerSnapshot;
 mod overlay_depth;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod overlay_geometry;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 #[doc(hidden)]
 pub mod overlay_trace;

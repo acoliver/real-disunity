@@ -22,8 +22,8 @@ use super::super::super::kernels::PlayerKernels;
 use super::super::super::ui_frame::{UiFrame, atlas_id};
 use super::super::support::{snapshot, world};
 use super::{
-    BLUE, GREEN, MESH, Mat4, Meshes, RED, World, byte, draw_mesh, flat, host, identity_view,
-    left_half, scene, stored,
+    BLUE, GREEN, MESH, Mat4, RED, World, byte, draw_mesh, flat, host, identity_view, left_half,
+    scene, stored,
 };
 
 /// The viewport the runs are planned in: eight texels square.
@@ -33,6 +33,7 @@ const LIMIT: u32 = 64;
 const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
+pub(super) mod clip_rect;
 pub(super) mod globals;
 
 fn material(world: &World, id: MaterialId) -> UiMaterial {
@@ -117,7 +118,7 @@ fn joined(
 }
 
 /// Flushes a joined snapshot with the meshes the game stores and reads the atlas back.
-fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &Meshes) -> Atlas {
+fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &dyn super::Assets) -> Atlas {
     let [width, height] = frame.atlas_size();
     joined.work.push(OffscreenWork::ReadPixels {
         request: READ,
@@ -151,7 +152,12 @@ fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &Meshes) -
     }
 }
 
-fn draw(world: &mut World, plan: &UiPresentation, layers: &UiLayers, meshes: &Meshes) -> Atlas {
+fn draw(
+    world: &mut World,
+    plan: &UiPresentation,
+    layers: &UiLayers,
+    meshes: &dyn super::Assets,
+) -> Atlas {
     let (frame, snapshot, _) = joined(world, plan, layers);
     flush_atlas(&frame, snapshot, meshes)
 }
@@ -366,13 +372,13 @@ fn a_draws_image_is_the_main_texture_of_its_span() {
         .work
         .iter()
         .filter_map(|work| match work {
-            OffscreenWork::DrawMesh { block, .. } => Some(block.as_ref().map(|block| {
+            OffscreenWork::DrawMesh { block, .. } => Some(
                 block
-                    .textures
                     .iter()
+                    .flat_map(|block| &block.textures)
                     .map(|(name, slot)| (name.clone(), slot.texture.clone()))
-                    .collect::<Vec<_>>()
-            })),
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         })
         .collect();
@@ -380,12 +386,9 @@ fn a_draws_image_is_the_main_texture_of_its_span() {
     assert_eq!(
         blocks,
         [
-            Some(vec![("_MainTex".to_owned(), TextureRef::Asset(identity))]),
-            Some(vec![(
-                "_MainTex".to_owned(),
-                TextureRef::Asset(identity + 1)
-            )]),
-            None,
+            vec![("_MainTex".to_owned(), TextureRef::Asset(identity))],
+            vec![("_MainTex".to_owned(), TextureRef::Asset(identity + 1))],
+            vec![],
         ]
     );
 }

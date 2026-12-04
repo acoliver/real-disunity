@@ -148,7 +148,7 @@ impl Renderer {
         host.readiness.camera_history.submitted();
     }
 
-    #[cfg(all(test, feature = "test-support"))]
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn paired_next_frame(&self) -> u64 {
         self.streaming.captures.next_frame()
     }

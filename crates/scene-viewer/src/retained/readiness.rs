@@ -109,7 +109,8 @@ impl RetainedHost {
         self.readiness.accepted
     }
 
-    pub(crate) fn preparations_in_flight(&self) -> usize {
+    /// Counts accepted updates still awaiting preparation or resource readiness.
+    pub fn preparations_in_flight(&self) -> usize {
         self.readiness.queue.len()
             + usize::from(self.readiness.page_wait || self.readiness.geometry_wait)
     }

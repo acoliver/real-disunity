@@ -45,6 +45,8 @@ pub(super) trait Content {
     }
     fn cadence(&self) -> PresentationCadence;
     fn window_ready(&mut self, _window: Arc<Window>) {}
+    #[cfg(target_os = "android")]
+    fn window_detached(&mut self) {}
     fn set_work_waker(&mut self, _waker: Arc<dyn Fn() + Send + Sync>) {}
     fn next_wakeup(&self) -> Option<Instant> {
         None
@@ -194,7 +196,9 @@ impl ApplicationHandler<UserEvent> for App<'_> {
     }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.suspended = false;
-        let result = if let Some(renderer) = &mut self.renderer {
+        let result = if let Some(renderer) = &mut self.renderer
+            && renderer.window.is_some()
+        {
             surface::resume(&mut *self.content, renderer)
         } else {
             self.create_renderer(event_loop)
@@ -220,11 +224,24 @@ impl ApplicationHandler<UserEvent> for App<'_> {
         self.suspended = true;
         self.content.event(&WindowEvent::Focused(false), None);
         self.content.surface_size([0, 0]);
-        if let Some(renderer) = &mut self.renderer
-            && let Err(error) = renderer.resize([0, 0])
+        #[cfg(target_os = "android")]
         {
-            self.fail(event_loop, error);
-            return;
+            if let Some(accessibility) = self.content.accessibility() {
+                accessibility.detach();
+            }
+            self.content.window_detached();
+            if let Some(renderer) = &mut self.renderer {
+                renderer.detach_surface();
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Some(renderer) = &mut self.renderer
+                && let Err(error) = renderer.resize([0, 0])
+            {
+                self.fail(event_loop, error);
+                return;
+            }
         }
         self.event_actions(event_loop);
     }
@@ -238,7 +255,11 @@ impl ApplicationHandler<UserEvent> for App<'_> {
         let Some(renderer) = &mut self.renderer else {
             return;
         };
-        if renderer.window.as_ref().expect("windowed renderer").id() != id {
+        if renderer
+            .window
+            .as_ref()
+            .is_none_or(|window| window.id() != id)
+        {
             return;
         }
         if let Some(accessibility) = self.content.accessibility() {

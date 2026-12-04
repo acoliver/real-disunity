@@ -136,7 +136,6 @@ struct App<'a> {
     proxy: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
     /// The device the first renderer draws on, when the start made one before the window.
     shared: Option<crate::renderer::Shared>,
-    occluded: bool,
     suspended: bool,
     deadline: cadence::Deadline,
 }
@@ -149,7 +148,6 @@ impl<'a> App<'a> {
             failure: None,
             proxy: None,
             shared: None,
-            occluded: false,
             suspended: false,
             deadline: cadence::Deadline::new(Instant::now()),
         }
@@ -169,7 +167,7 @@ impl<'a> App<'a> {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ViewerError> {
-        if self.occluded || self.suspended {
+        if self.suspended || !self.content.host().visibility_allows_drawing() {
             return Ok(());
         }
         if let Some(renderer) = &mut self.renderer
@@ -287,17 +285,12 @@ impl ApplicationHandler<UserEvent> for App<'_> {
                     self.fail(event_loop, error);
                 }
             }
-            WindowEvent::Occluded(value) => {
-                self.occluded = value;
-                if !value {
-                    renderer
-                        .window
-                        .as_ref()
-                        .expect("windowed renderer")
-                        .request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => {
+            WindowEvent::Occluded(false) => renderer
+                .window
+                .as_ref()
+                .expect("windowed renderer")
+                .request_redraw(),
+            WindowEvent::RedrawRequested if !self.content.host().occluded => {
                 if let Err(error) = self.redraw(event_loop) {
                     self.fail(event_loop, error);
                 }
@@ -333,7 +326,10 @@ impl ApplicationHandler<UserEvent> for App<'_> {
             event_loop.exit();
             return;
         }
-        let active = !self.occluded && !self.suspended && renderer.viewport.is_some();
+        let host = self.content.host();
+        let active =
+            host.visibility_allows_drawing() && !self.suspended && renderer.viewport.is_some();
+        let occluded = host.occluded;
         let (redraw, flow) = cadence::schedule(
             self.content.cadence(),
             Instant::now(),
@@ -342,7 +338,12 @@ impl ApplicationHandler<UserEvent> for App<'_> {
             pending,
             renderer.frame_slot_free(),
         );
-        if redraw {
+        if redraw && occluded {
+            // The cadence must not depend on native redraw delivery for a hidden window.
+            if let Err(error) = self.redraw(event_loop) {
+                self.fail(event_loop, error);
+            }
+        } else if redraw {
             renderer
                 .window
                 .as_ref()

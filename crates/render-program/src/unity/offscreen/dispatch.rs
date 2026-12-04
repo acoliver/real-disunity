@@ -288,7 +288,7 @@ fn texture_binding(
         tracker.write_level(key, 0, layers)
     };
     let view = tracker.shared_view(key, range, version, Some(bound_dimension))?;
-    append_texture_uses(tracker, &view, (mips, layers), (access, usage), base, uses)?;
+    append_texture_uses(tracker, &view, (access, usage), base, uses)?;
     Ok(TextureBinding {
         binding: slot.binding,
         visibility: slot.visibility,
@@ -302,7 +302,6 @@ fn texture_binding(
 fn append_texture_uses(
     tracker: &Tracker,
     view: &CheckedView,
-    (mips, layers): (u32, u32),
     (access, usage): (AccessMode, UseKind),
     before: u32,
     uses: &mut Vec<ResourceUse>,
@@ -312,24 +311,60 @@ fn append_texture_uses(
         AccessMode::Write => uses.push(ResourceUse::write(view.clone(), usage)),
         AccessMode::ReadWrite => uses.push(ResourceUse::read_write(view.clone(), before, usage)),
         AccessMode::Read => {
-            for mip in 0..mips {
-                for layer in 0..layers {
-                    let version = tracker.cell(key, mip, layer);
-                    let range = TextureRange::single(mip, layer, view.range().aspect);
-                    let subresource = tracker.shared_view(
-                        key,
-                        range,
-                        version,
-                        Some(if layers == 1 {
-                            view.dimension()
-                        } else {
-                            wgpu::TextureViewDimension::D2
-                        }),
-                    )?;
-                    uses.push(ResourceUse::read(subresource, usage));
-                }
+            for (range, version) in read_runs(tracker, view) {
+                let subresource = if &range == view.range() {
+                    view.clone()
+                } else {
+                    let dimension = if range.layers == view.range().layers {
+                        view.dimension()
+                    } else if range.layers.len() == 1 {
+                        wgpu::TextureViewDimension::D2
+                    } else {
+                        wgpu::TextureViewDimension::D2Array
+                    };
+                    tracker.shared_view(key, range, version, Some(dimension))?
+                };
+                uses.push(ResourceUse::read(subresource, usage));
             }
         }
     }
     Ok(())
+}
+
+/// Partition the binding into layer runs, coalescing consecutive whole levels of one version.
+/// The shader still binds the original whole view, including for cubes with split face versions.
+fn read_runs(tracker: &Tracker, view: &CheckedView) -> Vec<(TextureRange, u32)> {
+    let bound = view.range();
+    let mut runs: Vec<(TextureRange, u32)> = Vec::new();
+    for mip in bound.mips.clone() {
+        let mut layer = bound.layers.start;
+        while layer < bound.layers.end {
+            let start = layer;
+            let version = tracker.cell(view.allocation(), mip, layer);
+            layer += 1;
+            while layer < bound.layers.end && tracker.cell(view.allocation(), mip, layer) == version
+            {
+                layer += 1;
+            }
+            let layers = start..layer;
+            if let Some((previous, previous_version)) = runs.last_mut()
+                && layers == bound.layers
+                && previous.layers == layers
+                && previous.mips.end == mip
+                && *previous_version == version
+            {
+                previous.mips.end += 1;
+            } else {
+                runs.push((
+                    TextureRange {
+                        mips: mip..mip + 1,
+                        layers,
+                        aspect: bound.aspect,
+                    },
+                    version,
+                ));
+            }
+        }
+    }
+    runs
 }

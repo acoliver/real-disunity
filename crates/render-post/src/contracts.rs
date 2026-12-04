@@ -22,6 +22,7 @@ mod operations;
 pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;
 mod registry;
+mod texture_hazards;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;
 #[cfg(debug_assertions)]

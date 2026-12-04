@@ -76,8 +76,8 @@ pub(super) struct ProgramEntry {
     pub(super) buffers: Vec<BufferTarget>,
     /// The sampler binding split from the texture at a set and binding.
     pub(super) samplers: HashMap<(u32, u32), u32>,
-    /// The names the shader gives its comparison samplers, by set and binding.
-    pub(super) comparison_names: HashMap<(u32, u32), String>,
+    /// The names the shader gives its samplers, by set and binding.
+    pub(super) sampler_names: HashMap<(u32, u32), String>,
     /// The vertex inputs the vertex stage declares, by location.
     pub(super) inputs: DeclaredInputs,
     /// The color locations the fragment stage writes.
@@ -360,7 +360,7 @@ impl Services<'_> {
         let mut textures = variant.vertex.texture_targets()?;
         textures.extend(variant.fragment.texture_targets()?);
         let samplers = sampler_pairs(variant);
-        let comparison_names = comparison_names(variant);
+        let sampler_names = sampler_names(variant);
         Ok(ProgramEntry {
             program,
             variant: variant.clone(),
@@ -369,7 +369,7 @@ impl Services<'_> {
             textures,
             buffers: [vertex_buffers, fragment_buffers].concat(),
             samplers,
-            comparison_names,
+            sampler_names,
             inputs: declared_inputs(&variant.vertex),
             color_outputs,
         })
@@ -556,16 +556,13 @@ impl Services<'_> {
     }
 }
 
-/// The names the variant's stages give their comparison samplers, by set and binding.
-fn comparison_names(variant: &Variant) -> HashMap<(u32, u32), String> {
+/// The names the variant's stages give their samplers, by set and binding.
+fn sampler_names(variant: &Variant) -> HashMap<(u32, u32), String> {
     [&variant.vertex, &variant.fragment]
         .into_iter()
         .flat_map(|stage| stage.resources().iter())
         .filter(|resource| {
-            matches!(
-                resource.ty,
-                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)
-            ) && !resource.name.is_empty()
+            matches!(resource.ty, wgpu::BindingType::Sampler(_)) && !resource.name.is_empty()
         })
         .map(|resource| ((resource.set, resource.binding), resource.name.clone()))
         .collect()

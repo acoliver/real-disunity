@@ -20,7 +20,7 @@ fn world_anchored_body_parallax_tracks_camera_translation() {
         scene_tests::render(&context, &anchored, 1.0).color,
         origin.color
     );
-    let view = SceneView::orthographic_with_up(
+    let view = SceneView::orthographic(
         CameraPose {
             eye_millimeters: [10_000, 0, 0],
             target_millimeters: [10_000, 1000, 0],

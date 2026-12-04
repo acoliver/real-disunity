@@ -204,32 +204,14 @@ impl Builder<'_> {
         output: (wgpu::TextureFormat, StageTarget),
     ) -> Stage {
         let name = STAGES[4];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(name),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some(name),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &self.constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(output.0.into())],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let pipeline = crate::fullscreen_pipeline::build(
+            self.device,
+            &self.module,
+            name,
+            name,
+            &self.constants,
+            &[Some(output.0.into())],
+        );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(name),
             layout: &pipeline.get_bind_group_layout(0),

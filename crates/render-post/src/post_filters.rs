@@ -307,32 +307,14 @@ impl<'a> Filters<'a> {
         view
     }
     fn pass(&mut self, p: FilterPass<'_>) {
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(p.entry),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some(p.entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: p.constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(p.format.into())],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let pipeline = crate::fullscreen_pipeline::build(
+            self.device,
+            &self.module,
+            p.entry,
+            p.entry,
+            p.constants,
+            &[Some(p.format.into())],
+        );
         let reads: Vec<Read<'_>> = std::iter::once(p.source).chain(p.lower).collect();
         let groups: Vec<_> = (0..scene_color::variants(&reads))
             .map(|variant| self.bind_group(&p, &pipeline, variant))

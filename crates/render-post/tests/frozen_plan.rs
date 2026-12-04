@@ -104,7 +104,6 @@ impl Rig {
                 entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
-                operations: &[],
             },
             &mut features,
         );

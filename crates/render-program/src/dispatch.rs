@@ -172,14 +172,7 @@ impl ProgramRuntime {
         &mut self,
         request: &ImportedDispatch<'_>,
     ) -> Result<PreparedDispatch, ProgramError> {
-        self.authority.check_device()?;
-        let limit = self.device.limits().max_compute_workgroups_per_dimension;
-        if request.groups.iter().any(|count| *count > limit) {
-            return Err(ProgramError::Workgroups {
-                groups: request.groups,
-                limit,
-            });
-        }
+        self.check_workgroups(request.groups)?;
         let pipeline = self.compute_pipeline(request.program)?;
         let groups = self.bind_groups_sharing(
             &request.program.gpu,
@@ -199,7 +192,16 @@ impl ProgramRuntime {
         })
     }
 
-    fn compute_pipeline(
+    pub(crate) fn check_workgroups(&self, groups: [u32; 3]) -> Result<(), ProgramError> {
+        self.authority.check_device()?;
+        let limit = self.device.limits().max_compute_workgroups_per_dimension;
+        if groups.iter().any(|count| *count > limit) {
+            return Err(ProgramError::Workgroups { groups, limit });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn compute_pipeline(
         &mut self,
         program: &ComputeProgram,
     ) -> Result<wgpu::ComputePipeline, ProgramError> {

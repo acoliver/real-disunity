@@ -24,6 +24,9 @@ impl CheckedSampler {
             kind,
         }
     }
+    pub fn sampler(&self) -> &wgpu::Sampler {
+        &self.sampler
+    }
     pub const fn kind(&self) -> wgpu::SamplerBindingType {
         self.kind
     }

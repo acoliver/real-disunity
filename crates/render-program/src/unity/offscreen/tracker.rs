@@ -40,6 +40,8 @@ pub(super) struct Tracker {
     lease: FrameLease,
     textures: HashMap<TextureId, Imported>,
     primaries: HashMap<TextureId, wgpu::Texture>,
+    allocations: HashMap<wgpu::Texture, AllocationKey>,
+    buffer_versions: HashMap<AllocationKey, u32>,
     cells: BTreeMap<(AllocationKey, u32, u32), u32>,
     counters: BTreeMap<AllocationKey, u32>,
     buffers: HashMap<wgpu::Buffer, AllocationKey>,
@@ -53,6 +55,8 @@ impl Tracker {
             lease,
             textures: HashMap::new(),
             primaries: HashMap::new(),
+            allocations: HashMap::new(),
+            buffer_versions: HashMap::new(),
             cells: BTreeMap::new(),
             counters: BTreeMap::new(),
             buffers: HashMap::new(),
@@ -95,12 +99,12 @@ impl Tracker {
         if let Some(imported) = self.textures.get(&id) {
             return Ok(*imported);
         }
-        let mut import = |texture: &wgpu::Texture| {
-            self.registry
-                .import_leased(texture, &self.lease, Semantic::Unspecified, Some(0))
-        };
-        let color_key = color.map(&mut import).transpose()?;
-        let depth_key = depth.map(&mut import).transpose()?;
+        let color_key = color
+            .map(|texture| self.import_backing(texture))
+            .transpose()?;
+        let depth_key = depth
+            .map(|texture| self.import_backing(texture))
+            .transpose()?;
         let (Some(primary), Some(texture)) = (color_key.or(depth_key), color.or(depth)) else {
             return Err(ContractError::Pipeline);
         };
@@ -124,6 +128,28 @@ impl Tracker {
         Ok(imported)
     }
 
+    pub(super) fn import_backing(
+        &mut self,
+        texture: &wgpu::Texture,
+    ) -> Result<AllocationKey, ContractError> {
+        if let Some(key) = self.allocations.get(texture) {
+            return Ok(*key);
+        }
+        let key =
+            self.registry
+                .import_leased(texture, &self.lease, Semantic::Unspecified, Some(0))?;
+        self.allocations.insert(texture.clone(), key);
+        Ok(key)
+    }
+
+    pub(super) fn buffer_version(&self, key: AllocationKey) -> u32 {
+        self.buffer_versions.get(&key).copied().unwrap_or_default()
+    }
+
+    pub(super) fn write_buffer(&mut self, key: AllocationKey, version: u32) {
+        self.buffer_versions.insert(key, version);
+    }
+
     /// A buffer of the runtime, imported once. `initial` is the version its contents already
     /// have, or `None` for a buffer the frame writes first.
     pub(super) fn import_buffer(
@@ -133,10 +159,16 @@ impl Tracker {
         initial: Option<u32>,
     ) -> Result<AllocationKey, ContractError> {
         if let Some(key) = self.buffers.get(buffer) {
+            if lifetime == ResourceLifetime::PersistentMutable {
+                self.registry.upgrade_buffer_lifetime(*key, lifetime)?;
+            }
             return Ok(*key);
         }
         let key = self.registry.import_buffer(buffer, lifetime, initial)?;
         self.buffers.insert(buffer.clone(), key);
+        if let Some(version) = initial {
+            self.write_buffer(key, version);
+        }
         Ok(key)
     }
 
@@ -168,7 +200,7 @@ impl Tracker {
 
     /// The view of `range` at `version`, made once for the build and shared by every draw that
     /// binds it. A `dimension` of `None` is the registry's choice for the range.
-    fn shared_view(
+    pub(super) fn shared_view(
         &self,
         key: AllocationKey,
         range: TextureRange,

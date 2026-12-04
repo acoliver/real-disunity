@@ -123,7 +123,7 @@ impl TerrainCaster {
         let frame = ExternalSet {
             set: 0,
             layout: self.frame.clone(),
-            bindings: crate::terrain::program::frame_bindings(),
+            bindings: crate::terrain::program::frame_bindings(&self.device.limits()),
         };
         let program = runtime.vertex_only_program_in(&vertex, &[frame])?;
         runtime.prepare_pipeline(

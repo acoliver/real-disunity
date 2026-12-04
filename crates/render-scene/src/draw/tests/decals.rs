@@ -654,3 +654,5 @@ fn decal_coverage_grid_keeps_mesh_and_terrain_pixels_identical_to_visiting_every
         );
     }
 }
+
+mod shapes;

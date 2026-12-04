@@ -422,7 +422,7 @@ fn start_window(
     // Installed before the scene loads: a script may read a render texture back while it does.
     // The screen is the window's size from the start, so a script that draws into it while the
     // scene loads draws into a screen of that size.
-    gpu.install(&mut host)?;
+    gpu.install(&mut host, true)?;
     gpu.set_screen(Some(window.size));
     host.run_slice(&prepared.request)?;
     // The first frame's lights decide whether the viewer starts with shadows, which it cannot

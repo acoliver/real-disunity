@@ -296,7 +296,7 @@ fn the_headless_device_takes_the_budget_the_chooser_gives_its_adapter() {
 /// yellow in its first two updates: the one while the scene loads and the first the host advances.
 fn play_screen_fixture(gpu: &PlayerGpu, frames: u64) {
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -361,7 +361,7 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
     let gpu = PlayerGpu::headless(data.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -432,7 +432,7 @@ fn window_player(size: [u32; 2]) -> (SharedGpu, SubmissionAuthority, PlayerGpu, 
 /// Boots the screen fixture on `gpu`, as `play_screen_fixture` does, and advances its first update.
 fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -738,7 +738,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let gpu = PlayerGpu::headless(data.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();

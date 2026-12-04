@@ -4,6 +4,14 @@
 use crate::{GpuFlush, HostError, MeshChannels, PlayerTexture, TextureSampler};
 
 impl GpuFlush<'_> {
+    /// Checks whether a player texture exists without copying its pixels.
+    pub fn has_player_texture(&self, identity: u64) -> Result<bool, HostError> {
+        let mut info = crate::native::DisunityTextureInfo::default();
+        let read = self.calls.texture;
+        self.check(unsafe { read(self.world, identity, &mut info, std::ptr::null_mut(), 0) })?;
+        Ok(info.present != 0)
+    }
+
     /// See [`crate::DisunityHost::mesh_channels_since`].
     pub fn mesh_channels_since(
         &self,

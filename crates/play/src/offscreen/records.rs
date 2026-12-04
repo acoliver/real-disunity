@@ -13,7 +13,7 @@ use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
 use super::ids;
 use super::pixels::{self, Wanted};
 use super::script::kind;
-use super::ui_authoring::UiSchedule;
+use super::ui_authoring::{UiBatch, UiSchedule, requests_canvas};
 use super::{AdaptProducerError, RequestedOutput};
 
 /// Pins one exact original work item before classifying what it could write.
@@ -72,6 +72,7 @@ impl Mapper<'_> {
         &mut self,
         producer: Option<ProducerSelection<'_>>,
         ui: Option<&UiFrame>,
+        batch: UiBatch<'_>,
     ) -> Result<(), String> {
         let selected = producer.and_then(|request| match pin_color(request, &self.snapshot.work) {
             Ok(selected) => {
@@ -83,16 +84,18 @@ impl Mapper<'_> {
                 None
             }
         });
-        let mut atlas = UiSchedule::new(ui);
+        let mut atlas = UiSchedule::new(ui, batch)?;
         for (index, work) in self.snapshot.work.iter().enumerate() {
-            if let OffscreenWork::DrawCameraUi { camera, subset } = work {
-                atlas.camera(self, *camera, *subset, index)?;
+            if let OffscreenWork::DrawCameraUi { camera, .. } = work {
+                if requests_canvas(work) {
+                    atlas.camera(self, *camera, index)?;
+                }
             } else {
                 let selected = selected.filter(|(ordinal, _)| *ordinal == index);
                 self.map_work(index, work, selected);
             }
         }
-        atlas.tail(self, self.snapshot.work.len())?;
+        atlas.finish(self, self.snapshot.work.len())?;
         let generated = self.mips_at_end();
         self.add_generated(generated);
         Ok(())

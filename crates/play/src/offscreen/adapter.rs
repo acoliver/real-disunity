@@ -199,13 +199,16 @@ impl OffscreenAdapter {
         live_targets.extend(screen.iter().copied());
         state.retain_render_textures(runtime, &live_targets);
         self.stamp_targets(
-            reclaim::named_targets(snapshot).into_iter().chain(screen),
+            reclaim::named_targets(snapshot)
+                .into_iter()
+                .chain(screen)
+                .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),
             &live_targets,
         );
         self.register_shaders(snapshot, state, &mut available, &mut notes);
         let mut meshes = named_meshes(snapshot);
         meshes.extend(work.ui.into_iter().flat_map(UiFrame::meshes));
-        let wanted = stored_textures(work);
+        let wanted = stored_textures(&work);
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes, &wanted);
@@ -355,7 +358,7 @@ fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {
 }
 
 /// The identities of the stored textures the snapshot's properties and records name.
-fn stored_textures(FrameWork { snapshot, ui }: FrameWork<'_>) -> BTreeSet<u64> {
+fn stored_textures(FrameWork { snapshot, ui, .. }: &FrameWork<'_>) -> BTreeSet<u64> {
     let mut found = BTreeSet::new();
     let mut note = |texture: &TextureRef| {
         if let TextureRef::Asset(identity) = texture {
@@ -380,7 +383,7 @@ fn stored_textures(FrameWork { snapshot, ui }: FrameWork<'_>) -> BTreeSet<u64> {
     for work in snapshot
         .work
         .iter()
-        .chain(ui.into_iter().flat_map(UiFrame::work))
+        .chain(ui.iter().flat_map(|frame| frame.work()))
     {
         match work {
             OffscreenWork::Blit { source, .. } | OffscreenWork::CopyTexture { source, .. } => {

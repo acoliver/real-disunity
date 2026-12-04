@@ -132,6 +132,7 @@ fn flush_atlas(
     let work = crate::offscreen::FrameWork {
         snapshot: &joined,
         ui: Some(frame),
+        batch: crate::offscreen::UiBatch::Whole,
     };
     let outcome = host.flush_work(work, &frame.assets(meshes)).unwrap();
     joined.work = vec![OffscreenWork::ReadPixels {
@@ -637,6 +638,7 @@ fn rejected_camera_placement(events: &[i32]) -> String {
     let work = crate::offscreen::FrameWork {
         snapshot: &snapshot,
         ui: Some(&frame),
+        batch: crate::offscreen::UiBatch::Whole,
     };
     let error = match host.flush_work(work, &frame.assets(&meshes)) {
         Ok(_) => panic!("camera {camera:?} must not draw without exactly one UGUI placement"),

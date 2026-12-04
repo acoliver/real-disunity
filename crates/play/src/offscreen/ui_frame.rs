@@ -120,6 +120,16 @@ impl UiFrame {
         self.work.values().flatten()
     }
 
+    pub(super) fn mesh_generations<'a>(
+        &'a self,
+        work: &'a [OffscreenWork],
+    ) -> impl Iterator<Item = u64> + 'a {
+        work.iter().filter_map(|work| match work {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(self.meshes[mesh].generation),
+            _ => None,
+        })
+    }
+
     pub(super) fn meshes(&self) -> impl Iterator<Item = u64> + '_ {
         self.meshes.keys().copied()
     }

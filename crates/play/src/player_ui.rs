@@ -38,7 +38,7 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
-    fn layers(self, plan: &UiPresentation) -> UiLayers {
+    pub(crate) fn layers(self, plan: &UiPresentation) -> UiLayers {
         plan.layers(self.size, self.max_texture)
     }
 }

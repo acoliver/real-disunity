@@ -4,18 +4,22 @@ use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{Adapted, Available, Mapper, Settings};
-use crate::offscreen::UiFrame;
+use crate::offscreen::{UiBatch, UiFrame};
 
 /// A host snapshot and the optional UI work authored while mapping it.
-#[derive(Clone, Copy)]
 pub(crate) struct FrameWork<'a> {
     pub(crate) snapshot: &'a GraphicsSnapshot,
     pub(crate) ui: Option<&'a UiFrame>,
+    pub(crate) batch: UiBatch<'a>,
 }
 
 impl<'a> From<&'a GraphicsSnapshot> for FrameWork<'a> {
     fn from(snapshot: &'a GraphicsSnapshot) -> Self {
-        Self { snapshot, ui: None }
+        Self {
+            snapshot,
+            ui: None,
+            batch: UiBatch::Whole,
+        }
     }
 }
 
@@ -65,7 +69,11 @@ pub fn adapt_probing(
 }
 
 pub(in crate::offscreen) fn adapt_snapshot(
-    FrameWork { snapshot, ui }: FrameWork<'_>,
+    FrameWork {
+        snapshot,
+        ui,
+        batch,
+    }: FrameWork<'_>,
     available: &Available,
     settings: &Settings,
     probe: bool,
@@ -81,7 +89,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
     if probe {
         mapper.probe_dispatch_targets();
     }
-    let ui_error = mapper.records(producer, ui).err();
+    let ui_error = mapper.records(producer, ui, batch).err();
     mapper.renderers();
     mapper.skinned_renderers();
     let mut adapted = mapper.finish();

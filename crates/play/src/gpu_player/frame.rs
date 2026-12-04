@@ -10,7 +10,7 @@ use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingI
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{
     Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork, ProducerDiagnostic,
-    Settling, UiFrame,
+    Settling, UiBatch, UiFrame,
 };
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
@@ -135,15 +135,16 @@ impl PlayerGpu {
         ui: Option<&UiFrame>,
         capture: Capture<'_>,
     ) -> Result<Option<BuiltOperations>, PlayError> {
+        let prior_ui = self.flushed_ui.take();
         let mut snapshot = host.graphics_snapshot()?;
         let host_work_count = snapshot.work.len();
         if let Some(ui) = ui {
             ui.register(&mut snapshot);
         }
-        self.ui_atlas.set(ui.map(UiFrame::atlas_size));
+        self.ui_atlas.set(None);
         self.begin(delivery);
         let reads = self.reads_due(delivery);
-        if snapshot.work.is_empty() && ui.is_none() {
+        if snapshot.work.is_empty() && ui.is_none() && !prior_ui.has_draws() {
             let mut report = self.report.borrow_mut();
             refuse(&reads, "the frame has no offscreen work").add_to(&mut report);
             // A flush earlier in the update may have drawn into the screen.
@@ -161,6 +162,7 @@ impl PlayerGpu {
         let work = FrameWork {
             snapshot: &snapshot,
             ui,
+            batch: UiBatch::Final(&prior_ui),
         };
         let built = match capture {
             Capture::None => self
@@ -183,6 +185,9 @@ impl PlayerGpu {
                 host_work_count,
             ),
         };
+        if built.is_ok() {
+            self.ui_atlas.set(ui.map(UiFrame::atlas_size));
+        }
         report.keep_traces(self.offscreen.borrow_mut().take_traces());
         let handed = self.process_build(
             &mut report,

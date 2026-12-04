@@ -12,6 +12,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly Camera[] _cameras = new Camera[2];
     private readonly RenderTexture[] _targets = [new(8, 8, 0), new(12, 12, 0)];
     private readonly RenderTexture[] _grabs = [new(8, 8, 0), new(12, 12, 0)];
+    private Texture2D _black = null!;
     private Material _sample = null!;
     private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
@@ -44,7 +45,10 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
             fixture.AddCanvas(camera, -29 + i * 16, i);
         }
         fixture.AddCanvas(null, 3, 2);
-        Shader.SetGlobalTexture(Grab, Texture2D.blackTexture);
+        fixture._black = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
+        fixture._black.SetPixel(0, 0, Color.black);
+        fixture._black.Apply(false, true);
+        Shader.SetGlobalTexture(Grab, fixture._black);
     }
 
     private void AddCanvas(Camera? camera, int x, int order)
@@ -115,7 +119,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         else
         {
             // There is no intervening raster work: the event itself must observe black.
-            commands.SetGlobalTexture(Grab, Texture2D.blackTexture);
+            commands.SetGlobalTexture(Grab, _black);
         }
         commands.SetRenderTarget(Screen);
         if (!resetBeforeUi)
@@ -134,7 +138,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
             commands.SetRenderTarget(Screen);
             commands.EnableScissorRect(new Rect(4, 4, 8, 8));
         }
-        commands.SetGlobalTexture(Grab, Texture2D.blackTexture);
+        commands.SetGlobalTexture(Grab, _black);
         commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
         commands.DisableScissorRect();
         context.ExecuteCommandBuffer(commands);

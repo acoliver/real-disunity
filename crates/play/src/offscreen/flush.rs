@@ -537,7 +537,7 @@ impl OffscreenHost {
         self.flush_work(snapshot.into(), assets)
     }
 
-    pub(super) fn flush_work(
+    pub(crate) fn flush_work(
         &mut self,
         work: FrameWork<'_>,
         assets: &dyn Assets,

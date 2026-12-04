@@ -21,6 +21,9 @@ type Trampoline = unsafe extern "C" fn(u64, u64, *mut u8, u32, *mut u32) -> R;
 
 /// The engine functions a flush calls, resolved once from the image the host retains.
 pub(crate) struct Calls {
+    pub(crate) prepare: crate::presentation::Prepare,
+    pub(crate) ui_count: crate::presentation_ui::Count,
+    pub(crate) ui_draw: crate::presentation_ui::Draw,
     pub(crate) snapshot: crate::graphics_snapshot::SnapshotCall,
     pub(crate) shader:
         unsafe extern "C" fn(u64, u64, *mut native::DisunityShaderInfo, *mut u8) -> R,
@@ -63,6 +66,9 @@ pub(crate) fn symbol<T: Copy>(library: &Library, name: &'static [u8]) -> Result<
 impl Calls {
     fn load(library: &Library) -> Result<Self, HostError> {
         Ok(Self {
+            prepare: symbol(library, b"disunity_presentation_prepare\0")?,
+            ui_count: symbol(library, b"disunity_presentation_ui_count\0")?,
+            ui_draw: symbol(library, b"disunity_presentation_ui_draw\0")?,
             snapshot: symbol(library, b"disunity_graphics_snapshot\0")?,
             shader: symbol(library, b"disunity_shader_read\0")?,
             material: symbol(library, b"disunity_material_read\0")?,

@@ -200,6 +200,7 @@ pub use supplied::SuppliedGlobal;
 pub use supplied::supplied_line;
 pub use trace::Phases;
 pub use trace::WorkTrace;
+pub(crate) use ui_authoring::{UiBatch, UiProgress, requests_canvas};
 pub use ui_frame::UiAssets;
 pub use ui_frame::UiFrame;
 pub use ui_frame::atlas_id;

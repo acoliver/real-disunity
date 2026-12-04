@@ -58,6 +58,7 @@ fn quad(material: Option<UiMaterial>, texture: Option<UiTexture>, rect: [f32; 4]
         ],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),

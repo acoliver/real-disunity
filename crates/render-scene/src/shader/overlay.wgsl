@@ -12,6 +12,7 @@ struct UiDistanceStyle {
     mode: u32,
     // Nonzero when the texture holds colour multiplied by its alpha, as a layer atlas does.
     premultiplied: u32,
+    desaturation: f32,
     effect: vec4<f32>,
 }
 @group(2) @binding(0) var<uniform> ui_distance: UiDistanceStyle;
@@ -72,6 +73,8 @@ fn fs_ui_overlay(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     if ui_distance.mode != 0u {
         colour = distance_colour(sample.a, input.tint, gx, gy);
     }
+    let luminance = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    colour = vec4<f32>(mix(colour.rgb, vec3<f32>(luminance), ui_distance.desaturation), colour.a);
     UI_DEPTH_TEST
     return colour;
 }

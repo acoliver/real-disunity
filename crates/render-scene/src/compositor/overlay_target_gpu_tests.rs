@@ -86,6 +86,7 @@ fn draw_with_color(
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
         corner_colors,
         extra_uv: Default::default(),
         distance_field: None,

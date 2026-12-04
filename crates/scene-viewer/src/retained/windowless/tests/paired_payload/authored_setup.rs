@@ -123,8 +123,9 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
-        distance_field: None,
+        desaturation: 0.,
         corner_colors: None,
+
         extra_uv: Default::default(),
         texture: None,
         material,

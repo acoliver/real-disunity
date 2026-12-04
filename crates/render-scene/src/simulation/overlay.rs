@@ -302,6 +302,7 @@ fn dynamic_quad(draw: &UiDraw, texture: Option<usize>) -> DynamicQuad {
         corners: Some(draw.corners),
         uv_rect: draw.uv_rect,
         tint: draw.color,
+        desaturation: draw.desaturation,
         corner_colors: draw.corner_colors,
         distance_field: draw.distance_field,
         texture,

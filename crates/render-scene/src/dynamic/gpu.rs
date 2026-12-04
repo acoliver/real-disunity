@@ -659,7 +659,13 @@ impl QuadDraw {
         });
         let distance_upload = bindings.overlay_layout.map(|_| {
             let premultiplied = quad.texture.is_some() && quad.texture == bindings.layer;
-            super::distance::upload(device, queue, quad.distance_field, premultiplied)
+            super::distance::upload(
+                device,
+                queue,
+                quad.distance_field,
+                premultiplied,
+                quad.desaturation,
+            )
         });
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         let vertex_uv_bytes = project_vertex_uvs(&vertices);

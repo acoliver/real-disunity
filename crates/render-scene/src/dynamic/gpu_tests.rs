@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(target_os = "linux")]
 use crate::compositor::overlay_trace::OverlayGeometryCreation;
 
 #[test]
@@ -24,6 +25,7 @@ fn corner_colours_split_shared_geometry_groups() {
     ));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn overlay_geometry_creation_projects_original_positions_and_preserves_modulation_uploads() {
     let quad = DynamicQuad {

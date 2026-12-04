@@ -215,6 +215,7 @@ impl<'fonts> UiDrawList<'fonts> {
             corners,
             uv_rect,
             color: self.effective(color),
+            desaturation: 0.,
             extra_uv: [UiExtraUv::default(); 4],
             corner_colors: None,
             distance_field: None,

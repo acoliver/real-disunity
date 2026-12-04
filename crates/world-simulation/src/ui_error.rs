@@ -6,6 +6,8 @@ pub struct FontId(pub(crate) u32);
 pub enum UiError {
     #[error("invalid linear RGBA colour or alpha")]
     InvalidColor,
+    #[error("UI desaturation is outside 0..=1")]
+    InvalidDesaturation,
     #[error("invalid image source, insets or tile scale")]
     InvalidImage,
     #[error("draw-list expanded vertex budget exceeded")]

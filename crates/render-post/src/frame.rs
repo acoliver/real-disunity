@@ -276,6 +276,39 @@ pub(crate) fn validate_products(
     if let Some(entry) = entries.repeated() {
         return Err(FrameError::DuplicatePass(entry));
     }
+    validate_requested_effects(requested, features)?;
+    if let Some(entry) = entries.unauthored() {
+        return Err(FrameError::MissingPass(entry));
+    }
+    let outputs = GroupOutputs::new(passes, operations);
+    let mut produced = initial_products(views, &outputs)?;
+    let mut attachments = Vec::new();
+    let mut native_outputs = native_outputs.iter().peekable();
+    for (index, pass) in passes.iter().enumerate() {
+        outputs.refuse_writes(pass)?;
+        produced.extend(outputs.left_before(index));
+        while let Some(&(_, resource, product)) = native_outputs.next_if(|(at, _, _)| *at == index)
+        {
+            produced.insert(resource, product);
+        }
+        if let Some(compute) = &pass.compute {
+            compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
+            continue;
+        }
+        validate_raster_products(
+            pass,
+            entries.of_pass(index),
+            &mut attachments,
+            &mut produced,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_requested_effects(
+    requested: &[&'static str],
+    features: &[FeatureDeclaration],
+) -> Result<(), FrameError> {
     for effect in requested {
         if !features
             .iter()
@@ -284,10 +317,13 @@ pub(crate) fn validate_products(
             return Err(FrameError::UnsupportedEffect(effect));
         }
     }
-    if let Some(entry) = entries.unauthored() {
-        return Err(FrameError::MissingPass(entry));
-    }
-    let outputs = GroupOutputs::new(passes, operations);
+    Ok(())
+}
+
+fn initial_products(
+    views: &[AttachmentView],
+    outputs: &GroupOutputs,
+) -> Result<Produced, FrameError> {
     if let Some(view) = views
         .iter()
         .find(|view| view.prepared && outputs.writes(view.resource()))
@@ -313,33 +349,28 @@ pub(crate) fn validate_products(
                 )
             }),
     );
-    let mut attachments = Vec::new();
-    let mut native_outputs = native_outputs.iter().peekable();
-    for (index, pass) in passes.iter().enumerate() {
-        outputs.refuse_writes(pass)?;
-        produced.extend(outputs.left_before(index));
-        while let Some(&(_, resource, product)) = native_outputs.next_if(|(at, _, _)| *at == index)
-        {
-            produced.insert(resource, product);
-        }
-        if let Some(compute) = &pass.compute {
-            compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
-            continue;
-        }
-        attachments.clear();
-        attachments.extend(
-            pass.color
-                .iter()
-                .chain(&pass.additional_colors)
-                .chain(&pass.depth),
-        );
-        validate_attachments(pass, &attachments, &produced)?;
-        for feature in entries.of_pass(index) {
-            validate_feature(pass, feature, &attachments, &produced)?;
-        }
-        for attachment in &attachments {
-            produced.insert(attachment.resource, Product::of(attachment));
-        }
+    Ok(produced)
+}
+
+fn validate_raster_products<'a>(
+    pass: &'a PassDeclaration,
+    features: impl Iterator<Item = &'a FeaturePass>,
+    attachments: &mut Vec<&'a AttachmentDeclaration>,
+    produced: &mut Produced,
+) -> Result<(), FrameError> {
+    attachments.clear();
+    attachments.extend(
+        pass.color
+            .iter()
+            .chain(&pass.additional_colors)
+            .chain(&pass.depth),
+    );
+    validate_attachments(pass, attachments, produced)?;
+    for feature in features {
+        validate_feature(pass, feature, attachments, produced)?;
+    }
+    for attachment in attachments.iter() {
+        produced.insert(attachment.resource, Product::of(attachment));
     }
     Ok(())
 }

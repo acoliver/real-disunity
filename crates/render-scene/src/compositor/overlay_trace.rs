@@ -48,7 +48,7 @@ pub struct SamplerCreation {
 /// The effective bindings and command of one emitted draw. Texture/view are the actual selected
 /// g1/b1 pair, sampler is the actual g1/b6 handle, and `distance_group` is the bound g2 group.
 /// `vertex_uv_bytes` projects bytes 24..32 from each 56-byte vertex in the exact bound slot-0
-/// buffer; `distance_uniform_bytes` is the exact 32-byte upload backing g2/b0. Sampler creation is
+/// buffer; `distance_uniform_bytes` is the exact 48-byte upload backing g2/b0. Sampler creation is
 /// the immutable descriptor provenance captured at creation. wgpu provides no resource readback.
 #[derive(Debug)]
 pub struct Draw {

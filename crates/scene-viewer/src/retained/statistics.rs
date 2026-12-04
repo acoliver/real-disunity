@@ -9,7 +9,7 @@ pub use worldrunner_render_scene::draw::{
 };
 pub use worldrunner_render_scene::texture::{TextureTierPolicy, TierChoice};
 
-/// The latest ordinary submission, available during `Presented` and subsequent updates.
+/// The latest ordinary submission, available during `Presented`, `RenderedOffscreen`, and subsequent updates.
 /// Captures and polls do not replace this snapshot. GPU completion is not implied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetainedFrameStatistics {

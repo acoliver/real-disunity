@@ -22,7 +22,12 @@ fn fixture(directory: &Path) -> std::path::PathBuf {
 @group(0) @binding(2) var image: texture_storage_2d<rgba8unorm, write>;
 @compute @workgroup_size(2, 2) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let marker = textureLoad(input, vec2<i32>(id.xy), 0);
-    let exact = all(marker == vec4<f32>(1., 0., 0., 1.));
+    // The draws overlap in column 1. Column 3 retains the clear.
+    let red = vec4<f32>(1., 0., 0., 1.);
+    let green = vec4<f32>(0., 1., 0., 1.);
+    let magenta = vec4<f32>(1., 0., 1., 1.);
+    let expected = select(select(green, magenta, id.x == 3u), red, id.x == 0u);
+    let exact = all(marker == expected);
     output[id.y * 4u + id.x] = select(0u, 37u, exact);
     textureStore(image, vec2<i32>(id.xy), vec4<f32>(0., f32(exact), 0., 1.));
 }",

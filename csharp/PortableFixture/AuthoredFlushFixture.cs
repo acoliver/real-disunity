@@ -20,7 +20,8 @@ internal static class AuthoredFlushFixture
         commands.ClearRenderTarget(false, true, new Color(1, 0, 1, 1));
         commands.SetGlobalVector("_Tint", new Vector4(1, 0, 0, 1));
         Draw(commands, mesh, material, 0.5f, -0.5f);
-        Draw(commands, mesh, material, 0.5f, 0.5f);
+        commands.SetGlobalVector("_Tint", new Vector4(0, 1, 0, 1));
+        Draw(commands, mesh, material, 0.5f, 0);
         Execute(commands);
 
         using var buffer = new ComputeBuffer(16, 4);

@@ -455,6 +455,23 @@ fn rgb24_gains_an_opaque_alpha_and_alpha8_becomes_white_with_that_alpha() {
 }
 
 #[test]
+fn game_shader_upload_keeps_signed_distance_alpha_texels_raw() {
+    let mut atlas = texture(1, true, vec![112, 120, 128, 136, 144]);
+    atlas.width = 5;
+    atlas.distance_spread = 7;
+
+    let uploaded = texture_of(TextureId(1), &atlas, None, false).unwrap();
+
+    assert_eq!(
+        uploaded.bytes,
+        [
+            255, 255, 255, 112, 255, 255, 255, 120, 255, 255, 255, 128, 255, 255, 255, 136, 255,
+            255, 255, 144,
+        ]
+    );
+}
+
+#[test]
 fn a_texture_in_a_format_the_host_cannot_read_or_cut_short_is_an_error() {
     assert!(texture_of(TextureId(1), &texture(27, false, vec![0; 16]), None, false).is_err());
     assert!(texture_of(TextureId(1), &texture(4, false, vec![0; 7]), None, false).is_err());

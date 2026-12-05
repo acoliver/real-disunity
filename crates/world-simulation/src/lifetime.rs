@@ -32,6 +32,8 @@ impl World {
             return Ok(());
         }
         let component = self.component(handle)?;
+        #[cfg(feature = "ui")]
+        let affects_canvas = component.desc.affects_canvas_membership();
         match component.desc {
             ComponentDesc::Transform(_) => {
                 return Err(WorldError::InvalidComponent(
@@ -76,6 +78,10 @@ impl World {
             | ComponentDesc::ParticleSystem
             | ComponentDesc::SortingGroup(_) => {}
         }
+        #[cfg(feature = "ui")]
+        if affects_canvas {
+            self.note_drawables_changed();
+        }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
         Ok(())
@@ -107,6 +113,13 @@ impl World {
         self.lifetime.delayed.remove(&object);
         let nodes = self.subtree(object)?;
         let components = self.owned_components(&nodes);
+        #[cfg(feature = "ui")]
+        if components.iter().any(|&handle| {
+            self.component(handle)
+                .is_ok_and(|component| component.desc.affects_canvas_membership())
+        }) {
+            self.note_drawables_changed();
+        }
         for &script in &components {
             if !self.lifetime.components.contains(&script) {
                 self.queue_script_cleanup(script);

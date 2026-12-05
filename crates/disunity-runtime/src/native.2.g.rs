@@ -1,6 +1,14 @@
 // Generated from disunity-ffi ABI definitions. Do not edit.
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshRange {
+    pub start: u32,
+    pub count: u32,
+    pub base_vertex: u32,
+    pub topology: u32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityFaceInfo {
     pub face_index: u32,
@@ -182,6 +190,8 @@ pub struct DisunityDrawBatch {
     pub tags_len: u32,
     pub layer: u32,
     pub list: u64,
+    pub split_visibility_mask: u32,
+    pub flags: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

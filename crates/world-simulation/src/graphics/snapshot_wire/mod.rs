@@ -14,6 +14,7 @@ mod codec;
 mod command_parts;
 mod context_parts;
 mod environment_parts;
+mod generated_parts;
 mod graphics_parts;
 mod light_parts;
 mod raster_parts;
@@ -33,7 +34,15 @@ use codec::{Reader, Wire, Writer};
 /// `skinned_not_drawn`, the count of skinned renderers the sets leave out. Version 20 added work kind 23,
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
 /// Version 23 added each renderer's rendering-layer mask.
-pub const WIRE_VERSION: u32 = 25;
+/// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
+/// Version 25 added the batch renderer layer and renderer-list handles.
+/// Version 26 carries the world origin of the sorting canvas with each leaf.
+/// Version 27 includes per-vertex normals in canvas geometry.
+/// Version 28 adds batch split masks and flags.
+/// Version 29 also carries indexed meshes for canvas and sprite renderers, using geometry tag 1
+/// for gamma-encoded colours and tag 2 for linear colours. Both carry component, sort origin,
+/// tint and indexed geometry.
+pub const WIRE_VERSION: u32 = 29;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 
@@ -68,6 +77,8 @@ pub enum WireError {
     AllocationFailed,
     #[error("a renderer set names the renderer {0}, which the snapshot does not list")]
     RendererOutOfRange(u32),
+    #[error("invalid indexed generated geometry")]
+    InvalidGeneratedGeometry,
 }
 
 /// Encodes a snapshot.

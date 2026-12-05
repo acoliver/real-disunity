@@ -70,6 +70,6 @@ pub(in crate::offscreen) fn adapt_snapshot(
     }
     mapper.records(producer, ui);
     mapper.renderers();
-    mapper.skinned_renderers();
+    mapper.omitted_renderers();
     mapper.finish()
 }

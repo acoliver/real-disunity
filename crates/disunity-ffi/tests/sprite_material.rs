@@ -88,3 +88,65 @@ fn fixture() -> (u64, u64, u64) {
         (world, renderer, light)
     }
 }
+
+#[test]
+fn authored_sprite_settings_round_trip_and_reject_invalid_materials() {
+    use worldrunner_disunity_ffi::graphics::*;
+    let (world, renderer, _) = fixture();
+    unsafe {
+        let (mut shader, mut material) = (0, 0);
+        assert_eq!(
+            disunity_shader_create(world, b"Sprite".as_ptr(), 6, &mut shader).code,
+            0
+        );
+        assert_eq!(
+            disunity_material_create(world, shader, &mut material).code,
+            0
+        );
+        let mut value = DisunitySprite::default();
+        assert_eq!(disunity_sprite_read(world, renderer, &mut value).code, 0);
+        assert_eq!(value.rendering_layer_mask, 1);
+        value.material = material;
+        value.draw_mode = 2;
+        value.rendering_layer_mask = 0x8000_0000;
+        value.force_rendering_off = 1;
+        value.placement = 1;
+        value.original_width = 4.;
+        value.original_height = 6.;
+        value.trim_x = 2.;
+        value.trim_y = 3.;
+        assert_eq!(disunity_sprite_write(world, renderer, &value).code, 0);
+        let mut invalid = value;
+        invalid.material = u64::MAX;
+        assert_ne!(disunity_sprite_write(world, renderer, &invalid).code, 0);
+        let mut read = DisunitySprite::default();
+        assert_eq!(disunity_sprite_read(world, renderer, &mut read).code, 0);
+        assert_eq!(
+            (
+                read.material,
+                read.draw_mode,
+                read.rendering_layer_mask,
+                read.force_rendering_off
+            ),
+            (material, 2, 0x8000_0000, 1)
+        );
+        assert_eq!(read.placement, 1);
+        assert_eq!(
+            [
+                read.original_width,
+                read.original_height,
+                read.trim_x,
+                read.trim_y
+            ]
+            .map(f32::to_bits),
+            [4_f32, 6., 2., 3.].map(f32::to_bits)
+        );
+        assert_eq!(
+            [read.w, read.h].map(f32::to_bits),
+            [1_f32; 2].map(f32::to_bits),
+            "stock texture rectangle stays intact"
+        );
+        assert_eq!(read.lighting, 1);
+        assert_eq!(disunity_world_destroy(world).code, 0);
+    }
+}

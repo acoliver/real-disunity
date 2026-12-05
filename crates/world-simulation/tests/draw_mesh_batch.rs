@@ -50,6 +50,8 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
         ],
         visible: vec![2, 0, 1],
         pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+        split_visibility_mask: 3,
+        flags: 7,
     }
 }
 

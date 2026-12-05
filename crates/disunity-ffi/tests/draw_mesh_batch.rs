@@ -98,6 +98,8 @@ fn description(buffer: u64, material: u64) -> DisunityDrawBatch {
         tags_len: TAGS.len() as u32,
         layer: 17,
         list: 0,
+        split_visibility_mask: 3,
+        flags: 2,
     }
 }
 
@@ -168,6 +170,8 @@ fn every_field_reaches_the_frame_as_one_batch_draw() {
                 ],
                 visible: vec![2, 0, 1],
                 pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+                split_visibility_mask: 3,
+                flags: 2,
             },
         }
     );

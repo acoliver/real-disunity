@@ -45,6 +45,8 @@ mod sorting_group;
 mod spatial;
 pub mod tilemap;
 mod ui_error;
+#[path = "ui/geometry.rs"]
+mod ui_geometry;
 pub use ui_error::{FontId, UiError};
 #[cfg(feature = "ui")]
 pub mod ui;

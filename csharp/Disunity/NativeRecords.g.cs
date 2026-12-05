@@ -96,7 +96,7 @@ namespace Disunity.Native
     /// <summary>
     ///  One mesh vertex: its position in the element's local space, its first texture coordinate
     ///  (`u`, `v`, then the third and fourth components `uv0_z` and `uv0_w`), the four components of
-    ///  its second texture coordinate (`uv1_*`; zeros for a mesh without one) and its colour.
+    ///  its second texture coordinate (`uv1_*`; zeros for a mesh without one) its colour and its local-space normal.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityUiVertex
@@ -116,6 +116,9 @@ namespace Disunity.Native
         public float uv1_y;
         public float uv1_z;
         public float uv1_w;
+        public float normal_x;
+        public float normal_y;
+        public float normal_z;
     }
 
     /// <summary>
@@ -283,6 +286,15 @@ namespace Disunity.Native
         public int sorting_layer;
         public int sorting_order;
         public uint lighting;
+        public ulong material;
+        public uint rendering_layer_mask;
+        public uint draw_mode;
+        public uint force_rendering_off;
+        public uint placement;
+        public float original_width;
+        public float original_height;
+        public float trim_x;
+        public float trim_y;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -695,53 +707,6 @@ namespace Disunity.Native
         public int x;
         public int y;
         public uint tile;
-    }
-
-    /// <summary>
-    ///  A stored texture's description. `format` is the engine's `TextureFormat` value. `present` is
-    ///  zero when a read names an identity nothing stored. `distance_spread` is the spread in texels of
-    ///  the signed distance fields in an `Alpha8` atlas (0.5 at a glyph's edge, `1 / (2 * spread)` per
-    ///  texel), or zero.
-    ///
-    ///  `dimension` is the texture's `TextureDimension`, the code a shader declares for a property:
-    ///  2 for a 2D texture, 3 for a 3D texture, 4 for a cube and 5 for a 2D array. Every writer states
-    ///  it; any other value, zero included, is refused, and the record reads back with the value it was
-    ///  stored with.
-    ///
-    ///  `depth` counts the layers that make up the texture: the layers of a 2D array, the six faces
-    ///  of a cube and the slices of a 3D texture. A 2D texture has 0 or 1. `bytes` holds the layers one
-    ///  after another, each as long as the others and each holding its own mip chain, so `length` is a
-    ///  whole multiple of `depth`. A 3D texture's `bytes` are its mip levels one after another, each
-    ///  level holding its slices one after another and having half the width, height and depth of the
-    ///  one before (at least one), so only a 3D texture of one level has a `length` that is a whole
-    ///  multiple of `depth`. A texture of layers (an array, a cube or a 3D texture) states its
-    ///  `graphics_format`, the engine's `GraphicsFormat` value, because its layers need not have a
-    ///  `TextureFormat`; a 2D texture's `graphics_format` is carried and not read. The host draws
-    ///  all four shapes. `reserved` is zero.
-    /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityTextureInfo
-    {
-        public ulong identity;
-        /// <summary>
-        ///  Starts at 1 and rises by one each time the identity is stored again.
-        /// </summary>
-        public ulong generation;
-        public uint format;
-        public uint width;
-        public uint height;
-        public uint mips;
-        /// <summary>
-        ///  Nonzero when the texels are linear data rather than sRGB colour.
-        /// </summary>
-        public uint linear;
-        public uint length;
-        public uint present;
-        public uint distance_spread;
-        public uint depth;
-        public uint graphics_format;
-        public uint dimension;
-        public uint reserved;
     }
 
 }

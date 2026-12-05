@@ -758,6 +758,17 @@ impl PlayerGpu {
             .ok()
     }
 
+    #[cfg(test)]
+    pub(crate) fn capture_camera_target(&self, frame: u64) -> crate::Capture {
+        let image = self.offscreen.borrow_mut().read_screen(frame).unwrap();
+        crate::Capture {
+            frame: image.frame,
+            width: image.width,
+            height: image.height,
+            pixels: image.rgba,
+        }
+    }
+
     /// The texture the UI frame's runs were drawn into, which the viewer's overlay shows. `None`
     /// until a frame with runs made it, after a frame without any, and while it is not the size
     /// of the atlas that frame planned: a resize or a plan that needs a larger atlas makes the

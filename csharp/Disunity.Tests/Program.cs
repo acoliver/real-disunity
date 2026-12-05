@@ -210,7 +210,7 @@ CheckImport("disunity_presentation_ui_draw", u64, u32, AbiType("DisunityUiDraw")
 CheckImport("disunity_presentation_ui_coverage", u64, u32, AbiType("DisunityCoverage").MakePointerType(), bytes, u32);
 CheckImport("disunity_texture_store", u64, u64, AbiType("DisunityTextureInfo").MakePointerType(), bytes, u32);
 CheckImport("disunity_canvas_renderer_geometry_write", u64, u64, AbiType("DisunityUiVertex").MakePointerType(), u32, u32.MakePointerType(), u32);
-CheckImport("disunity_canvas_renderer_texture_write", u64, u64, u64, u32);
+CheckImport("disunity_canvas_renderer_texture_write", u64, u64, u64, u32, u64, u32);
 CheckImport("disunity_canvas_renderer_geometry_read", u64, u64, AbiType("DisunityUiGraphicInfo").MakePointerType(), AbiType("DisunityUiVertex").MakePointerType(), u32);
 CheckImport("disunity_texture_read", u64, u64, AbiType("DisunityTextureInfo").MakePointerType(), bytes, u32);
 var meshInfo = AbiType("DisunityMeshInfo").MakePointerType();
@@ -374,8 +374,20 @@ if (args is ["screen-identity"])
     ScreenTests.Run();
     return;
 }
-if (args.Length != 1) { throw new ArgumentException("explicit native library path required"); }
+if (args is ["player-scene-sprites", var nativeLibrary])
+{
+    DisunityHost.ConfigureNativeLibrary(nativeLibrary);
+    PlayerSceneSpriteTests.Run();
+    return;
+}
+if (args.Length != 1 && args is not [_, "brg-split-visibility"])
+    throw new ArgumentException("explicit native library path required");
 DisunityHost.ConfigureNativeLibrary(args[0]);
+if (args is [_, "brg-split-visibility"])
+{
+    BatchRendererGroupDrawTests.Run();
+    return;
+}
 AbiRevisionTests.RunAgainstNative();
 MathTests.Run();
 MathGeometryTests.Run();

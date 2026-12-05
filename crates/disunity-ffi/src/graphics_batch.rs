@@ -9,7 +9,7 @@ use worldrunner_world_simulation::graphics::{
 /// The fields of a batch draw. `metadata_count` names are at the call's `names` pointer
 /// (`names_len` bytes of UTF-8 names joined by zero bytes) with one word each at `words`;
 /// `visible_count` instance indexes are at `visible`. `tags_len` bytes at `tags` are the pass
-/// tags (`LightMode` values) joined by zero bytes, and a record that has them has pass -1.
+/// tags (`LightMode` values) joined by zero bytes, and a record that has them has pass -1. The split mask and flags are copied to the draw record.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityDrawBatch {
@@ -26,6 +26,8 @@ pub struct DisunityDrawBatch {
     pub tags_len: u32,
     pub layer: u32,
     pub list: u64,
+    pub split_visibility_mask: u32,
+    pub flags: u32,
 }
 
 /// The pointers of a call, which `count` elements each must be readable for.
@@ -151,6 +153,8 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_batch(
                 pass_tags,
                 layer: batch.layer,
                 list: batch.list,
+                split_visibility_mask: batch.split_visibility_mask,
+                flags: batch.flags,
             },
         })?;
         Ok(())

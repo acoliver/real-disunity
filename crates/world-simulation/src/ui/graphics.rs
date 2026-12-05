@@ -167,7 +167,7 @@ pub(super) fn root_canvases(
 }
 
 /// Each object's place in a depth-first walk of the hierarchy.
-fn hierarchy_order(world: &World) -> Result<BTreeMap<ObjectHandle, usize>, WorldError> {
+pub(super) fn hierarchy_order(world: &World) -> Result<BTreeMap<ObjectHandle, usize>, WorldError> {
     let mut order = BTreeMap::new();
     for object in world.published_objects() {
         if world.parent(object)?.is_some() {

@@ -2,7 +2,7 @@
 //! snapshot onto an [`OffscreenFrame`](worldrunner_render_program::unity::offscreen::frame::OffscreenFrame) and builds the frame's operations.
 //!
 //! Shaders, meshes and stored textures are registered with the [`OffscreenState`] once and again
-//! when they change. A shader is registered again when its world shader's source changes, and a
+//! when they change. A shader is registered again when its world shader changes, and a
 //! mesh or texture when the managed engine's generation of it rises.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ use worldrunner_render_program::unity::offscreen::{
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, OffscreenWork, PropertyValue, RendererView, ShaderId as WorldShaderId,
-    ShaderSource, TextureRef,
+    TextureRef, WorldShader,
 };
 
 use super::FrameWork;
@@ -32,7 +32,7 @@ use super::frame::{
 };
 use super::ids;
 use super::script::temporary_ids;
-use super::shaders::{ShaderLoader, ShaderSupply};
+use super::shaders::{ShaderLoader, ShaderSupply, load_world_shader};
 use super::stand_ins::StandInReason;
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
@@ -60,8 +60,9 @@ pub(crate) use terminal::{BuiltOperations, ProducerDiagnostic, build_terminal};
 pub struct OffscreenAdapter {
     supply: Box<dyn ShaderSupply>,
     settings: Settings,
-    shaders: BTreeMap<WorldShaderId, (ShaderSource, ShaderInfo)>,
+    shaders: BTreeMap<WorldShaderId, (WorldShader, ShaderInfo)>,
     meshes: BTreeMap<u64, Stored>,
+    generated_ids: meshes::GeneratedIds,
     /// The box of each uploaded mesh's vertices.
     bounds: BTreeMap<u64, Bounds>,
     /// The index count of each sub-mesh of each uploaded mesh, by range number.
@@ -113,6 +114,7 @@ impl OffscreenAdapter {
             settings,
             shaders: BTreeMap::new(),
             meshes: BTreeMap::new(),
+            generated_ids: meshes::GeneratedIds::default(),
             bounds: BTreeMap::new(),
             sub_meshes: BTreeMap::new(),
             textures: BTreeMap::new(),
@@ -219,12 +221,13 @@ impl OffscreenAdapter {
             &live_targets,
         );
         self.register_shaders(snapshot, gpu.state, &mut available, &mut notes);
-        let meshes = named_meshes(snapshot);
+        let meshes = self.named_meshes(snapshot, &mut available, &mut notes);
         let wanted = stored_textures(snapshot);
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
-        self.stamp(&meshes, &wanted);
+        self.stamp(&meshes.ids, &wanted);
         self.register_meshes(meshes, assets, gpu, &mut notes, settling);
+        self.generated_ids.retain_uploaded(&self.meshes);
         self.register_defaults(gpu.state, gpu.runtime, &mut notes);
         self.register_textures(&wanted, assets, gpu, &mut notes, settling);
         self.available_assets(&mut available, &wanted);
@@ -286,17 +289,17 @@ impl OffscreenAdapter {
         notes: &mut Report,
     ) {
         for (id, shader) in &snapshot.shaders {
-            let Some(source) = &shader.source else {
-                notes.count("shader:NoSource");
-                continue;
-            };
             if let Some((held, info)) = self.shaders.get(id)
-                && held == source
+                && held == shader
             {
                 available.shaders.insert(*id, info.clone());
                 continue;
             }
-            match self.supply.load(source) {
+            let Some(loaded) = load_world_shader(&mut *self.supply, shader) else {
+                notes.count("shader:NoSource");
+                continue;
+            };
+            match loaded {
                 Ok(loaded) => {
                     let (passes, light_modes) = loaded.program.pass_tags(PASS_TAG);
                     for mode in &light_modes {
@@ -316,7 +319,7 @@ impl OffscreenAdapter {
                             .in_colour_space(self.settings.linear_colour_space),
                     };
                     state.add_shader(ids::shader(*id), loaded.program);
-                    self.shaders.insert(*id, (source.clone(), info.clone()));
+                    self.shaders.insert(*id, (shader.clone(), info.clone()));
                     available.shaders.insert(*id, info);
                 }
                 Err(error) => notes.fail("shader", None, &error),
@@ -344,22 +347,6 @@ impl OffscreenAdapter {
             }
         }
     }
-}
-
-/// The identities of the meshes the snapshot's renderers and mesh draws name.
-fn named_meshes(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
-    let drawn = snapshot.work.iter().filter_map(|work| match work {
-        OffscreenWork::DrawMesh { mesh, .. } | OffscreenWork::DrawMeshBatch { mesh, .. } => {
-            Some(*mesh)
-        }
-        _ => None,
-    });
-    snapshot
-        .renderers
-        .iter()
-        .map(|renderer| renderer.mesh)
-        .chain(drawn)
-        .collect()
 }
 
 fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {

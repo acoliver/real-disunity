@@ -38,6 +38,8 @@ internal static unsafe partial class WorldGraphics
             tags_len = (uint)tagsBytes.Length,
             layer = draw.Filter.layer,
             list = list,
+            split_visibility_mask = draw.SplitVisibilityMask,
+            flags = (uint)draw.Flags,
         };
         try
         {

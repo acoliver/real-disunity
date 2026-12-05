@@ -38,6 +38,7 @@ const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
 pub(super) mod clip_rect;
+pub(super) mod colour;
 pub(super) mod globals;
 pub(super) mod screen_space;
 
@@ -501,6 +502,7 @@ fn square(half: f32) -> std::sync::Arc<UiGeometry> {
     let vertices = corners
         .map(|[x, y]| UiVertex {
             position: [x, y, 0.],
+            normal: [0.; 3],
             uv: [0., 0.],
             color: [1.; 4],
             extra_uv: UiExtraUv::default(),

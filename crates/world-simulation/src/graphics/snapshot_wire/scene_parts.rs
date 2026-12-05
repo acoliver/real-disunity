@@ -234,6 +234,7 @@ wire_struct!(GraphicsSnapshot {
     renderer_sets,
     record_sets,
     skinned_not_drawn,
+    canvas_unsupported_clips,
     compute_shaders,
     compute_buffers
 });

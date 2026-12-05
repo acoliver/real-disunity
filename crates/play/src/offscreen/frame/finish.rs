@@ -64,7 +64,11 @@ impl Mapper<'_> {
         &mut self,
         view: &RendererView,
     ) -> Result<Renderer, RendererSkip> {
-        if !self.available.meshes.contains(&view.mesh) {
+        let mesh = self
+            .available
+            .mesh_identity(view)
+            .ok_or(RendererSkip::MeshUnavailable)?;
+        if !self.available.meshes.contains(&mesh) {
             return Err(RendererSkip::MeshUnavailable);
         }
         // A slot with no material draws nothing, but the frame's slots are positional: a gap
@@ -95,7 +99,7 @@ impl Mapper<'_> {
             });
         let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut self.textures);
         Ok(Renderer {
-            mesh: ids::mesh(view.mesh),
+            mesh: ids::mesh(mesh),
             materials: slots,
             layer: view.layer,
             block,

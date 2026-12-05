@@ -8,7 +8,7 @@ use worldrunner_world_simulation::graphics::snapshot_wire::{
 };
 use worldrunner_world_simulation::graphics::{
     ComputeKernel, ComputeShaderId, GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork,
-    PropertyValue, RenderTextureId, ShaderSource, TargetRef, TextureRef, TextureSlot,
+    PropertyValue, RenderTextureId, RendererMesh, ShaderSource, TargetRef, TextureRef, TextureSlot,
     WorldComputeShader, WorldSampler,
 };
 use worldrunner_world_simulation::presentation::{Camera, CameraClear, Projection};
@@ -45,10 +45,10 @@ fn renderer_masks(snapshot: &GraphicsSnapshot) -> BTreeMap<u64, (u32, u32)> {
         .renderers
         .iter()
         .map(|renderer| {
-            (
-                renderer.mesh,
-                (renderer.layer, renderer.rendering_layer_mask),
-            )
+            let RendererMesh::Asset(mesh) = renderer.mesh else {
+                panic!("expected an asset")
+            };
+            (mesh, (renderer.layer, renderer.rendering_layer_mask))
         })
         .collect()
 }
@@ -526,4 +526,58 @@ fn a_map_that_holds_a_key_twice_is_refused() {
         shaders.push(0);
     }
     assert_eq!(decode(&with_header(&shaders)), Err(WireError::DuplicateKey));
+}
+
+#[test]
+fn malformed_canvas_payloads_are_rejected_before_use() {
+    use std::sync::Arc;
+    use worldrunner_world_simulation::graphics::{
+        GeneratedColour, UiExtraUv, UiGeometry, UiVertex,
+    };
+
+    let mut frame = full_snapshot();
+    let marker = [101.25_f32, 102.5, 103.75, 104.];
+    frame.renderers[0].mesh = RendererMesh::Generated {
+        component: *frame.cameras.keys().next().unwrap(),
+        tint: marker,
+        colour: GeneratedColour::CanvasGamma,
+        sort_origin: [1., 2., 3.],
+        geometry: Arc::new(
+            UiGeometry::new(
+                vec![UiVertex {
+                    position: [0., 1., 2.],
+                    normal: [0.; 3],
+                    uv: [0., 1.],
+                    color: [1.; 4],
+                    extra_uv: UiExtraUv::default(),
+                }],
+                vec![0, 0, 0],
+            )
+            .unwrap(),
+        ),
+    };
+    let bytes = encode(&frame).unwrap();
+    let marker = marker.map(f32::to_le_bytes).concat();
+    let counts = bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .unwrap()
+        + marker.len();
+    for (offset, replacement, error) in [
+        (0, u32::MAX, WireError::TooLong),
+        (4, u32::MAX, WireError::TooLong),
+        (0, 1 << 20, WireError::Truncated),
+        (4, 2, WireError::InvalidGeneratedGeometry),
+        (8, f32::NAN.to_bits(), WireError::InvalidGeneratedGeometry),
+        (
+            8 + 12,
+            f32::NAN.to_bits(),
+            WireError::InvalidGeneratedGeometry,
+        ),
+        (8 + 72, 1, WireError::InvalidGeneratedGeometry),
+    ] {
+        let mut invalid = bytes.clone();
+        invalid[counts + offset..counts + offset + 4].copy_from_slice(&replacement.to_le_bytes());
+        assert_eq!(decode(&invalid), Err(error));
+    }
 }

@@ -108,7 +108,7 @@ public sealed partial class CanvasRenderer : NativeComponent
     {
         var id = IdOf(texture, nameof(texture));
         Update(r => { r.texture = id; return r; });
-        SendTexture(texture);
+        SendTexture(texture, texture);
     }
     public void SetAlphaTexture(Texture? texture)
     {

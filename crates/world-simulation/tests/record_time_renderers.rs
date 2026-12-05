@@ -4,7 +4,7 @@
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::snapshot_wire::{WireError, decode, encode};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId,
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererMesh,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{
@@ -77,7 +77,10 @@ fn drawn_by(snapshot: &GraphicsSnapshot, record: usize) -> Option<Vec<u64>> {
     let set = snapshot.record_renderers(record)?;
     let mut meshes: Vec<u64> = set
         .iter()
-        .map(|&index| snapshot.renderers[index as usize].mesh)
+        .map(|&index| match snapshot.renderers[index as usize].mesh {
+            RendererMesh::Asset(mesh) => mesh,
+            RendererMesh::Generated { .. } => panic!("fixture contains only stored meshes"),
+        })
         .collect();
     meshes.sort_unstable();
     Some(meshes)
@@ -688,3 +691,8 @@ fn a_set_naming_a_renderer_the_snapshot_does_not_list_is_refused_on_decode() {
         Err(WireError::RendererOutOfRange(u32::MAX))
     );
 }
+
+#[path = "record_time_renderers/sprites.rs"]
+mod sprites;
+#[path = "record_time_renderers/world_text.rs"]
+mod world_text;

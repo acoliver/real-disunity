@@ -22,6 +22,8 @@ use worldrunner_play::prepare;
 use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
 
+mod update_timings;
+
 /// The window a player opens in when `--size` is not given.
 const WINDOW_SIZE: [u32; 2] = [1920, 1080];
 
@@ -32,7 +34,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
        play --player <player data directory> [--scene FILE] [--frames N] [--fixed-dt MS]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
-            [--report-each-frame] [--global NAME=v0,v1,v2,v3]...
+            [--report-each-frame] [--update-phase-timers] [--global NAME=v0,v1,v2,v3]...
             [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
@@ -59,8 +61,24 @@ struct Arguments {
     stand_ins: StandInLook,
     /// Whether `--report-each-frame` was given.
     report_each_frame: bool,
+    update_phase_timers: bool,
     /// The player's command line after its executable path, in the order given.
     command_line: Vec<String>,
+}
+
+impl Arguments {
+    fn player_windowed(&self) -> bool {
+        self.screens.is_empty()
+            && self.reads.is_empty()
+            && (self.size.is_some() || !self.keys.is_empty() || !self.captures.is_empty())
+    }
+
+    fn check_update_timings(&self) -> Result<(), String> {
+        if self.update_phase_timers && (self.player.is_none() || !self.player_windowed()) {
+            return Err("--update-phase-timers requires a windowed --player run".into());
+        }
+        Ok(())
+    }
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
@@ -163,6 +181,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     while let Some(arg) = args.next() {
         if arg == "--report-each-frame" {
             arguments.report_each_frame = true;
+        } else if arg == "--update-phase-timers" {
+            arguments.update_phase_timers = true;
         } else if arg.starts_with("--") {
             let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
             option(&mut arguments, &arg, &value)?;
@@ -191,13 +211,7 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
     let scene = arguments.scene.as_deref().unwrap_or("level0");
     let screens = !arguments.screens.is_empty();
     let reading = !arguments.reads.is_empty();
-    let windowed = !screens
-        && !reading
-        && (arguments.size.is_some()
-            || !arguments.keys.is_empty()
-            || !arguments.captures.is_empty());
-    // The window opens at `--size`, else at `WINDOW_SIZE`; a windowless run that writes the
-    // screen has the same size, which the player reads as its own screen.
+    let windowed = arguments.player_windowed();
     let size = arguments.size.unwrap_or(WINDOW_SIZE);
     let launch = PlayerLaunch {
         arguments: &arguments.command_line,
@@ -232,6 +246,7 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
             .map_err(|error| error.to_string());
     }
     if windowed {
+        let _profile = arguments.update_phase_timers.then(update_timings::begin);
         let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
         return play_player_window(&prepared, &window)
             .map(drop)
@@ -313,6 +328,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
 }
 
 fn play(arguments: Arguments) -> Result<(), String> {
+    arguments.check_update_timings()?;
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;

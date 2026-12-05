@@ -59,7 +59,10 @@ impl Settling {
     /// [`Wait`](Self::Wait).
     fn collect(self, runtime: &ProgramRuntime) {
         // A poll that fails leaves the completed count where it was, which frees less.
-        let _ = runtime.device().poll(self.poll_type());
+        {
+            let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
+            let _ = runtime.device().poll(self.poll_type());
+        }
         runtime.collect();
     }
 }

@@ -176,7 +176,9 @@ impl WindowScript {
         }
         let nanos = u64::try_from(step.as_nanos())
             .map_err(|_| PlayError::Invalid("frame delta too long".into()))?;
-        host.advance(nanos, 1_000_000_000)?;
+        host.advance_with_render_span(nanos, 1_000_000_000, || {
+            worldrunner_scene_viewer::cpu_profile::CpuProfile::span("managed_render")
+        })?;
         self.simulated += *step;
         Ok(())
     }

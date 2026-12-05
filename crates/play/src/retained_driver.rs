@@ -50,6 +50,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_program::unity::offscreen::producer::{CheckedProducer, ProducerRefusal};
 use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::PendingImage};
 use worldrunner_render_scene::CameraPose;
+use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
     PresentationBudgetPolicy, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
@@ -185,6 +186,7 @@ pub fn play_player_window(
         },
     )?;
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    CpuProfile::start_updates();
     let ran = viewer
         .run(start, &mut driver)
         .map_err(|error| PlayError::Invalid(error.to_string()));
@@ -626,12 +628,19 @@ impl PlayerRetainedDriver {
         let Turn::Advance { frame, .. } = turn else {
             return self.check_waiting();
         };
+        CpuProfile::start_update(frame);
         self.resize_screen(viewer.size());
-        self.script.advance(&mut self.host, &turn)?;
+        {
+            let _span = CpuProfile::span("game_loop");
+            self.script.advance(&mut self.host, &turn)?;
+        }
         let stand_ins = self
             .report_each_frame
             .then(|| self.gpu.report().stand_ins.clone());
-        let shown = self.show_frame(viewer, frame);
+        let shown = {
+            let _span = CpuProfile::span("play_scene");
+            self.show_frame(viewer, frame)
+        };
         // A run that dies in a later frame still leaves the counts of the frames before it.
         if let Some(before) = stand_ins {
             eprintln!("[gpu] report after frame {frame}");
@@ -777,6 +786,7 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
+        let _span = CpuProfile::span("offscreen_offer");
         self.check_refusal(frame)?;
         let offer = self.screen_offer(frame);
         self.check_refusal(frame)?;
@@ -952,6 +962,12 @@ impl RetainedDriver for PlayerRetainedDriver {
         viewer: &mut RetainedEventHost<'_>,
         event: &RetainedEvent,
     ) -> Result<(), String> {
+        if matches!(
+            event,
+            RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
+        ) {
+            CpuProfile::complete_update();
+        }
         if let RetainedEvent::Input(input) = event {
             self.navigation.accept(input, self.size);
         }

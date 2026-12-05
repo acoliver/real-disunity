@@ -284,6 +284,16 @@ impl DisunityHost {
 
     /// Advances the native scheduler, releasing the ABI call before managed dispatch.
     pub fn advance(&mut self, numerator: u64, denominator: u64) -> Result<(), HostError> {
+        self.advance_with_render_span(numerator, denominator, || ())
+    }
+
+    /// Advances the same scheduler, with a caller-owned span around the managed render callback.
+    pub fn advance_with_render_span<T>(
+        &mut self,
+        numerator: u64,
+        denominator: u64,
+        render_span: impl FnOnce() -> T,
+    ) -> Result<(), HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut work = DisunityAdvance::default();
         let mut result = unsafe { (self.advance)(world, numerator, denominator, &mut work) };
@@ -319,6 +329,7 @@ impl DisunityHost {
         if result.code != 0 {
             return Err(self.native_error(result));
         }
+        let _span = render_span();
         self.render_frame()
     }
 

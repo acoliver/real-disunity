@@ -124,7 +124,7 @@ fn shape(adapted: &Adapted) -> Vec<String> {
         .map(|record| match record {
             Record::CameraRender { .. } => "camera".to_owned(),
             Record::Blit { .. } => "blit".to_owned(),
-            Record::CopyTexture { .. } => "copy".to_owned(),
+            Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => "copy".to_owned(),
             Record::Clear { .. } => "clear".to_owned(),
             Record::Draws(_) => "draws".to_owned(),
             Record::Procedural(_) => "procedural".to_owned(),

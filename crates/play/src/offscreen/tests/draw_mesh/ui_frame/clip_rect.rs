@@ -213,6 +213,7 @@ fn material_clip_rect_gates_coverage_in_original_vertex_space() {
     run.spans.truncate(1);
     run.bounds = [2, 1, 6, 7];
     run.atlas = [0, 7, 6, 7];
+    layers.atlas_size = [8, 14];
     let (frame, snapshot, _) = joined(&mut world, &plan, &layers);
     let atlas = flush_atlas(&frame, snapshot, &OpaqueImage);
     assert!(

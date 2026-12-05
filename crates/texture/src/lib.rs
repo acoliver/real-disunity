@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod tga;
+pub mod video;
 
 const DDS_MAGIC: [u8; 4] = *b"DDS ";
 const DDS_HEADER_BYTES: usize = 128;

@@ -82,7 +82,13 @@ fn shadows_precede_all_fill_and_keep_final_axis_offset() {
 fn nonuniform_text_placement_maps_shared_layout_without_clipping_to_box() {
     let (fonts, run) = fixture();
     let layout_size = Vec2::new(30., 20.);
-    let layout = fonts.layout(&run, layout_size).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            layout_size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     let mut l = list(&fonts);
     l.text(
         &run,
@@ -110,7 +116,13 @@ fn nonuniform_text_placement_maps_shared_layout_without_clipping_to_box() {
 #[test]
 fn coverage_is_shared_deduplicated_and_survives_font_book() {
     let (fonts, run) = fixture();
-    let layout = fonts.layout(&run, Vec2::new(60., 40.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::new(60., 40.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     let mut l = list(&fonts);
     for _ in 0..2 {
         l.text(
@@ -157,7 +169,13 @@ fn zero_area_and_empty_clip_text_do_not_layout_or_reference_resources() {
 fn per_list_characters_pixels_and_vertices_are_atomic() {
     let (fonts, run) = fixture();
     let placement = UiTextPlacement::new(UiRect::new(0., 0., 60., 40.));
-    let layout = fonts.layout(&run, placement.layout_size).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            placement.layout_size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     let pixels = layout.atlas.alpha.len();
     let mut l = UiDrawList::new(
         UVec2::new(100, 80),

@@ -24,7 +24,13 @@ fn assert_layout(bytes: Vec<u8>, text: &str, width: f32, widths: &[f32], origins
         font_size: 20.,
         ..TextRun::new(id)
     };
-    let layout = fonts.layout(&run, Vec2::new(width, 200.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::new(width, 200.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(layout.lines.len(), widths.len());
     for (line, &expected) in layout.lines.iter().zip(widths) {
         close(line.width, expected);
@@ -320,7 +326,12 @@ fn text_field_caret_uses_the_same_pair_advance_as_its_glyph_layout() {
     router
         .text_fields
         .insert(object, UiTextField::new(run, 10, &fonts).unwrap());
-    let layout = world.ui_layout([100, 100].into()).unwrap();
+    let layout = world
+        .ui_layout(
+            [100, 100].into(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     router
         .key(&world, &layout, UiKey::Tab, true, false)
         .unwrap();

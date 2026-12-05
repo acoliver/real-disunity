@@ -64,7 +64,11 @@ pub fn extract_ui(
     fonts: &FontBook,
     viewport: [u32; 2],
 ) -> Result<UiRenderPlan, WorldError> {
-    extract_ui_layout(world, fonts, world.ui_layout(viewport.into())?)
+    extract_ui_layout(
+        world,
+        fonts,
+        world.ui_layout(viewport.into(), &crate::ui::UiLayoutRules::default())?,
+    )
 }
 
 /// Extract a freshly resolved layout, including caller-owned menu rules and scroll clips.
@@ -95,7 +99,11 @@ pub fn extract_ui_layout(
         if !overlay && !camera_admits(world, camera, component.object)? {
             continue;
         }
-        let text = fonts.layout(run, rect.size.max(Vec2::ZERO))?;
+        let text = fonts.layout(
+            run,
+            rect.size.max(Vec2::ZERO),
+            crate::ui::GlyphRaster::default(),
+        )?;
         budget.add(
             run.text.chars().filter(|c| *c != '\r').count(),
             text.atlas.alpha.len(),

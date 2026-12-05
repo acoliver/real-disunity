@@ -58,7 +58,10 @@ impl RetainedDriver for Driver {
             self.events.borrow_mut().push(event.clone());
             let layout = self
                 .world
-                .ui_layout(host.size().into())
+                .ui_layout(
+                    host.size().into(),
+                    &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+                )
                 .map_err(|e| e.to_string())?;
             if let Some(command) = host.clipboard_command(event) {
                 self.router

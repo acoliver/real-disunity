@@ -6,6 +6,26 @@ mod tests;
 
 use super::{Device, DrawError, PreparedScene, RenderScene, SceneGpu, ScenePipelines};
 
+fn scene_dynamic_bindings<'a>(
+    placeholder: &'a wgpu::Texture,
+    sampler: &'a wgpu::Sampler,
+    pipelines: &'a ScenePipelines,
+    frame_slots: &[(wgpu::Buffer, wgpu::BindGroup)],
+    runtime: &'a mut crate::dynamic::UnlitRuntime,
+    authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
+) -> crate::dynamic::DynamicBindings<'a> {
+    crate::dynamic::DynamicBindings {
+        placeholder,
+        sampler,
+        target: crate::dynamic::QuadTarget::Scene(crate::dynamic::SceneStaging {
+            pipelines,
+            frames: frame_slots.iter().map(|(frame, _)| frame.clone()).collect(),
+            runtime,
+            authority,
+        }),
+    }
+}
+
 fn dynamic_refused(error: &crate::dynamic::DynamicError) -> worldrunner_render_post::FrameError {
     worldrunner_render_post::FrameError::FeaturePreparation {
         feature: "dynamic quads",
@@ -50,20 +70,14 @@ impl SceneGpu {
         self.dynamic.set_quads(
             device,
             authority.queue(),
-            crate::dynamic::DynamicBindings {
-                placeholder: &self.retained.placeholder,
-                sampler: &self.retained.sampler,
-                target: crate::dynamic::QuadTarget::Scene(crate::dynamic::SceneStaging {
-                    pipelines,
-                    frames: self
-                        .frame_slots
-                        .iter()
-                        .map(|(frame, _)| frame.clone())
-                        .collect(),
-                    runtime: &mut self.unlit,
-                    authority,
-                }),
-            },
+            scene_dynamic_bindings(
+                &self.retained.placeholder,
+                &self.retained.sampler,
+                pipelines,
+                &self.frame_slots,
+                &mut self.unlit,
+                authority,
+            ),
             quads,
         )
     }
@@ -83,20 +97,14 @@ impl SceneGpu {
         staged.set_quads(
             device,
             authority.queue(),
-            crate::dynamic::DynamicBindings {
-                placeholder: &self.retained.placeholder,
-                sampler: &self.retained.sampler,
-                target: crate::dynamic::QuadTarget::Scene(crate::dynamic::SceneStaging {
-                    pipelines,
-                    frames: self
-                        .frame_slots
-                        .iter()
-                        .map(|(frame, _)| frame.clone())
-                        .collect(),
-                    runtime: &mut self.unlit,
-                    authority,
-                }),
-            },
+            scene_dynamic_bindings(
+                &self.retained.placeholder,
+                &self.retained.sampler,
+                pipelines,
+                &self.frame_slots,
+                &mut self.unlit,
+                authority,
+            ),
             quads,
         )?;
         self.dynamic = staged;

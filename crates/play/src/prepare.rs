@@ -5,7 +5,7 @@ use std::process::Command;
 use worldrunner_disunity_runtime::ManagedHostConfig;
 use worldrunner_original_games::{Game, checkout, workspace_root};
 use worldrunner_render_plan::simulation::SpriteTextures;
-use worldrunner_unity_import::{Project, plan_scene};
+use worldrunner_unity_import::{Limits, Project, plan_scene};
 
 use crate::{PlayError, scene, textures::scene_textures};
 
@@ -30,7 +30,7 @@ pub fn prepare(game: Game, font: Option<&Path>, seed: Option<i32>) -> Result<Pre
     let output = target(&root).join("play").join(game.name());
     std::fs::create_dir_all(&output).map_err(|error| PlayError::Io(output.clone(), error))?;
     let source = checkout(game)?;
-    let project = Project::open(&source)?;
+    let project = Project::open(&source, Limits::default())?;
     let plan = plan_scene(&project, Path::new(scene(game)))?;
     let plan_path = output.join("plan.json");
     write(

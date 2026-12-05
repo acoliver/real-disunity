@@ -27,10 +27,14 @@ fn padded_sdf_uses_metrics_cache_and_bounded_shared_atlas() {
         mode: RenderMode::Sdf,
         padding: 5,
     };
-    let plain = fonts.layout(&run, Vec2::new(50., 40.)).unwrap();
-    let sdf = fonts
-        .layout_with_raster(&run, Vec2::new(50., 40.), raster)
+    let plain = fonts
+        .layout(
+            &run,
+            Vec2::new(50., 40.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
         .unwrap();
+    let sdf = fonts.layout(&run, Vec2::new(50., 40.), raster).unwrap();
     assert_eq!(plain.lines, sdf.lines);
     assert_eq!(plain.content_height.to_bits(), sdf.content_height.to_bits());
     assert_eq!(
@@ -45,12 +49,19 @@ fn padded_sdf_uses_metrics_cache_and_bounded_shared_atlas() {
     assert!(sdf.atlas.alpha.iter().any(|&v| v > 0 && v < 128));
     assert!(Arc::ptr_eq(
         &sdf,
-        &fonts
-            .layout_with_raster(&run, Vec2::new(50., 40.), raster)
-            .unwrap()
+        &fonts.layout(&run, Vec2::new(50., 40.), raster).unwrap()
     ));
     assert!(!Arc::ptr_eq(&plain.atlas.alpha, &sdf.atlas.alpha));
-    assert_eq!(fonts.layout(&run, Vec2::new(50., 40.)).unwrap(), plain);
+    assert_eq!(
+        fonts
+            .layout(
+                &run,
+                Vec2::new(50., 40.),
+                worldrunner_world_simulation::ui::GlyphRaster::default()
+            )
+            .unwrap(),
+        plain
+    );
 }
 
 #[test]
@@ -226,7 +237,7 @@ fn shared_face_and_layout_sdf_have_identical_bytes_with_opposite_row_origins() {
     let (fonts, mut run) = fixture(UiLimits::default());
     run.text = "A".into();
     let layout = fonts
-        .layout_with_raster(
+        .layout(
             &run,
             Vec2::new(50., 40.),
             GlyphRaster {
@@ -292,7 +303,7 @@ fn sdf_side_and_scratch_limits_fail_without_cache_publication() {
     run.text = "A".into();
     let size = Vec2::new(50., 40.);
     let at_limit = fonts
-        .layout_with_raster(
+        .layout(
             &run,
             size,
             GlyphRaster {
@@ -305,7 +316,7 @@ fn sdf_side_and_scratch_limits_fail_without_cache_publication() {
     let stats = fonts.cache_stats();
     for padding in [0, 122, u32::MAX] {
         assert_eq!(
-            fonts.layout_with_raster(
+            fonts.layout(
                 &run,
                 size,
                 GlyphRaster {
@@ -322,7 +333,7 @@ fn sdf_side_and_scratch_limits_fail_without_cache_publication() {
         ..UiLimits::default()
     });
     assert_eq!(
-        fonts.layout_with_raster(
+        fonts.layout(
             &run,
             size,
             GlyphRaster {

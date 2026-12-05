@@ -537,6 +537,41 @@ mod tests {
     }
 
     #[test]
+    fn free_fly_non_finite_near_resolves_to_minimum() {
+        let view = free_fly()
+            .resolved_view(
+                Viewport {
+                    width: 16,
+                    height: 9,
+                },
+                f64::NAN,
+                5_000.0,
+            )
+            .expect("non-finite near resolves to the minimum");
+        assert!((view.clip_distances_meters()[0] - 0.01).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn rts_near_below_minimum_resolves_to_minimum() {
+        for near in [0.0, 0.001] {
+            let view = rts()
+                .resolved_view(
+                    Viewport {
+                        width: 16,
+                        height: 9,
+                    },
+                    near,
+                    5_000.0,
+                )
+                .expect("near below minimum resolves");
+            assert!(
+                (view.clip_distances_meters()[0] - 0.01).abs() < f32::EPSILON,
+                "near={near}"
+            );
+        }
+    }
+
+    #[test]
     fn non_finite_input_cannot_poison_camera_state() {
         let mut camera = free_fly();
         camera.update(

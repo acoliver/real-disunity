@@ -1,5 +1,5 @@
 use crate::validation::{
-    HashValidity, checked_sum, first_unsorted_unique, is_identifier, is_logical_path, is_uri,
+    HashValidity, checked_sum, entry_validation_failure, first_unsorted_unique, is_identifier,
     sha256_validity,
 };
 use crate::version::{
@@ -251,25 +251,13 @@ fn validate_entry_uniqueness(entries: &[ObservedArtifactEntry]) -> Result<(), So
 }
 
 fn validate_entry(entry: &ObservedArtifactEntry) -> Result<(), SourceLockError> {
-    if !is_identifier(&entry.entry_id) {
+    if let Some(failure) =
+        entry_validation_failure(&entry.entry_id, &entry.schema_uri, &entry.logical_path)
+    {
         return Err(invalid_field(
-            "entries.entry_id",
-            "nonempty identifier",
-            &entry.entry_id,
-        ));
-    }
-    if !is_uri(&entry.schema_uri) {
-        return Err(invalid_field(
-            "entries.schema_uri",
-            "schema URI",
-            &entry.schema_uri,
-        ));
-    }
-    if !is_logical_path(&entry.logical_path) {
-        return Err(invalid_field(
-            "entries.logical_path",
-            "normalized relative logical path",
-            &entry.logical_path,
+            failure.field,
+            failure.expected,
+            failure.observed,
         ));
     }
     validate_hash("entries.sha256", &entry.sha256)?;

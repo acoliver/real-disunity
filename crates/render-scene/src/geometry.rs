@@ -45,13 +45,16 @@ const MIN_FRAME_SINE: f32 = 1e-6;
 pub(crate) const VERTEX_BYTES: usize = 56;
 
 /// Bytes occupied by one packed instance, as a buffer length.
-pub(crate) const INSTANCE_BYTES: usize = 80;
+pub(crate) const INSTANCE_BYTES: usize = 96;
 
 /// Bytes occupied by one packed vertex: position, normal, UV, billboard mode, AO and optional tangent.
 pub const VERTEX_STRIDE: u64 = VERTEX_BYTES as u64;
 
-/// Bytes occupied by one packed instance: a column-major `mat4` and linear tint.
-pub const INSTANCE_STRIDE: u64 = INSTANCE_BYTES as u64;
+/// Bytes occupied by a standalone packed transform and tint.
+pub const INSTANCE_STRIDE: u64 = 80;
+pub(crate) const DRAW_INSTANCE_STRIDE: u64 = INSTANCE_BYTES as u64;
+
+pub(crate) const UNLIT_TINT_LOCATION: u32 = 13;
 
 /// Billboard mode for geometry drawn exactly as authored.
 ///
@@ -202,7 +205,7 @@ pub fn model_matrix(transform: &SceneTransform) -> Mat4 {
 /// The matrix is column-major.
 #[must_use]
 pub fn pack_instance(transform: &SceneTransform) -> Vec<u8> {
-    pack_model_instance(model_matrix(transform))
+    pack_model(model_matrix(transform), INSTANCE_STRIDE as usize)
 }
 
 pub(crate) fn max_column_length(model: Mat4) -> f32 {
@@ -225,18 +228,23 @@ pub(crate) fn linear_stretch(model: Mat4) -> f32 {
 }
 
 pub(crate) fn pack_model_instance(matrix: Mat4) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(INSTANCE_BYTES);
+    pack_model(matrix, INSTANCE_BYTES)
+}
+
+fn pack_model(matrix: Mat4, stride: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(stride);
     for column in matrix.to_cols_array() {
         push_f32(&mut bytes, column);
     }
     for _ in 0..4 {
         push_f32(&mut bytes, 1.0);
     }
+    bytes.resize(stride, 0);
     bytes
 }
 
 pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u8> {
-    let mut bytes = pack_instance(object.transform());
+    let mut bytes = pack_model_instance(model_matrix(object.transform()));
     if let Some(band) = object.fade() {
         let [start, end] = fade_band_meters(band);
         bytes[12..16].copy_from_slice(&start.to_le_bytes());
@@ -247,7 +255,26 @@ pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u
         bytes[44..48].copy_from_slice(&scale.to_le_bytes());
     }
     tint_instance(&mut bytes, object.tint());
+    if let Some(shape) = object.foliage_wind_shape() {
+        let [axial, radial] = shape.extents_millimeters();
+        let wind = foliage_parameters(axial, radial, shape.strength_micro());
+        for (value, word) in wind.into_iter().zip(bytes[80..92].chunks_exact_mut(4)) {
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+    }
     bytes
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "quantized wind inputs become GPU floats"
+)]
+pub(crate) fn foliage_parameters(axial_mm: u32, radial_mm: u32, strength_micro: u32) -> [f32; 3] {
+    [
+        axial_mm as f32 / 1000.0,
+        radial_mm as f32 / 1000.0,
+        strength_micro as f32 / 1_000_000.0,
+    ]
 }
 
 pub(crate) fn fade_band_meters(band: worldrunner_render_plan::SceneFadeBand) -> [f32; 2] {
@@ -348,6 +375,22 @@ pub const fn instance_attributes() -> [wgpu::VertexAttribute; 5] {
             format: wgpu::VertexFormat::Float32x4,
             offset: 64,
             shader_location: 10,
+        },
+    ]
+}
+
+pub(crate) const fn draw_instance_attributes() -> [wgpu::VertexAttribute; 6] {
+    let [x, y, z, t, tint] = instance_attributes();
+    [
+        x,
+        y,
+        z,
+        t,
+        tint,
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: INSTANCE_STRIDE,
+            shader_location: 9,
         },
     ]
 }

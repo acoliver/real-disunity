@@ -136,10 +136,11 @@ fn encode_foliage(bytes: &mut [u8], wind: SceneWind) {
     for (index, value) in foliage.origin_millimeters().into_iter().enumerate() {
         write_float(bytes, 224 + index * 4, value as f32 / 1000.0);
     }
-    for (index, extent) in foliage.extents_millimeters().into_iter().enumerate() {
-        write_float(bytes, 176 + index * 4, extent as f32 / 1000.0);
+    let [axial, radial] = foliage.extents_millimeters();
+    let shape = crate::geometry::foliage_parameters(axial, radial, foliage.strength_micro());
+    for (index, value) in shape.into_iter().enumerate() {
+        write_float(bytes, 176 + index * 4, value);
     }
-    write_float(bytes, 184, foliage.strength_micro() as f32 / 1_000_000.0);
     let phase = match foliage.phase() {
         worldrunner_render_plan::SceneWindPhase::WorldPosition => 0.0,
         worldrunner_render_plan::SceneWindPhase::InstancePosition => 1.0,
@@ -302,4 +303,48 @@ pub(super) fn encode_fade(
         worldrunner_render_plan::SceneFadeDirection::Complement => 8,
     };
     bytes[432..436].copy_from_slice(&flags.to_le_bytes());
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+    use worldrunner_render_plan::{
+        MaterialHandle, MeshHandle, SceneDirection, SceneFoliageWind, SceneFoliageWindShape,
+        SceneObject, SceneTransform, SceneWindBand, SceneWindPhase,
+    };
+
+    #[test]
+    fn placed_foliage_shape_matches_the_old_material_words() {
+        let axis = SceneDirection::new([0, 0, 1_000_000]).unwrap();
+        let band = SceneWindBand::new(1_750_000, 100_000, 150_000).unwrap();
+        let object = SceneObject::new(
+            SceneTransform::IDENTITY,
+            MeshHandle::from_raw(0),
+            MaterialHandle::from_raw(0),
+        );
+        assert_eq!(crate::geometry::pack_object(object)[80..92], [0; 12]);
+        for (extents, strength) in [([11761, 13432], 4_083_750), ([14661, 16744], 5_090_824)] {
+            let foliage = SceneFoliageWind::new(
+                axis,
+                extents,
+                1_000_000,
+                [band; 2],
+                SceneWindPhase::WorldPosition,
+            )
+            .unwrap()
+            .with_strength(strength)
+            .unwrap();
+            let wind = SceneWind::new(axis, 180, 1000, 0)
+                .unwrap()
+                .with_foliage(foliage);
+            let mut material = [0; MATERIAL_UNIFORM_BYTES];
+            encode_foliage(&mut material, wind);
+            let placed = object
+                .with_foliage_wind_shape(SceneFoliageWindShape::new(extents, strength).unwrap());
+            assert_eq!(
+                crate::geometry::pack_object(placed)[80..92],
+                material[176..188]
+            );
+        }
+    }
 }

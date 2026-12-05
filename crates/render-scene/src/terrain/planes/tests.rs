@@ -162,7 +162,9 @@ fn verify_plane(
 
 #[test]
 fn terrain_plane_instance_preserves_identity_matrix_and_encodes_full_ids() {
-    let original = crate::geometry::pack_instance(&super::super::TERRAIN_PLACEMENT);
+    let original = crate::geometry::pack_model_instance(crate::geometry::model_matrix(
+        &super::super::TERRAIN_PLACEMENT,
+    ));
     for index in [0, 1, 0x10000, u32::MAX] {
         let bytes = instance_bytes(index);
         assert_eq!(&bytes[..64], &original[..64]);

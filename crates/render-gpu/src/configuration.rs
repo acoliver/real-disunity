@@ -1,5 +1,5 @@
 //! Allocation preflight and atomic replacement at a queue admission boundary.
-use crate::submission::{SubmissionAuthority, SubmitError};
+use crate::submission::{ConfigurationGuard, SubmissionAuthority, SubmitError};
 mod budget;
 mod reservation;
 pub use reservation::AllocationReservation;
@@ -549,7 +549,19 @@ impl<T> Configuration<T> {
         allocations: AllocationSet,
         allocate: impl FnOnce() -> Result<T, E>,
     ) -> Result<(), ConfigurationError<E>> {
-        let _guard = self.authority.try_replacement()?;
+        let guard = self.authority.try_replacement()?;
+        self.replace_guarded(&guard, limits, allocations, allocate)
+    }
+    pub fn replace_guarded<E>(
+        &mut self,
+        guard: &ConfigurationGuard,
+        limits: &wgpu::Limits,
+        allocations: AllocationSet,
+        allocate: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(), ConfigurationError<E>> {
+        if !guard.belongs_to(&self.authority) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
         self.collect();
         let reservations: Vec<_> = self
             .reservations

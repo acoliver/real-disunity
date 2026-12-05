@@ -196,7 +196,11 @@ impl Streaming {
     ) -> Result<(), ViewerError> {
         super::retained::preflight_preparation(presentation, front)?;
         if let crate::RetainedUpdate::Ui(overlay) = &front.update {
-            self.ui.stage(context, resident, presentation, overlay)?;
+            if self.ui.stage(context, resident, presentation, overlay)?
+                == super::retained::UiPublication::Deferred
+            {
+                return Ok(());
+            }
         } else if let crate::RetainedUpdate::World(frame) = &front.update {
             super::retained::apply_world(context, resident, frame)?;
         } else if let crate::RetainedUpdate::Decal(update) = &front.update {

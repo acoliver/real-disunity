@@ -385,17 +385,31 @@ pub(super) fn apply_ui(
     presentation: &mut super::Presentation,
     overlay: &std::sync::Arc<worldrunner_render_scene::simulation::UiOverlay>,
     targets: &[worldrunner_render_scene::simulation::UiTarget],
-) -> Result<(), ViewerError> {
+) -> Result<UiPublication, ViewerError> {
     let mut settings = presentation.scheduler.configuration().clone();
     if settings.ui_depth != overlay.needs_depth() {
         settings.ui_depth = overlay.needs_depth();
         presentation.scheduler.reconfigure(context, settings)?;
         presentation.refresh_targets();
     }
-    resident
-        .scene_mut()
-        .set_ui_overlay(context.device(), context.submission(), overlay, targets)
-        .map_err(|error| ViewerError::Gpu(error.to_string()))
+    match resident.scene_mut().set_ui_overlay(
+        context.device(),
+        context.submission(),
+        overlay,
+        targets,
+    ) {
+        Ok(()) => Ok(UiPublication::Applied),
+        Err(worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy) => {
+            Ok(UiPublication::Deferred)
+        }
+        Err(error) => Err(ViewerError::Gpu(error.to_string())),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UiPublication {
+    Applied,
+    Deferred,
 }
 
 pub(super) fn apply_world(

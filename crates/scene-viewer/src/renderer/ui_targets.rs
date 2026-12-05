@@ -22,10 +22,13 @@ impl UiStaging {
         resident: &mut Resident,
         presentation: &mut Presentation,
         overlay: &Arc<UiOverlay>,
-    ) -> Result<(), ViewerError> {
-        super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)?;
-        self.overlay = Some(Arc::clone(overlay));
-        Ok(())
+    ) -> Result<super::retained::UiPublication, ViewerError> {
+        let publication =
+            super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)?;
+        if publication == super::retained::UiPublication::Applied {
+            self.overlay = Some(Arc::clone(overlay));
+        }
+        Ok(publication)
     }
 
     /// Takes `targets` as the textures on offer. The staged overlay is staged again when one of
@@ -51,6 +54,7 @@ impl UiStaging {
         if read(&before) == read(targets) {
             return Ok(());
         }
-        super::retained::apply_ui(context, resident, presentation, &overlay, &self.offered)
+        super::retained::apply_ui(context, resident, presentation, &overlay, &self.offered)?;
+        Ok(())
     }
 }

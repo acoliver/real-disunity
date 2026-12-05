@@ -21,6 +21,19 @@ pub struct Resources {
 }
 
 impl Resources {
+    pub(crate) fn texture_view(
+        &mut self,
+        device: &wgpu::Device,
+        label: &str,
+        size: [u32; 2],
+        format: wgpu::TextureFormat,
+    ) -> wgpu::TextureView {
+        let texture = crate::color_texture(device, label, size, format);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.textures.push(texture);
+        view
+    }
+
     pub fn new(device: &wgpu::Device, specs: &[BufferSpec<'_>]) -> Result<Self, PostError> {
         let mut resources = Self::default();
         for spec in specs {

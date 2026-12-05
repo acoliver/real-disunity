@@ -12,6 +12,7 @@ use worldrunner_unity_serialized::graphics::Texture2DArray;
 use crate::{
     PlayerError,
     player_layered_textures::pixel_data,
+    player_resource_assets::LayeredTextureAsset,
     player_resources::{ObjectKey, Registry, ResourceAsset},
 };
 
@@ -32,20 +33,22 @@ pub(crate) fn plan_texture_array(
     )?;
     let settings = array.settings;
     Ok(ResourceAsset::Texture2DArray {
-        name: array.name,
-        width: array.width,
-        height: array.height,
-        depth: array.depth,
-        graphics_format: array.format,
-        mip_count: array.mip_count,
-        readable: array.is_readable,
-        color_space: array.color_space,
-        filter_mode: settings.filter_mode,
-        wrap_u: settings.wrap[0],
-        wrap_v: settings.wrap[1],
-        wrap_w: settings.wrap[2],
-        aniso_level: settings.aniso,
-        mip_bias: settings.mip_bias,
-        data,
+        texture: LayeredTextureAsset {
+            name: array.name,
+            width: array.width,
+            height: array.height,
+            depth: array.depth,
+            graphics_format: array.format,
+            mip_count: array.mip_count,
+            readable: array.is_readable,
+            color_space: array.color_space,
+            filter_mode: settings.filter_mode,
+            wrap_u: settings.wrap[0],
+            wrap_v: settings.wrap[1],
+            wrap_w: settings.wrap[2],
+            aniso_level: settings.aniso,
+            mip_bias: settings.mip_bias,
+            data,
+        },
     })
 }

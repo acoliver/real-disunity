@@ -64,9 +64,7 @@ impl UiDrawList<'_> {
             return Err(UiError::GlyphLimit);
         }
         let (effect, raster) = raster_parameters(effect, scale)?;
-        let layout = self
-            .fonts
-            .layout_with_raster(run, placement.layout_size, raster)?;
+        let layout = self.fonts.layout(run, placement.layout_size, raster)?;
         let passes = if matches!(effect, UiTextEffect::Shadow { .. }) {
             2
         } else {

@@ -130,9 +130,6 @@ impl FontBook {
         super::text::measure(font, run, size, self.limits)
     }
     /// Reuses immutable glyphs and coverage until bounded cache eviction.
-    pub fn layout(&self, run: &TextRun, size: Vec2) -> Result<Arc<TextLayout>, UiError> {
-        self.layout_with_raster(run, size, GlyphRaster::default())
-    }
     /// Longest UTF-8 byte prefix whose unwrapped metric width fits `width`.
     /// Uses one advance/pair pass without cloning prefixes, rasterizing or caching an atlas.
     /// Explicit newlines reset pair state; CR is ignored, as in measurement.
@@ -141,7 +138,7 @@ impl FontBook {
         super::text_metrics::fit_prefix(font, run, width)
     }
     /// Coverage or bounded signed-distance rasterization with explicit padding.
-    pub fn layout_with_raster(
+    pub fn layout(
         &self,
         run: &TextRun,
         size: Vec2,

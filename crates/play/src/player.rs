@@ -90,7 +90,7 @@ pub fn prepare_player(
     let plan_path = output.join("plan.json");
     let plan_bytes = serde_json::to_vec(&plan).expect("plans serialize");
     write(&plan_path, &plan_bytes)?;
-    let scenes = plan_build_scenes(data, &layouts, &output, (scene, &plan_bytes))?;
+    let scenes = plan_build_scenes(data, &layouts, &output, scene, &plan_bytes)?;
     let resources = plan_player_resources(data, &layouts, &output)?;
     eprintln!(
         "[player] planned resources: {} entries, {} assets",
@@ -115,7 +115,9 @@ pub fn prepare_player(
         &output,
         data,
         [&plan_path, &resources_path],
-        (&scenes, launch, project),
+        &scenes,
+        launch,
+        project,
     )?;
     Ok(PreparedPlayer {
         config: bridge_config(&root, &output)?,
@@ -183,20 +185,21 @@ fn scene_entries(paths: &[String], plans: &[Result<PathBuf, String>]) -> Vec<ser
 }
 
 /// Plans every scene in the player's build into `scene-{i}.json` under `output`, reusing
-/// `requested`'s bytes for the scene it already planned. A scene that fails to plan is
-/// reported on standard error and listed without a plan, so only loading it fails.
+/// `requested_plan`, the bytes already planned for the scene file `requested_scene`. A scene that
+/// fails to plan is reported on standard error and listed without a plan, so only loading it fails.
 fn plan_build_scenes(
     data: &Path,
     layouts: &ScriptLayouts,
     output: &Path,
-    requested: (&str, &[u8]),
+    requested_scene: &str,
+    requested_plan: &[u8],
 ) -> Result<Vec<serde_json::Value>, PlayError> {
     let paths = player_scene_paths(data)?;
     let mut plans = Vec::with_capacity(paths.len());
     for index in 0..paths.len() {
         let file = format!("level{index}");
-        let planned = if file == requested.0 {
-            Ok(requested.1.to_vec())
+        let planned = if file == requested_scene {
+            Ok(requested_plan.to_vec())
         } else {
             plan_player_scene(data, &file, layouts)
                 .map(|plan| serde_json::to_vec(&plan).expect("plans serialize"))
@@ -220,16 +223,17 @@ fn plan_build_scenes(
 /// Writes the bridge's request: the player's paths, plans, identity, command line arguments,
 /// quality levels and project graphics settings. Each game keeps its preferences in its own
 /// `persistent/<company>/<product>` directory under `output`. `plans` are the scene plan and
-/// the resource plan; `launch` is the build's scene list, the command line and the project
-/// graphics settings, which the GPU work reads as well.
+/// the resource plan; `scenes` is the build's scene list. `launch` (the command line) and
+/// `project` (the project graphics settings) are read by the GPU work as well.
 fn write_request(
     output: &Path,
     data: &Path,
     plans: [&Path; 2],
-    launch: (&[serde_json::Value], PlayerLaunch, Option<ProjectGraphics>),
+    scenes: &[serde_json::Value],
+    launch: PlayerLaunch,
+    project: Option<ProjectGraphics>,
 ) -> Result<PathBuf, PlayError> {
     let [plan, resources] = plans;
-    let (scenes, launch, project) = launch;
     let identity = player_identity(data)?;
     eprintln!(
         "[player] {} {} {} built with Unity {} for {}",

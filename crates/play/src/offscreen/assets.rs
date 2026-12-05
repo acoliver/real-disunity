@@ -8,7 +8,7 @@
 //! it reads any other channel.
 
 use worldrunner_disunity_runtime::{
-    DisunityHost, GpuFlush, MeshChannels, PlayerTexture, TextureDimension, TextureSampler,
+    MeshChannels, PlayerTexture, StoredAssetReader, TextureDimension, TextureSampler,
 };
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::sampler::{Filter, SamplerState, Wrap};
@@ -66,34 +66,7 @@ pub trait Assets {
     fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError>;
 }
 
-impl Assets for DisunityHost {
-    fn mesh(
-        &self,
-        identity: u64,
-        known_generation: u64,
-    ) -> Result<Option<MeshChannels>, AssetError> {
-        self.mesh_channels_since(identity, known_generation)
-            .map_err(|error| AssetError(error.to_string()))
-    }
-
-    fn texture(
-        &self,
-        identity: u64,
-        known_generation: u64,
-    ) -> Result<Option<PlayerTexture>, AssetError> {
-        self.player_texture(identity, known_generation)
-            .map_err(|error| AssetError(error.to_string()))
-    }
-
-    fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError> {
-        self.texture_sampler(identity)
-            .map_err(|error| AssetError(error.to_string()))
-    }
-}
-
-/// A flush reads what the engine stored the way the host does between frames, so a mesh or
-/// texture it names for the first time is there for that flush.
-impl Assets for GpuFlush<'_> {
+impl<T: StoredAssetReader> Assets for T {
     fn mesh(
         &self,
         identity: u64,

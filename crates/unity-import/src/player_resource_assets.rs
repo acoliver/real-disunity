@@ -14,6 +14,26 @@ use crate::{
     player_sprites::{self, AssetRef, TextureData},
 };
 
+/// Shared description of a layered texture's dimensions, settings and pixel data.
+#[derive(Debug, Serialize)]
+pub struct LayeredTextureAsset {
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub depth: i32,
+    pub graphics_format: i32,
+    pub mip_count: i32,
+    pub readable: bool,
+    pub color_space: i32,
+    pub filter_mode: i32,
+    pub wrap_u: i32,
+    pub wrap_v: i32,
+    pub wrap_w: i32,
+    pub aniso_level: i32,
+    pub mip_bias: f32,
+    pub data: TextureData,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
 pub enum ResourceAsset {
@@ -53,21 +73,8 @@ pub enum ResourceAsset {
     /// A stack of equally sized slices. `graphics_format` is the `GraphicsFormat` value of the
     /// pixels, `depth` the number of slices; the other fields are those of `Texture2D`.
     Texture2DArray {
-        name: String,
-        width: i32,
-        height: i32,
-        depth: i32,
-        graphics_format: i32,
-        mip_count: i32,
-        readable: bool,
-        color_space: i32,
-        filter_mode: i32,
-        wrap_u: i32,
-        wrap_v: i32,
-        wrap_w: i32,
-        aniso_level: i32,
-        mip_bias: f32,
-        data: TextureData,
+        #[serde(flatten)]
+        texture: LayeredTextureAsset,
     },
     /// A cube of six square faces, planned as a 2D texture is (see
     /// [`player_sprites::Texture2DAsset`]): `format` is the `TextureFormat` value, and the bytes
@@ -80,21 +87,8 @@ pub enum ResourceAsset {
     /// and the bytes are the mip levels from the base level down, each with its slices one after
     /// the other; the other fields are those of `Texture2DArray`.
     Texture3D {
-        name: String,
-        width: i32,
-        height: i32,
-        depth: i32,
-        graphics_format: i32,
-        mip_count: i32,
-        readable: bool,
-        color_space: i32,
-        filter_mode: i32,
-        wrap_u: i32,
-        wrap_v: i32,
-        wrap_w: i32,
-        aniso_level: i32,
-        mip_bias: f32,
-        data: TextureData,
+        #[serde(flatten)]
+        texture: LayeredTextureAsset,
     },
     /// A rectangle of a texture (see [`player_sprites::SpriteAsset`]).
     Sprite {

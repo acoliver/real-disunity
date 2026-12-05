@@ -1,3 +1,38 @@
+pub(crate) struct EntryFieldFailure<'a> {
+    pub(crate) field: &'static str,
+    pub(crate) expected: &'static str,
+    pub(crate) observed: &'a str,
+}
+
+pub(crate) fn entry_validation_failure<'a>(
+    entry_id: &'a str,
+    schema_uri: &'a str,
+    logical_path: &'a str,
+) -> Option<EntryFieldFailure<'a>> {
+    if !is_identifier(entry_id) {
+        return Some(EntryFieldFailure {
+            field: "entries.entry_id",
+            expected: "nonempty identifier",
+            observed: entry_id,
+        });
+    }
+    if !is_uri(schema_uri) {
+        return Some(EntryFieldFailure {
+            field: "entries.schema_uri",
+            expected: "schema URI",
+            observed: schema_uri,
+        });
+    }
+    if !is_logical_path(logical_path) {
+        return Some(EntryFieldFailure {
+            field: "entries.logical_path",
+            expected: "normalized relative logical path",
+            observed: logical_path,
+        });
+    }
+    None
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HashValidity {
     Valid,

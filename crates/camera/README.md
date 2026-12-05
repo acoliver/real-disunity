@@ -57,7 +57,7 @@ A zero-length segment is a point: it hits a sphere or box when inside or on it (
 
 ## Controller adapters
 
-`FreeFlyCamera::camera_view` and `RtsCamera::camera_view` apply aspect, clip and FOV normalization and return a `CameraView` built by the common resolver. Inputs that cannot describe a finite invertible camera produce a NaN VP through this non-`Result` interface; `resolved_view(viewport, near, far)` returns the resolution error instead.
+`FreeFlyCamera::camera_view` and `RtsCamera::camera_view` apply aspect, clip and FOV normalization and return a `CameraView` built by the common resolver. A non-finite near becomes 0.01 m and a finite near is raised to at least 0.01 m. Inputs that cannot describe a finite invertible camera produce a NaN VP through this non-`Result` interface; `resolved_view(viewport, near, far)` returns the resolution error instead.
 
 `SceneView` stores one `ResolvedView`; `resolved_view()` borrows it, and `from_resolved` adapts a previously resolved camera without recalculation. `ViewError::Resolution` carries shared resolution diagnostics alongside the direction, roll, viewport and orthographic variants.
 

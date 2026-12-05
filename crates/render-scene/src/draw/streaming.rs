@@ -481,22 +481,23 @@ fn buffer(
     context.upload_buffer(&buffer, 0, bytes);
     buffer
 }
+
 impl SceneGpu {
-    /// Changes whenever the casters a shadow cascade would draw change: placements and
-    /// caster membership, or the resident terrain chunk buffers. Both inputs only
-    /// increase, so the sum never repeats a value a retained cascade was rendered with.
-    pub(crate) fn shadow_caster_generation(&self) -> u64 {
-        let terrain = self
-            .terrain
+    /// Every term only increases, so this value never repeats one a retained cascade was rendered
+    /// with. It changes when placements, the cascade's own chunk list, or camera residency while
+    /// it casts camera chunks change.
+    pub(crate) fn shadow_caster_generation(&self, index: usize) -> u64 {
+        self.terrain
             .as_ref()
             .and_then(|terrain| terrain.streaming.as_ref())
-            .map_or(0, |streaming| {
-                streaming
-                    .residency
-                    .generation()
-                    .wrapping_add(streaming.casters.borrow().generation())
-            });
-        self.caster_generation().wrapping_add(terrain)
+            .map_or_else(
+                || self.caster_generation(),
+                |streaming| {
+                    let casters = streaming.casters.borrow();
+                    self.caster_generation()
+                        .wrapping_add(casters.generation(index))
+                },
+            )
     }
     pub(crate) fn prepare_frame_geometry(
         &self,

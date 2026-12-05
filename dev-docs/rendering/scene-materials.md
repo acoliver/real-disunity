@@ -7,7 +7,7 @@ SceneMaterial::with_features attaches typed tint, baked/vertex occlusion, wind a
 Object and decal placements store a signed, column-major linear basis in
 millionths and a translation in millimetres. Non-uniform scale, shear and
 reflections retain the full basis; singular placements are rejected after
-quantization. The instance stride stays at 80 bytes. Mirrored placements reverse
+quantization. Mirrored placements reverse
 the raster front-face convention in colour, metadata and shadow draws, so picking
 can use the authored winding after transforming the ray into mesh space.
 Camera-facing billboards use the longest basis column as their uniform stretch
@@ -81,6 +81,8 @@ Stock rendering supports material and instance tint, baked and optional vertex A
 The placement supplies positive axial and radial extents in world-space millimetres and a strength multiplier in millionths.
 The material still supplies the wind mode, axis, hinge, bands and phase, and supplies all wind values when no placement shape is set.
 Stock color and shadow passes read the same placement shape.
+Stock scene draws use a 96-byte instance record with a 16-byte wind and padding suffix, zeroed when no placement shape is supplied.
+Standalone transform and tint records remain 80 bytes.
 
 Transition draws compare one coverage fraction against a shared integer hash of fragment pixel coordinates. Mesh and card acceptance is exclusive and complete wherever their rasterized silhouettes overlap, independently of their UV interpolation. Outside that overlap each representation retains its own silhouette and alpha cutouts. Every pass uses the same function; shadow pixels belong to the shadow view's raster grid.
 

@@ -363,7 +363,7 @@ fn the_runtime_builds_an_external_group_from_imports_and_the_draw_reads_it() {
             resolve: None,
             clear: wgpu::Color::TRANSPARENT,
         }],
-        &|pass| group.bind(pass),
+        &|pass| worldrunner_render_program::record::ProgramPass::new(pass).bind_external(&group),
         &[&draw],
     );
     let texels: Vec<f32> = gpu

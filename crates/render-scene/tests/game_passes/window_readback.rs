@@ -173,7 +173,8 @@ impl PreparedFeature for PassFeature {
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
         for (entry, draw) in self.0.draws.borrow().iter() {
             if *entry == context.entry {
-                draw.record(pass);
+                worldrunner_render_program::record::ProgramPass::new(pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
     }

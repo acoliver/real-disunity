@@ -518,7 +518,8 @@ impl PreparedFeature for SnapFrame {
             .iter()
             .find(|(entry, _)| *entry == context.entry)
             .expect("prepared");
-        draw.record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass)
+            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         self.game.seen.lock().unwrap().recorded.push(context.entry);
     }
 }

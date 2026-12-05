@@ -373,7 +373,10 @@ impl PreparedFeature for LayersFrame {
             .recorded
             .push(context.entry);
         if context.entry == READER {
-            parts.reader.as_ref().expect("prepared").record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass).record(
+                parts.reader.as_ref().expect("prepared"),
+                &worldrunner_render_program::record::DrawOffsets::NONE,
+            );
         } else {
             let layer = context.entry.occurrence();
             let (_, draw) = parts
@@ -381,7 +384,8 @@ impl PreparedFeature for LayersFrame {
                 .iter()
                 .find(|(known, _)| *known == layer)
                 .expect("prepared");
-            draw.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
     }
 }

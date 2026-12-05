@@ -491,7 +491,8 @@ impl PreparedFeature for WaterFeature {
                     pass.set_bind_group(1, shadow, &[]);
                 }
                 for draw in self.draws.iter().flatten() {
-                    draw.record(pass);
+                    worldrunner_render_program::record::ProgramPass::new(pass)
+                        .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
                     count.draw(1);
                 }
                 self.water.draw_count.record(count);

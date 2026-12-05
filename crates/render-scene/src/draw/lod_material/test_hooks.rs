@@ -83,7 +83,7 @@ where
         }
         if set_material {
             self.pass
-                .set_bind_group(MATERIAL_GROUP, &self.materials[draw.material]);
+                .set_bind_group(MATERIAL_GROUP, &self.materials[draw.material], &[]);
         }
         self.pass
             .draw_indexed(draw.indices, draw.base_vertex, draw.instances);

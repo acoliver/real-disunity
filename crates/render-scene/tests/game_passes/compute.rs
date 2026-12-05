@@ -568,7 +568,8 @@ impl PreparedFeature for Game {
         };
         for (at, draw) in draws.iter() {
             if *at == place {
-                draw.record(pass);
+                worldrunner_render_program::record::ProgramPass::new(pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
     }

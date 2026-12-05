@@ -587,13 +587,15 @@ impl PreparedFeature for StripFrame {
             .recorded
             .push(context.entry);
         if context.entry == STRIP {
-            draws
-                .strip
-                .as_ref()
-                .expect("planned with the strip")
-                .record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass).record(
+                draws.strip.as_ref().expect("planned with the strip"),
+                &worldrunner_render_program::record::DrawOffsets::NONE,
+            );
         } else {
-            draws.light.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass).record(
+                &draws.light,
+                &worldrunner_render_program::record::DrawOffsets::NONE,
+            );
         }
     }
 }

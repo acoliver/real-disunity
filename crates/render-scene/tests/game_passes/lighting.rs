@@ -212,7 +212,10 @@ impl PreparedFeature for SamplerFeature {
 
     fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
         let parts = self.parts.lock().unwrap();
-        parts.draw.as_ref().expect("prepared").record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts.draw.as_ref().expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
     }
 }
 

@@ -77,6 +77,7 @@ pub use crate::readback::PendingBufferRead;
 pub use crate::readback::PendingTargetRead;
 pub use crate::readback::TargetImage;
 pub use crate::readback::TextureLevel;
+pub use crate::record::{DrawOffsets, ProgramPass, RecordCounts};
 pub use crate::registry::ProgramDesc;
 pub use crate::registry::ProgramHandle;
 pub use crate::registry::StageDesc;

@@ -466,7 +466,10 @@ impl PreparedFeature for MipFrame {
 
     fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
         let parts = self.parts.lock().unwrap();
-        parts.reader.as_ref().expect("prepared").record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts.reader.as_ref().expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
     }
 }
 

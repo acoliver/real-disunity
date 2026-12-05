@@ -354,7 +354,7 @@ impl SceneGpu {
         };
         let terrain = self.terrain.as_ref().expect("a selection has terrain");
         pipeline.bind(pass);
-        pass.set_bind_group(0, frame);
+        pass.set_bind_group(0, frame, &[]);
         let Some(streaming) = &terrain.streaming else {
             return Self::draw_terrain_mesh(pass, pipeline, terrain);
         };

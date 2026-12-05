@@ -253,13 +253,11 @@ impl PreparedFeature for Prefix {
     }
 
     fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        self.parts
-            .lock()
-            .unwrap()
-            .draw
-            .as_ref()
-            .expect("prepared")
-            .record(pass);
+        let parts = self.parts.lock().unwrap();
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts.draw.as_ref().expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
         self.seen.lock().unwrap().draws += 1;
     }
 }

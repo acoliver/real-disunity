@@ -385,7 +385,8 @@ impl PreparedFeature for Game {
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
         assert_eq!(context.entry, self.0.entry);
         if let Some((_, draw)) = self.0.draw.borrow().as_ref() {
-            draw.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
     }
 }

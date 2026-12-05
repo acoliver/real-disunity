@@ -766,7 +766,8 @@ Which renderers a camera render draws is fixed at the call, but their poses, mat
 A culling (`Cull`, which a render pipeline makes inside `Camera.Render`) has a set in the same way, with its own culling mask, so the renderer list a pipeline draws from its result holds the renderers that were drawable when it culled.
 A renderer that is drawable only after a record was made is in no set of it, and a record with no set draws nothing.
 A skinned mesh renderer is in no set because skinned meshes are not drawn yet. The snapshot's `skinned_not_drawn` counts the enabled skinned renderers on active objects that the frame's camera renders and culls admit by layer, each once for the frame, and the player reports them as `SkinnedNotDrawn` among its skipped renderers.
-The encoding is version 29 (`WIRE_VERSION`).
+The encoding is version 30 (`WIRE_VERSION`).
+Renderer views carry indexed generated geometry for world-space canvases and sprite renderers, with separate tags for gamma-encoded and linear colours.
 Each batch draw carries its split visibility mask and flags along with its layer and renderer-list handle.
 
 - A host whose world is in its own process calls `GraphicsSnapshot::take(&mut World)`.

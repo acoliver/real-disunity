@@ -26,7 +26,7 @@ use super::{
 use crate::presentation::{Camera, LightSettings};
 #[cfg(feature = "ui")]
 use crate::ui::world_graphics::WorldGraphics;
-use crate::{ComponentDesc, ComponentHandle, MeshRenderer, World, WorldError};
+use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, WorldError};
 
 /// A camera a record names: its settings and its object's pose in the world, column-major.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,15 +45,23 @@ pub struct WorldLight {
     pub world_matrix: [f32; 16],
 }
 
+/// The colour space of generated vertex RGB and its tint. Alpha is always linear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GeneratedColour {
+    CanvasGamma,
+    Linear,
+}
+
 /// The source of indexed geometry for an authored camera renderer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RendererMesh {
     Asset(u64),
-    Canvas {
+    Generated {
         component: ComponentHandle,
         geometry: Arc<super::UiGeometry>,
         tint: [f32; 4],
-        /// World origin of the canvas that supplies this leaf’s sorting layer and order.
+        colour: GeneratedColour,
+        /// World origin used to sort the draw: the sprite pivot or the sorting canvas.
         sort_origin: [f32; 3],
     },
 }
@@ -370,7 +378,7 @@ struct RendererViews {
 /// so is a skinned renderer with no placement, which is noted in `unplaced`. The renderer is read
 /// as it is now: the set fixes which renderers draw, and the view says what they draw.
 fn renderer_views(
-    world: &World,
+    world: &mut World,
     captured: &[Vec<ComponentHandle>],
 ) -> Result<RendererViews, WorldError> {
     let mut listing = RendererViews {
@@ -391,7 +399,7 @@ fn renderer_views(
 
 /// The indices in `listing.views` of the renderers of `set`, listing those that it lacks.
 fn set_indices(
-    world: &World,
+    world: &mut World,
     set: &[ComponentHandle],
     listing: &mut RendererViews,
     index: &mut BTreeMap<ComponentHandle, Option<u32>>,
@@ -415,9 +423,21 @@ fn set_indices(
 }
 
 impl RendererViews {
-    fn read_view(
+    fn sprite_placement(
         &mut self,
         world: &World,
+        object: ObjectHandle,
+    ) -> Result<Mat4, WorldError> {
+        #[cfg(feature = "ui")]
+        if let Some(placement) = self.canvas.anchored_world_matrix(world, object)? {
+            return Ok(placement);
+        }
+        world.presented_matrix(object)
+    }
+
+    fn read_view(
+        &mut self,
+        world: &mut World,
         handle: ComponentHandle,
     ) -> Result<Option<RendererView>, WorldError> {
         let Ok(component) = world.component(handle) else {
@@ -439,6 +459,17 @@ impl RendererViews {
                     (mesh, layer),
                     world,
                 )))
+            }
+            ComponentDesc::Sprite(renderer) => {
+                if world.lifetime.components.contains(&handle)
+                    || renderer.authored_sprite().is_none()
+                {
+                    return Ok(None);
+                }
+                let placement = self.sprite_placement(world, component.object)?;
+                let layer = world.object_layer(component.object)?;
+                let renderer = renderer.clone();
+                super::sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
             }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {

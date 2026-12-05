@@ -163,7 +163,7 @@ pub struct ShaderInfo {
 pub struct Available {
     pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
     pub meshes: BTreeSet<u64>,
-    pub(super) canvas_meshes: BTreeMap<ComponentHandle, u64>,
+    pub(super) generated_meshes: BTreeMap<ComponentHandle, u64>,
     pub textures: BTreeSet<u64>,
     /// The stored textures the host holds no usable texture of because it could not upload them,
     /// by why. A texture the engine stored nothing of is in neither set.
@@ -193,8 +193,10 @@ impl Available {
     pub(super) fn mesh_identity(&self, view: &RendererView) -> Option<u64> {
         use worldrunner_world_simulation::graphics::RendererMesh;
         match view.mesh {
-            RendererMesh::Asset(mesh) => ids::non_canvas_mesh(mesh),
-            RendererMesh::Canvas { component, .. } => self.canvas_meshes.get(&component).copied(),
+            RendererMesh::Asset(mesh) => ids::asset_mesh_id(mesh),
+            RendererMesh::Generated { component, .. } => {
+                self.generated_meshes.get(&component).copied()
+            }
         }
     }
 }

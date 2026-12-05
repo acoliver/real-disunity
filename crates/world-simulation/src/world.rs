@@ -303,6 +303,7 @@ impl World {
         self.live_object(object)?;
         desc.validate()?;
         self.validate_physics_material(&desc)?;
+        self.validate_sprite_material(&desc, None)?;
         desc.register_presentation()?;
         let duplicate = self.duplicate_component(object, &desc)?;
         if duplicate {
@@ -366,6 +367,7 @@ impl World {
         let old = self.component(handle)?;
         desc.validate()?;
         self.validate_physics_material(&desc)?;
+        self.validate_sprite_material(&desc, Some(&old.desc))?;
         desc.register_presentation()?;
         if std::mem::discriminant(&old.desc) != std::mem::discriminant(&desc) {
             return Err(WorldError::InvalidComponent(ComponentError::KindMismatch));

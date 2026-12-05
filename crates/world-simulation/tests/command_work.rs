@@ -427,8 +427,8 @@ fn snapshot_of(records: &[OffscreenWork], world: &mut World) -> GraphicsSnapshot
 }
 
 #[test]
-fn the_wire_version_is_twenty_nine_and_every_command_round_trips() {
-    assert_eq!(WIRE_VERSION, 29);
+fn the_wire_version_is_thirty_and_every_command_round_trips() {
+    assert_eq!(WIRE_VERSION, 30);
     let mut world = world();
     let id = texture(&mut world);
     let records = every_command(id);
@@ -497,7 +497,7 @@ fn one_record(record: &[u8]) -> Vec<u8> {
     body.extend_from_slice(&[0; 12]);
     body.push(0);
     body.extend_from_slice(&[0; 2]);
-    body.extend_from_slice(&[0; 16]);
+    body.extend_from_slice(&[0; 36]);
     let mut bytes = b"DGSN".to_vec();
     bytes.extend_from_slice(&WIRE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());

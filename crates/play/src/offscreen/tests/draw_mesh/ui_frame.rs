@@ -42,6 +42,7 @@ const READ: u64 = 7;
 pub(super) mod atlas_blend;
 pub(super) mod camera_scratch;
 pub(super) mod clip_rect;
+pub(super) mod colour;
 pub(super) mod globals;
 mod placement;
 pub(super) mod screen_space;

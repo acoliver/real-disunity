@@ -53,7 +53,7 @@ fn lists(vectors: &[Vec<u8>], matrices: &[Vec<u8>]) -> Vec<u8> {
 /// A snapshot with a global state holding `arrays` where its two array lists belong and nothing
 /// else.
 fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
-    // The empty work list leads the body, then three empty maps.
+    // Empty work, shaders, materials and render textures, in that order.
     let mut body = vec![0; 4 + 12];
     body.push(1);
     body.extend_from_slice(&[0; 4 + 20]);
@@ -64,9 +64,9 @@ fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
     // `wire_struct!(GraphicsSnapshot { ... })` in snapshot_wire/scene_parts.rs writes empty
     // cameras, lights, renderers, renderer sets and record sets, then the skinned and canvas
     // counters before the empty compute shaders and buffers. Each field needs its own u32.
-    body.extend_from_slice(&[0; 36]);
+    body.extend_from_slice(&[0; 9 * size_of::<u32>()]);
     let mut bytes = b"DGSN".to_vec();
-    bytes.extend_from_slice(&WIRE_VERSION.to_le_bytes());
+    bytes.extend_from_slice(&30_u32.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
     bytes.extend(body);
     bytes
@@ -115,8 +115,8 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_twenty_nine_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 29);
+fn the_version_is_thirty_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 30);
     for old in 4..WIRE_VERSION {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());

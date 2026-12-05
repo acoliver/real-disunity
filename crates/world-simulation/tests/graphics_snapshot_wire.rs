@@ -341,7 +341,7 @@ fn floats_keep_their_bits_including_negative_zero_and_nan_payloads() {
 fn an_empty_snapshot_round_trips() {
     let empty = GraphicsSnapshot::default();
     let bytes = encode(&empty).unwrap();
-    assert_eq!(&bytes[..8], b"DGSN\x1d\0\0\0");
+    assert_eq!(&bytes[..8], b"DGSN\x1e\0\0\0");
     assert_eq!(decode(&bytes).unwrap(), empty);
 }
 
@@ -394,7 +394,7 @@ fn another_marker_or_version_is_refused_by_name() {
     let mut marker = bytes.clone();
     marker[0] = b'X';
     assert_eq!(decode(&marker), Err(WireError::BadMarker));
-    for version in [0, 28, WIRE_VERSION + 1, u32::MAX] {
+    for version in [0, 28, 29, WIRE_VERSION + 1, u32::MAX] {
         let mut other = bytes.clone();
         other[4..8].copy_from_slice(&version.to_le_bytes());
         assert_eq!(decode(&other), Err(WireError::UnknownVersion(version)));
@@ -533,13 +533,16 @@ fn a_map_that_holds_a_key_twice_is_refused() {
 #[test]
 fn malformed_canvas_payloads_are_rejected_before_use() {
     use std::sync::Arc;
-    use worldrunner_world_simulation::graphics::{UiExtraUv, UiGeometry, UiVertex};
+    use worldrunner_world_simulation::graphics::{
+        GeneratedColour, UiExtraUv, UiGeometry, UiVertex,
+    };
 
     let mut frame = full_snapshot();
     let marker = [101.25_f32, 102.5, 103.75, 104.];
-    frame.renderers[0].mesh = RendererMesh::Canvas {
+    frame.renderers[0].mesh = RendererMesh::Generated {
         component: *frame.cameras.keys().next().unwrap(),
         tint: marker,
+        colour: GeneratedColour::CanvasGamma,
         sort_origin: [1., 2., 3.],
         geometry: Arc::new(
             UiGeometry::new(
@@ -566,10 +569,14 @@ fn malformed_canvas_payloads_are_rejected_before_use() {
         (0, u32::MAX, WireError::TooLong),
         (4, u32::MAX, WireError::TooLong),
         (0, 1 << 20, WireError::Truncated),
-        (4, 2, WireError::InvalidCanvasGeometry),
-        (8, f32::NAN.to_bits(), WireError::InvalidCanvasGeometry),
-        (8 + 12, f32::NAN.to_bits(), WireError::InvalidCanvasGeometry),
-        (8 + 72, 1, WireError::InvalidCanvasGeometry),
+        (4, 2, WireError::InvalidGeneratedGeometry),
+        (8, f32::NAN.to_bits(), WireError::InvalidGeneratedGeometry),
+        (
+            8 + 12,
+            f32::NAN.to_bits(),
+            WireError::InvalidGeneratedGeometry,
+        ),
+        (8 + 72, 1, WireError::InvalidGeneratedGeometry),
     ] {
         let mut invalid = bytes.clone();
         invalid[counts + offset..counts + offset + 4].copy_from_slice(&replacement.to_le_bytes());

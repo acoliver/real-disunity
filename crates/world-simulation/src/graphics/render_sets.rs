@@ -7,7 +7,7 @@
 //! renderer that is drawable when the snapshot is taken but was not when a record was made is in no
 //! set, so no record draws it.
 //!
-//! A set holds the mesh and skinned renderers that are enabled, not forced off, have a drawn mesh and
+//! A set holds drawable renderers that
 //! sit on an object active in the hierarchy, on a layer the camera's culling mask admits. Consecutive records
 //! of one mask share a set while nothing that decides drawability changes; `drawable_epoch` counts
 //! those changes.
@@ -39,11 +39,15 @@ pub(crate) enum DrawInput {
     ShownRenderer,
     /// A skinned mesh renderer that is enabled, not forced off and names a drawn mesh.
     ShownSkinned,
+    ShownSprite,
     /// A mesh filter that has a drawn mesh. Which mesh it is does not matter to a set: the mesh
     /// is read when the snapshot is taken.
     MeshedFilter,
     #[cfg(feature = "ui")]
-    Canvas { world_space: bool, enabled: bool },
+    Canvas {
+        world_space: bool,
+        enabled: bool,
+    },
     #[cfg(feature = "ui")]
     CanvasGroup {
         alpha_bits: u32,
@@ -81,6 +85,7 @@ impl ComponentDesc {
                 RendererKind::Skinned => renderer.own_mesh().map(|_| DrawInput::ShownSkinned),
                 RendererKind::Particle => None,
             },
+            Self::Sprite(renderer) if renderer.shows_in_lists() => Some(DrawInput::ShownSprite),
             Self::MeshFilter(filter) => filter_draws(filter).map(|_| DrawInput::MeshedFilter),
             #[cfg(feature = "ui")]
             Self::RectTransform(_) => Some(DrawInput::RectTransform),
@@ -227,7 +232,7 @@ impl World {
         set
     }
 
-    /// The mesh and canvas renderers that draw now on a layer `mask` admits.
+    /// The renderers that draw now on a layer `mask` admits.
     fn drawable_renderers(&self, mask: u32) -> Vec<ComponentHandle> {
         let mut drawn = Vec::new();
         #[cfg(feature = "ui")]
@@ -237,6 +242,13 @@ impl World {
             match &component.desc {
                 ComponentDesc::MeshRenderer(renderer)
                     if self.admits(mask, object) && self.drawn_mesh(object, renderer).is_some() =>
+                {
+                    drawn.push(component.handle);
+                }
+                ComponentDesc::Sprite(renderer)
+                    if renderer.shows_in_lists()
+                        && !self.lifetime.components.contains(&component.handle)
+                        && self.admits(mask, object) =>
                 {
                     drawn.push(component.handle);
                 }

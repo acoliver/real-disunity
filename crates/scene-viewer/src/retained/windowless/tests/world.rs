@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use worldrunner_render_scene::simulation::WorldSceneContribution;
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
-    presentation::{Camera, Sprite, SpriteRenderer, extraction::extract_world},
+    presentation::{Camera, Sprite, SpritePlacement, SpriteRenderer, extraction::extract_world},
 };
 
 const SIZE: [u32; 2] = [64, 64];
@@ -59,6 +59,7 @@ fn contribution(
                         pivot: [0.5, 0.5],
                         pixels_per_unit: 2.,
                         texture_size: [8, 8],
+                        placement: SpritePlacement::FullRect,
                     }),
                     color,
                     ..Default::default()

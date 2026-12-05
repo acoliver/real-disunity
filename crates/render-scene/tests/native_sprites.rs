@@ -18,7 +18,7 @@ use worldrunner_render_scene::{
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
     presentation::{
-        Camera, CoverageTexture, Sprite, SpriteRenderer,
+        Camera, CoverageTexture, Sprite, SpritePlacement, SpriteRenderer,
         extraction::{WorldRenderPlan, append_ui, extract_world},
     },
     ui::contribution::{UiGlyphQuad, UiRenderPlan, UiTextContribution},
@@ -55,6 +55,7 @@ fn contribution(size: [u32; 2]) -> WorldSceneContribution {
                     texture: 42,
                     rect: [0., 0., 1., 1.],
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                     pivot: [0.5, 0.5],
                     pixels_per_unit: 0.5,
                 }),
@@ -419,6 +420,7 @@ fn global_light_world(lit: bool, layer: i32) -> World {
                     pivot: [0.5; 2],
                     pixels_per_unit: 0.5,
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                 }),
                 ..Default::default()
             }),

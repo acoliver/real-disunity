@@ -584,7 +584,7 @@ fn origin_of(view: &RendererView) -> Vec3 {
 
 fn sort_origin(view: &RendererView) -> Vec3 {
     match &view.mesh {
-        RendererMesh::Canvas { sort_origin, .. } => Vec3::from_array(*sort_origin),
+        RendererMesh::Generated { sort_origin, .. } => Vec3::from_array(*sort_origin),
         RendererMesh::Asset(_) => origin_of(view),
     }
 }

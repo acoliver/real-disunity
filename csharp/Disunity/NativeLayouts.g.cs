@@ -144,7 +144,16 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunitySprite>("sorting_layer").ToInt32() != 84) throw new InvalidOperationException("DisunitySprite.sorting_layer offset");
         if (Marshal.OffsetOf<DisunitySprite>("sorting_order").ToInt32() != 88) throw new InvalidOperationException("DisunitySprite.sorting_order offset");
         if (Marshal.OffsetOf<DisunitySprite>("lighting").ToInt32() != 92) throw new InvalidOperationException("DisunitySprite.lighting offset");
-        if (Marshal.SizeOf<DisunitySprite>() != 96 || typeof(DisunitySprite).GetFields().Length != 22) throw new InvalidOperationException("DisunitySprite layout");
+        if (Marshal.OffsetOf<DisunitySprite>("material").ToInt32() != 96) throw new InvalidOperationException("DisunitySprite.material offset");
+        if (Marshal.OffsetOf<DisunitySprite>("rendering_layer_mask").ToInt32() != 104) throw new InvalidOperationException("DisunitySprite.rendering_layer_mask offset");
+        if (Marshal.OffsetOf<DisunitySprite>("draw_mode").ToInt32() != 108) throw new InvalidOperationException("DisunitySprite.draw_mode offset");
+        if (Marshal.OffsetOf<DisunitySprite>("force_rendering_off").ToInt32() != 112) throw new InvalidOperationException("DisunitySprite.force_rendering_off offset");
+        if (Marshal.OffsetOf<DisunitySprite>("placement").ToInt32() != 116) throw new InvalidOperationException("DisunitySprite.placement offset");
+        if (Marshal.OffsetOf<DisunitySprite>("original_width").ToInt32() != 120) throw new InvalidOperationException("DisunitySprite.original_width offset");
+        if (Marshal.OffsetOf<DisunitySprite>("original_height").ToInt32() != 124) throw new InvalidOperationException("DisunitySprite.original_height offset");
+        if (Marshal.OffsetOf<DisunitySprite>("trim_x").ToInt32() != 128) throw new InvalidOperationException("DisunitySprite.trim_x offset");
+        if (Marshal.OffsetOf<DisunitySprite>("trim_y").ToInt32() != 132) throw new InvalidOperationException("DisunitySprite.trim_y offset");
+        if (Marshal.SizeOf<DisunitySprite>() != 136 || typeof(DisunitySprite).GetFields().Length != 31) throw new InvalidOperationException("DisunitySprite layout");
         if (Marshal.OffsetOf<DisunityBounds>("min_x").ToInt32() != 0) throw new InvalidOperationException("DisunityBounds.min_x offset");
         if (Marshal.OffsetOf<DisunityBounds>("min_y").ToInt32() != 4) throw new InvalidOperationException("DisunityBounds.min_y offset");
         if (Marshal.OffsetOf<DisunityBounds>("min_z").ToInt32() != 8) throw new InvalidOperationException("DisunityBounds.min_z offset");

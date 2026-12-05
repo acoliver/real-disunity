@@ -218,7 +218,9 @@ fn plan_record<'a>(
             (*source, *target),
             (*material, *pass),
         )?,
-        Record::CopyTexture { .. } => Step::Ready(copy_step(svc, index, record)?),
+        Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => {
+            Step::Ready(copy_step(svc, index, record)?)
+        }
         Record::GenerateMips { texture } => {
             steps.extend(mips::generate_steps(svc, steps.len(), *texture)?);
             return Ok(());

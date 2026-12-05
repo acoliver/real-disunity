@@ -302,7 +302,8 @@ impl StageFactory for ToneMapOutput {
                 targets,
                 slot,
                 self.format,
-                (self.exposure, self.tone_map),
+                self.exposure,
+                self.tone_map,
             ))
         } else {
             self.build(device, targets, persistent)
@@ -321,7 +322,8 @@ impl StageFactory for ToneMapOutput {
                 targets,
                 0,
                 self.format,
-                (self.exposure, self.tone_map),
+                self.exposure,
+                self.tone_map,
             ));
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

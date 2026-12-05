@@ -45,6 +45,18 @@ pub enum OffscreenWork {
         target_element: u32,
         target_mip: u32,
     },
+    /// Copies a rectangle between one mip and element of two textures.
+    CopyTextureRegion {
+        source: TextureRef,
+        source_element: u32,
+        source_mip: u32,
+        source_origin: [u32; 2],
+        target: TargetRef,
+        target_element: u32,
+        target_mip: u32,
+        target_origin: [u32; 2],
+        extent: [u32; 2],
+    },
     /// A dispatch of one kernel of a compute shader over `groups` thread groups. `bindings` is
     /// the snapshot of the values the kernel ran with when the script called it; a script's
     /// later edits leave it alone. A texture it holds is an asset, a render texture or none,

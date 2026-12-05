@@ -147,7 +147,7 @@ pub(super) fn copy_step(
     index: usize,
     record: &Record,
 ) -> Result<TypedOperation, OffscreenError> {
-    let Record::CopyTexture {
+    if let Record::CopyTexture {
         source,
         source_element,
         source_mip,
@@ -155,15 +155,36 @@ pub(super) fn copy_step(
         target_element,
         target_mip,
     } = *record
+    {
+        require_render_texture(svc, target)?;
+        return copy_cells(
+            svc,
+            raster_id("offscreen copy", index),
+            (source, source_mip, source_element),
+            (target, target_mip, target_element),
+        );
+    }
+    let Record::CopyTextureRegion {
+        source,
+        source_element,
+        source_mip,
+        source_origin,
+        target,
+        target_element,
+        target_mip,
+        target_origin,
+        extent,
+    } = *record
     else {
         unreachable!("only copies are planned here");
     };
     require_render_texture(svc, target)?;
-    copy_cells(
+    copy_cells_region(
         svc,
         raster_id("offscreen copy", index),
-        (source, source_mip, source_element),
-        (target, target_mip, target_element),
+        (source, source_mip, source_element, source_origin),
+        (target, target_mip, target_element, target_origin),
+        extent,
     )
 }
 
@@ -173,6 +194,40 @@ fn copy_cells(
     id: RasterId,
     (source, source_mip, source_element): (TextureId, u32, u32),
     (target, target_mip, target_element): (TextureId, u32, u32),
+) -> Result<TypedOperation, OffscreenError> {
+    let from = svc.textures.get(source)?;
+    let to = svc.textures.get(target)?;
+    let source_size = from.size.map(|side| (side >> source_mip).max(1));
+    let target_size = to.size.map(|side| (side >> target_mip).max(1));
+    if source_size != target_size {
+        return Err(OffscreenError::CopyMismatch {
+            from: source,
+            to: target,
+            reason: format!("the sizes are {source_size:?} and {target_size:?}"),
+        });
+    }
+    if from.format.remove_srgb_suffix() != to.format.remove_srgb_suffix() {
+        return Err(OffscreenError::CopyMismatch {
+            from: source,
+            to: target,
+            reason: "the formats differ".to_owned(),
+        });
+    }
+    copy_cells_region(
+        svc,
+        id,
+        (source, source_mip, source_element, [0, 0]),
+        (target, target_mip, target_element, [0, 0]),
+        source_size,
+    )
+}
+
+fn copy_cells_region(
+    svc: &mut Services<'_>,
+    id: RasterId,
+    (source, source_mip, source_element, source_origin): (TextureId, u32, u32, [u32; 2]),
+    (target, target_mip, target_element, target_origin): (TextureId, u32, u32, [u32; 2]),
+    extent: [u32; 2],
 ) -> Result<TypedOperation, OffscreenError> {
     let (from, to) = (svc.textures.get(source)?, svc.textures.get(target)?);
     for (texture, info, mip, element) in [
@@ -187,13 +242,38 @@ fn copy_cells(
             });
         }
     }
-    check_copy((source, from, source_mip), (target, to, target_mip))?;
+    if from.format.remove_srgb_suffix() != to.format.remove_srgb_suffix() {
+        return Err(OffscreenError::CopyMismatch {
+            from: source,
+            to: target,
+            reason: "the formats differ".to_owned(),
+        });
+    }
+    let size = |info: &TextureInfo, mip: u32| info.size.map(|side| (side >> mip).max(1));
+    for (origin, bounds, texture) in [
+        (source_origin, size(from, source_mip), source),
+        (target_origin, size(to, target_mip), target),
+    ] {
+        if extent.contains(&0)
+            || origin
+                .iter()
+                .zip(extent)
+                .zip(bounds)
+                .any(|((&o, e), b)| o.checked_add(e).is_none_or(|end| end > b))
+        {
+            return Err(OffscreenError::CopyMismatch {
+                from: source,
+                to: target,
+                reason: format!("copy region exceeds {texture:?}"),
+            });
+        }
+    }
     let (source_imported, _) = svc.import(source)?;
     let (target_imported, _) = svc.import(target)?;
     let read = svc
         .tracker
         .cell(source_imported.primary, source_mip, source_element);
-    let (_, written) = svc
+    let (before, written) = svc
         .tracker
         .write(target_imported.primary, target_mip, target_element);
     let aspect = wgpu::TextureAspect::All;
@@ -209,38 +289,18 @@ fn copy_cells(
         aspect,
         written,
     )?;
+    let mut source_copy = TextureCopy::whole(source_view);
+    source_copy.origin = source_origin;
+    source_copy.extent = extent;
+    let mut destination_copy = TextureCopy::whole(target_view);
+    destination_copy.origin = target_origin;
+    destination_copy.extent = extent;
+    destination_copy.before = Some(before);
     Ok(TypedOperation::new(
         id,
         TypedWork::CopyTexture {
-            source: TextureCopy::whole(source_view),
-            destination: TextureCopy::whole(target_view),
+            source: source_copy,
+            destination: destination_copy,
         },
     ))
-}
-
-/// Checks that the two mips have the same size and the formats agree up to sRGB.
-fn check_copy(
-    (source, from, source_mip): (TextureId, &TextureInfo, u32),
-    (target, to, target_mip): (TextureId, &TextureInfo, u32),
-) -> Result<(), OffscreenError> {
-    let mismatch = |reason: String| OffscreenError::CopyMismatch {
-        from: source,
-        to: target,
-        reason,
-    };
-    let at = |size: [u32; 2], mip: u32| size.map(|side| (side >> mip).max(1));
-    let sizes = (at(from.size, source_mip), at(to.size, target_mip));
-    if sizes.0 != sizes.1 {
-        return Err(mismatch(format!(
-            "the sizes are {:?} and {:?}",
-            sizes.0, sizes.1
-        )));
-    }
-    if from.format.remove_srgb_suffix() != to.format.remove_srgb_suffix() {
-        return Err(mismatch(format!(
-            "the formats are {:?} and {:?}",
-            from.format, to.format
-        )));
-    }
-    Ok(())
 }

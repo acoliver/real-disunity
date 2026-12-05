@@ -420,7 +420,7 @@ namespace Disunity.Native
     ///  The fields of a batch draw. `metadata_count` names are at the call's `names` pointer
     ///  (`names_len` bytes of UTF-8 names joined by zero bytes) with one word each at `words`;
     ///  `visible_count` instance indexes are at `visible`. `tags_len` bytes at `tags` are the pass
-    ///  tags (`LightMode` values) joined by zero bytes, and a record that has them has pass -1.
+    ///  tags (`LightMode` values) joined by zero bytes, and a record that has them has pass -1. The split mask and flags are copied to the draw record.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityDrawBatch
@@ -438,6 +438,8 @@ namespace Disunity.Native
         public uint tags_len;
         public uint layer;
         public ulong list;
+        public uint split_visibility_mask;
+        public uint flags;
     }
 
     /// <summary>

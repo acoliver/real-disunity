@@ -41,7 +41,7 @@ internal sealed class WorkRecord
 internal static unsafe class CommandWireReader
 {
     /// <summary>The version of the snapshot encoding this reads; the work list starts the body from this version.</summary>
-    private const uint WireVersion = 25;
+    private const uint WireVersion = 26;
 
     /// <summary>Drains the world's offscreen work as one line per record, in call order. A drain also forgets the global writes the
     /// world noted for ordering, so a drain before a step leaves the globals that earlier steps set (and the world's load sent)
@@ -206,7 +206,9 @@ internal static unsafe class CommandWireReader
         var tags = string.Join(",", input.List(input.Text));
         var layer = input.U32();
         _ = input.U64(); // The renderer list handle.
-        return $"buffer={buffer} window={window} metadata=[{metadata}] visible=[{visible}] tags=[{tags}] layer={layer}";
+        var split = input.U32();
+        var flags = input.U32();
+        return $"buffer={buffer} window={window} metadata=[{metadata}] visible=[{visible}] tags=[{tags}] layer={layer} split={split} flags={flags}";
     }
 
     /// <summary>A mesh draw's instance count, written only when it is not the one instance of a plain draw.</summary>

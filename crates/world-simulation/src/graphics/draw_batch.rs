@@ -32,6 +32,10 @@ pub struct DrawBatch {
     pub layer: u32,
     /// The frame-local renderer list that owns this draw, or zero for an explicit batch draw.
     pub list: u64,
+    /// The culling splits where the command's instances are visible.
+    pub split_visibility_mask: u32,
+    /// Batch draw command flags. The host preserves these bits; rendering support is per flag.
+    pub flags: u32,
 }
 
 impl World {

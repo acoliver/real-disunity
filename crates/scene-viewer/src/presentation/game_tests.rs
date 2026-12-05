@@ -3,8 +3,8 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::compositor::{
     GameBuild, GameFeatureFactory, GamePasses, TargetDeclaration, TargetExtent,
@@ -26,7 +26,7 @@ impl FrameFeature for Nothing {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }

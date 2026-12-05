@@ -514,8 +514,7 @@ frame.finish().submit()?;
 
 - **Preparation and recording.** `prepare_draw` takes a `DrawPacket`, which is a `DrawRequest` without its target, and a `TargetSignature`.
   It builds the pipeline for the signature's formats and sample count, the bind groups and the buffer references, and returns a `PreparedProgramDraw`.
-  `PreparedProgramDraw::record` only sets state and draws, so it cannot fail inside a pass.
-  `draw` is `prepare_draw` followed by `record` into a pass over the target.
+  `ProgramPass` records the prepared draw while eliding state already set on that pass, so recording cannot fail inside a pass. `draw` is `prepare_draw` followed by recording through `ProgramPass` into a pass over the target.
 - **Target signature.** A `TargetSignature` is one to eight color formats (none for a depth-only pass, which `TargetSignature::depth_only(format, samples)` makes), an optional depth format and a sample count.
   `TargetSignature::new` refuses what the runtime does not draw into, by name: more than one sample (`UnsupportedTarget::Multisampled`), other than one color attachment (`ColorAttachments`), a depth format with a stencil aspect (`Stencil`) and a depth attachment without depth (`NotDepth`).
   The pipeline cache key includes the signature.
@@ -607,7 +606,7 @@ A renderer that already owns buffers, textures and samplers can have a program d
   A draw that is recorded once and forgotten, as a scene object walk does for each object, skips the `GeometryDraw`: `PreparedPipeline::draw_borrowed(pass, &layout, &[&Buffer], BorrowedGeometry, instances)` makes the same checks in the same order (`VertexBufferCount`, `InstanceRange`, the extents, then `GeometryLayoutMismatch`), records the same commands and allocates nothing, because the buffers and the index buffer are borrowed for the call (`BorrowedGeometry` is `ImportedGeometry` with a borrowed index buffer, and `From<&ImportedGeometry>` converts).
   `GeometryDraw::new` and `draw_borrowed` share one check, so they cannot disagree.
   `tests/lent/borrowed.rs` compares the two paths command by command and error by error.
-  `PreparedProgramDraw::record` is `bind` then `draw`, and `bind`, `draw` and `record` take any `PassCommands`, which `wgpu::RenderPass` implements.
+  `ProgramPass` owns `&mut PassCommands` and elides consecutive pipeline, group-plus-offset and buffer state that is already bound. It records prepared draws with `record(&draw, &DrawOffsets::NONE)`, binds pass-owned groups with `bind_external`, and reports emitted command counts. `wgpu::RenderPass` implements `PassCommands`.
   `tests/lent/batch.rs` counts the commands, draws four geometries from one instance buffer and checks that steady-state frames add nothing to `RuntimeStats`. [The guide](../../docs/render-program-native.md#many-geometries-through-one-pipeline) has a compiled example.
 - **Stencil.** A `RenderState` given to `prepare_pipeline` or `prepare_imported_draw` may carry `StencilState { ops, reference }`, for a pass whose depth attachment has a stencil aspect (`TargetSignature::has_stencil`).
   `ops` (compare, operations, masks, per face) become the pipeline's stencil state and are part of its cache key, so states that differ only in stencil are distinct pipelines.
@@ -644,7 +643,7 @@ A renderer that already owns buffers, textures and samplers can have a program d
 - **Groups for external sets.** `ProgramRuntime::prepare_external_set(&ExternalSet, &ImportTable)` builds the group of a set the pass owner binds, from imports by engine semantic, so an owner that keeps its resources elsewhere (a game whose resources the renderer owns) never builds a bind group itself.
   Every declared binding must name an engine semantic (`MissingBinding` otherwise) with an entry in the table (`MissingImport` naming the semantic, set and binding); entries the set does not declare are ignored.
   Each import is checked as a draw's imports are (kind, sample type, view dimension, sample count, buffer size: `WrongResource`, `BufferTooSmall`).
-  The returned `ExternalGroup` binds itself with `bind(pass)` at its `set()`.
+  The returned `ExternalGroup` is bound through `ProgramPass::bind_external`, at its `set()`.
   `Import`, `ImportedResource`, `ImportedTexture` and `ImportTable` compare equal when they lend the same wgpu objects the same way (wgpu compares handles by identity), so an owner can key a cached group on the imports it was made from.
   A depth texture, or the depth aspect of a depth-stencil texture, suits a binding declared `Float { filterable: false }`, as wgpu allows.
   `tests/lent/set_layout.rs` draws through a group the runtime built from imports and reads the channels back bitwise, and checks the refusals and the depth case.

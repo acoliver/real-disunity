@@ -16,6 +16,7 @@ use crate::error::{ProgramError, UnsupportedTarget};
 use crate::pipeline_key::Key;
 use crate::primitive::Primitive;
 use crate::program::GraphicsProgram;
+use crate::record::DrawOffsets;
 use crate::resources::{BoundResource, Pins, Resource, TargetHandle};
 use crate::runtime::ProgramRuntime;
 use crate::state::{ColorState, DepthState, RenderState};
@@ -283,7 +284,7 @@ impl Bound {
     pub(crate) fn bind<P: PassCommands + ?Sized>(&self, pass: &mut P) {
         pass.set_pipeline(&self.pipeline);
         for (set, group) in &self.groups {
-            pass.set_bind_group(*set, group);
+            pass.set_bind_group(*set, group, &[]);
         }
     }
 }
@@ -294,13 +295,6 @@ impl Bound {
 pub(crate) struct RecordableDraw {
     pub(crate) bound: Bound,
     pub(crate) geometry: GeometryDraw,
-}
-
-impl RecordableDraw {
-    pub(crate) fn record<P: PassCommands + ?Sized>(&self, pass: &mut P) {
-        self.bound.bind(pass);
-        self.geometry.record(pass);
-    }
 }
 
 /// A draw whose pipeline, bind groups and buffers are ready. Recording it touches no runtime
@@ -354,10 +348,14 @@ impl PreparedProgramDraw {
         self.pins.retain(encoder)
     }
 
-    /// Records the draw into `pass`, whose attachments must match [`signature`](Self::signature).
-    /// A pass that does not match is a GPU validation error when the frame is finished.
-    pub fn record<P: PassCommands + ?Sized>(&self, pass: &mut P) {
-        self.draw.record(pass);
+    /// Checks the dynamic offsets for this draw. Dynamic bindings are not yet supported.
+    pub fn offsets(&self, offsets: &[u32]) -> Result<DrawOffsets, ProgramError> {
+        if !offsets.is_empty() {
+            return Err(ProgramError::DynamicOffsetsUnsupported {
+                offsets: offsets.len(),
+            });
+        }
+        Ok(DrawOffsets::NONE)
     }
 }
 

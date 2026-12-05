@@ -476,7 +476,10 @@ impl DynamicGpu {
             .and_then(|signature| self.prepared_for(signature))
             .expect("dynamic quads are prepared for the pass they draw into");
         for draw in &prepared.draws {
-            draw[slot].record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass).record(
+                &draw[slot],
+                &worldrunner_render_program::record::DrawOffsets::NONE,
+            );
         }
     }
 }

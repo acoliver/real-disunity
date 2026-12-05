@@ -8,11 +8,10 @@
 //! dispatches for it with
 //! [`PrepareContext::record_in_compute_pass`](worldrunner_render_post::PrepareContext::record_in_compute_pass),
 //! and the frame records them in one compute pass at its place.
-use super::plan::new_views;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
 use worldrunner_render_post::{
-    AttachmentView, FeaturePass, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot,
+    FeaturePass, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews,
     ResourceRef, StorageWrite,
 };
 
@@ -117,7 +116,7 @@ impl GameTargets {
         &self,
         spec: &GameComputeSpec,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeaturePass, FrameError> {
         if spec.place == GamePlace::AfterDepthPrepass || self.depth_prefix() {
             return Err(FrameError::UnsupportedEffect(
@@ -149,7 +148,7 @@ impl GameTargets {
             added.push(self.view(read)?);
         }
         self.check_snapshot_reads(spec.entry(), spec.snapshots)?;
-        views.extend(new_views(views, added)?);
+        views.extend_checked(added)?;
         passes.push(PassDeclaration::compute_pass(
             PassSlot::Game(spec.place),
             spec.occurrence,

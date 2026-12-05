@@ -9,6 +9,7 @@ internal static class GraphicsSnapshotSectionTests
         RejectsMissingRequiredSection();
         RejectsUnsupportedRequiredVersion();
         RejectsDuplicateSections();
+        IndependentColumnsCoexist();
         RejectsTruncatedAndOverflowingSections();
         Console.WriteLine("PASS: managed graphics snapshot section fixtures");
     }
@@ -19,6 +20,33 @@ internal static class GraphicsSnapshotSectionTests
         var envelope = SnapshotEnvelope.Read(frame);
         Expect.Sequence(new byte[] { 1, 2 }, envelope.Require("TEST", 1).Payload.ToArray(), "section payload");
         Expect.Sequence(new byte[] { 3 }, envelope.Require("NEXT", 2).Payload.ToArray(), "reordered section payload");
+    }
+
+    private static void IndependentColumnsCoexist()
+    {
+        var rows = Section("BASE", 1, [2, 0, 0, 0, 1, 2]);
+        var alpha = Section("ALPH", 1, [2, 0, 0, 0, 11, 12]);
+        var beta = Section("BETA", 1, [2, 0, 0, 0, 21, 22]);
+        foreach (var frame in new[] { Frame(rows, alpha, beta), Frame(rows, beta, alpha) })
+        {
+            Expect.Sequence(ReadFixtureColumn(Frame(rows, alpha), "ALPH"), ReadFixtureColumn(frame, "ALPH"), "alpha reader skips beta");
+            Expect.Sequence(ReadFixtureColumn(Frame(rows, beta), "BETA"), ReadFixtureColumn(frame, "BETA"), "beta reader skips alpha");
+            Expect.Sequence(new byte[] { 11, 12, 21, 22 },
+                ReadFixtureColumn(frame, "ALPH").Concat(ReadFixtureColumn(frame, "BETA")), "both columns survive in one frame");
+        }
+        var duplicate = Expect.Catch<SnapshotSectionException>(() => SnapshotEnvelope.Read(Frame(rows, alpha, alpha)), "same-tag collision");
+        Require(duplicate.Kind == SnapshotSectionError.DuplicateSection && duplicate.Tag == "ALPH", "collision names the shared tag");
+    }
+
+    private static byte[] ReadFixtureColumn(byte[] frame, string tag)
+    {
+        var envelope = SnapshotEnvelope.Read(frame);
+        var rows = envelope.Require("BASE", 1).Payload.Span;
+        var column = envelope.Require(tag, 1).Payload.Span;
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(rows);
+        Require(count == rows.Length - 4 && count == column.Length - 4
+            && count == BinaryPrimitives.ReadUInt32LittleEndian(column), $"{tag} must have one value per row");
+        return column[4..].ToArray();
     }
 
     private static void RejectsMissingRequiredSection()

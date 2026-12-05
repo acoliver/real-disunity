@@ -7,7 +7,7 @@ use crate::{
 };
 use std::rc::Rc;
 use std::sync::Arc;
-use worldrunner_render_gpu::submission::SubmissionAuthority;
+use worldrunner_render_gpu::submission::{ConfigurationGuard, SubmissionAuthority, SubmitError};
 
 #[derive(Debug)]
 pub(crate) struct OverlayGpu {
@@ -30,6 +30,16 @@ impl SceneGpu {
         overlay: &Arc<UiOverlay>,
         targets: &[UiTarget],
     ) -> Result<(), DynamicError> {
+        if let Some(index) = overlay
+            .quads
+            .iter()
+            .position(|quad| quad.stream_slot.is_some())
+        {
+            return Err(DynamicError::InvalidQuad {
+                index,
+                field: "stream GPU staging is not implemented",
+            });
+        }
         let layers = self.overlay.as_ref().and_then(|gpu| gpu.layers.clone());
         self.install_overlay(device, authority, overlay, targets, layers)
     }
@@ -60,22 +70,43 @@ impl SceneGpu {
         targets: &[UiTarget],
         layers: Option<wgpu::Texture>,
     ) -> Result<(), DynamicError> {
-        if let Some(index) = overlay
-            .quads
-            .iter()
-            .position(|quad| quad.stream_slot.is_some())
-        {
-            return Err(DynamicError::InvalidQuad {
-                index,
-                field: "stream GPU staging is not implemented",
-            });
-        }
+        let mut residency = self.overlay_lineage.borrow_mut();
+        residency.check_owner(device, authority)?;
         let previous = self.overlay.as_deref();
         if previous.is_some_and(|gpu| {
             Arc::ptr_eq(&gpu.source, overlay) && gpu.targets == targets && gpu.layers == layers
         }) {
             return Ok(());
         }
+        let ordered = DynamicGpu::preflight_quads(
+            device,
+            &overlay.quads,
+            overlay.textures.len() + overlay.targets.len(),
+            overlay.streams.len(),
+        )?;
+        let plan = DynamicGpu::plan_overlay_images(
+            device,
+            OverlayImages {
+                overlay,
+                targets,
+                atlas: layers.as_ref(),
+                previous: previous.map(|gpu| (gpu.source.as_ref(), &gpu.geometry)),
+            },
+            &residency,
+        )?;
+        let exclusive = self
+            .overlay
+            .as_ref()
+            .filter(|gpu| Rc::strong_count(gpu) == 1);
+        // Scene replacements can share buffers even when their OverlayGpu objects differ.
+        let stream_geometry = !overlay.streams.is_empty() || residency.has_slots();
+        let may_write_geometry =
+            !stream_geometry && exclusive.is_some() && Rc::strong_count(&self.overlay_lineage) == 1;
+        let guard = replacement_guard(
+            authority,
+            plan.writes_planes,
+            may_write_geometry || stream_geometry,
+        )?;
         let layout = previous.map_or_else(
             || crate::upload::material_bind_group_layout(device),
             |gpu| gpu.layout.clone(),
@@ -84,19 +115,11 @@ impl SceneGpu {
         geometry.stage_overlay_images(
             device,
             authority.queue(),
-            OverlayImages {
-                overlay,
-                targets,
-                atlas: layers.as_ref(),
-                previous: previous.map(|gpu| (gpu.source.as_ref(), &gpu.geometry)),
-            },
+            plan,
+            &mut residency,
+            exclusive.map(|gpu| &gpu.geometry),
         )?;
-        // Submitted work sees old bytes by queue order. Recorded work, and another live scene
-        // sharing this lineage, must keep their buffers if the bytes change.
-        let guard = (previous.is_some() && Rc::strong_count(&self.overlay_lineage) == 1)
-            .then(|| authority.try_replacement().ok())
-            .flatten();
-        geometry.set_quads(
+        geometry.stage_quads(
             device,
             authority.queue(),
             DynamicBindings {
@@ -105,10 +128,10 @@ impl SceneGpu {
                 target: QuadTarget::Overlay(OverlayStaging {
                     layout: &layout,
                     previous: previous.map(|gpu| &gpu.geometry),
-                    write_in_place: guard.is_some(),
+                    write_in_place: may_write_geometry && guard.is_some(),
                 }),
             },
-            &overlay.quads,
+            &ordered,
         )?;
         self.overlay = Some(Rc::new(OverlayGpu {
             geometry,
@@ -118,10 +141,59 @@ impl SceneGpu {
             targets: targets.to_vec(),
             layers,
         }));
+        if guard.is_some() {
+            residency.collect(authority);
+        }
         Ok(())
+    }
+
+    /// Retires unused stream plane sets after the submissions that can reference them settle.
+    /// No work is blocked if a frame is being prepared or a capture still holds the authority.
+    pub fn collect_ui_streams(&mut self, authority: &SubmissionAuthority) {
+        let mut residency = self.overlay_lineage.borrow_mut();
+        if residency.has_slots()
+            && let Ok(_guard) = authority.try_replacement()
+        {
+            residency.collect(authority);
+        }
+    }
+}
+
+pub(super) fn lineage(
+    device: &wgpu::Device,
+    authority: &SubmissionAuthority,
+    previous: Option<&SceneGpu>,
+) -> Rc<std::cell::RefCell<crate::dynamic::StreamResidency>> {
+    previous.map_or_else(
+        || {
+            Rc::new(std::cell::RefCell::new(
+                crate::dynamic::StreamResidency::new(device, authority),
+            ))
+        },
+        |gpu| gpu.overlay_lineage.clone(),
+    )
+}
+
+fn replacement_guard(
+    authority: &SubmissionAuthority,
+    writes_planes: bool,
+    useful: bool,
+) -> Result<Option<ConfigurationGuard>, DynamicError> {
+    if !useful {
+        return Ok(None);
+    }
+    match authority.try_replacement() {
+        Ok(guard) => Ok(Some(guard)),
+        Err(SubmitError::Busy) if writes_planes => Err(DynamicError::StreamImagesBusy),
+        Err(SubmitError::Busy) => Ok(None),
+        Err(error) => Err(error.into()),
     }
 }
 
 #[cfg(all(test, feature = "test-support"))]
 #[path = "overlay_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "test-support"))]
+#[path = "overlay_stream_tests.rs"]
+mod stream_tests;

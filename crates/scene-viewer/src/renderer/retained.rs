@@ -209,6 +209,9 @@ impl Renderer {
         self.streaming
             .collect(self.context.submission().completed_serial());
         self.streaming.captures.collect(host)?;
+        self.resident
+            .scene_mut()
+            .collect_ui_streams(self.context.submission());
         Ok(self.streaming.captures.is_pending())
     }
 

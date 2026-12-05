@@ -1,3 +1,6 @@
+mod stream_images;
+use stream_images::StreamPlaneSet;
+pub(crate) use stream_images::StreamResidency;
 mod textures;
 pub(crate) use textures::OverlayImages;
 use textures::OverlayTextureCache;
@@ -145,6 +148,7 @@ pub(crate) struct DynamicGpu {
     layer: Option<usize>,
     overlay_atlas: Option<Texture>,
     overlay_texture_cache: OverlayTextureCache,
+    stream_slots: Vec<std::rc::Rc<StreamPlaneSet>>,
     overlay_uniforms: Option<OverlayUniforms>,
 }
 
@@ -230,8 +234,22 @@ impl DynamicGpu {
         bindings: DynamicBindings<'_>,
         quads: &[DynamicQuad],
     ) -> Result<(), DynamicError> {
-        let ordered = self.painter_order(device, quads)?;
-        validate_back_buffer_order(&ordered)?;
+        let ordered = Self::preflight_quads(
+            device,
+            quads,
+            self.textures.len() + self.external.len(),
+            self.stream_slots.len(),
+        )?;
+        self.stage_quads(device, queue, bindings, &ordered)
+    }
+
+    pub(crate) fn stage_quads(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        bindings: DynamicBindings<'_>,
+        ordered: &[&DynamicQuad],
+    ) -> Result<(), DynamicError> {
         let (stage, overlay) = match bindings.target {
             QuadTarget::Scene(stage) => (Some(stage), None),
             QuadTarget::Overlay(overlay) => (None, Some(overlay)),
@@ -318,11 +336,12 @@ impl DynamicGpu {
         })
     }
 
-    fn painter_order<'q>(
-        &self,
+    pub(crate) fn preflight_quads<'a>(
         device: &Device,
-        quads: &'q [DynamicQuad],
-    ) -> Result<Vec<&'q DynamicQuad>, DynamicError> {
+        quads: &'a [DynamicQuad],
+        texture_count: usize,
+        stream_count: usize,
+    ) -> Result<Vec<&'a DynamicQuad>, DynamicError> {
         let count =
             u64::try_from(quads.len()).map_err(|_| DynamicError::DeviceLimit("quad count"))?;
         if count > u64::from(u32::MAX)
@@ -332,7 +351,8 @@ impl DynamicGpu {
             return Err(DynamicError::DeviceLimit("instance buffer size"));
         }
         for (index, quad) in quads.iter().enumerate() {
-            validate_quad(quad, index, self.textures.len() + self.external.len())?;
+            validate_quad(quad, index, texture_count)?;
+            super::validation::validate_stream_quad(quad, index, stream_count)?;
         }
         let mut ordered: Vec<_> = quads.iter().collect();
         ordered.sort_by_key(|quad| {
@@ -343,6 +363,7 @@ impl DynamicGpu {
                 quad.hierarchy_order,
             )
         });
+        validate_back_buffer_order(&ordered)?;
         Ok(ordered)
     }
 

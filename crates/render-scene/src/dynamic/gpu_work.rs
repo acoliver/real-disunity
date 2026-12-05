@@ -30,6 +30,8 @@ pub(crate) fn upload_texture(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GpuWork {
     pub texture_uploads: usize,
+    pub plane_allocations: usize,
+    pub plane_writes: usize,
     pub buffer_creations: usize,
     pub buffer_writes: usize,
     pub material_bindings: usize,
@@ -38,7 +40,9 @@ pub(crate) struct GpuWork {
 #[cfg(all(test, feature = "test-support"))]
 thread_local! {
     static WORK: std::cell::Cell<GpuWork> = const { std::cell::Cell::new(GpuWork {
-        texture_uploads: 0, buffer_creations: 0, buffer_writes: 0, material_bindings: 0,
+        texture_uploads: 0,
+        plane_allocations: 0,
+        plane_writes: 0, buffer_creations: 0, buffer_writes: 0, material_bindings: 0,
     }) };
 }
 

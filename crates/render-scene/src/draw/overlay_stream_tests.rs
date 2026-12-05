@@ -1,0 +1,162 @@
+use super::tests::{Fixture, plan, texel};
+use super::*;
+use crate::dynamic::{
+    DynamicQuad,
+    gpu_work::{GpuWork, measure},
+};
+use glam::UVec2;
+use std::num::NonZeroU64;
+use worldrunner_world_simulation::ui::{UiStreamFrame, UiStreamFrameKey, UiStreamImageId};
+
+fn snapshot(revision: u64, size: UVec2) -> UiStreamFrame {
+    let chroma = UVec2::new(size.x.div_ceil(2), size.y.div_ceil(2));
+    UiStreamFrame::new(
+        UiStreamFrameKey {
+            id: UiStreamImageId(17),
+            revision: NonZeroU64::new(revision).unwrap(),
+        },
+        size,
+        [size, chroma, chroma].map(|size| {
+            Arc::new(vec![
+                u8::try_from(revision).unwrap();
+                (size.x * size.y) as usize
+            ])
+        }),
+    )
+    .unwrap()
+}
+
+fn picture(revision: u64) -> UiOverlay {
+    let mut overlay = plan();
+    overlay.quads.push(DynamicQuad {
+        overlay: true,
+        stream_slot: Some(0),
+        ..Default::default()
+    });
+    overlay.streams.push(snapshot(revision, UVec2::new(5, 3)));
+    overlay
+}
+
+fn install(f: &mut Fixture, overlay: UiOverlay) -> Result<GpuWork, DynamicError> {
+    let mut result = Ok(());
+    let work = measure(|| {
+        result = f
+            .scene
+            .install_overlay(&f.device, &f.authority, &Arc::new(overlay), &[], None);
+    });
+    if result.is_err() {
+        assert_eq!(work, GpuWork::default());
+    }
+    result.map(|()| work)
+}
+
+fn plane_work(work: GpuWork) -> [usize; 3] {
+    [
+        work.plane_allocations,
+        work.plane_writes,
+        work.texture_uploads,
+    ]
+}
+
+#[test]
+fn exact_revision_and_geometry_republish_do_not_write_planes() {
+    let mut f = Fixture::new();
+    let mut a = picture(1);
+    assert_eq!(plane_work(install(&mut f, a.clone()).unwrap()), [3, 3, 3]);
+    assert_eq!(install(&mut f, a.clone()).unwrap(), GpuWork::default());
+    a.quads[3].rect[2] = 2.;
+    let changed = install(&mut f, a).unwrap();
+    assert_eq!(plane_work(changed), [0, 0, 0]);
+    assert_eq!(changed.buffer_writes, 0);
+    assert_eq!(changed.buffer_creations, 1);
+    assert_eq!(plane_work(install(&mut f, picture(2)).unwrap()), [0, 3, 0]);
+}
+
+#[test]
+fn both_pinned_sets_defer_without_allocating_a_third() {
+    let mut f = Fixture::new();
+    install(&mut f, picture(1)).unwrap();
+    let a = f.scene.overlay.clone().unwrap();
+    assert_eq!(plane_work(install(&mut f, picture(2)).unwrap()), [3, 3, 0]);
+    let b = f.scene.overlay.clone().unwrap();
+    assert!(install(&mut f, picture(3)).is_err());
+    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &b));
+    drop(a);
+    assert_eq!(plane_work(install(&mut f, picture(3)).unwrap()), [0, 3, 0]);
+    assert_eq!(b.source.streams[0].key().revision.get(), 2);
+}
+
+#[test]
+fn prepared_work_defers_writes_until_cancelled() {
+    let mut f = Fixture::new();
+    let a = picture(1);
+    install(&mut f, a.clone()).unwrap();
+    let pending = f.authority.begin(&f.device).unwrap().finish();
+    assert_eq!(install(&mut f, a).unwrap(), GpuWork::default());
+    assert!(install(&mut f, picture(2)).is_err());
+    assert_eq!(
+        f.scene.overlay.as_ref().unwrap().source.streams[0]
+            .key()
+            .revision
+            .get(),
+        1
+    );
+    pending.cancel();
+    assert_eq!(plane_work(install(&mut f, picture(2)).unwrap()), [0, 3, 0]);
+}
+
+#[test]
+fn invalid_publications_leave_snapshot_and_work_unchanged() {
+    let mut f = Fixture::new();
+    install(&mut f, picture(1)).unwrap();
+    let old = f.scene.overlay.clone().unwrap();
+    let mut bad_size = picture(2);
+    bad_size.streams[0] = snapshot(2, UVec2::new(4, 3));
+    let mut bad_slot = picture(2);
+    bad_slot.quads[3].stream_slot = Some(1);
+    let mut bad_still = picture(2);
+    bad_still.textures[0] = texel(42);
+    bad_still.textures[1] = worldrunner_render_plan::SceneTexture::Texels {
+        format: worldrunner_render_plan::TexelFormat::Rgba8Unorm,
+        color_space: worldrunner_render_plan::TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: vec![0].into(),
+    };
+    let mut late_stream = picture(2);
+    late_stream.streams.push(snapshot(3, UVec2::new(5, 3)));
+    for invalid in [picture(1), bad_size, bad_slot, bad_still, late_stream] {
+        assert!(install(&mut f, invalid).is_err());
+        assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
+    }
+    let wrong = SubmissionAuthority::new(f.authority.queue().clone());
+    let work = measure(|| {
+        assert!(
+            f.scene
+                .install_overlay(&f.device, &wrong, &Arc::new(picture(2)), &[], None)
+                .is_err()
+        );
+    });
+    assert_eq!(work, GpuWork::default());
+    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
+}
+
+#[test]
+fn clearing_and_reappearing_reuses_a_set_until_submitted_retirement() {
+    let mut f = Fixture::new();
+    install(&mut f, picture(1)).unwrap();
+    install(&mut f, plan()).unwrap();
+    f.scene.collect_ui_streams(&f.authority);
+    assert_eq!(plane_work(install(&mut f, picture(2)).unwrap()), [0, 3, 0]);
+    install(&mut f, plan()).unwrap();
+    let serial = f.authority.submit_commands([]).unwrap();
+    f.device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(serial),
+            timeout: None,
+        })
+        .unwrap();
+    f.scene.collect_ui_streams(&f.authority);
+    assert_eq!(plane_work(install(&mut f, picture(3)).unwrap()), [3, 3, 0]);
+}

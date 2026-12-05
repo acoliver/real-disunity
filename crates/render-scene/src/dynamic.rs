@@ -34,6 +34,7 @@ pub(crate) mod validation;
 pub use gpu::StandInProvenance;
 pub(crate) use gpu::{
     DynamicBindings, DynamicGpu, OverlayImages, OverlayStaging, QuadTarget, SceneStaging,
+    StreamResidency,
 };
 
 pub(crate) use unlit::UnlitRuntime;
@@ -117,6 +118,23 @@ impl Default for DynamicQuad {
 /// A rejected runtime contribution. Previous resident geometry remains available.
 #[derive(Debug, thiserror::Error)]
 pub enum DynamicError {
+    /// Both resident plane sets are pinned, or a frame is still being prepared.
+    #[error("stream images are busy")]
+    StreamImagesBusy,
+    /// The device or authority does not own this overlay lineage.
+    #[error("overlay lineage belongs to a different device or submission authority")]
+    StreamImagesAuthority,
+    /// Retained stream metadata violates the snapshot contract.
+    #[error("stream image {id} is invalid: {reason}")]
+    InvalidStreamImage {
+        /// The numeric stream ID.
+        id: u64,
+        /// The rejected stream metadata.
+        reason: &'static str,
+    },
+    /// The queue refused resource replacement.
+    #[error(transparent)]
+    Submission(#[from] worldrunner_render_gpu::submission::SubmitError),
     /// Shared validated upload failure.
     #[error(transparent)]
     Upload(#[from] worldrunner_render_gpu::texture::UploadError),

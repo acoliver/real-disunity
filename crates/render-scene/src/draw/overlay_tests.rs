@@ -10,14 +10,14 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_world_simulation::graphics::RenderTextureId;
 
-struct Fixture {
-    device: wgpu::Device,
-    authority: SubmissionAuthority,
-    scene: SceneGpu,
+pub(super) struct Fixture {
+    pub(super) device: wgpu::Device,
+    pub(super) authority: SubmissionAuthority,
+    pub(super) scene: SceneGpu,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
         let authority = SubmissionAuthority::new(queue);
         let pipelines = ScenePipelines::new(
@@ -42,7 +42,7 @@ impl Fixture {
     }
 }
 
-fn texel(red: u8) -> SceneTexture {
+pub(super) fn texel(red: u8) -> SceneTexture {
     SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,
         color_space: TextureColorSpace::Linear,
@@ -53,7 +53,7 @@ fn texel(red: u8) -> SceneTexture {
     }
 }
 
-fn plan() -> UiOverlay {
+pub(super) fn plan() -> UiOverlay {
     UiOverlay {
         textures: vec![texel(10), texel(20)],
         texture_indices: [

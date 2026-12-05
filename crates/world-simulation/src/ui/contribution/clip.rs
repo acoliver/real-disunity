@@ -37,6 +37,11 @@ impl ClipContext {
             roots: super::super::graphics::root_canvases(world)?,
         })
     }
+
+    /// Root canvas of each canvas, built once for the extraction.
+    pub(in crate::ui) fn roots(&self) -> &BTreeMap<ObjectHandle, ObjectHandle> {
+        &self.roots
+    }
 }
 
 /// Lower-left pixel clip bounds, intersected with the canvas viewport and rounded inward.

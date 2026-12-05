@@ -91,7 +91,7 @@ pub fn extract_ui_layout(
             continue;
         }
         let Some(rect) = layout.rect(component.object) else {
-            validate_missing_text_layout(world, component.object, &roots)?;
+            validate_missing_text_layout(world, component.object, clip_context.roots())?;
             continue;
         };
         let canvas = super::text_geometry::canvas(world, rect.canvas);

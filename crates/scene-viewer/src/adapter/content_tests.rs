@@ -13,7 +13,9 @@ fn selected_effects_supply_initial_capture_readiness() {
         let scene = scene
             .with_objects_and_effects(vec![], Some(effects))
             .unwrap();
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene,
             settings: Some(super::tests::settings()),
         })
@@ -37,7 +39,9 @@ fn selected_effects_supply_initial_capture_readiness() {
 #[test]
 fn supplied_object_and_decal_ids_start_at_authored_indices() {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: content_scene(),
             settings: None,
         })
@@ -107,7 +111,9 @@ fn concrete_startup_without_callback_preserves_scene_options_and_pool() {
 #[test]
 fn deferred_capture_admission_preserves_generation_and_capacity_checks() {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })
@@ -146,7 +152,9 @@ fn selected_invalid_options_and_page_dependencies_fail_startup() {
             presentation_budget: crate::PresentationBudget(0).into(),
             ..super::tests::settings()
         };
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: Some(settings),
         })
@@ -163,7 +171,9 @@ fn selected_invalid_options_and_page_dependencies_fail_startup() {
     ));
     assert!(host.initial_scene.is_none());
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })
@@ -215,7 +225,9 @@ fn supplier_is_deferred_once_and_uses_selected_settings() {
     let mut host = RetainedHost::with_initial_content(options, move |selected| {
         assert_eq!(selected.adapter, &identity());
         observed.fetch_add(1, Ordering::SeqCst);
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::renderer::retained_tests::source(),
             settings: Some(super::tests::settings()),
         })
@@ -293,7 +305,9 @@ fn supplier_failure_is_typed_and_not_repeated() {
 #[test]
 fn supplier_validates_pending_captures() {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })
@@ -312,4 +326,170 @@ fn supplier_validates_pending_captures() {
             crate::CaptureRequestError::FeatureUnavailable { .. }
         ))
     ));
+}
+
+#[test]
+fn startup_and_replacement_validate_the_same_content() {
+    use worldrunner_render_plan::SceneSsr;
+    let good_camera = crate::tests::START_CAMERA;
+    let mut invalid_pose = good_camera;
+    invalid_pose.pose.eye_millimeters = invalid_pose.pose.target_millimeters;
+    assert!(matches!(
+        admit(
+            crate::tests::options(),
+            candidate(crate::tests::scene(false), invalid_pose, None)
+        ),
+        Err(ViewerError::InvalidOptions(
+            "initial pose is outside orbit limits"
+        ))
+    ));
+    let mut invalid_lens = good_camera;
+    invalid_lens.lens.near_plane_millimeters = 0;
+    assert!(matches!(
+        admit(
+            crate::tests::options(),
+            candidate(crate::tests::scene(false), invalid_lens, None)
+        ),
+        Err(ViewerError::View(_))
+    ));
+    assert!(matches!(
+        admit(
+            crate::tests::options(),
+            candidate(unsupported_decal_scene(), good_camera, None)
+        ),
+        Err(ViewerError::Draw(
+            worldrunner_render_scene::draw::DrawError::Frame(
+                worldrunner_render_scene::frame::FrameError::UnsupportedEffect(
+                    "unsupported decal material effect"
+                )
+            )
+        ))
+    ));
+    let mut options = crate::tests::options();
+    options.ssr = Some(SceneSsr {
+        max_distance_millimeters: 0,
+        ..SceneSsr::default()
+    });
+    assert!(matches!(
+        admit(
+            options,
+            candidate(crate::tests::scene(false), good_camera, None)
+        ),
+        Err(ViewerError::Driver(_))
+    ));
+    check_candidate_capture_pool();
+}
+
+fn candidate(
+    scene: worldrunner_render_plan::RenderScene,
+    camera: SceneStartCamera,
+    settings: Option<FrameSettings>,
+) -> SceneContent {
+    SceneContent {
+        scene,
+        camera,
+        game: crate::GameRendering::default(),
+        settings,
+    }
+}
+
+fn admit(
+    options: crate::ViewerOptions,
+    content: SceneContent,
+) -> Result<RetainedHost, ViewerError> {
+    let mut host = RetainedHost::with_initial_content(options, |_| Ok(content))?;
+    host.resolve_initial_content(InitialContext {
+        adapter: &identity(),
+        surface_extent: [64, 32],
+        display: None,
+        presentable_backends: None,
+    })?;
+    Ok(host)
+}
+
+fn unsupported_decal_scene() -> worldrunner_render_plan::RenderScene {
+    let scene = content_scene();
+    let material = scene.resources().materials()[0]
+        .with_translucency(1)
+        .unwrap();
+    scene
+        .with_resources(
+            worldrunner_render_plan::SceneResources::new(
+                scene.resources().textures().to_vec(),
+                vec![material],
+            )
+            .unwrap(),
+            scene.geometry().clone(),
+            scene.effects().cloned(),
+        )
+        .unwrap()
+}
+
+fn check_candidate_capture_pool() {
+    use worldrunner_render_plan::*;
+    let mut options = crate::tests::options();
+    let extent = [64, 32];
+    let mut recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![
+            CaptureOutput::AmbientOcclusion,
+            CaptureOutput::SsrConfidence,
+        ],
+        64 * 1024 * 1024,
+    )
+    .unwrap();
+    options.capture_pool = crate::CapturePoolPolicy::Derived {
+        recipes: vec![recipe.clone()],
+        max_extent: extent,
+        headroom_bytes: 0,
+        granularity_bytes: 1,
+        cap_bytes: None,
+    };
+    let scene = crate::tests::scene(false);
+    let ao_effects = SceneEffects::new(SceneEffectsParts {
+        ssao: Some(SceneSsao {
+            receiver: SceneSsaoReceiver::DepthAwareGather,
+            depth_footprint: SceneSsaoDepthFootprint::default(),
+            kernel: SceneSsaoKernel::Hemisphere,
+            filter: SceneSsaoFilter::DepthAwareBox,
+            sample_count: 4,
+            bias_millimeters: 1,
+            radius_millimeters: 100,
+            intensity_micro: 1_000_000,
+            horizon_angle_millidegrees: 90_000,
+        }),
+        ..crate::tests::effects_parts(false)
+    })
+    .unwrap();
+    let gathered = scene
+        .with_objects_and_effects(vec![], Some(ao_effects))
+        .unwrap();
+    let mut camera = crate::tests::START_CAMERA;
+    camera.pose.eye_millimeters[0] = 1000;
+    camera.lens.vertical_fov_millidegrees = 45_000;
+    camera.convention = worldrunner_camera::ViewConvention {
+        handedness: worldrunner_camera::ViewHandedness::DirectXLeftHanded,
+    };
+    let baseline = admit(options.clone(), candidate(scene.clone(), camera, None)).unwrap();
+    let settings = super::tests::settings();
+    let msaa = admit(options.clone(), candidate(scene, camera, Some(settings))).unwrap();
+    let host = admit(options.clone(), candidate(gathered, camera, Some(settings))).unwrap();
+    assert_eq!(baseline.options().frame_profile, options.frame_profile);
+    assert_eq!(host.options().pose, camera.pose);
+    assert_eq!(host.options().camera, camera.lens);
+    assert_eq!(host.options().camera_convention, camera.convention);
+    assert_eq!(host.options().size, options.size);
+    assert_eq!(host.size(), extent);
+    assert_eq!(host.options().frame_profile, settings.frame_profile);
+    assert!(msaa.capture_pool_bytes() > baseline.capture_pool_bytes());
+    assert!(host.capture_pool_bytes() > msaa.capture_pool_bytes());
+    recipe.frame_samples = 4;
+    recipe.ao_format = wgpu::TextureFormat::Rg32Float;
+    assert_eq!(
+        host.capture_pool_bytes(),
+        recipe.storage_requirement(extent).unwrap()
+    );
 }

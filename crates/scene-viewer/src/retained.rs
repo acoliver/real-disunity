@@ -63,7 +63,7 @@ pub use input::{
     WheelDelta, WindowControlError,
 };
 mod capture;
-pub(crate) use capture::{CaptureCompletion, Captures, ao_format_from_settings};
+pub(crate) use capture::{CaptureCompletion, ao_format, ao_format_from_settings};
 pub use capture::{
     CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureObservation,
     RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe,

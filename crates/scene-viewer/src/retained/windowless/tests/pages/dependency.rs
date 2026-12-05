@@ -458,9 +458,9 @@ fn replacement_terrain_rejects_queued_stock_page_capture() {
     assert!(host.captures.geometry.contains(&id));
 }
 
-fn game_options_with_replacement(
+fn game_with_replacement(
     flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> crate::ViewerOptions {
+) -> crate::GameRendering {
     use std::sync::Arc;
 
     struct DeferredReplace {
@@ -481,11 +481,9 @@ fn game_options_with_replacement(
         }
     }
 
-    let mut options = crate::tests::options();
-    options.game = crate::GameRendering {
+    crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(DeferredReplace { flag })),
-    };
-    options
+    }
 }
 
 #[test]
@@ -497,10 +495,12 @@ fn deferred_startup_rejects_page_dependency_before_installing_scene() {
 
     let flag = Arc::new(AtomicBool::new(false));
     let scene = paged_host().scene().clone();
-    let options = game_options_with_replacement(Arc::clone(&flag));
-    let mut host = RetainedHost::with_initial_content(options, move |_| {
+    let game = game_with_replacement(Arc::clone(&flag));
+    let mut host = RetainedHost::with_initial_content(crate::tests::options(), move |_| {
         flag.store(true, Ordering::Relaxed);
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game,
             scene,
             settings: None,
         })
@@ -538,7 +538,9 @@ fn deferred_startup_stock_resolution_retains_queued_request() {
     let scene = paged_host().scene().clone();
     let options = paged_host().options().clone();
     let mut host = RetainedHost::with_initial_content(options, move |_| {
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene,
             settings: None,
         })

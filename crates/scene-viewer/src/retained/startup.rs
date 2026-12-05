@@ -2,17 +2,22 @@
 mod tests;
 
 use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, capture, readiness};
-use crate::{InitialContent, InitialContext};
+use crate::scene_content::validate_scene_content;
+use crate::{FrameSettings, InitialContext, SceneContent, SceneStartCamera};
 
 pub(super) type Supplier =
-    Box<dyn FnOnce(InitialContext<'_>) -> Result<InitialContent, String> + Send>;
+    Box<dyn FnOnce(InitialContext<'_>) -> Result<SceneContent, String> + Send>;
 
 impl RetainedHost {
     pub fn new(scene: RenderScene, options: ViewerOptions) -> Result<Self, ViewerError> {
-        let scene = crate::reflection_settings::startup_scene(scene, &options)?;
-        crate::validate(&scene, &options)?;
-        worldrunner_render_scene::draw::validate_decal_materials(&scene)?;
-        Self::build(Some(scene), options, None)
+        let content = concrete_content(scene, &options, None);
+        let candidate = validate_scene_content(options, &content)?;
+        Ok(Self::build(
+            Some(candidate.scene_override.unwrap_or(content.scene)),
+            candidate.options,
+            candidate.capture_pool,
+            None,
+        ))
     }
 
     /// Defers content creation until the rendering adapter and physical surface
@@ -24,28 +29,22 @@ impl RetainedHost {
     /// object queries are empty, and generation-zero captures queue for validation.
     pub fn with_initial_content(
         options: ViewerOptions,
-        supplier: impl FnOnce(InitialContext<'_>) -> Result<InitialContent, String> + Send + 'static,
+        supplier: impl FnOnce(InitialContext<'_>) -> Result<SceneContent, String> + Send + 'static,
     ) -> Result<Self, ViewerError> {
         if options.adapter_callback.is_some() {
             return Err(ViewerError::InvalidOptions(
                 "initial content supplier replaces adapter callback",
             ));
         }
-        Self::build(None, options, Some(Box::new(supplier)))
+        Ok(Self::build(None, options, 0, Some(Box::new(supplier))))
     }
 
     fn build(
         scene: Option<RenderScene>,
         options: ViewerOptions,
+        capture_pool: u64,
         supplier: Option<Supplier>,
-    ) -> Result<Self, ViewerError> {
-        let capture_pool = match &scene {
-            Some(scene) => options.capture_pool.effective_bytes(
-                options.frame_profile.target().1,
-                capture::ao_format(scene.effects()),
-            )?,
-            None => 0,
-        };
+    ) -> Self {
         let mut host = Self {
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
@@ -83,7 +82,7 @@ impl RetainedHost {
             texture_tier_memory_override: None,
         };
         host.derive_maps();
-        Ok(host)
+        host
     }
 
     fn derive_maps(&mut self) {
@@ -111,33 +110,33 @@ impl RetainedHost {
         &mut self,
         context: InitialContext<'_>,
     ) -> Result<(), ViewerError> {
-        if let Some(scene) = &self.initial_scene {
-            return crate::adapter::resolve_startup(
-                context.adapter,
-                scene,
-                &mut self.options,
-                Some((&mut self.capture_pool, &mut self.captures)),
-            );
+        if self.initial_scene.is_some() {
+            if let Some(callback) = &self.options.adapter_callback
+                && let Some(settings) = callback.resolve(context.adapter)?
+            {
+                // Revalidate the stored scene without cloning it or disturbing queued edits.
+                let scene = self.initial_scene.take().expect("concrete startup scene");
+                let bundle = concrete_content(scene, &self.options, Some(settings));
+                let candidate = validate_scene_content(self.options.clone(), &bundle);
+                self.initial_scene = Some(bundle.scene);
+                let candidate = candidate?;
+                self.options = candidate.options;
+                self.capture_pool = candidate.capture_pool;
+                self.captures
+                    .resolve_frame(&self.options, self.capture_pool)?;
+            }
+            return Ok(());
         }
         let supplier = self
             .initial_content
             .take()
             .ok_or(ViewerError::InitialSceneUnavailable)?;
-        let selected = supplier(context).map_err(ViewerError::InitialContent)?;
-        let mut options = self.options.clone();
-        if let Some(settings) = selected.settings {
-            crate::adapter::apply_settings(&mut options, settings);
-        }
-        let scene = crate::reflection_settings::startup_scene(selected.scene, &options)?;
-        crate::validate(&scene, &options)?;
-        worldrunner_render_scene::draw::validate_decal_materials(&scene)?;
-        let pool = options.capture_pool.effective_bytes(
-            options.frame_profile.target().1,
-            capture::ao_format(scene.effects()),
-        )?;
-        self.readiness = initial_readiness(Some(&scene), &options);
-        self.options = options;
-        self.capture_pool = pool;
+        let bundle = supplier(context).map_err(ViewerError::InitialContent)?;
+        let candidate = validate_scene_content(self.options.clone(), &bundle)?;
+        let scene = candidate.scene_override.unwrap_or(bundle.scene);
+        self.readiness = initial_readiness(Some(&scene), &candidate.options);
+        self.options = candidate.options;
+        self.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);
@@ -164,6 +163,23 @@ impl RetainedHost {
         self.initial_scene
             .as_ref()
             .expect("scene resolved before renderer creation")
+    }
+}
+
+fn concrete_content(
+    scene: RenderScene,
+    options: &ViewerOptions,
+    settings: Option<FrameSettings>,
+) -> SceneContent {
+    SceneContent {
+        scene,
+        camera: SceneStartCamera {
+            pose: options.pose,
+            lens: options.camera,
+            convention: options.camera_convention,
+        },
+        game: options.game.clone(),
+        settings,
     }
 }
 

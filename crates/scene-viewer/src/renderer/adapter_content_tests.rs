@@ -10,7 +10,9 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
             .clone()
             .with_ssr(worldrunner_render_plan::SceneSsr::default())
             .unwrap();
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: source
                 .with_objects_and_effects(source.geometry().objects().to_vec(), Some(effects))
                 .unwrap(),
@@ -47,7 +49,9 @@ fn retained_and_supplier_startup_borrow_stored_scene() {
     for supplier in [false, true] {
         let mut host = if supplier {
             RetainedHost::with_initial_content(crate::tests::options(), |_| {
-                Ok(InitialContent {
+                Ok(SceneContent {
+                    camera: crate::tests::START_CAMERA,
+                    game: crate::GameRendering::default(),
                     scene: storage_scene(),
                     settings: None,
                 })
@@ -100,7 +104,9 @@ fn selected_invalid_shadows_fail_before_device_creation() {
         let mut shadows = super::retained_tests::shadow_settings();
         shadows.resolution = 0;
         frame.shadows = Some(shadows);
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: Some(frame),
         })
@@ -113,7 +119,7 @@ fn selected_invalid_shadows_fail_before_device_creation() {
 }
 
 use super::{Renderer, Resident};
-use crate::{InitialContent, RetainedHost};
+use crate::{RetainedHost, SceneContent};
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -127,7 +133,9 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
         received.lock().unwrap().push(context.adapter.clone());
         let mut settings = super::adapter_frame_tests::selected_frame();
         settings.shadows = Some(super::retained_tests::shadow_settings());
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: super::retained_tests::source(),
             settings: Some(settings),
         })
@@ -186,7 +194,9 @@ fn supplier_selected_scene_determines_required_features_before_preparation() {
             effects: None,
         })
         .unwrap();
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene,
             settings: None,
         })

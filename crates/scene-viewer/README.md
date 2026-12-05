@@ -532,8 +532,14 @@ Use `RetainedHost::with_initial_content(options, supplier)` when content depends
 that adapter or the physical surface size. The one-shot supplier receives
 `InitialContext { adapter: &AdapterIdentity, surface_extent: [u32; 2], display:
 Option<DisplayInfo>, presentable_backends: Option<&[wgpu::Backend]> }` and returns
-`InitialContent { scene, settings: Option<FrameSettings> }`. `display` is `None` for
+`SceneContent { scene, game, camera, settings }`. `display` is `None` for
 windowless startup and when the platform cannot identify the monitor.
+
+`game` supplies the complete `GameRendering` pass inventory, which can be empty.
+`camera` supplies the pose, lens and view convention as a `SceneStartCamera`.
+`settings: None` keeps the frame profile, shadows and presentation budget in
+`ViewerOptions`. The scene's camera and pass inventory come from the supplier.
+`RetainedHost::new` derives them from `ViewerOptions` and uses the same CPU validation.
 
 Desktop startup supplies `Some` for `presentable_backends` even without monitor
 information. The list contains distinct backends under the effective instance

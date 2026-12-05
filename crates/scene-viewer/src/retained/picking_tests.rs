@@ -37,7 +37,7 @@ fn present(host: &mut RetainedHost) {
 
 fn publish_all(host: &mut RetainedHost) {
     while !host.readiness.queue.is_empty() {
-        host.publish_pick_front();
+        host.publish_front();
     }
 }
 
@@ -60,7 +60,7 @@ fn each_frame_sees_the_edits_published_up_to_it_and_no_later_ones() {
             object: object_at(x),
         })
         .unwrap();
-        host.publish_pick_front();
+        host.publish_front();
         let presented = round - 1;
         assert_eq!(hit(&host, from), Some((ObjectId(0), presented)));
         assert_eq!(hit(&host, to), None);

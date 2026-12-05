@@ -61,6 +61,22 @@ impl DirectionalShadowSettings {
     /// Construction and updates additionally validate the fit against the active
     /// sun direction, since representability depends on the light orientation.
     pub fn validate(self, limits: &wgpu::Limits) -> Result<(), ShadowError> {
+        self.validate_settings()?;
+        let limit = limits.max_texture_dimension_2d.min(MAX_SHADOW_RESOLUTION);
+        if self.resolution > limit {
+            return Err(ShadowError::Resolution {
+                requested: self.resolution,
+                limit,
+            });
+        }
+        self.configuration()
+            .validate(limits)
+            .map_err(|_| ShadowError::InvalidSettings)?;
+        Ok(())
+    }
+
+    /// Validates authored fields before device selection, without inferring device limits.
+    pub fn validate_settings(self) -> Result<(), ShadowError> {
         self.refresh_policy
             .validate()
             .map_err(|_| ShadowError::InvalidSettings)?;
@@ -76,16 +92,12 @@ impl DirectionalShadowSettings {
         if !valid {
             return Err(ShadowError::InvalidSettings);
         }
-        let limit = limits.max_texture_dimension_2d.min(MAX_SHADOW_RESOLUTION);
-        if self.resolution == 0 || self.resolution > limit {
+        if self.resolution == 0 || self.resolution > MAX_SHADOW_RESOLUTION {
             return Err(ShadowError::Resolution {
                 requested: self.resolution,
-                limit,
+                limit: MAX_SHADOW_RESOLUTION,
             });
         }
-        self.configuration()
-            .validate(limits)
-            .map_err(|_| ShadowError::InvalidSettings)?;
         // Positive finite input alone does not guarantee a representable transform.
         self.matrix(Vec3::Z)?;
         Ok(())

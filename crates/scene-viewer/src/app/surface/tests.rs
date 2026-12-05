@@ -1,5 +1,5 @@
 use super::*;
-use crate::{InitialContent, InitialContext, RetainedHost, RetainedInput};
+use crate::{InitialContext, RetainedHost, RetainedInput, SceneContent};
 
 struct TestSurface {
     extent: [u32; 2],
@@ -58,7 +58,9 @@ impl Content for TestContent {
 
 fn supplied_content(extent: [u32; 2]) -> TestContent {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })

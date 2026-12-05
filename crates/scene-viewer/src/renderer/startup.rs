@@ -62,17 +62,16 @@ pub(super) fn resolve<'a>(
         display,
         presentable_backends,
     )?;
+    if let Some(shadows) = host.options.shadows {
+        shadows.validate_settings()?;
+    }
     let mut startup = Startup::from(&host.options);
     startup.recipes = true;
     startup.capture_pool = host.capture_pool;
-    let resolved = Resolved {
+    Ok(Resolved {
         scene: Cow::Borrowed(host.initial_scene()),
         shadows: host.options.shadows,
         profile: host.options.frame_profile,
         startup,
-    };
-    if let Some(shadows) = resolved.shadows {
-        shadows.validate(&adapter.limits())?;
-    }
-    Ok(resolved)
+    })
 }

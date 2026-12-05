@@ -367,6 +367,7 @@ fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
     }];
     for id in 1..=if consume_mark { 2 } else { 1 } {
         frame.records.push(Record::Draws(Arc::new(DrawList {
+            camera_ui: None,
             target: target.clone(),
             raster: DrawRaster::default(),
             values: PropertyLayer::default(),

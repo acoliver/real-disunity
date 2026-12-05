@@ -151,6 +151,7 @@ fn runtime_and_arena(
         .reserve::<()>(
             &limits,
             ProgramRuntime::arena_allocations_within(ARENA_BYTES, &limits),
+            None,
         )
         .map_err(|error| OriginalAtlasError::Configuration(format!("{error:?}")))?;
     let arena = runtime

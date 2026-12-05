@@ -56,11 +56,6 @@ impl Mapper<'_> {
         Ok(())
     }
 
-    /// The mapped global values, including writes that have yet to produce a record.
-    pub(in crate::offscreen) fn global_values(&self) -> &PropertyLayer {
-        &self.script.globals.layer
-    }
-
     /// The globals record that carries the changes since the last one, if there are any.
     pub(in crate::offscreen) fn pending_globals(&mut self) -> Option<Record> {
         let globals = &mut self.script.globals;
@@ -68,10 +63,15 @@ impl Mapper<'_> {
             return None;
         }
         globals.dirty = false;
-        Some(Record::Globals(Arc::new(GlobalState {
+        Some(Record::Globals(Arc::new(self.global_state())))
+    }
+
+    pub(in crate::offscreen) fn global_state(&self) -> GlobalState {
+        let globals = &self.script.globals;
+        GlobalState {
             values: globals.layer.clone(),
             keywords: globals.keywords.iter().cloned().collect(),
-        })))
+        }
     }
 
     /// The name and input of a global texture that names a temporary render texture, read with the

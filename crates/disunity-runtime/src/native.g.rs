@@ -466,7 +466,7 @@ pub struct DisunityRect {
 pub struct DisunityCanvas {
     pub mode: u32,
     pub enabled: u32,
-    pub camera: u64,
+    pub camera_component: u64,
     pub orthographic_size: f32,
     pub plane_distance: f32,
     pub sorting_order: i32,

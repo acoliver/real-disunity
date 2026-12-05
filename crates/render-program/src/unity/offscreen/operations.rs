@@ -577,7 +577,7 @@ impl OffscreenOperations {
             .map_err(|error| match error {
                 AdmissionError::Contract(error) => error.into(),
                 AdmissionError::Program(error) => error.into(),
-                AdmissionError::Observation(error) => OffscreenError::Unknown(error.to_string()),
+                AdmissionError::Observation(error) => OffscreenError::Refused(error.to_string()),
             })
     }
 }

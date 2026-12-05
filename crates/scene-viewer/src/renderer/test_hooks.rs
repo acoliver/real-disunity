@@ -14,6 +14,7 @@ impl Resident {
             worldrunner_render_scene::draw::PreparedScene::new(scene)?,
             shadows,
             profile,
+            None,
         )
     }
 }

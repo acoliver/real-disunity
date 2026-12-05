@@ -15,7 +15,7 @@ struct Counting {
     builds: Arc<Mutex<u32>>,
 }
 
-struct Nothing;
+pub(crate) struct Nothing;
 impl FrameFeature for Nothing {
     fn declare(&self) -> FeatureDeclaration {
         FeatureDeclaration {

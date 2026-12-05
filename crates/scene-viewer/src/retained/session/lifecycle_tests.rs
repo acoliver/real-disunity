@@ -186,3 +186,59 @@ fn shutdown_errors_during_unwind_preserve_the_original_panic() {
         );
     }
 }
+
+#[test]
+fn replacement_outcomes_arrive_once_before_ticks_and_shutdown() {
+    use crate::{RetainedUpdate, SceneContent, SceneReplacementOutcome};
+
+    #[derive(Default)]
+    struct ReplacementDriver(Vec<&'static str>);
+    impl RetainedDriver for ReplacementDriver {
+        fn update(&mut self, _: &mut RetainedHost, _: &RetainedTick) -> Result<(), String> {
+            self.0.push("tick");
+            Ok(())
+        }
+        fn event(
+            &mut self,
+            _: &mut RetainedEventHost<'_>,
+            event: &RetainedEvent,
+        ) -> Result<(), String> {
+            match event {
+                RetainedEvent::SceneReplacement {
+                    generation: 1,
+                    outcome: SceneReplacementOutcome::Rejected { reason },
+                } => {
+                    assert_eq!(reason, "refused");
+                    self.0.push("rejected");
+                }
+                RetainedEvent::SceneReplacement {
+                    generation: 2,
+                    outcome: SceneReplacementOutcome::Cancelled,
+                } => self.0.push("cancelled"),
+                RetainedEvent::Shutdown => self.0.push("shutdown"),
+                other => panic!("unexpected event {other:?}"),
+            }
+            Ok(())
+        }
+    }
+
+    let replacement = || {
+        RetainedUpdate::ReplaceScene(Box::new(SceneContent {
+            scene: crate::tests::scene(false),
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
+            settings: None,
+        }))
+    };
+    let mut driver = ReplacementDriver::default();
+    let mut session = Session::new(host(), &mut driver);
+    session.host.apply(replacement()).unwrap();
+    session.host.reject_replacement("refused".into());
+    session.tick().unwrap();
+    session.host.apply(replacement()).unwrap();
+    session.shutdown().unwrap();
+    assert_eq!(session.host.preparations_in_flight(), 0);
+    session.shutdown().unwrap();
+    drop(session);
+    assert_eq!(driver.0, ["rejected", "tick", "cancelled", "shutdown"]);
+}

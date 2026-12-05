@@ -35,7 +35,7 @@ fn adapter_frame_resolution_applies_settings_once() {
         count.fetch_add(1, Ordering::SeqCst);
         Ok(Some(settings()))
     }));
-    resolve(&identity(), &crate::tests::scene(false), &mut options).unwrap();
+    let options = resolve_options(options).unwrap();
     assert_eq!(options.frame_profile, settings().frame_profile);
     assert_eq!(options.presentation_budget, settings().presentation_budget);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -47,7 +47,7 @@ fn adapter_frame_none_and_absent_callback_preserve_options() {
         let mut options = crate::tests::options();
         options.adapter_callback = callback;
         let original = format!("{options:?}");
-        resolve(&identity(), &crate::tests::scene(false), &mut options).unwrap();
+        let options = resolve_options(options).unwrap();
         assert_eq!(format!("{options:?}"), original);
     }
 }
@@ -62,7 +62,7 @@ fn adapter_frame_resolution_reuses_option_validation() {
         }))
     }));
     assert!(matches!(
-        resolve(&identity(), &crate::tests::scene(false), &mut options),
+        resolve_options(options),
         Err(ViewerError::InvalidOptions(
             "presentation allocation budget must be positive"
         ))
@@ -73,10 +73,8 @@ fn adapter_frame_resolution_reuses_option_validation() {
 fn adapter_frame_callback_error_is_typed() {
     let mut options = crate::tests::options();
     options.adapter_callback = Some(AdapterCallback::new(|_| Err("caller rejected".into())));
-    assert!(
-        matches!(resolve(&identity(), &crate::tests::scene(false), &mut options),
-        Err(ViewerError::Driver(message)) if message == "caller rejected")
-    );
+    assert!(matches!(resolve_options(options),
+        Err(ViewerError::Driver(message)) if message == "caller rejected"));
 }
 
 fn recipe() -> crate::RetainedCaptureRecipe {
@@ -106,13 +104,7 @@ fn adapter_frame_derived_pool_uses_resolved_sample_count() {
     let mut host = crate::RetainedHost::new(crate::tests::scene(false), options).unwrap();
     let initial = host.capture_pool_bytes();
     host.captures.recipes.insert(0, recipe());
-    resolve_startup(
-        &identity(),
-        host.initial_scene.as_ref().unwrap(),
-        &mut host.options,
-        Some((&mut host.capture_pool, &mut host.captures)),
-    )
-    .unwrap();
+    resolve_host(&mut host).unwrap();
     let expected = host
         .options
         .capture_pool
@@ -130,13 +122,7 @@ fn adapter_frame_none_preserves_existing_pool() {
     host.options.adapter_callback = Some(AdapterCallback::new(|_| Ok(None)));
     host.options.capture_pool = crate::CapturePoolPolicy::Fixed(17);
     let before = host.capture_pool_bytes();
-    resolve_startup(
-        &identity(),
-        host.initial_scene.as_ref().unwrap(),
-        &mut host.options,
-        Some((&mut host.capture_pool, &mut host.captures)),
-    )
-    .unwrap();
+    resolve_host(&mut host).unwrap();
     assert_eq!(host.capture_pool_bytes(), before);
 }
 
@@ -149,7 +135,7 @@ fn adapter_frame_selected_budget_rejects_descriptor_plan_without_gpu() {
             ..settings()
         }))
     }));
-    resolve(&identity(), &crate::tests::scene(false), &mut options).unwrap();
+    let options = resolve_options(options).unwrap();
     let limits = wgpu::Limits::default();
     let plan = crate::plan_presentation(
         options.size,
@@ -198,12 +184,18 @@ fn queue_ssr(host: &mut crate::RetainedHost) {
 }
 
 fn resolve_host(host: &mut crate::RetainedHost) -> Result<(), ViewerError> {
-    resolve_startup(
-        &identity(),
-        host.initial_scene.as_ref().unwrap(),
-        &mut host.options,
-        Some((&mut host.capture_pool, &mut host.captures)),
-    )
+    host.resolve_initial_content(InitialContext {
+        adapter: &identity(),
+        surface_extent: host.size(),
+        display: None,
+        presentable_backends: None,
+    })
+}
+
+fn resolve_options(options: crate::ViewerOptions) -> Result<crate::ViewerOptions, ViewerError> {
+    let mut host = crate::RetainedHost::new(crate::tests::scene(false), options)?;
+    resolve_host(&mut host)?;
+    Ok(host.options)
 }
 
 #[test]

@@ -61,7 +61,7 @@ impl Rig {
         )
         .unwrap();
         let reservation = renderer
-            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget))
+            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget), None)
             .unwrap();
         let arena = runtime.open_arena(reservation).unwrap();
         let state = OffscreenState::new(&runtime);

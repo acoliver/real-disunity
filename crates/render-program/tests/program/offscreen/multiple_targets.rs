@@ -63,6 +63,7 @@ fn item(renderer: u64) -> ListDraw {
 
 fn list(target: Attachments, draws: Vec<ListDraw>) -> Record {
     Record::Draws(Arc::new(DrawList {
+        camera_ui: None,
         raster: DrawRaster::default(),
         target,
         values: PropertyLayer::default(),

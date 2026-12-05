@@ -55,6 +55,8 @@ pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
 #[cfg(test)]
+pub(crate) use windowless::tests::opaque_overlay;
+#[cfg(test)]
 pub(crate) use windowless::tests::pages::layered_scene;
 mod input;
 pub use input::text::TextInput;
@@ -63,7 +65,7 @@ pub use input::{
     WheelDelta, WindowControlError,
 };
 mod capture;
-pub(crate) use capture::{CaptureCompletion, Captures, ao_format_from_settings};
+pub(crate) use capture::{CaptureCompletion, ao_format, ao_format_from_settings};
 pub use capture::{
     CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureObservation,
     RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe,
@@ -71,6 +73,8 @@ pub use capture::{
 #[cfg(feature = "test-support")]
 pub use capture::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub(crate) mod readiness;
+mod replacement;
+pub use replacement::SceneReplacementOutcome;
 pub(crate) mod session;
 pub(crate) use session::Session;
 #[cfg(test)]
@@ -88,6 +92,8 @@ pub use picking::RetainedPickHit;
 /// Ordered edits reference the latest accepted mesh and material tables.
 #[derive(Clone, Debug)]
 pub enum RetainedUpdate {
+    /// Queues a complete scene, game pass inventory and camera as one publication barrier.
+    ReplaceScene(Box<crate::SceneContent>),
     /// Replaces screen-space text without rebuilding scene resources. Empty plans clear it.
     Ui(std::sync::Arc<worldrunner_render_scene::simulation::UiOverlay>),
     Decal(DecalUpdate),
@@ -239,13 +245,18 @@ pub enum RetainedEvent {
     Timer {
         handle: TimerHandle,
     },
-    /// Final notification, after every outstanding capture has been cancelled.
+    /// Final notification, after outstanding captures and a pending replacement are cancelled.
     Shutdown,
     Input(RetainedInput),
     Capture {
         id: u64,
         generation: u64,
         outcome: RetainedCaptureOutcome,
+    },
+    /// Outcome of a previously accepted whole-scene update.
+    SceneReplacement {
+        generation: u64,
+        outcome: SceneReplacementOutcome,
     },
     /// The update was submitted and presented, without a GPU-completion claim.
     Presented {
@@ -368,12 +379,10 @@ impl RetainedHost {
 
     /// Invalid edits fail before changing CPU state or enqueuing GPU work.
     pub fn apply(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
-        self.require_initial_scene()?;
-        if self.preparations_in_flight() == self.readiness.limit {
-            return Err(ViewerError::BackPressure {
-                limit: self.readiness.limit,
-            });
-        }
+        self.apply_with_dependencies(update, readiness::Dependencies::default())
+    }
+
+    fn apply_edit(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
         if let RetainedUpdate::Settings(effects) = &update {
             Self::validate_streamed_effects(effects)?;
         }
@@ -488,11 +497,11 @@ impl RetainedHost {
             self.enqueue(update, false);
             return Ok(());
         }
-        self.apply_scene_replacement(update)
+        self.apply_settings_or_resources(update)
     }
 
     /// Settings and resource updates, which read or replace the whole scene.
-    fn apply_scene_replacement(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
+    fn apply_settings_or_resources(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
         self.materialize_objects()?;
         let mut effects = self.scene().effects().cloned();
         let mut replacement = None;
@@ -616,7 +625,7 @@ impl RetainedHost {
 
     /// Whether a staged scene has nonzero extent and visibility allows drawing.
     pub(crate) fn has_view_extent(&self) -> bool {
-        self.initial_scene.is_some() && !self.size.contains(&0) && self.visibility_allows_drawing()
+        self.scene.is_some() && !self.size.contains(&0) && self.visibility_allows_drawing()
     }
 
     pub fn view(&self) -> Result<Option<SceneView>, ViewerError> {

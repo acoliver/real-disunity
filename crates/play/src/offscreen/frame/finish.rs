@@ -174,6 +174,7 @@ impl Mapper<'_> {
             report: self.report,
             placements: self.placements,
             authored_producer: self.authored_producer,
+            ui_error: None,
         }
     }
     fn add_probe_copies(&mut self) {

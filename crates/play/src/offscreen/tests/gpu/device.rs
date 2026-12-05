@@ -51,7 +51,7 @@ pub(in crate::offscreen::tests) fn on_device(
     )
     .unwrap();
     let reservation = renderer
-        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget.0))
+        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget.0), None)
         .unwrap();
     let arena = runtime.open_arena(reservation).unwrap();
     Gpu {

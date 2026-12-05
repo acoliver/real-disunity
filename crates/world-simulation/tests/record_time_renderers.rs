@@ -694,5 +694,6 @@ fn a_set_naming_a_renderer_the_snapshot_does_not_list_is_refused_on_decode() {
 
 #[path = "record_time_renderers/sprites.rs"]
 mod sprites;
+#[cfg(feature = "ui")]
 #[path = "record_time_renderers/world_text.rs"]
 mod world_text;

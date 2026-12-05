@@ -129,7 +129,7 @@ impl World {
             if let ComponentDesc::Canvas(mut canvas) = old.desc {
                 if let crate::ui::CanvasMode::ScreenSpaceCamera { ref mut camera, .. } = canvas.mode
                 {
-                    *camera = objects.get(camera).copied().unwrap_or(*camera);
+                    *camera = remap.get(camera).copied().unwrap_or(*camera);
                 }
                 self.set_component(remap[&old.handle], ComponentDesc::Canvas(canvas))?;
             }

@@ -45,45 +45,15 @@ impl AdapterCallback {
     ) -> Self {
         Self(Arc::new(observe))
     }
-}
 
-pub(crate) fn resolve(
-    identity: &AdapterIdentity,
-    scene: &worldrunner_render_plan::RenderScene,
-    options: &mut crate::ViewerOptions,
-) -> Result<bool, crate::ViewerError> {
-    if let Some(callback) = &options.adapter_callback
-        && let Some(settings) = callback
-            .0
+    pub(crate) fn resolve(
+        &self,
+        identity: &AdapterIdentity,
+    ) -> Result<Option<FrameSettings>, crate::ViewerError> {
+        self.0
             .settings(identity)
-            .map_err(crate::ViewerError::Driver)?
-    {
-        let mut resolved = options.clone();
-        apply_settings(&mut resolved, settings);
-        crate::validate(scene, &resolved)?;
-        *options = resolved;
-        return Ok(true);
+            .map_err(crate::ViewerError::Driver)
     }
-    Ok(false)
-}
-
-pub(crate) fn resolve_startup(
-    identity: &AdapterIdentity,
-    scene: &worldrunner_render_plan::RenderScene,
-    options: &mut crate::ViewerOptions,
-    retained: Option<(&mut u64, &mut crate::retained::Captures)>,
-) -> Result<(), crate::ViewerError> {
-    let changed = resolve(identity, scene, options)?;
-    if changed && let Some((pool, captures)) = retained {
-        *pool = options.capture_pool.effective_bytes(
-            options.frame_profile.target().1,
-            crate::retained::ao_format_from_settings(
-                scene.effects().and_then(|e| e.ssao()).copied(),
-            ),
-        )?;
-        captures.resolve_frame(options, *pool)?;
-    }
-    Ok(())
 }
 
 impl std::fmt::Debug for AdapterCallback {
@@ -97,12 +67,6 @@ mod tests;
 
 #[cfg(test)]
 mod content_tests;
-
-pub(crate) fn apply_settings(options: &mut crate::ViewerOptions, settings: FrameSettings) {
-    options.frame_profile = settings.frame_profile;
-    options.presentation_budget = settings.presentation_budget;
-    options.shadows = settings.shadows;
-}
 
 /// Inputs available before the initial retained scene is prepared or made resident.
 #[derive(Clone, Copy, Debug)]
@@ -122,8 +86,20 @@ pub struct InitialContext<'a> {
     pub presentable_backends: Option<&'a [wgpu::Backend]>,
 }
 
-/// Initial scene and optional options chosen on the selected rendering adapter.
-pub struct InitialContent {
+/// A complete scene, game pass inventory, and camera, with optional frame settings.
+#[derive(Clone, Debug)]
+pub struct SceneContent {
     pub scene: worldrunner_render_plan::RenderScene,
+    pub game: crate::GameRendering,
+    pub camera: SceneStartCamera,
+    /// `None` keeps the effective frame profile, shadows, and presentation budget.
     pub settings: Option<FrameSettings>,
+}
+
+/// The scene-space pose, projection lens, and view convention for a scene's first frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneStartCamera {
+    pub pose: worldrunner_render_scene::CameraPose,
+    pub lens: worldrunner_render_plan::SceneCamera,
+    pub convention: worldrunner_camera::ViewConvention,
 }

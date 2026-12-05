@@ -10,9 +10,10 @@ RectTransform owns local X/Y translation through its anchored position. LocalTra
 
 `Canvas::default()` is a world-space Canvas, the engine's choice for a Canvas that a script adds at run time without ever setting a mode: a game that adds a Canvas to a widget it placed in the world gets that widget drawn at its place. Canvases loaded from scene or prefab data carry their serialized mode, and cloning copies it. Code that wants an overlay or camera Canvas states the mode.
 
-Screen-space overlay Canvas must be an object root. Layout derives its size, translation, rotation and scale from viewport, pivot and Canvas scale settings. The managed canvas update (`Canvas.willRenderCanvases`, and `ForceUpdateCanvases`) writes the same pose into each enabled root overlay canvas's transform: local position `pivot * screen`, no rotation and the scale factor on every axis. Scenes often store such a root with a zero scale because the canvas drives it, and without this a descendant's `lossyScale` is zero, so text that sizes its glyph outlines from it draws nothing. Camera-space Canvas also must be a root. Its effective matrix is derived from a referenced camera object's rigid world transform, explicit orthographic half-height and positive plane distance. Camera scale and a camera inside a Canvas are unsupported and return an error. The camera's local +X/+Y axes span the plane and +Z points toward the Canvas plane; rotate this basis into the native world frame as needed.
+Screen-space overlay Canvas must be an object root. Layout derives its size, translation, rotation and scale from viewport, pivot and Canvas scale settings. The managed canvas update (`Canvas.willRenderCanvases`, and `ForceUpdateCanvases`) writes the same pose into each enabled root overlay canvas's transform: local position `pivot * screen`, no rotation and the scale factor on every axis. Scenes often store such a root with a zero scale because the canvas drives it, and without this a descendant's `lossyScale` is zero, so text that sizes its glyph outlines from it draws nothing. Camera-space Canvas also must be a root. It names the exact Camera component, including when multiple cameras share a GameObject. Its effective matrix is derived from that component's owning object's rigid world transform, explicit orthographic half-height and positive plane distance. Camera scale and a camera inside a Canvas are unsupported and return an error. The camera's local +X/+Y axes span the plane and +Z points toward the Canvas plane; rotate this basis into the native world frame as needed.
 
-Both screen modes ignore the serialized root transform for layout, including zero scale. Serialized values remain unchanged. Ordinary world transforms still describe those serialized values. World-space Canvas uses RectTransform positioning and authored rotation/scale, including zero scale. Descendant transforms never receive a zero-scale repair. A disabled Canvas or inactive object ancestor suppresses output for the subtree.
+Both screen modes ignore the serialized root transform for layout, including zero scale. Serialized values remain unchanged. Ordinary world transforms still describe those serialized values. World-space Canvas uses RectTransform positioning and authored rotation/scale, including zero scale. Descendant transforms never receive a zero-scale repair. A disabled Canvas, inactive object ancestor, or disabled or inactive root Canvas camera omits the subtree from `ui_layout` and UI extraction.
+Scripts can still query the size and pivot with `ui_extent`.
 
 Constant scaling sets pixels per logical unit. Viewport matching uses the geometric interpolation of width and height ratios against a positive reference resolution. Recompute layout after viewport changes; there is no persistent layout cache to invalidate.
 
@@ -45,8 +46,8 @@ CanvasGroup does not consume input. Groups modify descendant interaction without
 with siblings in `World::children` order. The router uses this tuple; rendering consumers must
 use the same tuple to align visible overlap with hit testing. The last matching surface wins. The router applies enabled CanvasGroup interaction flags
 from child to parent, stopping at `ignore_parent_groups`. A disabled control or a non-interactable
-group cannot activate, but still consumes hits when blocking raycasts. Inactive objects and
-disabled canvases have no resolved targets. Group alpha does not control interaction.
+group cannot activate, but still consumes hits when blocking raycasts. Hidden canvas subtrees
+have no hit targets. Group alpha does not control interaction.
 
 A primary press captures an eligible hit. Release activates once only if the same control is
 still eligible and is hit; release outside remains consumed without activation. Cancellation
@@ -651,14 +652,24 @@ existing material and shader reads into `UiPresentation::shaders`, because the d
 record carries identities only.
 
 UI draws with a game shader are drawn by that shader. `UiPresentation::layers(viewport,
-atlas)` groups the consecutive draws that name a material and share a clip rectangle into
+atlas)` groups the consecutive draws that name a material and share a clip rectangle and camera owner into
 runs, each with the bounding rectangle that shows (viewport and clip applied) and a place in
 the layer atlas by next-fit shelf packing. A run that has no visible pixel is dropped, and a
 run that does not fit the atlas is listed in `too_large`. A run holds spans of consecutive
-draws of one material, image and canvas camera identity. The player (`offscreen::UiFrame`) turns the runs into
-offscreen work after the game's own records: the atlas is cleared to transparent, and for each
-run one view maps the run's rectangle of the viewport to its rectangle of the atlas and each
-span is a `DrawMesh` of the run's mesh (position, colour and first coordinate set of the draws)
+material and image draws. Camera runs also share one root layer and material so that their spans
+can land at the same list draw. The player (`offscreen::UiFrame`) turns the runs into authored
+offscreen work. The adapter matches each camera run to a consumed renderer list, using the exact
+cull camera, culling mask and material queue. The last matching draw in the frame wins and
+supplies the ordered globals and keywords. Synchronous flushes save those values and copy bound
+render textures at candidate draws. The player draws camera spans once it knows which list wins. Non-camera spans stay at the
+display tail. An inactive canvas or a canvas whose camera is disabled or inactive contributes
+no spans. A visible camera run with no matching draw refuses the frame. The camera plane distance
+positions the layout plane. The depthless screen presentation sorts by layer, sorting order,
+then hierarchy. Separating runs with different placements preserves that blend order in the
+viewer composite. The atlas is cleared once. Each run
+draws at its original pixel coordinates into a screen-sized scratch texture, then copies its
+rectangle into the atlas. The scratch draw preserves the host target, viewport, matrices and
+raster state. Each span is a `DrawMesh` of the run's mesh (position, colour and texture coordinates)
 with the span's material, whose `_MainTex` is the span's image. The materials and shaders come
 from the graphics snapshot, which also copies those of the session's last UI draws
 (`GraphicsSnapshot::include_materials`). `UiOverlay::from_presentation` replaces the draws of

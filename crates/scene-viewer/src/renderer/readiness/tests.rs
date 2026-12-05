@@ -534,33 +534,53 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         crate::presentation::fixtures::presentation(&context, crate::presentation::COLOR, size);
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
 
-    host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
-        1, false,
-    ))))
-    .unwrap();
-    streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
-        .unwrap();
-    let first_planes =
-        worldrunner_render_scene::test_support::retain_ui_overlay_snapshot(resident.scene_mut())
+    let settle = |context: &GpuContext| {
+        context
+            .device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            })
             .unwrap();
-    prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
-        .submit()
+    };
+    // Preparation runs off-thread, so one `publish` call need not install the update; drain to
+    // the accepted generation so each snapshot below holds the revision it names.
+    let drain = |host: &mut RetainedHost,
+                 streaming: &mut Streaming,
+                 resident: &mut Resident,
+                 presentation: &mut Presentation| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while host.readiness.published != host.accepted_generation() {
+            context.device().poll(wgpu::PollType::Poll).unwrap();
+            streaming
+                .publish(&context, resident, presentation, host)
+                .unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(host.readiness.queue.is_empty());
+    };
+    // Each revision is published and its frame finished before the next one, so the only thing
+    // holding the two plane sets below is the retained overlay snapshots, not GPU timing.
+    let mut held = Vec::new();
+    for revision in [1, 2] {
+        host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
+            revision, false,
+        ))))
         .unwrap();
-
-    host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
-        2, false,
-    ))))
-    .unwrap();
-    streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
-        .unwrap();
-    let _second_planes =
-        worldrunner_render_scene::test_support::retain_ui_overlay_snapshot(resident.scene_mut())
+        drain(&mut host, &mut streaming, &mut resident, &mut presentation);
+        held.push(
+            worldrunner_render_scene::test_support::retain_ui_overlay_snapshot(
+                resident.scene_mut(),
+            )
+            .unwrap(),
+        );
+        prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
+            .submit()
             .unwrap();
-    prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
-        .submit()
-        .unwrap();
+        settle(&context);
+    }
+    assert!(!std::rc::Rc::ptr_eq(&held[0], &held[1]));
 
     let configured_depth = presentation.scheduler.configuration().ui_depth;
     host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
@@ -570,9 +590,13 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     let accepted = host.accepted_generation();
     let ready = host.ready_generation();
     let published = host.readiness.published;
-    streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
-        .unwrap();
+    // Several settled rounds, so a deferral cannot be mistaken for unfinished preparation.
+    for _ in 0..8 {
+        settle(&context);
+        streaming
+            .publish(&context, &mut resident, &mut presentation, &mut host)
+            .unwrap();
+    }
     assert_eq!(host.ready_generation(), ready);
     assert_eq!(host.readiness.published, published);
     assert_eq!(host.readiness.queue.front().unwrap().generation, accepted);
@@ -581,11 +605,8 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         configured_depth
     );
 
-    drop(first_planes);
-    streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
-        .unwrap();
+    drop(held.remove(0));
+    drain(&mut host, &mut streaming, &mut resident, &mut presentation);
     assert_eq!(host.readiness.published, accepted);
-    assert!(host.readiness.queue.is_empty());
     assert!(presentation.scheduler.configuration().ui_depth);
 }

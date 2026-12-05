@@ -12,7 +12,6 @@ fn policy() -> worldrunner_render_shadow::CascadeRefreshPolicy {
         phases: [0; 4],
         max_non_near: 3,
         light_delta_radians: 0.1,
-        projection_delta_texels: 4.0,
     }
 }
 
@@ -323,7 +322,7 @@ fn gpu_refresh_invalidation_capture_and_abandonment() {
 }
 
 #[test]
-fn gpu_camera_motion_refreshes_and_uploads_map_consistent_matrices() {
+fn gpu_camera_motion_waits_for_the_far_slot_and_uploads_map_consistent_matrices() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let source = cascades::source_with(
@@ -344,11 +343,14 @@ fn gpu_camera_motion_refreshes_and_uploads_map_consistent_matrices() {
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
     let initial = renderer.cascade_refresh_states();
-    for (frame, shift) in [(1, 100), (2, 2_000)] {
+    let slot = u64::from(policy().intervals[3]);
+    for frame in 1..=slot {
+        let shift = if frame == 1 { 100 } else { 2_000 };
         let moved = translated_view(shift, view().viewport());
         render_target(&mut renderer, &mut scheduler, &context, &moved, &target).unwrap();
         let states = renderer.cascade_refresh_states();
-        if frame == 1 {
+        if frame < slot {
+            assert_eq!(states[3].last_frame(), Some(0));
             assert_eq!(states[3].matrix(), initial[3].matrix());
         } else {
             assert_eq!(states[3].last_frame(), Some(frame));

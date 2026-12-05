@@ -108,7 +108,6 @@ fn gpu_retained_cascades_refresh_when_the_camera_turns_out_of_their_slice() {
             phases: [0; 4],
             max_non_near: 3,
             light_delta_radians: 0.1,
-            projection_delta_texels: 1.0e6,
         },
         ..settings()
     };

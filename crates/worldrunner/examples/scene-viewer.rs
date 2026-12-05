@@ -224,7 +224,6 @@ fn refresh_policy() -> CascadeRefreshPolicy {
             phases: [0, 0, 1, 3],
             max_non_near: 1,
             light_delta_radians: 0.01,
-            projection_delta_texels: 2.0,
         }
     } else {
         CascadeRefreshPolicy::default()

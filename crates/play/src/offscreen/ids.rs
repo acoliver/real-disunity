@@ -131,6 +131,21 @@ pub fn mesh(identity: u64) -> MeshId {
     MeshId(identity)
 }
 
+/// Canvas leaves allocate ids below the atlas-run range and far below the blit mesh.
+pub(super) const CANVAS_MESH_START: u64 = 1 << 61;
+const CANVAS_MESH_END: u64 = 1 << 62;
+
+pub(super) fn canvas_mesh_id(next: u64) -> Option<u64> {
+    (CANVAS_MESH_START..CANVAS_MESH_END)
+        .contains(&next)
+        .then_some(next)
+}
+
+/// Neither a stored mesh nor an explicit mesh draw may name a canvas upload.
+pub(super) fn non_canvas_mesh(id: u64) -> Option<u64> {
+    canvas_mesh_id(id).is_none().then_some(id)
+}
+
 /// The render texture a name stands for, or `None` for a stored texture's name, a scratch copy's,
 /// a temporary's and the screen's.
 #[must_use]

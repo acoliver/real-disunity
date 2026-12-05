@@ -61,9 +61,10 @@ fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
     body.extend_from_slice(&0_u64.to_le_bytes());
     // No environment ambient or reflection.
     body.extend_from_slice(&[0; 2]);
-    // Empty cameras, lights and renderers, no renderer sets and no record sets, no skinned
-    // renderers left out, then empty compute shaders and compute buffers.
-    body.extend_from_slice(&[0; 32]);
+    // `wire_struct!(GraphicsSnapshot { ... })` in snapshot_wire/scene_parts.rs writes empty
+    // cameras, lights, renderers, renderer sets and record sets, then the skinned and canvas
+    // counters before the empty compute shaders and buffers. Each field needs its own u32.
+    body.extend_from_slice(&[0; 36]);
     let mut bytes = b"DGSN".to_vec();
     bytes.extend_from_slice(&WIRE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
@@ -114,8 +115,8 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_twenty_five_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 26);
+fn the_version_is_twenty_eight_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 28);
     for old in 4..WIRE_VERSION {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());
@@ -197,7 +198,7 @@ fn every_location() -> GraphicsSnapshot {
     );
     snapshot.renderers.push(RendererView {
         local_to_world: [0.0; 16],
-        mesh: 5,
+        mesh: worldrunner_world_simulation::graphics::RendererMesh::Asset(5),
         layer: 0,
         rendering_layer_mask: 1,
         shadow_casting_mode: 1,

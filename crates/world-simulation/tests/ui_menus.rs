@@ -230,6 +230,7 @@ fn item_renderer() -> CanvasRenderer {
                 ]
                 .map(|position| UiVertex {
                     position,
+                    normal: [0.; 3],
                     uv: [0.; 2],
                     color: [1.; 4],
                     extra_uv: UiExtraUv::default(),

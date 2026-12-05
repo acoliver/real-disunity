@@ -1,7 +1,7 @@
 //! Registering the meshes a snapshot names: reading what the engine stored a new generation of,
 //! uploading it, and keeping the adapter's record of it in step with what the state holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use worldrunner_disunity_runtime::MeshChannels;
 use worldrunner_render_program::runtime::ProgramRuntime;
@@ -9,9 +9,58 @@ use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenStat
 
 use super::super::assets::{Assets, MeshError, mesh_of};
 use super::super::bounds::Bounds;
-use super::super::frame::Report;
+use super::super::frame::{Available, Report};
 use super::super::ids;
+use super::super::ui_mesh::{canvas_channels, canvas_generation};
 use super::{Gpu, OffscreenAdapter, Settling, Stored};
+use worldrunner_world_simulation::ComponentHandle;
+use worldrunner_world_simulation::graphics::{
+    GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
+};
+
+pub(super) struct CanvasIds {
+    by_component: BTreeMap<ComponentHandle, u64>,
+    next: u64,
+}
+
+impl Default for CanvasIds {
+    fn default() -> Self {
+        Self {
+            by_component: BTreeMap::new(),
+            next: ids::CANVAS_MESH_START,
+        }
+    }
+}
+
+impl CanvasIds {
+    fn get_or_assign(&mut self, component: ComponentHandle) -> Option<u64> {
+        use std::collections::btree_map::Entry;
+        match self.by_component.entry(component) {
+            Entry::Occupied(held) => Some(*held.get()),
+            Entry::Vacant(slot) => {
+                let identity = ids::canvas_mesh_id(self.next)?;
+                self.next = identity.checked_add(1)?;
+                Some(*slot.insert(identity))
+            }
+        }
+    }
+
+    pub(super) fn retain_uploaded(&mut self, uploaded: &BTreeMap<u64, Stored>) {
+        self.by_component
+            .retain(|_, identity| uploaded.contains_key(identity));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CanvasSource<'a> {
+    geometry: &'a UiGeometry,
+    tint: [f32; 4],
+}
+
+pub(super) struct NamedMeshes<'a> {
+    pub(super) ids: BTreeSet<u64>,
+    canvases: BTreeMap<u64, CanvasSource<'a>>,
+}
 
 /// What uploading a mesh the engine stored came to.
 enum MeshUpload {
@@ -29,26 +78,78 @@ enum MeshUpload {
 }
 
 impl OffscreenAdapter {
+    pub(super) fn named_meshes<'a>(
+        &mut self,
+        snapshot: &'a GraphicsSnapshot,
+        available: &mut Available,
+        notes: &mut Report,
+    ) -> NamedMeshes<'a> {
+        self.canvas_ids.retain_uploaded(&self.meshes);
+        let mut named = NamedMeshes {
+            ids: BTreeSet::new(),
+            canvases: BTreeMap::new(),
+        };
+        for renderer in &snapshot.renderers {
+            match &renderer.mesh {
+                RendererMesh::Asset(mesh) => named.add_asset(*mesh, notes),
+                RendererMesh::Canvas {
+                    component,
+                    geometry,
+                    tint,
+                    ..
+                } => {
+                    if let Some(identity) = self.canvas_ids.get_or_assign(*component) {
+                        available.canvas_meshes.insert(*component, identity);
+                        named.ids.insert(identity);
+                        named.canvases.insert(
+                            identity,
+                            CanvasSource {
+                                geometry,
+                                tint: *tint,
+                            },
+                        );
+                    } else {
+                        notes.count("mesh:CanvasIdExhausted");
+                    }
+                }
+            }
+        }
+        for work in &snapshot.work {
+            if let OffscreenWork::DrawMesh { mesh, .. }
+            | OffscreenWork::DrawMeshBatch { mesh, .. } = work
+            {
+                named.add_asset(*mesh, notes);
+            }
+        }
+        named
+    }
+
     /// Reads, uploads and records each mesh of `identities` the engine has a new generation of.
     pub(super) fn register_meshes(
         &mut self,
-        identities: BTreeSet<u64>,
+        named: NamedMeshes<'_>,
         assets: &dyn Assets,
         gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) {
-        for identity in identities {
+        for identity in named.ids {
             let known = self.meshes.get(&identity).map_or(0, |held| held.generation);
-            let stored = match assets.mesh(identity, known) {
-                Ok(Some(stored)) => stored,
-                Ok(None) => continue,
-                Err(_) => {
+            let canvas = named.canvases.get(&identity);
+            let stored = if let Some(source) = canvas {
+                source.changed_mesh(known)
+            } else {
+                let Ok(stored) = assets.mesh(identity, known) else {
                     notes.count("mesh:Read");
                     continue;
-                }
+                };
+                stored
             };
+            let Some(stored) = stored else { continue };
             let upload = self.upload_mesh(identity, &stored, gpu, notes, settling);
+            if canvas.is_some() && matches!(upload, MeshUpload::Held { .. }) {
+                notes.note_many("canvas mesh uploads", 1);
+            }
             self.note_mesh(identity, stored.generation, upload, gpu);
         }
     }
@@ -146,5 +247,22 @@ impl OffscreenAdapter {
         state.release_mesh(runtime, ids::mesh(identity));
         self.bounds.remove(&identity);
         self.sub_meshes.remove(&identity);
+    }
+}
+
+impl NamedMeshes<'_> {
+    fn add_asset(&mut self, mesh: u64, notes: &mut Report) {
+        if let Some(mesh) = ids::non_canvas_mesh(mesh) {
+            self.ids.insert(mesh);
+        } else {
+            notes.count("mesh:ReservedCanvasId");
+        }
+    }
+}
+
+impl CanvasSource<'_> {
+    fn changed_mesh(self, known: u64) -> Option<MeshChannels> {
+        let generation = canvas_generation(self.geometry, self.tint);
+        (generation != known).then(|| canvas_channels(self.geometry, self.tint, generation))
     }
 }

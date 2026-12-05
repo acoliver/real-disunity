@@ -800,12 +800,8 @@ A split combined sampler takes the state of the texture it was split from.
 A `RenderTexture` has a caller id, a size, a `GraphicsFormat` code, a depth/stencil format or depth bits, a mip count, an sRGB flag and a generation.
 `OffscreenState` creates it through the runtime, so it counts against the runtime's budget and the renderer's arena, and creates it again when the generation or any of the other fields change.
 The old texture is released when the runtime is not recording, and a release that finds a frame being recorded is retried at the next build.
-The color `GraphicsFormat` table contains 4 (`Rgba8UnormSrgb`), 5 (`R8Unorm`), 8 (`Rgba8Unorm`), 45 (`R16Float`), 48 (`Rgba16Float`) and 52 (`Rgba32Float`).
-A depth/stencil `GraphicsFormat` can name the whole render texture or its separate depth attachment; an unsupported code is `OffscreenError::UnsupportedFormat`.
-Explicit depth-only formats preserve their depth-only aspect.
-`D16_UNorm_S8_UInt`, `D24_UNorm_S8_UInt` and `S8_UInt` use `Depth24PlusStencil8` backing.
-`D32_SFloat_S8_UInt` uses `Depth32FloatStencil8` where enabled, otherwise `Depth24PlusStencil8` to preserve stencil at reduced depth precision.
-With only a legacy depth bit count, a color texture gets stencil for 24 or 32 bits; a depth-only texture gets depth alone.
+The color `GraphicsFormat` table contains 4 (`Rgba8UnormSrgb`), 5 (`R8Unorm`), 8 (`Rgba8Unorm`), 45 (`R16Float`), 48 (`Rgba16Float`) and 52 (`Rgba32Float`). A render texture specified with format 0 is pure depth (`Depth16Unorm`, `Depth24Plus` or `Depth32Float`). A depth/stencil `GraphicsFormat` can name the whole render texture or its separate depth attachment; an unsupported code is `OffscreenError::UnsupportedFormat`.
+Explicit depth-only formats preserve their depth-only aspect. `D16_UNorm_S8_UInt`, `D24_UNorm_S8_UInt` and `S8_UInt` use `Depth24PlusStencil8` backing. `D32_SFloat_S8_UInt` uses `Depth32FloatStencil8` where enabled, otherwise `Depth24PlusStencil8` to preserve stencil at reduced depth precision. With only a legacy depth bit count, a color texture gets stencil for 24 or 32 bits; a depth-only texture gets depth alone. A separate D24/S8 (92) or D32/S8 (94) attachment keeps its stencil aspect, and shaders sampling its depth use a depth-aspect view.
 
 **Stencil on camera draws.** A pass's `Stencil` state is resolved per draw into the draw's state: the comparison, pass, fail and depth-fail operations (the serialized state carries each operation as a number from 0 to 7, which this engine maps to `Keep`, `Zero`, `Replace`, `IncrementClamp`, `DecrementClamp`, `Invert`, `IncrementWrap`, `DecrementWrap` in that order), the read and write masks and the reference, each of which may name a material property (`Ref [_StencilRef]`).
 A face takes its own value of a setting unless it holds the unset one (keep, `Disabled` or `Always`), and then the value set for both faces.
@@ -1008,7 +1004,7 @@ The alpha-blend test adds 0.5 step because lavapipe's fixed-point blend measured
     Mirrored transforms do not flip the winding.
     Multisampled, cube and 3D render textures are not covered.
     A camera or a blit draws into mip 0 of element 0; other mips and elements are reached by `CopyTexture`, which the array test does.
-  - The GraphicsFormat table has 4, 5, 8, 45, 48, 49 and 52, format 0 with depth bits as a depth-only target, and the depth sizes 16, 24 and 32; any other code is `OffscreenError::UnsupportedFormat`.
+  - The GraphicsFormat table has 4, 5, 8, 45, 48, 49 and 52, format 0 with depth bits as a pure depth target, explicit standalone depth/stencil formats 92 and 94, and depth sizes 16, 24 and 32; any other code is `OffscreenError::UnsupportedFormat`.
     Formats Old World asks for beyond these are not known from the unity-import report.
   - A blit without a material reads and writes the first level of the first layer only.
   - `later_reads` names the ranges a scene draw samples; the host must name them, because a scene draw that samples a render texture is not an operation.

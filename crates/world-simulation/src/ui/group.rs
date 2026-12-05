@@ -49,6 +49,10 @@ impl CanvasGroup {
         Ok(self)
     }
 
+    pub(super) fn inherits_parent_alpha(self) -> bool {
+        !self.flags.ignore_parent_groups
+    }
+
     pub(crate) fn validate(self) -> Result<(), UiError> {
         if (0. ..=1.).contains(&self.alpha) {
             Ok(())
@@ -83,7 +87,7 @@ pub(crate) fn effective_alpha(
     while let Some(node) = current {
         if let Some(group) = groups.get(&node) {
             alpha *= group.alpha;
-            if group.flags.ignore_parent_groups {
+            if !group.inherits_parent_alpha() {
                 break;
             }
         }

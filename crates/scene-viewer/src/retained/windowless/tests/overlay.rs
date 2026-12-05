@@ -3,6 +3,7 @@ mod annotations;
 mod blend_tests;
 mod draw_list;
 mod graphics;
+mod stream_images;
 mod text_field;
 mod text_flow;
 fn geometry_pixel(image: &RgbaImage) -> [u32; 2] {

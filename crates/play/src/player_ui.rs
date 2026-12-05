@@ -73,14 +73,17 @@ impl PlayerUi {
         textures: &SpriteTextures,
         player: &PlayerTextures,
         mut report: impl FnMut(String),
-    ) {
+    ) -> Result<(), String> {
         plan.draws.retain(|draw| match draw.texture {
             Some(UiTexture::Target(id)) => !self.gone.contains(&id),
             _ => true,
         });
+        self.materials.admit(plan, &mut report);
+        check_camera_images(plan, textures, player)?;
         self.available(plan, textures, player, &mut report);
         let layers = screen.layers(plan);
         self.stage_frame(plan, &layers, screen, report);
+        Ok(())
     }
 
     /// The overlay for `plan`, when the draws that can be drawn, their images or the viewport
@@ -94,6 +97,7 @@ impl PlayerUi {
         player: &PlayerTextures,
         mut report: impl FnMut(String),
     ) -> Result<Option<RetainedUpdate>, PlayError> {
+        self.materials.admit(&mut plan, &mut report);
         self.available(&mut plan, textures, player, &mut report);
         let layers = screen.layers(&plan);
         if !self
@@ -217,7 +221,6 @@ impl PlayerUi {
         player: &PlayerTextures,
         report: &mut impl FnMut(String),
     ) {
-        self.materials.admit(plan, &mut *report);
         plan.draws.retain(|draw| {
             if draw.kind != UiDrawKind::Graphic {
                 return true;
@@ -225,9 +228,7 @@ impl PlayerUi {
             let Some(UiTexture::Image(id)) = draw.texture else {
                 return true;
             };
-            if textures.textures.contains_key(&id)
-                || (draw.material.is_some() && !player.never_stored(id))
-            {
+            if image_available(id, draw.material.is_some(), textures, player) {
                 return true;
             }
             let reason = player.unavailable_reason(id);
@@ -242,4 +243,36 @@ impl PlayerUi {
             false
         });
     }
+}
+
+fn check_camera_images(
+    plan: &UiPresentation,
+    textures: &SpriteTextures,
+    player: &PlayerTextures,
+) -> Result<(), String> {
+    for draw in &plan.draws {
+        if let (Some(owner), Some(material), Some(UiTexture::Image(id))) =
+            (draw.canvas_camera, draw.material, draw.texture)
+            && draw.kind == UiDrawKind::Graphic
+            && !image_available(id, true, textures, player)
+        {
+            return Err(format!(
+                "missing UI image {id} for camera {:?}, canvas layer {}, material {:?}: {}",
+                owner.camera,
+                owner.layer,
+                material.id,
+                player.unavailable_reason(id)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn image_available(
+    id: u64,
+    authored: bool,
+    textures: &SpriteTextures,
+    player: &PlayerTextures,
+) -> bool {
+    textures.textures.contains_key(&id) || (authored && !player.never_stored(id))
 }

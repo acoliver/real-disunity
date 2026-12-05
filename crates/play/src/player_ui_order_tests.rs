@@ -110,9 +110,11 @@ fn update_three_times(
     for _ in 0..3 {
         let viewport = screen(64, max_texture);
         let mut plan = plan.clone();
-        player.prepare(&mut plan, viewport, &textures, &images, |line| {
-            lines.push(line);
-        });
+        player
+            .prepare(&mut plan, viewport, &textures, &images, |line| {
+                lines.push(line);
+            })
+            .unwrap();
         player.offer_targets(&mut plan, Vec::new(), |line| lines.push(line));
         let update = player.update(plan, viewport, &textures, &images, |line| lines.push(line));
         updates.extend(update.unwrap());
@@ -150,9 +152,11 @@ fn game_material_scratch_uses_the_current_screen_on_prepare_and_resize() {
     let textures = SpriteTextures::default();
     let images = PlayerTextures::default();
     let initial = screen(64, 4096);
-    player.prepare(&mut plan, initial, &textures, &images, |line| {
-        panic!("{line}")
-    });
+    player
+        .prepare(&mut plan, initial, &textures, &images, |line| {
+            panic!("{line}")
+        })
+        .unwrap();
     assert_scratch_size(&player, initial.size);
 
     let resized = screen(128, 4096);

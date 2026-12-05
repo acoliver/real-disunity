@@ -5,8 +5,9 @@ use std::sync::Arc;
 use glam::{Mat4, UVec2};
 
 use super::{
-    MAIN_TEXTURE, MaterialEdit, MaterialId, PropertyValue, RendererMesh, RendererView,
-    ShaderProperties, TextureRef, TextureSlot, UiExtraUv, UiGeometry, UiVertex, WorldShader,
+    GeneratedColour, MAIN_TEXTURE, MaterialEdit, MaterialId, PropertyValue, RendererMesh,
+    RendererView, ShaderProperties, TextureRef, TextureSlot, UiExtraUv, UiGeometry, UiVertex,
+    WorldShader,
 };
 use crate::presentation::{Sprite, SpritePlacement, SpriteRenderer};
 use crate::shadows::CASTS_NO_SHADOW;
@@ -70,6 +71,7 @@ pub(super) fn view(
             component,
             geometry: Arc::new(geometry),
             tint: renderer.color,
+            colour: GeneratedColour::Linear,
             sort_origin: placement.w_axis.truncate().to_array(),
         },
         layer: u32::from(layer),

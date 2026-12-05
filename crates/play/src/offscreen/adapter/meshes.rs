@@ -15,7 +15,7 @@ use super::super::ui_mesh::{generated_channels, generated_generation};
 use super::{OffscreenAdapter, Settling, Stored};
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
+    GeneratedColour, GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
 };
 
 pub(super) struct GeneratedIds {
@@ -55,6 +55,7 @@ impl GeneratedIds {
 struct GeneratedSource<'a> {
     geometry: &'a UiGeometry,
     tint: [f32; 4],
+    colour: GeneratedColour,
 }
 
 pub(super) struct NamedMeshes<'a> {
@@ -96,6 +97,7 @@ impl OffscreenAdapter {
                     component,
                     geometry,
                     tint,
+                    colour,
                     ..
                 } => {
                     if let Some(identity) = self.generated_ids.get_or_assign(*component) {
@@ -106,6 +108,7 @@ impl OffscreenAdapter {
                             GeneratedSource {
                                 geometry,
                                 tint: *tint,
+                                colour: *colour,
                             },
                         );
                     } else {
@@ -268,7 +271,8 @@ impl NamedMeshes<'_> {
 
 impl GeneratedSource<'_> {
     fn changed_mesh(self, known: u64) -> Option<MeshChannels> {
-        let generation = generated_generation(self.geometry, self.tint);
-        (generation != known).then(|| generated_channels(self.geometry, self.tint, generation))
+        let generation = generated_generation(self.geometry, self.tint, self.colour);
+        (generation != known)
+            .then(|| generated_channels(self.geometry, self.tint, self.colour, generation))
     }
 }

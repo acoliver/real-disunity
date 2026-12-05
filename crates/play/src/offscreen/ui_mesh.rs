@@ -2,7 +2,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
-use worldrunner_world_simulation::graphics::{UiExtraUv, UiGeometry};
+use worldrunner_world_simulation::graphics::{GeneratedColour, UiExtraUv, UiGeometry};
 
 #[derive(Default)]
 pub(super) struct UiVertices {
@@ -75,21 +75,52 @@ impl UiVertices {
     }
 }
 
-pub(super) fn generated_generation(geometry: &UiGeometry, tint: [f32; 4]) -> u64 {
+/// Modulate in gamma space, then decode RGB once. The alpha product stays linear.
+pub(super) fn canvas_colour_to_linear(vertex: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
+    let colour = modulate(vertex, tint);
+    let decode = |channel: f32| {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [
+        decode(colour[0]),
+        decode(colour[1]),
+        decode(colour[2]),
+        colour[3],
+    ]
+}
+
+fn modulate(vertex: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|channel| vertex[channel] * tint[channel])
+}
+
+pub(super) fn generated_generation(
+    geometry: &UiGeometry,
+    tint: [f32; 4],
+    colour: GeneratedColour,
+) -> u64 {
     let mut hash = DefaultHasher::new();
     geometry.fingerprint().hash(&mut hash);
     tint.map(f32::to_bits).hash(&mut hash);
+    colour.hash(&mut hash);
     hash.finish().max(1)
 }
 
 pub(super) fn generated_channels(
     geometry: &UiGeometry,
     tint: [f32; 4],
+    colour: GeneratedColour,
     generation: u64,
 ) -> MeshChannels {
     let mut vertices = UiVertices::default();
     for v in geometry.vertices() {
-        let colour = std::array::from_fn(|i| v.color[i] * tint[i]);
+        let colour = match colour {
+            GeneratedColour::CanvasGamma => canvas_colour_to_linear(v.color, tint),
+            GeneratedColour::Linear => modulate(v.color, tint),
+        };
         vertices.push_native(v.position, colour, v.uv, v.extra_uv);
         vertices.normals.extend(v.normal);
     }

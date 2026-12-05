@@ -38,7 +38,8 @@ use codec::{Reader, Wire, Writer};
 /// Version 25 carries the world origin of the sorting canvas with each leaf.
 /// Version 26 includes per-vertex normals in canvas geometry.
 /// Version 27 generalizes indexed geometry (tag 1) to canvas and sprite renderers.
-pub const WIRE_VERSION: u32 = 27;
+/// Version 28 distinguishes gamma-encoded canvas colours (tag 1) from linear sprite colours (tag 2).
+pub const WIRE_VERSION: u32 = 28;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

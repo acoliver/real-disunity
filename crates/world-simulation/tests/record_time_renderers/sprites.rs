@@ -158,12 +158,17 @@ fn assert_view(
         component,
         geometry,
         tint,
+        colour,
         sort_origin,
     } = &view.mesh
     else {
         panic!("expected indexed sprite geometry");
     };
     assert_eq!(*component, handle);
+    assert_eq!(
+        *colour,
+        worldrunner_world_simulation::graphics::GeneratedColour::Linear
+    );
     assert_eq!(
         sort_origin.map(f32::to_bits),
         [6_f32, 8., -3.].map(f32::to_bits)

@@ -28,7 +28,7 @@ use worldrunner_world_simulation::ui::{
 
 use super::assets::{AssetError, Assets};
 use super::builtins::{DEPTHLESS_PROJECTION_PARAMS, PROJECTION_PARAMS};
-use super::ui_mesh::UiVertices;
+use super::ui_mesh::{UiVertices, canvas_colour_to_linear};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 use worldrunner_disunity_runtime::{PlayerTexture, TextureSampler};
 
@@ -280,10 +280,10 @@ impl UiVertices {
         let first = self.count;
         if let Some(uv) = draw.triangle_uv {
             for corner in 0..3 {
-                let colour = draw.corner_colors.map_or_else(
-                    || ui_colour_to_linear(draw.color),
-                    |colours| modulate(draw.color, colours[corner]),
-                );
+                let vertex = draw
+                    .corner_colors
+                    .map_or([1.; 4], |colours| colours[corner]);
+                let colour = canvas_colour_to_linear(vertex, draw.color);
                 self.push(
                     draw.corners[corner],
                     colour,
@@ -299,10 +299,10 @@ impl UiVertices {
         // v counts from the top row.
         let uv = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
         for corner in 0..4 {
-            let colour = draw.corner_colors.map_or_else(
-                || ui_colour_to_linear(draw.color),
-                |colours| modulate(draw.color, colours[corner]),
-            );
+            let vertex = draw
+                .corner_colors
+                .map_or([1.; 4], |colours| colours[corner]);
+            let colour = canvas_colour_to_linear(vertex, draw.color);
             self.push(
                 draw.corners[corner],
                 colour,
@@ -318,30 +318,6 @@ impl UiVertices {
     fn push(&mut self, position: [f32; 3], colour: [f32; 4], [u, v]: [f32; 2], extra: UiExtraUv) {
         self.push_native(position, colour, [u, 1. - v], extra);
     }
-}
-
-/// The authored vertex colour is the gamma-space product of the graphic colour and the corner
-/// colour, so the product is decoded once.
-fn modulate(left: [f32; 4], right: [f32; 4]) -> [f32; 4] {
-    ui_colour_to_linear(std::array::from_fn(|channel| {
-        left[channel] * right[channel]
-    }))
-}
-
-fn ui_colour_to_linear(colour: [f32; 4]) -> [f32; 4] {
-    let decode = |channel: f32| {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    [
-        decode(colour[0]),
-        decode(colour[1]),
-        decode(colour[2]),
-        colour[3],
-    ]
 }
 
 /// The assets of a UI frame: its run meshes, and the host's meshes and textures for the rest.
@@ -413,11 +389,12 @@ mod vertex_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::ui_colour_to_linear;
+    use super::canvas_colour_to_linear;
 
     #[test]
     fn ui_vertex_colour_decodes_rgb_and_preserves_alpha() {
-        let actual = ui_colour_to_linear([24.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0, 0.5]);
+        let actual =
+            canvas_colour_to_linear([24.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0, 0.5], [1.; 4]);
         assert!((actual[0] - 0.0091).abs() < 0.0001);
         assert!((actual[1] - 0.0052).abs() < 0.0001);
         assert!((actual[2] - 0.0044).abs() < 0.0001);

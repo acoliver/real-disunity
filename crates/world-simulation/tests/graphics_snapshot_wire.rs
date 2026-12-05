@@ -531,13 +531,16 @@ fn a_map_that_holds_a_key_twice_is_refused() {
 #[test]
 fn malformed_canvas_payloads_are_rejected_before_use() {
     use std::sync::Arc;
-    use worldrunner_world_simulation::graphics::{UiExtraUv, UiGeometry, UiVertex};
+    use worldrunner_world_simulation::graphics::{
+        GeneratedColour, UiExtraUv, UiGeometry, UiVertex,
+    };
 
     let mut frame = full_snapshot();
     let marker = [101.25_f32, 102.5, 103.75, 104.];
     frame.renderers[0].mesh = RendererMesh::Generated {
         component: *frame.cameras.keys().next().unwrap(),
         tint: marker,
+        colour: GeneratedColour::CanvasGamma,
         sort_origin: [1., 2., 3.],
         geometry: Arc::new(
             UiGeometry::new(

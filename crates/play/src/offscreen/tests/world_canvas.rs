@@ -8,7 +8,7 @@ use worldrunner_render_plan::SceneTexture;
 use worldrunner_render_program::ids::{MeshId, TextureId};
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, MaterialEdit, OffscreenWork, RendererListDesc,
+    GeneratedColour, GraphicsSnapshot, MaterialEdit, OffscreenWork, RendererListDesc,
 };
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex,
@@ -299,7 +299,13 @@ fn world_canvas_packs_native_channels_and_index_order() {
 
     let geometry = geometry(8.);
     let tint = [1., 0.5, 1., 0.25];
-    let packed = generated_channels(&geometry, tint, generated_generation(&geometry, tint));
+    let colour = GeneratedColour::CanvasGamma;
+    let packed = generated_channels(
+        &geometry,
+        tint,
+        colour,
+        generated_generation(&geometry, tint, colour),
+    );
     assert_eq!(packed.vertex_count, 3);
     assert_eq!(packed.indices, [2, 0, 1]);
     assert_eq!(
@@ -311,9 +317,17 @@ fn world_canvas_packs_native_channels_and_index_order() {
             topology: 0
         }]
     );
+    let colours = &packed.channels[2];
+    assert_eq!((colours.number, colours.dimension), (3, 4));
+    assert_eq!(colours.data.len(), 12);
+    for rgba in colours.data.chunks_exact(4) {
+        super::support::assert_close(&rgba[..3], &[0.050_876_09, 0.050_876_09, 0.522_521_6]);
+        assert_eq!(rgba[3].to_bits(), 0.25_f32.to_bits());
+    }
     let channels: Vec<_> = packed
         .channels
         .iter()
+        .filter(|channel| channel.number != 3)
         .map(|channel| (channel.number, channel.dimension, channel.data.as_slice()))
         .collect();
     assert_eq!(
@@ -321,7 +335,6 @@ fn world_canvas_packs_native_channels_and_index_order() {
         [
             (0, 3, &[-1., -0.5, 0., 0.5, -0.5, 0., 0., 1., 0.][..]),
             (1, 3, &[0., 0., -1.].repeat(3)),
-            (3, 4, &[0.25, 0.25, 0.75, 0.25].repeat(3)),
             (4, 4, &[0.125, 0.75, 3., 4.].repeat(3)),
             (5, 4, &[5., 6., 7., 8.].repeat(3)),
         ]

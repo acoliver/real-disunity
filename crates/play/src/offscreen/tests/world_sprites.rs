@@ -178,10 +178,21 @@ fn world_sprites_map_one_slot_through_filtered_sorted_lists_and_reuse_uploads() 
 
 fn assert_range(frame: &GraphicsSnapshot) {
     let view = frame.renderers.iter().find(|v| v.layer == 7).unwrap();
-    let RendererMesh::Generated { geometry, tint, .. } = &view.mesh else {
+    let RendererMesh::Generated {
+        geometry,
+        tint,
+        colour,
+        ..
+    } = &view.mesh
+    else {
         panic!("expected indexed sprite")
     };
-    let mesh = generated_channels(geometry, *tint, generated_generation(geometry, *tint));
+    let mesh = generated_channels(
+        geometry,
+        *tint,
+        *colour,
+        generated_generation(geometry, *tint, *colour),
+    );
     assert_eq!(mesh.vertex_count, 4);
     assert_eq!(
         mesh.ranges,

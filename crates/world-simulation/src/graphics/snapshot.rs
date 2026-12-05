@@ -45,6 +45,13 @@ pub struct WorldLight {
     pub world_matrix: [f32; 16],
 }
 
+/// The colour space of generated vertex RGB and its tint. Alpha is always linear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GeneratedColour {
+    CanvasGamma,
+    Linear,
+}
+
 /// The source of indexed geometry for an authored camera renderer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RendererMesh {
@@ -53,6 +60,7 @@ pub enum RendererMesh {
         component: ComponentHandle,
         geometry: Arc<super::UiGeometry>,
         tint: [f32; 4],
+        colour: GeneratedColour,
         /// World origin used to sort the draw: the sprite pivot or the sorting canvas.
         sort_origin: [f32; 3],
     },

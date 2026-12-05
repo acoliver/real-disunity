@@ -8,8 +8,8 @@ use super::graphics::hierarchy_order;
 use super::layout::UiPlacement;
 use super::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiTexture};
 use crate::graphics::{
-    MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties, TextureRef,
-    TextureSlot,
+    GeneratedColour, MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties,
+    TextureRef, TextureSlot,
 };
 use crate::shadows::CASTS_NO_SHADOW;
 use crate::{ComponentSnapshot, ObjectHandle, World, WorldError};
@@ -135,6 +135,7 @@ impl WorldGraphics {
                 component: component.handle,
                 geometry,
                 tint,
+                colour: GeneratedColour::CanvasGamma,
                 sort_origin: self.placements[&node.sort_canvas.unwrap_or(root)]
                     .matrix
                     .w_axis

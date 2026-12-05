@@ -26,7 +26,7 @@ use super::{
 use crate::offscreen::{ids, properties};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 
-const IMAGE: u64 = FIRST_PLAYER_TEXTURE;
+pub(super) const IMAGE: u64 = FIRST_PLAYER_TEXTURE;
 const CLIP: &str = "_ClipRect";
 const MAIN: &str = "_MainTex";
 
@@ -176,9 +176,9 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     assert_eq!(packed, expected.map(|(rect, _)| (rect, Vec::new())));
 }
 
-struct OpaqueImage;
+pub(super) struct SolidImage(pub(super) [u8; 4]);
 
-impl Assets for OpaqueImage {
+impl Assets for SolidImage {
     fn mesh(&self, _: u64, _: u64) -> Result<Option<MeshChannels>, AssetError> {
         Ok(None)
     }
@@ -195,7 +195,7 @@ impl Assets for OpaqueImage {
             depth: 0,
             dimension: TextureDimension::D2,
             graphics_format: 0,
-            bytes: RED.to_vec(),
+            bytes: self.0.to_vec(),
         }))
     }
 
@@ -215,7 +215,7 @@ fn material_clip_rect_gates_coverage_in_original_vertex_space() {
     run.atlas = [0, 7, 6, 7];
     layers.atlas_size = [8, 14];
     let (frame, snapshot, _) = joined(&mut world, &plan, &layers);
-    let atlas = flush_atlas(&frame, snapshot, &OpaqueImage);
+    let atlas = flush_atlas(&frame, snapshot, &SolidImage(RED));
     assert!(
         atlas.outcome.report.failures.is_empty(),
         "{:?}",

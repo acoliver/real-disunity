@@ -61,9 +61,10 @@ fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
     body.extend_from_slice(&0_u64.to_le_bytes());
     // No environment ambient or reflection.
     body.extend_from_slice(&[0; 2]);
-    // Empty cameras, lights and renderers, no renderer sets and no record sets, no skinned
-    // renderers left out, then empty compute shaders and compute buffers.
-    body.extend_from_slice(&[0; 32]);
+    // `wire_struct!(GraphicsSnapshot { ... })` in snapshot_wire/scene_parts.rs writes empty
+    // cameras, lights, renderers, renderer sets and record sets, then the skinned and canvas
+    // counters before the empty compute shaders and buffers. Each field needs its own u32.
+    body.extend_from_slice(&[0; 36]);
     let mut bytes = b"DGSN".to_vec();
     bytes.extend_from_slice(&WIRE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());

@@ -41,6 +41,7 @@ impl Writer {
     }
 }
 
+#[derive(Debug)]
 pub struct Reader<'a> {
     bytes: &'a [u8],
 }
@@ -101,7 +102,7 @@ macro_rules! wire_number {
     )*};
 }
 
-wire_number!(u8, u32, u64, i32, i64, f32, f64);
+wire_number!(u8, u16, u32, u64, i32, i64, f32, f64);
 
 impl Wire for bool {
     fn write(&self, out: &mut Writer) -> Result<(), WireError> {

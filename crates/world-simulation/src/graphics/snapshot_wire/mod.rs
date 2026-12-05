@@ -59,6 +59,16 @@ pub enum WireError {
     BadMarker,
     #[error("the snapshot has version {0}, which this reader does not know")]
     UnknownVersion(u32),
+    #[error("missing snapshot section {tag:?}")]
+    MissingSection { tag: [u8; 4] },
+    #[error("unsupported snapshot section {tag:?} version {found}; expected {supported}")]
+    UnsupportedSectionVersion {
+        tag: [u8; 4],
+        found: u16,
+        supported: u16,
+    },
+    #[error("duplicate snapshot section {tag:?}")]
+    DuplicateSection { tag: [u8; 4] },
     #[error("a length or count is over its limit")]
     TooLong,
     #[error("the value {0} names no variant")]
@@ -179,3 +189,8 @@ pub fn decode_work(bytes: &[u8]) -> Result<OffscreenWork, WireError> {
     }
     Ok(work)
 }
+
+#[cfg(test)]
+mod frame;
+#[cfg(test)]
+mod frame_tests;

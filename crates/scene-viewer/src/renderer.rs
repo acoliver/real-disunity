@@ -141,7 +141,7 @@ impl Renderer {
         shared: Option<Shared>,
     ) -> Result<Self, ViewerError> {
         let monitor = crate::window_size::display_info(&window);
-        Self::surface(
+        let renderer = Self::surface(
             display,
             window,
             shared,
@@ -149,7 +149,9 @@ impl Renderer {
                 startup::resolve(host, adapter, surface_extent, monitor, census)
             },
         )
-        .await
+        .await?;
+        host.initial_scene = None;
+        Ok(renderer)
     }
 
     async fn surface<'a>(
@@ -164,6 +166,7 @@ impl Renderer {
     ) -> Result<Self, ViewerError> {
         let (instance, surface, context, policy, resolved) =
             shared::surface_context(display, window.clone(), shared, resolve).await?;
+        shared::validate_scene_device(&context, &resolved.scene, resolved.shadows)?;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
@@ -296,6 +299,7 @@ impl Renderer {
                 &mut self.resident,
                 &mut self.presentation,
                 &host.ui_targets,
+                host.readiness.overlay.as_ref(),
             )?;
         }
         self.game_screen
@@ -776,15 +780,6 @@ impl Resident {
     }
 
     fn from_prepared(
-        context: &GpuContext,
-        prepared: worldrunner_render_scene::draw::PreparedScene,
-        shadows: Option<DirectionalShadowSettings>,
-        profile: crate::FrameProfile,
-    ) -> Result<Self, ViewerError> {
-        Self::from_prepared_reusing(context, prepared, shadows, profile, None)
-    }
-
-    fn from_prepared_reusing(
         context: &GpuContext,
         prepared: worldrunner_render_scene::draw::PreparedScene,
         shadows: Option<DirectionalShadowSettings>,

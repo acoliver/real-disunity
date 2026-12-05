@@ -38,7 +38,7 @@ fn baked_effect_edits_prepare_then_publish_through_the_shared_renderer() {
         while host.ready_generation() != host.accepted_generation() {
             context.device().poll(wgpu::PollType::Poll).unwrap();
             streaming
-                .publish(&context, &mut resident, &mut presentation, &mut host)
+                .publish(&context, &mut resident, &mut presentation, &mut host, None)
                 .unwrap();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
@@ -99,7 +99,7 @@ fn ssr_parameter_settings_publish_without_a_rebuild() {
         .unwrap();
     assert!(host.readiness.queue.back().unwrap().scene.is_none());
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert!(streaming.retired.is_empty(), "the resident scene was kept");
@@ -247,7 +247,7 @@ fn pending_preparation_keeps_rendering_then_publishes_whole_generations() {
     while host.ready_generation() == 0 {
         context.device().poll(wgpu::PollType::Poll).unwrap();
         streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host)
+            .publish(&context, &mut resident, &mut presentation, &mut host, None)
             .unwrap();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
@@ -266,7 +266,7 @@ fn pending_preparation_keeps_rendering_then_publishes_whole_generations() {
     );
     context.device().poll(wgpu::PollType::Poll).unwrap();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), 2);
     assert_ne!(host.view().unwrap().unwrap().view_matrix(), before_view);
@@ -377,7 +377,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
     send.send(Ok(second)).unwrap();
     host.readiness.queue[1].scene = Some(receive);
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), 0);
     release.send(()).unwrap();
@@ -385,7 +385,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
     while host.ready_generation() == 0 {
         context.device().poll(wgpu::PollType::Poll).unwrap();
         streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host)
+            .publish(&context, &mut resident, &mut presentation, &mut host, None)
             .unwrap();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
@@ -394,7 +394,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(host.preparations_in_flight(), 1);
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), 2);
 }
@@ -414,7 +414,7 @@ fn keep_previous_generation(
     for _ in 0..3 {
         context.device().poll(wgpu::PollType::Poll).unwrap();
         streaming
-            .publish(context, resident, presentation, host)
+            .publish(context, resident, presentation, host, None)
             .unwrap();
         assert_eq!(host.ready_generation(), 0);
         assert_eq!(host.view().unwrap().unwrap().view_matrix(), before_view);
@@ -553,7 +553,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         while host.readiness.published != host.accepted_generation() {
             context.device().poll(wgpu::PollType::Poll).unwrap();
             streaming
-                .publish(&context, resident, presentation, host)
+                .publish(&context, resident, presentation, host, None)
                 .unwrap();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
@@ -594,7 +594,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     for _ in 0..8 {
         settle(&context);
         streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host)
+            .publish(&context, &mut resident, &mut presentation, &mut host, None)
             .unwrap();
     }
     assert_eq!(host.ready_generation(), ready);

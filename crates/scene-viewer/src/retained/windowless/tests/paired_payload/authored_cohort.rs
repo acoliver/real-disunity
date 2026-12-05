@@ -7,6 +7,7 @@ use predicate::{
 mod predicate;
 use crate::{
     RetainedUpdate,
+    retained::readiness::QueuedUpdate as Queued,
     retained::windowless::WindowlessRetained,
     retained::{CaptureRequestError, RetainedHost, ViewerError},
 };
@@ -131,8 +132,8 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         .map(|item| QueuedUpdate {
             generation: item.generation,
             kind: match &item.update {
-                RetainedUpdate::World(_) => UpdateKind::World,
-                RetainedUpdate::Ui(_) => UpdateKind::Ui,
+                Queued::Edit(RetainedUpdate::World(_)) => UpdateKind::World,
+                Queued::Edit(RetainedUpdate::Ui(_)) => UpdateKind::Ui,
                 _ => UpdateKind::Other,
             },
         })
@@ -170,9 +171,10 @@ fn queue_has_exact_authored_updates(
         return false;
     };
     match (&world.update, &ui.update) {
-        (RetainedUpdate::World(actual_world), RetainedUpdate::Ui(actual_ui)) => {
-            Arc::ptr_eq(actual_world, expected_world) && Arc::ptr_eq(actual_ui, expected_ui)
-        }
+        (
+            crate::retained::readiness::QueuedUpdate::Edit(RetainedUpdate::World(actual_world)),
+            crate::retained::readiness::QueuedUpdate::Edit(RetainedUpdate::Ui(actual_ui)),
+        ) => Arc::ptr_eq(actual_world, expected_world) && Arc::ptr_eq(actual_ui, expected_ui),
         _ => false,
     }
 }

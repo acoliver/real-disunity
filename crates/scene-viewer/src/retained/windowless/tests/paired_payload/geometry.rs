@@ -53,7 +53,7 @@ fn opaque_fixture() -> (UiPresentation, UiLayers) {
     (plan, layers)
 }
 
-pub(super) fn opaque_overlay() -> Arc<UiOverlay> {
+pub(crate) fn opaque_overlay() -> Arc<UiOverlay> {
     let (plan, layers) = opaque_fixture();
     Arc::new(UiOverlay::from_presentation(&plan, &BTreeMap::new(), &layers).unwrap())
 }

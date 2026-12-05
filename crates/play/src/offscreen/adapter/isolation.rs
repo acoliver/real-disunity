@@ -53,7 +53,9 @@ pub(super) fn rebuild_without_unusable_parts(
     if over_budget {
         match state.build(runtime, arena, &adapted.frame) {
             Ok(operations) => return Ok(operations),
-            Err(refusal) if is_over_budget(&refusal.error) => return Err(refusal.error),
+            Err(refusal) if refusal.error.is_frame_wide() || is_over_budget(&refusal.error) => {
+                return Err(refusal.error);
+            }
             Err(_) => {}
         }
     }
@@ -214,6 +216,11 @@ fn drop_unusable_records(
     adapted: &mut Adapted,
 ) {
     probe_records(&mut adapted.frame, |alone, record| {
+        // An isolated camera canvas can lack bindings produced by preceding work. Keep it for
+        // the whole-frame build, where a missing binding refuses the frame.
+        if matches!(record, Record::Draws(list) if list.camera_ui.is_some()) {
+            return true;
+        }
         let Err(error) = state.check(runtime, arena, alone) else {
             return true;
         };

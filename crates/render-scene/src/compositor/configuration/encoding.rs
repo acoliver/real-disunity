@@ -102,16 +102,11 @@ impl ConfiguredFrameRenderer {
         maps: &crate::sky::preparation::PreparedEnvironmentMaps,
         consumers: worldrunner_render_plan::SceneEnvironmentConsumers,
     ) -> Result<(), crate::sky::preparation::PreparationError> {
-        use worldrunner_render_plan::SceneEnvironmentConsumers;
-        match consumers {
-            SceneEnvironmentConsumers::Water => self.set_water_environment(maps),
-            SceneEnvironmentConsumers::Reflections => self
-                .state
-                .current_mut()
-                .set_reflection_only_environment(device, maps),
-            SceneEnvironmentConsumers::Both => self.set_reflection_environment(device, maps),
-        }
+        self.state
+            .current_mut()
+            .set_scene_environment(device, maps, consumers)
     }
+
     pub fn set_reflection_composition(
         &mut self,
         composition: worldrunner_render_lighting::reflections::Composition,

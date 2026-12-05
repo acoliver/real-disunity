@@ -21,7 +21,9 @@ fn supplied_initial_extent_is_not_delivered_again_but_later_resize_is() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut driver = Consumer(events.clone());
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })

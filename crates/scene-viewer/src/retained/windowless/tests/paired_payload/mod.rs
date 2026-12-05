@@ -19,6 +19,7 @@ pub(super) mod dispatch_order;
 mod display_map;
 use display_map as display;
 mod geometry;
+pub(crate) use geometry::opaque_overlay;
 
 use wgpu::TextureFormat;
 

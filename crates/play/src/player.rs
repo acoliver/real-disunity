@@ -378,7 +378,7 @@ pub fn run_player(prepared: &PreparedPlayer, frames: u64, dt: Duration) -> Resul
     TargetRead::check_frames(&prepared.gpu.reads, frames).map_err(PlayError::Invalid)?;
     gpu.set_reads(prepared.gpu.reads.clone());
     // Installed before the scene loads: a script may read a compute buffer back while it does.
-    gpu.install(&mut host)?;
+    gpu.install(&mut host, false)?;
     gpu.set_screen(prepared.screen);
     host.run_slice(&prepared.request)?;
     let nanos = u64::try_from(dt.as_nanos())

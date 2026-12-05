@@ -112,7 +112,7 @@ internal static class NativeLayouts
         if (Marshal.SizeOf<DisunityRect>() != 40 || typeof(DisunityRect).GetFields().Length != 10) throw new InvalidOperationException("DisunityRect layout");
         if (Marshal.OffsetOf<DisunityCanvas>("mode").ToInt32() != 0) throw new InvalidOperationException("DisunityCanvas.mode offset");
         if (Marshal.OffsetOf<DisunityCanvas>("enabled").ToInt32() != 4) throw new InvalidOperationException("DisunityCanvas.enabled offset");
-        if (Marshal.OffsetOf<DisunityCanvas>("camera").ToInt32() != 8) throw new InvalidOperationException("DisunityCanvas.camera offset");
+        if (Marshal.OffsetOf<DisunityCanvas>("camera_component").ToInt32() != 8) throw new InvalidOperationException("DisunityCanvas.camera_component offset");
         if (Marshal.OffsetOf<DisunityCanvas>("orthographic_size").ToInt32() != 16) throw new InvalidOperationException("DisunityCanvas.orthographic_size offset");
         if (Marshal.OffsetOf<DisunityCanvas>("plane_distance").ToInt32() != 20) throw new InvalidOperationException("DisunityCanvas.plane_distance offset");
         if (Marshal.OffsetOf<DisunityCanvas>("sorting_order").ToInt32() != 24) throw new InvalidOperationException("DisunityCanvas.sorting_order offset");
@@ -780,7 +780,7 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiDraw>("effect_b").ToInt32() != 144) throw new InvalidOperationException("DisunityUiDraw.effect_b offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("effect_a").ToInt32() != 148) throw new InvalidOperationException("DisunityUiDraw.effect_a offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("texture_kind").ToInt32() != 152) throw new InvalidOperationException("DisunityUiDraw.texture_kind offset");
-        if (Marshal.OffsetOf<DisunityUiDraw>("padding").ToInt32() != 156) throw new InvalidOperationException("DisunityUiDraw.padding offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("canvas_layer").ToInt32() != 156) throw new InvalidOperationException("DisunityUiDraw.canvas_layer offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("material").ToInt32() != 160) throw new InvalidOperationException("DisunityUiDraw.material offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("material_generation").ToInt32() != 168) throw new InvalidOperationException("DisunityUiDraw.material_generation offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("canvas_camera_world").ToInt32() != 176) throw new InvalidOperationException("DisunityUiDraw.canvas_camera_world offset");

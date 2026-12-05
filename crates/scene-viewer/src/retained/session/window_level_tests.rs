@@ -12,7 +12,9 @@ fn hosts() -> [RetainedHost; 2] {
     [
         RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap(),
         RetainedHost::with_initial_content(crate::tests::options(), |_| {
-            Ok(crate::InitialContent {
+            Ok(crate::SceneContent {
+                camera: crate::tests::START_CAMERA,
+                game: crate::GameRendering::default(),
                 scene: crate::tests::scene(false),
                 settings: None,
             })

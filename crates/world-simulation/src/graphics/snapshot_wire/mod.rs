@@ -39,10 +39,10 @@ use codec::{Reader, Wire, Writer};
 /// Version 26 carries the world origin of the sorting canvas with each leaf.
 /// Version 27 includes per-vertex normals in canvas geometry.
 /// Version 28 adds batch split masks and flags.
-/// Version 29 also carries indexed meshes for canvas and sprite renderers, using geometry tag 1
-/// for gamma-encoded colours and tag 2 for linear colours. Both carry component, sort origin,
-/// tint and indexed geometry.
-pub const WIRE_VERSION: u32 = 29;
+/// Version 30 also carries explicit depth/stencil formats and indexed geometry for canvas and
+/// sprite renderers, using mesh tag 1 for gamma-encoded colours and tag 2 for linear colours.
+/// Both tags carry the component, sort origin, tint and indexed geometry. Work tag 24 is unused.
+pub const WIRE_VERSION: u32 = 30;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

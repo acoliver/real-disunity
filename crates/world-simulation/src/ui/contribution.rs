@@ -91,7 +91,7 @@ pub fn extract_ui_layout(
             continue;
         }
         let Some(rect) = layout.rect(component.object) else {
-            validate_hidden_text(world, component.object)?;
+            validate_missing_text_layout(world, component.object, &roots)?;
             continue;
         };
         let canvas = super::text_geometry::canvas(world, rect.canvas);
@@ -179,22 +179,22 @@ pub(super) fn contribution(
     }
 }
 
-fn validate_hidden_text(world: &World, object: ObjectHandle) -> Result<(), WorldError> {
+fn validate_missing_text_layout(
+    world: &World,
+    object: ObjectHandle,
+    roots: &std::collections::BTreeMap<ObjectHandle, ObjectHandle>,
+) -> Result<(), WorldError> {
     if !world.active_in_hierarchy(object)? {
         return Ok(());
     }
-    if !world
-        .published_components()
-        .any(|c| c.object == object && matches!(c.desc, ComponentDesc::RectTransform(_)))
-    {
-        return Err(UiError::MissingLayout.into());
-    }
     let mut current = Some(object);
     while let Some(node) = current {
-        if world.published_components().any(|c| {
-            c.object == node && matches!(c.desc, ComponentDesc::Canvas(canvas) if !canvas.enabled)
-        }) {
-            return Ok(());
+        if let Some(&root) = roots.get(&node) {
+            let canvas = super::text_geometry::canvas(world, node);
+            // A nested canvas inherits the root's camera, regardless of its authored mode.
+            if !canvas.enabled || (node == root && !world.camera_canvas_visible(canvas.mode)?) {
+                return Ok(());
+            }
         }
         current = world.parent(node)?;
     }

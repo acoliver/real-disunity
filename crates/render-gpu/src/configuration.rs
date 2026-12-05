@@ -65,7 +65,8 @@ struct Allocation {
     backing: u64,
 }
 /// Each entry is one physical allocation family. Cloned views are not entries.
-/// Shared entries must describe the same retained storage in every generation.
+/// Shared GPU entries must describe the same retained storage in every generation.
+/// Shared CPU reservations account for the largest capacity among the live generations.
 #[derive(Clone, Debug, Default)]
 pub struct AllocationSet(Vec<Allocation>);
 impl AllocationSet {
@@ -175,7 +176,8 @@ impl AllocationSet {
             backing: 0,
         });
     }
-    /// Declares one host-owned CPU reservation retained across generations.
+    /// Declares one host-owned CPU reservation retained across generations, charged at the
+    /// largest capacity until any larger retired generation has completed.
     pub fn shared_cpu(&mut self, name: &'static str, bytes: u64) {
         self.cpu(name, bytes);
         self.0.last_mut().unwrap().shared = true;
@@ -393,11 +395,13 @@ fn total_where<'a>(
         let size = allocation_bytes(entry, limits)?;
         if entry.shared {
             if let Some(previous) = shared
-                .iter()
+                .iter_mut()
                 .find(|previous| previous.name == entry.name && previous.backing == entry.backing)
             {
-                if **previous != *entry {
-                    return Err("shared allocation descriptor changed");
+                let additional = shared_growth(previous, entry)?;
+                bytes = add(bytes, additional)?;
+                if additional != 0 {
+                    *previous = entry;
                 }
                 continue;
             }
@@ -406,6 +410,13 @@ fn total_where<'a>(
         bytes = add(bytes, size)?;
     }
     Ok(bytes)
+}
+fn shared_growth(previous: &Allocation, next: &Allocation) -> Result<u64, &'static str> {
+    match (&previous.storage, &next.storage) {
+        (Storage::Cpu(old), Storage::Cpu(new)) => Ok(new.saturating_sub(*old)),
+        _ if previous == next => Ok(0),
+        _ => Err("shared allocation descriptor changed"),
+    }
 }
 /// The census entry of a counted configuration and the limits its sizes are taken under.
 struct Counted {
@@ -550,13 +561,15 @@ impl<T> Configuration<T> {
         allocate: impl FnOnce() -> Result<T, E>,
     ) -> Result<(), ConfigurationError<E>> {
         let guard = self.authority.try_replacement()?;
-        self.replace_guarded(&guard, limits, allocations, allocate)
+        self.replace_guarded(&guard, limits, allocations, None, allocate)
     }
+    /// `policy`, when given, becomes the budget policy of this configuration with the replacement.
     pub fn replace_guarded<E>(
         &mut self,
         guard: &ConfigurationGuard,
         limits: &wgpu::Limits,
         allocations: AllocationSet,
+        policy: Option<AllocationBudgetPolicy>,
         allocate: impl FnOnce() -> Result<T, E>,
     ) -> Result<(), ConfigurationError<E>> {
         if !guard.belongs_to(&self.authority) {
@@ -576,7 +589,8 @@ impl<T> Configuration<T> {
             limits,
         )
         .map_err(ConfigurationError::Invalid)?;
-        let budget = self.policy.resolve(required)?;
+        let policy = policy.unwrap_or(self.policy);
+        let budget = policy.resolve(required)?;
         let replacement = allocate();
         self.authority.check_device()?;
         let replacement = replacement.map_err(ConfigurationError::Allocation)?;
@@ -585,6 +599,7 @@ impl<T> Configuration<T> {
             allocations: std::mem::replace(&mut self.allocations, allocations),
             last_submission: self.authority.submitted_serial(),
         };
+        self.policy = policy;
         self.budget = budget;
         self.retired.push(old);
         self.generation += 1;

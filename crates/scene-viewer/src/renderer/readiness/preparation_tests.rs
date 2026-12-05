@@ -65,7 +65,7 @@ fn check_deferred(check_presentation: bool) {
     host.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let mut streaming = Streaming::new(None, profile);
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), 0);
     assert!(streaming.preparing.is_some());
@@ -76,7 +76,7 @@ fn check_deferred(check_presentation: bool) {
     }
     assert_pending_bytes(&context, &presentation, baseline, &next);
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(&context, &mut resident, &mut presentation, &mut host, None)
         .unwrap();
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(streaming.retired.len(), 1);

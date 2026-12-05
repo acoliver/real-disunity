@@ -81,7 +81,11 @@ fn timed() -> Fixture {
 fn player(fixture: &mut Fixture) -> Player {
     let reservation = fixture
         .renderer
-        .reserve(&fixture.context, ProgramRuntime::arena_allocations(ARENA))
+        .reserve(
+            &fixture.context,
+            ProgramRuntime::arena_allocations(ARENA),
+            None,
+        )
         .unwrap();
     let mut runtime = ProgramRuntime::new(
         fixture.context.device().clone(),

@@ -66,7 +66,7 @@ fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
     // counters before the empty compute shaders and buffers. Each field needs its own u32.
     body.extend_from_slice(&[0; 9 * size_of::<u32>()]);
     let mut bytes = b"DGSN".to_vec();
-    bytes.extend_from_slice(&29_u32.to_le_bytes());
+    bytes.extend_from_slice(&30_u32.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
     bytes.extend(body);
     bytes
@@ -115,8 +115,8 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_twenty_nine_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 29);
+fn the_version_is_thirty_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 30);
     for old in 4..WIRE_VERSION {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());

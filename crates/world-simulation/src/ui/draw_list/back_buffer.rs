@@ -32,6 +32,7 @@ impl UiDrawList<'_> {
                     scale: style.scale,
                     color: style.tint,
                     desaturation: style.desaturation,
+                    gamma: style.gamma,
                     ..UiNineSlice::default()
                 },
             )?;
@@ -50,6 +51,9 @@ impl UiDrawList<'_> {
             if !(0. ..=1.).contains(&style.desaturation) {
                 return Err(UiError::InvalidDesaturation);
             }
+            if !style.gamma.is_finite() || style.gamma <= 0. {
+                return Err(UiError::InvalidGamma);
+            }
             if !self.hidden(destination) {
                 let mut draw = self.quad(
                     destination.points(),
@@ -59,6 +63,7 @@ impl UiDrawList<'_> {
                     UiDrawKind::BackBuffer(blur),
                 )?;
                 draw.desaturation = style.desaturation;
+                draw.gamma = style.gamma;
                 self.commit(vec![draw])?;
             }
         }

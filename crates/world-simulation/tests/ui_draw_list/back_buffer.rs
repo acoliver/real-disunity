@@ -9,6 +9,7 @@ fn style() -> UiBackBuffer {
         scale: Vec2::ONE,
         insets: UiInsets::default(),
         desaturation: 0.,
+        gamma: 1.0,
     }
 }
 

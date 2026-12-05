@@ -59,6 +59,7 @@ fn presentation_conversion_preserves_and_validates_corner_metadata() {
             uv_rect: [0., 0., 1., 1.],
             color: [0.5; 4],
             desaturation: 0.,
+            gamma: 1.0,
             corner_colors: Some(colors),
             extra_uv: Default::default(),
             distance_field: None,
@@ -145,6 +146,28 @@ fn desaturation_is_a_finite_unit_interval_value() {
     }
     for desaturation in [0., 0.5, 1.] {
         quad.desaturation = desaturation;
+        assert!(validate_quad(&quad, 0, 0).is_ok());
+    }
+}
+
+#[test]
+fn gamma_must_be_finite_and_positive() {
+    let mut quad = DynamicQuad {
+        overlay: true,
+        ..DynamicQuad::default()
+    };
+    for gamma in [f32::NAN, f32::INFINITY, 0., -0.01] {
+        quad.gamma = gamma;
+        assert!(matches!(
+            validate_quad(&quad, 4, 0),
+            Err(DynamicError::InvalidQuad {
+                index: 4,
+                field: "gamma"
+            })
+        ));
+    }
+    for gamma in [1., 1.7] {
+        quad.gamma = gamma;
         assert!(validate_quad(&quad, 0, 0).is_ok());
     }
 }

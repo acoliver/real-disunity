@@ -317,8 +317,12 @@ impl QuadUpload<'_> {
             .as_ref()
             .expect("overlay uniforms");
         let premultiplied = quad.texture.is_some() && quad.texture == self.bindings.geometry.layer;
-        let bytes =
-            super::super::distance::pack(quad.distance_field, premultiplied, quad.desaturation);
+        let bytes = super::super::distance::pack(
+            quad.distance_field,
+            premultiplied,
+            quad.desaturation,
+            quad.gamma,
+        );
         let old = self.old.and_then(|draw| draw.distance.as_ref());
         let uniform = self.buffer(
             "UI distance style",

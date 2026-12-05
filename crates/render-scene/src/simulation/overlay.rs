@@ -299,6 +299,7 @@ fn dynamic_quad(draw: &UiDraw, texture: Option<usize>) -> DynamicQuad {
         uv_rect: draw.uv_rect,
         tint: draw.color,
         desaturation: draw.desaturation,
+        gamma: draw.gamma,
         back_buffer: match draw.kind {
             UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice => Some(draw.kind),
             _ => None,

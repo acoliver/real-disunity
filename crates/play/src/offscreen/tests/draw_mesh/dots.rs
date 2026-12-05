@@ -93,6 +93,8 @@ fn batch(data: (ComputeBufferId, u64, u64), visible: Vec<u32>) -> DrawBatch {
         buffer: data.0,
         offset: data.1,
         size: data.2,
+        layer: 0,
+        list: 0,
         metadata: vec![(METADATA.to_owned(), word())],
         visible,
         pass_tags: Vec::new(),
@@ -174,6 +176,53 @@ fn a_batch_whose_pass_tags_match_no_pass_is_skipped_by_name_and_keeps_its_neighb
         [element_color(0), GREEN, GREEN, element_color(0)]
     );
     assert_eq!(run.outcome.report.skipped[&super::Skip::NoTaggedPass], 1);
+}
+
+#[test]
+fn batch_draws_obey_the_camera_and_renderer_list_layer_masks() {
+    use super::super::lists::drawing;
+    use worldrunner_world_simulation::graphics::RendererListDesc;
+
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    record(
+        &mut world,
+        OffscreenWork::Cull {
+            id: 5,
+            camera,
+            culling_mask: (1 << 17) | (1 << 4),
+            planes: vec![],
+            options: 0,
+        },
+    );
+    let mut desc = drawing(&["Alpha"]);
+    if let RendererListDesc::Draw { layer_mask, .. } = &mut desc {
+        *layer_mask = (1 << 17) | (1 << 9);
+    }
+    let list = world.create_renderer_list(desc).unwrap();
+    record(&mut world, OffscreenWork::DrawRendererList { list });
+    let material = material(&mut world);
+    for (column, layer) in [(0, 9), (1, 17), (2, 4)] {
+        let data = instances(&mut world, &[column], 0);
+        draw_batch(
+            &mut world,
+            material,
+            DrawBatch {
+                list,
+                layer,
+                ..tagged(data, &["Alpha"])
+            },
+        );
+    }
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(
+        run.columns(),
+        [GREEN, element_color(0), GREEN, GREEN],
+        "camera-excluded column 0 and list-excluded column 2 must stay clear"
+    );
 }
 
 #[test]

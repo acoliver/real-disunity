@@ -5,12 +5,48 @@
 mod stage_modules;
 
 use stage_modules::{
-    FRAGMENT, Kind, Res, VERTEX, Variant, different_samplers, every_kind, fragment_only_split, op,
-    place, res, sampler_places, split_and_plain_image, stage, two_sets,
+    BOUND, FIRST_RESOURCE, FRAGMENT, Kind, Res, VERTEX, Variant, different_samplers, every_kind,
+    fragment_only_split, op, res, split_and_plain_image, stage, two_sets,
 };
+use std::collections::BTreeMap;
+
 use worldrunner_unity_serialized::spirv_prep::{
     PrepareError, PreparedModule, ResourceBinding, prepare, prepare_stages,
 };
+
+fn placements(words: &[u32]) -> BTreeMap<u32, (u32, u32)> {
+    let mut sets = BTreeMap::new();
+    let mut bindings = BTreeMap::new();
+    let mut rest = &words[5..];
+    while let Some(&head) = rest.first() {
+        let (instruction, tail) = rest.split_at((head >> 16) as usize);
+        rest = tail;
+        if let (71, &[_, id, decoration, value]) = (head & 0xffff, instruction) {
+            match decoration {
+                34 => sets.insert(id, value),
+                33 => bindings.insert(id, value),
+                _ => None,
+            };
+        }
+    }
+    sets.into_iter()
+        .filter_map(|(id, set)| Some((id, (set, *bindings.get(&id)?))))
+        .collect()
+}
+
+fn place(words: &[u32], n: u32) -> (u32, u32) {
+    placements(words)[&(FIRST_RESOURCE + n)]
+}
+
+fn sampler_places(words: &[u32]) -> Vec<(u32, u32)> {
+    let mut places: Vec<_> = placements(words)
+        .into_iter()
+        .filter(|&(id, _)| id >= BOUND)
+        .map(|(_, place)| place)
+        .collect();
+    places.sort_unstable();
+    places
+}
 
 #[test]
 fn modules_prepared_one_at_a_time_number_a_shared_binding_differently() {

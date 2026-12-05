@@ -1,8 +1,6 @@
 //! Serialized shader objects for tests: a shader whose passes carry the render state the
 //! planner skips, so the object decodes through its declared name, queue tag and pass counts.
 
-#![allow(dead_code)]
-
 use worldrunner_unity_serialized::write::ObjectWriter;
 
 /// Render state values in serialized order: 8 targets of 7 blend values, 8 depth values, 3
@@ -48,63 +46,7 @@ fn write_pass(w: &mut ObjectWriter, name: &str) {
     w.i32(0);
 }
 
-/// A shader declared as `name` whose sub-shaders hold `passes` unnamed passes each, tagged with
-/// the queue `queue` when there is one.
-pub fn shader(name: &str, queue: Option<(&str, &str)>, passes: &[usize]) -> Vec<u8> {
-    shader_with_platforms(name, queue, passes, &[])
-}
-
-/// A shader as [`shader`] writes it, compiled for `platforms`, each with no chunks.
-pub fn shader_with_platforms(
-    name: &str,
-    queue: Option<(&str, &str)>,
-    passes: &[usize],
-    platforms: &[u32],
-) -> Vec<u8> {
-    let names: Vec<Vec<&str>> = passes.iter().map(|&count| vec![""; count]).collect();
-    let names: Vec<&[&str]> = names.iter().map(Vec::as_slice).collect();
-    named_shader_with_platforms(name, queue, &names, platforms)
-}
-
-/// A shader declared as `name` with one sub-shader per entry of `sub_shaders`, whose passes
-/// carry the names listed, tagged with the queue `queue` when there is one.
-pub fn named_shader(name: &str, queue: Option<(&str, &str)>, sub_shaders: &[&[&str]]) -> Vec<u8> {
-    named_shader_with_platforms(name, queue, sub_shaders, &[])
-}
-
-/// A shader as [`named_shader`] writes it, compiled for `platforms`, each with no chunks.
-pub fn named_shader_with_platforms(
-    name: &str,
-    queue: Option<(&str, &str)>,
-    sub_shaders: &[&[&str]],
-    platforms: &[u32],
-) -> Vec<u8> {
-    let tags: Vec<(&str, &str)> = queue
-        .map(|queue| vec![("RenderType", "Opaque"), queue])
-        .unwrap_or_default();
-    shader_with_tags(name, &tags, "", sub_shaders, platforms, &[])
-}
-
-/// A shader declared as `name` that falls back to the shader `fallback` (none when empty), with
-/// one sub-shader per entry of `sub_shaders`, whose passes carry the names listed. Every
-/// sub-shader carries `tags`.
-pub fn tagged_shader(
-    name: &str,
-    tags: &[(&str, &str)],
-    fallback: &str,
-    sub_shaders: &[&[&str]],
-) -> Vec<u8> {
-    shader_with_tags(name, tags, fallback, sub_shaders, &[], &[])
-}
-
-/// A shader as [`lit`] writes it that declares the properties `properties`, each a name and the
-/// serialized property kind (0 color, 1 vector, 2 float).
-pub fn declaring(name: &str, properties: &[(&str, i32)]) -> Vec<u8> {
-    let tags = [("RenderType", "Opaque"), ("QUEUE", "Transparent")];
-    shader_with_tags(name, &tags, "", &[&[""]], &[], properties)
-}
-
-fn shader_with_tags(
+pub(super) fn shader_with_tags(
     name: &str,
     tags: &[(&str, &str)],
     fallback: &str,
@@ -154,8 +96,4 @@ fn shader_with_tags(
     w.pptrs(&[]).unwrap().i32(0).u8(0).align();
     w.bytes(&[0; 16]).i64(0);
     w.finish()
-}
-
-pub fn lit() -> Vec<u8> {
-    shader("Test/Lit", Some(("QUEUE", "Transparent")), &[2])
 }

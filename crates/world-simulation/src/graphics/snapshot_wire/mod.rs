@@ -38,7 +38,8 @@ use codec::{Reader, Wire, Writer};
 /// Version 25 added the batch renderer layer and renderer-list handles.
 /// Version 26 carries the world origin of the sorting canvas with each leaf.
 /// Version 27 includes per-vertex normals in canvas geometry.
-pub const WIRE_VERSION: u32 = 27;
+/// Version 28 adds batch split masks and flags.
+pub const WIRE_VERSION: u32 = 28;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

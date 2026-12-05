@@ -628,7 +628,9 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityDrawBatch>("tags_len").ToInt32() != 60) throw new InvalidOperationException("DisunityDrawBatch.tags_len offset");
         if (Marshal.OffsetOf<DisunityDrawBatch>("layer").ToInt32() != 64) throw new InvalidOperationException("DisunityDrawBatch.layer offset");
         if (Marshal.OffsetOf<DisunityDrawBatch>("list").ToInt32() != 72) throw new InvalidOperationException("DisunityDrawBatch.list offset");
-        if (Marshal.SizeOf<DisunityDrawBatch>() != 80 || typeof(DisunityDrawBatch).GetFields().Length != 13) throw new InvalidOperationException("DisunityDrawBatch layout");
+        if (Marshal.OffsetOf<DisunityDrawBatch>("split_visibility_mask").ToInt32() != 80) throw new InvalidOperationException("DisunityDrawBatch.split_visibility_mask offset");
+        if (Marshal.OffsetOf<DisunityDrawBatch>("flags").ToInt32() != 84) throw new InvalidOperationException("DisunityDrawBatch.flags offset");
+        if (Marshal.SizeOf<DisunityDrawBatch>() != 88 || typeof(DisunityDrawBatch).GetFields().Length != 15) throw new InvalidOperationException("DisunityDrawBatch layout");
         if (Marshal.OffsetOf<DisunityTargetRef>("kind").ToInt32() != 0) throw new InvalidOperationException("DisunityTargetRef.kind offset");
         if (Marshal.OffsetOf<DisunityTargetRef>("name_id").ToInt32() != 4) throw new InvalidOperationException("DisunityTargetRef.name_id offset");
         if (Marshal.OffsetOf<DisunityTargetRef>("render").ToInt32() != 8) throw new InvalidOperationException("DisunityTargetRef.render offset");

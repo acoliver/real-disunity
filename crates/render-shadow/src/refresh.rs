@@ -40,7 +40,6 @@ pub enum RefreshReason {
     Uninitialized,
     Interval,
     Light,
-    DepthRange,
     Generation,
     Resolution,
     Invalidated,
@@ -129,9 +128,6 @@ impl CascadeRefreshPolicy {
             {
                 return Some(R::Light);
             }
-        }
-        if input.matrix.transpose().z_axis != old.matrix.transpose().z_axis {
-            return Some(R::DepthRange);
         }
         (input.frame % u64::from(self.intervals[index]) == u64::from(self.phases[index]))
             .then_some(R::Interval)

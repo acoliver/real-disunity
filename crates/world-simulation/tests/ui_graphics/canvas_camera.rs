@@ -1,6 +1,123 @@
 use super::*;
 
 #[test]
+fn disabled_canvas_camera_draws_nothing() {
+    let (mut world, camera_object, camera) = camera_canvas_fixture(false);
+    let canvas = camera_canvas_with_graphic(&mut world, camera);
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+    assert!(world.active_in_hierarchy(camera_object).unwrap());
+    assert!(
+        world
+            .ui_layout(glam::UVec2::from(VIEWPORT), &Default::default())
+            .unwrap()
+            .rect(canvas)
+            .is_none()
+    );
+}
+
+#[test]
+fn canvas_camera_on_inactive_game_object_draws_nothing() {
+    let (mut world, camera_object, camera) = camera_canvas_fixture(true);
+    camera_canvas_with_graphic(&mut world, camera);
+    world.set_active(camera_object, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn canvas_camera_under_inactive_ancestor_draws_nothing() {
+    let (mut world, camera_object, camera) = camera_canvas_fixture(true);
+    camera_canvas_with_graphic(&mut world, camera);
+    let ancestor = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(camera_object, Some(ancestor), ParentSpace::KeepLocal)
+        .unwrap();
+    world.set_active(ancestor, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn canvas_on_inactive_game_object_draws_nothing() {
+    let (mut world, _, camera) = camera_canvas_fixture(true);
+    let canvas = camera_canvas_with_graphic(&mut world, camera);
+    world.set_active(canvas, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn canvas_under_inactive_ancestor_draws_nothing() {
+    let (mut world, _, camera) = camera_canvas_fixture(true);
+    let canvas = camera_canvas_with_graphic(&mut world, camera);
+    let ancestor = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(canvas, Some(ancestor), ParentSpace::KeepLocal)
+        .unwrap();
+    world.set_active(ancestor, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+fn camera_canvas_graphics(world: &World) -> Vec<worldrunner_world_simulation::ui::UiGraphic> {
+    let layout = world
+        .ui_layout(glam::UVec2::from(VIEWPORT), &Default::default())
+        .unwrap();
+    worldrunner_world_simulation::ui::extract_graphics(world, &layout).unwrap()
+}
+
+fn camera_canvas_with_graphic(
+    world: &mut World,
+    camera: worldrunner_world_simulation::ComponentHandle,
+) -> ObjectHandle {
+    let canvas = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(
+            canvas,
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    world
+        .add_component(
+            canvas,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceCamera {
+                    camera,
+                    orthographic_size: 3.,
+                    plane_distance: 10.,
+                },
+                ..Canvas::default()
+            }),
+        )
+        .unwrap();
+    let graphic = element(world, canvas);
+    draw(world, graphic, renderer(unit_quad()));
+    canvas
+}
+
+fn camera_canvas_fixture(
+    enabled: bool,
+) -> (
+    World,
+    ObjectHandle,
+    worldrunner_world_simulation::ComponentHandle,
+) {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let camera_object = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = world
+        .add_component(
+            camera_object,
+            ComponentDesc::Camera(Camera {
+                enabled,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
+    (world, camera_object, camera)
+}
+
+#[test]
 fn camera_canvas_draws_name_the_only_camera_and_overlay_draws_do_not() {
     assert_presented_camera(false);
 }

@@ -393,6 +393,10 @@ impl World {
         if !size.is_finite() || !matrix.is_finite() {
             return Err(UiError::InvalidRect.into());
         }
+        let camera_visible = match canvas {
+            Some(settings) => self.camera_canvas_visible(settings.mode)?,
+            None => true,
+        };
         Ok(Resolved {
             size,
             pivot,
@@ -405,7 +409,8 @@ impl World {
                 .or(canvas.map(|_| object)),
             visible: self.live_object(object)?.active
                 && parent.is_none_or(|p| p.visible)
-                && canvas.is_none_or(|c| c.enabled),
+                && canvas.is_none_or(|c| c.enabled)
+                && camera_visible,
         })
     }
 
@@ -452,6 +457,18 @@ impl World {
             camera,
             layer: self.object_layer(root)?,
         }))
+    }
+
+    fn camera_canvas_visible(&self, mode: CanvasMode) -> Result<bool, WorldError> {
+        let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
+            return Ok(true);
+        };
+        let owner = self.camera_owner(camera)?;
+        let enabled = match self.component(camera)?.desc {
+            ComponentDesc::Camera(settings) => settings.enabled,
+            _ => return Err(UiError::InvalidCamera.into()),
+        };
+        Ok(enabled && self.active_in_hierarchy(owner)?)
     }
 
     fn camera_owner(&self, camera: ComponentHandle) -> Result<ObjectHandle, WorldError> {

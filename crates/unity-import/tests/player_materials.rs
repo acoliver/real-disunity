@@ -1,6 +1,9 @@
 //! Materials that script fields, renderers and the resource container of a player reference,
 //! in resource plans and in scene plans.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
@@ -10,10 +13,10 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
 
 #[path = "support/renderer_bytes.rs"]
@@ -24,10 +27,6 @@ use renderer_bytes::{
     Rig, distinct, filter_bytes, game_object, mesh_renderer_bytes, skinned_bytes, transform,
 };
 use shader_bytes::{declaring, lit};
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 11] = [
     ClassId::RESOURCE_MANAGER,
@@ -42,49 +41,6 @@ const TYPES: [ClassId; 11] = [
     ClassId::MESH_RENDERER,
     ClassId::SKINNED_MESH_RENDERER,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// A material named `name` of `shader`, queue 3100, keywords `_A` and `_B`, the tag
 /// `RenderType=Opaque`, the disabled pass `ShadowCaster`, the texture slots `textures` (scale
@@ -211,7 +167,14 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     let slots = [("_MainTex", ptr(0, 3)), ("_Bump", ptr(0, 0))];
@@ -219,35 +182,57 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::SHADER, lit()),
-            object(3, ClassId::TEXTURE_2D, texture()),
+            object(&TYPES, 2, ClassId::SHADER, lit()),
+            object(&TYPES, 3, ClassId::TEXTURE_2D, texture()),
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(&[ptr(0, 10), ptr(0, 10), ptr(0, 11)]),
             ),
-            object(6, ClassId::MONO_SCRIPT, script()),
-            object(10, ClassId::MATERIAL, material("Lit", ptr(0, 2), &slots)),
-            object(11, ClassId::MATERIAL, broken()),
+            object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
             object(
+                &TYPES,
+                10,
+                ClassId::MATERIAL,
+                material("Lit", ptr(0, 2), &slots),
+            ),
+            object(&TYPES, 11, ClassId::MATERIAL, broken()),
+            object(
+                &TYPES,
                 12,
                 ClassId::MATERIAL,
                 material("Bare", ptr(0, 0), &[("_Detail", ptr(0, 77))]),
             ),
             object(
+                &TYPES,
                 20,
                 ClassId::GAME_OBJECT,
                 game_object("Rock", &[ptr(0, 21), ptr(0, 23), ptr(0, 22), ptr(0, 24)]),
             ),
-            object(21, ClassId::TRANSFORM, transform(20, ptr(0, 0), &[])),
             object(
+                &TYPES,
+                21,
+                ClassId::TRANSFORM,
+                transform(20, ptr(0, 0), &[]),
+            ),
+            object(
+                &TYPES,
                 22,
                 ClassId::MESH_RENDERER,
                 mesh_renderer_bytes(20, &distinct(), &renderer_materials),
             ),
-            object(23, ClassId::MESH_FILTER, filter_bytes(20, ptr(0, 0))),
             object(
+                &TYPES,
+                23,
+                ClassId::MESH_FILTER,
+                filter_bytes(20, ptr(0, 0)),
+            ),
+            object(
+                &TYPES,
                 24,
                 ClassId::SKINNED_MESH_RENDERER,
                 skinned_bytes(20, &distinct(), ptr(0, 0), &[ptr(0, 11)], &Rig::default()),
@@ -285,16 +270,26 @@ fn planned_single(colors: &[(&str, [f32; 4])], declared: &[(&str, i32)]) -> Reso
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, manager.finish())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            manager.finish(),
+        )],
         &["resources.assets"],
     );
     let declared = declaring("Test/Tinted", declared);
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::SHADER, declared),
+            object(&TYPES, 2, ClassId::SHADER, declared),
             object(
+                &TYPES,
                 10,
                 ClassId::MATERIAL,
                 material_with_colors("Tinted", ptr(0, 2), &[], colors),
@@ -473,10 +468,13 @@ fn write_scene(dir: &Path) {
     write_file(
         dir,
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, root),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, root),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
             object(
+                &TYPES,
                 4,
                 ClassId::MESH_RENDERER,
                 mesh_renderer_bytes(2, &distinct(), &slots),
@@ -487,15 +485,18 @@ fn write_scene(dir: &Path) {
     write_file(
         dir,
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(8, ClassId::TEXTURE_2D, texture()),
-            object(9, ClassId::SHADER, lit()),
+            object(&TYPES, 8, ClassId::TEXTURE_2D, texture()),
+            object(&TYPES, 9, ClassId::SHADER, lit()),
             object(
+                &TYPES,
                 10,
                 ClassId::MATERIAL,
                 material("Lit", ptr(0, 9), &[("_MainTex", ptr(0, 8))]),
             ),
-            object(11, ClassId::MATERIAL, broken()),
+            object(&TYPES, 11, ClassId::MATERIAL, broken()),
         ],
         &[],
     );
@@ -547,10 +548,13 @@ fn materials_of_a_scene_that_bind_one_texture_share_its_entry() {
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, root),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, root),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
             object(
+                &TYPES,
                 4,
                 ClassId::MESH_RENDERER,
                 mesh_renderer_bytes(2, &distinct(), &slots),
@@ -561,15 +565,19 @@ fn materials_of_a_scene_that_bind_one_texture_share_its_entry() {
     write_file(
         dir.path(),
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(8, ClassId::TEXTURE_2D, texture()),
-            object(9, ClassId::SHADER, lit()),
+            object(&TYPES, 8, ClassId::TEXTURE_2D, texture()),
+            object(&TYPES, 9, ClassId::SHADER, lit()),
             object(
+                &TYPES,
                 10,
                 ClassId::MATERIAL,
                 material("Lit", ptr(0, 9), &[("_MainTex", ptr(0, 8))]),
             ),
             object(
+                &TYPES,
                 12,
                 ClassId::MATERIAL,
                 material("Again", ptr(0, 9), &[("_Detail", ptr(0, 8))]),
@@ -649,10 +657,13 @@ fn a_scene_material_plans_the_vectors_its_shader_declares_apart_from_its_colors(
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, root),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, root),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
             object(
+                &TYPES,
                 4,
                 ClassId::MESH_RENDERER,
                 mesh_renderer_bytes(2, &distinct(), &[ptr(1, 10), ptr(1, 12)]),
@@ -668,14 +679,18 @@ fn a_scene_material_plans_the_vectors_its_shader_declares_apart_from_its_colors(
     write_file(
         dir.path(),
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(9, ClassId::SHADER, declared),
+            object(&TYPES, 9, ClassId::SHADER, declared),
             object(
+                &TYPES,
                 10,
                 ClassId::MATERIAL,
                 material_with_colors("First", ptr(0, 9), &[], &colors),
             ),
             object(
+                &TYPES,
                 12,
                 ClassId::MATERIAL,
                 material_with_colors("Second", ptr(0, 9), &[], &colors),

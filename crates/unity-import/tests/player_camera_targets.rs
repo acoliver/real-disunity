@@ -2,17 +2,19 @@
 //! render texture's asset index, the same asset every other reference to it meets, and a target
 //! the plan cannot hold leaves the camera on the screen and is listed.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 
 use serde_json::Value as Json;
 use worldrunner_unity_import::player_resources::{
     ResourceAsset, ResourcesPlan, plan_player_resources,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 const TYPES: [ClassId; 5] = [
@@ -22,53 +24,6 @@ const TYPES: [ClassId; 5] = [
     ClassId::CAMERA,
     ClassId::RENDER_TEXTURE,
 ];
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn game_object(name: &str, components: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -131,12 +86,13 @@ fn resource_manager(entries: &[(&str, i64)]) -> Vec<u8> {
 fn prefab(id: i64, name: &str, target: PPtr) -> Vec<ObjectData> {
     vec![
         object(
+            &TYPES,
             id,
             ClassId::GAME_OBJECT,
             game_object(name, &[ptr(0, id + 1), ptr(0, id + 2)]),
         ),
-        object(id + 1, ClassId::TRANSFORM, transform(id)),
-        object(id + 2, ClassId::CAMERA, camera(id, target)),
+        object(&TYPES, id + 1, ClassId::TRANSFORM, transform(id)),
+        object(&TYPES, id + 2, ClassId::CAMERA, camera(id, target)),
     ]
 }
 
@@ -147,7 +103,10 @@ fn plan() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        None,
         vec![object(
+            &TYPES,
             1,
             ClassId::RESOURCE_MANAGER,
             resource_manager(&[
@@ -159,13 +118,14 @@ fn plan() -> (tempfile::TempDir, ResourcesPlan) {
         &["resources.assets"],
     );
     let mut objects = vec![object(
+        &TYPES,
         2,
         ClassId::RENDER_TEXTURE,
         render_texture("Minimap Target"),
     )];
     objects.extend(prefab(10, "Minimap Camera", ptr(0, 2)));
     objects.extend(prefab(20, "Lost Camera", ptr(0, 99)));
-    write_file(dir.path(), "resources.assets", objects, &[]);
+    write_file(dir.path(), "resources.assets", &TYPES, None, objects, &[]);
     let plan = plan_player_resources(
         dir.path(),
         &ScriptLayouts::new(Vec::new()),

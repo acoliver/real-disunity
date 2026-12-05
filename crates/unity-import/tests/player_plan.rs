@@ -1,3 +1,6 @@
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
@@ -6,15 +9,11 @@ use worldrunner_unity_import::{
     player_plan::plan_player_scene,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 11] = [
     ClassId::GAME_OBJECT,
@@ -29,28 +28,6 @@ const TYPES: [ClassId; 11] = [
     ClassId::CANVAS_RENDERER,
     ClassId::RENDER_TEXTURE,
 ];
-
-fn class(class_id: ClassId) -> SerializedType {
-    SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
 
 fn game_object(name: &str, tag: u16, components: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -121,69 +98,38 @@ fn layouts() -> ScriptLayouts {
     }])
 }
 
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>) {
-    write_file_with_externals(dir, name, objects, &[]);
-}
-
-fn write_file_with_externals(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
-
 fn write_scene(dir: &Path) {
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects: vec![
+    write_file(
+        dir,
+        "level0",
+        &TYPES,
+        Some([7; 16]),
+        vec![
             object(
+                &TYPES,
                 2,
                 ClassId::GAME_OBJECT,
                 game_object("Root", 5, &[ptr(0, 3), ptr(0, 8), ptr(0, 4)]),
             ),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[ptr(0, 7)])),
-            object(4, ClassId::MONO_BEHAVIOUR, behaviour()),
-            object(5, ClassId::MONO_SCRIPT, script()),
             object(
+                &TYPES,
+                3,
+                ClassId::TRANSFORM,
+                transform(2, ptr(0, 0), &[ptr(0, 7)]),
+            ),
+            object(&TYPES, 4, ClassId::MONO_BEHAVIOUR, behaviour()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
+            object(
+                &TYPES,
                 6,
                 ClassId::GAME_OBJECT,
                 game_object("Child", 0, &[ptr(0, 7)]),
             ),
-            object(7, ClassId::TRANSFORM, transform(6, ptr(0, 3), &[])),
-            object(8, ClassId::AUDIO_LISTENER, Vec::new()),
+            object(&TYPES, 7, ClassId::TRANSFORM, transform(6, ptr(0, 3), &[])),
+            object(&TYPES, 8, ClassId::AUDIO_LISTENER, Vec::new()),
         ],
-        scripts: Vec::new(),
-        externals: vec![External {
-            guid: [0; 16],
-            kind: 0,
-            path: "sharedassets0.assets".into(),
-        }],
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join("level0"), contents.write().unwrap()).unwrap();
+        &["sharedassets0.assets"],
+    );
 }
 
 #[test]
@@ -320,27 +266,40 @@ fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::TAG_MANAGER, tags.finish())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(&TYPES, 1, ClassId::TAG_MANAGER, tags.finish())],
+        &[],
     );
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::GAME_OBJECT,
                 game_object("Root", 20_000, &[ptr(0, 3), ptr(0, 4)]),
             ),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[ptr(0, 7)])),
-            object(4, ClassId::MONO_BEHAVIOUR, value_behaviour()),
-            object(5, ClassId::MONO_SCRIPT, script()),
             object(
+                &TYPES,
+                3,
+                ClassId::TRANSFORM,
+                transform(2, ptr(0, 0), &[ptr(0, 7)]),
+            ),
+            object(&TYPES, 4, ClassId::MONO_BEHAVIOUR, value_behaviour()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
+            object(
+                &TYPES,
                 6,
                 ClassId::GAME_OBJECT,
                 game_object("Child", 20_005, &[ptr(0, 7)]),
             ),
-            object(7, ClassId::TRANSFORM, transform(6, ptr(0, 3), &[])),
+            object(&TYPES, 7, ClassId::TRANSFORM, transform(6, ptr(0, 3), &[])),
         ],
+        &[],
     );
     let plan = plan_player_scene(dir.path(), "level0", &value_layouts()).unwrap();
     let tags: Vec<_> = plan.objects.iter().map(|o| o.tag.as_str()).collect();
@@ -429,16 +388,20 @@ fn write_rig(dir: &Path, camera: Vec<u8>, light: Vec<u8>) {
     write_file(
         dir,
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::GAME_OBJECT,
                 game_object("Rig", 5, &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
             ),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-            object(4, ClassId::CAMERA, camera),
-            object(5, ClassId::LIGHT, light),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+            object(&TYPES, 4, ClassId::CAMERA, camera),
+            object(&TYPES, 5, ClassId::LIGHT, light),
         ],
+        &[],
     );
 }
 
@@ -567,29 +530,36 @@ fn render_texture(name: &str) -> Vec<u8> {
 #[test]
 fn a_scene_camera_target_in_another_file_plans_with_that_file_and_object() {
     let dir = tempfile::tempdir().unwrap();
-    write_file_with_externals(
+    write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::GAME_OBJECT,
                 game_object("Rig", 5, &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
             ),
-            object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-            object(4, ClassId::CAMERA, camera_bytes(1, ptr(1, 9), 1)),
-            object(5, ClassId::LIGHT, light_bytes(1, 0, null(), null())),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+            object(&TYPES, 4, ClassId::CAMERA, camera_bytes(1, ptr(1, 9), 1)),
+            object(&TYPES, 5, ClassId::LIGHT, light_bytes(1, 0, null(), null())),
         ],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             9,
             ClassId::RENDER_TEXTURE,
             render_texture("MinimapRenderTexture"),
         )],
+        &[],
     );
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     let PlanComponent::Camera(camera) = &plan.objects[0].components[0] else {
@@ -725,9 +695,12 @@ fn carries_the_layer_names_of_the_tag_manager_by_layer_index() {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::TAG_MANAGER, manager.finish())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(&TYPES, 1, ClassId::TAG_MANAGER, manager.finish())],
+        &[],
     );
-    write_file(dir.path(), "level0", vec![]);
+    write_file(dir.path(), "level0", &TYPES, Some([7; 16]), vec![], &[]);
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     assert_eq!(plan.layers.len(), 32);
     assert_eq!(plan.layers[9], "Lights");
@@ -763,12 +736,12 @@ fn plan_pair(class_id: ClassId, bytes: Vec<u8>, other: Vec<u8>) -> Vec<PlanCompo
     let dir = tempfile::tempdir().unwrap();
     let panel = game_object("Panel", 5, &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]);
     let objects = vec![
-        object(2, ClassId::GAME_OBJECT, panel),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-        object(4, class_id, bytes),
-        object(5, ClassId::LIGHT, other),
+        object(&TYPES, 2, ClassId::GAME_OBJECT, panel),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+        object(&TYPES, 4, class_id, bytes),
+        object(&TYPES, 5, ClassId::LIGHT, other),
     ];
-    write_file(dir.path(), "level0", objects);
+    write_file(dir.path(), "level0", &TYPES, Some([7; 16]), objects, &[]);
     let layouts = ScriptLayouts::new(Vec::new());
     let mut plan = plan_player_scene(dir.path(), "level0", &layouts).unwrap();
     assert_eq!(plan.differences, Vec::<String>::new());

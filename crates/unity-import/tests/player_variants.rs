@@ -13,55 +13,40 @@ use worldrunner_unity_import::{
     player_shaders::shader_report,
     player_variants::{Event, walk_variants},
 };
-use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
-    write::{FileContents, ObjectData},
-};
+#[path = "support/player_file.rs"]
+#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
+mod player_file;
+use player_file::{object, write_file};
+use worldrunner_unity_serialized::ClassId;
 
 /// `ShaderCompilerPlatform` of Vulkan.
 const VULKAN: u32 = 18;
 /// A platform other than Vulkan, with the value Metal has.
 const OTHER: u32 = 14;
 
-fn shader_object(path_id: i64, platforms: &[u32]) -> ObjectData {
-    ObjectData {
+fn shader_object(
+    types: &[ClassId],
+    path_id: i64,
+    platforms: &[u32],
+) -> worldrunner_unity_serialized::write::ObjectData {
+    object(
+        types,
         path_id,
-        type_index: 0,
-        data: shader_with_platforms("Test/Shader", None, &[1], platforms),
-    }
+        ClassId::SHADER,
+        shader_with_platforms("Test/Shader", None, &[1], platforms),
+    )
 }
 
 /// A serialized file holding one shader for each platform list.
 fn write_player(dir: &Path, shaders: &[&[u32]]) -> Vec<PathBuf> {
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: vec![SerializedType {
-            class_id: ClassId::SHADER,
-            stripped: false,
-            script_type_index: -1,
-            script_id: None,
-            old_type_hash: [0; 16],
-            type_tree: None,
-            dependencies: Vec::new(),
-            script_class: None,
-        }],
-        objects: shaders
-            .iter()
-            .zip(1..)
-            .map(|(platforms, path_id)| shader_object(path_id, platforms))
-            .collect(),
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    let path = dir.join("level0");
-    std::fs::write(&path, contents.write().unwrap()).unwrap();
-    vec![path]
+    let types = [ClassId::SHADER];
+    let objects = shaders
+        .iter()
+        .zip(1..)
+        .map(|(platforms, path_id)| shader_object(&types, path_id, platforms))
+        .collect();
+    write_file(dir, "level0", &types, None, objects, &[]);
+    vec![dir.join("level0")]
 }
 
 fn walked_shaders(paths: &[PathBuf]) -> Result<usize, PlayerError> {

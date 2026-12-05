@@ -1,14 +1,14 @@
 //! A player plans the axes of the `InputManager` in its `globalgamemanagers`, in order.
 
+#[path = "support/player_file.rs"]
+#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
+mod player_file;
+use player_file::{object, write_file};
 use worldrunner_unity_import::{
     AxisKind, InputAxis,
     player_resources::{ResourcesPlan, plan_player_resources},
 };
-use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
-    script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
-};
+use worldrunner_unity_serialized::{ClassId, script_data::ScriptLayouts, write::ObjectWriter};
 
 struct Axis {
     name: &'static str,
@@ -65,42 +65,12 @@ fn input_manager(axes: &[Axis]) -> Vec<u8> {
 /// Plans a player whose `globalgamemanagers` holds an `InputManager` of `axes`, or none.
 fn planned(axes: Option<&[Axis]>) -> ResourcesPlan {
     let dir = tempfile::tempdir().unwrap();
-    let types = [ClassId::INPUT_MANAGER].map(|class_id| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    });
+    let types = [ClassId::INPUT_MANAGER];
     let objects = axes
-        .map(|axes| ObjectData {
-            path_id: 1,
-            type_index: 0,
-            data: input_manager(axes),
-        })
+        .map(|axes| object(&types, 1, ClassId::INPUT_MANAGER, input_manager(axes)))
         .into_iter()
         .collect();
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: types.to_vec(),
-        objects,
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(
-        dir.path().join("globalgamemanagers"),
-        contents.write().unwrap(),
-    )
-    .unwrap();
+    write_file(dir.path(), "globalgamemanagers", &types, None, objects, &[]);
     plan_player_resources(
         dir.path(),
         &ScriptLayouts::new(Vec::new()),

@@ -11,6 +11,9 @@ use worldrunner_asset_id::{
 const MAGIC: [u8; 8] = *b"RDPACK01";
 const FORMAT_VERSION: u32 = 2;
 const HEADER_LENGTH: usize = 64;
+const BUILD_CHUNK_BYTES: usize = 256 * 1024;
+const BUILD_ZSTD_LEVEL: i32 = 9;
+const BUILD_MINIMUM_COMPRESSION_SAVINGS: usize = 32;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum PackageKind {
@@ -77,23 +80,6 @@ struct PackageIndex {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct BuildPolicy {
-    pub chunk_bytes: usize,
-    pub zstd_level: i32,
-    pub minimum_compression_savings: usize,
-}
-
-impl Default for BuildPolicy {
-    fn default() -> Self {
-        Self {
-            chunk_bytes: 256 * 1024,
-            zstd_level: 9,
-            minimum_compression_savings: 32,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
 pub struct PackageLimits {
     pub max_package_bytes: usize,
     pub max_index_bytes: usize,
@@ -118,7 +104,6 @@ impl Default for PackageLimits {
 
 pub struct PackageBuilder {
     manifest: PackageManifest,
-    policy: BuildPolicy,
     assets: Vec<AssetInput>,
 }
 
@@ -126,15 +111,6 @@ impl PackageBuilder {
     pub fn new(manifest: PackageManifest) -> Self {
         Self {
             manifest,
-            policy: BuildPolicy::default(),
-            assets: Vec::new(),
-        }
-    }
-
-    pub const fn with_policy(manifest: PackageManifest, policy: BuildPolicy) -> Self {
-        Self {
-            manifest,
-            policy,
             assets: Vec::new(),
         }
     }
@@ -144,11 +120,8 @@ impl PackageBuilder {
     }
 
     pub fn build(mut self) -> Result<BuiltPackage, PackageError> {
-        if self.policy.chunk_bytes == 0 {
-            return Err(PackageError::InvalidBuildPolicy);
-        }
         order_and_validate(&mut self.assets)?;
-        let encoded_assets = encode_unique_payloads(&self.assets, self.policy)?;
+        let encoded_assets = encode_unique_payloads(&self.assets)?;
 
         let mut output = vec![0_u8; HEADER_LENGTH];
         let stored_chunks = append_chunk_payloads(&mut output, encoded_assets)?;
@@ -203,13 +176,12 @@ fn order_and_validate(assets: &mut [AssetInput]) -> Result<(), PackageError> {
 /// Encodes each distinct payload once, so assets sharing bytes share chunks.
 fn encode_unique_payloads(
     assets: &[AssetInput],
-    policy: BuildPolicy,
 ) -> Result<BTreeMap<ContentHash, EncodedAsset>, PackageError> {
     let mut encoded_assets = BTreeMap::<ContentHash, EncodedAsset>::new();
     for asset in assets {
         let hash = ContentHash::of(&asset.bytes);
         if let std::collections::btree_map::Entry::Vacant(entry) = encoded_assets.entry(hash) {
-            entry.insert(encode_asset(&asset.bytes, policy)?);
+            entry.insert(encode_asset(&asset.bytes)?);
         }
     }
     Ok(encoded_assets)
@@ -277,13 +249,13 @@ struct EncodedChunk {
     codec: ChunkCodec,
 }
 
-fn encode_asset(bytes: &[u8], policy: BuildPolicy) -> Result<EncodedAsset, PackageError> {
+fn encode_asset(bytes: &[u8]) -> Result<EncodedAsset, PackageError> {
     let mut chunks = Vec::new();
-    for source in bytes.chunks(policy.chunk_bytes) {
-        let compressed = zstd::bulk::compress(source, policy.zstd_level)?;
+    for source in bytes.chunks(BUILD_CHUNK_BYTES) {
+        let compressed = zstd::bulk::compress(source, BUILD_ZSTD_LEVEL)?;
         let use_compressed = compressed
             .len()
-            .checked_add(policy.minimum_compression_savings)
+            .checked_add(BUILD_MINIMUM_COMPRESSION_SAVINGS)
             .is_some_and(|threshold| threshold < source.len());
         chunks.push(EncodedChunk {
             bytes: if use_compressed {
@@ -643,8 +615,6 @@ pub enum PackageError {
     Serialization(#[from] postcard::Error),
     #[error("package I/O or compression failed: {0}")]
     Io(#[from] std::io::Error),
-    #[error("package build policy is invalid")]
-    InvalidBuildPolicy,
     #[error("package header is truncated")]
     TruncatedHeader,
     #[error("package magic is invalid")]

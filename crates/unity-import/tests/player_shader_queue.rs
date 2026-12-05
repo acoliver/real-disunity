@@ -1,6 +1,6 @@
 //! The render queue of a decoded shader: the first sub-shader's queue tag, `Geometry` without one.
 
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/queue.rs"]
 mod shader_bytes;
 
 use shader_bytes::shader;

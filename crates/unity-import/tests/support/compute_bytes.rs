@@ -1,8 +1,6 @@
 //! Serialized compute shader objects for tests: a player's compute shader with one SPIR-V
 //! platform that lists its kernels, written by the layout writer of the unity-serialized tests.
 
-#![allow(dead_code)]
-
 #[path = "../../../unity-serialized/tests/support/compute_bytes.rs"]
 mod layout;
 

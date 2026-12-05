@@ -15,11 +15,16 @@ use worldrunner_world_simulation::graphics::{ComputeKernel, ShaderSource, WorldC
 use super::super::compute::{ComputeLoadError, ComputeSupply};
 use super::super::kernels::PlayerKernels;
 
+#[path = "../../../../unity-serialized/tests/support/binding_kinds.rs"]
+mod binding_kinds;
 #[path = "../../../../unity-serialized/tests/support/compute_bytes.rs"]
 pub(crate) mod compute_bytes;
+#[path = "../../../../unity-serialized/tests/support/glsl_platform.rs"]
+mod glsl_platform;
 use compute_bytes::{
-    Binding, BufferLayout, GLSL, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
+    Binding, BufferLayout, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
 };
+pub(crate) use glsl_platform::GLSL;
 
 /// The shape of the terrain read-back: it reads an R16 float render texture and writes a storage
 /// buffer, and a vector in a constant buffer scales the values.

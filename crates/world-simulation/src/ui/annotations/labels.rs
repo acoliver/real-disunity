@@ -58,7 +58,7 @@ pub(super) fn extract(
     run.vertical = VerticalAlign::Bottom;
     run.horizontal_overflow = HorizontalOverflow::Overflow;
     run.vertical_overflow = VerticalOverflow::Overflow;
-    let text = fonts.layout(&run, Vec2::splat(16384.))?;
+    let text = fonts.layout(&run, Vec2::splat(16384.), crate::ui::GlyphRaster::default())?;
     budget.text(
         run.text.chars().filter(|c| *c != '\r').count(),
         text.atlas.alpha.len(),

@@ -36,6 +36,7 @@ use super::frame::Mapper;
 use super::frame::RendererSkip;
 use super::frame::Skip;
 use super::ids;
+use super::mesh_draw::MeshDraw;
 use super::raster::RasterScript;
 
 mod globals;
@@ -268,9 +269,12 @@ impl Mapper<'_> {
                 depth_value,
                 stencil_value,
             } => self.clear(
-                (*color, *depth, *stencil),
+                *color,
+                *depth,
+                *stencil,
                 *value,
-                (*depth_value, *stencil_value),
+                *depth_value,
+                *stencil_value,
             ),
             OffscreenWork::DrawRendererList { list } => self.draw_list(*list),
             OffscreenWork::DrawMesh {
@@ -282,10 +286,15 @@ impl Mapper<'_> {
                 block,
                 instances,
             } => self.draw_mesh(
-                (*mesh, *submesh),
+                MeshDraw {
+                    mesh: *mesh,
+                    submesh: *submesh,
+                    material: *material,
+                    pass: *pass,
+                },
                 matrix,
-                (*material, *pass),
-                (block.as_deref(), *instances),
+                block.as_deref(),
+                *instances,
             ),
             OffscreenWork::DrawMeshBatch {
                 mesh,
@@ -293,7 +302,7 @@ impl Mapper<'_> {
                 submesh,
                 pass,
                 batch,
-            } => self.draw_mesh_batch((*mesh, *submesh), (*material, *pass), batch),
+            } => self.draw_mesh_batch(*mesh, *submesh, *material, *pass, batch),
             OffscreenWork::DrawProcedural {
                 matrix,
                 material,
@@ -348,7 +357,7 @@ impl Mapper<'_> {
                 projection,
                 target,
                 buffers,
-            } => self.setup_camera(*camera, (view, projection), (*target, *buffers))?,
+            } => self.setup_camera(*camera, view, projection, *target, *buffers)?,
             OffscreenWork::CreateRendererList { id, desc } => self.create_list(*id, desc),
             OffscreenWork::SetViewProjection { view, projection } => {
                 self.set_view_projection(view, projection);
@@ -577,9 +586,12 @@ impl Mapper<'_> {
 
     fn clear(
         &self,
-        (color, depth, stencil): (bool, bool, bool),
+        color: bool,
+        depth: bool,
+        stencil: bool,
         value: [f32; 4],
-        (depth_value, stencil_value): (f32, u32),
+        depth_value: f32,
+        stencil_value: u32,
     ) -> Result<Vec<Record>, Skip> {
         let target = self.bound_target()?;
         if !(color || depth || stencil) {
@@ -601,8 +613,10 @@ impl Mapper<'_> {
     fn setup_camera(
         &mut self,
         camera: ComponentHandle,
-        (view, projection): (&[f32; 16], &[f32; 16]),
-        (target, buffers): (TargetRef, Option<CameraBuffers>),
+        view: &[f32; 16],
+        projection: &[f32; 16],
+        target: TargetRef,
+        buffers: Option<CameraBuffers>,
     ) -> Result<(), Skip> {
         // The world copies the cameras that camera renders name, so a camera set up alone may be
         // absent; it then has the whole target.

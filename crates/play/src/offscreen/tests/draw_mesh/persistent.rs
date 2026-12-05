@@ -17,7 +17,7 @@ fn next_draw(
 ) -> Run {
     bind_and_clear(world, target);
     identity_view(world);
-    draw_mesh(world, (MESH, Mat4::IDENTITY), material, (submesh, 0));
+    draw_mesh(world, MESH, Mat4::IDENTITY, material, submesh, 0);
     flush_in(host, world, target, meshes)
 }
 
@@ -95,9 +95,9 @@ fn a_mesh_refused_for_room_draws_when_the_room_returns_without_a_new_generation(
     let draw = |world: &mut World, big: bool| {
         bind_and_clear(world, target);
         identity_view(world);
-        draw_mesh(world, (OTHER_MESH, Mat4::IDENTITY), red, (0, 0));
+        draw_mesh(world, OTHER_MESH, Mat4::IDENTITY, red, 0, 0);
         if big {
-            draw_mesh(world, (MESH, Mat4::IDENTITY), blue, (0, 0));
+            draw_mesh(world, MESH, Mat4::IDENTITY, blue, 0, 0);
         }
     };
 

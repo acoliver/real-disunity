@@ -13,15 +13,13 @@ const LISTED: usize = 12;
 pub(super) fn describe(runtime: &ProgramRuntime) -> Vec<String> {
     lines(
         &runtime.holdings(),
-        (
-            runtime.budget().0,
-            runtime.live_bytes(),
-            runtime.peak_bytes(),
-        ),
+        runtime.budget().0,
+        runtime.live_bytes(),
+        runtime.peak_bytes(),
     )
 }
 
-fn lines(holdings: &[Holding], (budget, live, peak): (u64, u64, u64)) -> Vec<String> {
+fn lines(holdings: &[Holding], budget: u64, live: u64, peak: u64) -> Vec<String> {
     let mut lines = vec![format!(
         "budget {budget} bytes, held {live}, peak {peak}, listed {}",
         holdings.iter().map(|holding| holding.bytes).sum::<u64>()
@@ -73,7 +71,7 @@ mod tests {
             holding("mesh", "", 5, 1000, 400),
         ];
         assert_eq!(
-            lines(&holdings, (4096, 1416, 2000)),
+            lines(&holdings, 4096, 1416, 2000),
             [
                 "budget 4096 bytes, held 1416, peak 2000, listed 1416",
                 "mesh: 5 allocations, 1000 bytes",

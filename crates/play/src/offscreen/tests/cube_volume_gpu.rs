@@ -189,7 +189,7 @@ fn blit(
     stored: PlayerTexture,
 ) -> (Option<Vec<f32>>, BTreeMap<String, usize>) {
     let directory = tempfile::tempdir().unwrap();
-    blit_property(host(directory.path()), (pass, property), size, stored)
+    blit_property(host(directory.path()), pass, property, size, stored)
 }
 
 /// What a target of `colors.len()` columns shows when column `c` is `colors[c]`, in every row.

@@ -266,7 +266,7 @@ fn a_batch_draw_gets_the_light_factor_a_mesh_draw_gets() {
     let lit = shader(&mut world, "lit_dots");
     let material = world.create_material(lit).unwrap();
     // The mesh draw fills column 1 and the batch draws element 0 into column 2.
-    draw_mesh(&mut world, (MESH, placed_in(1)), material, (0, -1));
+    draw_mesh(&mut world, MESH, placed_in(1), material, 0, -1);
     let data = instances(&mut world, &[2], 0);
     draw_batch(&mut world, material, batch(data, vec![0]));
 
@@ -282,7 +282,7 @@ fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
     let ambient = shader(&mut world, "ambient_dots");
     let material = world.create_material(ambient).unwrap();
     // The mesh draw fills column 1 and the batch draws element 0 into column 2.
-    draw_mesh(&mut world, (MESH, placed_in(1)), material, (0, -1));
+    draw_mesh(&mut world, MESH, placed_in(1), material, 0, -1);
     let data = instances(&mut world, &[2], 0);
     draw_batch(&mut world, material, batch(data, vec![0]));
 

@@ -45,6 +45,17 @@ mod reclaim;
 mod terminal;
 mod textures;
 
+pub(super) struct Gpu<'a> {
+    pub(super) state: &'a mut OffscreenState,
+    pub(super) runtime: &'a mut ProgramRuntime,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AdaptInputs<'a> {
+    pub(super) probe: bool,
+    pub(super) buffers: &'a BTreeMap<ComputeBufferId, BufferHandle>,
+}
+
 pub(crate) use reclaim::Settling;
 pub(crate) use terminal::{BuiltOperations, ProducerDiagnostic, build_terminal};
 
@@ -154,15 +165,23 @@ impl OffscreenAdapter {
     }
 
     #[cfg(test)]
-    pub(crate) fn adapt(
+    pub(super) fn adapt(
         &mut self,
         snapshot: &GraphicsSnapshot,
         assets: &dyn Assets,
-        gpu: (&mut OffscreenState, &mut ProgramRuntime),
-        inputs: (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
+        gpu: &mut Gpu<'_>,
+        probe: bool,
+        buffers: &BTreeMap<ComputeBufferId, BufferHandle>,
         settling: Settling,
     ) -> Adapted {
-        self.adapt_frame(snapshot.into(), assets, gpu, inputs, settling, None)
+        self.adapt_frame(
+            snapshot.into(),
+            assets,
+            gpu,
+            AdaptInputs { probe, buffers },
+            settling,
+            None,
+        )
     }
 
     /// Registers what the snapshot needs with `state`, then maps it. What cannot be loaded or
@@ -176,8 +195,8 @@ impl OffscreenAdapter {
         &mut self,
         work: FrameWork<'_>,
         assets: &dyn Assets,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
-        (probe, buffers): (bool, &BTreeMap<ComputeBufferId, BufferHandle>),
+        gpu: &mut Gpu<'_>,
+        inputs: AdaptInputs<'_>,
         settling: Settling,
         producer: Option<ProducerSelection<'_>>,
     ) -> Adapted {
@@ -197,33 +216,34 @@ impl OffscreenAdapter {
         // never given back to make room.
         let screen = self.screen_targets();
         live_targets.extend(screen.iter().copied());
-        state.retain_render_textures(runtime, &live_targets);
+        gpu.state.retain_render_textures(gpu.runtime, &live_targets);
         self.stamp_targets(
             reclaim::named_targets(snapshot).into_iter().chain(screen),
             &live_targets,
         );
-        self.register_shaders(snapshot, state, &mut available, &mut notes);
+        self.register_shaders(snapshot, gpu.state, &mut available, &mut notes);
         let meshes = named_meshes(snapshot);
         let wanted = stored_textures(snapshot);
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes, &wanted);
-        self.register_meshes(meshes, assets, (state, runtime), &mut notes, settling);
-        self.register_defaults(state, runtime, &mut notes);
-        self.register_textures(&wanted, assets, (state, runtime), &mut notes, settling);
+        self.register_meshes(meshes, assets, gpu, &mut notes, settling);
+        self.register_defaults(gpu.state, gpu.runtime, &mut notes);
+        self.register_textures(&wanted, assets, gpu, &mut notes, settling);
         self.available_assets(&mut available, &wanted);
         available.default_textures = self.defaults.clone();
-        available.test_variants = probe && !self.variants_made;
-        available.buffers.clone_from(buffers);
-        available.float32_filterable = runtime
+        available.test_variants = inputs.probe && !self.variants_made;
+        available.buffers.clone_from(inputs.buffers);
+        available.float32_filterable = gpu
+            .runtime
             .device()
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE);
         if !self.blit_mesh {
-            let blit = state.set_mesh(runtime, BLIT_MESH, &blit_mesh());
+            let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
         }
-        let mut adapted = adapt_snapshot(work, &available, &self.settings, probe, producer);
+        let mut adapted = adapt_snapshot(work, &available, &self.settings, inputs.probe, producer);
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);

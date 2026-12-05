@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::unity::offscreen::frame::{GlobalState, Record, RenderTextureSpec};
 
-use super::frame::{Mapper, render_dimension};
+use super::frame::{Mapper, render_dimension, texture_spec};
 use super::ids;
 
 impl Mapper<'_> {
@@ -37,18 +37,18 @@ impl Mapper<'_> {
         let target = ids::ui_snapshot(*next_texture);
         *next_texture += 1;
         let spec = RenderTextureSpec {
-            id: target,
-            size: [desc.width, desc.height],
-            dimension,
-            graphics_format: desc.format,
             depth_bits: if desc.format == 0 {
                 u8::try_from(desc.depth_bits).unwrap_or(u8::MAX)
             } else {
                 0
             },
-            mips: desc.mip_count,
-            srgb: desc.srgb,
+            depth_stencil_format: if desc.format == 0 {
+                desc.depth_stencil_format
+            } else {
+                0
+            },
             generation: 0,
+            ..texture_spec(target, desc)
         };
         let copies = copy_subresources(source, &spec);
         self.frame.render_textures.push(spec);

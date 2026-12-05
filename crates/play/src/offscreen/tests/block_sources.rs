@@ -121,8 +121,12 @@ fn blitted(rig: &mut Rig, stored: &PlayerTexture) -> Vec<u8> {
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Stored(stored.clone()),
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     );
     assert!(

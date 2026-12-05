@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -550,7 +551,7 @@ impl FrameFeature for PassFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let spec = GamePassSpec::new(GamePlace::BeforeOpaque, ENTRY.occurrence())
             .writing([ColorOutput::Target(WRITTEN)]);
@@ -616,7 +617,8 @@ impl PreparedFeature for PassFeature {
             return;
         }
         if let Some(draw) = self.0.draw.borrow().as_ref() {
-            draw.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
     }
 }

@@ -11,7 +11,7 @@ use crate::compositor::game::{
 use std::sync::Arc;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, FeatureDeclaration, FeaturePass, FrameError, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, ResourceRef, StorageWrite, validate_frame,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, ResourceRef, StorageWrite, validate_frame,
 };
 
 const FLOAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -105,7 +105,8 @@ fn frame_with(
     game: &[Planned],
 ) -> (Vec<PassDeclaration>, Result<(), FrameError>) {
     let targets = targets();
-    let (mut passes, mut views) = (stock, Vec::new());
+    let (mut passes, mut ordered) = (stock, Vec::new());
+    let mut views = PlanningViews::new(&mut ordered);
     let mut declared = Vec::new();
     for planned in game {
         declared.push(match planned {
@@ -130,6 +131,97 @@ fn frame_with(
 
 fn entries(passes: &[PassDeclaration]) -> Vec<PassEntry> {
     passes.iter().map(PassDeclaration::entry).collect()
+}
+
+#[test]
+fn successive_game_passes_keep_view_order_and_deduplicate_reads() {
+    let targets = targets();
+    let mut passes = vec![opaque()];
+    let mut ordered = vec![targets.view(chain().mip(0, 2)).unwrap()];
+    let mut views = PlanningViews::new(&mut ordered);
+    let seed = targets
+        .plan_pass(&writer(), &mut passes, &mut views)
+        .unwrap();
+    let fill = targets
+        .plan_compute_pass(&compute(), &mut passes, &mut views)
+        .unwrap();
+    let resolve = targets
+        .plan_pass(
+            &reader()
+                .reading([chain().layer(0)])
+                .reading_mips([chain().mip(0, 2), chain().mip(0, 0)]),
+            &mut passes,
+            &mut views,
+        )
+        .unwrap();
+    let composite = targets
+        .plan_pass(
+            &GamePassSpec::new(GamePlace::BeforePost, 0)
+                .writing([ColorOutput::Frame])
+                .reading_mips([digest().mip(0, 0), chain().mip(0, 1), digest().mip(0, 0)]),
+            &mut passes,
+            &mut views,
+        )
+        .unwrap();
+
+    let chain_mip = |mip| ResourceRef {
+        name: "compute.chain",
+        version: 0,
+        layer: 0,
+        mip,
+    };
+    assert_eq!(
+        views
+            .iter()
+            .map(|view| (view.resource(), view.size()))
+            .collect::<Vec<_>>(),
+        [
+            (chain_mip(2), [2, 2]),
+            (ResourceRef::new("compute.seed"), [8, 8]),
+            (chain_mip(0), [8, 8]),
+            (chain_mip(1), [4, 4]),
+            (ResourceRef::new("compute.digest"), [3, 1]),
+        ]
+    );
+    assert_eq!(
+        [seed.reads, fill.reads, resolve.reads, composite.reads],
+        [
+            vec![],
+            vec![ResourceRef::new("compute.seed")],
+            vec![chain_mip(0), chain_mip(1), chain_mip(2)],
+            vec![ResourceRef::new("compute.digest"), chain_mip(1)],
+        ]
+    );
+    assert_eq!(
+        entries(&passes),
+        [
+            PassEntry::new(PassSlot::Opaque),
+            PassEntry::new(PassSlot::Game(GamePlace::BeforeOpaque)),
+            PassEntry::new(PassSlot::Game(GamePlace::AfterOpaque)),
+            PassEntry::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots)),
+            PassEntry::new(PassSlot::Game(GamePlace::BeforePost)),
+        ]
+    );
+    assert_eq!(
+        passes[2].storage_writes(),
+        [
+            StorageWrite::new(chain_mip(0), FLOAT, [8, 8]),
+            StorageWrite::new(chain_mip(1), FLOAT, [4, 4]),
+            StorageWrite::new(chain_mip(2), FLOAT, [2, 2]),
+        ]
+    );
+    assert_eq!(
+        passes[1..]
+            .iter()
+            .map(|pass| pass.color.as_ref().map(|color| color.resource))
+            .collect::<Vec<_>>(),
+        [
+            Some(ResourceRef::new("compute.seed")),
+            None,
+            Some(ResourceRef::new("compute.digest")),
+            Some(ResourceRef::new("scene color")),
+        ]
+    );
 }
 
 #[test]
@@ -211,13 +303,17 @@ fn a_compute_pass_may_read_the_snapshots_its_factory_declared_and_no_others() {
         });
     let targets = targets();
     let planned = targets
-        .plan_compute_pass(&reads, &mut vec![opaque()], &mut Vec::new())
+        .plan_compute_pass(
+            &reads,
+            &mut vec![opaque()],
+            &mut PlanningViews::new(&mut Vec::new()),
+        )
         .unwrap();
     assert_eq!(planned.reads, [ResourceRef::new("opaque snapshot color")]);
     let more = reads.reading_snapshots(SnapshotReads::ALL);
     let mut passes = vec![opaque()];
     let error = targets
-        .plan_compute_pass(&more, &mut passes, &mut Vec::new())
+        .plan_compute_pass(&more, &mut passes, &mut PlanningViews::new(&mut Vec::new()))
         .unwrap_err();
     assert!(
         matches!(
@@ -234,7 +330,8 @@ fn a_compute_pass_may_read_the_snapshots_its_factory_declared_and_no_others() {
 
 /// Plans `spec` alone and returns the refusal, checking that nothing was planned.
 fn refusal(spec: &GameComputeSpec) -> FrameError {
-    let (mut passes, mut views) = (vec![opaque()], Vec::new());
+    let (mut passes, mut ordered) = (vec![opaque()], Vec::new());
+    let mut views = PlanningViews::new(&mut ordered);
     let error = targets()
         .plan_compute_pass(spec, &mut passes, &mut views)
         .unwrap_err();

@@ -413,8 +413,10 @@ impl GpuBuffers {
     fn bind(
         &mut self,
         kernel: &Kernel,
-        (runtime, snapshot): (&mut ProgramRuntime, &GraphicsSnapshot),
-        (bindings, trace): (&ComputeBindings, &mut DispatchTrace),
+        runtime: &mut ProgramRuntime,
+        snapshot: &GraphicsSnapshot,
+        bindings: &ComputeBindings,
+        trace: &mut DispatchTrace,
     ) -> Result<Vec<BoundResource>, String> {
         let mut bound = Vec::new();
         for target in &kernel.buffers {
@@ -486,7 +488,8 @@ fn lookup_texture(
 fn textures(
     kernel: &Kernel,
     state: &OffscreenState,
-    (bindings, trace): (&ComputeBindings, &mut DispatchTrace),
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
 ) -> Result<Vec<BoundResource>, String> {
     let mut bound = Vec::new();
     for target in &kernel.textures {
@@ -545,7 +548,8 @@ fn shape_reason(
 fn images(
     kernel: &Kernel,
     state: &OffscreenState,
-    (bindings, trace): (&ComputeBindings, &mut DispatchTrace),
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
 ) -> Result<Vec<BoundResource>, String> {
     let mut bound = Vec::new();
     for target in &kernel.images {
@@ -794,9 +798,9 @@ impl ComputeAdapter {
             buffers.constants.push(handle);
             bound.push(BoundResource::buffer(target.set, target.binding, handle));
         }
-        bound.extend(textures(&kernel, state, (bindings, trace))?);
-        bound.extend(images(&kernel, state, (bindings, trace))?);
-        bound.extend(buffers.bind(&kernel, (runtime, snapshot), (bindings, trace))?);
+        bound.extend(textures(&kernel, state, bindings, trace)?);
+        bound.extend(images(&kernel, state, bindings, trace)?);
+        bound.extend(buffers.bind(&kernel, runtime, snapshot, bindings, trace)?);
         // A texture the kernel writes must suit its binding and appear once, or the dispatch would
         // fail the whole submission it is recorded into.
         runtime

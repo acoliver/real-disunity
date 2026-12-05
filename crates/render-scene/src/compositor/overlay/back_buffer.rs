@@ -4,6 +4,7 @@ use wgpu::{self as gpu, util::DeviceExt};
 use worldrunner_world_simulation::ui::presentation::UiBlur;
 
 const FILTER_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
+const STRIDE_CACHE_LIMIT: usize = 32;
 
 pub(super) struct BackBuffer {
     pub(super) view: gpu::TextureView,
@@ -18,6 +19,7 @@ pub(super) struct BackBuffer {
     stride_layout: gpu::BindGroupLayout,
     sampler: gpu::Sampler,
     reduced: BTreeMap<u32, Reduced>,
+    strides: BTreeMap<u32, [gpu::BindGroup; 2]>,
     blitter: gpu::util::TextureBlitter,
 }
 
@@ -87,12 +89,18 @@ impl BackBuffer {
             stride_layout,
             sampler,
             reduced: BTreeMap::new(),
+            strides: BTreeMap::new(),
             blitter: gpu::util::TextureBlitter::new(device, format),
         }
     }
 
-    pub(super) fn prepare_reduced(&mut self, filters: impl Iterator<Item = UiBlur>) {
-        let needed: BTreeSet<_> = filters.map(divisor).collect();
+    pub(super) fn prepare(&mut self, filters: impl Iterator<Item = UiBlur>) {
+        let mut needed = BTreeSet::new();
+        let mut radii = BTreeSet::new();
+        for filter in filters {
+            needed.insert(divisor(filter));
+            radii.insert(filter.radius_px.to_bits());
+        }
         self.reduced.retain(|key, _| needed.contains(key));
         for key in needed {
             self.reduced.entry(key).or_insert_with(|| {
@@ -112,6 +120,23 @@ impl BackBuffer {
                 Reduced { views, sources }
             });
         }
+
+        // The back buffer is replaced on resize, so exact radius bits identify the stride pair.
+        let size = glam::UVec2::from(self.size).as_vec2();
+        for &radius in &radii {
+            self.strides.entry(radius).or_insert_with(|| {
+                let stride = (f32::from_bits(radius) / 16.) / size;
+                [
+                    stride_group(&self.device, &self.stride_layout, [stride.x, 0.]),
+                    stride_group(&self.device, &self.stride_layout, [0., stride.y]),
+                ]
+            });
+        }
+        // Animated radii can take many distinct values. Keep pairs needed by this frame,
+        // but discard inactive pairs under pressure instead of keeping an unbounded history.
+        if self.strides.len() > STRIDE_CACHE_LIMIT {
+            self.strides.retain(|radius, _| radii.contains(radius));
+        }
     }
 
     pub(super) fn filter(
@@ -120,54 +145,53 @@ impl BackBuffer {
         filter: UiBlur,
     ) -> &gpu::BindGroup {
         let reduced = &self.reduced[&divisor(filter)];
+        let [horizontal, vertical] = &self.strides[&filter.radius_px.to_bits()];
         fullscreen(
             encoder,
             &reduced.views[0],
             &self.downsample,
             &[&self.display_source],
         );
-        let size = glam::UVec2::from(self.size).as_vec2();
-        let stride = (filter.radius_px / 16.) / size;
-        let horizontal = self.stride([stride.x, 0.]);
-        let vertical = self.stride([0., stride.y]);
         fullscreen(
             encoder,
             &reduced.views[1],
             &self.gaussian,
-            &[&reduced.sources[0], &horizontal],
+            &[&reduced.sources[0], horizontal],
         );
         fullscreen(
             encoder,
             &reduced.views[0],
             &self.gaussian,
-            &[&reduced.sources[1], &vertical],
+            &[&reduced.sources[1], vertical],
         );
         &reduced.sources[0]
-    }
-
-    fn stride(&self, [x, y]: [f32; 2]) -> gpu::BindGroup {
-        let bytes = [x, y, 0., 0.].map(f32::to_le_bytes).concat();
-        let buffer = self
-            .device
-            .create_buffer_init(&gpu::util::BufferInitDescriptor {
-                label: Some("UI Gaussian stride"),
-                contents: &bytes,
-                usage: gpu::BufferUsages::UNIFORM,
-            });
-        self.device.create_bind_group(&gpu::BindGroupDescriptor {
-            label: Some("UI Gaussian stride"),
-            layout: &self.stride_layout,
-            entries: &[gpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
-        })
     }
 
     pub(super) fn present(&self, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView) {
         // The output contract only promises a render attachment, including for swapchains.
         self.blitter.copy(&self.device, encoder, &self.view, output);
     }
+}
+
+fn stride_group(
+    device: &gpu::Device,
+    layout: &gpu::BindGroupLayout,
+    [x, y]: [f32; 2],
+) -> gpu::BindGroup {
+    let bytes = [x, y, 0., 0.].map(f32::to_le_bytes).concat();
+    let buffer = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
+        label: Some("UI Gaussian stride"),
+        contents: &bytes,
+        usage: gpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&gpu::BindGroupDescriptor {
+        label: Some("UI Gaussian stride"),
+        layout,
+        entries: &[gpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    })
 }
 
 fn divisor(filter: UiBlur) -> u32 {
@@ -326,4 +350,58 @@ fn fullscreen(
         );
     }
     pass.draw(0..3, 0..1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{device::GpuContext, test_support::SceneTestSession};
+
+    #[test]
+    fn blurred_frames_reuse_stride_bind_groups_by_exact_radius() {
+        let _session = SceneTestSession::acquire();
+        let context = GpuContext::shared_for_test().unwrap();
+        let device = context.device();
+        let material = crate::upload::material_bind_group_layout(device);
+        let mut buffer =
+            BackBuffer::new(device, [64, 32], gpu::TextureFormat::Rgba8Unorm, &material);
+        let blur = UiBlur {
+            radius_px: 16.,
+            scale: glam::Vec2::ONE,
+        };
+        let radius = blur.radius_px.to_bits();
+        let next_radius = radius + 1;
+        let next_blur = UiBlur {
+            radius_px: f32::from_bits(next_radius),
+            ..blur
+        };
+
+        blur_frame(&context, &mut buffer, blur);
+        assert_eq!(buffer.strides.len(), 1);
+        let first = buffer.strides[&radius].clone();
+        assert_ne!(first[0], first[1]);
+
+        blur_frame(&context, &mut buffer, blur);
+        assert_eq!(buffer.strides.len(), 1);
+        assert_eq!(buffer.strides[&radius], first);
+
+        blur_frame(&context, &mut buffer, next_blur);
+        assert_eq!(buffer.strides.len(), 2);
+        assert_eq!(buffer.strides[&radius], first);
+        let next = &buffer.strides[&next_radius];
+        assert_ne!(next[0], next[1]);
+        assert!(next.iter().all(|group| !first.contains(group)));
+    }
+
+    fn blur_frame(context: &GpuContext, buffer: &mut BackBuffer, filter: UiBlur) {
+        buffer.prepare(std::iter::once(filter));
+        let mut encoder = context
+            .device()
+            .create_command_encoder(&gpu::CommandEncoderDescriptor::default());
+        buffer.filter(&mut encoder, filter);
+        context
+            .submission()
+            .submit_commands([encoder.finish()])
+            .unwrap();
+    }
 }

@@ -149,6 +149,7 @@ impl UiBatch<'_> {
 
 pub(super) struct UiSchedule<'a> {
     batch: UiBatch<'a>,
+    ui: Option<&'a UiFrame>,
     draws: BTreeMap<usize, Vec<&'a AtlasRun>>,
     drained: BTreeMap<usize, Vec<&'a AtlasRun>>,
     capture: BTreeMap<usize, ListFilter>,
@@ -169,6 +170,7 @@ impl<'a> UiSchedule<'a> {
         };
         let mut schedule = Self {
             batch,
+            ui,
             draws: BTreeMap::new(),
             drained: BTreeMap::new(),
             capture,
@@ -219,9 +221,10 @@ impl<'a> UiSchedule<'a> {
     }
 
     pub(super) fn before_work(&mut self, mapper: &mut Mapper<'_>) {
-        let UiBatch::Final(prior) = self.batch else {
+        let (UiBatch::Final(prior), Some(ui)) = (&self.batch, self.ui) else {
             return;
         };
+        let prior = *prior;
         if self.drained.is_empty() {
             return;
         }
@@ -231,18 +234,14 @@ impl<'a> UiSchedule<'a> {
                 .frame
                 .records
                 .push(Record::Globals(Arc::clone(&prior.draws[&at].globals)));
-            for run in runs {
-                self.append(mapper, &run.work, 0);
-            }
+            self.append(mapper, ui, &runs, 0);
         }
         mapper.frame.records.push(Record::Globals(live));
     }
 
     pub(super) fn at(&mut self, mapper: &mut Mapper<'_>, at: usize) {
-        if let Some(draws) = self.draws.remove(&at) {
-            for run in draws {
-                self.append(mapper, &run.work, at);
-            }
+        if let (Some(draws), Some(ui)) = (self.draws.remove(&at), self.ui) {
+            self.append(mapper, ui, &draws, at);
         }
         if let (UiBatch::Prefix(progress), Some(filter)) =
             (&mut self.batch, self.capture.remove(&at))
@@ -261,7 +260,7 @@ impl<'a> UiSchedule<'a> {
         }
     }
 
-    fn append(&mut self, mapper: &mut Mapper<'_>, draws: &[OffscreenWork], at: usize) {
+    fn append(&mut self, mapper: &mut Mapper<'_>, ui: &UiFrame, runs: &[&AtlasRun], at: usize) {
         let script = &mut mapper.script;
         let host = (
             script.target.take(),
@@ -295,7 +294,7 @@ impl<'a> UiSchedule<'a> {
             );
             self.cleared = true;
         }
-        for draw in draws {
+        for draw in ui.scratch_work(runs) {
             mapper.map_work(at, draw, None);
         }
         let script = &mut mapper.script;

@@ -18,6 +18,7 @@ fn description() -> WorldRenderTexture {
         height: 32,
         format: 8,
         depth_bits: 24,
+        depth_stencil_format: 0,
         mip_count: 3,
         srgb: true,
         dimension: 2,
@@ -385,6 +386,7 @@ fn a_temporary_is_allocated_with_a_description_the_world_accepts() {
         },
         WorldRenderTexture {
             depth_bits: 8,
+            depth_stencil_format: 0,
             ..description()
         },
         WorldRenderTexture {
@@ -425,8 +427,8 @@ fn snapshot_of(records: &[OffscreenWork], world: &mut World) -> GraphicsSnapshot
 }
 
 #[test]
-fn the_wire_version_is_twenty_five_and_every_command_round_trips() {
-    assert_eq!(WIRE_VERSION, 25);
+fn the_wire_version_is_twenty_six_and_every_command_round_trips() {
+    assert_eq!(WIRE_VERSION, 26);
     let mut world = world();
     let id = texture(&mut world);
     let records = every_command(id);

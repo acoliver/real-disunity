@@ -15,6 +15,9 @@ impl UiDrawList<'_> {
         if !(0.0..=1.0).contains(&options.desaturation) {
             return Err(UiError::InvalidDesaturation);
         }
+        if !options.gamma.is_finite() || options.gamma <= 0.0 {
+            return Err(UiError::InvalidGamma);
+        }
         for color in options.colors {
             check_color(color)?;
         }
@@ -47,6 +50,7 @@ impl UiDrawList<'_> {
         )?;
         draw.corner_colors = Some(options.colors);
         draw.desaturation = options.desaturation;
+        draw.gamma = options.gamma;
         self.commit(vec![draw])
     }
 }

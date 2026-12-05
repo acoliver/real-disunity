@@ -58,6 +58,7 @@ pub struct UiFrame {
     pub(super) runs: Vec<AtlasRun>,
     atlas: WorldRenderTexture,
     scratch: WorldRenderTexture,
+    scratch_setup: [OffscreenWork; 4],
     meshes: BTreeMap<u64, MeshChannels>,
 }
 
@@ -65,7 +66,9 @@ pub struct UiFrame {
 pub(super) struct AtlasRun {
     pub(super) owner: Option<CanvasCamera>,
     pub(super) material: MaterialId,
-    pub(super) work: Vec<OffscreenWork>,
+    bounds: [u32; 4],
+    draws: Vec<OffscreenWork>,
+    copy: OffscreenWork,
 }
 
 impl UiFrame {
@@ -84,7 +87,9 @@ impl UiFrame {
             runs.push(AtlasRun {
                 owner: plan.draws[run.draws.start].canvas_camera,
                 material: run.spans[0].material.id,
-                work: run_work(run, identity, screen),
+                bounds: run.bounds,
+                draws: run_draws(run, identity),
+                copy: copy_to_atlas(run),
             });
         }
         Some(Self {
@@ -94,6 +99,7 @@ impl UiFrame {
                 height,
                 format: ATLAS_FORMAT,
                 depth_bits: 0,
+                depth_stencil_format: 0,
                 mip_count: 1,
                 auto_generate_mips: false,
                 srgb: true,
@@ -107,6 +113,7 @@ impl UiFrame {
                 height: screen[1],
                 format: ATLAS_FORMAT,
                 depth_bits: 0,
+                depth_stencil_format: 0,
                 mip_count: 1,
                 auto_generate_mips: false,
                 srgb: true,
@@ -115,6 +122,7 @@ impl UiFrame {
                 sampler: WorldSampler::default(),
                 generation: 0,
             },
+            scratch_setup: scratch_setup(screen),
             meshes,
         })
     }
@@ -132,7 +140,22 @@ impl UiFrame {
     }
 
     pub(super) fn work(&self) -> impl Iterator<Item = &OffscreenWork> {
-        self.runs.iter().flat_map(|run| &run.work)
+        self.runs.iter().flat_map(|run| &run.draws)
+    }
+
+    /// Share scratch passes only among runs already assigned the same draw position and globals.
+    pub(super) fn scratch_work<'a>(
+        &'a self,
+        runs: &'a [&AtlasRun],
+    ) -> impl Iterator<Item = &'a OffscreenWork> {
+        run_batches(runs).into_iter().flat_map(move |batch| {
+            let runs = &runs[batch];
+            self.scratch_setup
+                .iter()
+                .chain(runs.iter().flat_map(|run| &run.draws))
+                .chain(std::iter::once(&OffscreenWork::DisableScissor))
+                .chain(runs.iter().map(|run| &run.copy))
+        })
     }
 
     pub(super) fn meshes(&self) -> impl Iterator<Item = u64> + '_ {
@@ -150,36 +173,59 @@ impl UiFrame {
 }
 
 /// The scratch render texture shared by every UI run in a frame.
-fn scratch_id() -> RenderTextureId {
+pub(super) fn scratch_id() -> RenderTextureId {
     RenderTextureId::from_bits(SCRATCH_BITS)
 }
 
-/// Draws each run in its screen-space rectangle, then copies those texels into the atlas slot.
-fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
-    let [bounds_x, bounds_y, bounds_width, bounds_height] = run.bounds;
-    let atlas = run.atlas;
+/// Groups consecutive runs whose screen rectangles do not overlap, preserving draw order.
+fn run_batches(runs: &[&AtlasRun]) -> Vec<std::ops::Range<usize>> {
+    let mut batches = Vec::new();
+    let mut start = 0;
+    for index in 0..runs.len() {
+        if runs[start..index]
+            .iter()
+            .any(|earlier| rectangles_overlap(earlier.bounds, runs[index].bounds))
+        {
+            batches.push(start..index);
+            start = index;
+        }
+    }
+    if start < runs.len() {
+        batches.push(start..runs.len());
+    }
+    batches
+}
+
+fn rectangles_overlap(left: [u32; 4], right: [u32; 4]) -> bool {
+    let [left_x, left_y, left_width, left_height] = left;
+    let [right_x, right_y, right_width, right_height] = right;
+    left_x < right_x.saturating_add(right_width)
+        && right_x < left_x.saturating_add(left_width)
+        && left_y < right_y.saturating_add(right_height)
+        && right_y < left_y.saturating_add(left_height)
+}
+
+/// Sets up a cleared, depthless scratch pass in screen coordinates.
+fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 4] {
     let [screen_width, screen_height] =
         screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
         * Mat4::from_scale(Vec3::new(2.0 / screen_width, 2.0 / screen_height, 0.0));
-    let mut work = vec![
-        OffscreenWork::CopyTextureRegion {
-            source: TextureRef::Render(atlas_id()),
-            source_element: 0,
-            source_mip: 0,
-            source_origin: [atlas[0], atlas[1]],
-            target: TargetRef::Render(scratch_id()),
-            target_element: 0,
-            target_mip: 0,
-            target_origin: [bounds_x, bounds_y],
-            extent: [bounds_width, bounds_height],
-        },
+    [
         OffscreenWork::SetRenderTarget {
             color: vec![TargetRef::Render(scratch_id())],
             depth: None,
             mip: 0,
             face: -1,
             slice: -1,
+        },
+        OffscreenWork::ClearRenderTarget {
+            color: true,
+            depth: false,
+            stencil: false,
+            value: [0.0; 4],
+            depth_value: 1.0,
+            stencil_value: 0,
         },
         OffscreenWork::SetViewport {
             rect: [0.0, 0.0, screen_width, screen_height],
@@ -188,11 +234,14 @@ fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
             view: Mat4::IDENTITY.to_cols_array(),
             projection: projection.to_cols_array(),
         },
-        OffscreenWork::EnableScissor {
-            rect: [bounds_x, bounds_y, bounds_width, bounds_height]
-                .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX))),
-        },
-    ];
+    ]
+}
+
+fn run_draws(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
+    let bounds = run
+        .bounds
+        .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
+    let mut work = vec![OffscreenWork::EnableScissor { rect: bounds }];
     let [clip_x, clip_y, clip_width, clip_height] = run.clip;
     let clip = [clip_x, clip_y, clip_x + clip_width, clip_y + clip_height]
         .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
@@ -207,21 +256,23 @@ fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
             instances: 1,
         });
     }
-    work.extend([
-        OffscreenWork::DisableScissor,
-        OffscreenWork::CopyTextureRegion {
-            source: TextureRef::Render(scratch_id()),
-            source_element: 0,
-            source_mip: 0,
-            source_origin: [bounds_x, bounds_y],
-            target: TargetRef::Render(atlas_id()),
-            target_element: 0,
-            target_mip: 0,
-            target_origin: [atlas[0], atlas[1]],
-            extent: [bounds_width, bounds_height],
-        },
-    ]);
     work
+}
+
+fn copy_to_atlas(run: &UiRun) -> OffscreenWork {
+    let [x, y, width, height] = run.bounds;
+    let atlas = run.atlas;
+    OffscreenWork::CopyTextureRegion {
+        source: TextureRef::Render(scratch_id()),
+        source_element: 0,
+        source_mip: 0,
+        source_origin: [x, y],
+        target: TargetRef::Render(atlas_id()),
+        target_element: 0,
+        target_mip: 0,
+        target_origin: [atlas[0], atlas[1]],
+        extent: [width, height],
+    }
 }
 
 /// Each span gets the run's clip and, when the player stored its image, a main texture.
@@ -440,6 +491,7 @@ mod vertex_tests {
             uv_rect: [0.0; 4],
             color: [0.8, 0.5, 0.25, 0.6],
             desaturation: 0.,
+            gamma: 1.0,
             distance_field: None,
             corner_colors: Some([[0.5, 0.4, 0.8, 0.5]; 4]),
             extra_uv: Default::default(),

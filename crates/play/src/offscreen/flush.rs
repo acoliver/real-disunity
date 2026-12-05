@@ -36,7 +36,9 @@ use worldrunner_render_program::unity::offscreen::{
 };
 use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, OffscreenWork};
 
-use super::adapter::{BuiltOperations, OffscreenAdapter, Settling, build, build_terminal};
+use super::adapter::{
+    AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
+};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, ComputeDispatch, DispatchTrace, GpuBuffers, Prepared};
 use super::frame::{Adapted, ProducerSelection, Reclaimed, Report, is_test_render};
@@ -371,7 +373,8 @@ impl OffscreenHost {
     /// the runtime held before it and holds now.
     fn note(
         &mut self,
-        (kind, live_before): (&'static str, u64),
+        kind: &'static str,
+        live_before: u64,
         report: &Report,
         error: Option<String>,
     ) {
@@ -464,11 +467,18 @@ impl OffscreenHost {
         let uploaded = self
             .frame_buffers
             .upload_material_buffers(&mut self.runtime, work.snapshot);
+        let mut gpu = Gpu {
+            state: &mut self.state,
+            runtime: &mut self.runtime,
+        };
         let mut adapted = self.adapter.adapt_frame(
             work,
             assets,
-            (&mut self.state, &mut self.runtime),
-            (false, &uploaded.handles),
+            &mut gpu,
+            AdaptInputs {
+                probe: false,
+                buffers: &uploaded.handles,
+            },
             settling,
             producer,
         );
@@ -480,7 +490,8 @@ impl OffscreenHost {
             self.release_frame_buffers();
             let error = OffscreenError::Refused(error);
             self.note(
-                ("frame", live_before),
+                "frame",
+                live_before,
                 &adapted.report,
                 Some(error.to_string()),
             );
@@ -489,7 +500,7 @@ impl OffscreenHost {
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {
             self.release_frame_buffers();
-            self.note(("frame", live_before), &adapted.report, None);
+            self.note("frame", live_before, &adapted.report, None);
             return Ok(FrameBuild {
                 built: None,
                 report: adapted.report,
@@ -521,7 +532,7 @@ impl OffscreenHost {
             .map_err(Refusal::from),
         };
         let error = built.as_ref().err().map(|r| r.error.to_string());
-        self.note(("frame", live_before), &adapted.report, error);
+        self.note("frame", live_before, &adapted.report, error);
         let operations = built?;
         self.frame_writes_screen = writes_screen(&adapted.frame.records);
         Ok(FrameBuild {
@@ -558,11 +569,18 @@ impl OffscreenHost {
         // of them finds it held.
         let mut buffers = GpuBuffers::default();
         let uploaded = buffers.upload_material_buffers(&mut self.runtime, snapshot);
+        let mut gpu = Gpu {
+            state: &mut self.state,
+            runtime: &mut self.runtime,
+        };
         let mut adapted = self.adapter.adapt_frame(
             work,
             assets,
-            (&mut self.state, &mut self.runtime),
-            (true, &uploaded.handles),
+            &mut gpu,
+            AdaptInputs {
+                probe: true,
+                buffers: &uploaded.handles,
+            },
             Settling::Wait,
             None,
         );
@@ -588,7 +606,7 @@ impl OffscreenHost {
             let _ = self.runtime.release_buffer(handle);
         }
         self.settle();
-        self.note(("flush", live_before), &adapted.report, error);
+        self.note("flush", live_before, &adapted.report, error);
         result.map(|produced| FlushOutcome {
             writes: produced.writes,
             pixels: produced.pixels,

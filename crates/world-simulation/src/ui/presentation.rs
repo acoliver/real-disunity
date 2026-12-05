@@ -60,6 +60,8 @@ pub struct UiDraw {
     pub color: [f32; 4],
     /// Linear blend from source colour to its Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite exponent applied to the unpremultiplied RGB colour.
+    pub gamma: f32,
     /// The extra texture coordinates the game set at each corner, in the order of `corners`
     /// (a triangle repeats its third corner). Zero for text and for meshes that set none.
     pub extra_uv: [UiExtraUv; 4],
@@ -84,6 +86,9 @@ impl UiDraw {
     pub fn validate(&self) -> Result<(), super::UiError> {
         if !(0.0..=1.0).contains(&self.desaturation) {
             return Err(super::UiError::InvalidDesaturation);
+        }
+        if !self.gamma.is_finite() || self.gamma <= 0.0 {
+            return Err(super::UiError::InvalidGamma);
         }
         if let UiDrawKind::BackBuffer(blur) = self.kind {
             blur.validate()?;
@@ -230,6 +235,7 @@ impl UiPresentation {
                     uv_rect: [0.; 4],
                     color: a.color,
                     desaturation: 0.,
+                    gamma: 1.0,
                     extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
                     texture: graphic.texture,
                     material: graphic.material,
@@ -251,6 +257,7 @@ impl UiPresentation {
                     uv_rect: quad.uv_rect,
                     color: quad.color,
                     desaturation: 0.,
+                    gamma: 1.0,
                     extra_uv: quad.extra_uv,
                     texture: graphic.texture,
                     material: graphic.material,
@@ -282,6 +289,7 @@ impl UiPresentation {
                     uv_rect: [uv[0][0], uv[2][1], uv[2][0], uv[0][1]],
                     color: std::array::from_fn(|i| text.color[i] * glyph.color[i]),
                     desaturation: 0.,
+                    gamma: 1.0,
                     extra_uv: [UiExtraUv::default(); 4],
                     texture: text.texture.as_ref().map(|_| UiTexture::Coverage(identity)),
                     material: None,

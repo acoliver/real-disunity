@@ -12,6 +12,7 @@ mod game;
 mod index;
 #[cfg(test)]
 mod index_tests;
+mod planning_views;
 #[cfg(test)]
 mod prefix_participant_tests;
 mod prepare;
@@ -25,6 +26,7 @@ pub use error::FrameError;
 pub(crate) use frozen::validate_stock_order;
 pub use game::{GamePlace, SampledRead};
 pub(crate) use index::{EntryFeatures, Textures};
+pub use planning_views::PlanningViews;
 pub use prepare::PrepareContext;
 use prepare::Staged;
 pub use prepared::PreparedAccess;
@@ -576,7 +578,7 @@ pub trait FrameFeature {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }

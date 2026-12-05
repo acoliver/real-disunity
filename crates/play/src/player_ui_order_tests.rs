@@ -20,6 +20,7 @@ fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
         desaturation: 0.,
+        gamma: 1.0,
         texture: None,
         material: None,
         sorting_layer: 2,

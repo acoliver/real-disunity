@@ -203,6 +203,9 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   The sub-mesh number is the mesh's range number.
   A `pass` of -1 draws every pass of the material's shader in order inside one draw, so a later pass blends over an earlier one; any other pass draws that one.
   A mesh draw is left out and counted in `Report::skipped` (and `skipped_by_kind` as `DrawMesh: <reason>`) as `MeshUnavailable` (the store does not hold the mesh, or it failed to upload), `EmptyMesh` (the mesh has nothing to draw, which also adds the `mesh with nothing to draw` census line when the mesh is read, or the sub-mesh has no indices), `NoSuchSubmesh` (the sub-mesh number is past the mesh's ranges), `NoSuchPass` (the pass is past the shader's passes), `UnboundTarget`, `PartialViewport`, `StaleMaterial` or `ShaderUnavailable`.
+- Batch draws (`OffscreenWork::DrawMeshBatch`): A batch from a renderer list records its draw range's ordinary layer and the owning list.
+  The ordinary layer must be in both the list's layer mask and its culling result's camera mask; a shadow list has only the camera mask.
+  The managed drawing list separately checks the draw range's rendering-layer mask.
 - Viewports (`OffscreenWork::SetViewport`): A command buffer's viewport is the rectangle in pixels of the bound render targets that the draws after it cover.
   One rectangle applies to every colour attachment and to the depth of the bound set, which share the first colour's size at the bound mip (or the depth's, when no colour is bound).
   `SetRenderTarget` and a camera setup reset it to the whole target, and a binding that leaves nothing bound leaves the draws unbound before any viewport is looked at.
@@ -217,6 +220,7 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
 - `build`: `OffscreenState::build` for the adapted frame.
   When the state refuses the frame for a record (the refusal's `record` is the index of the record it was planning), that record is built alone with the globals in force for it through `OffscreenState::check`, left out and counted by the error's name if it is refused alone too, and the frame is built again, so a frame with k refused records costs k builds alone and k+1 builds of the frame.
   A record that builds alone was refused for what the records do together, and a refusal that names no record (a render texture, the frame's reads after its records) builds each render texture and then each record alone; the ones refused are left out and counted by the error's name, and the rest are built together.
+  Isolation checks reuse the frame’s renderer, material and camera tables and substitute only the work under test.
   `check` plans a frame as `build` does and counts nothing as written, so a build that is never run does not make a render texture look written to a later frame, which would bind it with no stand-in and read zeros.
   `tests/rebuild.rs` holds these claims.
 - `ShaderLoader`: Opens the serialized file a `ShaderSource` names under the data directory (a path that leaves it is refused), decodes the shader object, takes the chunks of its Vulkan platform and builds the `ProgramShader`.
@@ -305,6 +309,8 @@ The report also counts camera draws left out for want of a pass by the `LightMod
 `play shader-census` counts the player's passes by `LightMode`.
 `Settings::cameras()` is what `PlayerGpu` uses: a camera selects `UniversalForward`, `UniversalForwardOnly`, `SRPDefaultUnlit`, `ForwardBase` and `Always`, and a pass with no `LightMode` counts as `Always`, the last choice, so any selected tagged pass wins over it and a pass tagged with another mode (`DepthOnly`, `SHADOWCASTER`, `UniversalGBuffer` and the rest) is never drawn.
 The evidence is in the player's data and our runs: 603 of the 664 passes have no `LightMode`, none carries `Always` or `SRPDefaultUnlit`, 147 of 171 shaders have no tagged pass, every shader a camera render met in a 24-frame RomeTurn42 run had one pass without a tag, and in the 7 shaders that mix tagged and untagged passes the tagged ones are depth, shadow, G-buffer and motion-vector passes.
+Persistent and command-buffer temporary render textures carry their explicit depth/stencil format into offscreen allocation, including when bound as the camera depth target.
+
 A camera draw whose pass samples a texture no layer names is left out and counted by the texture property (`draws without a texture`), and the rest of the camera's draws are kept; before that, one such draw dropped the whole camera render.
 A texture property a material leaves unset reads the default its shader declares for it, in the dimension it declares, when the host supplies that default: `white` (every channel 1), `black` (colour 0, alpha 1, an assumption), `gray`, `grey` and `linearGrey` (one grey, 0.5 with alpha 1) and `bump` ((0.5, 0.5, 1, 0.5): its RGB is the flat tangent-space normal under the `2 * rgb - 1` decode, and how the game's shaders read its alpha is not known here), each as a 2D texture, a cube, a 2D array of one layer or a 3D texture one slice deep (`DefaultTexture::named(name, dimension)`; 4 colours in 4 shapes, 16 textures).
 Names match exactly as the shaders declare them.
@@ -504,7 +510,9 @@ span uses the globals and keywords from the selected draw. A visible camera span
 matching list refuses the frame and names the camera. Screen Space - Overlay spans use
 frame-end globals at the frame tail, even when the canvas names an event camera.
 
-The atlas is cleared once. Scratch draws preserve the camera's targets, viewport, view and projection, and raster state.
+The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
+scratch pass. Scratch draws preserve the camera's targets, viewport, view and projection, and
+raster state.
 The viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
 `_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the
 bottom-first row order of render textures. A synchronous flush saves candidate list globals and

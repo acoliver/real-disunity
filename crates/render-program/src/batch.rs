@@ -20,7 +20,7 @@ use crate::state::RenderState;
 /// The commands a recording issues into a pass.
 pub trait PassCommands {
     fn set_pipeline(&mut self, pipeline: &wgpu::RenderPipeline);
-    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup);
+    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, offsets: &[u32]);
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer);
     fn set_index_buffer(&mut self, buffer: &wgpu::Buffer, format: wgpu::IndexFormat);
     fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>);
@@ -31,8 +31,8 @@ impl PassCommands for wgpu::RenderPass<'_> {
     fn set_pipeline(&mut self, pipeline: &wgpu::RenderPipeline) {
         Self::set_pipeline(self, pipeline);
     }
-    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup) {
-        Self::set_bind_group(self, set, group, &[]);
+    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, offsets: &[u32]) {
+        Self::set_bind_group(self, set, group, offsets);
     }
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer) {
         Self::set_vertex_buffer(self, slot, buffer.slice(..));
@@ -121,10 +121,10 @@ impl VertexLayoutSpec {
 /// would make one only to record it, calls [`PreparedPipeline::draw_borrowed`] instead.
 #[derive(Clone, Debug)]
 pub struct GeometryDraw {
-    layout: VertexLayoutId,
-    vertex_buffers: Vec<wgpu::Buffer>,
-    geometry: PreparedGeometry,
-    instances: Range<u32>,
+    pub(crate) layout: VertexLayoutId,
+    pub(crate) vertex_buffers: Vec<wgpu::Buffer>,
+    pub(crate) geometry: PreparedGeometry,
+    pub(crate) instances: Range<u32>,
 }
 
 impl GeometryDraw {

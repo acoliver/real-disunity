@@ -349,6 +349,7 @@ fn allocate_grab(world: &mut World, name_id: i32) {
                 height: 4,
                 format: 8,
                 depth_bits: 0,
+                depth_stencil_format: 0,
                 mip_count: 1,
                 srgb: false,
                 dimension: 2,
@@ -612,19 +613,24 @@ fn camera_canvases_and_overlay_sample_the_atlas_value() {
     let red = filled(&mut world, [1., 0., 0., 1.]);
     let black = filled(&mut world, [0., 0., 0., 1.]);
     let blue = filled(&mut world, [0., 0., 1., 1.]);
+    filled(&mut world, [0.; 4]);
+    super::identity_view(&mut world);
     let canvas_camera = new_camera(&mut world);
     let other_camera = new_camera(&mut world);
     write_last(&mut world, TextureRef::Render(black));
     write_last(&mut world, TextureRef::Render(red));
+    let paint = super::flat(&mut world, [1.; 4]);
+    super::draw_mesh(&mut world, MESH, super::Mat4::IDENTITY, paint, 0, -1);
     write_last(&mut world, TextureRef::Render(blue));
     draw_list(&mut world, canvas_camera, 1);
     draw_list(&mut world, other_camera, 2);
 
-    let (frame, snapshot, meshes) = sampling_frame(
+    let (frame, snapshot, mut meshes) = sampling_frame(
         &mut world,
         &[Some(canvas_camera), None, Some(other_camera)],
         BLACK,
     );
+    meshes.meshes.insert(MESH, super::left_half());
     let atlas = flush_atlas(&frame, snapshot.clone(), &meshes);
     assert!(
         atlas.outcome.report.failures.is_empty(),

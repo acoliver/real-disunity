@@ -87,6 +87,7 @@ fn draw_with_color(
         uv_rect: [0., 0., 1., 1.],
         color,
         desaturation: 0.,
+        gamma: 1.0,
         corner_colors,
         extra_uv: Default::default(),
         distance_field: None,
@@ -208,6 +209,43 @@ fn frame() -> crate::frame::FrameUniform {
 
 fn at(pixels: &[[u8; 4]], x: u32, y: u32) -> [u8; 4] {
     pixels[(y * SIDE + x) as usize]
+}
+
+#[test]
+fn ui_image_gamma_applies_before_srgb_target_encoding() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let value = 128_u8;
+    let texture = SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: vec![value, value, value, 255].into_boxed_slice(),
+    }
+    .with_sampler(sampler());
+    let textures = BTreeMap::from([(44, texture)]);
+    for (gamma, expected_linear) in [
+        (1.0, f32::from(value) / 255.0),
+        (1.7, (f32::from(value) / 255.0).powf(1.7)),
+    ] {
+        let mut draw = draw(UiTexture::Image(44));
+        draw.gamma = gamma;
+        let pixels = shown(&context, &overlay_draw(draw, &textures), &[&[]]);
+        let encoded = if expected_linear <= 0.003_130_8 {
+            expected_linear * 12.92
+        } else {
+            1.055 * expected_linear.powf(1.0 / 2.4) - 0.055
+        };
+        let expected = encoded * 255.0;
+        let actual = f32::from(at(&pixels, 1, 1)[0]);
+        assert!(
+            (actual - expected).abs() <= 1.0,
+            "gamma {gamma}: expected encoded {expected}, got {:?}",
+            at(&pixels, 1, 1)
+        );
+    }
 }
 
 #[test]
@@ -437,6 +475,7 @@ fn back_buffer_blur_captures_earlier_ui_and_resumes_painter_order() {
         scale: Vec2::ONE,
         insets: UiInsets::default(),
         desaturation: 0.,
+        gamma: 1.0,
     };
     list.solid_rect(full, [1., 0., 0., 1.]).unwrap();
     list.back_buffer_rect(full, None, blur).unwrap();

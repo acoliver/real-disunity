@@ -163,7 +163,7 @@ pub struct DisunityRenderTexture {
     pub filter: u32,
     pub aniso_level: u32,
     pub mip_bias: f32,
-    pub padding: u32,
+    pub depth_stencil_format: u32,
     pub generation: u64,
 }
 #[repr(C)]
@@ -180,6 +180,8 @@ pub struct DisunityDrawBatch {
     pub names_len: u32,
     pub visible_count: u32,
     pub tags_len: u32,
+    pub layer: u32,
+    pub list: u64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

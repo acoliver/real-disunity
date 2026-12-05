@@ -30,6 +30,7 @@ fn chained(world: &mut World, auto: bool) -> RenderTextureId {
             height: SIDE,
             format: RGBA8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: MIPS,
             srgb: false,
             dimension: dimension::TEX_2D,

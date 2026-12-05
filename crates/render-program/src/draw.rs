@@ -137,7 +137,8 @@ impl ProgramRuntime {
         let target = self.store.target(target)?;
         self.guarded(|| {
             let mut pass = open_pass(encoder, target);
-            prepared.record(&mut pass);
+            crate::record::ProgramPass::new(&mut pass)
+                .record(&prepared, &crate::record::DrawOffsets::NONE);
         })
     }
 }

@@ -140,7 +140,7 @@ impl SceneGpu {
         };
         pipeline.bind(pass);
         if let Some(shadow) = shadow {
-            pass.set_bind_group(2, shadow);
+            pass.set_bind_group(2, shadow, &[]);
         }
         let count = if let Some(streaming) = &terrain.streaming {
             streaming.draw_prepared(pass, &pipeline, terrain, &self.drawing_uniform())

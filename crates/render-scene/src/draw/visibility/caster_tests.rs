@@ -79,3 +79,50 @@ fn shadow_only_placement_casts_and_extends_fit_but_leaves_camera_selection() {
         .unwrap();
     assert_eq!(counts(&instances), [0, 0]);
 }
+
+#[test]
+fn batch_view_flags_refresh_after_object_changes_and_removal() {
+    let source = scene();
+    let mut instances = Instances::new(&source);
+    let meshes = [MeshSelection::new(&mesh())];
+    let object = SceneObject::new(
+        transform([0, 0, -3_000]),
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(0),
+    )
+    .with_shadow_only(true);
+    let handle = instances.add(object, true).unwrap();
+    let view = caster_matrix(&instances, &meshes, None, Mat4::IDENTITY);
+    let mut camera = Selection::default();
+    let mut casters = Selection {
+        casters_only: true,
+        ..Selection::default()
+    };
+    let select = |instances: &Instances, camera: &mut Selection, casters: &mut Selection| {
+        let mut views = [(view, camera), (view, casters)];
+        with_placements(
+            instances,
+            &meshes,
+            [0; 3],
+            Vec3::ZERO,
+            &std::cell::RefCell::default(),
+            |placements| placements.select_each(&mut views, 1),
+        );
+    };
+
+    select(&instances, &mut camera, &mut casters);
+
+    assert!(camera.ranges.is_empty());
+    assert_eq!(casters.stats.drawn_per_lod.iter().sum::<usize>(), 1);
+
+    instances
+        .set_object(handle, object.with_shadow_only(false))
+        .unwrap();
+    select(&instances, &mut camera, &mut casters);
+    assert_eq!(camera.stats.drawn_per_lod.iter().sum::<usize>(), 1);
+
+    instances.remove(handle).unwrap();
+    select(&instances, &mut camera, &mut casters);
+    assert!(camera.ranges.is_empty());
+    assert!(casters.ranges.is_empty());
+}

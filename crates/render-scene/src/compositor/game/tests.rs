@@ -8,7 +8,7 @@ use std::sync::Arc;
 use wgpu::{CompareFunction, StencilOperation, TextureFormat};
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, FrameError, GamePlace, PassDeclaration, PassEntry,
-    PassSlot, ResourceRef,
+    PassSlot, PlanningViews, ResourceRef,
 };
 use worldrunner_render_program::runtime::TargetSignature;
 use worldrunner_render_program::state::RasterState;
@@ -275,7 +275,8 @@ const COLOR_AND_DEVICE_DEPTH: SnapshotReads = SnapshotReads {
 fn a_pass_after_the_opaque_snapshots_reads_exactly_the_stock_snapshots_it_declares() {
     let targets = GameTargets::new(Arc::default()).with_snapshot_reads(SnapshotReads::ALL);
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-    let mut views = Vec::new();
+    let mut ordered = Vec::new();
+    let mut views = PlanningViews::new(&mut ordered);
     let spec = GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
         .writing([ColorOutput::Frame])
         .reading_snapshots(COLOR_AND_DEVICE_DEPTH);
@@ -308,7 +309,7 @@ fn a_pass_that_reads_a_snapshot_its_factory_did_not_declare_is_refused_naming_bo
         .writing([ColorOutput::Frame])
         .reading_snapshots(COLOR_AND_DEVICE_DEPTH);
     let error = targets
-        .plan_pass(&spec, &mut passes, &mut Vec::new())
+        .plan_pass(&spec, &mut passes, &mut PlanningViews::new(&mut Vec::new()))
         .unwrap_err();
     let FrameError::FeaturePreparation { feature, reason } = error else {
         panic!("expected a named refusal, got {error:?}");
@@ -330,7 +331,7 @@ fn a_pass_reads_the_post_water_depth_through_both_stock_resources_it_declares() 
             ..SnapshotReads::NONE
         });
     let planned = targets
-        .plan_pass(&spec, &mut passes, &mut Vec::new())
+        .plan_pass(&spec, &mut passes, &mut PlanningViews::new(&mut Vec::new()))
         .unwrap();
     assert_eq!(
         planned.reads,
@@ -511,7 +512,8 @@ fn a_pass_reading_38_targets_of_5_layers_plans_in_time() {
     let mut read_count = 0;
     for _ in 0..iters {
         let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-        let mut views = Vec::new();
+        let mut ordered = Vec::new();
+        let mut views = PlanningViews::new(&mut ordered);
         let planned = targets.plan_pass(&spec, &mut passes, &mut views).unwrap();
         read_count = planned.reads.len();
     }
@@ -555,7 +557,8 @@ fn a_mixed_read_dedupes_layer_expansion_and_reports_the_hazard() {
         .reading_mips([mip1]);
 
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-    let mut views = Vec::new();
+    let mut ordered = Vec::new();
+    let mut views = PlanningViews::new(&mut ordered);
     let planned = targets.plan_pass(&spec, &mut passes, &mut views).unwrap();
     let mixed: Vec<ResourceRef> = planned
         .reads
@@ -566,7 +569,8 @@ fn a_mixed_read_dedupes_layer_expansion_and_reports_the_hazard() {
     assert_eq!(mixed, vec![layer0, mip1]);
 
     let decoy_texture = targets.texture("decoy").unwrap();
-    let mut views = vec![AttachmentView::new(layer0, &decoy_texture).unwrap()];
+    let mut ordered = vec![AttachmentView::new(layer0, &decoy_texture).unwrap()];
+    let mut views = PlanningViews::new(&mut ordered);
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
     assert_eq!(
         targets.plan_pass(&spec, &mut passes, &mut views),

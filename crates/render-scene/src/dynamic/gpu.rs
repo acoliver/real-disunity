@@ -7,7 +7,7 @@ use textures::OverlayTextureCache;
 
 #[path = "gpu/helpers.rs"]
 mod helpers;
-use helpers::record_overlay_item;
+pub(crate) use helpers::OverlayPipelines;
 mod quad_upload;
 use quad_upload::{DistanceBinding, OverlayUniforms, QuadBytes};
 #[cfg(test)]
@@ -26,8 +26,8 @@ mod test_hooks;
 #[path = "gpu_tests.rs"]
 mod tests;
 
-use std::{cell::OnceCell, ops::Range, sync::Arc};
-use worldrunner_world_simulation::ui::presentation::{UiBlur, UiDrawKind};
+use std::{cell::OnceCell, sync::Arc};
+use worldrunner_world_simulation::ui::presentation::UiDrawKind;
 
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, Queue, RenderPass, Sampler, Texture,
@@ -99,6 +99,7 @@ struct QuadDraw {
     resources: Arc<QuadResources>,
     instance_count: u32,
     clip_rect: Option<[u32; 4]>,
+    stream_slot: Option<usize>,
     material: Option<BindGroup>,
     distance: Option<DistanceBinding>,
     bytes: Option<QuadBytes>,
@@ -478,79 +479,6 @@ impl DynamicGpu {
             draw[slot].record(pass);
         }
     }
-
-    pub(crate) fn overlay_batches(
-        &self,
-    ) -> impl Iterator<Item = (Range<usize>, Option<UiBlur>)> + '_ {
-        self.draws
-            .chunk_by(|a, b| {
-                matches!(
-                    (a.back_buffer, b.back_buffer),
-                    (None, None) | (Some(_), Some(UiDrawKind::BackBufferSlice))
-                )
-            })
-            .scan(0, |start, batch| {
-                let range = *start..*start + batch.len();
-                *start = range.end;
-                let filter = match batch[0].back_buffer {
-                    None => None,
-                    Some(UiDrawKind::BackBuffer(filter)) => Some(filter),
-                    _ => unreachable!("validated back-buffer sequence"),
-                };
-                Some((range, filter))
-            })
-    }
-
-    pub(crate) fn overlay_range(&self) -> Range<usize> {
-        0..self.draws.len()
-    }
-
-    /// Draws the quads into the overlay's pass with its own fixed `pipeline`, or with
-    /// `depth_pipeline` for depth-tested annotations, each draw clipped to its rectangle, or to
-    /// the whole `viewport` without one, and not at all when the rectangle leaves nothing of it.
-    /// Returns the draw calls and instances recorded, all of them and the depth-tested ones.
-    ///
-    /// # Panics
-    /// Panics when the quads were not staged for the overlay, or a depth-tested draw has no
-    /// `depth_pipeline`.
-    pub(crate) fn draw_overlay(
-        &self,
-        pass: &mut RenderPass<'_>,
-        pipeline: &wgpu::RenderPipeline,
-        viewport: [u32; 2],
-        depth_pipeline: Option<&wgpu::RenderPipeline>,
-        range: Range<usize>,
-        #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<
-            &PassWitness<'_>,
-        >,
-    ) -> (crate::draw::DrawCount, crate::draw::DrawCount) {
-        let mut count = crate::draw::DrawCount::default();
-        let mut tested = crate::draw::DrawCount::default();
-        if range.is_empty() {
-            return (count, tested);
-        }
-        pass.set_pipeline(pipeline);
-        let index_buffer = self.indices.as_ref().expect("resident quads have indices");
-        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        for draw in &self.draws[range] {
-            let Some(depth_tested) = record_overlay_item(
-                pass,
-                draw,
-                pipeline,
-                viewport,
-                depth_pipeline,
-                #[cfg(all(feature = "test-support", target_os = "linux"))]
-                witness,
-            ) else {
-                continue;
-            };
-            count.draw(u64::from(draw.instance_count));
-            if depth_tested {
-                tested.draw(u64::from(draw.instance_count));
-            }
-        }
-        (count, tested)
-    }
 }
 
 fn prepare_dynamic_texture<'a>(
@@ -691,6 +619,10 @@ fn compatible(a: &DynamicQuad, b: &DynamicQuad) -> bool {
         && a.depth_test == b.depth_test
         && a.clip_rect == b.clip_rect
         && a.texture == b.texture
+        && a.stream_slot == b.stream_slot
+        && (a.stream_slot.is_none()
+            || (a.gamma.to_bits() == b.gamma.to_bits()
+                && a.desaturation.to_bits() == b.desaturation.to_bits()))
         && a.corners == b.corners
         && a.triangle_uv == b.triangle_uv
         && a.corner_colors == b.corner_colors

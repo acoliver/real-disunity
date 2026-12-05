@@ -33,8 +33,8 @@ pub(crate) mod validation;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use gpu::StandInProvenance;
 pub(crate) use gpu::{
-    DynamicBindings, DynamicGpu, OverlayImages, OverlayStaging, QuadTarget, SceneStaging,
-    StreamResidency,
+    DynamicBindings, DynamicGpu, OverlayImages, OverlayPipelines, OverlayStaging, QuadTarget,
+    SceneStaging, StreamResidency,
 };
 
 pub(crate) use unlit::UnlitRuntime;

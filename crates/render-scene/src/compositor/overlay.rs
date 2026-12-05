@@ -2,6 +2,7 @@
 mod back_buffer;
 
 use crate::draw::{DrawCount, SceneGpu, overlay::OverlayGpu, pass_statistics::PassCounter};
+use crate::dynamic::OverlayPipelines;
 use back_buffer::BackBuffer;
 use std::ops::Range;
 use std::rc::Rc;
@@ -16,6 +17,7 @@ struct Pipelines {
     format: wgpu::TextureFormat,
     always: wgpu::RenderPipeline,
     tested: Option<wgpu::RenderPipeline>,
+    stream: Option<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
 }
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -73,7 +75,22 @@ impl super::FrameRenderer {
                 format,
                 always: build(false),
                 tested: geometry.depth_test.then(|| build(true)),
+                stream: None,
             });
+        }
+        let pipelines = self
+            .overlay
+            .pipeline
+            .as_mut()
+            .expect("prepared overlay pipelines");
+        if let Some(layout) = &geometry.stream_layout
+            && pipelines
+                .stream
+                .as_ref()
+                .is_none_or(|(old, _)| old != layout)
+        {
+            let stream = crate::renderer::overlay::build_stream(device, format, size, layout);
+            pipelines.stream = Some((layout.clone(), stream));
         }
         self.overlay.prepare_back_buffer(device);
     }
@@ -259,9 +276,12 @@ impl OverlayStage {
         };
         let counts = geometry.geometry.draw_overlay(
             &mut pass,
-            pipeline,
+            OverlayPipelines {
+                ordinary: pipeline,
+                depth: pipelines.tested.as_ref(),
+                stream: pipelines.stream.as_ref().map(|(_, pipeline)| pipeline),
+            },
             pipelines.size,
-            pipelines.tested.as_ref(),
             range,
             #[cfg(all(feature = "test-support", target_os = "linux"))]
             witness.as_ref(),

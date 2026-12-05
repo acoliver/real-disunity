@@ -14,6 +14,7 @@ pub(crate) struct OverlayGpu {
     pub geometry: DynamicGpu,
     pub depth_test: bool,
     pub layout: wgpu::BindGroupLayout,
+    pub stream_layout: Option<wgpu::BindGroupLayout>,
     source: Arc<UiOverlay>,
     targets: Vec<UiTarget>,
     layers: Option<wgpu::Texture>,
@@ -30,16 +31,6 @@ impl SceneGpu {
         overlay: &Arc<UiOverlay>,
         targets: &[UiTarget],
     ) -> Result<(), DynamicError> {
-        if let Some(index) = overlay
-            .quads
-            .iter()
-            .position(|quad| quad.stream_slot.is_some())
-        {
-            return Err(DynamicError::InvalidQuad {
-                index,
-                field: "stream GPU staging is not implemented",
-            });
-        }
         let layers = self.overlay.as_ref().and_then(|gpu| gpu.layers.clone());
         self.install_overlay(device, authority, overlay, targets, layers)
     }
@@ -133,9 +124,15 @@ impl SceneGpu {
             },
             &ordered,
         )?;
+        let stream_layout = if overlay.streams.is_empty() {
+            None
+        } else {
+            Some(residency.layout().expect("staged stream layout").clone())
+        };
         self.overlay = Some(Rc::new(OverlayGpu {
             geometry,
             layout,
+            stream_layout,
             depth_test: overlay.needs_depth(),
             source: overlay.clone(),
             targets: targets.to_vec(),

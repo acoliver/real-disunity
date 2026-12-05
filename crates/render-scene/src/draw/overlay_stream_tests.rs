@@ -42,7 +42,7 @@ fn install(f: &mut Fixture, overlay: UiOverlay) -> Result<GpuWork, DynamicError>
     let work = measure(|| {
         result = f
             .scene
-            .install_overlay(&f.device, &f.authority, &Arc::new(overlay), &[], None);
+            .set_ui_overlay(&f.device, &f.authority, &Arc::new(overlay), &[]);
     });
     if result.is_err() {
         assert_eq!(work, GpuWork::default());
@@ -134,7 +134,7 @@ fn invalid_publications_leave_snapshot_and_work_unchanged() {
     let work = measure(|| {
         assert!(
             f.scene
-                .install_overlay(&f.device, &wrong, &Arc::new(picture(2)), &[], None)
+                .set_ui_overlay(&f.device, &wrong, &Arc::new(picture(2)), &[])
                 .is_err()
         );
     });

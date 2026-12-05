@@ -37,7 +37,7 @@ struct StreamSlot {
 #[derive(Debug)]
 pub(super) struct StreamPlaneSet {
     textures: [gpu::Texture; 3],
-    _group: gpu::BindGroup,
+    pub(super) group: gpu::BindGroup,
 }
 
 #[derive(Debug)]
@@ -76,6 +76,10 @@ impl StreamResidency {
             return Err(DynamicError::StreamImagesAuthority);
         }
         Ok(authority.check_device()?)
+    }
+
+    pub(crate) fn layout(&self) -> Option<&gpu::BindGroupLayout> {
+        self.bindings.as_ref().map(|bindings| &bindings.layout)
     }
 
     pub(crate) fn has_slots(&self) -> bool {
@@ -344,10 +348,7 @@ impl PlaneBindings {
         });
         #[cfg(all(test, feature = "test-support"))]
         super::super::gpu_work::observe(|work| work.plane_allocations += 3);
-        StreamPlaneSet {
-            textures,
-            _group: group,
-        }
+        StreamPlaneSet { textures, group }
     }
 }
 

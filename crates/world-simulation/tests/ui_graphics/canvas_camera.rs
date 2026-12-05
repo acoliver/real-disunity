@@ -1,16 +1,32 @@
 use super::*;
 
 #[test]
-fn camera_canvas_draws_name_the_camera_and_overlay_draws_do_not() {
+fn camera_canvas_draws_name_the_only_camera_and_overlay_draws_do_not() {
+    assert_presented_camera(false);
+}
+
+#[test]
+fn camera_canvas_draws_name_the_second_camera_on_the_same_object() {
+    assert_presented_camera(true);
+}
+
+fn assert_presented_camera(two_cameras: bool) {
     use worldrunner_world_simulation::ui::{
         contribution::extract_ui, presentation::UiPresentation,
     };
 
     let (mut world, overlay) = canvas_world(CanvasMode::ScreenSpaceOverlay);
     let camera_object = world.create_object(ObjectDesc::default()).unwrap();
-    let camera = world
+    let first = world
         .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
         .unwrap();
+    let camera = if two_cameras {
+        world
+            .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
+            .unwrap()
+    } else {
+        first
+    };
     let root = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
@@ -20,7 +36,7 @@ fn camera_canvas_draws_name_the_camera_and_overlay_draws_do_not() {
             root,
             ComponentDesc::Canvas(Canvas {
                 mode: CanvasMode::ScreenSpaceCamera {
-                    camera: camera_object,
+                    camera: world.component(camera).unwrap().object,
                     orthographic_size: 3.,
                     plane_distance: 10.,
                 },

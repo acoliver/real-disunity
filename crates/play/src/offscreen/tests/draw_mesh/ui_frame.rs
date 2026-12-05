@@ -15,7 +15,9 @@ use worldrunner_world_simulation::ui::{
     contribution::extract_ui,
     presentation::{UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
 };
-use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace};
+use worldrunner_world_simulation::{
+    ComponentDesc, ComponentHandle, ObjectDesc, ObjectHandle, ParentSpace, presentation::Camera,
+};
 
 use super::super::super::flush::FlushOutcome;
 use super::super::super::kernels::PlayerKernels;
@@ -662,4 +664,84 @@ fn camera_spans_with_two_ui_draws_for_one_camera_are_refused() {
     let error = rejected_camera_placement(&[-1, 1]);
     assert!(error.contains("ambiguous UI placement"), "{error}");
     assert!(error.contains("host work 0 and 1"), "{error}");
+}
+
+fn canvas_with_two_cameras() -> (World, [ComponentHandle; 2], UiPresentation) {
+    let mut world = world();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let cameras = std::array::from_fn(|_| {
+        world
+            .add_component(owner, ComponentDesc::Camera(Camera::default()))
+            .unwrap()
+    });
+    let red = flat(&mut world, [1., 0., 0., 1.]);
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
+        .unwrap();
+    let mode = CanvasMode::ScreenSpaceCamera {
+        camera: world.component(cameras[1]).unwrap().object,
+        orthographic_size: 4.,
+        plane_distance: 10.,
+    };
+    world
+        .add_component(
+            root,
+            ComponentDesc::Canvas(Canvas {
+                mode,
+                ..Canvas::default()
+            }),
+        )
+        .unwrap();
+    ui_element(
+        &mut world,
+        root,
+        vec![canvas_renderer(square(4.), Some(red))],
+    );
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let extracted = extract_ui(&world, &fonts, [SIDE, SIDE]).unwrap();
+    (world, cameras, UiPresentation::from_plan(&extracted))
+}
+
+#[test]
+fn shared_object_camera_ui_request_from_the_assigned_camera_places_the_canvas() {
+    let (mut world, [_, camera], plan) = canvas_with_two_cameras();
+    world
+        .record_offscreen(OffscreenWork::DrawCameraUi { camera, subset: 1 })
+        .unwrap();
+    let layers = plan.layers([SIDE, SIDE], LIMIT);
+    assert_eq!(layers.runs.len(), 1);
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    assert!(
+        atlas.is(layers.runs[0].atlas, RED),
+        "the assigned camera places the canvas"
+    );
+    assert!(atlas.outcome.report.failures.is_empty());
+}
+
+#[test]
+fn shared_object_camera_ui_request_from_the_first_camera_leaves_the_canvas_missing() {
+    let (mut world, [first, assigned], plan) = canvas_with_two_cameras();
+    world
+        .record_offscreen(OffscreenWork::DrawCameraUi {
+            camera: first,
+            subset: 1,
+        })
+        .unwrap();
+    let (frame, snapshot, _) = joined(&mut world, &plan, &plan.layers([SIDE, SIDE], LIMIT));
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let work = crate::offscreen::FrameWork {
+        snapshot: &snapshot,
+        ui: Some(&frame),
+        batch: crate::offscreen::UiBatch::Whole,
+    };
+    let error = match host.flush_work(work, &frame.assets(&stored([]))) {
+        Ok(_) => panic!("the first camera cannot place the second camera's canvas"),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        error.contains(&format!("missing UI placement for camera {assigned:?}")),
+        "{error}"
+    );
 }

@@ -41,6 +41,9 @@ pub(crate) fn validate_quad(
     if !(0.0..=1.0).contains(&quad.desaturation) {
         return Err(invalid("desaturation"));
     }
+    if !quad.gamma.is_finite() || quad.gamma <= 0.0 {
+        return Err(invalid("gamma"));
+    }
     if !quad.position.into_iter().all(f32::is_finite) {
         return Err(invalid("position"));
     }

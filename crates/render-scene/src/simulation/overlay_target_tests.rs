@@ -16,6 +16,7 @@ fn draw(texture: UiTexture) -> UiDraw {
         uv_rect: [0.1, 0.2, 0.6, 0.9],
         color: [1.; 4],
         desaturation: 0.,
+        gamma: 1.0,
         corner_colors: None,
         extra_uv: Default::default(),
         distance_field: None,

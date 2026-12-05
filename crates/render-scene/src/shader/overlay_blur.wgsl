@@ -13,5 +13,9 @@ fn fs_ui_blur(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     let coverage = textureSample(albedo_texture, material_sampler, input.uv).a;
     let tinted = background * input.tint.rgb;
     let luminance = dot(tinted, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return vec4<f32>(mix(tinted, vec3<f32>(luminance), ui_distance.desaturation), coverage * input.tint.a);
+    var colour = mix(tinted, vec3<f32>(luminance), ui_distance.desaturation);
+    if ui_distance.gamma != 1.0 {
+        colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(ui_distance.gamma));
+    }
+    return vec4<f32>(colour, coverage * input.tint.a);
 }

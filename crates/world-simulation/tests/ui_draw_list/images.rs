@@ -18,6 +18,7 @@ fn frame(mode: UiSliceMode, flip: UiFlip) -> UiNineSlice {
         color: [1.; 4],
         flip,
         desaturation: 0.,
+        gamma: 1.0,
     }
 }
 
@@ -202,6 +203,7 @@ fn image_and_nine_slice_desaturation_are_captured_per_draw() {
         UiRect::new(0., 0., 16., 12.),
         UiImageOptions {
             desaturation: 0.5,
+            gamma: 1.0,
             ..UiImageOptions::default()
         },
     )
@@ -232,6 +234,7 @@ fn invalid_desaturation_is_rejected() {
             UiRect::new(0., 0., 16., 12.),
             UiImageOptions {
                 desaturation: 1.01,
+                gamma: 1.0,
                 ..UiImageOptions::default()
             },
         ),
@@ -243,6 +246,41 @@ fn invalid_desaturation_is_rejected() {
         list.nine_slice(image(), UiRect::new(0., 0., 16., 12.), style),
         Err(UiError::InvalidDesaturation)
     );
+}
+
+#[test]
+fn image_gamma_is_captured_and_invalid_values_are_rejected() {
+    let fonts = fonts();
+    for gamma in [1.0, 1.7] {
+        let mut list = list(&fonts);
+        list.image(
+            image(),
+            UiRect::new(0., 0., 16., 12.),
+            UiImageOptions {
+                gamma,
+                ..UiImageOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            list.finish().unwrap().draws[0].gamma.to_bits(),
+            gamma.to_bits()
+        );
+    }
+    for gamma in [f32::NAN, f32::INFINITY, 0.0, -0.1] {
+        let mut list = list(&fonts);
+        assert_eq!(
+            list.image(
+                image(),
+                UiRect::new(0., 0., 16., 12.),
+                UiImageOptions {
+                    gamma,
+                    ..UiImageOptions::default()
+                },
+            ),
+            Err(UiError::InvalidGamma)
+        );
+    }
 }
 
 #[test]

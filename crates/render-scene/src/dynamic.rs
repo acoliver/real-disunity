@@ -63,6 +63,8 @@ pub struct DynamicQuad {
     pub tint: [f32; 4],
     /// Overlay-only blend from sampled colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite exponent applied after tint and desaturation.
+    pub gamma: f32,
     /// Only back-buffer draws and their mask slices carry a special overlay kind.
     pub back_buffer: Option<worldrunner_world_simulation::ui::presentation::UiDrawKind>,
     /// Overlay-only linear straight-alpha corner multipliers in BL/BR/TR/TL order.
@@ -96,6 +98,7 @@ impl Default for DynamicQuad {
             uv_rect: [0.0, 0.0, 1.0, 1.0],
             tint: [1.0; 4],
             desaturation: 0.,
+            gamma: 1.0,
             back_buffer: None,
             corner_colors: None,
             distance_field: None,

@@ -5,7 +5,7 @@
 use std::{collections::BTreeSet, ops::RangeInclusive, path::PathBuf};
 
 use worldrunner_unity_serialized::{
-    ClassId, SerializedError,
+    SerializedError,
     shader::Shader,
     shader_parameters::{VariantParameters, read_bind_channels, read_parameters},
     shader_program::{BindChannels, Program},
@@ -16,10 +16,8 @@ use worldrunner_unity_serialized::{
 };
 
 use crate::{
-    PlayerError,
-    player_objects::{OpenFile, load_shader, shader_platforms},
-    player_parameters::shader_programs,
-    player_shaders::VulkanCensus,
+    PlayerError, player_objects::load_shader, player_parameters::shader_programs,
+    player_shaders::visit_vulkan_shaders,
 };
 
 /// A stage module of a variant, as SPIR-V words, with the slot of its stage in the program
@@ -159,25 +157,9 @@ pub fn walk_variants(
     paths: &[PathBuf],
     visit: &mut impl FnMut(Event<'_>),
 ) -> Result<(), PlayerError> {
-    let mut census = VulkanCensus::default();
-    for path in paths {
-        let mut open = OpenFile::open(path)?;
-        let shaders: Vec<i64> = open
-            .file
-            .objects()
-            .iter()
-            .filter(|object| object.class_id == ClassId::SHADER)
-            .map(|object| object.path_id)
-            .collect();
-        for path_id in shaders {
-            let platforms = shader_platforms(&mut open, path_id)?;
-            let Some(platform) = census.platform(&platforms) else {
-                continue;
-            };
-            let (shader, kind, chunks) = load_shader(&mut open, path_id, platform)?;
-            visit(Event::Shader(&shader));
-            walk_platform(&shader, kind, &chunks, visit).map_err(|source| open.error(source))?;
-        }
-    }
-    census.finish()
+    visit_vulkan_shaders(paths, &mut |open, path_id, platform| {
+        let (shader, kind, chunks) = load_shader(open, path_id, platform)?;
+        visit(Event::Shader(&shader));
+        walk_platform(&shader, kind, &chunks, visit).map_err(|source| open.error(source))
+    })
 }

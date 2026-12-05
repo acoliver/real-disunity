@@ -6,9 +6,9 @@ namespace UnityEngine.Rendering;
 /// <list type="bullet">
 /// <item>A list made by <c>CreateRendererList</c> accepts a draw whose material's render queue is inside the list's queue range
 /// (bounds included), whose draw range shares a bit with the list's rendering layer mask, and whose draw range does not cast
-/// shadows only.</item>
+/// shadows only. The host then tests the draw range's layer against the list and camera masks.</item>
 /// <item>A list made by <c>CreateShadowRendererList</c> accepts a draw whose draw range casts shadows (any mode but off). The
-/// light's rendering layer mask is not known here, so the layer test of a shadow list does not apply to batches.</item>
+/// light's rendering layer mask is not known here. The host tests the draw range's layer against the camera mask.</item>
 /// </list>
 /// Every list of a camera asks the same draws, so a draw is recorded once for each list that accepts it. The draw's pass tags are
 /// the list's: the pass names of the drawing settings, or <c>ShadowCaster</c> for a shadow list.
@@ -40,11 +40,11 @@ internal sealed class BatchListDraws
     }
 
     /// <summary>Records each accepted draw in the order the callbacks wrote them. Called when the buffer that draws the list runs.</summary>
-    internal void Record()
+    internal void Record(ulong list)
     {
         foreach (var draw in _draws)
         {
-            if (_accepts(draw)) WorldGraphics.RecordDrawBatch(draw, _tags);
+            if (_accepts(draw)) WorldGraphics.RecordDrawBatch(draw, _tags, list);
         }
     }
 }

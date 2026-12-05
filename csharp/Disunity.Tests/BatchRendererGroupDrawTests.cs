@@ -23,6 +23,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         public BatchMeshID Mesh;
         public ShadowCastingMode Shadows = ShadowCastingMode.On;
         public uint RangeLayers = uint.MaxValue;
+        public byte Layer;
         public int Calls;
         public Plane[] SeenPlanes = [];
         public BatchCullingViewType SeenView;
@@ -53,7 +54,7 @@ internal static unsafe class BatchRendererGroupDrawTests
             result->drawRanges[0] = new BatchDrawRange
             {
                 drawCommandsType = BatchDrawCommandType.Direct, drawCommandsBegin = 0, drawCommandsCount = (uint)Runs.Length,
-                filterSettings = new BatchFilterSettings { renderingLayerMask = RangeLayers, shadowCastingMode = Shadows },
+                filterSettings = new BatchFilterSettings { renderingLayerMask = RangeLayers, shadowCastingMode = Shadows, layer = Layer },
             };
             return default;
         }
@@ -84,7 +85,7 @@ internal static unsafe class BatchRendererGroupDrawTests
 
         public string Line(int material, string visible, string tags) =>
             $"DrawMeshBatch mesh={Mesh.RendererIdentity} material={Materials[material].WorldLink.Id} submesh=0 pass=-1 buffer={Buffer.WorldLink.Id} window=0+256 "
-            + $"metadata=[{Metadata}] visible=[{visible}] tags=[{tags}]";
+            + $"metadata=[{Metadata}] visible=[{visible}] tags=[{tags}] layer={Emitter.Layer}";
 
         public void Dispose()
         {
@@ -100,6 +101,8 @@ internal static unsafe class BatchRendererGroupDrawTests
         {
             TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags();
             Console.WriteLine("PASS: a callback that emits two draw commands gives two batch draws with the visible indexes of each and the list's pass tags");
+            ADrawRangeLayerReachesTheNativeRecord();
+            Console.WriteLine("PASS: a draw range on layer 17 records layer 17 in native offscreen work");
             ACallbackThatEmitsNothingGivesNoDraw();
             Console.WriteLine("PASS: a callback that emits nothing, and a disposed group, give no batch draw");
             TheCallbackSeesTheCamerasCullingPlanes();
@@ -173,6 +176,21 @@ internal static unsafe class BatchRendererGroupDrawTests
             new[] { group.Line(0, "5,1,2", "UniversalForward,SRPDefaultUnlit"), group.Line(0, "7", "UniversalForward,SRPDefaultUnlit") }, drawn,
             "one batch draw for each command, in the callback's order");
         Expect.Equal(1, group.Emitter.Calls, "the callback ran once, for the cull");
+    }
+
+    private static void ADrawRangeLayerReachesTheNativeRecord()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [5];
+        group.Emitter.Layer = 17;
+        CommandWireReader.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward");
+        var record = DrawAll(context, list).Single();
+        Expect.That(record.EndsWith(" layer=17", StringComparison.Ordinal), $"the native batch must carry layer 17: {record}");
     }
 
     private static void ACallbackThatEmitsNothingGivesNoDraw()

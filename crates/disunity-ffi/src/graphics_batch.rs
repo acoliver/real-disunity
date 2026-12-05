@@ -24,6 +24,8 @@ pub struct DisunityDrawBatch {
     pub names_len: u32,
     pub visible_count: u32,
     pub tags_len: u32,
+    pub layer: u32,
+    pub list: u64,
 }
 
 /// The pointers of a call, which `count` elements each must be readable for.
@@ -147,6 +149,8 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_batch(
                 metadata: metadata(&lists, batch.metadata_count)?,
                 visible: lists.visible.to_vec(),
                 pass_tags,
+                layer: batch.layer,
+                list: batch.list,
             },
         })?;
         Ok(())

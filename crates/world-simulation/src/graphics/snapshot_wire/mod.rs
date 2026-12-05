@@ -33,7 +33,7 @@ use codec::{Reader, Wire, Writer};
 /// `skinned_not_drawn`, the count of skinned renderers the sets leave out. Version 20 added work kind 23,
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
 /// Version 23 added each renderer's rendering-layer mask.
-pub const WIRE_VERSION: u32 = 24;
+pub const WIRE_VERSION: u32 = 25;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

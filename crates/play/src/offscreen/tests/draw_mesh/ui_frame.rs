@@ -69,6 +69,7 @@ pub(in crate::offscreen::tests) fn quad(
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
         desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),

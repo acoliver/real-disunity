@@ -1,15 +1,18 @@
 //! A player scene's render settings as the scene plan's environment: the ambient light, the
 //! reflection and the cubemaps they name, planned as scene assets with their pixels named in place.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value, json};
 use worldrunner_unity_import::{plan::ScenePlan, player_plan::plan_player_scene};
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 const TYPES: [ClassId; 4] = [
@@ -28,53 +31,6 @@ const PROBE: [f32; 27] = [
 /// run so a plan that points at the wrong bytes is seen.
 const CUSTOM: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
 const BAKED: [u8; 8] = [90, 91, 92, 93, 94, 95, 96, 97];
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// The size, `TextureFormat`, mip levels and byte size of the faces of a cube.
 #[derive(Clone, Copy)]
@@ -178,20 +134,22 @@ fn root(dir: &Path, extra: Vec<ObjectData>, externals: &[&str]) {
         w.finish()
     };
     let mut objects = vec![
-        object(2, ClassId::GAME_OBJECT, game_object),
-        object(3, ClassId::TRANSFORM, transform),
+        object(&TYPES, 2, ClassId::GAME_OBJECT, game_object),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform),
     ];
     objects.extend(extra);
-    write_file(dir, "level0", objects, externals);
+    write_file(dir, "level0", &TYPES, None, objects, externals);
 }
 
 fn write_shared_assets(dir: &Path) {
     write_file(
         dir,
         "sharedassets0.assets",
+        &TYPES,
+        None,
         vec![
-            object(30, ClassId::CUBEMAP, cube("Baked", 6, &BAKED)),
-            object(31, ClassId::CUBEMAP, cube("Flat", 1, &BAKED)),
+            object(&TYPES, 30, ClassId::CUBEMAP, cube("Baked", 6, &BAKED)),
+            object(&TYPES, 31, ClassId::CUBEMAP, cube("Flat", 1, &BAKED)),
         ],
         &[],
     );
@@ -201,9 +159,14 @@ fn write_shared_assets(dir: &Path) {
 /// assets.
 fn planned(render: Option<Vec<u8>>) -> (tempfile::TempDir, ScenePlan) {
     let dir = tempfile::tempdir().unwrap();
-    let mut extra = vec![object(20, ClassId::CUBEMAP, cube("Custom", 6, &CUSTOM))];
+    let mut extra = vec![object(
+        &TYPES,
+        20,
+        ClassId::CUBEMAP,
+        cube("Custom", 6, &CUSTOM),
+    )];
     if let Some(render) = render {
-        extra.push(object(21, ClassId::RENDER_SETTINGS, render));
+        extra.push(object(&TYPES, 21, ClassId::RENDER_SETTINGS, render));
     }
     root(dir.path(), extra, &["sharedassets0.assets"]);
     write_shared_assets(dir.path());
@@ -281,6 +244,7 @@ fn planned_bc6h(sky: &[u8]) -> (tempfile::TempDir, ScenePlan) {
     root(
         dir.path(),
         vec![object(
+            &TYPES,
             21,
             ClassId::RENDER_SETTINGS,
             settings(0, ptr(0, 0), ptr(1, 32)),
@@ -290,7 +254,10 @@ fn planned_bc6h(sky: &[u8]) -> (tempfile::TempDir, ScenePlan) {
     write_file(
         dir.path(),
         "sharedassets0.assets",
+        &TYPES,
+        None,
         vec![object(
+            &TYPES,
             32,
             ClassId::CUBEMAP,
             cube_of("Sky", 6, BC6H_8X8, sky),

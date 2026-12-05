@@ -1,7 +1,7 @@
 use std::{fs, time::Duration};
 
 use sha2::{Digest, Sha256};
-use worldrunner_texture::video::VideoStream;
+use worldrunner_texture::video::{VideoError, VideoFrame, VideoRgba8Converter, VideoStream};
 
 const FRAME_HASHES: [[&str; 3]; 30] = [
     [
@@ -181,6 +181,9 @@ fn decodes_every_i420_plane_exactly() {
         ] {
             assert_eq!(format!("{:x}", Sha256::digest(plane)), expected);
         }
+        if index == FRAME_HASHES.len() - 1 {
+            stream.wait_for_next_frame().expect("decoder finished");
+        }
         assert_eq!(stream.is_finished(), index == FRAME_HASHES.len() - 1);
     }
     assert!(stream.is_finished());
@@ -239,5 +242,107 @@ fn truncated_packet_is_reported_as_an_error() {
         }
     }
     let error = error.expect("truncated packet error");
-    assert!(error.to_string().contains("truncated"));
+    assert!(matches!(error, VideoError::Ivf(message) if message.contains("truncated")));
+}
+
+#[test]
+fn converts_neutral_and_red_samples_to_rgba8() {
+    let neutral = VideoFrame {
+        index: 0,
+        pts: Duration::ZERO,
+        y: vec![128],
+        u: vec![128],
+        v: vec![128],
+        width: 1,
+        height: 1,
+    };
+    let mut rgba = [0; 4];
+    neutral.write_rgba8(&VideoRgba8Converter::new(1.0), &mut rgba);
+    assert!(rgba[..3].iter().all(|channel| channel.abs_diff(128) <= 1));
+    neutral.write_rgba8(&VideoRgba8Converter::new(1.7_f32 / 2.2_f32), &mut rgba);
+    assert!(rgba[..3].iter().all(|channel| channel.abs_diff(150) <= 1));
+
+    let red = VideoFrame {
+        y: vec![76],
+        u: vec![85],
+        v: vec![255],
+        ..neutral
+    };
+    red.write_rgba8(&VideoRgba8Converter::new(1.0), &mut rgba);
+    assert!(rgba[0] >= 250);
+    assert!(rgba[1] <= 2);
+    assert!(rgba[2] <= 2);
+    assert_eq!(rgba[3], 255);
+}
+
+#[test]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn converter_table_tracks_direct_power_reference() {
+    let converter = VideoRgba8Converter::new(0.7727);
+    for sample in 0..=255 {
+        let value = f32::from(sample) / 255.0;
+        let frame = VideoFrame {
+            index: 0,
+            pts: Duration::ZERO,
+            y: vec![sample],
+            u: vec![128],
+            v: vec![128],
+            width: 1,
+            height: 1,
+        };
+        let mut rgba = [0; 4];
+        frame.write_rgba8(&converter, &mut rgba);
+        let cb = 128.0 / 255.0 - 0.5;
+        let cr = 128.0 / 255.0 - 0.5;
+        for (channel, linear) in [
+            (0, value + 1.402 * cr),
+            (1, value - 0.714 * cr - 0.344 * cb),
+            (2, value + 1.772 * cb),
+        ] {
+            let expected = (linear.clamp(0.0, 1.0).powf(0.7727) * 255.0).round() as u8;
+            assert!(
+                rgba[channel].abs_diff(expected) <= 1,
+                "sample {sample}, channel {channel}"
+            );
+        }
+    }
+}
+
+#[test]
+fn oversized_frame_payload_is_reported_as_ivf_error() {
+    let mut fixture = fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/testsrc2-96x64.ivf"
+    ))
+    .unwrap();
+    fixture[32..36].copy_from_slice(&(16 * 1024 * 1024_u32 + 1).to_le_bytes());
+    let oversized = tempfile::NamedTempFile::new().expect("temporary IVF file");
+    fs::write(oversized.path(), fixture).expect("write oversized IVF");
+    let mut stream = VideoStream::open(oversized.path()).expect("read IVF header");
+    let error = match stream.frame_at(Duration::MAX) {
+        Err(error) => error,
+        Ok(_) => stream
+            .wait_for_next_frame()
+            .expect_err("oversized payload error"),
+    };
+    assert!(matches!(error, VideoError::Ivf(_)));
+}
+
+#[test]
+#[ignore = "manual CPU throughput measurement"]
+fn measures_full_hd_rgba_conversion() {
+    let frame = VideoFrame {
+        index: 0,
+        pts: Duration::ZERO,
+        y: vec![128; 2560 * 1440],
+        u: vec![128; 1280 * 720],
+        v: vec![128; 1280 * 720],
+        width: 2560,
+        height: 1440,
+    };
+    let converter = VideoRgba8Converter::new(0.7727);
+    let mut rgba = vec![0; 2560 * 1440 * 4];
+    let start = std::time::Instant::now();
+    frame.write_rgba8(&converter, &mut rgba);
+    eprintln!("write_rgba8 elapsed: {:?}", start.elapsed());
 }

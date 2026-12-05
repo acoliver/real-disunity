@@ -1,6 +1,7 @@
 use std::{
     collections::VecDeque,
-    fs,
+    fs::File,
+    io::{BufReader, Read},
     path::Path,
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
@@ -8,9 +9,13 @@ use std::{
 };
 
 use thiserror::Error;
-use vp8_decoder::{Decoder, ivf::IvfReader};
+use vp8_decoder::Decoder;
 
 const DECODE_QUEUE_SIZE: usize = 4;
+const IVF_HEADER_SIZE: usize = 32;
+const IVF_FRAME_HEADER_SIZE: usize = 12;
+const MAX_FRAME_PAYLOAD_SIZE: usize = 16 * 1024 * 1024;
+const COLOR_LUT_SIZE: usize = 4096;
 
 #[derive(Debug, Error)]
 pub enum VideoError {
@@ -41,6 +46,64 @@ pub struct VideoFrame {
     pub height: u32,
 }
 
+/// Converts decoded YUV frames to display-ready RGBA8 pixels.
+pub struct VideoRgba8Converter {
+    table: Box<[f32; COLOR_LUT_SIZE]>,
+}
+
+impl VideoRgba8Converter {
+    /// Builds a transfer table for the caller-selected display exponent.
+    #[must_use]
+    pub fn new(exponent: f32) -> Self {
+        let table = Box::new(std::array::from_fn(|index| {
+            (f32::from(u16::try_from(index).expect("lookup index fits u16"))
+                / f32::from(u16::try_from(COLOR_LUT_SIZE - 1).expect("lookup size fits u16")))
+            .powf(exponent)
+        }));
+        Self { table }
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn apply(&self, value: f32) -> u8 {
+        let position = value.clamp(0.0, 1.0)
+            * f32::from(u16::try_from(COLOR_LUT_SIZE - 1).expect("lookup size fits u16"));
+        let lower = position.floor() as usize;
+        let upper = (lower + 1).min(COLOR_LUT_SIZE - 1);
+        let fraction = position - f32::from(u16::try_from(lower).expect("lookup index fits u16"));
+        let value = self.table[lower] + (self.table[upper] - self.table[lower]) * fraction;
+        (value * 255.0).round() as u8
+    }
+}
+
+impl VideoFrame {
+    /// Writes full-range BT.601 pixels as RGBA8 using the caller's converter.
+    /// The caller picks the exponent; a value of 1 writes the decoded RGB as is.
+    pub fn write_rgba8(&self, converter: &VideoRgba8Converter, out: &mut [u8]) {
+        let width = usize::try_from(self.width).expect("frame width fits usize");
+        let height = usize::try_from(self.height).expect("frame height fits usize");
+        assert_eq!(
+            out.len(),
+            width * height * 4,
+            "RGBA output must be width * height * 4 bytes"
+        );
+        let chroma_width = width.div_ceil(2);
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = y * width + x;
+                let chroma = (y / 2) * chroma_width + x / 2;
+                let yn = f32::from(self.y[pixel]) / 255.0;
+                let cb = f32::from(self.u[chroma]) / 255.0 - 0.5;
+                let cr = f32::from(self.v[chroma]) / 255.0 - 0.5;
+                let output = pixel * 4;
+                out[output] = converter.apply(yn + 1.402 * cr);
+                out[output + 1] = converter.apply(yn - 0.714 * cr - 0.344 * cb);
+                out[output + 2] = converter.apply(yn + 1.772 * cb);
+                out[output + 3] = 255;
+            }
+        }
+    }
+}
+
 enum DecodeMessage {
     Frame(VideoFrame),
     Finished(Option<u32>),
@@ -64,30 +127,45 @@ pub struct VideoStream {
 
 impl VideoStream {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, VideoError> {
-        Self::from_bytes(fs::read(path)?)
-    }
-
-    fn from_bytes(bytes: Vec<u8>) -> Result<Self, VideoError> {
-        let reader = IvfReader::new(&bytes).map_err(|error| VideoError::Ivf(error.to_string()))?;
-        let header = reader.header();
-        if header.fourcc != *b"VP80" {
-            return Err(VideoError::UnsupportedCodec(header.fourcc));
+        let file = File::open(path)?;
+        let mut reader = BufReader::new(file);
+        let mut header = [0; IVF_HEADER_SIZE];
+        reader.read_exact(&mut header).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                VideoError::Ivf("truncated IVF header".to_owned())
+            } else {
+                VideoError::Io(error)
+            }
+        })?;
+        if &header[..4] != b"DKIF" {
+            return Err(VideoError::Ivf("no DKIF signature".to_owned()));
         }
-        if header.width == 0
-            || header.height == 0
-            || header.timebase.0 == 0
-            || header.timebase.1 == 0
+        if u16::from_le_bytes([header[4], header[5]]) != 0
+            || u16::from_le_bytes([header[6], header[7]]) != 32
         {
+            return Err(VideoError::Ivf("unsupported IVF header".to_owned()));
+        }
+        let fourcc = [header[8], header[9], header[10], header[11]];
+        if fourcc != *b"VP80" {
+            return Err(VideoError::UnsupportedCodec(fourcc));
+        }
+        let width = u16::from_le_bytes([header[12], header[13]]);
+        let height = u16::from_le_bytes([header[14], header[15]]);
+        let timebase_denominator = u32::from_le_bytes(header[16..20].try_into().unwrap());
+        let timebase_numerator = u32::from_le_bytes(header[20..24].try_into().unwrap());
+        if width == 0 || height == 0 || timebase_numerator == 0 || timebase_denominator == 0 {
             return Err(VideoError::InvalidHeader);
         }
-        let width = u32::from(header.width);
-        let height = u32::from(header.height);
-        let frame_count = header.frame_count;
-        let frame_rate = f64::from(header.timebase.1) / f64::from(header.timebase.0);
+        let width = u32::from(width);
+        let height = u32::from(height);
+        let frame_count = u32::from_le_bytes(header[24..28].try_into().unwrap());
+        let frame_rate = f64::from(timebase_denominator) / f64::from(timebase_numerator);
         let (sender, receiver) = mpsc::sync_channel(DECODE_QUEUE_SIZE);
         let worker = thread::Builder::new()
             .name("vp8-video-decode".to_owned())
-            .spawn(move || decode_frames(&bytes, &sender))?;
+            .spawn(move || {
+                decode_frames(reader, timebase_numerator, timebase_denominator, &sender);
+            })?;
         Ok(Self {
             width,
             height,
@@ -216,23 +294,52 @@ impl Drop for VideoStream {
     }
 }
 
-fn decode_frames(bytes: &[u8], sender: &SyncSender<DecodeMessage>) {
-    let message = match decode_ivf(bytes, sender) {
+fn decode_frames(
+    reader: BufReader<File>,
+    numerator: u32,
+    denominator: u32,
+    sender: &SyncSender<DecodeMessage>,
+) {
+    let message = match decode_ivf(reader, numerator, denominator, sender) {
         Ok(last_frame_index) => DecodeMessage::Finished(last_frame_index),
         Err(error) => DecodeMessage::Failed(error),
     };
     let _ = sender.send(message);
 }
 
-fn decode_ivf(bytes: &[u8], sender: &SyncSender<DecodeMessage>) -> Result<Option<u32>, VideoError> {
-    let reader = IvfReader::new(bytes).map_err(|error| VideoError::Ivf(error.to_string()))?;
-    let timebase = reader.header().timebase;
+fn decode_ivf(
+    mut reader: BufReader<File>,
+    numerator: u32,
+    denominator: u32,
+    sender: &SyncSender<DecodeMessage>,
+) -> Result<Option<u32>, VideoError> {
     let mut decoder = Decoder::new();
     let mut last_frame_index = None;
-    for (index, packet) in reader.enumerate() {
-        let packet = packet.map_err(|error| VideoError::Ivf(error.to_string()))?;
-        if let Some(picture) = decoder.decode(packet.data)? {
-            let pts = pts_duration(packet.timestamp, timebase.0, timebase.1)?;
+    let mut payload = Vec::new();
+    let mut header = [0; IVF_FRAME_HEADER_SIZE];
+    let mut index = 0usize;
+    loop {
+        match reader.read(&mut header[..1]) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) => return Err(VideoError::Io(error)),
+        }
+        reader
+            .read_exact(&mut header[1..])
+            .map_err(ivf_read_error("truncated frame header"))?;
+        let payload_size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
+        if payload_size > MAX_FRAME_PAYLOAD_SIZE {
+            return Err(VideoError::Ivf(format!(
+                "frame payload exceeds {MAX_FRAME_PAYLOAD_SIZE} bytes"
+            )));
+        }
+        payload.resize(payload_size, 0);
+        reader
+            .read_exact(&mut payload)
+            .map_err(ivf_read_error("truncated frame payload"))?;
+        let timestamp = u64::from_le_bytes(header[4..].try_into().unwrap());
+        if let Some(picture) = decoder.decode(&payload)? {
+            let pts = pts_duration(timestamp, numerator, denominator)?;
             let width = picture.width;
             let height = picture.height;
             let mut i420 = picture.to_i420();
@@ -269,8 +376,19 @@ fn decode_ivf(bytes: &[u8], sender: &SyncSender<DecodeMessage>) -> Result<Option
                 .map_err(|_| VideoError::WorkerStopped)?;
             last_frame_index = Some(frame_index);
         }
+        index += 1;
     }
     Ok(last_frame_index)
+}
+
+fn ivf_read_error(message: &'static str) -> impl FnOnce(std::io::Error) -> VideoError {
+    move |error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            VideoError::Ivf(message.to_owned())
+        } else {
+            VideoError::Io(error)
+        }
+    }
 }
 
 fn pts_duration(timestamp: u64, numerator: u32, denominator: u32) -> Result<Duration, VideoError> {

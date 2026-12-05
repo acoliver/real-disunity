@@ -150,7 +150,7 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
         host.objects().count(),
         super::retained_tests::source().geometry().objects().len()
     );
-    assert_eq!(host.initial_scene(), &super::retained_tests::source());
+    assert_eq!(host.scene(), &super::retained_tests::source());
     let frame = renderer.presentation.scheduler.configuration().frame;
     assert_eq!(frame.samples, 4);
     assert_eq!(frame.size, [32, 16]);
@@ -170,6 +170,10 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
     );
     assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
+    assert!(matches!(
+        super::startup::resolve(&mut host, renderer.context.adapter(), [64, 32], None, None),
+        Err(crate::ViewerError::InitialSceneUnavailable)
+    ));
 }
 
 #[test]

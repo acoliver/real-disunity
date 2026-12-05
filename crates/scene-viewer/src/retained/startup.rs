@@ -111,7 +111,9 @@ impl RetainedHost {
         &mut self,
         context: InitialContext<'_>,
     ) -> Result<(), ViewerError> {
-        if self.scene.is_some() {
+        // Renderer startup needs the generation-zero snapshot, which is distinct from
+        // the working scene used to admit edits after startup.
+        if self.initial_scene.is_some() {
             if let Some(callback) = &self.options.adapter_callback
                 && let Some(settings) = callback.resolve(context.adapter)?
             {

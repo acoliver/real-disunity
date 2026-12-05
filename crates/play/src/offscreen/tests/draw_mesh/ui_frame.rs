@@ -12,8 +12,8 @@ use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork, RendererListDesc, TextureRef,
 };
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiGeometry, UiLimits, UiTexture,
-    UiVertex,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
+    UiTexture, UiVertex,
     contribution::extract_ui,
     presentation::{CanvasCamera, UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
 };

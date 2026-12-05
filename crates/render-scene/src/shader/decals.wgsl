@@ -80,7 +80,7 @@ fn scene_decal_correct_basis(surface: vec3<f32>, detail: vec3<f32>) -> vec3<f32>
     let y = vec3<f32>(b, 1.0 - surface.y * surface.y * a, -surface.y);
     return x * detail.x + y * detail.y + surface * detail.z;
 }
-fn scene_decal_basis(decal: SceneDecalVolume) -> mat3x3<f32> {
+fn scene_decal_projection_axes(decal: SceneDecalVolume) -> mat3x3<f32> {
     let inverse = transpose(mat3x3<f32>(decal.local_from_world[0].xyz,
         decal.local_from_world[1].xyz, decal.local_from_world[2].xyz));
     let x = inverse[0];
@@ -90,6 +90,21 @@ fn scene_decal_basis(decal: SceneDecalVolume) -> mat3x3<f32> {
     if decal.selection.z == 1u { return mat3x3<f32>(z, x, y); }
     return mat3x3<f32>(x, y, z);
 }
+fn scene_decal_basis(decal: SceneDecalVolume) -> mat3x3<f32> {
+    let axes = scene_decal_projection_axes(decal);
+    let x = normalize(axes[0]);
+    let y = normalize(axes[1]);
+    let z = normalize(axes[2]);
+    // Keep stock arithmetic when the axes are perpendicular within float roundoff.
+    let alignment = abs(vec3<f32>(dot(x, y), dot(y, z), dot(z, x)));
+    if all(alignment <= vec3<f32>(0.000001)) { return mat3x3<f32>(x, y, z); }
+
+    // The cross product recovers the authored U direction from the face normals.
+    let right = cross(axes[1], axes[2]);
+    let handedness = sign(dot(axes[0], right));
+    let u = normalize(right) * handedness;
+    return mat3x3<f32>(u, cross(z, u) * handedness, z);
+}
 fn scene_decal_correct_normal(decal: SceneDecalVolume, geometric: vec3<f32>, encoded: vec2<f32>) -> vec3<f32> {
     if (decal.selection.w & 524288u) != 0u {
         let detail = scene_decal_decode(encoded);
@@ -97,13 +112,7 @@ fn scene_decal_correct_normal(decal: SceneDecalVolume, geometric: vec3<f32>, enc
         if geometric.z == -1.0 { return vec3<f32>(detail.x, -detail.y, -detail.z); }
         return scene_decal_correct_basis(geometric, detail);
     }
-    let inverse_transpose = scene_decal_basis(decal);
-    let z = normalize(inverse_transpose[2]);
-    // Use the authored U direction projected onto the face, and preserve UV handedness.
-    let right = cross(inverse_transpose[1], inverse_transpose[2]);
-    let handedness = sign(dot(inverse_transpose[0], right));
-    let x = normalize(right) * handedness;
-    let basis = mat3x3<f32>(x, cross(z, x) * handedness, z);
+    let basis = scene_decal_basis(decal);
     let detail = scene_decal_correct(transpose(basis) * geometric, scene_decal_decode(encoded));
     return basis * detail;
 }

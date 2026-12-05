@@ -163,7 +163,7 @@ pub struct DisunityRenderTexture {
     pub filter: u32,
     pub aniso_level: u32,
     pub mip_bias: f32,
-    pub padding: u32,
+    pub depth_stencil_format: u32,
     pub generation: u64,
 }
 #[repr(C)]

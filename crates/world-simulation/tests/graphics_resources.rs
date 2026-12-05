@@ -22,6 +22,7 @@ fn target() -> WorldRenderTexture {
         height: 32,
         format: 8,
         depth_bits: 24,
+        depth_stencil_format: 0,
         mip_count: 3,
         srgb: true,
         dimension: 2,
@@ -550,6 +551,7 @@ fn a_render_texture_description_is_validated() {
         },
         WorldRenderTexture {
             depth_bits: 8,
+            depth_stencil_format: 0,
             ..target()
         },
         WorldRenderTexture {
@@ -571,6 +573,7 @@ fn a_render_texture_description_is_validated() {
         width: 16384,
         height: 1,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 15,
         ..target()
     };

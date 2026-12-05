@@ -35,6 +35,11 @@ impl Rig {
         Self::on(Gpu::new())
     }
 
+    /// A rig that uses native D32S8 when the adapter offers it.
+    pub fn with_stencil_formats() -> Self {
+        Self::on(Gpu::with_optional(wgpu::Features::DEPTH32FLOAT_STENCIL8))
+    }
+
     pub fn with_budget(budget: u64) -> Self {
         Self::on_with_budget(Gpu::new(), budget)
     }
@@ -108,6 +113,7 @@ pub fn texture(id: u64, size: [u32; 2]) -> RenderTextureSpec {
         dimension: RenderDimension::D2,
         graphics_format: RGBA8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

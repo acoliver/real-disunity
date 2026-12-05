@@ -103,6 +103,8 @@ pub struct RenderTextureSpec {
     pub graphics_format: u32,
     /// 0 for no depth, else 16, 24 or 32.
     pub depth_bits: u8,
+    /// Explicit depth/stencil `GraphicsFormat` code, or zero to use the depth bit count.
+    pub depth_stencil_format: u32,
     pub mips: u32,
     /// Must agree with the format.
     pub srgb: bool,
@@ -149,7 +151,7 @@ pub struct Material {
 
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Renderer {
     pub mesh: MeshId,
     pub materials: Vec<MaterialId>,
@@ -163,6 +165,34 @@ pub struct Renderer {
     /// The values the caller supplies for this renderer's draws, such as its matrices, under
     /// the names its shaders use.
     pub per_draw: PropertyLayer,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static RENDERER_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Renderer {
+    /// Takes the number of renderer clones on this thread since the last call.
+    #[cfg(feature = "test-support")]
+    pub fn take_clone_count() -> usize {
+        RENDERER_CLONES.with(|count| count.replace(0))
+    }
+}
+
+impl Clone for Renderer {
+    fn clone(&self) -> Self {
+        #[cfg(feature = "test-support")]
+        RENDERER_CLONES.with(|count| count.set(count.get() + 1));
+        Self {
+            mesh: self.mesh,
+            materials: self.materials.clone(),
+            layer: self.layer,
+            block: self.block.clone(),
+            slot_blocks: self.slot_blocks.clone(),
+            per_draw: self.per_draw.clone(),
+        }
+    }
 }
 
 /// A camera that draws the frame's renderers into a render texture.

@@ -39,6 +39,7 @@ fn shaped(
             height: SIDE,
             format,
             depth_bits,
+            depth_stencil_format: 0,
             mip_count: mips,
             srgb: false,
             dimension,

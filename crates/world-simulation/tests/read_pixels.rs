@@ -20,6 +20,7 @@ fn render_texture(world: &mut World, width: u32, height: u32) -> RenderTextureId
             height,
             format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: 2,

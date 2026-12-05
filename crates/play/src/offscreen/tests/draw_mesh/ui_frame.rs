@@ -366,7 +366,7 @@ fn the_ui_frame_runs_after_the_games_own_work_and_leaves_it_alone() {
     let (mut world, _drawn) = scene();
     identity_view(&mut world);
     let blue = flat(&mut world, [0.0, 0.0, 1.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), blue, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, blue, 0, -1);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     let (plan, layers) = plan(vec![quad(
         Some(material(&world, red)),

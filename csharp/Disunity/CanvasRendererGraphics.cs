@@ -8,7 +8,7 @@ namespace UnityEngine;
 public sealed partial class CanvasRenderer
 {
     /// <summary>Sends the mesh's vertices (position, the four components of the first texture coordinate set, the four of
-    /// the second and color; a mesh without colors is white and one without a texture coordinate set has zeros for it) and
+    /// the second, normal and color; a mesh without colors is white and missing normals or texture coordinates have zeros) and
     /// the triangle indices of sub-mesh 0, with its base vertex
     /// applied, to the native renderer. A null mesh, or one whose first sub-mesh is not a triangle list, sends no
     /// indices. The native side rejects indices past the vertices.</summary>
@@ -21,11 +21,13 @@ public sealed partial class CanvasRenderer
         {
             var position = data!.Positions[i];
             var color = data.Colors.Length == count ? data.Colors[i] : Color.white;
+            var normal = data.Normals.Length == count ? data.Normals[i] : default;
             var uv0 = data.Uvs[0].Length == count ? data.Uvs[0][i] : default;
             var uv1 = data.Uvs[1].Length == count ? data.Uvs[1][i] : default;
             vertices[i] = new DisunityUiVertex
             {
                 x = position.x, y = position.y, z = position.z, u = uv0.x, v = uv0.y, r = color.r, g = color.g, b = color.b, a = color.a,
+                normal_x = normal.x, normal_y = normal.y, normal_z = normal.z,
                 uv0_z = uv0.z, uv0_w = uv0.w, uv1_x = uv1.x, uv1_y = uv1.y, uv1_z = uv1.z, uv1_w = uv1.w,
             };
         }
@@ -57,24 +59,30 @@ public sealed partial class CanvasRenderer
     /// whatever the texture. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a
     /// distance-field text material, whose scale is the atlas padding plus one) is marked as holding distance fields
     /// of spread scale minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
-    private void SendTexture(Texture? texture)
+    private void SendTexture(Texture? texture, Texture? authoredTexture)
     {
         var material = GetMaterial(0);
         if (texture is Texture2D { format: TextureFormat.Alpha8 } atlas && DistanceSpreadOf(material) is { } spread)
             atlas.MarkDistanceField(spread);
         var (identity, kind) = material is not null && WritesNoColour(material)
             ? (DisunityHost.UndrawnTextureIdentity(material), ImageTexture)
-            : texture switch
-            {
-                null => (0UL, ImageTexture),
-                // A destroyed object is not null to a pattern, so the engine's own truth test decides.
-                RenderTexture target => target ? (target.WorldId, RenderTargetTexture) : (0UL, ImageTexture),
-                Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 } => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
-                Texture2D { width: > 0, height: > 0 } plain => (plain.RendererIdentity, ImageTexture),
-                _ => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
-            };
-        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_texture_write(DisunityHost.WorldHandle, Handle, identity, kind));
+            : texture is Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 }
+                ? (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture)
+                : SampledTexture(texture);
+        // Only screen graphics use the mask and placeholder suppression above.
+        var (authoredIdentity, authoredKind) = SampledTexture(authoredTexture);
+        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_texture_write(
+            DisunityHost.WorldHandle, Handle, identity, kind, authoredIdentity, authoredKind));
     }
+
+    private static (ulong Identity, uint Kind) SampledTexture(Texture? texture) => texture switch
+    {
+        null => (0UL, ImageTexture),
+        // A destroyed object is not null to a pattern, so the engine's own truth test decides.
+        RenderTexture target => target ? (target.WorldId, RenderTargetTexture) : (0UL, ImageTexture),
+        Texture2D { width: > 0, height: > 0 } plain => (plain.RendererIdentity, ImageTexture),
+        _ => (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture),
+    };
 
     private static uint? DistanceSpreadOf(Material? material) =>
         material is not null && material.HasProperty("_GradientScale") && material.GetFloat("_GradientScale") is var scale && scale > 1f

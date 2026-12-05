@@ -20,7 +20,7 @@ const MARKER_ENTRY: PassEntry = PassEntry::nth(PassSlot::GameProgram, 2);
 const OPAQUE: PassEntry = PassEntry::new(PassSlot::Opaque);
 
 fn camera_fixture(stock: bool) -> (tempfile::TempDir, PathBuf) {
-    use crate::shader_fixture::{SHADER_FILE, executable_shader, write_objects};
+    use crate::shader_fixture::{SHADER_FILE, executable_shader};
     use worldrunner_render_program::unity::synthetic::shaders::{
         POSITION_AND_UV, TINT, camera_pass_reading, camera_passes,
     };
@@ -31,25 +31,11 @@ fn camera_fixture(stock: bool) -> (tempfile::TempDir, PathBuf) {
         "(uv * 2.0 - 1.0) * draw.place.xy",
     );
     let overlay = camera_pass_reading(&overlay, &POSITION_AND_UV);
-    let stage = tempfile::tempdir().unwrap();
     let file = if stock {
         "retained-camera-stock.fixture"
     } else {
         "retained-camera-stack.fixture"
     };
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../csharp/PortableFixture")
-        .join(file);
-    let request = stage.path().join(file);
-    std::fs::copy(source, &request).unwrap();
-    write_objects(
-        stage.path(),
-        SHADER_FILE,
-        vec![
-            executable_shader(MARKER, &camera_passes()),
-            executable_shader(OVERLAY, &overlay),
-        ],
-    );
     let resources = serde_json::json!({
         "entries": [
             {"path": "fixture/camera-marker", "class": "Material", "asset": 1},
@@ -70,8 +56,14 @@ fn camera_fixture(stock: bool) -> (tempfile::TempDir, PathBuf) {
              "floats": [], "ints": [], "colors": [], "textures": []}
         ]
     });
-    std::fs::write(stage.path().join("resources.json"), resources.to_string()).unwrap();
-    (stage, request)
+    stage_fixture(
+        file,
+        &resources,
+        vec![
+            executable_shader(MARKER, &camera_passes()),
+            executable_shader(OVERLAY, &overlay),
+        ],
+    )
 }
 
 fn recordings(observation: &Observation, index: usize) -> Vec<Recording> {

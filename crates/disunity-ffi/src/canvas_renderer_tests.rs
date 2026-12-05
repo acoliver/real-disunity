@@ -75,3 +75,62 @@ fn a_material_write_stores_the_world_material_and_clears_it_past_the_count() {
     );
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }
+
+#[test]
+fn sampled_texture_pairs_are_atomic_and_survive_settings_writes() {
+    use crate::{
+        canvas_geometry::{disunity_canvas_renderer_texture_write, texture_kind},
+        graphics::{DisunityRenderTexture, disunity_render_texture_create},
+        textures::FIRST_PLAYER_TEXTURE,
+    };
+    use worldrunner_world_simulation::{graphics::RenderTextureId, ui::UiTexture};
+
+    let (world, handle) = renderer_world();
+    let desc = DisunityRenderTexture {
+        width: 8,
+        height: 4,
+        format: 8,
+        mip_count: 1,
+        filter: 1,
+        aniso_level: 1,
+        dimension: 2,
+        volume_depth: 1,
+        ..Default::default()
+    };
+    let mut target = 0;
+    assert_eq!(
+        unsafe { disunity_render_texture_create(world, &desc, &mut target) }.code,
+        0
+    );
+    let write = |screen, screen_kind, authored, authored_kind| {
+        disunity_canvas_renderer_texture_write(
+            world,
+            handle,
+            screen,
+            screen_kind,
+            authored,
+            authored_kind,
+        )
+        .code
+    };
+    let (image, render) = (texture_kind::IMAGE, texture_kind::TARGET);
+    assert_eq!(write(FIRST_PLAYER_TEXTURE, image, target, render), 0);
+    set_count(world, handle, 1);
+    let stored = held(world, handle);
+    assert_eq!(
+        stored.graphic_texture,
+        Some(UiTexture::Image(FIRST_PLAYER_TEXTURE))
+    );
+    assert_eq!(
+        stored.authored_texture,
+        Some(UiTexture::Target(RenderTextureId::from_bits(target)))
+    );
+
+    assert_ne!(write(0, image, 0, render), 0, "invalid authored target");
+    assert_ne!(write(1, image, 0, image), 0, "invalid screen image");
+    assert_eq!(held(world, handle), stored);
+
+    assert_eq!(write(FIRST_PLAYER_TEXTURE, image, 0, image), 0);
+    assert_eq!(held(world, handle).authored_texture, None);
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}

@@ -90,6 +90,7 @@ mod taps;
 mod trace;
 mod ui_authoring;
 mod ui_frame;
+mod ui_mesh;
 mod ui_snapshot;
 mod volume_assets;
 

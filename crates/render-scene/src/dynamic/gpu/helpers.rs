@@ -2,15 +2,91 @@
 use super::overlay_indexed;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 use super::{Draw, PassWitness};
-use super::{QuadDraw, RenderPass, set_scissor};
+use super::{DynamicGpu, QuadDraw, RenderPass, set_scissor, stream_images::StreamPlaneSet};
 use crate::upload::MATERIAL_GROUP;
+use std::{ops::Range, rc::Rc};
+use worldrunner_world_simulation::ui::presentation::{UiBlur, UiDrawKind};
 
-pub(super) fn record_overlay_item(
+#[derive(Clone, Copy)]
+pub(crate) struct OverlayPipelines<'a> {
+    pub ordinary: &'a wgpu::RenderPipeline,
+    pub depth: Option<&'a wgpu::RenderPipeline>,
+    pub stream: Option<&'a wgpu::RenderPipeline>,
+}
+
+impl DynamicGpu {
+    pub(crate) fn overlay_batches(
+        &self,
+    ) -> impl Iterator<Item = (Range<usize>, Option<UiBlur>)> + '_ {
+        self.draws
+            .chunk_by(|a, b| {
+                matches!(
+                    (a.back_buffer, b.back_buffer),
+                    (None, None) | (Some(_), Some(UiDrawKind::BackBufferSlice))
+                )
+            })
+            .scan(0, |start, batch| {
+                let range = *start..*start + batch.len();
+                *start = range.end;
+                let filter = match batch[0].back_buffer {
+                    None => None,
+                    Some(UiDrawKind::BackBuffer(filter)) => Some(filter),
+                    _ => unreachable!("validated back-buffer sequence"),
+                };
+                Some((range, filter))
+            })
+    }
+
+    pub(crate) fn overlay_range(&self) -> Range<usize> {
+        0..self.draws.len()
+    }
+
+    /// Records visible draws in painter order, including depth-tested annotations and streams.
+    /// Returns the total and depth-tested draw and instance counts.
+    pub(crate) fn draw_overlay(
+        &self,
+        pass: &mut RenderPass<'_>,
+        pipelines: OverlayPipelines<'_>,
+        viewport: [u32; 2],
+        range: Range<usize>,
+        #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<
+            &PassWitness<'_>,
+        >,
+    ) -> (crate::draw::DrawCount, crate::draw::DrawCount) {
+        let mut count = crate::draw::DrawCount::default();
+        let mut tested = crate::draw::DrawCount::default();
+        if range.is_empty() {
+            return (count, tested);
+        }
+        let index_buffer = self.indices.as_ref().expect("resident quads have indices");
+        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        for draw in &self.draws[range] {
+            let Some(depth_tested) = record_overlay_item(
+                pass,
+                draw,
+                pipelines,
+                viewport,
+                &self.stream_slots,
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                witness,
+            ) else {
+                continue;
+            };
+            count.draw(u64::from(draw.instance_count));
+            if depth_tested {
+                tested.draw(u64::from(draw.instance_count));
+            }
+        }
+        (count, tested)
+    }
+}
+
+fn record_overlay_item(
     pass: &mut RenderPass<'_>,
     draw: &QuadDraw,
-    pipeline: &wgpu::RenderPipeline,
+    pipelines: OverlayPipelines<'_>,
     viewport: [u32; 2],
-    depth_pipeline: Option<&wgpu::RenderPipeline>,
+    stream_slots: &[Rc<StreamPlaneSet>],
     #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<&PassWitness<'_>>,
 ) -> Option<bool> {
     // The applied scissor is recorded by the Linux witness or the cross-platform test recorder.
@@ -18,17 +94,25 @@ pub(super) fn record_overlay_item(
     let effective_scissor = set_scissor(pass, draw.clip_rect, viewport)?;
     #[cfg(not(all(feature = "test-support", any(test, target_os = "linux"))))]
     set_scissor(pass, draw.clip_rect, viewport)?;
-    let selected_pipeline = if draw.depth_test {
-        depth_pipeline.expect("prepared depth-tested overlay pipeline")
+    let selected_pipeline = if draw.stream_slot.is_some() {
+        pipelines.stream.expect("prepared stream pipeline")
+    } else if draw.depth_test {
+        pipelines
+            .depth
+            .expect("prepared depth-tested overlay pipeline")
     } else {
-        pipeline
+        pipelines.ordinary
     };
     pass.set_pipeline(selected_pipeline);
-    let material = draw
-        .material
-        .as_ref()
-        .expect("overlay quads carry a material group");
-    pass.set_bind_group(MATERIAL_GROUP, material, &[]);
+    if let Some(slot) = draw.stream_slot {
+        pass.set_bind_group(3, &stream_slots[slot].group, &[]);
+    } else {
+        let material = draw
+            .material
+            .as_ref()
+            .expect("ordinary overlay material group");
+        pass.set_bind_group(MATERIAL_GROUP, material, &[]);
+    }
     let distance = draw.distance.as_ref().expect("overlay distance group");
     pass.set_bind_group(2, &distance.group, &[]);
     let resources = &draw.resources;
@@ -49,13 +133,15 @@ pub(super) fn record_overlay_item(
         first_instance..end_instance,
     );
     #[cfg(all(feature = "test-support", target_os = "linux"))]
-    record_witness(
-        draw,
-        selected_pipeline,
-        viewport,
-        effective_scissor,
-        witness,
-    );
+    if draw.stream_slot.is_none() {
+        record_witness(
+            draw,
+            selected_pipeline,
+            viewport,
+            effective_scissor,
+            witness,
+        );
+    }
     #[cfg(all(test, feature = "test-support"))]
     overlay_indexed::record(overlay_indexed::IndexedCommand {
         depth_tested: draw.depth_test,

@@ -66,6 +66,7 @@ impl QuadDraw {
         let resources = upload.resources(quad, &bytes, &texture);
         let material = bindings
             .overlay
+            .filter(|_| quad.stream_slot.is_none())
             .map(|overlay| upload.material_group(overlay.layout, &resources, &texture));
         let distance = is_overlay.then(|| upload.distance_group(quad));
         #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -85,6 +86,7 @@ impl QuadDraw {
             external: texture.external,
             instance_count: u32::try_from(group.len()).expect("quad count was validated"),
             clip_rect: quad.clip_rect,
+            stream_slot: quad.stream_slot,
             material,
             distance,
             depth_test: quad.depth_test,
@@ -285,15 +287,15 @@ impl QuadUpload<'_> {
             .overlay_uniforms
             .as_ref()
             .expect("overlay uniforms");
-        if let Some(old) = self.old.filter(|old| {
-            old.resources.albedo_view == resources.albedo_view
-                && &old.resources.sampler == source.sampler
-        }) {
-            return old
-                .material
-                .as_ref()
-                .expect("overlay draw material")
-                .clone();
+        if let Some(group) = self
+            .old
+            .filter(|old| {
+                old.resources.albedo_view == resources.albedo_view
+                    && &old.resources.sampler == source.sampler
+            })
+            .and_then(|old| old.material.as_ref())
+        {
+            return group.clone();
         }
         let mut bound = [&uniforms.placeholder; 5];
         bound[0] = &resources.albedo_view;

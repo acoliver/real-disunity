@@ -529,6 +529,7 @@ fn square(half: f32) -> std::sync::Arc<UiGeometry> {
     let vertices = corners
         .map(|[x, y]| UiVertex {
             position: [x, y, 0.],
+            normal: [0.; 3],
             uv: [0., 0.],
             color: [1.; 4],
             extra_uv: UiExtraUv::default(),

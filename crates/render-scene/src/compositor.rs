@@ -2,6 +2,8 @@
 mod capture;
 mod contours;
 pub(crate) use contours::{ContourEncoding, ContourScene};
+#[cfg(all(test, feature = "test-support"))]
+mod overlay_stream_gpu_tests;
 #[cfg(test)]
 mod overlay_target_gpu_tests;
 #[cfg(test)]

@@ -209,6 +209,9 @@ impl Renderer {
         self.streaming
             .collect(self.context.submission().completed_serial());
         self.streaming.captures.collect(host)?;
+        self.resident
+            .scene_mut()
+            .collect_ui_streams(self.context.submission());
         Ok(self.streaming.captures.is_pending())
     }
 
@@ -382,17 +385,69 @@ pub(super) fn apply_ui(
     presentation: &mut super::Presentation,
     overlay: &std::sync::Arc<worldrunner_render_scene::simulation::UiOverlay>,
     targets: &[worldrunner_render_scene::simulation::UiTarget],
-) -> Result<(), ViewerError> {
+) -> Result<UiPublication, ViewerError> {
     let mut settings = presentation.scheduler.configuration().clone();
-    if settings.ui_depth != overlay.needs_depth() {
+    let depth_changed = settings.ui_depth != overlay.needs_depth();
+    if depth_changed {
         settings.ui_depth = overlay.needs_depth();
-        presentation.scheduler.reconfigure(context, settings)?;
-        presentation.refresh_targets();
     }
-    resident
-        .scene_mut()
-        .set_ui_overlay(context.device(), context.submission(), overlay, targets)
-        .map_err(|error| ViewerError::Gpu(error.to_string()))
+    let result: Result<
+        (),
+        worldrunner_render_scene::draw::OverlayInstallError<
+            worldrunner_render_gpu::configuration::ConfigurationError<
+                worldrunner_render_post::PostError,
+            >,
+        >,
+    > = if depth_changed && overlay.has_streams() {
+        resident.scene_mut().set_ui_overlay_guarded(
+            context.device(),
+            context.submission(),
+            overlay,
+            targets,
+            |guard| {
+                presentation
+                    .scheduler
+                    .reconfigure_guarded(context, settings, guard)?;
+                presentation.refresh_targets();
+                Ok(())
+            },
+        )
+    } else {
+        if depth_changed {
+            presentation.scheduler.reconfigure(context, settings)?;
+            presentation.refresh_targets();
+        }
+        return match resident.scene_mut().set_ui_overlay(
+            context.device(),
+            context.submission(),
+            overlay,
+            targets,
+        ) {
+            Ok(()) => Ok(UiPublication::Applied),
+            Err(worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy) => {
+                Ok(UiPublication::Deferred)
+            }
+            Err(error) => Err(ViewerError::Gpu(error.to_string())),
+        };
+    };
+    match result {
+        Ok(()) => Ok(UiPublication::Applied),
+        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(
+            worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy,
+        )) => Ok(UiPublication::Deferred),
+        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(error)) => {
+            Err(ViewerError::Gpu(error.to_string()))
+        }
+        Err(worldrunner_render_scene::draw::OverlayInstallError::BeforeCommit(error)) => {
+            Err(ViewerError::Gpu(error.to_string()))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UiPublication {
+    Applied,
+    Deferred,
 }
 
 pub(super) fn apply_world(

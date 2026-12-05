@@ -5142,6 +5142,7 @@ dependencies = [
  "worldrunner-render-post",
  "worldrunner-render-program",
  "worldrunner-render-scene",
+ "worldrunner-texture",
  "worldrunner-world-simulation",
 ]
 

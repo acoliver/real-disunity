@@ -24,6 +24,9 @@ fn draw_order(draw: &UiDraw) -> (i32, i32, usize, bool) {
 }
 
 fn validate_draw(draw: &UiDraw, previous: Option<&UiDraw>) -> Result<(), crate::errors::AbiError> {
+    if matches!(draw.kind, UiDrawKind::StreamImage(_)) {
+        return Err("presentation UI ABI does not expose streamed image draws".into());
+    }
     if matches!(
         draw.kind,
         UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
@@ -267,6 +270,9 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
                 UiDrawKind::Text => 1,
                 UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice => {
                     unreachable!("world UI extraction does not emit immediate back-buffer draws")
+                }
+                UiDrawKind::StreamImage(_) => {
+                    unreachable!("streamed image draws are refused before ABI encoding")
                 }
             }
         }) | (u32::from(draw.depth_test) << 2),

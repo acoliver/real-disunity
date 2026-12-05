@@ -10,6 +10,7 @@
 //! A decoder refuses truncated or corrupt input with a named [`WireError`]; it never panics and
 //! never allocates more than the input it was given can fill.
 mod array_parts;
+mod canvas_parts;
 mod codec;
 mod command_parts;
 mod context_parts;
@@ -33,9 +34,13 @@ use codec::{Reader, Wire, Writer};
 /// `skinned_not_drawn`, the count of skinned renderers the sets leave out. Version 20 added work kind 23,
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
 /// Version 23 added each renderer's rendering-layer mask.
-/// Version 26 carries explicit depth/stencil formats and the layer and owning list of each batch
-/// draw. It removes the unused camera UI work kind (24).
-pub const WIRE_VERSION: u32 = 26;
+/// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
+/// Version 25 added the batch renderer layer and renderer-list handles.
+/// Version 26 carries the world origin of the sorting canvas with each leaf.
+/// Version 27 includes per-vertex normals in canvas geometry.
+/// Version 28 combines canvas geometry with explicit depth/stencil formats and removes the
+/// unused camera UI work kind (24).
+pub const WIRE_VERSION: u32 = 28;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 
@@ -70,6 +75,8 @@ pub enum WireError {
     AllocationFailed,
     #[error("a renderer set names the renderer {0}, which the snapshot does not list")]
     RendererOutOfRange(u32),
+    #[error("invalid indexed canvas geometry")]
+    InvalidCanvasGeometry,
 }
 
 /// Encodes a snapshot.

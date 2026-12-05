@@ -82,6 +82,7 @@ fn triangle_arrow_head_draws_exact_bytes_and_respects_clip() {
     let (mut world, object) = graphics::graphic_world();
     let vertices = [[-4., -8., 0.], [-4., 8., 0.], [12., 0., 0.]].map(|position| UiVertex {
         position,
+        normal: [0.; 3],
         uv: [0.; 2],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),

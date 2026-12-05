@@ -91,7 +91,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
     }
     let ui_error = mapper.records(producer, ui, batch).err();
     mapper.renderers();
-    mapper.skinned_renderers();
+    mapper.omitted_renderers();
     let mut adapted = mapper.finish();
     adapted.ui_error = ui_error;
     adapted

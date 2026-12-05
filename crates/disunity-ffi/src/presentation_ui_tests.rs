@@ -1,3 +1,91 @@
+#[test]
+fn streamed_image_draws_are_refused_without_writing_abi_outputs() {
+    use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc};
+    use worldrunner_world_simulation::ui::{
+        UiStreamFrame, UiStreamFrameKey, UiStreamImageId,
+        presentation::{UiDrawKind, UiPresentation},
+    };
+    let key = UiStreamFrameKey {
+        id: UiStreamImageId(17),
+        revision: NonZeroU64::new(1).unwrap(),
+    };
+    let frame = UiStreamFrame::new(
+        key,
+        glam::UVec2::new(2, 2),
+        [
+            Arc::new(vec![0; 4]),
+            Arc::new(vec![128; 1]),
+            Arc::new(vec![128; 1]),
+        ],
+    )
+    .unwrap();
+    let mut draw = snapshot_draw(0, 0);
+    draw.kind = UiDrawKind::StreamImage(key);
+    let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    crate::lock_store()
+        .session_mut(world)
+        .unwrap()
+        .ui_presentation = Some(UiPresentation {
+        draws: vec![draw],
+        streams: BTreeMap::from([(key.id, frame)]),
+        ..Default::default()
+    });
+    let (mut draws, mut textures) = (91, 92);
+    let result = unsafe { disunity_presentation_ui_count(world, &mut draws, &mut textures) };
+    assert_eq!(result.code, crate::abi::result_code::ERROR);
+    assert_eq!(
+        result.detail,
+        crate::abi::DisunityErrorReason::InvalidArgument as u64
+    );
+    assert_eq!((draws, textures), (91, 92));
+    assert_eq!(
+        crate::store::last_error(world).unwrap().as_deref(),
+        Some("presentation UI ABI does not expose streamed image draws")
+    );
+
+    let mut meta = DisunityUiDraw {
+        kind: 93,
+        ..Default::default()
+    };
+    let mut quad = DisunityQuad {
+        sorting_order: 94,
+        ..Default::default()
+    };
+    let result = unsafe { disunity_presentation_ui_draw(world, 0, &mut meta, &mut quad) };
+    assert_eq!(result.code, crate::abi::result_code::ERROR);
+    assert_eq!((meta.kind, quad.sorting_order), (93, 94));
+    assert_eq!(
+        crate::store::last_error(world).unwrap().as_deref(),
+        Some("presentation UI ABI does not expose streamed image draws")
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+
+    let still_world = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    crate::lock_store()
+        .session_mut(still_world)
+        .unwrap()
+        .ui_presentation = Some(UiPresentation {
+        draws: vec![snapshot_draw(0, 0)],
+        ..Default::default()
+    });
+    let (mut still_draws, mut still_textures) = (91, 92);
+    assert_eq!(
+        unsafe {
+            disunity_presentation_ui_count(still_world, &mut still_draws, &mut still_textures).code
+        },
+        crate::abi::result_code::OK
+    );
+    assert_eq!((still_draws, still_textures), (1, 0));
+    let mut still_meta = DisunityUiDraw::default();
+    let mut still_quad = DisunityQuad::default();
+    assert_eq!(
+        unsafe {
+            disunity_presentation_ui_draw(still_world, 0, &mut still_meta, &mut still_quad).code
+        },
+        crate::abi::result_code::OK
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), still_world).unwrap();
+}
 use super::*;
 use worldrunner_world_simulation::{graphics::RenderTextureId, ui::UiTexture};
 

@@ -17,7 +17,7 @@ use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
-    ComputeBufferId, MaterialId as WorldMaterialId, OffscreenWork, RenderTextureId,
+    ComputeBufferId, MaterialId as WorldMaterialId, OffscreenWork, RenderTextureId, RendererView,
     ShaderId as WorldShaderId, TargetRef, TextureRef, WorldRenderTexture, dimension,
 };
 use worldrunner_world_simulation::presentation::CameraClear;
@@ -163,6 +163,7 @@ pub struct ShaderInfo {
 pub struct Available {
     pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
     pub meshes: BTreeSet<u64>,
+    pub(super) canvas_meshes: BTreeMap<ComponentHandle, u64>,
     pub textures: BTreeSet<u64>,
     /// The stored textures the host holds no usable texture of because it could not upload them,
     /// by why. A texture the engine stored nothing of is in neither set.
@@ -186,6 +187,16 @@ pub struct Available {
     /// Whether the device filters 32-bit float textures, which decides whether the mips of one
     /// can be generated.
     pub float32_filterable: bool,
+}
+
+impl Available {
+    pub(super) fn mesh_identity(&self, view: &RendererView) -> Option<u64> {
+        use worldrunner_world_simulation::graphics::RendererMesh;
+        match view.mesh {
+            RendererMesh::Asset(mesh) => ids::non_canvas_mesh(mesh),
+            RendererMesh::Canvas { component, .. } => self.canvas_meshes.get(&component).copied(),
+        }
+    }
 }
 
 /// Where a dispatch or a pixel read sits among the frame's records.

@@ -295,7 +295,10 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiVertex>("uv1_y").ToInt32() != 48) throw new InvalidOperationException("DisunityUiVertex.uv1_y offset");
         if (Marshal.OffsetOf<DisunityUiVertex>("uv1_z").ToInt32() != 52) throw new InvalidOperationException("DisunityUiVertex.uv1_z offset");
         if (Marshal.OffsetOf<DisunityUiVertex>("uv1_w").ToInt32() != 56) throw new InvalidOperationException("DisunityUiVertex.uv1_w offset");
-        if (Marshal.SizeOf<DisunityUiVertex>() != 60 || typeof(DisunityUiVertex).GetFields().Length != 15) throw new InvalidOperationException("DisunityUiVertex layout");
+        if (Marshal.OffsetOf<DisunityUiVertex>("normal_x").ToInt32() != 60) throw new InvalidOperationException("DisunityUiVertex.normal_x offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("normal_y").ToInt32() != 64) throw new InvalidOperationException("DisunityUiVertex.normal_y offset");
+        if (Marshal.OffsetOf<DisunityUiVertex>("normal_z").ToInt32() != 68) throw new InvalidOperationException("DisunityUiVertex.normal_z offset");
+        if (Marshal.SizeOf<DisunityUiVertex>() != 72 || typeof(DisunityUiVertex).GetFields().Length != 18) throw new InvalidOperationException("DisunityUiVertex layout");
         if (Marshal.OffsetOf<DisunityUiGraphicInfo>("texture").ToInt32() != 0) throw new InvalidOperationException("DisunityUiGraphicInfo.texture offset");
         if (Marshal.OffsetOf<DisunityUiGraphicInfo>("vertex_count").ToInt32() != 8) throw new InvalidOperationException("DisunityUiGraphicInfo.vertex_count offset");
         if (Marshal.OffsetOf<DisunityUiGraphicInfo>("index_count").ToInt32() != 12) throw new InvalidOperationException("DisunityUiGraphicInfo.index_count offset");

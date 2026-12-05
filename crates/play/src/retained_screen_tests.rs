@@ -22,6 +22,26 @@ use crate::player::window_gpu;
 mod camera_canvas;
 #[path = "retained_screen_tests/camera_stack.rs"]
 mod camera_stack;
+#[path = "retained_screen_tests/world_canvas.rs"]
+mod world_canvas;
+
+fn stage_fixture(
+    file: &str,
+    resources: &serde_json::Value,
+    shaders: Vec<worldrunner_unity_serialized::write::ObjectData>,
+) -> (tempfile::TempDir, PathBuf) {
+    use crate::shader_fixture::{SHADER_FILE, write_objects};
+
+    let stage = tempfile::tempdir().unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../csharp/PortableFixture")
+        .join(file);
+    let request = stage.path().join(file);
+    std::fs::copy(source, &request).unwrap();
+    write_objects(stage.path(), SHADER_FILE, shaders);
+    std::fs::write(stage.path().join("resources.json"), resources.to_string()).unwrap();
+    (stage, request)
+}
 
 const SIZE: u32 = 64;
 /// The game frames a window of the screen fixture plays, the last of which is captured.

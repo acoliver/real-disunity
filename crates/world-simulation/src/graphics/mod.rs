@@ -31,6 +31,9 @@ mod slab;
 pub mod snapshot;
 pub mod snapshot_wire;
 
+pub use crate::ui_geometry::{
+    GeometryQuad, GeometryQuads, MAX_UI_INDICES, MAX_UI_VERTICES, UiExtraUv, UiGeometry, UiVertex,
+};
 pub use active_pass::ActivePass;
 pub use camera_buffers::CameraBuffers;
 pub use commands::{MAX_COLOR_TARGETS, TargetRef};
@@ -50,7 +53,7 @@ pub use properties::{
 pub use readback::{MAX_PENDING_READBACKS, MAX_READBACK_TEXELS};
 pub use render_texture::{MAX_VOLUME_DEPTH, WorldRenderTexture, WorldSampler, dimension};
 pub use renderer_lists::{MAX_LIST_PASS_TAGS, RendererListDesc};
-pub use snapshot::{CameraView, GraphicsSnapshot, RendererView, WorldLight};
+pub use snapshot::{CameraView, GraphicsSnapshot, RendererMesh, RendererView, WorldLight};
 
 use slab::Slab;
 

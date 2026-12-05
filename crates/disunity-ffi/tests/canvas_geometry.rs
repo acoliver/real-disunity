@@ -163,7 +163,15 @@ fn a_written_mesh_reads_back_with_its_texture() {
     let scene = scene();
     assert_eq!(write(&scene, &quad(), &INDICES).code, 0);
     assert_eq!(
-        disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER + 2, IMAGE).code,
+        disunity_canvas_renderer_texture_write(
+            scene.world,
+            scene.renderer,
+            PLAYER + 2,
+            IMAGE,
+            0,
+            IMAGE
+        )
+        .code,
         0
     );
     let held = info(&scene);
@@ -293,7 +301,14 @@ fn null_pointers_are_rejected_for_nonzero_counts() {
 fn a_texture_identity_below_the_player_range_is_rejected() {
     let scene = scene();
     let write = |identity| {
-        disunity_canvas_renderer_texture_write(scene.world, scene.renderer, identity, IMAGE)
+        disunity_canvas_renderer_texture_write(
+            scene.world,
+            scene.renderer,
+            identity,
+            IMAGE,
+            0,
+            IMAGE,
+        )
     };
     assert_ne!(write(5).code, 0);
     assert_eq!(write(PLAYER).code, 0);
@@ -305,7 +320,14 @@ fn a_texture_identity_below_the_player_range_is_rejected() {
 fn a_frame_shows_the_meshs_quad_with_its_texture_rectangle() {
     let scene = scene();
     assert_eq!(write(&scene, &quad(), &INDICES).code, 0);
-    disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER + 7, IMAGE);
+    disunity_canvas_renderer_texture_write(
+        scene.world,
+        scene.renderer,
+        PLAYER + 7,
+        IMAGE,
+        0,
+        IMAGE,
+    );
     let quads = frame(&scene);
     assert_eq!(quads.len(), 1);
     let shown = quads[0];
@@ -331,7 +353,14 @@ fn clearing_the_managed_mesh_through_the_record_clears_the_geometry_only() {
     let mut record = DisunityCanvasRenderer::default();
     unsafe {
         disunity_canvas_renderer_read(scene.world, scene.renderer, &mut record);
-        disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER, IMAGE);
+        disunity_canvas_renderer_texture_write(
+            scene.world,
+            scene.renderer,
+            PLAYER,
+            IMAGE,
+            0,
+            IMAGE,
+        );
         record.mesh = 8;
         assert_eq!(
             disunity_canvas_renderer_write(scene.world, scene.renderer, &record).code,
@@ -376,12 +405,18 @@ fn render_texture(world: u64) -> u64 {
 fn a_render_texture_target_reads_back_with_its_kind_and_id() {
     let scene = scene();
     let target = render_texture(scene.world);
-    let written =
-        disunity_canvas_renderer_texture_write(scene.world, scene.renderer, target, TARGET);
+    let written = disunity_canvas_renderer_texture_write(
+        scene.world,
+        scene.renderer,
+        target,
+        TARGET,
+        0,
+        IMAGE,
+    );
     assert_eq!(written.code, 0);
     let held = info(&scene);
     assert_eq!((held.texture, held.texture_kind), (target, TARGET));
-    disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER, IMAGE);
+    disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER, IMAGE, 0, IMAGE);
     assert_eq!(info(&scene).texture_kind, IMAGE);
 }
 
@@ -389,7 +424,14 @@ fn a_render_texture_target_reads_back_with_its_kind_and_id() {
 fn texture_write_refuses_a_target_that_does_not_exist() {
     let scene = scene();
     let write = |identity| {
-        disunity_canvas_renderer_texture_write(scene.world, scene.renderer, identity, TARGET)
+        disunity_canvas_renderer_texture_write(
+            scene.world,
+            scene.renderer,
+            identity,
+            TARGET,
+            0,
+            IMAGE,
+        )
     };
     assert_ne!(write(0).code, 0, "no render texture has identity 0");
     assert_ne!(
@@ -406,8 +448,9 @@ fn texture_write_refuses_a_target_that_does_not_exist() {
 #[test]
 fn texture_write_refuses_an_unknown_kind() {
     let scene = scene();
-    let write =
-        |kind| disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER, kind);
+    let write = |kind| {
+        disunity_canvas_renderer_texture_write(scene.world, scene.renderer, PLAYER, kind, 0, IMAGE)
+    };
     assert_ne!(write(2).code, 0, "coverage identities belong to text");
     assert_ne!(write(u32::MAX).code, 0);
     assert_eq!(info(&scene).texture, 0);
@@ -418,6 +461,6 @@ fn a_frame_leaves_a_render_texture_graphic_out_of_the_sprite_quads() {
     let scene = scene();
     assert_eq!(write(&scene, &quad(), &INDICES).code, 0);
     let target = render_texture(scene.world);
-    disunity_canvas_renderer_texture_write(scene.world, scene.renderer, target, TARGET);
+    disunity_canvas_renderer_texture_write(scene.world, scene.renderer, target, TARGET, 0, IMAGE);
     assert!(frame(&scene).is_empty());
 }

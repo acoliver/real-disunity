@@ -191,6 +191,7 @@ fn raw_image(world: &mut World, source: RenderTextureId) -> UiPresentation {
         .unwrap();
     let vertices = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]].map(|[u, v]| UiVertex {
         position: [4. * u - 2., 4. * v - 2., 0.],
+        normal: [0.; 3],
         uv: [u, v],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),

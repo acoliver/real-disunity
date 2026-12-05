@@ -7,6 +7,7 @@ use predicate::{
 mod predicate;
 use crate::{
     RetainedUpdate,
+    retained::readiness::QueuedUpdate as Queued,
     retained::windowless::WindowlessRetained,
     retained::{CaptureRequestError, RetainedHost, ViewerError},
 };
@@ -131,8 +132,8 @@ fn admission_state(host: &RetainedHost) -> AdmissionState {
         .map(|item| QueuedUpdate {
             generation: item.generation,
             kind: match &item.update {
-                RetainedUpdate::World(_) => UpdateKind::World,
-                RetainedUpdate::Ui(_) => UpdateKind::Ui,
+                Queued::Edit(RetainedUpdate::World(_)) => UpdateKind::World,
+                Queued::Edit(RetainedUpdate::Ui(_)) => UpdateKind::Ui,
                 _ => UpdateKind::Other,
             },
         })

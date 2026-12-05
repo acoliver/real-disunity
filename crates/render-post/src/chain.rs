@@ -6,10 +6,18 @@ mod geometry_prefix;
 mod resources;
 
 use crate::{FrameConfig, FrameTargets, PostError};
+
+#[derive(Clone, Copy)]
+pub(crate) struct FeaturePreparation<'a, 'frame> {
+    pub plan: &'a crate::FramePlan<'frame>,
+    pub raster: &'a crate::contracts::StockRaster,
+    pub declarations: &'a [crate::FeatureDeclaration],
+}
 pub use resources::{BufferSpec, Resources};
 
 #[path = "chain_stage.rs"]
 mod stage;
+pub(crate) use stage::StageOutput;
 pub use stage::{Operation, Stage, StageTarget, Variant};
 
 #[derive(Default, Debug)]
@@ -475,13 +483,14 @@ impl<F: StageFactory> PostChain<F> {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         borrowed: &mut [crate::BorrowedFeature<'_>],
-        (plan, raster, declarations): (
-            &crate::FramePlan<'_>,
-            &crate::contracts::StockRaster,
-            &[crate::FeatureDeclaration],
-        ),
+        preparation: crate::chain::FeaturePreparation<'_, '_>,
         completed: &[crate::PassEntry],
     ) -> Result<crate::frame::ComputeStaging, crate::FrameError> {
+        let crate::chain::FeaturePreparation {
+            plan,
+            raster,
+            declarations,
+        } = preparation;
         let replacements = self
             .features
             .iter()

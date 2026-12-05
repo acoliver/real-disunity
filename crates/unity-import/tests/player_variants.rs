@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/variants.rs"]
 mod shader_bytes;
 
 use shader_bytes::shader_with_platforms;

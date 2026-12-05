@@ -23,6 +23,6 @@ impl Fixture {
     }
 
     pub fn project(&self) -> Project {
-        Project::open(self.0.path()).unwrap()
+        Project::open(self.0.path(), worldrunner_unity_import::Limits::default()).unwrap()
     }
 }

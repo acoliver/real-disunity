@@ -443,6 +443,11 @@ fn world_canvas_snapshot_keeps_root_translation_under_a_plain_parent() {
         Mat4::from_scale_rotation_translation(scale, rotation, parent_offset + translation)
             * Mat4::from_translation(Vec3::Y * 50.);
     assert_eq!(Mat4::from_cols_array(&view.local_to_world), expected);
-    let layout = world.ui_layout(glam::UVec2::new(1280, 720)).unwrap();
+    let layout = world
+        .ui_layout(
+            glam::UVec2::new(1280, 720),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     assert_eq!(layout.rect(leaf).unwrap().local_to_world, expected);
 }

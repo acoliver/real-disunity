@@ -1,6 +1,6 @@
 //! Contrast adaptive sharpening settings. The shader in `cas.wgsl` ports the sharpen-only
 //! path of AMD `FidelityFX` CAS (<https://github.com/GPUOpen-Effects/FidelityFX-CAS>, MIT).
-use crate::{PostError, Stage, StageId, StageSet, StageTarget};
+use crate::{PostError, Stage, StageId, StageOutput, StageSet};
 
 /// Stage identity, stable for timing.
 pub(crate) const STAGE: &str = "cas";
@@ -42,7 +42,7 @@ pub(crate) fn append(
     set: &mut StageSet,
     source: &wgpu::TextureView,
     settings: CasSettings,
-    output: (wgpu::TextureFormat, StageTarget),
+    output: StageOutput,
 ) {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("CAS sharpen-only"),
@@ -62,7 +62,7 @@ pub(crate) fn append(
             module: &module,
             vertex_entry: "vertex",
             fragment_entry: STAGE,
-            format: output.0,
+            format: output.format,
             constants: &[("PEAK", settings.peak().into())],
         },
     );
@@ -78,6 +78,6 @@ pub(crate) fn append(
         StageId::new(STAGE, 0),
         &pipeline,
         &[&group],
-        output.1,
+        output.target,
     ));
 }

@@ -15,7 +15,7 @@ use worldrunner_unity_serialized::{
     write::{FileContents, ObjectData, ObjectWriter},
 };
 
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/refs.rs"]
 mod shader_bytes;
 use shader_bytes::{lit, named_shader, shader, tagged_shader};
 

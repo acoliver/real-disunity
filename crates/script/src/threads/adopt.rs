@@ -74,7 +74,8 @@ impl GameScripts {
                 thread.clone(),
                 clock,
                 parking,
-                (adoption.flags, adoption.source),
+                adoption.flags,
+                adoption.source,
             )
             .map_err(refused)
     }

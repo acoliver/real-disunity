@@ -27,7 +27,7 @@ impl Held<'_> {
     fn current(&self, timeline: &Timeline<'_>, resource: ResourceRef) -> Result<u32, FrameError> {
         timeline
             .textures
-            .versions_of(timeline.registry, self.key, (resource.mip, resource.layer))?
+            .versions_of(timeline.registry, self.key, resource.mip, resource.layer)?
             .0
             .ok_or(FrameError::MissingProducer(resource))
     }
@@ -35,7 +35,7 @@ impl Held<'_> {
     fn next(&self, timeline: &Timeline<'_>, resource: ResourceRef) -> Result<u32, ContractError> {
         timeline
             .textures
-            .versions_of(timeline.registry, self.key, (resource.mip, resource.layer))?
+            .versions_of(timeline.registry, self.key, resource.mip, resource.layer)?
             .1
             .map_or(Ok(0), |last| {
                 last.checked_add(1).ok_or(ContractError::Producer(self.key))
@@ -181,7 +181,8 @@ impl<'a> Frame<'a> {
 
     fn compile_feature<'f>(
         &self,
-        (device, timeline): (&wgpu::Device, &mut Timeline<'_>),
+        device: &wgpu::Device,
+        timeline: &mut Timeline<'_>,
         index: usize,
         pass: &PassDeclaration,
         features: impl Iterator<Item = &'f FeaturePass>,
@@ -307,7 +308,7 @@ impl Frame<'_> {
                 if usage.view.range().overlaps(&range) {
                     let readable = timeline
                         .textures
-                        .versions_of(timeline.registry, backing, (resource.mip, resource.layer))?
+                        .versions_of(timeline.registry, backing, resource.mip, resource.layer)?
                         .0
                         .is_some();
                     pending.insert(resource, Product::of_view(view, readable));
@@ -359,7 +360,8 @@ pub(crate) fn compile_entries(
             AuthoredEntry::Feature(pass) => {
                 let declared_index = reads.len();
                 let (compiled, sampled) = frame.compile_feature(
-                    (device, &mut timeline),
+                    device,
+                    &mut timeline,
                     declared_index,
                     pass,
                     declared.of_pass(declared_index),

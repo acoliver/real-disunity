@@ -6,7 +6,12 @@ use worldrunner_world_simulation::{World, WorldSettings};
 fn windowless_host_exposes_tree_without_an_adapter() {
     let w = World::new(WorldSettings::default()).unwrap();
     let mut router = worldrunner_world_simulation::ui::UiRouter::default();
-    let layout = w.ui_layout([320, 200].into()).unwrap();
+    let layout = w
+        .ui_layout(
+            [320, 200].into(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     let update = router.semantic_update(&w, &layout).unwrap();
     let full = router.semantic_tree(&w, &layout).unwrap();
     let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
@@ -88,7 +93,12 @@ fn semantic_fixture() -> (
 fn platform_requests_map_to_router_actions_with_stable_platform_ids() {
     use worldrunner_world_simulation::ui::{UiAction, UiKey};
     let (world, mut router, button) = semantic_fixture();
-    let layout = world.ui_layout([400, 300].into()).unwrap();
+    let layout = world
+        .ui_layout(
+            [400, 300].into(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     let mut service = Accessibility::default();
     service.set(router.semantic_update(&world, &layout).unwrap());
     let id = service.ids[&UiNodeId::Object(button)];
@@ -143,7 +153,12 @@ fn platform_live_text_has_a_value_and_does_not_announce_modal_restoration() {
             live: true,
         },
     );
-    let layout = world.ui_layout([400, 300].into()).unwrap();
+    let layout = world
+        .ui_layout(
+            [400, 300].into(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     let mut service = Accessibility::default();
     service.set(router.semantic_update(&world, &layout).unwrap());
     let id = service.ids[&UiNodeId::Object(button)];
@@ -183,7 +198,12 @@ fn platform_live_text_has_a_value_and_does_not_announce_modal_restoration() {
 fn platform_link() -> (Accessibility, UiNodeId) {
     use worldrunner_world_simulation::ui::{UiLinkId, UiRole};
     let (world, mut router, object) = semantic_fixture();
-    let layout = world.ui_layout([400, 300].into()).unwrap();
+    let layout = world
+        .ui_layout(
+            [400, 300].into(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     let mut update = router.semantic_update(&world, &layout).unwrap();
     let parent = update
         .changed

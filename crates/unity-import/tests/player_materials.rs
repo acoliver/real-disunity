@@ -18,7 +18,7 @@ use worldrunner_unity_serialized::{
 
 #[path = "support/renderer_bytes.rs"]
 mod renderer_bytes;
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/materials.rs"]
 mod shader_bytes;
 use renderer_bytes::{
     Rig, distinct, filter_bytes, game_object, mesh_renderer_bytes, skinned_bytes, transform,

@@ -3,15 +3,14 @@ use glam::{Mat4, Vec3};
 
 use crate::InvalidFit;
 
-/// Periodic slots bound ordinary far-cascade refreshes. Forced refreshes bypass
-/// the budget. Each phase must be below its interval; incompatible slots fail validation.
+/// Periodic slots bound far-cascade refreshes. Depth-range and correctness changes
+/// refresh immediately. Each phase must be below its interval; incompatible slots fail validation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CascadeRefreshPolicy {
     pub intervals: [u16; 4],
     pub phases: [u16; 4],
     pub max_non_near: u8,
     pub light_delta_radians: f32,
-    pub projection_delta_texels: f32,
 }
 impl Default for CascadeRefreshPolicy {
     fn default() -> Self {
@@ -20,7 +19,6 @@ impl Default for CascadeRefreshPolicy {
             phases: [0; 4],
             max_non_near: 3,
             light_delta_radians: 0.0,
-            projection_delta_texels: 0.0,
         }
     }
 }
@@ -42,7 +40,6 @@ pub enum RefreshReason {
     Uninitialized,
     Interval,
     Light,
-    Projection,
     DepthRange,
     Generation,
     Resolution,
@@ -82,8 +79,6 @@ impl CascadeRefreshPolicy {
             || self.max_non_near > 3
             || !self.light_delta_radians.is_finite()
             || !(0.0..=std::f32::consts::PI).contains(&self.light_delta_radians)
-            || !self.projection_delta_texels.is_finite()
-            || self.projection_delta_texels < 0.0
             || (0..4).any(|i| self.intervals[i] == 0 || self.phases[i] >= self.intervals[i])
         {
             return Err(InvalidFit);
@@ -138,9 +133,6 @@ impl CascadeRefreshPolicy {
         if input.matrix.transpose().z_axis != old.matrix.transpose().z_axis {
             return Some(R::DepthRange);
         }
-        if projection_delta(old.matrix, input) > self.projection_delta_texels {
-            return Some(R::Projection);
-        }
         (input.frame % u64::from(self.intervals[index]) == u64::from(self.phases[index]))
             .then_some(R::Interval)
     }
@@ -153,21 +145,6 @@ fn slots_overlap(policy: CascadeRefreshPolicy, a: usize, b: usize) -> bool {
         (x, y) = (y, x % y);
     }
     policy.phases[a] % x == policy.phases[b] % x
-}
-
-fn projection_delta(old: Mat4, input: CascadeRefreshInput) -> f32 {
-    let transform = input.matrix * old.inverse();
-    let mut delta = 0.0_f32;
-    for x in [-1.0, 1.0] {
-        for y in [-1.0, 1.0] {
-            for z in [0.0, 1.0] {
-                let point = Vec3::new(x, y, z);
-                let moved = transform.project_point3(point) - point;
-                delta = delta.max(moved.x.abs()).max(moved.y.abs());
-            }
-        }
-    }
-    delta * f32::from(u16::try_from(input.resolution).expect("bounded resolution")) * 0.5
 }
 
 #[cfg(test)]

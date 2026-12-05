@@ -37,7 +37,7 @@ fn fixture() -> (World, UiRouter, ObjectHandle) {
     (w, UiRouter::default(), root)
 }
 fn layout(w: &World, r: &UiRouter) -> UiLayout {
-    w.ui_layout_with(UVec2::new(100, 100), &r.layout).unwrap()
+    w.ui_layout(UVec2::new(100, 100), &r.layout).unwrap()
 }
 fn key(w: &World, r: &mut UiRouter, key: UiKey) -> UiResponse {
     let l = layout(w, r);

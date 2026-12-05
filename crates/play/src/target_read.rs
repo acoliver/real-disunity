@@ -199,7 +199,7 @@ fn write_colour(
     let (size, format) = (image.size(), image.format());
     let bytes = image.resolve(device).map_err(|error| error.to_string())?;
     write::write_colour_png(&read.file, &bytes, format, size)?;
-    Ok(line(read, (label, "colour"), (size, format), &read.file))
+    Ok(line(read, label, "colour", size, format, &read.file))
 }
 
 /// Reads the copy and writes the 16-bit grey PNG of the depth, giving the line that says so.
@@ -215,13 +215,15 @@ fn write_depth(
     let grey = write::depth_grey16(&bytes, format, size)?;
     let file = read.depth_file();
     write::write_grey16_png(&file, size, &grey).map_err(|error| error.to_string())?;
-    Ok(line(read, (label, "depth"), (size, format), &file))
+    Ok(line(read, label, "depth", size, format, &file))
 }
 
 fn line(
     read: &TargetRead,
-    (label, what): (&str, &str),
-    (size, format): ([u32; 2], wgpu::TextureFormat),
+    label: &str,
+    what: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
     file: &Path,
 ) -> String {
     format!(

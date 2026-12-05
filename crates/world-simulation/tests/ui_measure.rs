@@ -35,7 +35,7 @@ fn fixture(text: &str) -> (FontBook, TextRun) {
 fn distance_raster_requires_positive_spread() {
     let (fonts, run) = fixture("A");
     assert_eq!(
-        fonts.layout_with_raster(
+        fonts.layout(
             &run,
             Vec2::splat(100.),
             GlyphRaster {
@@ -52,7 +52,13 @@ fn multibyte_word_wraps_at_adjacent_character_byte_boundaries() {
     let (fonts, run) = fixture("ééé");
     let size = Vec2::new(18., 200.);
     let measured = fonts.measure(&run, size).unwrap();
-    let layout = fonts.layout(&run, size).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(measured.lines, layout.lines);
     assert_eq!(
         measured
@@ -74,7 +80,13 @@ fn advance_width_is_not_ink_and_measurement_builds_no_atlas() {
     assert_eq!((measured.width, measured.height), (36., 30.));
     assert_eq!(fonts.cache_stats().atlas_builds, 0);
     assert_eq!(fonts.cache_stats().layouts, 0);
-    let layout = fonts.layout(&run, Vec2::new(100., 100.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::new(100., 100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(measured.lines, layout.lines);
     assert_eq!(layout.glyphs.len(), 2, "empty outlines still advance");
     assert_eq!(f32::to_bits(layout.glyphs[1].origin.x), f32::to_bits(18.));
@@ -157,7 +169,13 @@ fn alignment_and_overflow_use_the_same_line_stage() {
     run.horizontal_overflow = HorizontalOverflow::Overflow;
     let size = Vec2::new(100., 120.);
     let m = fonts.measure(&run, size).unwrap();
-    let l = fonts.layout(&run, size).unwrap();
+    let l = fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(m.lines, l.lines);
     assert_eq!((m.width, m.height), (24., 60.));
     assert_eq!(l.glyphs[0].origin, Vec2::new(76., 66.));
@@ -194,7 +212,11 @@ fn measure_checks_glyph_font_and_shaping_without_raster_budget() {
         f32::to_bits(12.)
     );
     assert_eq!(
-        small.layout(&text, Vec2::splat(100.)),
+        small.layout(
+            &text,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::AtlasLimit)
     );
     text.text = "é".into();
@@ -208,13 +230,17 @@ fn measure_checks_glyph_font_and_shaping_without_raster_budget() {
 fn coverage_entry_point_preserves_bytes_and_keys_padding() {
     let (fonts, run) = fixture("A");
     let size = Vec2::splat(100.);
-    let ordinary = fonts.layout(&run, size).unwrap();
-    let same = fonts
-        .layout_with_raster(&run, size, GlyphRaster::default())
+    let ordinary = fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
         .unwrap();
+    let same = fonts.layout(&run, size, GlyphRaster::default()).unwrap();
     assert!(Arc::ptr_eq(&ordinary, &same));
     let padded = fonts
-        .layout_with_raster(
+        .layout(
             &run,
             size,
             GlyphRaster {

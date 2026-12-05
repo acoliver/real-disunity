@@ -40,9 +40,10 @@ pub(super) fn extract(
     budget: &mut Budget,
     fonts: &FontBook,
     view: &ResolvedView,
-    label: (AnnotationPoint, &TextRun, Vec2),
+    anchor: AnnotationPoint,
+    run: &TextRun,
+    alignment: Vec2,
 ) -> Result<(), UiError> {
-    let (anchor, run, alignment) = label;
     if !alignment.is_finite() || alignment.min_element() < 0. || alignment.max_element() > 1. {
         return Err(UiError::InvalidAnnotation);
     }
@@ -58,7 +59,7 @@ pub(super) fn extract(
     run.vertical = VerticalAlign::Bottom;
     run.horizontal_overflow = HorizontalOverflow::Overflow;
     run.vertical_overflow = VerticalOverflow::Overflow;
-    let text = fonts.layout(&run, Vec2::splat(16384.))?;
+    let text = fonts.layout(&run, Vec2::splat(16384.), crate::ui::GlyphRaster::default())?;
     budget.text(
         run.text.chars().filter(|c| *c != '\r').count(),
         text.atlas.alpha.len(),

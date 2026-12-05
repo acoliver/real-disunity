@@ -1,4 +1,4 @@
-use crate::validation::{first_unsorted_unique, is_identifier, is_logical_path, is_uri};
+use crate::validation::{entry_validation_failure, first_unsorted_unique, is_identifier, is_uri};
 use crate::version::{
     SAVE_BUNDLE_MANIFEST_SCHEMA, SAVE_BUNDLE_MANIFEST_VERSION, VersionedDocumentError,
     parse_versioned, to_canonical_vec, to_pretty_vec, verify_header,
@@ -238,25 +238,13 @@ fn validate_entries(entries: &[SaveBundleEntry]) -> Result<(), SaveBundleError> 
 }
 
 fn validate_entry(entry: &SaveBundleEntry) -> Result<(), SaveBundleError> {
-    if !is_identifier(&entry.entry_id) {
+    if let Some(failure) =
+        entry_validation_failure(&entry.entry_id, &entry.schema_uri, &entry.logical_path)
+    {
         return Err(invalid_field(
-            "entries.entry_id",
-            "nonempty identifier",
-            &entry.entry_id,
-        ));
-    }
-    if !is_uri(&entry.schema_uri) {
-        return Err(invalid_field(
-            "entries.schema_uri",
-            "schema URI",
-            &entry.schema_uri,
-        ));
-    }
-    if !is_logical_path(&entry.logical_path) {
-        return Err(invalid_field(
-            "entries.logical_path",
-            "normalized relative logical path",
-            &entry.logical_path,
+            failure.field,
+            failure.expected,
+            failure.observed,
         ));
     }
     if let Some(descriptor) = &entry.descriptor {

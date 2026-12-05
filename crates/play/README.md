@@ -469,7 +469,7 @@ A requested window capture reads the composed output, including the UI, and hold
 A frame whose snapshot holds no work returns at once and leaves the device alone, so the run is the one it was before.
 With work, the records are adapted, built, admitted against a frame of the authority, encoded, submitted and waited for; the counts of records, dispatches, skips and failures print at the end as `[gpu]` lines.
 
-The flush handler reads meshes, textures and samplers through `GpuFlush` (`mesh_channels_since`, `player_texture` and `texture_sampler`), as `PlayerGpu::frame` reads them through `DisunityHost`, so a mesh or texture the first flush names is read for that flush.
+The flush handler and `PlayerGpu::frame` read meshes, textures and samplers through `StoredAssetReader`, so a mesh or texture the first flush names is read for that flush.
 `tests` in `gpu_flush_tests.rs` runs a managed fixture whose flush reads a stored texture, its sampler and a stored mesh with no frame before it.
 
 `play_player_window` (the windowed built player, used when `play --player` gets `--size`, `--capture` or `--key`) runs the same offscreen work and answers the same synchronous flushes as the headless run.
@@ -501,9 +501,7 @@ A texture stored
 later becomes visible without changing the UI draw.
 A UI draw whose material has a shader of the game's own (a shader with a source
 other than `UI/Default`) is drawn by that shader: the player records the runs of such draws
-as offscreen work after the game's own work, into a layer texture that is the size of the screen while the runs fit it and grows (up to
-the device's texture limit) when they do not, and
-the overlay shows that texture where each run sorts. The run report counts the draws by shader
+as offscreen work after the game's own work, at their true screen positions in a screen-sized scratch texture. Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit, and the overlay shows that slot where each run sorts. The run report counts the draws by shader
 name in one line, `UI draws with a game material by shader (last frame)`. A run is left out only
 when its size cannot be had on the device (a side beyond the texture limit, or a texture
 already full at that limit) and is named once as

@@ -395,7 +395,8 @@ fn block(
             (texture.width, texture.height),
             layout.dxgi(srgb),
             u32::try_from(chain.len()).unwrap_or(u32::MAX),
-            (base, &payload),
+            base,
+            &payload,
         )
         .into_boxed_slice(),
     })

@@ -140,7 +140,7 @@ impl PlayerUi {
         report: impl FnMut(String),
     ) {
         self.materials.name_too_large(plan, layers, report);
-        self.frame = UiFrame::new(plan, layers);
+        self.frame = UiFrame::new(plan, layers, self.screen.size);
         self.prepared = Some(plan.clone());
     }
 

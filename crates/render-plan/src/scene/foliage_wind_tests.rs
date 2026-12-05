@@ -35,7 +35,9 @@ fn foliage_parameters_fail_at_construction_and_stock_stays_rigid() {
         SceneWindPhase::InstancePosition,
     )
     .unwrap();
-    assert!(curved.with_strength(4_000_001).is_err());
+    let maximum = curved.with_strength(16_777_216).unwrap();
+    assert_eq!(maximum.strength_micro(), 16_777_216);
+    assert!(curved.with_strength(16_777_217).is_err());
     let stock = SceneWind::new(axis, 500, 1000, 123_456).unwrap();
     assert_eq!(stock.foliage(), None);
     assert_eq!(stock.with_foliage(curved).foliage(), Some(curved));

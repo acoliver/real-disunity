@@ -255,34 +255,88 @@ fn diag_coverage(p1: V2, p2: V2, pixel: V2) -> f64 {
     f64::from(inside) / exact(SAMPLES_DIAG * SAMPLES_DIAG)
 }
 
+#[derive(Clone, Copy)]
+struct LineEnds {
+    start: V2,
+    end: V2,
+}
+
+const fn line_ends(start: V2, end: V2) -> LineEnds {
+    LineEnds { start, end }
+}
+
 /// Pixel and opposite-pixel coverage for one diagonal line hypothesis.
-fn diag_line(pattern: usize, ends: (V2, V2), left: f64, offset: V2) -> V2 {
+fn diag_line(pattern: usize, ends: LineEnds, left: f64, offset: V2) -> V2 {
     let (e1, e2) = EDGES_DIAG[pattern];
-    let p1 = if e1 > 0 { add(ends.0, offset) } else { ends.0 };
-    let p2 = if e2 > 0 { add(ends.1, offset) } else { ends.1 };
+    let p1 = if e1 > 0 {
+        add(ends.start, offset)
+    } else {
+        ends.start
+    };
+    let p2 = if e2 > 0 {
+        add(ends.end, offset)
+    } else {
+        ends.end
+    };
     let a1 = diag_coverage(p1, p2, add([1.0, 0.0], [left, left]));
     let a2 = diag_coverage(p1, p2, add([1.0, 1.0], [left, left]));
     [1.0 - a1, a2]
 }
 
 /// Start corner and end corner (before adding the span) of each pattern's hypotheses.
-const DIAG_HYPOTHESES: [&[(V2, V2)]; 16] = [
-    &[([1.0, 1.0], [1.0, 1.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([1.0, 0.0], [0.0, 0.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([0.0, 0.0], [1.0, 0.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([1.0, 0.0], [1.0, 0.0])],
-    &[([1.0, 1.0], [0.0, 0.0]), ([1.0, 1.0], [1.0, 0.0])],
-    &[([1.0, 1.0], [0.0, 0.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([1.0, 1.0], [1.0, 0.0])],
-    &[([1.0, 1.0], [1.0, 0.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([0.0, 0.0], [1.0, 1.0]), ([1.0, 0.0], [1.0, 1.0])],
-    &[([1.0, 0.0], [1.0, 1.0])],
-    &[([0.0, 0.0], [1.0, 1.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([1.0, 0.0], [1.0, 1.0]), ([1.0, 0.0], [1.0, 0.0])],
-    &[([1.0, 1.0], [1.0, 1.0])],
-    &[([1.0, 1.0], [1.0, 1.0]), ([1.0, 0.0], [1.0, 1.0])],
-    &[([1.0, 1.0], [1.0, 1.0]), ([1.0, 1.0], [1.0, 0.0])],
-    &[([1.0, 1.0], [1.0, 1.0]), ([1.0, 0.0], [1.0, 0.0])],
+const DIAG_HYPOTHESES: [&[LineEnds]; 16] = [
+    &[
+        line_ends([1.0, 1.0], [1.0, 1.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[
+        line_ends([1.0, 0.0], [0.0, 0.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[
+        line_ends([0.0, 0.0], [1.0, 0.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[line_ends([1.0, 0.0], [1.0, 0.0])],
+    &[
+        line_ends([1.0, 1.0], [0.0, 0.0]),
+        line_ends([1.0, 1.0], [1.0, 0.0]),
+    ],
+    &[
+        line_ends([1.0, 1.0], [0.0, 0.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[line_ends([1.0, 1.0], [1.0, 0.0])],
+    &[
+        line_ends([1.0, 1.0], [1.0, 0.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[
+        line_ends([0.0, 0.0], [1.0, 1.0]),
+        line_ends([1.0, 0.0], [1.0, 1.0]),
+    ],
+    &[line_ends([1.0, 0.0], [1.0, 1.0])],
+    &[
+        line_ends([0.0, 0.0], [1.0, 1.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[
+        line_ends([1.0, 0.0], [1.0, 1.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
+    &[line_ends([1.0, 1.0], [1.0, 1.0])],
+    &[
+        line_ends([1.0, 1.0], [1.0, 1.0]),
+        line_ends([1.0, 0.0], [1.0, 1.0]),
+    ],
+    &[
+        line_ends([1.0, 1.0], [1.0, 1.0]),
+        line_ends([1.0, 1.0], [1.0, 0.0]),
+    ],
+    &[
+        line_ends([1.0, 1.0], [1.0, 1.0]),
+        line_ends([1.0, 0.0], [1.0, 0.0]),
+    ],
 ];
 
 /// Area of a diagonal pattern; the unknown line ends are blended over both hypotheses.
@@ -291,7 +345,14 @@ fn area_diag(pattern: usize, left: usize, right: usize, offset: V2) -> V2 {
     let span = [d, d];
     let lines: Vec<V2> = DIAG_HYPOTHESES[pattern]
         .iter()
-        .map(|&(start, end)| diag_line(pattern, (start, add(end, span)), exact(left), offset))
+        .map(|ends| {
+            diag_line(
+                pattern,
+                line_ends(ends.start, add(ends.end, span)),
+                exact(left),
+                offset,
+            )
+        })
         .collect();
     match lines.as_slice() {
         [only] => *only,

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use worldrunner_disunity_runtime::{DisunityHost, GpuFlush, HostError, ManagedHostConfig};
+use worldrunner_disunity_runtime::{
+    DisunityHost, GpuFlush, HostError, ManagedHostConfig, StoredAssetReader,
+};
 use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef, TextureRef};
 use worldrunner_world_simulation::ui::UiTexture;
 

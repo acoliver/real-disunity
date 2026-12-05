@@ -500,19 +500,9 @@ impl Renderer {
         let fitted = self.fit_stock_scene(view, retained.as_deref())?;
         let (device, authority) = (self.context.device(), self.context.submission());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let paired_preparation::RouteParts {
-            claim,
-            admission,
-            screen_route,
-            owner_layer_slot,
-        } = paired_preparation::route_parts(paired_preparation_request.as_ref());
+        let route = paired_preparation::route_parts(paired_preparation_request.as_ref());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let provisional = std::cell::Cell::new(None);
-        let context = &self.context;
-        let resident = &mut self.resident;
-        let presentation = &mut self.presentation;
-        let game_screen = &mut self.game_screen;
-        let captures = &self.streaming.captures;
         let encode = |encoder: &mut wgpu::CommandEncoder,
                       publications: &mut worldrunner_render_gpu::submission::Publications|
          -> Result<(), ViewerError> {
@@ -520,65 +510,72 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             let mut native_trace = None;
             if !fitted {
-                presentation
+                self.presentation
                     .scheduler
-                    .begin_timing(captures.next_frame())
+                    .begin_timing(self.streaming.captures.next_frame())
                     .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-                let render = |encoder: &mut wgpu::CommandEncoder| {
-                    game_screen.render(
-                        resident,
-                        (context, view, &presentation.targets),
+                let render = |encoder: &mut wgpu::CommandEncoder,
+                              #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                              admission: Option<
+                    &paired_preparation::OriginalAdmission<'_>,
+                >| {
+                    self.game_screen.render(
+                        &mut self.resident,
+                        game_screen::ScreenScene {
+                            context: &self.context,
+                            view,
+                            targets: &self.presentation.targets,
+                        },
                         encoder,
-                        presentation.scheduler.encoding(),
+                        self.presentation.scheduler.encoding(),
                         work,
                         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                        (admission.as_ref(), screen_route),
+                        game_screen::PairedChecks {
+                            admission,
+                            route: route.screen_route,
+                        },
                     )
                 };
                 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                if claim.is_some() {
-                    use worldrunner_render_post::contracts::with_original_trace;
-                    let ((), trace) = with_original_trace(
+                {
+                    native_trace = paired_preparation::render_screen(
+                        route.claim,
                         encoder,
                         publications,
                         authority,
-                        admission.is_some(),
+                        route.admission,
                         render,
-                    )
-                    .map_err(paired_preparation::original_trace_error)?;
-                    native_trace =
-                        Some(paired_preparation::OriginalNative::join(trace, admission)?);
-                } else {
-                    render(encoder)?;
+                    )?;
                 }
                 #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
                 render(encoder)?;
             }
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            let owner_snapshot =
-                Self::paired_owner_snapshot(presentation, claim, owner_layer_slot, output);
+            let owner_snapshot = Self::paired_owner_snapshot(
+                &mut self.presentation,
+                route.claim,
+                route.owner_layer_slot,
+                output,
+            );
             let capture = capture::Encoding {
                 device,
-                resident,
-                presentation,
+                resident: &self.resident,
+                presentation: &self.presentation,
             };
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(claim) = claim {
-                let native = native_trace.ok_or_else(|| {
-                    ViewerError::Driver("paired original trace missing before presentation".into())
-                })?;
+            if let Some(claim) = route.claim {
                 let recorded = claim.encode_output(
                     (encoder, publications),
                     output,
                     retained,
-                    native,
+                    native_trace,
                     owner_snapshot,
                     &capture,
                 )?;
                 provisional.set(Some(recorded));
                 return Ok(());
             }
-            presentation.present(encoder, output)?;
+            self.presentation.present(encoder, output)?;
             capture.encode(encoder, output, retained, fitted)
         };
         prepare_encoded_frame(

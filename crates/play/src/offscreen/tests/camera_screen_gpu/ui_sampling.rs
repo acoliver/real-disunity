@@ -112,7 +112,7 @@ fn camera_canvas_screen_sampling_keeps_the_top_of_a_camera_texture_at_the_top() 
     let layers = plan.layers([SIZE; 2], 16);
     let [x, y, w, h] = layers.runs[1].atlas;
     assert_ne!([x, y], [0, 0]);
-    let frame = UiFrame::new(&plan, &layers).unwrap();
+    let frame = UiFrame::new(&plan, &layers, [SIZE; 2]).unwrap();
     assert_atlas_sampling(&mut world, &frame, [x, y, w, h], source, [flat, sampling]);
 }
 

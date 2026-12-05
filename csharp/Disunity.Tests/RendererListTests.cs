@@ -225,12 +225,14 @@ internal static class RendererListTests
         buffer.DrawRendererList(all);
         buffer.SetGlobalFloat("_UiDrawPosition", 2);
         buffer.DrawRendererList(low);
+        buffer.SetViewport(new Rect(1, 2, 3, 4));
         context.ExecuteCommandBuffer(buffer);
         Expect.Equal(0, CommandWireReader.Take().Length, "the queued buffer has not executed");
         context.Submit();
-        Expect.That(CommandWireReader.Take().SequenceEqual(new[] {
-            "SetGlobal _UiDrawPosition=float (2)",
-        }), "empty overlay lists do not record work or drain the pending globals");
+        var taken = CommandWireReader.Take();
+        Expect.That(taken.SequenceEqual(new[] {
+            "SetGlobal _UiDrawPosition=float (2)", "Viewport rect=(1 2 3 4)",
+        }), $"empty overlay lists do not record work or drain the pending globals: {string.Join("; ", taken)}");
         Expect.Throws<ArgumentNullException>(() => context.CreateUIOverlayRendererList(null!), "a null camera");
     }
 

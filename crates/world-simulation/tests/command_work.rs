@@ -6,8 +6,7 @@ use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, MAX_OFFSCREEN_WORK, OffscreenWork, PropertyValue,
     RenderTextureId, TargetRef, TextureRef, TextureSlot, WorldRenderTexture, WorldSampler,
 };
-use worldrunner_world_simulation::presentation::Camera;
-use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, World, WorldError, WorldSettings};
+use worldrunner_world_simulation::{World, WorldError, WorldSettings};
 
 fn world() -> World {
     World::new(WorldSettings::default()).unwrap()
@@ -65,11 +64,7 @@ fn clear(value: [f32; 4], depth_value: f32) -> OffscreenWork {
 }
 
 /// One record of each command kind, naming the live texture `id`.
-fn every_command(world: &mut World, id: RenderTextureId) -> Vec<OffscreenWork> {
-    let object = world.create_object(ObjectDesc::default()).unwrap();
-    let camera = world
-        .add_component(object, ComponentDesc::Camera(Camera::default()))
-        .unwrap();
+fn every_command(id: RenderTextureId) -> Vec<OffscreenWork> {
     let matrix = std::array::from_fn(|index| 0.5 * f32::from(u8::try_from(index).unwrap()) - 1.0);
     vec![
         OffscreenWork::AllocateTemporary {
@@ -120,7 +115,7 @@ fn every_command(world: &mut World, id: RenderTextureId) -> Vec<OffscreenWork> {
 fn every_command_is_recorded_and_taken_in_call_order() {
     let mut world = world();
     let id = texture(&mut world);
-    let records = every_command(&mut world, id);
+    let records = every_command(id);
     for record in records.clone() {
         world.record_offscreen(record).unwrap();
     }
@@ -434,7 +429,7 @@ fn the_wire_version_is_twenty_five_and_every_command_round_trips() {
     assert_eq!(WIRE_VERSION, 25);
     let mut world = world();
     let id = texture(&mut world);
-    let records = every_command(&mut world, id);
+    let records = every_command(id);
     let snapshot = snapshot_of(&records, &mut world);
     assert_eq!(snapshot.work, records);
     let back = decode(&encode(&snapshot).unwrap()).unwrap();
@@ -445,7 +440,7 @@ fn the_wire_version_is_twenty_five_and_every_command_round_trips() {
 fn each_command_kind_round_trips_on_its_own() {
     let mut world = world();
     let id = texture(&mut world);
-    for record in every_command(&mut world, id) {
+    for record in every_command(id) {
         let snapshot = snapshot_of(std::slice::from_ref(&record), &mut world);
         let back = decode(&encode(&snapshot).unwrap()).unwrap();
         assert_eq!(back.work, [record]);
@@ -523,7 +518,7 @@ fn an_unknown_target_or_property_tag_is_refused_by_name() {
 fn one_record_round_trips_without_a_snapshot_around_it() {
     let mut world = world();
     let id = texture(&mut world);
-    for record in every_command(&mut world, id) {
+    for record in every_command(id) {
         let bytes = encode_work(&record).unwrap();
         assert_eq!(decode_work(&bytes).unwrap(), record);
         assert_eq!(

@@ -79,7 +79,10 @@ fn both_pinned_sets_defer_without_allocating_a_third() {
     let a = f.scene.overlay.clone().unwrap();
     assert_eq!(plane_work(install(&mut f, picture(2)).unwrap()), [3, 3, 0]);
     let b = f.scene.overlay.clone().unwrap();
-    assert!(install(&mut f, picture(3)).is_err());
+    assert!(matches!(
+        install(&mut f, picture(3)),
+        Err(DynamicError::StreamImagesBusy)
+    ));
     assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &b));
     drop(a);
     assert_eq!(plane_work(install(&mut f, picture(3)).unwrap()), [0, 3, 0]);
@@ -93,7 +96,10 @@ fn prepared_work_defers_writes_until_cancelled() {
     install(&mut f, a.clone()).unwrap();
     let pending = f.authority.begin(&f.device).unwrap().finish();
     assert_eq!(install(&mut f, a).unwrap(), GpuWork::default());
-    assert!(install(&mut f, picture(2)).is_err());
+    assert!(matches!(
+        install(&mut f, picture(2)),
+        Err(DynamicError::StreamImagesBusy)
+    ));
     assert_eq!(
         f.scene.overlay.as_ref().unwrap().source.streams[0]
             .key()
@@ -159,4 +165,44 @@ fn clearing_and_reappearing_reuses_a_set_until_submitted_retirement() {
         .unwrap();
     f.scene.collect_ui_streams(&f.authority);
     assert_eq!(plane_work(install(&mut f, picture(3)).unwrap()), [3, 3, 0]);
+}
+
+#[test]
+fn stream_and_still_bindings_record_together_on_noop() {
+    let mut f = Fixture::new();
+    let mut overlay = picture(1);
+    let mut styled = overlay.quads[3];
+    styled.gamma = 1.7;
+    styled.desaturation = 0.4;
+    overlay.quads.push(styled);
+    // A solid quad after the stream switches back to the untextured material binding.
+    overlay.quads.push(DynamicQuad {
+        overlay: true,
+        ..DynamicQuad::default()
+    });
+    install(&mut f, overlay).unwrap();
+    let mut renderer = crate::compositor::FrameRenderer::new(&f.device);
+    renderer.prepare_scene_inputs(&f.device, &f.scene);
+    let target = crate::offscreen::OffscreenTarget::new(
+        &f.device,
+        crate::Viewport {
+            width: 1,
+            height: 1,
+        },
+    )
+    .unwrap();
+    f.authority
+        .prepare(&f.device, |encoder, _| {
+            renderer.encode_output(encoder, target.color_view())
+        })
+        .unwrap()
+        .submit()
+        .unwrap();
+    assert_eq!(
+        f.scene.statistics().passes.ui,
+        crate::draw::DrawCount {
+            calls: 6,
+            instances: 6
+        }
+    );
 }

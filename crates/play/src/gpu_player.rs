@@ -672,6 +672,7 @@ impl PlayerGpu {
             .reserve::<()>(
                 &limits,
                 ProgramRuntime::arena_allocations_within(budget.0, &limits),
+                None,
             )
             .map_err(|error| format!("no arena reservation: {error:?}"))?;
         let arena = runtime

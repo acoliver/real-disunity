@@ -600,9 +600,14 @@ or UI behind it return `PendingScene`. A rejected generation never becomes captu
 `RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
 update. `Published` means the renderer and host exchanged the scene together. It does
 not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
-`Cancelled` reports a pending request at shutdown. The host and CPU preparation paths
-are wired; the renderer currently rejects prepared replacements because GPU installation
-is unavailable.
+`Cancelled` reports a pending request at shutdown.
+
+The renderer validates the candidate on the running device and plans it for the latest
+admitted physical extent. It waits while the surface is suspended or the old generation
+has unfinished capture samples. Readbacks already submitted can complete after publication.
+The presentation budget covers the overlapping live, staged and retiring allocations.
+A replacement starts with fresh game targets and render history, preserves the published
+UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
 
 ## Drawing while the window is occluded
 

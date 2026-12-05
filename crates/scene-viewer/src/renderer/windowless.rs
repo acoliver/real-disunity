@@ -55,6 +55,7 @@ impl Renderer {
         let (instance, context) = windowless_context(host, shared).await?;
         let scene = host.initial_scene();
         let options = &host.options;
+        super::shared::validate_scene_device(&context, scene, options.shadows)?;
         let shadow_policy = host.readiness.shadow_policy;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::new(
@@ -160,16 +161,6 @@ fn adopt(
     } = shared;
     let adapter = context.adapter();
     let size = host.options.size;
-    let resolved = super::startup::resolve(host, adapter, size, None, None)?;
-    let missing = required_features(&resolved.scene).difference(context.device().features());
-    if !missing.is_empty() {
-        return Err(
-            worldrunner_render_scene::device::DeviceError::MissingFeatures {
-                adapter: adapter.get_info().name,
-                missing,
-            }
-            .into(),
-        );
-    }
+    super::startup::resolve(host, adapter, size, None, None)?;
     Ok((instance, context))
 }

@@ -166,6 +166,7 @@ impl Renderer {
     ) -> Result<Self, ViewerError> {
         let (instance, surface, context, policy, resolved) =
             shared::surface_context(display, window.clone(), shared, resolve).await?;
+        shared::validate_scene_device(&context, &resolved.scene, resolved.shadows)?;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
@@ -779,15 +780,6 @@ impl Resident {
     }
 
     fn from_prepared(
-        context: &GpuContext,
-        prepared: worldrunner_render_scene::draw::PreparedScene,
-        shadows: Option<DirectionalShadowSettings>,
-        profile: crate::FrameProfile,
-    ) -> Result<Self, ViewerError> {
-        Self::from_prepared_reusing(context, prepared, shadows, profile, None)
-    }
-
-    fn from_prepared_reusing(
         context: &GpuContext,
         prepared: worldrunner_render_scene::draw::PreparedScene,
         shadows: Option<DirectionalShadowSettings>,

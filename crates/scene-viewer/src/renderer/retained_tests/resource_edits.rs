@@ -292,6 +292,7 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             &mut fixture.resident,
             &mut presentation,
             &mut fixture.host,
+            None,
         )
         .unwrap_err();
     assert!(
@@ -329,6 +330,7 @@ fn an_append_inside_the_budget_is_admitted() {
             &mut fixture.resident,
             &mut presentation,
             &mut fixture.host,
+            None,
         )
         .unwrap();
     assert_eq!(fixture.resident.scene_mut().resource_base().textures, 2);
@@ -541,6 +543,7 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             &mut fixture.resident,
             &mut presentation,
             &mut fixture.host,
+            None,
         )
         .unwrap_err();
     assert!(

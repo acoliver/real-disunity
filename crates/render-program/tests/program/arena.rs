@@ -39,7 +39,7 @@ fn open(gpu: &Gpu, runtime: &mut ProgramRuntime, bytes: u64) -> Result<ProgramAr
     )
     .unwrap();
     let reservation = renderer
-        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(bytes))
+        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(bytes), None)
         .unwrap();
     runtime.open_arena(reservation)
 }
@@ -325,7 +325,7 @@ fn a_budget_larger_than_one_buffer_may_hold_is_reserved_in_several_buffers() {
     .unwrap();
     assert!(
         renderer
-            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(ARENA))
+            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(ARENA), None)
             .is_err(),
         "one buffer of the whole budget does not fit such a device"
     );
@@ -333,6 +333,7 @@ fn a_budget_larger_than_one_buffer_may_hold_is_reserved_in_several_buffers() {
         .reserve::<()>(
             &limits,
             ProgramRuntime::arena_allocations_within(ARENA, &limits),
+            None,
         )
         .unwrap();
     // The arena covers the budget, so the runtime opens it.

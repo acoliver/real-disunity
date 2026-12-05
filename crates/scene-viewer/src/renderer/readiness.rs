@@ -1,9 +1,13 @@
 use super::game_screen::ViewMisses;
 use super::texture_tiers::TextureTiers;
-use super::{Presentation, Renderer, Resident, ViewerError, required_features};
+use super::{Presentation, Renderer, Resident, ViewerError, Viewport};
 use crate::RetainedHost;
+use crate::retained::readiness::Preparation;
 use crate::retained::readiness::QueuedUpdate;
 use std::task::Poll;
+use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationScope};
+
+mod replacement;
 
 impl Renderer {
     pub(crate) fn view_pages_ready(
@@ -111,12 +115,17 @@ impl Renderer {
     pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
         loop {
             let queued = host.readiness.queue.len();
+            let published = host.readiness.published;
             self.streaming.publish(
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
                 host,
+                self.viewport,
             )?;
+            if published != host.readiness.published && host.game_screen.is_none() {
+                self.game_screen.offer(None);
+            }
             self.streaming.shadow_policy = host.readiness.shadow_policy;
             if host.readiness.queue.len() == queued {
                 return Ok(());
@@ -132,6 +141,7 @@ impl Streaming {
         resident: &mut Resident,
         presentation: &mut Presentation,
         host: &mut RetainedHost,
+        viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
         self.collect(context.submission().completed_serial());
         if host.publication_blocked() {
@@ -141,23 +151,22 @@ impl Streaming {
             return Ok(());
         };
         if matches!(front.update, QueuedUpdate::ReplaceScene(_)) {
-            if let Poll::Ready(result) = front.poll_scene() {
-                let reason = match result {
-                    Err(error) => error.to_string(),
-                    Ok(prepared) => {
-                        assert!(prepared.is_some(), "replacement has a preparation worker");
-                        "retained scene replacement GPU installation is unavailable".into()
-                    }
-                };
-                host.reject_replacement(reason);
+            if let Some(viewport) = viewport {
+                self.publish_replacement(context, resident, presentation, host, viewport)?;
             }
             return Ok(());
         }
         let serial = context.submission().submitted_serial();
-        if !self.advance_preparation(context, resident, presentation, front)? {
+        if !self.advance_preparation(context, Some(resident), presentation, front)? {
             return Ok(());
         }
-        if let Some((mut next_resident, scene, _reservation, chosen)) = self.preparing.take() {
+        if let Some(PreparedResident {
+            resident: mut next_resident,
+            scene,
+            transient: _reservation,
+            chosen,
+        }) = self.preparing.take()
+        {
             next_resident.apply_shadow_policy(self.shadow_policy())?;
             next_resident.scene_mut().finish_retained_terrain();
             let decals = next_resident.scene_mut().decal_placements();
@@ -233,83 +242,128 @@ impl Streaming {
     fn advance_preparation(
         &mut self,
         context: &super::GpuContext,
-        resident: &mut Resident,
+        previous: Option<&mut Resident>,
         presentation: &mut Presentation,
-        front: &crate::retained::readiness::Preparation,
+        front: &Preparation,
     ) -> Result<bool, ViewerError> {
-        super::retained::preflight_preparation(presentation, front)?;
-        let scene = if self.preparing.is_some() {
-            None
-        } else {
-            match front.poll_scene() {
+        if previous.is_some() {
+            super::retained::preflight_preparation(presentation, front)?;
+        }
+        if self.preparing.is_none() {
+            let prepared = match front.poll_scene() {
                 Poll::Pending => return Ok(false),
                 Poll::Ready(result) => result?,
+            };
+            if let Some(prepared) = prepared {
+                self.stage_resident(context, previous, presentation, front, prepared)?;
+            }
+        }
+        let Some(pending) = &mut self.preparing else {
+            return Ok(true);
+        };
+        if pending.resident.scene_mut().retained_terrain_ready() {
+            return Ok(true);
+        }
+        let scope = AllocationScope::new(context.device());
+        let advanced = advance_terrain(context, &mut pending.resident);
+        scope
+            .finish()
+            .map_err(worldrunner_render_post::PostError::from)?;
+        advanced
+    }
+
+    fn stage_resident(
+        &mut self,
+        context: &super::GpuContext,
+        previous: Option<&mut Resident>,
+        presentation: &mut Presentation,
+        front: &Preparation,
+        mut prepared: worldrunner_render_scene::draw::PreparedScene,
+    ) -> Result<(), ViewerError> {
+        let (shadows, profile, budget) = match &front.update {
+            QueuedUpdate::ReplaceScene(candidate) => (
+                candidate.frame.shadows,
+                candidate.frame.frame_profile,
+                Some(candidate.frame.presentation_budget.allocation_policy()),
+            ),
+            QueuedUpdate::Edit(_) => {
+                super::shared::validate_scene_device(context, prepared.scene(), self.shadows)?;
+                (self.shadows, self.profile, None)
             }
         };
-        if let Some(mut prepared) = scene {
-            let chosen = self.tiers.apply(context, &mut prepared);
-            let source = prepared.scene().clone();
-            let reservation = presentation.prepare_scene(context, &prepared)?;
-            let mut next = self.prepare_retained_scene(context, prepared, resident.scene_mut())?;
+        let chosen = self.tiers.apply(context, &mut prepared);
+        let scene = prepared.scene().clone();
+        let reservation = presentation.prepare_scene(context, &prepared, budget)?;
+        let before = context.submission().submitted_serial();
+        let scope = AllocationScope::new(context.device());
+        let next = Resident::from_prepared(
+            context,
+            prepared,
+            shadows,
+            profile,
+            previous.map(Resident::scene_mut).as_deref(),
+        );
+        let validation = scope
+            .finish()
+            .map_err(worldrunner_render_post::PostError::from);
+        if let Ok(mut next) = next {
             next.scene_mut()
                 .retain_resource_reservation(reservation.resident);
-            self.preparing = Some((next, source, reservation.transient, chosen));
-        }
-        if let Some((next, _, _, _)) = &mut self.preparing {
-            if next.scene_mut().retained_terrain_ready() {
-                return Ok(true);
+            self.preparing = Some(PreparedResident {
+                resident: next,
+                scene,
+                transient: reservation.transient,
+                chosen,
+            });
+        } else {
+            let serial = context.submission().submitted_serial();
+            if serial != before {
+                self.retired_reservations
+                    .push_back((serial, vec![reservation.resident, reservation.transient]));
             }
-            let mut ready = false;
-            let prepared = context
-                .submission()
-                .prepare(context.device(), |encoder, _| {
-                    let mut upload =
-                        worldrunner_render_post::PrepareContext::new(context.device(), encoder)?;
-                    ready = next.scene_mut().prepare_retained_terrain(&mut upload)?;
-                    upload.finish();
-                    Ok::<_, worldrunner_render_post::FrameError>(())
-                })
-                .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-            prepared
-                .submit()
-                .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-            if !ready {
-                return Ok(false);
-            }
+            next?;
         }
-        Ok(true)
+        validation?;
+        Ok(())
     }
+
     pub(super) fn collect(&mut self, completed: u64) {
         while self.retired.front().is_some_and(|old| old.0 <= completed) {
             self.retired.pop_front();
         }
-    }
-
-    fn prepare_retained_scene(
-        &self,
-        context: &super::GpuContext,
-        prepared: worldrunner_render_scene::draw::PreparedScene,
-        previous: &worldrunner_render_scene::draw::SceneGpu,
-    ) -> Result<Resident, ViewerError> {
-        if !context
-            .device()
-            .features()
-            .contains(required_features(prepared.scene()))
+        while self
+            .retired_reservations
+            .front()
+            .is_some_and(|old| old.0 <= completed)
         {
-            return Err(ViewerError::UnsupportedScene(
-                "streamed textures require unavailable device features",
-            ));
+            self.retired_reservations.pop_front();
         }
-        let mut resident = Resident::from_prepared_reusing(
-            context,
-            prepared,
-            self.shadows,
-            self.profile,
-            Some(previous),
-        )?;
-        resident.apply_shadow_policy(self.shadow_policy())?;
-        Ok(resident)
     }
+}
+
+fn advance_terrain(context: &super::GpuContext, next: &mut Resident) -> Result<bool, ViewerError> {
+    let mut ready = false;
+    let prepared = context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            let mut upload =
+                worldrunner_render_post::PrepareContext::new(context.device(), encoder)?;
+            ready = next.scene_mut().prepare_retained_terrain(&mut upload)?;
+            upload.finish();
+            Ok::<_, worldrunner_render_post::FrameError>(())
+        })
+        .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+    prepared
+        .submit()
+        .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+    Ok(ready)
+}
+
+struct PreparedResident {
+    resident: Resident,
+    scene: worldrunner_render_plan::RenderScene,
+    transient: AllocationReservation,
+    chosen: Option<worldrunner_render_scene::texture::TierChoice>,
 }
 
 pub(super) struct Streaming {
@@ -324,12 +378,8 @@ pub(super) struct Streaming {
     pub temporal_history_reset: crate::TemporalHistoryReset,
     pub tiers: TextureTiers,
     pub ui: super::ui_targets::UiStaging,
-    preparing: Option<(
-        Resident,
-        worldrunner_render_plan::RenderScene,
-        worldrunner_render_gpu::configuration::AllocationReservation,
-        Option<worldrunner_render_scene::texture::TierChoice>,
-    )>,
+    preparing: Option<PreparedResident>,
+    retired_reservations: std::collections::VecDeque<(u64, Vec<AllocationReservation>)>,
 }
 impl Streaming {
     pub fn new(
@@ -356,6 +406,7 @@ impl Streaming {
             tiers: TextureTiers::default(),
             ui: super::ui_targets::UiStaging::default(),
             preparing: None,
+            retired_reservations: std::collections::VecDeque::new(),
         }
     }
 

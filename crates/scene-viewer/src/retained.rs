@@ -55,6 +55,8 @@ pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
 #[cfg(test)]
+pub(crate) use windowless::tests::opaque_overlay;
+#[cfg(test)]
 pub(crate) use windowless::tests::pages::layered_scene;
 mod input;
 pub use input::text::TextInput;

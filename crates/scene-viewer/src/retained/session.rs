@@ -216,7 +216,7 @@ impl<'a> Session<'a> {
         self.host
             .captures
             .take_event()
-            .or_else(|| self.host.readiness.replacement_events.pop_front())
+            .or_else(|| self.host.take_replacement_event())
     }
 
     fn notifications(&mut self) -> Result<(), ViewerError> {

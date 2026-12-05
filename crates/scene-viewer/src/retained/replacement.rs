@@ -27,6 +27,10 @@ pub(crate) struct Replacement {
 }
 
 impl RetainedHost {
+    pub(crate) fn take_replacement_event(&mut self) -> Option<RetainedEvent> {
+        self.readiness.replacement_events.pop_front()
+    }
+
     pub(super) fn enqueue_replacement(
         &mut self,
         content: SceneContent,

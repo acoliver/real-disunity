@@ -29,7 +29,7 @@ fn corner_texel(atlas: &Atlas, corner: usize) -> [u8; 4] {
 /// corner's value, so a component is high where it is 1 and low where it is 0.
 fn check_texcoords(file: &str, first: usize) {
     let mut world = world();
-    let program = super::material(&mut world, file, [1.0; 4], [0.0; 4]);
+    let program = super::super::material(&mut world, file, [1.0; 4], [0.0; 4]);
     let (plan, layers) = plan(vec![texcoord_quad(material(&world, program))]);
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
     assert!(

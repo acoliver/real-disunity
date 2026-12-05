@@ -6,7 +6,7 @@ use worldrunner_render_gpu::submission::chronology::{self, RunError};
 use worldrunner_render_gpu::submission::{PreparedFrame, Publications, SubmissionAuthority};
 use worldrunner_render_post::{
     Readback, TerminalObservationResult, TerminalStagingClaim,
-    contracts::{NativeOperationKind, NativeTrace, OriginalTraceError},
+    contracts::{NativeOperationKind, NativeTrace, OriginalTraceError, with_original_trace},
 };
 use worldrunner_render_program::{
     offscreen::{
@@ -275,6 +275,34 @@ impl OriginalNative {
     }
 }
 
+/// Renders the game screen, under the original trace joined to the admission when a paired
+/// claim is active.
+pub(super) fn render_screen<'a>(
+    claim: Option<Claim<'_>>,
+    encoder: &mut wgpu::CommandEncoder,
+    publications: &Publications,
+    authority: &SubmissionAuthority,
+    admission: Option<OriginalAdmission<'a>>,
+    render: impl FnOnce(
+        &mut wgpu::CommandEncoder,
+        Option<&OriginalAdmission<'a>>,
+    ) -> Result<(), ViewerError>,
+) -> Result<Option<OriginalNative>, ViewerError> {
+    if claim.is_none() {
+        render(encoder, admission.as_ref())?;
+        return Ok(None);
+    }
+    let ((), trace) = with_original_trace(
+        encoder,
+        publications,
+        authority,
+        admission.is_some(),
+        |encoder| render(encoder, admission.as_ref()),
+    )
+    .map_err(original_trace_error)?;
+    OriginalNative::join(trace, admission).map(Some)
+}
+
 fn native_roster_error() -> ViewerError {
     ViewerError::Driver("paired original roster does not match the native invocation".into())
 }
@@ -467,7 +495,7 @@ pub(super) struct Claim<'a> {
     size: [u32; 2],
 }
 
-pub(super) fn original_trace_error(error: OriginalTraceError<ViewerError>) -> ViewerError {
+fn original_trace_error(error: OriginalTraceError<ViewerError>) -> ViewerError {
     match error {
         OriginalTraceError::Body(error) => error,
         OriginalTraceError::Trace(error) => {
@@ -498,10 +526,13 @@ impl Claim<'_> {
         (encoder, root): (&mut wgpu::CommandEncoder, &Publications),
         output: &wgpu::TextureView,
         mut selected: Option<&mut Products>,
-        native: OriginalNative,
+        native: Option<OriginalNative>,
         owner: Option<OwnerSnapshot>,
         capture: &Encoding<'_>,
     ) -> Result<Recorded, ViewerError> {
+        let native = native.ok_or_else(|| {
+            ViewerError::Driver("paired original trace missing before presentation".into())
+        })?;
         if self.original_output != output {
             return Err(ViewerError::Driver(
                 "paired original output view mismatch".into(),

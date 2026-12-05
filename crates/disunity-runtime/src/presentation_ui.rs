@@ -16,7 +16,7 @@ use worldrunner_world_simulation::{
     presentation::extraction::SpriteQuad,
     ui::{
         UiExtraUv, UiTexture,
-        presentation::{UiDraw, UiDrawKind, UiMaterial, UiPresentation},
+        presentation::{CanvasCamera, UiDraw, UiDrawKind, UiMaterial, UiPresentation},
     },
 };
 
@@ -191,18 +191,22 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
     Ok(draw)
 }
 
-fn decode_canvas_camera(
-    meta: &native::DisunityUiDraw,
-) -> Result<Option<ComponentHandle>, HostError> {
+fn decode_canvas_camera(meta: &native::DisunityUiDraw) -> Result<Option<CanvasCamera>, HostError> {
     match (
         meta.canvas_camera_world,
         meta.canvas_camera_slot,
         meta.canvas_camera_generation,
     ) {
-        (0, 0, 0) => Ok(None),
-        (world, slot, generation) => ComponentHandle::from_identity_parts(world, slot, generation)
-            .map(Some)
-            .ok_or_else(|| HostError::Managed("invalid UI canvas camera identity".into())),
+        (0, 0, 0) if meta.canvas_layer == 0 => Ok(None),
+        (world, slot, generation) => {
+            let camera = ComponentHandle::from_identity_parts(world, slot, generation)
+                .ok_or_else(|| HostError::Managed("invalid UI canvas camera identity".into()))?;
+            let layer = u8::try_from(meta.canvas_layer)
+                .ok()
+                .filter(|layer| *layer < 32)
+                .ok_or_else(|| HostError::Managed("invalid UI canvas root layer".into()))?;
+            Ok(Some(CanvasCamera { camera, layer }))
+        }
     }
 }
 

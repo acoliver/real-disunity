@@ -1,3 +1,4 @@
+use super::presentation::CanvasCamera;
 use super::{Canvas, CanvasMode, RectTransform, UiError, UiLayoutRules};
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
 use glam::{Mat4, UVec2, Vec2, Vec3};
@@ -18,7 +19,7 @@ pub struct RectLayout {
     /// The mode the rectangle is drawn in: its root canvas's, whatever a nested canvas's own.
     pub mode: CanvasMode,
     /// Camera component of the root screen-space camera canvas, when present.
-    pub canvas_camera: Option<ComponentHandle>,
+    pub canvas_camera: Option<CanvasCamera>,
     pub sorting_layer: i32,
     pub sorting_order: i32,
     /// Hierarchy preorder among resolved rectangles, with siblings in `World::children` order.
@@ -100,6 +101,7 @@ struct Resolved {
     pivot: Vec2,
     matrix: Mat4,
     canvas: Option<(ObjectHandle, Canvas)>,
+    root_canvas: Option<ObjectHandle>,
     visible: bool,
 }
 
@@ -307,7 +309,8 @@ impl World {
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
-                canvas_camera: self.canvas_camera(settings.mode)?,
+                canvas_camera: self
+                    .canvas_camera(settings.mode, r.root_canvas.unwrap_or(canvas))?,
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -400,6 +403,9 @@ impl World {
             canvas: canvas
                 .map(|c| (object, c))
                 .or_else(|| parent.and_then(|p| p.canvas)),
+            root_canvas: parent
+                .and_then(|p| p.root_canvas)
+                .or(canvas.map(|_| object)),
             visible: self.live_object(object)?.active
                 && parent.is_none_or(|p| p.visible)
                 && canvas.is_none_or(|c| c.enabled),
@@ -436,12 +442,19 @@ impl World {
         })
     }
 
-    fn canvas_camera(&self, mode: CanvasMode) -> Result<Option<ComponentHandle>, WorldError> {
+    fn canvas_camera(
+        &self,
+        mode: CanvasMode,
+        root: ObjectHandle,
+    ) -> Result<Option<CanvasCamera>, WorldError> {
         let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
             return Ok(None);
         };
         self.camera_owner(camera)?;
-        Ok(Some(camera))
+        Ok(Some(CanvasCamera {
+            camera,
+            layer: self.object_layer(root)?,
+        }))
     }
 
     fn camera_owner(&self, camera: ComponentHandle) -> Result<ObjectHandle, WorldError> {

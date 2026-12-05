@@ -710,6 +710,15 @@ impl<'a> Mapper<'a> {
             .collect())
     }
 
+    pub(super) fn material_queue(&self, id: WorldMaterialId) -> Option<i32> {
+        let material = self.snapshot.materials.get(&id)?;
+        if material.render_queue >= 0 {
+            Some(material.render_queue)
+        } else {
+            Some(self.available.shaders.get(&material.shader)?.queue)
+        }
+    }
+
     /// The frame's material for a world material that a blit or a mesh draw names, and how many
     /// passes its shader has.
     pub(super) fn material_and_passes(
@@ -746,11 +755,7 @@ impl<'a> Mapper<'a> {
             .shaders
             .get(&material.shader)
             .ok_or(Skip::ShaderUnavailable)?;
-        let own = if material.render_queue < 0 {
-            info.queue
-        } else {
-            material.render_queue
-        };
+        let own = self.material_queue(id).ok_or(Skip::ShaderUnavailable)?;
         let (named, queue) = match queue {
             Some(queue) => {
                 let next = u32::try_from(self.queued.len()).unwrap_or(u32::MAX);

@@ -1,7 +1,7 @@
 //! The UI frame: the runs of UI draws that a game's shader draws, as offscreen work.
 //!
 //! A run (see `UiLayers`) is drawn into its rectangle of the layer atlas by the game's own
-//! program, at its camera UI request or at the non-camera tail. The viewer shows that rectangle at the sort
+//! program, at its camera renderer-list draw or at the non-camera tail. The viewer shows that rectangle at the sort
 //! position of the run's first draw. The work is the world's own offscreen language, so the
 //! adapter maps it with the code that maps every other frame: the shader, the material's values
 //! and the built-in values such as the time are the ones a world frame has.
@@ -14,17 +14,16 @@
 //! four vertices, or a triangle of three.
 
 use std::collections::BTreeMap;
-use worldrunner_world_simulation::ComponentHandle;
 
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TextureRef, TextureSlot,
-    WorldRenderTexture, WorldSampler, dimension,
+    GraphicsSnapshot, MaterialId, OffscreenWork, RenderTextureId, ShaderProperties, TextureRef,
+    TextureSlot, WorldRenderTexture, WorldSampler, dimension,
 };
 use worldrunner_world_simulation::ui::{
     UiExtraUv, UiTexture,
-    presentation::{UiDraw, UiLayers, UiPresentation, UiRun},
+    presentation::{CanvasCamera, UiDraw, UiLayers, UiPresentation, UiRun},
 };
 
 use super::assets::{AssetError, Assets};
@@ -55,9 +54,17 @@ pub fn atlas_id() -> RenderTextureId {
 /// The work of one frame's runs, and the meshes it draws.
 #[derive(Clone, Debug)]
 pub struct UiFrame {
-    work: BTreeMap<Option<ComponentHandle>, Vec<OffscreenWork>>,
+    pub(super) runs: Vec<AtlasRun>,
     atlas: WorldRenderTexture,
     meshes: BTreeMap<u64, MeshChannels>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct AtlasRun {
+    pub(super) mesh: u64,
+    pub(super) owner: Option<CanvasCamera>,
+    pub(super) material: MaterialId,
+    pub(super) work: Vec<OffscreenWork>,
 }
 
 impl UiFrame {
@@ -68,18 +75,20 @@ impl UiFrame {
             return None;
         }
         let [width, height] = layers.atlas_size;
-        let mut work = BTreeMap::<_, Vec<_>>::new();
+        let mut runs = Vec::new();
         let mut meshes = BTreeMap::new();
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
-            let owner = plan.draws[run.draws.start].canvas_camera;
-            work.entry(owner)
-                .or_default()
-                .extend(run_work(run, identity));
+            runs.push(AtlasRun {
+                mesh: identity,
+                owner: plan.draws[run.draws.start].canvas_camera,
+                material: run.spans[0].material.id,
+                work: run_work(run, identity),
+            });
         }
         Some(Self {
-            work,
+            runs,
             atlas: WorldRenderTexture {
                 width,
                 height,
@@ -108,26 +117,12 @@ impl UiFrame {
         snapshot.render_textures.insert(atlas_id(), self.atlas);
     }
 
-    pub(super) fn owners(&self) -> impl Iterator<Item = ComponentHandle> + '_ {
-        self.work.keys().filter_map(|owner| *owner)
-    }
-
-    pub(super) fn draws(&self, owner: Option<ComponentHandle>) -> Option<&[OffscreenWork]> {
-        self.work.get(&owner).map(Vec::as_slice)
-    }
-
     pub(super) fn work(&self) -> impl Iterator<Item = &OffscreenWork> {
-        self.work.values().flatten()
+        self.runs.iter().flat_map(|run| &run.work)
     }
 
-    pub(super) fn mesh_generations<'a>(
-        &'a self,
-        work: &'a [OffscreenWork],
-    ) -> impl Iterator<Item = u64> + 'a {
-        work.iter().filter_map(|work| match work {
-            OffscreenWork::DrawMesh { mesh, .. } => Some(self.meshes[mesh].generation),
-            _ => None,
-        })
+    pub(super) fn mesh_generation(&self, run: &AtlasRun) -> u64 {
+        self.meshes[&run.mesh].generation
     }
 
     pub(super) fn meshes(&self) -> impl Iterator<Item = u64> + '_ {

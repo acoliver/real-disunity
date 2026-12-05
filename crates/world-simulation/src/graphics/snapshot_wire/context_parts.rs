@@ -12,7 +12,6 @@ const WORK_DRAW_PROCEDURAL: u8 = 17;
 const WORK_SET_VIEWPORT: u8 = 18;
 const WORK_GENERATE_MIPS: u8 = 19;
 const WORK_DRAW_MESH_BATCH: u8 = 23;
-const WORK_DRAW_CAMERA_UI: u8 = 24;
 
 const TOPOLOGY_TRIANGLE_LIST: u8 = 0;
 const TOPOLOGY_LINE_LIST: u8 = 1;
@@ -144,11 +143,6 @@ pub(super) fn write_context(work: &OffscreenWork, out: &mut Writer) -> Result<()
             WORK_GENERATE_MIPS.write(out)?;
             texture.write(out)
         }
-        OffscreenWork::DrawCameraUi { camera, subset } => {
-            WORK_DRAW_CAMERA_UI.write(out)?;
-            camera.write(out)?;
-            subset.write(out)
-        }
         other => write_raster(other, out),
     }
 }
@@ -213,10 +207,6 @@ pub(super) fn read_context(kind: u8, input: &mut Reader<'_>) -> Result<Offscreen
         }),
         WORK_GENERATE_MIPS => Ok(OffscreenWork::GenerateMips {
             texture: Wire::read(input)?,
-        }),
-        WORK_DRAW_CAMERA_UI => Ok(OffscreenWork::DrawCameraUi {
-            camera: Wire::read(input)?,
-            subset: Wire::read(input)?,
         }),
         other => read_raster(other, input),
     }

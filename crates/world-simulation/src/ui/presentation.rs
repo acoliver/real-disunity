@@ -38,10 +38,17 @@ impl UiBlur {
     }
 }
 
+/// Placement data inherited from a root Screen Space - Camera canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasCamera {
+    pub camera: ComponentHandle,
+    pub layer: u8,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiDraw {
     /// The root screen-space camera canvas's detached camera identity, if assigned.
-    pub canvas_camera: Option<ComponentHandle>,
+    pub canvas_camera: Option<CanvasCamera>,
     pub kind: UiDrawKind,
     /// Compare corners' non-reversed 0..1 raster depth with the retained scene.
     pub depth_test: bool,
@@ -125,7 +132,7 @@ pub struct UiPresentation {
     pub shaders: BTreeMap<UiMaterial, String>,
 }
 
-type CanvasCameras = BTreeMap<ObjectHandle, ComponentHandle>;
+type CanvasCameras = BTreeMap<ObjectHandle, CanvasCamera>;
 
 impl UiPresentation {
     /// Adds a detached contribution, remapping text coverage identities without changing

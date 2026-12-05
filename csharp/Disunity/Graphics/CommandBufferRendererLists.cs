@@ -10,11 +10,7 @@ public sealed partial class CommandBuffer
         ThrowIfReleased();
         if (!rendererList.isValid)
             throw new ArgumentException("CommandBuffer.DrawRendererList: the renderer list is not valid", nameof(rendererList));
-        if (rendererList.CameraUi is { } ui)
-        {
-            Record(() => WorldGraphics.RecordCameraUi(ui.Camera, ui.Subset));
-            return;
-        }
+        if (rendererList.UiOverlay) return;
         var (id, batches) = (rendererList.Id, rendererList.Batches);
         Record(() =>
         {

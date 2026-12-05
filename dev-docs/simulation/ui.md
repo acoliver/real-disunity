@@ -655,15 +655,15 @@ atlas)` groups the consecutive draws that name a material and share a clip recta
 runs, each with the bounding rectangle that shows (viewport and clip applied) and a place in
 the layer atlas by next-fit shelf packing. A run that has no visible pixel is dropped, and a
 run that does not fit the atlas is listed in `too_large`. A run holds spans of consecutive
-draws of one material, image and canvas camera identity. The player (`offscreen::UiFrame`) turns the runs into
-authored offscreen work. `CreateUIOverlayRendererList` retains the camera and subset. Consuming the
-list through a command buffer records a `DrawCameraUi` event at its actual position. The adapter
-inserts that owner's spans at the UGUI event, using the ordinary ordered shader globals and keywords.
-Non-camera spans stay at the display tail. A synchronous flush uses the current UI presentation
-and records only the camera spans requested in that prefix. Later batches load the same atlas and
-do not repeat the flushed spans. A layout change that invalidates flushed spans is refused.
-Missing or duplicate placements for a visible camera span refuse the remaining offscreen work. Splitting owner changes into separate runs keeps blend order in the
-viewer composite even when camera execution and UI sorting differ. The atlas is cleared once, and for each
+material and image draws. Camera runs also share one root layer and material so that their spans
+can land at the same list draw. The player (`offscreen::UiFrame`) turns the runs into authored
+offscreen work. The adapter matches each camera run to a consumed renderer list, using the exact
+cull camera, culling mask and material queue. The last matching transparent draw in the batch
+wins, and supplies the ordered shader globals and keywords. Non-camera spans stay at the display
+tail. A synchronous flush records the camera spans placed in that prefix, and later batches load
+the same atlas. A missing placement, a superseding draw after a committed placement, or a layout
+change that invalidates a committed run refuses the remaining work. Separating runs with different
+placements preserves blend order in the viewer composite. The atlas is cleared once, and for each
 run one view maps the run's rectangle of the viewport to its rectangle of the atlas and each
 span is a `DrawMesh` of the run's mesh (position, colour and first coordinate set of the draws)
 with the span's material, whose `_MainTex` is the span's image. The materials and shaders come

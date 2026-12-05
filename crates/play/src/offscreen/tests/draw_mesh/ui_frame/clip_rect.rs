@@ -135,9 +135,7 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     let mut textures = properties::Textures::new(&snapshot.render_textures, &available, &refused);
     let empty = ShaderProperties::default();
     let draws: Vec<_> = frame
-        .draws(None)
-        .expect("the fixture has non-camera UI spans")
-        .iter()
+        .work()
         .filter_map(|work| match work {
             OffscreenWork::DrawMesh { block, .. } => Some(block.as_deref().unwrap_or(&empty)),
             _ => None,

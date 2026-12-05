@@ -228,7 +228,6 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::ReadPixels { .. } => "ReadPixels",
         OffscreenWork::CreateRendererList { .. } => "CreateRendererList",
         OffscreenWork::DrawRendererList { .. } => "DrawRendererList",
-        OffscreenWork::DrawCameraUi { .. } => "DrawCameraUi",
         OffscreenWork::SetViewProjection { .. } => "SetViewProjection",
         OffscreenWork::SetViewport { .. } => "SetViewport",
         OffscreenWork::EnableScissor { .. } => "EnableScissor",
@@ -310,7 +309,6 @@ impl Mapper<'_> {
             OffscreenWork::GenerateMips { texture } => self.generate_mips(*texture),
             OffscreenWork::CameraRender { .. }
             | OffscreenWork::Cull { .. }
-            | OffscreenWork::DrawCameraUi { .. }
             | OffscreenWork::Blit { .. }
             | OffscreenWork::CopyTexture { .. }
             | OffscreenWork::Dispatch { .. }

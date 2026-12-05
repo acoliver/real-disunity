@@ -160,12 +160,6 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_release_temporary", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_release_temporary(ulong world, int name_id);
         /// <summary>
-        ///  Records a camera UI renderer-list consumption in command order. `subset` carries the
-        ///  managed UI subset mask unchanged. The snapshot's work ordinal identifies the draw position.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_camera_ui", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_offscreen_draw_camera_ui(ulong world, ulong camera, int subset);
-        /// <summary>
         ///  Records a culling of the world's renderers for `camera` under the handle `id`, which later
         ///  records of the frame name the result by. The host culls by the layers in `culling_mask`, the
         ///  `plane_count` planes at `planes` (4 floats each: a unit normal and a distance) and the

@@ -11,7 +11,7 @@ use super::{GpuWorkReport, PlayerGpu};
 use crate::PlayError;
 use crate::driver::FIRST_COVERAGE_TEXTURE;
 use crate::offscreen::{
-    Assets, FrameWork, OffscreenHost, UiBatch, UiFrame, UiProgress, requests_canvas,
+    Assets, FrameWork, OffscreenHost, UiBatch, UiFrame, UiProgress, draws_renderer_list,
 };
 use crate::player_ui::Screen;
 use crate::player_ui_materials::GameMaterials;
@@ -84,7 +84,7 @@ fn execute(
             .flush(&snapshot, flush)
             .map_err(|error| error.to_string());
     };
-    let ui = if progress.has_draws() || snapshot.work.iter().any(requests_canvas) {
+    let ui = if progress.has_draws() || snapshot.work.iter().any(draws_renderer_list) {
         prepare_ui(flush, screen)?
     } else {
         None

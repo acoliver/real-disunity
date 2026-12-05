@@ -494,16 +494,20 @@ already full at that limit) and is named once as
 Each material span supplies `_ClipRect` as `[xmin, ymin, xmax, ymax]` in the same lower-left viewport pixels as its mesh vertices.
 Without a UI clip, those bounds cover the full viewport. The span supplies the clip even when it has no stored image to bind as `_MainTex`.
 
-Screen Space - Camera spans are authored where the owning camera's UI renderer list is drawn.
-The pipeline places the request after its transparent work. Each span uses the globals and keywords
-in effect there. The atlas is cleared once, and its draws leave the camera's targets and raster
-state intact. Draws without a camera owner still run at the frame tail with frame-end globals.
-The viewer composites the atlas rectangles in UI sort order. A visible camera span requires one
-unambiguous UGUI draw request for its owner in the retained work stream.
-The depthless UI projection supplies `_ProjectionParams = (-1, 0, 0, 0)` per draw so a shader deriving sampling coordinates from clip position uses the bottom-first row order of render textures.
-These clip positions are local to the run.
-A synchronous flush prepares current canvas data and records any consumed spans before it returns.
-The display batch keeps those atlas pixels and refuses a later request for the same visible camera or a layout change that invalidates its flushed spans.
+Screen Space - Camera spans are authored at an ordinary `DrawRendererList`. The list must
+come from a cull of the exact camera component, the culling mask must admit the canvas root's
+GameObject layer, and the queue range must include the span's effective material queue. When
+several lists qualify in a batch, the last transparent-range draw wins. Each span uses the
+globals and keywords in effect at the selected draw. A visible camera span without a matching
+list refuses the frame and names the camera. Screen Space - Overlay spans use frame-end globals
+at the frame tail, even when the canvas names an event camera.
+
+The atlas is cleared once. Atlas draws leave the camera's targets and raster state intact, and
+the viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
+`_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the
+bottom-first row order of render textures. A synchronous flush can commit atlas spans in its
+prefix; the display batch preserves those pixels and refuses a later draw that would supersede
+a committed placement, or a layout change that invalidates it.
 A refused UI placement ends a capture run before it can write a screen from earlier work or a
 synchronous prefix. The error names the frame and the placement that failed.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are

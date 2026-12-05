@@ -7,13 +7,13 @@
 //! rectangles and the clear, with channel values of 0 or 1 that any encoding keeps.
 
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, MaterialId, OffscreenWork, TextureRef,
+    GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork, RendererListDesc, TextureRef,
 };
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
     UiTexture, UiVertex,
     contribution::extract_ui,
-    presentation::{UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
+    presentation::{CanvasCamera, UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
 };
 use worldrunner_world_simulation::{
     ComponentDesc, ComponentHandle, ObjectDesc, ObjectHandle, ParentSpace, presentation::Camera,
@@ -616,9 +616,7 @@ fn a_draw_gives_the_second_set_all_four_components_per_corner() {
     check_texcoords("texcoords_second", 3);
 }
 
-fn rejected_camera_placement(events: &[i32]) -> String {
-    use worldrunner_world_simulation::presentation::Camera;
-
+fn rejected_camera_placement(create_list: bool) -> String {
     let mut world = world();
     let object = world.create_object(ObjectDesc::default()).unwrap();
     let camera = world
@@ -626,11 +624,10 @@ fn rejected_camera_placement(events: &[i32]) -> String {
         .unwrap();
     let red = flat(&mut world, [1., 0., 0., 1.]);
     let mut draw = quad(Some(material(&world, red)), None, [0., 0., 8., 8.]);
-    draw.canvas_camera = Some(camera);
-    for &subset in events {
-        world
-            .record_offscreen(OffscreenWork::DrawCameraUi { camera, subset })
-            .unwrap();
+    set_ui_queue(&mut world, red);
+    draw.canvas_camera = Some(CanvasCamera { camera, layer: 0 });
+    if create_list {
+        camera_list(&mut world, camera);
     }
     let (plan, layers) = plan(vec![draw]);
     let (frame, snapshot, _) = joined(&mut world, &plan, &layers);
@@ -643,7 +640,7 @@ fn rejected_camera_placement(events: &[i32]) -> String {
         batch: crate::offscreen::UiBatch::Whole,
     };
     let error = match host.flush_work(work, &frame.assets(&meshes)) {
-        Ok(_) => panic!("camera {camera:?} must not draw without exactly one UGUI placement"),
+        Ok(_) => panic!("camera {camera:?} must not draw without a matching renderer list draw"),
         Err(error) => error.to_string(),
     };
     assert!(error.contains(&format!("camera {camera:?}")), "{error}");
@@ -652,18 +649,50 @@ fn rejected_camera_placement(events: &[i32]) -> String {
 
 #[test]
 fn camera_spans_without_a_matching_ui_draw_are_refused() {
-    for events in [&[][..], &[2][..]] {
-        let error = rejected_camera_placement(events);
+    for create_list in [false, true] {
+        let error = rejected_camera_placement(create_list);
         assert!(error.contains("missing UI placement"), "{error}");
-        assert!(error.contains("no UGUI draw request"), "{error}");
+        assert!(error.contains("no matching renderer list draw"), "{error}");
     }
 }
 
-#[test]
-fn camera_spans_with_two_ui_draws_for_one_camera_are_refused() {
-    let error = rejected_camera_placement(&[-1, 1]);
-    assert!(error.contains("ambiguous UI placement"), "{error}");
-    assert!(error.contains("host work 0 and 1"), "{error}");
+pub(crate) fn set_ui_queue(world: &mut World, id: MaterialId) {
+    world
+        .edit_material(id, MaterialEdit::RenderQueue(3000))
+        .unwrap();
+}
+
+fn camera_list(world: &mut World, camera: ComponentHandle) -> u64 {
+    world
+        .record_offscreen(OffscreenWork::Cull {
+            id: 1,
+            camera,
+            culling_mask: 1,
+            planes: vec![],
+            options: 0,
+        })
+        .unwrap();
+    world
+        .create_renderer_list(RendererListDesc::Draw {
+            cull: 1,
+            pass_tags: vec!["Alpha".into()],
+            queue_min: 2501,
+            queue_max: 5000,
+            layer_mask: u32::MAX,
+            rendering_layer_mask: u32::MAX,
+            sorting: 0,
+            per_object: 0,
+            override_material: None,
+            override_pass: 0,
+        })
+        .unwrap()
+}
+
+pub(crate) fn draw_camera_list(world: &mut World, camera: ComponentHandle) {
+    let list = camera_list(world, camera);
+    world
+        .record_offscreen(OffscreenWork::DrawRendererList { list })
+        .unwrap();
 }
 
 fn canvas_with_two_cameras() -> (World, [ComponentHandle; 2], UiPresentation) {
@@ -675,6 +704,7 @@ fn canvas_with_two_cameras() -> (World, [ComponentHandle; 2], UiPresentation) {
             .unwrap()
     });
     let red = flat(&mut world, [1., 0., 0., 1.]);
+    set_ui_queue(&mut world, red);
     let root = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
@@ -704,11 +734,9 @@ fn canvas_with_two_cameras() -> (World, [ComponentHandle; 2], UiPresentation) {
 }
 
 #[test]
-fn shared_object_camera_ui_request_from_the_assigned_camera_places_the_canvas() {
+fn shared_object_camera_list_draw_from_the_assigned_camera_places_the_canvas() {
     let (mut world, [_, camera], plan) = canvas_with_two_cameras();
-    world
-        .record_offscreen(OffscreenWork::DrawCameraUi { camera, subset: 1 })
-        .unwrap();
+    draw_camera_list(&mut world, camera);
     let layers = plan.layers([SIDE, SIDE], LIMIT);
     assert_eq!(layers.runs.len(), 1);
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
@@ -720,14 +748,9 @@ fn shared_object_camera_ui_request_from_the_assigned_camera_places_the_canvas() 
 }
 
 #[test]
-fn shared_object_camera_ui_request_from_the_first_camera_leaves_the_canvas_missing() {
+fn shared_object_camera_list_draw_from_the_first_camera_leaves_the_canvas_missing() {
     let (mut world, [first, assigned], plan) = canvas_with_two_cameras();
-    world
-        .record_offscreen(OffscreenWork::DrawCameraUi {
-            camera: first,
-            subset: 1,
-        })
-        .unwrap();
+    draw_camera_list(&mut world, first);
     let (frame, snapshot, _) = joined(&mut world, &plan, &plan.layers([SIDE, SIDE], LIMIT));
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));

@@ -103,7 +103,8 @@ pub struct DisunityUiDraw {
     /// 0 when `DisunityQuad::texture` is a stored image identity (graphics) or a coverage index
     /// (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
     pub texture_kind: u32,
-    pub padding: u32,
+    /// GameObject layer of the root camera canvas; zero without a canvas camera.
+    pub canvas_layer: u32,
     /// The world material of a graphic the game draws with its own shader, from
     /// `MaterialId::to_bits`; zero for the engine's look and for text.
     pub material: u64,
@@ -241,7 +242,7 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
     let [effect_r, effect_g, effect_b, effect_a] = effect;
     let (canvas_camera_world, canvas_camera_slot, canvas_camera_generation) = draw
         .canvas_camera
-        .map_or((0, 0, 0), |camera| camera.identity_parts());
+        .map_or((0, 0, 0), |owner| owner.camera.identity_parts());
     DisunityUiDraw {
         canvas_camera_world,
         canvas_camera_slot,
@@ -257,7 +258,7 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
             Some(UiTexture::Target(_)) => texture_kind::TARGET,
             _ => texture_kind::IMAGE,
         },
-        padding: 0,
+        canvas_layer: draw.canvas_camera.map_or(0, |owner| u32::from(owner.layer)),
         kind: (if draw.triangle_uv.is_some() {
             2
         } else {

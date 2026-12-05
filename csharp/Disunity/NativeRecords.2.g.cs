@@ -693,7 +693,10 @@ namespace Disunity.Native
         ///  (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
         /// </summary>
         public uint texture_kind;
-        public uint padding;
+        /// <summary>
+        ///  GameObject layer of the root camera canvas; zero without a canvas camera.
+        /// </summary>
+        public uint canvas_layer;
         /// <summary>
         ///  The world material of a graphic the game draws with its own shader, from
         ///  `MaterialId::to_bits`; zero for the engine's look and for text.

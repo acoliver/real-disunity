@@ -13,14 +13,14 @@ use worldrunner_render_scene::renderer::{ScenePipelineOptions, ScenePipelines};
 use worldrunner_render_scene::simulation::{UiOverlay, UiTarget};
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 use worldrunner_world_simulation::ui::contribution::extract_ui;
-use worldrunner_world_simulation::ui::presentation::{UiMaterial, UiPresentation};
+use worldrunner_world_simulation::ui::presentation::{CanvasCamera, UiMaterial, UiPresentation};
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
     UiTexture, UiVertex,
 };
 use worldrunner_world_simulation::{ComponentDesc, LocalTransform, ObjectDesc};
 
-use super::super::draw_mesh::ui_frame::{quad, ui_element};
+use super::super::draw_mesh::ui_frame::{draw_camera_list, quad, set_ui_queue, ui_element};
 use super::super::gpu::on_device;
 use super::super::support::{camera, render_texture, renderer, set_global_in_earlier_take};
 use super::{
@@ -89,6 +89,7 @@ fn camera_canvas_screen_sampling_keeps_the_top_of_a_camera_texture_at_the_top() 
     let sampling = world.create_material(sampling).unwrap();
     vector(&mut world, flat, "_Tint", [1.; 4]);
     vector(&mut world, sampling, "_Tint", [1.; 4]);
+    set_ui_queue(&mut world, sampling);
     let as_ui = |id| {
         Some(UiMaterial {
             id,
@@ -100,13 +101,11 @@ fn camera_canvas_screen_sampling_keeps_the_top_of_a_camera_texture_at_the_top() 
     let mut sample = quad(as_ui(sampling), None, [2., 2., 4., 4.]);
     sample.clip_rect = [0, 0, SIZE, SIZE];
     let canvas_camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
-    sample.canvas_camera = Some(canvas_camera);
-    world
-        .record_offscreen(OffscreenWork::DrawCameraUi {
-            camera: canvas_camera,
-            subset: 1,
-        })
-        .unwrap();
+    sample.canvas_camera = Some(CanvasCamera {
+        camera: canvas_camera,
+        layer: 0,
+    });
+    draw_camera_list(&mut world, canvas_camera);
     let plan = UiPresentation {
         draws: vec![first, separator, sample],
         ..Default::default()

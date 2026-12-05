@@ -12,7 +12,8 @@ fn camera_canvas_draws_name_the_second_camera_on_the_same_object() {
 
 fn assert_presented_camera(two_cameras: bool) {
     use worldrunner_world_simulation::ui::{
-        contribution::extract_ui, presentation::UiPresentation,
+        contribution::extract_ui,
+        presentation::{CanvasCamera, UiPresentation},
     };
 
     let (mut world, overlay) = canvas_world(CanvasMode::ScreenSpaceOverlay);
@@ -27,7 +28,12 @@ fn assert_presented_camera(two_cameras: bool) {
     } else {
         first
     };
-    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let root = world
+        .create_object(ObjectDesc {
+            layer: 17,
+            ..ObjectDesc::default()
+        })
+        .unwrap();
     world
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
         .unwrap();
@@ -64,7 +70,11 @@ fn assert_presented_camera(two_cameras: bool) {
     let draws = UiPresentation::from_plan(&plan).draws;
     assert_eq!(draws.len(), 2);
     assert_eq!(draws[1].canvas_camera, None, "overlay canvas");
-    assert_eq!(draws[0].canvas_camera, Some(camera), "nested camera canvas");
+    assert_eq!(
+        draws[0].canvas_camera,
+        Some(CanvasCamera { camera, layer: 17 }),
+        "nested camera canvas inherits the root layer"
+    );
 }
 
 #[test]

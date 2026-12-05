@@ -357,7 +357,8 @@ pub struct DisunityUiDraw {
     /// 0 when `DisunityQuad::texture` is a stored image identity (graphics) or a coverage index
     /// (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
     pub texture_kind: u32,
-    pub padding: u32,
+    /// GameObject layer of the root camera canvas; zero without a canvas camera.
+    pub canvas_layer: u32,
     /// The world material of a graphic the game draws with its own shader, from
     /// `MaterialId::to_bits`; zero for the engine's look and for text.
     pub material: u64,

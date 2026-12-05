@@ -1,23 +1,95 @@
-//! Insert atlas draws at consumed camera UI requests without changing host work ordinals.
+//! Insert atlas draws at consumed renderer lists without changing host work ordinals.
 
 use std::collections::BTreeMap;
 
 use worldrunner_world_simulation::ComponentHandle;
-use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef};
+use worldrunner_world_simulation::graphics::{OffscreenWork, RendererListDesc, TargetRef};
+use worldrunner_world_simulation::ui::presentation::CanvasCamera;
 
 use super::frame::Mapper;
-use super::ui_frame::{UiFrame, atlas_id};
+use super::ui_frame::{AtlasRun, UiFrame, atlas_id};
 
-/// The `UGUI` portion of the managed `UISubset` flags. Low-level UI alone owns no canvas spans.
-const UGUI: i32 = 1;
+#[derive(Clone, Copy)]
+struct ListDraw {
+    at: usize,
+    culling_mask: u32,
+    queue_min: i32,
+    queue_max: i32,
+}
 
-pub(crate) fn requests_canvas(work: &OffscreenWork) -> bool {
-    matches!(work, OffscreenWork::DrawCameraUi { subset, .. } if subset & UGUI != 0)
+impl ListDraw {
+    fn admits(self, layer: u8, queue: i32) -> bool {
+        1_u32
+            .checked_shl(u32::from(layer))
+            .is_some_and(|bit| self.culling_mask & bit != 0)
+            && (self.queue_min..=self.queue_max).contains(&queue)
+    }
+
+    fn priority(self) -> (bool, usize) {
+        (self.queue_min > 2500, self.at)
+    }
+}
+
+fn list_draws(work: &[OffscreenWork]) -> BTreeMap<ComponentHandle, Vec<ListDraw>> {
+    let mut culls = BTreeMap::new();
+    let mut lists = BTreeMap::new();
+    let mut draws = BTreeMap::<_, Vec<_>>::new();
+    for (at, work) in work.iter().enumerate() {
+        match work {
+            OffscreenWork::Cull {
+                id,
+                camera,
+                culling_mask,
+                ..
+            } => {
+                culls.insert(*id, (*camera, *culling_mask));
+            }
+            OffscreenWork::CreateRendererList {
+                id,
+                desc:
+                    RendererListDesc::Draw {
+                        cull,
+                        queue_min,
+                        queue_max,
+                        ..
+                    },
+            } => {
+                if let Some(&(camera, culling_mask)) = culls.get(cull) {
+                    lists.insert(
+                        *id,
+                        (
+                            camera,
+                            ListDraw {
+                                at,
+                                culling_mask,
+                                queue_min: *queue_min,
+                                queue_max: *queue_max,
+                            },
+                        ),
+                    );
+                }
+            }
+            OffscreenWork::DrawRendererList { list } => {
+                if let Some(&(camera, draw)) = lists.get(list) {
+                    draws
+                        .entry(camera)
+                        .or_default()
+                        .push(ListDraw { at, ..draw });
+                }
+            }
+            _ => {}
+        }
+    }
+    draws
+}
+
+pub(crate) fn draws_renderer_list(work: &OffscreenWork) -> bool {
+    matches!(work, OffscreenWork::DrawRendererList { .. })
 }
 
 #[derive(Default, Clone)]
 pub(crate) struct UiProgress {
-    placed: BTreeMap<ComponentHandle, Placement>,
+    placed: BTreeMap<u64, Placement>,
     atlas: Option<[u32; 2]>,
     work_count: usize,
 }
@@ -31,8 +103,9 @@ impl UiProgress {
 #[derive(Clone)]
 struct Placement {
     at: usize,
-    work: Vec<OffscreenWork>,
-    meshes: Vec<u64>,
+    run: AtlasRun,
+    generation: u64,
+    transparent: bool,
 }
 
 pub(crate) enum UiBatch<'a> {
@@ -41,102 +114,127 @@ pub(crate) enum UiBatch<'a> {
     Final(&'a UiProgress),
 }
 
+impl UiBatch<'_> {
+    fn progress(&self) -> Option<&UiProgress> {
+        match self {
+            Self::Whole => None,
+            Self::Prefix(progress) => Some(progress),
+            Self::Final(progress) => Some(progress),
+        }
+    }
+}
+
 pub(super) struct UiSchedule<'a> {
     ui: Option<&'a UiFrame>,
     batch: UiBatch<'a>,
-    placed: BTreeMap<ComponentHandle, usize>,
+    draws: BTreeMap<usize, Vec<Scheduled<'a>>>,
     cleared: bool,
 }
 
+struct Scheduled<'a> {
+    run: &'a AtlasRun,
+    transparent: bool,
+}
+
 impl<'a> UiSchedule<'a> {
-    pub(super) fn new(ui: Option<&'a UiFrame>, batch: UiBatch<'a>) -> Result<Self, String> {
-        let progress = match &batch {
-            UiBatch::Whole => None,
-            UiBatch::Prefix(progress) => Some(&**progress),
-            UiBatch::Final(progress) => Some(*progress),
-        };
-        let mut placed = BTreeMap::new();
+    pub(super) fn new(
+        ui: Option<&'a UiFrame>,
+        batch: UiBatch<'a>,
+        mapper: &Mapper<'_>,
+    ) -> Result<Self, String> {
+        let progress = batch.progress();
+        let cleared = progress.is_some_and(UiProgress::has_draws);
         if let Some(progress) = progress {
-            for (&camera, prior) in &progress.placed {
-                let compatible = ui.is_some_and(|ui| {
-                    Some(ui.atlas_size()) == progress.atlas
-                        && ui.draws(Some(camera)) == Some(prior.work.as_slice())
-                        && ui
-                            .mesh_generations(&prior.work)
-                            .eq(prior.meshes.iter().copied())
-                });
-                if !compatible {
-                    return Err(format!(
-                        "UI atlas layout changed for camera {camera:?} after its flush at host work {}",
-                        prior.at
-                    ));
-                }
-                placed.insert(camera, prior.at);
-            }
+            validate_progress(ui, progress)?;
         }
-        Ok(Self {
+        let mut schedule = Self {
             ui,
             batch,
-            cleared: !placed.is_empty(),
-            placed,
-        })
+            draws: BTreeMap::new(),
+            cleared,
+        };
+        if let Some(ui) = ui {
+            schedule.plan(ui, mapper)?;
+        }
+        Ok(schedule)
+    }
+
+    fn plan(&mut self, ui: &'a UiFrame, mapper: &Mapper<'_>) -> Result<(), String> {
+        let work = &mapper.snapshot.work;
+        let lists = if ui.runs.iter().any(|run| run.owner.is_some()) {
+            list_draws(work)
+        } else {
+            BTreeMap::new()
+        };
+        let offset = self.offset();
+        let prefix = matches!(self.batch, UiBatch::Prefix(_));
+        for run in &ui.runs {
+            let Some(owner) = run.owner else {
+                if !prefix {
+                    self.draws.entry(work.len()).or_default().push(Scheduled {
+                        run,
+                        transparent: false,
+                    });
+                }
+                continue;
+            };
+            let found = matching_draw(mapper, lists.get(&owner.camera), run, owner.layer);
+            let prior = self
+                .batch
+                .progress()
+                .and_then(|progress| progress.placed.get(&run.mesh));
+            if let Some(prior) = prior {
+                check_committed(owner, prior, found, offset)?;
+            } else if let Some(draw) = found {
+                self.draws.entry(draw.at).or_default().push(Scheduled {
+                    run,
+                    transparent: draw.priority().0,
+                });
+            } else if !prefix {
+                let camera = owner.camera;
+                let end = work.len() + offset;
+                return Err(format!(
+                    "missing UI placement for camera {camera:?}: no matching renderer list draw for canvas layer {} and material {:?} in host work 0..{end}",
+                    owner.layer, run.material
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn offset(&self) -> usize {
-        match &self.batch {
-            UiBatch::Whole => 0,
-            UiBatch::Prefix(progress) => progress.work_count,
-            UiBatch::Final(progress) => progress.work_count,
-        }
+        self.batch
+            .progress()
+            .map_or(0, |progress| progress.work_count)
     }
 
-    pub(super) fn camera(
-        &mut self,
-        mapper: &mut Mapper<'_>,
-        camera: ComponentHandle,
-        at: usize,
-    ) -> Result<(), String> {
-        let Some(draws) = self.ui.and_then(|ui| ui.draws(Some(camera))) else {
-            return Ok(());
+    pub(super) fn at(&mut self, mapper: &mut Mapper<'_>, at: usize) {
+        let Some(draws) = self.draws.remove(&at) else {
+            return;
         };
         let ordinal = at + self.offset();
-        if let Some(first) = self.placed.insert(camera, ordinal) {
-            return Err(format!(
-                "ambiguous UI placement for camera {camera:?}: requests at host work {first} and {ordinal}"
-            ));
+        for Scheduled { run, transparent } in draws {
+            self.append(mapper, &run.work, at);
+            if let (UiBatch::Prefix(progress), Some(ui)) = (&mut self.batch, self.ui) {
+                progress.atlas = Some(ui.atlas_size());
+                progress.placed.insert(
+                    run.mesh,
+                    Placement {
+                        at: ordinal,
+                        run: run.clone(),
+                        generation: ui.mesh_generation(run),
+                        transparent,
+                    },
+                );
+            }
         }
-        self.append(mapper, draws, at);
-        if let (UiBatch::Prefix(progress), Some(ui)) = (&mut self.batch, self.ui) {
-            progress.atlas = Some(ui.atlas_size());
-            progress.placed.insert(
-                camera,
-                Placement {
-                    at: ordinal,
-                    work: draws.to_vec(),
-                    meshes: ui.mesh_generations(draws).collect(),
-                },
-            );
-        }
-        Ok(())
     }
 
-    pub(super) fn finish(mut self, mapper: &mut Mapper<'_>, end: usize) -> Result<(), String> {
+    pub(super) fn finish(mut self, mapper: &mut Mapper<'_>, end: usize) {
+        self.at(mapper, end);
         if let UiBatch::Prefix(progress) = self.batch {
             progress.work_count += end;
-            return Ok(());
         }
-        if let Some(ui) = self.ui {
-            if let Some(camera) = ui.owners().find(|key| !self.placed.contains_key(key)) {
-                let end = end + self.offset();
-                return Err(format!(
-                    "missing UI placement for camera {camera:?}: no UGUI draw request in host work 0..{end}"
-                ));
-            }
-            if let Some(draws) = ui.draws(None) {
-                self.append(mapper, draws, end);
-            }
-        }
-        Ok(())
     }
 
     fn append(&mut self, mapper: &mut Mapper<'_>, draws: &[OffscreenWork], at: usize) {
@@ -179,4 +277,62 @@ impl<'a> UiSchedule<'a> {
         let script = &mut mapper.script;
         (script.target, script.viewport, script.camera, script.raster) = host;
     }
+}
+
+fn matching_draw(
+    mapper: &Mapper<'_>,
+    lists: Option<&Vec<ListDraw>>,
+    run: &AtlasRun,
+    layer: u8,
+) -> Option<ListDraw> {
+    let queue = mapper.material_queue(run.material)?;
+    lists?
+        .iter()
+        .copied()
+        .filter(|draw| draw.admits(layer, queue))
+        .max_by_key(|draw| draw.priority())
+}
+
+fn validate_progress(ui: Option<&UiFrame>, progress: &UiProgress) -> Result<(), String> {
+    for prior in progress.placed.values() {
+        let compatible = ui.is_some_and(|ui| {
+            Some(ui.atlas_size()) == progress.atlas
+                && ui
+                    .runs
+                    .iter()
+                    .find(|run| run.mesh == prior.run.mesh)
+                    .is_some_and(|run| {
+                        *run == prior.run && ui.mesh_generation(run) == prior.generation
+                    })
+        });
+        if !compatible {
+            let camera = prior
+                .run
+                .owner
+                .expect("only camera runs are committed by a prefix")
+                .camera;
+            return Err(format!(
+                "UI atlas layout changed for camera {camera:?} after its flush at host work {}",
+                prior.at
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_committed(
+    owner: CanvasCamera,
+    prior: &Placement,
+    found: Option<ListDraw>,
+    offset: usize,
+) -> Result<(), String> {
+    if let Some(later) = found.filter(|draw| draw.priority().0 || !prior.transparent) {
+        let camera = owner.camera;
+        let later = offset + later.at;
+        return Err(format!(
+            "ambiguous UI placement for camera {camera:?}: draw at host work {later} supersedes its committed flush at host work {}",
+            prior.at
+        ));
+    }
+    Ok(())
 }

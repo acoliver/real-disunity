@@ -41,7 +41,7 @@ internal sealed class WorkRecord
 internal static unsafe class CommandWireReader
 {
     /// <summary>The version of the snapshot encoding this reads; the work list starts the body from this version.</summary>
-    private const uint WireVersion = 24;
+    private const uint WireVersion = 25;
 
     /// <summary>Drains the world's offscreen work as one line per record, in call order. A drain also forgets the global writes the
     /// world noted for ordering, so a drain before a step leaves the globals that earlier steps set (and the world's load sent)
@@ -191,7 +191,6 @@ internal static unsafe class CommandWireReader
             21 => "ScissorOff",
             22 => $"DepthBias bias={input.F32().ToString("R", CultureInfo.InvariantCulture)} slope={input.F32().ToString("R", CultureInfo.InvariantCulture)}",
             23 => $"DrawMeshBatch mesh={input.U64()} material={input.U64()} submesh={input.U32()} pass={input.I32()} {Batch(input)}",
-            24 => $"DrawCameraUi camera={input.Component()} subset={input.I32()}",
             var other => throw new InvalidOperationException($"no command has the tag {other}"),
         };
         return text;

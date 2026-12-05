@@ -764,7 +764,7 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityUiDraw>("effect_b").ToInt32() != 144) throw new InvalidOperationException("DisunityUiDraw.effect_b offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("effect_a").ToInt32() != 148) throw new InvalidOperationException("DisunityUiDraw.effect_a offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("texture_kind").ToInt32() != 152) throw new InvalidOperationException("DisunityUiDraw.texture_kind offset");
-        if (Marshal.OffsetOf<DisunityUiDraw>("padding").ToInt32() != 156) throw new InvalidOperationException("DisunityUiDraw.padding offset");
+        if (Marshal.OffsetOf<DisunityUiDraw>("canvas_layer").ToInt32() != 156) throw new InvalidOperationException("DisunityUiDraw.canvas_layer offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("material").ToInt32() != 160) throw new InvalidOperationException("DisunityUiDraw.material offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("material_generation").ToInt32() != 168) throw new InvalidOperationException("DisunityUiDraw.material_generation offset");
         if (Marshal.OffsetOf<DisunityUiDraw>("canvas_camera_world").ToInt32() != 176) throw new InvalidOperationException("DisunityUiDraw.canvas_camera_world offset");

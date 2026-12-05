@@ -20,8 +20,8 @@ use super::super::{
     vector_member,
 };
 use super::{
-    OffscreenWork, RED, SIDE, UiTexture, World, ZERO, flush_atlas, joined, material, plan, quad,
-    world,
+    OffscreenWork, RED, SIDE, UiTexture, World, ZERO, flush_atlas, frame_snapshot, material, plan,
+    quad, world,
 };
 use crate::offscreen::{ids, properties};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
@@ -114,7 +114,7 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     let (plan, layers) = fixture(&mut world);
     assert_eq!(layers.runs[1].atlas, [2, 0, 6, 7]);
     assert_eq!(layers.runs[2].atlas, [0, 7, 3, 4]);
-    let (frame, snapshot, host_work) = joined(&mut world, &plan, &layers);
+    let (frame, snapshot, host_work) = frame_snapshot(&mut world, &plan, &layers);
     assert_eq!(
         snapshot.work.len(),
         host_work,
@@ -217,7 +217,8 @@ fn material_clip_rect_gates_coverage_in_original_vertex_space() {
     run.spans.truncate(1);
     run.bounds = [2, 1, 6, 7];
     run.atlas = [0, 7, 6, 7];
-    let (frame, snapshot, _) = joined(&mut world, &plan, &layers);
+    layers.atlas_size = [8, 14];
+    let (frame, snapshot, _) = frame_snapshot(&mut world, &plan, &layers);
     let atlas = flush_atlas(&frame, snapshot, &OpaqueImage);
     assert!(
         atlas.outcome.report.failures.is_empty(),

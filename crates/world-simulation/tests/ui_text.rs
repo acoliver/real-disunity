@@ -20,7 +20,13 @@ fn layout(text: &str, size: Vec2, change: impl FnOnce(&mut TextRun)) -> std::syn
         ..TextRun::new(id)
     };
     change(&mut run);
-    fonts.layout(&run, size).unwrap()
+    fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap()
 }
 
 fn widths(layout: &TextLayout) -> Vec<f32> {
@@ -37,7 +43,13 @@ fn font_size_is_pixels_per_em_whatever_the_line_height() {
         horizontal_overflow: HorizontalOverflow::Overflow,
         ..TextRun::new(id)
     };
-    let layout = fonts.layout(&run, Vec2::splat(100.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(
         widths(&layout),
         [ADVANCE],
@@ -45,10 +57,20 @@ fn font_size_is_pixels_per_em_whatever_the_line_height() {
     );
     let line_height = 30.;
     let short = fonts
-        .layout(&run, Vec2::new(100., line_height - 1.))
+        .layout(
+            &run,
+            Vec2::new(100., line_height - 1.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
         .unwrap();
     assert!(short.lines.is_empty(), "a 1.5 em line does not fit 29 px");
-    let exact = fonts.layout(&run, Vec2::new(100., line_height)).unwrap();
+    let exact = fonts
+        .layout(
+            &run,
+            Vec2::new(100., line_height),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(exact.lines.len(), 1);
 }
 

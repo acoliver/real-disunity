@@ -12,7 +12,7 @@ const INTERMEDIATE: ColorTarget = ColorTarget {
     extent: [8, 8],
     levels: 4,
 };
-const ATLAS: ColorTarget = ColorTarget {
+const UI_SCRATCH: ColorTarget = ColorTarget {
     extent: [SIZE, SIZE],
     levels: 1,
 };
@@ -382,10 +382,13 @@ fn retained_camera_stack_records_offscreen_work_alongside_stock_scene() {
         &active,
         &[
             (MARKER_ENTRY, INTERMEDIATE),
-            (PassEntry::nth(PassSlot::GameProgram, 4), ATLAS),
+            (PassEntry::nth(PassSlot::GameProgram, 5), UI_SCRATCH),
         ],
     );
-    assert_stock_draws(&idle, &[(PassEntry::nth(PassSlot::GameProgram, 2), ATLAS)]);
+    assert_stock_draws(
+        &idle,
+        &[(PassEntry::nth(PassSlot::GameProgram, 3), UI_SCRATCH)],
+    );
     assert_camera_route(&active);
 }
 

@@ -483,9 +483,11 @@ A texture stored
 later becomes visible without changing the UI draw.
 A UI draw whose material has a shader of the game's own (a shader with a source
 other than `UI/Default`) is drawn by that shader: the player records the runs of such draws
-as authored offscreen work into a layer texture that is the size of the screen while the runs fit it and grows (up to
-the device's texture limit) when they do not, and
-the overlay shows that texture where each run sorts. The run report counts the draws by shader
+as authored offscreen work at their true screen positions in a screen-sized scratch texture.
+The screen projection preserves the pixel scale used by material shaders, including SDF text.
+Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit.
+The overlay shows the slot where each run sorts.
+The run report counts the draws by shader
 name in one line, `UI draws with a game material by shader (last frame)`. A run is left out only
 when its size cannot be had on the device (a side beyond the texture limit, or a texture
 already full at that limit) and is named once as
@@ -502,8 +504,8 @@ globals and keywords in effect at the selected draw. A visible camera span witho
 list refuses the frame and names the camera. Screen Space - Overlay spans use frame-end globals
 at the frame tail, even when the canvas names an event camera.
 
-The atlas is cleared once. Atlas draws leave the camera's targets and raster state intact, and
-the viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
+The atlas is cleared once. Scratch draws preserve the camera's targets, viewport, view and projection, and raster state.
+The viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
 `_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the
 bottom-first row order of render textures. A synchronous flush can commit atlas spans in its
 prefix; the display batch preserves those pixels and refuses a later draw that would supersede

@@ -27,6 +27,26 @@ fn copy(source: TextureId, target: TextureId, to: (u32, u32), from: (u32, u32)) 
     }
 }
 
+fn region_copy(
+    source: TextureId,
+    target: TextureId,
+    source_origin: [u32; 2],
+    target_origin: [u32; 2],
+    extent: [u32; 2],
+) -> Record {
+    Record::CopyTextureRegion {
+        source,
+        source_element: 0,
+        source_mip: 0,
+        source_origin,
+        target,
+        target_element: 0,
+        target_mip: 0,
+        target_origin,
+        extent,
+    }
+}
+
 fn array(size: [u32; 2], layers: u32, mips: u32) -> OffscreenFrame {
     let mut spec = texture(12, size);
     spec.dimension = RenderDimension::D2Array(layers);
@@ -122,15 +142,20 @@ fn a_copy_between_formats_that_differ_is_a_named_error() {
 #[test]
 fn a_copy_to_an_element_or_mip_the_target_lacks_is_a_named_error() {
     let mut rig = rig_with_sources();
-    for to in [(2, 0), (0, 1)] {
-        let mut frame = array([4, 4], 2, 1);
-        frame.records = vec![copy(SOURCE, ARRAY, to, (0, 0))];
-        let error = rig.build(&frame).err().unwrap();
-        assert!(
-            matches!(&error, OffscreenError::NoSuchSubresource { texture, .. } if *texture == ARRAY),
-            "{to:?}: {error}"
-        );
-    }
+    let mut frame = array([4, 4], 2, 1);
+    frame.records = vec![copy(SOURCE, ARRAY, (2, 0), (0, 0))];
+    let error = rig.build(&frame).err().unwrap();
+    assert!(
+        matches!(&error, OffscreenError::NoSuchSubresource { texture, .. } if *texture == ARRAY),
+        "missing array element: {error}"
+    );
+
+    frame.records = vec![copy(SOURCE, ARRAY, (0, 1), (0, 0))];
+    let error = rig.build(&frame).err().unwrap();
+    assert!(
+        matches!(&error, OffscreenError::CopyMismatch { reason, .. } if reason.contains("sizes")),
+        "the mip-size mismatch is rejected before target mip validation: {error}"
+    );
 }
 
 #[test]
@@ -170,6 +195,19 @@ fn a_depth_that_is_not_16_24_or_32_bits_is_a_named_error() {
         matches!(error, OffscreenError::UnsupportedDepth { bits: 8 }),
         "{error}"
     );
+}
+
+#[test]
+fn a_region_copy_moves_only_the_requested_source_rectangle_to_the_destination_rectangle() {
+    let mut rig = rig_with_sources();
+    let mut frame = array([6, 6], 1, 1);
+    frame.records = vec![region_copy(SOURCE, ARRAY, [2, 0], [3, 2], [2, 2])];
+    let result = rig.run(&frame, &[(ARRAY, 0, 0)]).unwrap();
+    assert_eq!(pixel(&result[0], 6, (3, 2)), GREEN);
+    assert_eq!(pixel(&result[0], 6, (4, 2)), GREEN);
+    assert_eq!(pixel(&result[0], 6, (3, 3)), GREEN);
+    assert_eq!(pixel(&result[0], 6, (2, 2)), ZERO);
+    assert_eq!(pixel(&result[0], 6, (3, 1)), ZERO);
 }
 
 #[test]
@@ -256,11 +294,9 @@ fn sampled_dispatch_uniform_array_has_one_view_and_bounded_validation() {
         device,
         authority: SubmissionAuthority::new(queue),
     });
-    // One wide row supports nine levels without allocating a large square texture per layer.
     let frame = array([256, 1], LAYERS, MIPS);
     let kernel = read_array_grid_kernel();
     let (work, _, views) = sampled_dispatch(&mut rig, &frame, &kernel, [LAYERS, MIPS, 1]);
-    // The view count holds in every profile; the probe counter exists only with debug assertions.
     assert_eq!(views, 1, "whole uniform array dispatch: {views} views");
     let encoder = rig.gpu.authority.begin(&rig.gpu.device).unwrap();
     assert_bounded_admission(|| work.admit(&encoder).is_ok(), LAYERS * MIPS);

@@ -78,7 +78,8 @@ fn parity<'a>(reads: &[Read<'a>]) -> Option<&'a HistoryParity> {
 pub(crate) fn fullscreen_stage(
     id: crate::StageId,
     pipeline: &wgpu::RenderPipeline,
-    (reads, groups): (&[Read<'_>], &[wgpu::BindGroup]),
+    reads: &[Read<'_>],
+    groups: &[wgpu::BindGroup],
     target: StageTarget,
 ) -> Stage {
     match (parity(reads), groups) {
@@ -106,7 +107,8 @@ pub(crate) fn fullscreen_stage(
 pub(crate) fn compute_stage(
     id: crate::StageId,
     pipeline: &wgpu::ComputePipeline,
-    (reads, groups): (&[Read<'_>], &[wgpu::BindGroup]),
+    reads: &[Read<'_>],
+    groups: &[wgpu::BindGroup],
     dispatch: [u32; 3],
 ) -> Stage {
     match (parity(reads), groups) {

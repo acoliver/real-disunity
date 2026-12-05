@@ -25,7 +25,11 @@ pub(super) fn targets<'a>(
         .fonts
         .as_ref()
         .ok_or(UiError::MissingFont(run.font))?;
-    let text = fonts.layout(run, rect.size.max(Vec2::ZERO))?;
+    let text = fonts.layout(
+        run,
+        rect.size.max(Vec2::ZERO),
+        crate::ui::GlyphRaster::default(),
+    )?;
     let shift = text_geometry::snap_offset(&text, rect, text_geometry::canvas(world, rect.canvas));
     let roots = crate::ui::graphics::root_canvases(world)?;
     let clip = clip::text_clip(clip::screen_clip(world, layout, rect, &roots), rect);

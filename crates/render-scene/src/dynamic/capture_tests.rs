@@ -785,6 +785,7 @@ fn an_untextured_batch_draws_and_an_empty_contribution_draws_nothing() {
 
 mod clipping;
 pub(crate) mod shadow_fixture;
+pub(crate) mod shadow_receivers;
 mod world;
 
 #[test]

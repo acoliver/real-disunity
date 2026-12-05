@@ -136,6 +136,48 @@ fn material_draw(material: UiMaterial, rect: [f32; 4]) -> UiDraw {
 }
 
 #[test]
+fn game_material_scratch_uses_the_current_screen_on_prepare_and_resize() {
+    let material = game_material();
+    let mut plan = UiPresentation {
+        draws: vec![UiDraw {
+            material: Some(material),
+            ..draw(7, 2, [0, 0, 64, 64])
+        }],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    let mut player = PlayerUi::default();
+    let textures = SpriteTextures::default();
+    let images = PlayerTextures::default();
+    let initial = screen(64, 4096);
+    player.prepare(&mut plan, initial, &textures, &images, |line| {
+        panic!("{line}")
+    });
+    assert_scratch_size(&player, initial.size);
+
+    let resized = screen(128, 4096);
+    player
+        .update(plan, resized, &textures, &images, |line| panic!("{line}"))
+        .unwrap();
+    assert_scratch_size(&player, resized.size);
+}
+
+fn assert_scratch_size(player: &PlayerUi, expected: [u32; 2]) {
+    let mut snapshot = worldrunner_world_simulation::graphics::GraphicsSnapshot::default();
+    player
+        .frame()
+        .expect("game material run")
+        .register(&mut snapshot);
+    snapshot
+        .render_textures
+        .remove(&crate::offscreen::atlas_id())
+        .unwrap();
+    assert_eq!(snapshot.render_textures.len(), 1);
+    let scratch = snapshot.render_textures.values().next().unwrap();
+    assert_eq!([scratch.width, scratch.height], expected);
+}
+
+#[test]
 fn game_material_graphics_with_unavailable_images_are_left_out_and_named_once() {
     let material = game_material();
     let mut plan = UiPresentation {

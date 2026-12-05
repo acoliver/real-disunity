@@ -386,7 +386,9 @@ fn stored_textures(FrameWork { snapshot, ui, .. }: &FrameWork<'_>) -> BTreeSet<u
         .chain(ui.iter().flat_map(|frame| frame.work()))
     {
         match work {
-            OffscreenWork::Blit { source, .. } | OffscreenWork::CopyTexture { source, .. } => {
+            OffscreenWork::Blit { source, .. }
+            | OffscreenWork::CopyTexture { source, .. }
+            | OffscreenWork::CopyTextureRegion { source, .. } => {
                 note(source);
             }
             OffscreenWork::Dispatch { bindings, .. } => {

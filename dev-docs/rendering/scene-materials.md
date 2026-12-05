@@ -14,7 +14,7 @@ Camera-facing billboards use the longest basis column as their uniform stretch
 and reflect the local horizontal axis for mirrored placements. Relief impostors
 require a uniform, orientation-preserving placement.
 
-Positions and card sizes use millimetres in the right-handed Z-up scene frame. Wind direction uses SceneDirection in that same frame, amplitude uses millimetres, period uses milliseconds, and phase is a fraction of a cycle in millionths. These descriptions perform no implicit basis changes. The existing view transform owns the rendering basis conversion.
+Positions and card sizes use millimetres in the right-handed Z-up scene frame. Wind direction uses SceneDirection in that same frame, amplitude uses millimetres, period uses milliseconds, and phase is a fraction of a cycle in millionths. Foliage force strength accepts zero through 16,777,216 millionths, so the integer input fits exactly in the GPU encoder's `f32` before scaling to whole units. These descriptions perform no implicit basis changes. The existing view transform owns the rendering basis conversion.
 
 SceneWaterBody owns one SceneWaterSurface: a rectangle, a regularly sampled basin bed, or authored planar triangle positions and indices. Basin samples cover the body's east/north bounds in row-major order. Each grid cell uses the southwest-to-northeast diagonal, and surface coverage ends where the linearly interpolated bed reaches the body elevation. Mesh positions are absolute east/north millimetres; the body supplies Z. Each body has its own elevation, scattering colour, absorption per metre, roughness and east/north flow in millimetres per second. All geometry and optical ranges are checked before GPU allocation.
 

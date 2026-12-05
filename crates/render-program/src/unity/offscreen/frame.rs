@@ -378,6 +378,17 @@ pub enum Record {
         target_element: u32,
         target_mip: u32,
     },
+    CopyTextureRegion {
+        source: TextureId,
+        source_element: u32,
+        source_mip: u32,
+        source_origin: [u32; 2],
+        target: TextureId,
+        target_element: u32,
+        target_mip: u32,
+        target_origin: [u32; 2],
+        extent: [u32; 2],
+    },
     /// Generates mips 1 to N of a render texture from its mip 0: each level is the 2x2 box
     /// average of the level above it, made by a linear downsample of every layer or cube face on
     /// its own. The texture must be a color render texture of a format the device filters; a 3D
@@ -409,6 +420,7 @@ impl Record {
             Self::CameraRender { .. } => "CameraRender",
             Self::Blit { .. } => "Blit",
             Self::CopyTexture { .. } => "CopyTexture",
+            Self::CopyTextureRegion { .. } => "CopyTextureRegion",
             Self::GenerateMips { .. } => "GenerateMips",
             Self::Clear { .. } => "Clear",
             Self::Draws(_) => "Draws",
@@ -432,7 +444,8 @@ impl Record {
         match self {
             Self::CameraRender { target, .. }
             | Self::Blit { target, .. }
-            | Self::CopyTexture { target, .. } => Some(*target),
+            | Self::CopyTexture { target, .. }
+            | Self::CopyTextureRegion { target, .. } => Some(*target),
             Self::GenerateMips { texture } => Some(*texture),
             Self::Clear { target, .. } => attached(target),
             Self::Draws(list) => attached(&list.target),
@@ -455,6 +468,7 @@ impl Record {
             Self::Procedural(draw) => attached(&draw.target),
             Self::Blit { .. }
             | Self::CopyTexture { .. }
+            | Self::CopyTextureRegion { .. }
             | Self::GenerateMips { .. }
             | Self::Globals(_) => None,
         }
@@ -573,6 +587,7 @@ impl OffscreenFrame {
             Record::Procedural(draw) => draw.passes.len(),
             Record::Blit { .. } => 1,
             Record::CopyTexture { .. }
+            | Record::CopyTextureRegion { .. }
             | Record::GenerateMips { .. }
             | Record::Clear { .. }
             | Record::Globals(_) => 0,

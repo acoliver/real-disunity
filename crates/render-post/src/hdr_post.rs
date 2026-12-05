@@ -2,6 +2,14 @@
 use crate::scene_color::{self, Read};
 use crate::{FrameTargets, PostError, Stage, StageSet};
 
+#[derive(Clone, Copy)]
+struct MeterPipeline<'a> {
+    module: &'a wgpu::ShaderModule,
+    constants: &'a [(&'a str, f64)],
+    entry: &'static str,
+    dispatch: [u32; 3],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AdaptiveExposure {
     pub metering: crate::ExposureMetering,
@@ -297,7 +305,8 @@ impl HdrPost {
         targets: &FrameTargets,
         slot: usize,
         format: wgpu::TextureFormat,
-        display: (f64, crate::ToneMap),
+        fixed_exposure: f64,
+        tone_map: crate::ToneMap,
     ) -> StageSet {
         let mut set = StageSet::default();
         let exposure = &self.exposure[slot];
@@ -308,7 +317,9 @@ impl HdrPost {
                     device,
                     &mut set,
                     targets,
-                    (taa, &self.taa_history, &self.taa[slot]),
+                    taa,
+                    &self.taa_history,
+                    &self.taa[slot],
                     self.settings
                         .reconstructs_temporally(targets.config())
                         .then_some(&self.camera[slot]),
@@ -337,7 +348,9 @@ impl HdrPost {
             &scene,
             &self.settings,
             exposure,
-            (format, display.0, display.1),
+            format,
+            fixed_exposure,
+            tone_map,
         );
         set
     }
@@ -371,11 +384,21 @@ impl HdrPost {
             enabled: true,
             operation: crate::Operation::Clear(bins.clone()),
         });
-        for pass in [
+        for (entry, dispatch) in [
             ("histogram", [size[0].div_ceil(8), size[1].div_ceil(8), 1]),
             ("reduce", [1, 1, 1]),
         ] {
-            let stage = self.meter_stage(scene, slot, (&module, &constants), (&bins, pass));
+            let stage = self.meter_stage(
+                scene,
+                slot,
+                &bins,
+                MeterPipeline {
+                    module: &module,
+                    constants: &constants,
+                    entry,
+                    dispatch,
+                },
+            );
             set.stages.push(stage);
         }
         set.resources.buffers.push(bins);
@@ -385,9 +408,15 @@ impl HdrPost {
         &self,
         scene: &crate::hdr_taa::Scene<'_>,
         slot: usize,
-        (module, constants): (&wgpu::ShaderModule, &[(&str, f64)]),
-        (bins, (entry, dispatch)): (&wgpu::Buffer, (&'static str, [u32; 3])),
+        bins: &wgpu::Buffer,
+        meter: MeterPipeline<'_>,
     ) -> Stage {
+        let MeterPipeline {
+            module,
+            constants,
+            entry,
+            dispatch,
+        } = meter;
         let pipeline = self
             .device
             .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -420,7 +449,8 @@ impl HdrPost {
         scene_color::compute_stage(
             crate::StageId::new(entry, 0),
             &pipeline,
-            (reads, &groups),
+            reads,
+            &groups,
             dispatch,
         )
     }

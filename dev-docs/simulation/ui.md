@@ -663,9 +663,10 @@ wins, and supplies the ordered shader globals and keywords. Non-camera spans sta
 tail. A synchronous flush records the camera spans placed in that prefix, and later batches load
 the same atlas. A missing placement, a superseding draw after a committed placement, or a layout
 change that invalidates a committed run refuses the remaining work. Separating runs with different
-placements preserves blend order in the viewer composite. The atlas is cleared once, and for each
-run one view maps the run's rectangle of the viewport to its rectangle of the atlas and each
-span is a `DrawMesh` of the run's mesh (position, colour and first coordinate set of the draws)
+placements preserves blend order in the viewer composite. The atlas is cleared once. Each run
+draws at its original pixel coordinates into a screen-sized scratch texture, then copies its
+rectangle into the atlas. The scratch draw preserves the host target, viewport, matrices and
+raster state. Each span is a `DrawMesh` of the run's mesh (position, colour and texture coordinates)
 with the span's material, whose `_MainTex` is the span's image. The materials and shaders come
 from the graphics snapshot, which also copies those of the session's last UI draws
 (`GraphicsSnapshot::include_materials`). `UiOverlay::from_presentation` replaces the draws of

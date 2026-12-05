@@ -205,6 +205,44 @@ fn enabling_midway_matches_brute_force() {
     run_randomized(false);
 }
 
+fn assert_box_cases(world: &World, edge: Vec3) {
+    let all = live_positions(world);
+    let boxes = [
+        (edge - Vec3::ONE, edge),
+        (edge, edge + Vec3::ONE),
+        (edge, edge),
+        (Vec3::ONE, Vec3::ZERO),
+        (Vec3::splat(1000.0), Vec3::splat(1001.0)),
+        (Vec3::splat(-f32::MAX), Vec3::splat(f32::MAX)),
+    ];
+    for (min, max) in boxes {
+        assert_eq!(
+            world.objects_in_box(min, max).unwrap(),
+            oracle_box(&all, min, max),
+            "box from {min} to {max}"
+        );
+    }
+}
+
+#[test]
+fn box_edge_cases_match_brute_force_before_and_after_mutations() {
+    let (mut world, _) = populated(1000, &mut Rng(0x383a_90ca));
+    let corner = Vec3::new(-8.0, 4.0, 0.0);
+    let moved_corner = corner + Vec3::splat(4.0);
+    let moved = at(&mut world, corner);
+    let removed = at(&mut world, corner);
+    world.enable_spatial_index(4.0).unwrap();
+    assert_box_cases(&world, corner);
+
+    world.set_world_position(moved, moved_corner).unwrap();
+    world.destroy_object(removed).unwrap();
+    assert_box_cases(&world, corner);
+    assert_box_cases(&world, moved_corner);
+
+    world.refresh_spatial_index();
+    assert_box_cases(&world, moved_corner);
+}
+
 #[test]
 fn refreshing_does_not_change_answers() {
     let mut rng = Rng(77);

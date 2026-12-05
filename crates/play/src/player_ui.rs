@@ -51,7 +51,7 @@ pub(crate) struct PlayerUi {
     reported: BTreeSet<(UiTexture, &'static str)>,
     materials: GameMaterials,
     /// The plan the UI frame was built from, and the frame.
-    prepared: Option<UiPresentation>,
+    prepared: Option<(UiPresentation, Screen)>,
     frame: Option<UiFrame>,
     /// The render textures the last offer could not give, whose draws the next preparation leaves
     /// out at once so the frame's runs match the overlay's.
@@ -65,7 +65,7 @@ impl PlayerUi {
     /// runs of those that a game's shader draws, before the player records its frame so that the
     /// frame can carry the UI frame's work. [`Self::update`] builds the overlay from the plan
     /// after the render textures were offered, and builds the frame again only when that plan
-    /// differs from this one.
+    /// or screen differs from the preparation.
     pub(crate) fn prepare(
         &mut self,
         plan: &mut UiPresentation,
@@ -80,7 +80,7 @@ impl PlayerUi {
         });
         self.available(plan, textures, player, &mut report);
         let layers = screen.layers(plan);
-        self.stage_frame(plan, &layers, report);
+        self.stage_frame(plan, &layers, screen, report);
     }
 
     /// The overlay for `plan`, when the draws that can be drawn, their images or the viewport
@@ -96,8 +96,14 @@ impl PlayerUi {
     ) -> Result<Option<RetainedUpdate>, PlayError> {
         self.available(&mut plan, textures, player, &mut report);
         let layers = screen.layers(&plan);
-        if self.prepared.as_ref() != Some(&plan) {
-            self.stage_frame(&plan, &layers, report);
+        if !self
+            .prepared
+            .as_ref()
+            .is_some_and(|(prepared, prepared_screen)| {
+                *prepared == plan && *prepared_screen == screen
+            })
+        {
+            self.stage_frame(&plan, &layers, screen, report);
         }
         let generations = graphic_textures(&plan)
             .map(|id| (id, player.generation(id)))
@@ -137,11 +143,12 @@ impl PlayerUi {
         &mut self,
         plan: &UiPresentation,
         layers: &UiLayers,
+        screen: Screen,
         report: impl FnMut(String),
     ) {
         self.materials.name_too_large(plan, layers, report);
-        self.frame = UiFrame::new(plan, layers);
-        self.prepared = Some(plan.clone());
+        self.frame = UiFrame::new(plan, layers, screen.size);
+        self.prepared = Some((plan.clone(), screen));
     }
 
     /// Keeps the draws of the render textures `offers` answer for, leaves out the others and

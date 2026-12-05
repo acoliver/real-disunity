@@ -135,10 +135,10 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
                 _ => None,
             })
             .collect();
-        let atlas = (
+        let scratch = (
             "offscreen list",
             ColorTarget {
-                extent: [SIZE, SIZE * 2],
+                extent: [SIZE; 2],
                 levels: 1,
             },
         );
@@ -161,13 +161,13 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
         let mut expected = vec![
             transparent(8),
             screen,
-            atlas,
+            scratch,
             screen,
             transparent(12),
             screen,
-            atlas,
+            scratch,
             screen,
-            atlas,
+            scratch,
         ];
         if index == 1 {
             expected.drain(..2); // A consumed an empty transparent list and did not produce a grab.
@@ -197,8 +197,8 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
         "A must sample its pre-flush grab at its list draw"
     );
     assert_eq!(trace.captures.len(), 2);
-    let atlas = ColorTarget {
-        extent: [SIZE, SIZE * 2],
+    let scratch = ColorTarget {
+        extent: [SIZE; 2],
         levels: 1,
     };
     let recorded: Vec<_> = trace
@@ -239,13 +239,13 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
         let mut expected = vec![
             (false, square(8)),
             (false, square(SIZE)),
-            (false, atlas),
+            (false, scratch),
             (true, square(SIZE)),
             (true, square(12)),
             (true, square(SIZE)),
-            (true, atlas),
+            (true, scratch),
             (true, square(SIZE)),
-            (true, atlas),
+            (true, scratch),
         ];
         if index == 1 {
             expected.drain(..2);
@@ -293,11 +293,11 @@ fn camera_canvas_uses_the_last_matching_transparent_draw_before_the_overlay_came
         })
         .collect();
     let screen = [SIZE; 2];
-    let atlas = [SIZE, SIZE * 2];
+    let scratch = [SIZE; 2];
     assert_eq!(
         draw_extents,
         [
-            [8; 2], screen, atlas, screen, [12; 2], screen, screen, atlas
+            [8; 2], screen, scratch, screen, [12; 2], screen, screen, scratch
         ]
     );
 }

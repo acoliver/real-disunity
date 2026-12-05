@@ -15,7 +15,7 @@ fn fixture() -> (FontBook, TextRun) {
 #[test]
 fn font_book_produces_padded_distance_layout() {
     let (fonts, run) = fixture();
-    let result = fonts.layout_with_raster(
+    let result = fonts.layout(
         &run,
         Vec2::new(50., 40.),
         GlyphRaster {

@@ -1,6 +1,6 @@
 use crate::hdr_taa::Scene;
 use crate::scene_color::{self, Read};
-use crate::{FrameTargets, HdrPostSettings, StageSet, StageTarget, color_texture};
+use crate::{FrameTargets, HdrPostSettings, StageOutput, StageSet, StageTarget, color_texture};
 
 pub(crate) struct Filters<'a> {
     pub device: &'a wgpu::Device,
@@ -44,11 +44,13 @@ impl<'a> Filters<'a> {
         scene: &Scene<'_>,
         settings: &HdrPostSettings,
         exposure: &wgpu::Buffer,
-        output: (wgpu::TextureFormat, f64, crate::ToneMap),
+        output_format: wgpu::TextureFormat,
+        fixed_exposure: f64,
+        tone_map: crate::ToneMap,
     ) {
         let targets = scene.targets;
-        let bloom = self.bloom_source(scene, settings, exposure, output.1);
-        let constants = tone_constants(settings, output.1, output.2);
+        let bloom = self.bloom_source(scene, settings, exposure, fixed_exposure);
+        let constants = tone_constants(settings, fixed_exposure, tone_map);
         let resolve = settings.resolve;
         let upscale = settings.upscale.filter(|_| {
             targets.config().size != targets.config().output_extent()
@@ -73,7 +75,7 @@ impl<'a> Filters<'a> {
             lower: Some(bloom.as_ref().map_or(Read::Scene(scene.color), Read::View)),
             exposure: Some(exposure),
             constants: &constants,
-            format: ldr.as_ref().map_or(output.0, |_| display_format),
+            format: ldr.as_ref().map_or(output_format, |_| display_format),
             target: ldr
                 .as_ref()
                 .map_or(StageTarget::Output, |v| StageTarget::Texture(v.clone())),
@@ -85,7 +87,7 @@ impl<'a> Filters<'a> {
             upscale,
             native_rcas,
         };
-        self.finish(targets, later, ldr.as_ref(), output.0);
+        self.finish(targets, later, ldr.as_ref(), output_format);
     }
     /// Resolve, sharpen and upscale, in that order. Each stage reads the one before it and
     /// the last writes the output; an intermediate exists only between two scheduled stages.
@@ -118,15 +120,27 @@ impl<'a> Filters<'a> {
             (sharpening && final_filter).then(|| self.display_texture(size, sharpen_format));
         if resolving {
             let output = resolved.as_ref().map_or_else(
-                || (format, StageTarget::Output),
-                |v| (resolve_format, StageTarget::Texture(v.clone())),
+                || StageOutput {
+                    format,
+                    target: StageTarget::Output,
+                },
+                |v| StageOutput {
+                    format: resolve_format,
+                    target: StageTarget::Texture(v.clone()),
+                },
             );
             self.resolve_pass(later.resolve, ldr.unwrap(), size, output);
         }
         if let Some(cas) = later.sharpen {
             let output = sharpened.as_ref().map_or_else(
-                || (format, StageTarget::Output),
-                |v| (sharpen_format, StageTarget::Texture(v.clone())),
+                || StageOutput {
+                    format,
+                    target: StageTarget::Output,
+                },
+                |v| StageOutput {
+                    format: sharpen_format,
+                    target: StageTarget::Texture(v.clone()),
+                },
             );
             let source = resolved.as_ref().or(ldr).unwrap();
             crate::cas::append(self.device, self.set, source, cas, output);
@@ -168,7 +182,7 @@ impl<'a> Filters<'a> {
         resolve: crate::PostResolve,
         source: &wgpu::TextureView,
         size: [u32; 2],
-        output: (wgpu::TextureFormat, StageTarget),
+        output: StageOutput,
     ) {
         if let Some(crate::FxaaSettings { strength, quality }) = resolve.active_fxaa() {
             self.pass(FilterPass {
@@ -178,8 +192,8 @@ impl<'a> Filters<'a> {
                 lower: None,
                 exposure: None,
                 constants: &quality.constants(strength),
-                format: output.0,
-                target: output.1,
+                format: output.format,
+                target: output.target,
             });
         } else if let Some(smaa) = resolve.active_smaa() {
             crate::smaa_gpu::append(self.device, self.set, source, size, smaa, output);
@@ -240,7 +254,8 @@ impl<'a> Filters<'a> {
         let mut size = scene.extent;
         let first = self.texture(size);
         self.filter(
-            ("prefilter", 0),
+            "prefilter",
+            0,
             Read::Scene(scene.color),
             None,
             &[("THRESHOLD", b.threshold.into()), ("KNEE", b.knee.into())],
@@ -254,7 +269,8 @@ impl<'a> Filters<'a> {
             size = [size[0].div_ceil(2), size[1].div_ceil(2)];
             let next = self.texture(size);
             self.filter(
-                ("downsample", level),
+                "downsample",
+                level,
                 Read::View(levels.last().unwrap()),
                 None,
                 &[],
@@ -266,7 +282,8 @@ impl<'a> Filters<'a> {
         for (level, high) in levels.iter().enumerate().rev() {
             let next = self.texture([high.texture().width(), high.texture().height()]);
             self.filter(
-                ("upsample", u32::try_from(level).unwrap()),
+                "upsample",
+                u32::try_from(level).unwrap(),
                 Read::View(high),
                 Some(&bloom),
                 &[],
@@ -278,15 +295,16 @@ impl<'a> Filters<'a> {
     }
     fn filter(
         &mut self,
-        id: (&'static str, u32),
+        entry: &'static str,
+        level: u32,
         source: Read<'_>,
         lower: Option<&wgpu::TextureView>,
         constants: &[(&str, f64)],
         target: &wgpu::TextureView,
     ) {
         self.pass(FilterPass {
-            entry: id.0,
-            level: id.1,
+            entry,
+            level,
             source,
             lower: lower.map(Read::View),
             exposure: None,
@@ -322,7 +340,8 @@ impl<'a> Filters<'a> {
         self.set.stages.push(scene_color::fullscreen_stage(
             crate::StageId::new(p.entry, p.level),
             &pipeline,
-            (&reads, &groups),
+            &reads,
+            &groups,
             p.target,
         ));
     }

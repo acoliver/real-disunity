@@ -124,5 +124,5 @@ fn prepare_ui(flush: &GpuFlush<'_>, screen: Screen) -> Result<Option<UiFrame>, S
     }
     plan.draws.retain(|draw| !matches!(draw.texture, Some(UiTexture::Image(id)) if stored.get(&id) == Some(&false)));
     let layers = screen.layers(&plan);
-    Ok(UiFrame::new(&plan, &layers))
+    Ok(UiFrame::new(&plan, &layers, screen.size))
 }

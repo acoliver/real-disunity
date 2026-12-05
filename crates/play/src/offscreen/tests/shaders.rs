@@ -16,7 +16,7 @@ use worldrunner_world_simulation::graphics::ShaderSource;
 use super::super::shaders::{ShaderLoadError, ShaderLoader};
 use crate::shader_fixture::{COMBINER_ID, MRT_ID, SHADER_FILE, executable_objects, write_objects};
 
-#[path = "../../../../unity-import/tests/support/shader_bytes.rs"]
+#[path = "../../../../unity-import/tests/support/shader_bytes/variants.rs"]
 mod shader_bytes;
 
 /// `ShaderCompilerPlatform` of Vulkan, and of another platform.

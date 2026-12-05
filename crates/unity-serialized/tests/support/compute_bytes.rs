@@ -11,18 +11,14 @@
 //! index, the keyword names and two zero words. A variant is five binding lists, its code, its
 //! thread group size, a requirements word and keyword lists.
 
-#![allow(dead_code)]
-
 use worldrunner_unity_serialized::write::ObjectWriter;
 
 /// The renderer id of a platform that holds Vulkan SPIR-V, and of one that holds GLSL text.
 pub const SPIRV: u32 = 21;
-pub const GLSL: u32 = 17;
 
 /// Flags in a binding's slot word, above the 16 bits of the binding and the seven of the set.
 const TEXTURE_FLAG: u32 = 1 << 23;
 const WRITABLE_FLAG: u32 = 1 << 25;
-const IMAGE_FLAG: u32 = 1 << 31;
 const NONE: u32 = u32::MAX;
 
 /// A constant buffer, texture, buffer or writable buffer binding.
@@ -48,21 +44,8 @@ impl Binding {
         }
     }
 
-    pub fn buffer(name: &str, binding: u32) -> Self {
-        Self::plain(name, binding)
-    }
-
     pub fn writable(name: &str, binding: u32) -> Self {
         Self::plain(name, WRITABLE_FLAG | binding)
-    }
-
-    pub fn image(name: &str, binding: u32, dimension: i32) -> Self {
-        Self {
-            name: name.to_owned(),
-            slot: IMAGE_FLAG | WRITABLE_FLAG | TEXTURE_FLAG | binding,
-            sampler: None,
-            dimension: Some(dimension),
-        }
     }
 
     fn plain(name: &str, slot: u32) -> Self {

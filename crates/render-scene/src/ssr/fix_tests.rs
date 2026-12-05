@@ -114,7 +114,7 @@ fn target_ownership_does_not_infer_a_plane_from_shading_normals() {
 fn packed_extents_are_checked_before_ssr_allocation() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let source = include_str!("../ssr.rs");
-    let constructor = source.split("pub fn new(").nth(1).unwrap();
+    let constructor = source.split("pub fn with_velocity(").nth(1).unwrap();
     assert!(
         constructor
             .find("validate_extent(config")

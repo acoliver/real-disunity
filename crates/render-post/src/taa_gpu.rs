@@ -48,7 +48,8 @@ pub fn history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 pub fn depth_output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
     format_texture(
         device,
-        ("taa depth output", DEPTH_FORMAT),
+        "taa depth output",
+        DEPTH_FORMAT,
         size,
         wgpu::TextureUsages::empty(),
     )
@@ -59,7 +60,8 @@ pub fn depth_output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 pub fn depth_history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
     format_texture(
         device,
-        ("taa depth history", DEPTH_FORMAT),
+        "taa depth history",
+        DEPTH_FORMAT,
         size,
         wgpu::TextureUsages::COPY_DST,
     )
@@ -71,12 +73,13 @@ fn texture(
     size: [u32; 2],
     extra: wgpu::TextureUsages,
 ) -> wgpu::Texture {
-    format_texture(device, (label, FORMAT), size, extra)
+    format_texture(device, label, FORMAT, size, extra)
 }
 
 fn format_texture(
     device: &wgpu::Device,
-    (label, format): (&str, wgpu::TextureFormat),
+    label: &str,
+    format: wgpu::TextureFormat,
     size: [u32; 2],
     extra: wgpu::TextureUsages,
 ) -> wgpu::Texture {

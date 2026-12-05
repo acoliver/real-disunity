@@ -241,7 +241,8 @@ impl ResidentPages {
         self.storage().state.borrow().is_current(page)
     }
 
-    pub fn evict(&self, key: PageKey) {
+    #[cfg(test)]
+    pub(crate) fn evict(&self, key: PageKey) {
         self.storage().state.borrow_mut().remove(key);
     }
 

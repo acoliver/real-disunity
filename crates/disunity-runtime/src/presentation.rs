@@ -8,6 +8,26 @@ use worldrunner_world_simulation::presentation::{
     extraction::{SpriteQuad, WorldRenderPlan},
 };
 
+pub(crate) type Prepare = unsafe extern "C" fn(
+    u64,
+    u32,
+    u32,
+    u64,
+    *mut native::DisunityPresentation,
+) -> native::DisunityResult;
+
+pub(crate) fn prepare_frame(
+    prepare: Prepare,
+    world: u64,
+    [width, height]: [u32; 2],
+    next_texture: u64,
+    check: impl Fn(native::DisunityResult) -> Result<(), HostError>,
+) -> Result<native::DisunityPresentation, HostError> {
+    let mut header = native::DisunityPresentation::default();
+    check(unsafe { prepare(world, width, height, next_texture, &mut header) })?;
+    Ok(header)
+}
+
 impl DisunityHost {
     /// Extracts sprites, tiles, camera and native-layout glyph coverage in one frame.
     pub fn export_presentation(
@@ -16,13 +36,6 @@ impl DisunityHost {
         next_texture: u64,
     ) -> Result<WorldRenderPlan, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        type Prepare = unsafe extern "C" fn(
-            u64,
-            u32,
-            u32,
-            u64,
-            *mut native::DisunityPresentation,
-        ) -> native::DisunityResult;
         type Quad =
             unsafe extern "C" fn(u64, u32, *mut native::DisunityQuad) -> native::DisunityResult;
         // All symbols and generated records belong to the image retained by this host.
@@ -44,10 +57,7 @@ impl DisunityHost {
                 .get(b"disunity_presentation_coverage\0")
                 .map_err(|_| HostError::MissingSymbol("disunity_presentation_coverage".into()))?
         };
-        let mut header = native::DisunityPresentation::default();
-        let prepared =
-            unsafe { prepare(world, viewport[0], viewport[1], next_texture, &mut header) };
-        self.check(prepared)?;
+        let header = prepare_frame(prepare, world, viewport, next_texture, |r| self.check(r))?;
         self.last_mesh_objects = header.mesh_objects;
         let state = (header.present == 1)
             .then(|| camera_state(header))

@@ -342,9 +342,20 @@ pub struct DrawRaster {
     pub coverage_alpha: bool,
 }
 
+/// Provenance for visible camera-canvas work, which cannot omit a draw with a missing binding.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraUiDraw {
+    /// The native camera component's world, slot and generation.
+    pub camera: (u64, u32, u32),
+    pub canvas_layer: u8,
+    /// The image the span explicitly supplied as its main texture.
+    pub image: Option<u64>,
+}
+
 /// A list of draws into attachments.
 #[derive(Clone, Debug)]
 pub struct DrawList {
+    pub camera_ui: Option<CameraUiDraw>,
     pub target: Attachments,
     /// The raster state of the whole list.
     pub raster: DrawRaster,

@@ -93,10 +93,17 @@ internal sealed partial class SceneLoader
 
     private SpriteRenderer SpriteRenderer(GameObject owner, JsonElement value)
     {
+        var sprite = value.TryGetProperty("sprite", out _) ? value.Index("sprite") : null;
+        var asset = value.TryGetProperty("sprite_asset", out _) ? value.Index("sprite_asset") : null;
+        if (sprite.HasValue && asset.HasValue)
+            throw new SceneLoadException("a sprite renderer cannot name both sprite and sprite_asset");
         var renderer = owner.AddComponent<SpriteRenderer>();
         renderer.sharedMaterial = SpriteMaterial(value.GetProperty("material"));
         renderer.sortingOrder = value.Int("sorting_order");
-        if (value.Index("sprite") is { } sprite) renderer.sprite = sprites[sprite];
+        if (value.TryGetProperty("sorting_layer_id", out var layer)) renderer.sortingLayerID = layer.GetInt32();
+        if (value.TryGetProperty("rendering_layer_mask", out var mask)) renderer.renderingLayerMask = mask.GetUInt32();
+        if (sprite is { } projectSprite) renderer.sprite = sprites[projectSprite];
+        if (asset is { } playerSprite) renderer.sprite = (Sprite)PlannedAsset(playerSprite);
         renderer.color = value.Rgba("color");
         renderer.flipX = value.Bool("flip_x");
         renderer.flipY = value.Bool("flip_y");

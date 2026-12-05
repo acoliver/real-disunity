@@ -1,7 +1,7 @@
 use super::*;
 use worldrunner_world_simulation::{
     ObjectDesc,
-    presentation::{Camera, Sprite},
+    presentation::{Camera, Sprite, SpritePlacement},
     tilemap::{Tile, TileCell, TileLayout, Tilemap},
 };
 
@@ -67,6 +67,7 @@ fn fixture() -> u64 {
                             pivot: [0.25, 0.75],
                             pixels_per_unit: 1.,
                             texture_size: [2, 2],
+                            placement: SpritePlacement::FullRect,
                         }),
                         color: [0.2, 0.4, 0.6, 0.5],
                         ..Default::default()

@@ -1,5 +1,26 @@
 use super::FrameRenderer;
 impl FrameRenderer {
+    pub(crate) fn set_scene_environment(
+        &mut self,
+        device: &wgpu::Device,
+        maps: &crate::sky::preparation::PreparedEnvironmentMaps,
+        consumers: worldrunner_render_plan::SceneEnvironmentConsumers,
+    ) -> Result<(), crate::sky::preparation::PreparationError> {
+        use worldrunner_render_plan::SceneEnvironmentConsumers;
+        if consumers.water() && self.water.is_none()
+            || consumers.reflections() && self.ssr.is_none()
+        {
+            return Err(crate::sky::preparation::PreparationError::Settings);
+        }
+        match consumers {
+            SceneEnvironmentConsumers::Water => self.set_water_environment(maps),
+            SceneEnvironmentConsumers::Reflections => {
+                self.set_reflection_only_environment(device, maps)
+            }
+            SceneEnvironmentConsumers::Both => self.set_reflection_environment(device, maps),
+        }
+    }
+
     /// Install shared linear environment maps and select environment replacement for SSR.
     pub fn set_reflection_environment(
         &mut self,

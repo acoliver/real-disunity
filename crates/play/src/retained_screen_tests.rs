@@ -18,10 +18,14 @@ use crate::PreparedPlayer;
 use crate::gpu_device::{SharedDevice, headless};
 use crate::player::window_gpu;
 
+#[path = "retained_screen_tests/camera_canvas.rs"]
+mod camera_canvas;
 #[path = "retained_screen_tests/camera_stack.rs"]
 mod camera_stack;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
+#[path = "retained_screen_tests/world_sprite.rs"]
+mod world_sprite;
 
 fn stage_fixture(
     file: &str,
@@ -359,8 +363,8 @@ fn selected_authored_lighting_draw_is_refused_before_capture() {
         Err(PlayError::Invalid(reason)) => assert_eq!(
             reason,
             concat!(
-                "driver failed: terminal offscreen frame refused: Refusal { ",
-                "error: Unknown(\"terminal writer has no verified clear/copy ancestry\"), record: None }"
+                "driver failed: frame 0: frame refused by the GPU: ",
+                "terminal writer has no verified clear/copy ancestry"
             )
         ),
         Err(error) => panic!("expected the selected build's ancestry refusal, got {error}"),

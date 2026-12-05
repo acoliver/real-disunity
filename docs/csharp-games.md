@@ -105,6 +105,12 @@ To run an existing Unity project's scripts, the scene they belong to has to be i
 
 ## Built players
 
+Simple `SpriteRenderer` components can draw through authored Play camera lists.
+The sprite supplies `_MainTex` for its own draw and supplies `color` as vertex
+RGBA. With an unassigned slot, Play uses the engine's unlit `Sprites/Default`
+material. Include `SRPDefaultUnlit` and the transparent queue in the list to draw
+that pass. An explicit material keeps its own shader and pass selection.
+
 A built Unity player ships its game code compiled, together with Unity packages and third-party libraries, in `<Game>_Data/Managed`. Those assemblies reference engine types through Unity's module assemblies, for example `[UnityEngine.CoreModule]UnityEngine.Vector3`. Engine module names are resolved through generated facades forwarding supported types to `Disunity.Engine`; listed package assemblies can still be loaded and executed, as described below.
 
 Follow the [source-use policy](../CONTRIBUTING.md#permitted-references-and-inspection) before selecting player material. Runtime loading and metadata processing do not authorize agent inspection of Unity engine, library or package implementation. Only inspect game-specific material within its permissions, and stop uncertain manual inspection for Andrew's guidance.

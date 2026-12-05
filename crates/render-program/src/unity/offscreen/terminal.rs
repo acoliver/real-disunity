@@ -33,7 +33,7 @@ impl OffscreenOperations {
             || native.sample_count() != 1
             || !native.usage().contains(wgpu::TextureUsages::COPY_SRC)
         {
-            return Err(OffscreenError::Unknown(
+            return Err(OffscreenError::Refused(
                 "terminal screen must be a copyable, uncompressed, single-sample color texture"
                     .to_owned(),
             ));
@@ -61,7 +61,7 @@ impl OffscreenOperations {
         )?;
         let terminal =
             crate::offscreen::TerminalCheck::freeze(screen_view, &self.operations, &copy)
-                .map_err(OffscreenError::Unknown)?;
+                .map_err(OffscreenError::Refused)?;
         self.operations.push(copy);
         self.terminal = Some(Box::new(terminal));
         self.terminal_image = Some(image);

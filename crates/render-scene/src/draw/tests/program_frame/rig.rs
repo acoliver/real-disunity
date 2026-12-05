@@ -169,7 +169,7 @@ impl Fixture {
         let mut gpu = upload_scene(device, context.submission(), scene, &pipelines).unwrap();
         gpu.post = renderer.configuration().post;
         let reservation = renderer
-            .reserve(&context, ProgramRuntime::arena_allocations(ARENA))
+            .reserve(&context, ProgramRuntime::arena_allocations(ARENA), None)
             .unwrap();
         let mut runtime = ProgramRuntime::new(
             device.clone(),
@@ -235,7 +235,11 @@ impl Fixture {
     pub fn drop_arena(&mut self) {
         let reservation = self
             .renderer
-            .reserve(&self.context, ProgramRuntime::arena_allocations(ARENA))
+            .reserve(
+                &self.context,
+                ProgramRuntime::arena_allocations(ARENA),
+                None,
+            )
             .unwrap();
         let fresh = self.runtime.open_arena(reservation).unwrap();
         drop(std::mem::replace(&mut self.arena, fresh));

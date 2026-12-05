@@ -1,6 +1,6 @@
-use crate::{RenderScene, RetainedUpdate};
+use crate::RetainedUpdate;
 use std::{collections::BTreeMap, sync::Arc};
-use worldrunner_render_plan::{SceneGeometry, SceneParts, SceneResources};
+use worldrunner_render_plan::{RenderScene, SceneGeometry, SceneParts, SceneResources};
 use worldrunner_render_scene::simulation::{UiOverlay, WorldSceneContribution};
 use worldrunner_world_simulation::{
     ObjectDesc, World, WorldSettings,

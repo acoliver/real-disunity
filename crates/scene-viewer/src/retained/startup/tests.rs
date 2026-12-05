@@ -19,7 +19,9 @@ fn desktop_supplier_receives_physical_extent_instead_of_logical_window_size() {
     let mut host = RetainedHost::with_initial_content(options, move |context| {
         assert_eq!(context.adapter, &identity());
         assert_eq!(context.surface_extent, [physical.width, physical.height]);
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })
@@ -43,7 +45,9 @@ fn minimized_initial_extent_is_preserved_and_rendering_remains_suspended() {
         let mut host =
             RetainedHost::with_initial_content(crate::tests::options(), move |context| {
                 assert_eq!(context.surface_extent, surface_extent);
-                Ok(InitialContent {
+                Ok(SceneContent {
+                    camera: crate::tests::START_CAMERA,
+                    game: crate::GameRendering::default(),
                     scene: crate::tests::scene(false),
                     settings: None,
                 })
@@ -88,7 +92,9 @@ fn supplier_sees_the_monitor_before_the_first_frame() {
     options.window_mode = crate::WindowMode::BorderlessFullscreen;
     let mut host = RetainedHost::with_initial_content(options, move |context| {
         *record.lock().unwrap() = Some(context.display);
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: None,
         })

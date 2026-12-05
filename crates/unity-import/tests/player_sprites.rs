@@ -327,6 +327,7 @@ fn plans_a_sprite_with_its_texture_and_geometry() {
                 packed,
                 packing_rotation,
                 mesh_type,
+                ..
             },
     } = &plan.assets[1]
     else {

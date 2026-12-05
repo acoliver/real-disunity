@@ -22,7 +22,11 @@ use worldrunner_unity_serialized::{
 mod sprite_bytes;
 use sprite_bytes::{Pixels, sprite, texture};
 
-const TYPES: [ClassId; 7] = [
+#[path = "support/sprite_renderer_bytes.rs"]
+mod sprite_renderer_bytes;
+use sprite_renderer_bytes::{material, sprite_renderer};
+
+const TYPES: [ClassId; 9] = [
     ClassId::TEXTURE_2D,
     ClassId::SPRITE,
     ClassId::MONO_BEHAVIOUR,
@@ -30,6 +34,8 @@ const TYPES: [ClassId; 7] = [
     ClassId::GAME_OBJECT,
     ClassId::TRANSFORM,
     ClassId::SHADER,
+    ClassId::SPRITE_RENDERER,
+    ClassId::MATERIAL,
 ];
 
 const PIXELS: [u8; 16] = [
@@ -375,4 +381,71 @@ fn a_texture_field_plans_the_texture_once_with_the_sprites_that_draw_it() {
         "{:?}",
         plan.differences
     );
+}
+
+#[test]
+fn a_scene_sprite_renderer_resolves_sprite_and_material_into_scene_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(
+        dir.path(),
+        "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
+        vec![
+            object(
+                &TYPES,
+                20,
+                ClassId::TEXTURE_2D,
+                texture("sheet", 1, 2, &Pixels::Inline(&PIXELS)),
+            ),
+            object(&TYPES, 10, ClassId::SPRITE, sprite("crest", 20, false)),
+            object(&TYPES, 11, ClassId::MATERIAL, material()),
+        ],
+        &[],
+    );
+    let mut root = ObjectWriter::new(false);
+    root.pptrs(&[ptr(0, 3), ptr(0, 4)])
+        .unwrap()
+        .u32(0)
+        .string("Crest")
+        .unwrap()
+        .u16(0)
+        .u8(1);
+    let mut transform = ObjectWriter::new(false);
+    transform
+        .pptr(ptr(0, 2))
+        .floats(&[0.0, 0.0, 0.0, 1.0])
+        .floats(&[0.0; 3])
+        .floats(&[1.0; 3]);
+    transform.pptrs(&[]).unwrap().pptr(ptr(0, 0));
+    write_file(
+        dir.path(),
+        "level0",
+        &TYPES,
+        Some([7; 16]),
+        vec![
+            object(&TYPES, 2, ClassId::GAME_OBJECT, root.finish()),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform.finish()),
+            object(
+                &TYPES,
+                4,
+                ClassId::SPRITE_RENDERER,
+                sprite_renderer(2, ptr(1, 10), &[ptr(1, 11)], 0),
+            ),
+        ],
+        &["sharedassets0.assets"],
+    );
+    let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::default()).unwrap();
+    let renderer = serde_json::to_value(&plan.objects[0].components[0]).unwrap();
+    let assets = assets(&plan);
+    assert_eq!(
+        renderer["type"], "SpriteRenderer",
+        "class 212 planned as {renderer}; scene assets: {assets:?}"
+    );
+    assert!(plan.sprites.is_empty());
+    let asset = |i: &Value| &assets[usize::try_from(i.as_u64().unwrap()).unwrap()];
+    let sprite = asset(&renderer["sprite_asset"]);
+    assert_eq!(sprite["name"], "crest");
+    assert_eq!(asset(&sprite["texture"]["$asset"])["name"], "sheet");
+    assert_eq!(asset(&renderer["material"])["name"], "Crest Ink");
 }

@@ -8,7 +8,7 @@ use worldrunner::scene::plan::simulation::SpriteTextures;
 use worldrunner::simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
     presentation::{
-        Sprite, SpriteRenderer,
+        Sprite, SpritePlacement, SpriteRenderer,
         extraction::{WorldRenderPlan, append_ui, extract_world},
     },
     ui::contribution::extract_ui,
@@ -127,6 +127,7 @@ fn add_sprites(world: &mut World) {
                         pivot: [0.5, 0.5],
                         pixels_per_unit: 2.,
                         texture_size: [8, 8],
+                        placement: SpritePlacement::FullRect,
                     }),
                     color: [0.2, 0.4, 0.6, 0.5],
                     flip_x: true,

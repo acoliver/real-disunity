@@ -21,6 +21,7 @@ internal static class CanvasMemberTests
             RenderingDisplaySize();
             Console.WriteLine("PASS: Canvas.renderingDisplaySize is the screen in every render mode and follows a resize");
             WorldCamera();
+            WorldCameraOnSharedObject();
             Console.WriteLine("PASS: Canvas.worldCamera can be set for camera and world space canvases");
             DefaultMode();
             Console.WriteLine("PASS: a canvas added at run time starts in world space and a canvas loaded from a scene keeps its serialized mode");
@@ -194,6 +195,16 @@ internal static class CanvasMemberTests
         Expect.That(ReferenceEquals(world.worldCamera, first), "event camera of a world space canvas");
         world.worldCamera = null;
         Expect.That(world.worldCamera is null, "cleared event camera");
+    }
+
+    private static void WorldCameraOnSharedObject()
+    {
+        var first = NewCamera();
+        var second = first.gameObject.AddComponent<Camera>();
+        var canvas = NewCanvas();
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = second;
+        Expect.That(ReferenceEquals(canvas.worldCamera, second), "worldCamera returns the assigned second Camera on the same GameObject");
     }
 
     private sealed class Probe : MonoBehaviour

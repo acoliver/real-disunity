@@ -9,7 +9,9 @@
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
 use worldrunner_render_program::unity::shader::ProgramShader;
-use worldrunner_render_program::unity::synthetic::shaders::{POSITION_AND_UV, no_cull, variant};
+use worldrunner_render_program::unity::synthetic::shaders::{
+    POSITION_AND_UV, camera_passes, no_cull, variant,
+};
 use worldrunner_render_program::unity::synthetic::{
     FRAGMENT, PassSpec, SyntheticShader, VERTEX, binding, constant_buffer, fixed, matrix_member,
     shader as synthetic_shader, slot, vector_member,
@@ -112,7 +114,9 @@ fn pass(fragment: &'static str) -> PassSpec {
 /// source alpha).
 fn synthetic(file: &str) -> SyntheticShader {
     match file {
+        "camera" => camera_passes(),
         "flat" => no_cull(synthetic_shader(&[], &[pass("fs_tint")])),
+        "translucent" => ui_frame::atlas_blend::translucent_shader(),
         "layers" => {
             let mut layers = no_cull(synthetic_shader(&[], &[pass("fs_tint"), pass("fs_over")]));
             let blend = &mut layers.shader.parsed.sub_shaders[0].passes[1].state.blend[0];
@@ -122,6 +126,8 @@ fn synthetic(file: &str) -> SyntheticShader {
         }
         "sampled" => block::sampled_passes(),
         "ui_clip" => ui_frame::clip_rect::sampling_pass(),
+        "ui_volume" => ui_frame::clip_rect::volume_sampling_pass(),
+        "ui_colour" => ui_frame::colour::sampling_pass(),
         "ui_screen_gradient" => ui_frame::screen_space::gradient_shader(),
         "ui_screen_position" => ui_frame::screen_space::position_shader(),
         "ui_screen_mask" => ui_frame::screen_space::mask_shader(),

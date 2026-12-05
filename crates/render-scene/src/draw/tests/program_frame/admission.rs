@@ -283,11 +283,11 @@ fn an_arena_over_the_renderers_budget_is_refused_at_reservation() {
             .unwrap();
     let before = renderer.resident_bytes(&limits).unwrap();
     assert!(matches!(
-        renderer.reserve(&context, ProgramRuntime::arena_allocations(ARENA)),
+        renderer.reserve(&context, ProgramRuntime::arena_allocations(ARENA), None),
         Err(ConfigurationError::Budget { .. })
     ));
     assert_eq!(renderer.resident_bytes(&limits).unwrap(), before);
     renderer
-        .reserve(&context, ProgramRuntime::arena_allocations(ARENA / 2))
+        .reserve(&context, ProgramRuntime::arena_allocations(ARENA / 2), None)
         .expect("an arena that fits is admitted");
 }

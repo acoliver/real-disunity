@@ -5,7 +5,7 @@ use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, ObjectHandle, ParentSpace, TimeSpan, World,
     WorldSettings,
     physics2d::{Body2d, Interpolation},
-    presentation::{Sprite, SpriteRenderer, extraction::extract_world},
+    presentation::{Sprite, SpritePlacement, SpriteRenderer, extraction::extract_world},
 };
 
 /// A body moving 10 m/s along x from the origin, with a unit sprite, and its component.
@@ -33,6 +33,7 @@ fn moving(
                     identity: 0,
                     texture: 1,
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                     rect: [0., 0., 1., 1.],
                     pixels_per_unit: 1.,
                     pivot: [0.5, 0.5],

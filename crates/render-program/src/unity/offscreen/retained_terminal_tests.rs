@@ -40,7 +40,7 @@ impl Rig {
         )
         .expect("configuration");
         let reservation = configuration
-            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(1 << 20))
+            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(1 << 20), None)
             .expect("arena reservation");
         let arena = runtime.open_arena(reservation).expect("arena");
         let state = OffscreenState::new(&runtime);

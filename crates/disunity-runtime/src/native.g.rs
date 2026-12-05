@@ -199,6 +199,15 @@ pub struct DisunitySprite {
     pub sorting_layer: i32,
     pub sorting_order: i32,
     pub lighting: u32,
+    pub material: u64,
+    pub rendering_layer_mask: u32,
+    pub draw_mode: u32,
+    pub force_rendering_off: u32,
+    pub placement: u32,
+    pub original_width: f32,
+    pub original_height: f32,
+    pub trim_x: f32,
+    pub trim_y: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -457,7 +466,7 @@ pub struct DisunityRect {
 pub struct DisunityCanvas {
     pub mode: u32,
     pub enabled: u32,
-    pub camera: u64,
+    pub camera_component: u64,
     pub orthographic_size: f32,
     pub plane_distance: f32,
     pub sorting_order: i32,
@@ -636,14 +645,6 @@ pub struct DisunityMeshChannel {
     pub number: u32,
     pub dimension: u32,
     pub offset: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshRange {
-    pub start: u32,
-    pub count: u32,
-    pub base_vertex: u32,
-    pub topology: u32,
 }
 /// The revision of an ABI surface: the 32-bit FNV-1a hash of its text. Native and managed
 /// consumers hash the same `abi/surface.g.txt`, so none of them stores the number.

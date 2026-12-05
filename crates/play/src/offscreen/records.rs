@@ -2,18 +2,22 @@
 //! or is placed (a dispatch, a pixel read) or is counted as left out.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_render_program::unity::offscreen::frame::Record;
+use worldrunner_render_program::unity::offscreen::frame::{CameraUiDraw, Record};
 use worldrunner_render_program::unity::offscreen::producer::{AuthoredProducer, ColorOutput};
 use worldrunner_world_simulation::graphics::{ComputeBindings, OffscreenWork, TextureRef};
 
+use worldrunner_world_simulation::ui::presentation::CanvasCamera;
+
 use super::UiFrame;
-use super::canvas_globals::CanvasGlobals;
 use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
 use super::ids;
 use super::pixels::{self, Wanted};
 use super::script::kind;
+use super::ui_authoring::{UiBatch, UiSchedule};
+use super::ui_frame::MAIN_TEXTURE;
 use super::{AdaptProducerError, RequestedOutput};
 
 /// Pins one exact original work item before classifying what it could write.
@@ -72,7 +76,8 @@ impl Mapper<'_> {
         &mut self,
         producer: Option<ProducerSelection<'_>>,
         ui: Option<&UiFrame>,
-    ) {
+        batch: UiBatch<'_>,
+    ) -> Result<(), String> {
         let selected = producer.and_then(|request| match pin_color(request, &self.snapshot.work) {
             Ok(selected) => {
                 self.authored_producer = Some(Err(AdaptProducerError::NoColorWriter));
@@ -83,21 +88,25 @@ impl Mapper<'_> {
                 None
             }
         });
-        let mut globals = CanvasGlobals::new(ui, &self.frame);
+        let mut atlas = UiSchedule::new(ui, batch, self)?;
+        atlas.before_work(self);
         for (index, work) in self.snapshot.work.iter().enumerate() {
             let selected = selected.filter(|(ordinal, _)| *ordinal == index);
-            self.map_work(index, work, selected, globals.as_mut());
+            self.map_work(index, work, selected, None);
+            atlas.at(self, index);
         }
+        atlas.finish(self, self.snapshot.work.len());
         let generated = self.mips_at_end();
         self.add_generated(generated);
+        Ok(())
     }
 
-    fn map_work(
+    pub(super) fn map_work(
         &mut self,
         index: usize,
         work: &OffscreenWork,
         selected: Option<(usize, ColorOutput)>,
-        mut globals: Option<&mut CanvasGlobals<'_>>,
+        owner: Option<CanvasCamera>,
     ) {
         if let OffscreenWork::Dispatch { bindings, .. } = work {
             self.dispatch(index, bindings);
@@ -107,7 +116,7 @@ impl Mapper<'_> {
             self.pixel_read(index, wanted);
             return;
         }
-        let records = match self.record(index, work) {
+        let mut records = match self.record(index, work) {
             Ok(records) => records,
             Err(skip) => {
                 self.count_skipped(work, skip);
@@ -119,10 +128,28 @@ impl Mapper<'_> {
             .built_by_kind
             .entry(kind(work).to_owned())
             .or_default() += 1;
-        if let (Some(globals), OffscreenWork::SetGlobal(value)) = (globals.as_deref_mut(), work) {
-            globals.observe_write(value, self.global_values());
+        if let (Some(owner), OffscreenWork::DrawMesh { block, .. }) = (owner, work) {
+            let image = block.as_ref().and_then(|block| {
+                block
+                    .textures
+                    .iter()
+                    .find_map(|(name, slot)| match slot.texture {
+                        TextureRef::Asset(id) if name == MAIN_TEXTURE => Some(id),
+                        _ => None,
+                    })
+            });
+            let ui = CameraUiDraw {
+                camera: owner.camera.identity_parts(),
+                canvas_layer: owner.layer,
+                image,
+            };
+            for record in &mut records {
+                if let Record::Draws(list) = record {
+                    Arc::make_mut(list).camera_ui = Some(ui);
+                }
+            }
         }
-        self.append_records(work, records, selected, globals);
+        self.append_records(records, selected);
     }
 
     fn count_skipped(&mut self, work: &OffscreenWork, skip: Skip) {
@@ -134,27 +161,14 @@ impl Mapper<'_> {
             .or_default() += 1;
     }
 
-    fn append_records(
-        &mut self,
-        work: &OffscreenWork,
-        records: Vec<Record>,
-        selected: Option<(usize, ColorOutput)>,
-        mut globals: Option<&mut CanvasGlobals<'_>>,
-    ) {
+    fn append_records(&mut self, records: Vec<Record>, selected: Option<(usize, ColorOutput)>) {
         if !records.is_empty()
             && let Some(pending) = self.pending_globals()
         {
-            if let Some(globals) = globals.as_deref_mut() {
-                globals.set_live(&pending);
-            }
             self.frame.records.push(pending);
         }
-        let scoped = globals.and_then(|globals| globals.scope(work, &records));
         let single_record = records.len() == 1;
         let records = self.with_auto_mips(records);
-        if let Some([before, _]) = &scoped {
-            self.frame.records.push(before.clone());
-        }
         // Generated mips precede the selected draw; they do not inherit its origin.
         if let Some((ordinal, output)) = selected
             && single_record
@@ -168,9 +182,6 @@ impl Mapper<'_> {
             ));
         }
         self.finish_records(records);
-        if let Some([_, after]) = scoped {
-            self.frame.records.push(after);
-        }
     }
 
     fn finish_records(&mut self, records: Vec<Record>) {
@@ -182,7 +193,7 @@ impl Mapper<'_> {
     }
 
     /// Adds records the adapter made of its own, which no command of the world listed.
-    fn add_generated(&mut self, records: Vec<Record>) {
+    pub(super) fn add_generated(&mut self, records: Vec<Record>) {
         self.report.built += records.len();
         self.frame.records.extend(records);
     }

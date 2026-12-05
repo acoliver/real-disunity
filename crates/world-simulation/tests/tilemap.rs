@@ -4,7 +4,7 @@ use worldrunner_world_simulation::physics2d::{
     Body2d, Collider2d, ColliderGeometry, ContactPhase, PhysicsError, QueryFilter, Shape2d,
 };
 use worldrunner_world_simulation::presentation::{
-    GlobalLight2d, Sprite, SpriteLighting, extraction::extract_world,
+    GlobalLight2d, Sprite, SpriteLighting, SpritePlacement, extraction::extract_world,
 };
 use worldrunner_world_simulation::tilemap::{Tile, TileCell, TileCollider, TileLayout, Tilemap};
 use worldrunner_world_simulation::{
@@ -263,6 +263,7 @@ fn tinted_tile(lighting: SpriteLighting, sorting: [i32; 2]) -> Tilemap {
         pivot: [0.5, 0.5],
         pixels_per_unit: 1.,
         texture_size: [2, 1],
+        placement: SpritePlacement::FullRect,
     };
     Tilemap {
         lighting,

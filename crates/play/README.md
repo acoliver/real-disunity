@@ -328,6 +328,24 @@ A shadow list keeps it.
 Authored camera lists can draw indexed world-space CanvasRenderer geometry with the live material in slot 0. Canvas geometry uses the same camera bounds, layer and queue filters, and depth/stencil attachments as a mesh renderer. Rectangles without a rectangle parent retain their native transform. Leaves of a sorting canvas share its distance key, so leaves with otherwise equal sort keys draw in hierarchy order. It does not cast shadows. The mesh upload preserves local positions, RGBA, and both four-component UV sets. For rect clipping, the root rectangle must map to an axis-aligned rectangle in leaf XY. The adapter reports and skips a leaf whose relative clip cannot be expressed as `_ClipRect`. Authored shader uploads preserve the raw Alpha8 values of distance field atlases; stock sprite and UI textures still convert those values to coverage.
 An explicit `CanvasRenderer` main texture (stored image or render texture) binds as a per-draw `_MainTex` override. With no override, the shader reads the live material. A colour-masked world draw can still sample the explicit texture to write an alpha-shaped stencil; it needs a stencil-capable attachment shared with the later test. Screen-space canvases keep their existing presentation path, and world-space leaves are never emitted into that overlay. The managed `world-canvas.fixture` verifies this route in Play through submitted renderer lists, covering explicit colour, live material fallback, depth occlusion, local clipping, layer exclusion, screen composition and stencil.
 
+Authored world and screen canvas shaders receive the gamma-space vertex colour times the renderer tint, with RGB decoded once before upload and alpha left as the product.
+SpriteRenderer tint stays linear, as it does in the stock sprite path.
+
+Authored camera lists draw Simple SpriteRenderers. Sprites use
+one indexed quad in local XY, the object's full transform, numeric sorting layer and order, and
+straight RGBA vertex tint. The sprite's texture overrides `_MainTex` for that draw only. Full
+rectangles and unrotated, unscaled rectangular atlas crops are supported. Non-Simple draws and
+unsupported atlas geometry stay out of authored lists; sprites do not cast shadows. Stock 2D
+presentation remains separate. An unassigned slot uses a shared per-world material with the
+engine's executable `Sprites/Default` pass. An explicitly assigned `Sprites/Default` also uses
+that program when no serialized source is present. The untagged pass matches `SRPDefaultUnlit`
+in the transparent queue. It multiplies the sprite texture, vertex tint and material `_Color`,
+blends with straight alpha, tests depth without writing it, and draws both faces. An explicit
+serialized source takes precedence; an unreadable source remains a reported skip. The managed
+`world-sprite.fixture` checks the raw camera target and the composed screen, including both
+materials, depth occlusion, camera and list masks, and a separate screen canvas.
+
+
 The `[gpu] renderer lists:` line of `play` counts what the culling records and renderer lists did: culling records, renderers kept by culling (inside the view volume, from the set the world made on the culling record's layer mask), renderers culled by planes, lists made, drawing lists drawn, shadow lists drawn and lists with nothing to draw, then each reason a renderer was left out of a list.
 A shadow list casts from the renderers its culling record's layer mask keeps whose bounds meet the split, whether or not the camera sees them, because a caster outside the camera's view can shadow what the camera sees.
 `shadow casters outside the camera's view` counts the renderers that the camera's planes dropped and that got at least one caster item in a shadow list, once for each list; a renderer that casts no shadow, lies outside the split's planes or sphere, or has no shadow caster pass is not in that count and is counted by its own reason.
@@ -483,8 +501,8 @@ Text coverage and image quads retain native
 hierarchy order and pixel clip bounds.
 UI replacements track draw changes, image
 texture generations and viewport size; unchanged frames reuse the overlay.
-An image whose identity has no available sprite texture is left out of the UI
-frame.
+An engine-drawn image whose identity has no available sprite texture is left out of the UI frame.
+Authored overlay draws use the offscreen program's images, including supported formats such as BC6H that sprite conversion cannot read.
 The driver names each unavailable identity once on stderr as
 `UI image <id> is left out: <reason>`: a missing scene texture, an identity the
 managed host has not stored, or a texture conversion failure.
@@ -492,7 +510,11 @@ A texture stored
 later becomes visible without changing the UI draw.
 A UI draw whose material has a shader of the game's own (a shader with a source
 other than `UI/Default`) is drawn by that shader: the player records the runs of such draws
-as offscreen work after the game's own work, at their true screen positions in a screen-sized scratch texture. Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit, and the overlay shows that slot where each run sorts. The run report counts the draws by shader
+as authored offscreen work at their true screen positions in a screen-sized scratch texture.
+The screen projection preserves the pixel scale used by material shaders, including SDF text.
+Each run rectangle is copied into its packed slot in a layer atlas that grows up to the device's texture limit.
+The overlay shows the slot where each run sorts.
+The run report counts the draws by shader
 name in one line, `UI draws with a game material by shader (last frame)`. A run is left out only
 when its size cannot be had on the device (a side beyond the texture limit, or a texture
 already full at that limit) and is named once as
@@ -501,13 +523,27 @@ already full at that limit) and is named once as
 Each material span supplies `_ClipRect` as `[xmin, ymin, xmax, ymax]` in the same lower-left viewport pixels as its mesh vertices.
 Without a UI clip, those bounds cover the full viewport. The span supplies the clip even when it has no stored image to bind as `_MainTex`.
 
-Game-material draws on screen-space camera canvases use the shader globals in effect at their atlas draw.
-If a global has returned to its value at the start of the frame's offscreen work, the camera canvas uses the last different value it held during that work, if any.
-Overlay and world-space draws use the frame-end globals.
-Global keywords use their frame-end state for all draws in the atlas.
-The depthless UI projection supplies `_ProjectionParams = (-1, 0, 0, 0)` per draw so a shader deriving sampling coordinates from clip position uses the bottom-first row order of render textures.
-These clip positions are local to the run.
-The atlas draws stay after the game's offscreen records and composite in UI sort order.
+Screen Space - Camera spans are authored at an ordinary `DrawRendererList`. The list must
+come from a cull of the exact camera component, the culling mask must admit the canvas root's
+GameObject layer, and the queue range must include the span's effective material queue. The
+last matching draw in the frame wins, including draws drained by a synchronous flush. Each
+span uses the globals and keywords from the selected draw. A visible camera span without a
+matching list refuses the frame and names the camera. Screen Space - Overlay spans use
+frame-end globals at the frame tail, even when the canvas names an event camera.
+
+The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
+scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing
+so blending sees destination texels from earlier passes. The pass copies the results back.
+Scratch draws preserve the camera's targets, viewport, view and projection, and raster state.
+The viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
+`_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the
+bottom-first row order of render textures. A synchronous flush saves candidate list globals and
+copies the render textures they bind at those draws. The player draws each visible span once,
+using the saved state for a winner from a flushed prefix.
+An invisible canvas contributes no spans, even if its camera had a matching list before a flush.
+A missing list or required camera span image stops live display and capture before either can
+publish a partial frame. The error names the frame and the camera.
+For authored camera spans, an image accepted by the offscreen source builder does not require a sprite texture.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.
 Other images, text and 3D

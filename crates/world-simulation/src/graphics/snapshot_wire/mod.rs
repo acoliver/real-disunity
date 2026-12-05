@@ -10,11 +10,11 @@
 //! A decoder refuses truncated or corrupt input with a named [`WireError`]; it never panics and
 //! never allocates more than the input it was given can fill.
 mod array_parts;
-mod canvas_parts;
 mod codec;
 mod command_parts;
 mod context_parts;
 mod environment_parts;
+mod generated_parts;
 mod graphics_parts;
 mod light_parts;
 mod raster_parts;
@@ -39,7 +39,10 @@ use codec::{Reader, Wire, Writer};
 /// Version 26 carries the world origin of the sorting canvas with each leaf.
 /// Version 27 includes per-vertex normals in canvas geometry.
 /// Version 28 adds batch split masks and flags.
-pub const WIRE_VERSION: u32 = 28;
+/// Version 30 also carries explicit depth/stencil formats and indexed geometry for canvas and
+/// sprite renderers, using mesh tag 1 for gamma-encoded colours and tag 2 for linear colours.
+/// Both tags carry the component, sort origin, tint and indexed geometry. Work tag 24 is unused.
+pub const WIRE_VERSION: u32 = 30;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 
@@ -74,8 +77,8 @@ pub enum WireError {
     AllocationFailed,
     #[error("a renderer set names the renderer {0}, which the snapshot does not list")]
     RendererOutOfRange(u32),
-    #[error("invalid indexed canvas geometry")]
-    InvalidCanvasGeometry,
+    #[error("invalid indexed generated geometry")]
+    InvalidGeneratedGeometry,
 }
 
 /// Encodes a snapshot.

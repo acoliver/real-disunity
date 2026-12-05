@@ -366,7 +366,7 @@ internal static unsafe class CommandWireReader
 
         public string Texture()
         {
-            var (w, h, format, depth, mips) = (U32(), U32(), U32(), U32(), U32());
+            var (w, h, format, depth, _, mips) = (U32(), U32(), U32(), U32(), U32(), U32());
             var srgb = Bool();
             var (dimension, volumeDepth) = (U32(), U32());
             var autoMips = Bool() ? " automips" : "";

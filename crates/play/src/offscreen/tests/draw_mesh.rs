@@ -299,9 +299,11 @@ fn flat(world: &mut World, tint: [f32; 4]) -> MaterialId {
 
 fn draw_mesh(
     world: &mut World,
-    (mesh, matrix): (u64, Mat4),
+    mesh: u64,
+    matrix: Mat4,
     material: MaterialId,
-    (submesh, pass): (u32, i32),
+    submesh: u32,
+    pass: i32,
 ) {
     record(
         world,
@@ -319,7 +321,8 @@ fn draw_mesh(
 
 fn draw_instances(
     world: &mut World,
-    (mesh, matrix): (u64, Mat4),
+    mesh: u64,
+    matrix: Mat4,
     material: MaterialId,
     instances: u32,
 ) {
@@ -442,7 +445,7 @@ fn a_mesh_over_the_left_half_of_clip_space_draws_the_left_half_of_the_target() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -463,7 +466,7 @@ fn the_object_matrix_moves_the_mesh() {
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     // One clip unit to the right takes [-1, 0] to [0, 1].
     let right = Mat4::from_translation(Vec3::X);
-    draw_mesh(&mut world, (MESH, right), red, (0, -1));
+    draw_mesh(&mut world, MESH, right, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -482,7 +485,7 @@ fn a_view_and_projection_set_by_the_script_map_the_mesh_as_predicted() {
     // the columns 1 and 2, and clip y -1 to 0, the rows 0 and 1.
     let matrix = Mat4::from_translation(Vec3::new(0.75, 0.25, 0.0))
         * Mat4::from_scale(Vec3::new(0.5, 0.25, 1.0));
-    draw_mesh(&mut world, (MESH, matrix), red, (0, -1));
+    draw_mesh(&mut world, MESH, matrix, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -510,14 +513,14 @@ fn a_later_view_projection_replaces_the_earlier_one_for_the_draws_after_it() {
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     let blue = flat(&mut world, [0.0, 0.0, 1.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
     // A projection that halves x takes the mesh's -1 to 0 to clip -0.5 to 0, which is column 1.
     set_view_projection(
         &mut world,
         Mat4::IDENTITY,
         Mat4::from_scale(Vec3::new(0.5, 1.0, 1.0)),
     );
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), blue, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, blue, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -535,7 +538,7 @@ fn sub_mesh_1_draws_only_its_own_triangles() {
         let (mut world, drawn) = scene();
         identity_view(&mut world);
         let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-        draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (submesh, -1));
+        draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, submesh, -1);
 
         let run = flush(&mut world, drawn, &stored([(MESH, two.clone())]));
 
@@ -560,7 +563,7 @@ fn pass_minus_1_draws_the_passes_in_order_and_the_second_blends_over_the_first()
         let (mut world, drawn) = scene();
         identity_view(&mut world);
         let layers = material(&mut world, "layers", tint, over);
-        draw_mesh(&mut world, (MESH, Mat4::IDENTITY), layers, (0, pass));
+        draw_mesh(&mut world, MESH, Mat4::IDENTITY, layers, 0, pass);
 
         let run = flush(&mut world, drawn, &meshes);
 
@@ -589,7 +592,7 @@ fn a_draw_of_several_instances_draws_the_sub_mesh_that_many_times() {
         let (mut world, drawn) = scene();
         identity_view(&mut world);
         let layers = material(&mut world, "layers", tint, over);
-        draw_instances(&mut world, (MESH, Mat4::IDENTITY), layers, instances);
+        draw_instances(&mut world, MESH, Mat4::IDENTITY, layers, instances);
 
         let run = flush(&mut world, drawn, &meshes);
 
@@ -614,13 +617,8 @@ fn a_draw_of_no_instances_draws_nothing_and_leaves_the_draws_after_it_in_place()
         [0.0, 0.0, 1.0, 0.4],
     );
     // The draw of no instances covers the left half, and the flat draw after it the right half.
-    draw_instances(&mut world, (MESH, Mat4::IDENTITY), layers, 0);
-    draw_mesh(
-        &mut world,
-        (MESH, Mat4::from_translation(Vec3::X)),
-        red,
-        (0, 0),
-    );
+    draw_instances(&mut world, MESH, Mat4::IDENTITY, layers, 0);
+    draw_mesh(&mut world, MESH, Mat4::from_translation(Vec3::X), red, 0, 0);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -634,8 +632,8 @@ fn a_mesh_the_store_does_not_hold_is_refused_as_unavailable() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (OTHER_MESH, Mat4::IDENTITY), red, (0, -1));
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, OTHER_MESH, Mat4::IDENTITY, red, 0, -1);
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -654,8 +652,8 @@ fn a_sub_mesh_past_the_meshs_count_is_refused() {
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     // The mesh has one sub-mesh, numbered 0.
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (1, -1));
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (7, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 1, -1);
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 7, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -674,8 +672,8 @@ fn a_pass_past_the_shaders_passes_is_refused() {
     identity_view(&mut world);
     // The flat shader has one pass, numbered 0.
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, 1));
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, 40));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, 1);
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, 40);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 
@@ -692,7 +690,7 @@ fn an_empty_mesh_is_refused_and_counted_like_any_empty_mesh() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
     let mut empty = left_half();
     empty.indices.clear();
     empty.ranges.clear();
@@ -715,7 +713,7 @@ fn a_sub_mesh_with_no_indices_is_refused_as_empty() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (1, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 1, -1);
     // Sub-mesh 0 draws, and sub-mesh 1 is a range of no indices.
     let mut gap = left_half();
     gap.ranges.push(MeshRange {
@@ -737,7 +735,7 @@ fn a_mesh_draw_with_no_render_target_bound_is_refused() {
     let drawn = target(&mut world, ARGB32);
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, left_half())]));
 

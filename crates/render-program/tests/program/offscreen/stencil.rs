@@ -279,6 +279,26 @@ fn the_stencil_is_kept_between_passes_and_cleared_with_the_depth() {
 }
 
 #[test]
+fn explicit_stencil_clips_a_projector_to_the_pixels_marked_with_eight() {
+    let mut rig = rig(replace(8.0), equal(255.0));
+    let items = [(mark(LEFT, RED_TINT, 8.0), 0), (consume(BLUE_TINT, 8.0), 1)];
+    let cameras = [camera(1, (true, true)), camera(2, (false, false))];
+    let mut scene = frame(&items, &cameras, 16);
+    scene.render_textures[0].depth_stencil_format = 151; // D16_UNorm_S8_UInt
+    let image = rig.run(&scene, &[(TARGET, 0, 0)]).unwrap().remove(0);
+    assert!(
+        columns_are(&image, LEFT, BLUE),
+        "marked pixels take the projector color"
+    );
+    assert_eq!(
+        pixel(&image, SIZE, (4, 0)),
+        CLEAR,
+        "unmarked pixels reject Equal 8"
+    );
+    assert!(columns_are(&image, RIGHT, CLEAR));
+}
+
+#[test]
 fn a_target_without_a_stencil_buffer_ignores_the_stencil_state_as_unity_does() {
     // No depth buffer, and 16 bits of depth, which has no stencil: the marking draw writes
     // nothing and the test, which has no buffer to read, passes everywhere.
@@ -377,6 +397,53 @@ fn material_color_mask_and_stencil_work_with_a_separate_depth_target() {
         assert!(
             columns_are(&image, RIGHT, CLEAR),
             "the reader must fail the stencil test outside the mark"
+        );
+    }
+}
+
+#[test]
+fn stencil_request_forms_allocate_the_requested_aspect() {
+    use wgpu::TextureFormat as F;
+    let mut rig = rig(replace(8.0), equal(255.0));
+    let d32s8 = if rig
+        .gpu
+        .device
+        .features()
+        .contains(wgpu::Features::DEPTH32FLOAT_STENCIL8)
+    {
+        F::Depth32FloatStencil8
+    } else {
+        F::Depth24PlusStencil8
+    };
+    for (color, bits, explicit, expected) in [
+        (8, 16, 151, F::Depth24PlusStencil8),
+        (8, 24, 0, F::Depth24PlusStencil8),
+        (8, 32, 0, d32s8),
+        (0, 24, 92, F::Depth24PlusStencil8),
+        (0, 32, 94, d32s8),
+        (92, 0, 0, F::Depth24PlusStencil8),
+        (94, 0, 0, d32s8),
+        (8, 24, 91, F::Depth24Plus),
+        (8, 32, 93, F::Depth32Float),
+        (8, 0, 95, F::Depth24PlusStencil8),
+    ] {
+        let mut scene = frame(&[], &[camera(1, (true, true))], bits);
+        scene.render_textures[0].graphics_format = color;
+        scene.render_textures[0].depth_stencil_format = explicit;
+        let operations = rig.build(&scene).unwrap();
+        let actual = operations
+            .operations()
+            .iter()
+            .find_map(|op| match &op.work {
+                worldrunner_render_post::contracts::TypedWork::Draws { pass, .. } => {
+                    pass.depth.as_ref().map(|depth| depth.view.format())
+                }
+                _ => None,
+            });
+        assert_eq!(
+            actual,
+            Some(expected),
+            "color {color}, bits {bits}, explicit {explicit}"
         );
     }
 }

@@ -438,8 +438,8 @@ namespace Disunity.Native
     ///  `auto_generate_mips` is 1 when the host regenerates the smaller mip levels whenever the texture
     ///  is drawn into and 0 when only a generate-mips record fills them. `wrap_*`, `filter`,
     ///  `aniso_level` and `mip_bias` are the sampler, with the values of `DisunitySampler`.
-    ///  `padding` keeps `generation` 8-byte aligned and is ignored. `generation` is ignored on input
-    ///  and starts at 1.
+    ///  `depth_stencil_format` is the requested depth/stencil GraphicsFormat, or zero for depth bits.
+    ///  `generation` is ignored on input and starts at 1.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityRenderTexture
@@ -459,7 +459,7 @@ namespace Disunity.Native
         public uint filter;
         public uint aniso_level;
         public float mip_bias;
-        public uint padding;
+        public uint depth_stencil_format;
         public ulong generation;
     }
 

@@ -115,7 +115,7 @@ fn arrays_of(
 
 #[test]
 fn the_version_is_twenty_three_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 23);
+    assert_eq!(WIRE_VERSION, 24);
     for old in [
         4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22_u32,
     ] {

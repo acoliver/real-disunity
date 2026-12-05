@@ -118,7 +118,7 @@ fn draw_unset(default: &str, dimension: i32) -> Run {
     identity_view(&mut world);
     let shader = shader(&mut world, &format!("declared_{default}_{dimension}"));
     let material = world.create_material(shader).unwrap();
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), material, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, material, 0, -1);
     flush(&mut world, drawn, &stored([(MESH, left_half())]))
 }
 

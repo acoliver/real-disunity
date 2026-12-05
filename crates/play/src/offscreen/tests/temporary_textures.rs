@@ -38,6 +38,7 @@ fn allocate(world: &mut World, mip_count: u32) {
                 height: 4,
                 format: 8,
                 depth_bits: 0,
+                depth_stencil_format: 0,
                 mip_count,
                 srgb: false,
                 dimension: 2,

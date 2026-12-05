@@ -42,6 +42,14 @@ enum Instanced<'a> {
     Batch(&'a DrawBatch),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct MeshDraw {
+    pub(super) mesh: u64,
+    pub(super) submesh: u32,
+    pub(super) material: WorldMaterialId,
+    pub(super) pass: i32,
+}
+
 /// The renderer a mesh draw makes, and the instances each of its passes draws.
 struct Prepared {
     block: PropertyLayer,
@@ -68,17 +76,17 @@ impl Mapper<'_> {
     /// order.
     pub(super) fn draw_mesh(
         &mut self,
-        (mesh, submesh): (u64, u32),
+        draw: MeshDraw,
         matrix: &[f32; 16],
-        (material, pass): (WorldMaterialId, i32),
-        (block, instances): (Option<&ShaderProperties>, u32),
+        block: Option<&ShaderProperties>,
+        instances: u32,
     ) -> Result<Vec<Record>, Skip> {
         let counted = Instanced::Count {
             matrix,
             block,
             instances,
         };
-        self.mesh_draw((mesh, submesh), (material, pass), &counted)
+        self.mesh_draw(draw.mesh, draw.submesh, draw.material, draw.pass, &counted)
     }
 
     /// The record of mesh `mesh`, its sub-mesh `submesh` drawn as `material` for each instance
@@ -87,12 +95,13 @@ impl Mapper<'_> {
     /// makes no record.
     pub(super) fn draw_mesh_batch(
         &mut self,
-        (mesh, submesh): (u64, u32),
-        (material, pass): (WorldMaterialId, i32),
+        mesh: u64,
+        submesh: u32,
+        material: WorldMaterialId,
+        pass: i32,
         batch: &DrawBatch,
     ) -> Result<Vec<Record>, Skip> {
-        let records =
-            self.mesh_draw((mesh, submesh), (material, pass), &Instanced::Batch(batch))?;
+        let records = self.mesh_draw(mesh, submesh, material, pass, &Instanced::Batch(batch))?;
         if !records.is_empty() {
             self.note_batch(material, batch);
         }
@@ -124,8 +133,10 @@ impl Mapper<'_> {
 
     fn mesh_draw(
         &mut self,
-        (mesh, submesh): (u64, u32),
-        (material, pass): (WorldMaterialId, i32),
+        mesh: u64,
+        submesh: u32,
+        material: WorldMaterialId,
+        pass: i32,
         instanced: &Instanced<'_>,
     ) -> Result<Vec<Record>, Skip> {
         let (target, raster) = self.draw_target()?;

@@ -165,7 +165,7 @@ fn storage_promotion_budgets_the_complete_color_and_depth_replacement_before_mut
     let budget = 220;
     let mut rig = Rig::with_budget(budget);
     let mut frame = frame_of(8);
-    frame.render_textures[0].depth_bits = 32;
+    frame.render_textures[0].depth_stencil_format = 93; // Depth32Float, 4 bytes per texel.
     rig.build(&frame).unwrap();
     let before = rig.state.texture_handle(TARGET).unwrap();
     // The empty frame keeps 32 bytes of default vertex inputs alongside the textures.
@@ -209,7 +209,7 @@ fn storage_promotion_budgets_the_complete_color_and_depth_replacement_before_mut
 fn storage_promotion_fits_the_exact_color_and_depth_replacement_budget() {
     let mut rig = Rig::with_budget(288);
     let mut frame = frame_of(8);
-    frame.render_textures[0].depth_bits = 32;
+    frame.render_textures[0].depth_stencil_format = 93; // Depth32Float, 4 bytes per texel.
     rig.build(&frame).unwrap();
     let before = rig.state.texture_handle(TARGET).unwrap();
     rig.state.bind_as_storage([TARGET]);
@@ -241,7 +241,7 @@ fn storage_promotion_fits_the_exact_color_and_depth_replacement_budget() {
 fn generation_only_edits_reuse_storage_before_and_after_storage_promotion() {
     let mut rig = Rig::with_budget(288);
     let mut frame = frame_of(8);
-    frame.render_textures[0].depth_bits = 32;
+    frame.render_textures[0].depth_stencil_format = 93; // Depth32Float, 4 bytes per texel.
     rig.build(&frame).unwrap();
     let original = rig.state.texture_handle(TARGET).unwrap();
     frame.render_textures[0].generation += 1;

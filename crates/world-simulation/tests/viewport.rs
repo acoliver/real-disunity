@@ -95,6 +95,7 @@ fn a_viewport_names_no_render_texture() {
             height: 4,
             format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: 2,

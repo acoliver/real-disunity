@@ -46,8 +46,9 @@ These cover creating, finding and destroying things, which nearly every script u
   A change that is undone before the comparison sends nothing, and a change made by a handler is sent at the next comparison.
   `OnTransformChildrenChanged` and `OnTransformParentChanged` (no parameters, found the same way) are sent when a script changes the hierarchy, at the change itself.
   `Transform.SetParent` to a different parent tells the parent the object leaves and the parent it joins that their children changed, and tells the moved object and every object below it that their parent changed; `Instantiate` under a parent tells that parent.
-  Only enabled scripts on active objects are told. Destroying a child does not yet send `OnTransformChildrenChanged`.
-  A script that is disabled, on an inactive object or destroyed with `Destroy(script)` earlier in the frame is told nothing and keeps the size it was last told, so it hears of the change once it is enabled and active again; this is the rule `OnRenderObject` follows.
+  `OnTransformParentChanged` reaches enabled scripts even on inactive objects, after the lifecycle messages for the move.
+  `OnTransformChildrenChanged` reaches only enabled scripts on active objects. Destroying a child does not yet send it.
+  For rectangle dimension messages, a script that is disabled, on an inactive object or destroyed with `Destroy(script)` earlier in the frame is told nothing and keeps the size it was last told, so it hears of the change once it is enabled and active again; `OnRenderObject` uses the same eligibility rule.
   A script on an object destroyed with `Destroy(gameObject)` is still told until the frame ends, because the managed side learns of that destruction only when the native world retires the object.
   An exception a handler throws is reported against its script and the other scripts are still told; a native error faults the world and fails the step, as for every message.
   No other message is sent (`OnGUI`, `OnApplicationQuit`, `OnMouseDown`, `OnBecameVisible`, `OnValidate` and the 3D collision and trigger messages never run), and `Invoke`, `InvokeRepeating` and `CancelInvoke` are not defined.

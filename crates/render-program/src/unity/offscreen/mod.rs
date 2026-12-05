@@ -14,6 +14,7 @@ mod build;
 mod constants_plan;
 mod counts;
 mod defaults;
+mod depth_copy;
 mod depth_range;
 mod dispatch;
 mod dots;

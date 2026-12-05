@@ -161,6 +161,7 @@ fn spec(id: u64, size: [u32; 2], graphics_format: u32, depth_bits: u8) -> Render
         dimension: RenderDimension::D2,
         graphics_format,
         depth_bits,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

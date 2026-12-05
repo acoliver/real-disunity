@@ -219,7 +219,7 @@ impl Tracker {
         })
     }
 
-    /// A view of every mip and layer of a texture, in the dimension its binding declares.
+    /// A sampled view of every mip and layer, excluding stencil from depth reads.
     pub(super) fn whole_view(
         &self,
         imported: Imported,
@@ -241,11 +241,7 @@ impl Tracker {
         let range = TextureRange {
             mips,
             layers: 0..imported.layers,
-            aspect: if imported.format.has_depth_aspect() && imported.format.has_stencil_aspect() {
-                wgpu::TextureAspect::DepthOnly
-            } else {
-                wgpu::TextureAspect::All
-            },
+            aspect: super::sampling::sampled_aspect(imported.format),
         };
         self.shared_view(imported.primary, range, version, Some(dimension))
     }

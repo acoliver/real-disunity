@@ -388,7 +388,8 @@ impl<'a> Mapper<'a> {
         self.items(
             candidates,
             replacement,
-            (&selector, main),
+            &selector,
+            main,
             ItemLightFactor::RenderingLayer,
         )
     }
@@ -430,7 +431,8 @@ impl<'a> Mapper<'a> {
         self.items(
             candidates,
             None,
-            (&selector, main),
+            &selector,
+            main,
             ItemLightFactor::OrdinaryLayer,
         )
     }
@@ -492,7 +494,8 @@ impl<'a> Mapper<'a> {
         &mut self,
         candidates: Vec<Candidate>,
         replacement: Option<worldrunner_render_program::ids::MaterialId>,
-        (selector, main): (&PassSelector, &MainLight),
+        selector: &PassSelector,
+        main: &MainLight,
         light_factor: ItemLightFactor,
     ) -> Vec<ListDraw> {
         candidates

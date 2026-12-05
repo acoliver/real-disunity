@@ -309,6 +309,71 @@ fn converter_table_tracks_direct_power_reference() {
 }
 
 #[test]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
+    let width = 256_usize;
+    let height = 512_usize;
+    let chroma_width = width.div_ceil(2);
+    let chroma_height = height.div_ceil(2);
+    let mut frame = VideoFrame {
+        index: 0,
+        pts: Duration::ZERO,
+        y: (0..width * height)
+            .map(|sample| (sample % 256) as u8)
+            .collect(),
+        u: (0..chroma_width * chroma_height)
+            .map(|sample| (sample % 256) as u8)
+            .collect(),
+        v: (0..chroma_width * chroma_height)
+            .map(|sample| ((sample / 256) % 256) as u8)
+            .collect(),
+        width: u32::try_from(width).unwrap(),
+        height: u32::try_from(height).unwrap(),
+    };
+    let mut rgba = vec![0; width * height * 4];
+
+    for exponent in [1.0, 1.7] {
+        let converter = VideoRgba8Converter::new(exponent);
+        frame.write_rgba8(&converter, &mut rgba);
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = y * width + x;
+                let chroma = (y / 2) * chroma_width + x / 2;
+                let luminance = f32::from(frame.y[pixel]) / 255.0;
+                let cb = f32::from(frame.u[chroma]) / 255.0 - 0.5;
+                let cr = f32::from(frame.v[chroma]) / 255.0 - 0.5;
+                let rgb = [
+                    luminance + 1.402 * cr,
+                    luminance - 0.714 * cr - 0.344 * cb,
+                    luminance + 1.772 * cb,
+                ];
+                for (channel, linear) in rgb.into_iter().enumerate() {
+                    let expected = (linear.clamp(0.0, 1.0).powf(exponent) * 255.0).round() as u8;
+                    let actual = rgba[pixel * 4 + channel];
+                    assert!(
+                        actual.abs_diff(expected) <= 1,
+                        "exponent {exponent}, YUV ({}, {}, {}), channel {channel}: {actual} != {expected}",
+                        frame.y[pixel],
+                        frame.u[chroma],
+                        frame.v[chroma]
+                    );
+                }
+                assert_eq!(rgba[pixel * 4 + 3], 255);
+            }
+        }
+    }
+
+    frame.width = 3;
+    frame.height = 3;
+    frame.y.truncate(9);
+    frame.u.truncate(4);
+    frame.v.truncate(4);
+    let mut odd_rgba = [0; 36];
+    frame.write_rgba8(&VideoRgba8Converter::new(1.0), &mut odd_rgba);
+    assert!(odd_rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+}
+
+#[test]
 fn oversized_frame_payload_is_reported_as_ivf_error() {
     let mut fixture = fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),

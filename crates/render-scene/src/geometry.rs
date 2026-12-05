@@ -50,8 +50,11 @@ pub(crate) const INSTANCE_BYTES: usize = 96;
 /// Bytes occupied by one packed vertex: position, normal, UV, billboard mode, AO and optional tangent.
 pub const VERTEX_STRIDE: u64 = VERTEX_BYTES as u64;
 
+/// Bytes occupied by a standalone packed transform and tint, as a buffer length.
+const STANDALONE_INSTANCE_BYTES: usize = 80;
+
 /// Bytes occupied by a standalone packed transform and tint.
-pub const INSTANCE_STRIDE: u64 = 80;
+pub const INSTANCE_STRIDE: u64 = STANDALONE_INSTANCE_BYTES as u64;
 pub(crate) const DRAW_INSTANCE_STRIDE: u64 = INSTANCE_BYTES as u64;
 
 pub(crate) const UNLIT_TINT_LOCATION: u32 = 13;
@@ -205,7 +208,7 @@ pub fn model_matrix(transform: &SceneTransform) -> Mat4 {
 /// The matrix is column-major.
 #[must_use]
 pub fn pack_instance(transform: &SceneTransform) -> Vec<u8> {
-    pack_model(model_matrix(transform), INSTANCE_STRIDE as usize)
+    pack_model(model_matrix(transform), STANDALONE_INSTANCE_BYTES)
 }
 
 pub(crate) fn max_column_length(model: Mat4) -> f32 {

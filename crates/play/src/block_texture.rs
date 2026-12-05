@@ -124,7 +124,8 @@ pub fn dx10_dds(
     (width, height): (u32, u32),
     dxgi: u32,
     mips: u32,
-    (base_bytes, payload): (usize, &[u8]),
+    base_bytes: usize,
+    payload: &[u8],
 ) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(148 + payload.len());
     bytes.extend_from_slice(DDS_MAGIC);

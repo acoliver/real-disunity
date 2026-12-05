@@ -3,10 +3,6 @@
 //! which checks the numbering, and of `unity-import`, which checks that naga accepts the
 //! prepared modules.
 
-#![allow(dead_code)]
-
-use std::collections::BTreeMap;
-
 /// The class of a resource a test stage declares.
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
@@ -136,43 +132,6 @@ pub fn stage(model: u32, resources: &[Res]) -> Vec<u32> {
     [vec![0x0723_0203, 0x0001_0000, 0, BOUND, 0], words].concat()
 }
 
-/// The descriptor set and binding each decorated ID has in `words`.
-pub fn placements(words: &[u32]) -> BTreeMap<u32, (u32, u32)> {
-    let mut sets = BTreeMap::new();
-    let mut bindings = BTreeMap::new();
-    let mut rest = &words[5..];
-    while let Some(&head) = rest.first() {
-        let (instruction, tail) = rest.split_at((head >> 16) as usize);
-        rest = tail;
-        if let (71, &[_, id, decoration, value]) = (head & 0xffff, instruction) {
-            match decoration {
-                34 => sets.insert(id, value),
-                33 => bindings.insert(id, value),
-                _ => None,
-            };
-        }
-    }
-    sets.into_iter()
-        .filter_map(|(id, set)| Some((id, (set, *bindings.get(&id)?))))
-        .collect()
-}
-
-/// Where a stage's nth declared resource is bound in `words`.
-pub fn place(words: &[u32], n: u32) -> (u32, u32) {
-    placements(words)[&(FIRST_RESOURCE + n)]
-}
-
-/// The places of the samplers the split created: the variables with IDs from [`BOUND`].
-pub fn sampler_places(words: &[u32]) -> Vec<(u32, u32)> {
-    let mut places: Vec<_> = placements(words)
-        .into_iter()
-        .filter(|&(id, _)| id >= BOUND)
-        .map(|(_, place)| place)
-        .collect();
-    places.sort_unstable();
-    places
-}
-
 /// A variant: the stage modules of one program, vertex first.
 pub type Variant = Vec<Vec<u32>>;
 
@@ -249,15 +208,4 @@ pub fn every_kind() -> Variant {
             res(6, Kind::Combined),
         ],
     )]
-}
-
-/// Every variant that has a shared numbering.
-pub fn variants() -> Vec<Variant> {
-    vec![
-        fragment_only_split(),
-        different_samplers(),
-        split_and_plain_image(),
-        two_sets(),
-        every_kind(),
-    ]
 }

@@ -43,7 +43,11 @@ fn slider(step: Option<f64>) -> UiControl {
     UiControl::slider(UiSlider::new(-10., 10., step, 0., UiAxis::Horizontal).unwrap())
 }
 fn layout(w: &World) -> UiLayout {
-    w.ui_layout(UVec2::new(400, 300)).unwrap()
+    w.ui_layout(
+        UVec2::new(400, 300),
+        &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+    )
+    .unwrap()
 }
 fn pointer(w: &World, r: &mut UiRouter, event: PointerEvent) -> UiResponse {
     r.pointer(w, &layout(w), event).unwrap()

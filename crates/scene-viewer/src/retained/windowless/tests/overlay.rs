@@ -80,7 +80,12 @@ pub(super) fn plan(color: [f32; 4]) -> UiRenderPlan {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let object = world.create_object(ObjectDesc::default()).unwrap();
     UiRenderPlan {
-        layout: world.ui_layout([64, 64].into()).unwrap(),
+        layout: world
+            .ui_layout(
+                [64, 64].into(),
+                &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+            )
+            .unwrap(),
         graphics: vec![],
         texts: vec![UiTextContribution {
             object,

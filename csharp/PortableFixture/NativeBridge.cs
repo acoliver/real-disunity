@@ -90,6 +90,7 @@ public static class NativeBridge
             }
             if (kind == "portable-offscreen-v1") OffscreenPass.Create();
             if (kind == "portable-retained-ui-v1") RetainedUiFixture.Create();
+            if (kind is "portable-pointer-v1" or "portable-world-pick-v1") DisunityHost.SetScreen(64, 64, 96f, 60f);
             if (kind == "portable-pointer-v1") DisunityHost.CreateGameObject().AddComponent<PointerFixture>();
             if (kind == "portable-world-pick-v1") DisunityHost.CreateGameObject().AddComponent<WorldPickFixture>();
             if (kind == "portable-legacy-text-v1") LegacyTextFixture.Create();
@@ -117,15 +118,13 @@ public static class NativeBridge
             }
             if (kind == "portable-load-failure-v1") throw new InvalidOperationException("fixture load failed after allocation");
             DisunityHost.Step(0.125f);
+            if ((kind is "portable-pointer-v1" or "portable-world-pick-v1") && DisunityHost.ScriptExceptionCount != 0)
+                throw new InvalidOperationException(DisunityHost.FirstScriptException);
             if (behaviours.Any(b => b.Starts != 1 || b.Updates != 1 || b.LateUpdates != 1)
                 || Time.Frame != 1 || Time.DeltaTime != 0.125f)
             {
                 throw new InvalidOperationException("all lifecycle phases must run in the first step");
             }
-            if (kind == "portable-pointer-v1" && !PointerFixture.SawPointer)
-                throw new InvalidOperationException("pointer fixture: InputMembers returned zero mousePosition");
-            if (kind == "portable-world-pick-v1" && !WorldPickFixture.SawMouseDown)
-                throw new InvalidOperationException("world-pick fixture: InputMembers returned a false mouse-down edge");
             TriangleBehaviour.FailUpdates = kind is "portable-callback-failure-v1" or "portable-long-failure-v1";
             return 0;
         }
@@ -286,6 +285,13 @@ public static class NativeBridge
 
     [UnmanagedCallersOnly]
     public static ulong WorldHandle() => DisunityHost.WorldHandle;
+
+    [UnmanagedCallersOnly]
+    public static int SetScreen(uint width, uint height)
+    {
+        try { DisunityHost.SetViewport(width, height); return 0; }
+        catch (Exception error) { LastError = error.ToString(); return -1; }
+    }
 
     [UnmanagedCallersOnly]
     public static int Unload()

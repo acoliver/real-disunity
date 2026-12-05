@@ -1,8 +1,10 @@
 use super::*;
 use crate::GpuLaunch;
+use crate::ScheduledPointer;
 use crate::gpu_device::{SharedDevice, headless};
 use std::{path::PathBuf, process::Command, sync::OnceLock, time::Instant};
 use worldrunner_disunity_runtime::ManagedHostConfig;
+use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
 /// The turn of one test that boots the managed host. A process holds one host at a time, so a
 /// second test booting while the first runs fails with `AlreadyBooted`. Hold the turn for the
@@ -95,6 +97,14 @@ pub(crate) struct FixtureRun {
 /// Plays a portable fixture (its `.fixture` file name) in a 64 by 64 windowless player for eight
 /// frames and returns what frames 0 and 1 captured. Take [`fixture_turn`] first.
 pub(crate) fn play_fixture(fixture: &str) -> FixtureRun {
+    play_fixture_with_input(fixture, 2, Vec::new())
+}
+
+fn play_fixture_with_input(
+    fixture: &str,
+    frames: u64,
+    pointer_events: Vec<ScheduledPointer>,
+) -> FixtureRun {
     let data = tempfile::tempdir().unwrap();
     let (mut shared, options) = headless::shared([64, 64]);
     let gpu = crate::player::window_gpu(
@@ -110,10 +120,11 @@ pub(crate) fn play_fixture(fixture: &str) -> FixtureRun {
         title: "windowless player UI".into(),
         size: [64, 64],
         fixed_dt: Some(Duration::from_millis(16)),
-        max_frames: Some(2),
+        max_frames: Some(frames),
         capture_frames: BTreeSet::from([0, 1]),
         capture_files: Vec::new(),
         keys: vec![],
+        pointer_events,
     };
     let mut driver = PlayerRetainedDriver::new(
         fixture_host(fixture),
@@ -169,6 +180,7 @@ fn viewer_options_camera() -> SceneCamera {
         capture_frames: BTreeSet::new(),
         capture_files: Vec::new(),
         keys: vec![],
+        pointer_events: Vec::new(),
     })
     .camera
 }
@@ -216,11 +228,57 @@ pub(crate) fn rgba(image: &Capture, x: u32, y: u32) -> &[u8] {
 #[test]
 fn retained_play_delivers_pointer_state_to_the_managed_fixture() {
     let _turn = fixture_turn();
-    let _run = play_fixture("pointer.fixture");
+    let events = vec![
+        ScheduledPointer {
+            frame: 0,
+            event: PointerEvent::Moved([20., 10.]),
+        },
+        ScheduledPointer {
+            frame: 0,
+            event: PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: true,
+            },
+        },
+        ScheduledPointer {
+            frame: 0,
+            event: PointerEvent::Wheel(worldrunner_world_simulation::PointerWheel::Lines([
+                1.5, -2.,
+            ])),
+        },
+        ScheduledPointer {
+            frame: 2,
+            event: PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: false,
+            },
+        },
+    ];
+    let _run = play_fixture_with_input("pointer.fixture", 3, events);
 }
 
 #[test]
 fn retained_play_delivers_mouse_down_to_the_world_pick_fixture() {
     let _turn = fixture_turn();
-    let _run = play_fixture("world-pick.fixture");
+    let events = vec![
+        ScheduledPointer {
+            frame: 0,
+            event: PointerEvent::Moved([32., 32.]),
+        },
+        ScheduledPointer {
+            frame: 0,
+            event: PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: true,
+            },
+        },
+        ScheduledPointer {
+            frame: 1,
+            event: PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: false,
+            },
+        },
+    ];
+    let _run = play_fixture_with_input("world-pick.fixture", 2, events);
 }

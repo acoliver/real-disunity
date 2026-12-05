@@ -481,22 +481,36 @@ fn buffer(
     context.upload_buffer(&buffer, 0, bytes);
     buffer
 }
+
+fn cascade_shadow_generation(
+    placement: u64,
+    residency: u64,
+    caster: u64,
+    draws_own_chunks: bool,
+) -> u64 {
+    placement
+        .wrapping_add(caster)
+        .wrapping_add(if draws_own_chunks { 0 } else { residency })
+}
+
 impl SceneGpu {
-    /// Changes whenever the casters a shadow cascade would draw change: placements and
-    /// caster membership, or the resident terrain chunk buffers. Both inputs only
-    /// increase, so the sum never repeats a value a retained cascade was rendered with.
-    pub(crate) fn shadow_caster_generation(&self) -> u64 {
-        let terrain = self
-            .terrain
+    /// Changes whenever the casters a shadow cascade would draw change.
+    pub(crate) fn shadow_caster_generation(&self, index: usize) -> u64 {
+        self.terrain
             .as_ref()
             .and_then(|terrain| terrain.streaming.as_ref())
-            .map_or(0, |streaming| {
-                streaming
-                    .residency
-                    .generation()
-                    .wrapping_add(streaming.casters.borrow().generation())
-            });
-        self.caster_generation().wrapping_add(terrain)
+            .map_or_else(
+                || self.caster_generation(),
+                |streaming| {
+                    let casters = streaming.casters.borrow();
+                    cascade_shadow_generation(
+                        self.caster_generation(),
+                        streaming.residency.generation(),
+                        casters.generation(index),
+                        casters.drawn(index).is_some(),
+                    )
+                },
+            )
     }
     pub(crate) fn prepare_frame_geometry(
         &self,
@@ -601,5 +615,21 @@ impl SceneGpu {
             .and_then(|t| t.streaming.as_ref())
             .ok_or(crate::terrain::pages::scene::TerrainResidencyError::Stale)?
             .ready_for(request)
+    }
+}
+
+#[cfg(test)]
+mod shadow_generation_tests {
+    use super::cascade_shadow_generation;
+
+    #[test]
+    fn residency_changes_only_affect_cascades_casting_camera_chunks() {
+        let own_before = cascade_shadow_generation(3, 7, 11, true);
+        let own_after = cascade_shadow_generation(3, 13, 11, true);
+        let camera_before = cascade_shadow_generation(3, 7, 11, false);
+        let camera_after = cascade_shadow_generation(3, 13, 11, false);
+
+        assert_eq!(own_before, own_after);
+        assert_ne!(camera_before, camera_after);
     }
 }

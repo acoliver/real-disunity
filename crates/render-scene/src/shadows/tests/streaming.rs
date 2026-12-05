@@ -344,26 +344,38 @@ fn still_streamed_frames_keep_cascades_until_the_resident_chunks_change() {
         });
         wait(&context);
         let passes = cascade_passes();
-        let reason = renderer.cascade_refresh_states()[layers - 1].last_reason();
+        let frame_reasons: Vec<_> = renderer
+            .cascade_refresh_states()
+            .iter()
+            .map(worldrunner_render_shadow::CascadeRefreshState::last_reason)
+            .collect();
         if prepared[0].uploads == 0 && reasons.len() > 1 {
             settled = Some((passes, prepared[0].buffers.clone()));
             break;
         }
-        assert_eq!(
-            passes, layers,
-            "a frame that uploads chunks refreshes every cascade"
+        assert!(
+            passes > 0,
+            "a frame that uploads chunks refreshes a cascade"
         );
-        reasons.push(reason);
+        reasons.push(frame_reasons);
     }
-    assert!(matches!(
-        reasons[0],
+    assert!(reasons[0].iter().all(|reason| matches!(
+        reason,
         Some(RefreshReason::Uninitialized | RefreshReason::Invalidated)
-    ));
+    )));
     assert!(
         reasons[1..]
             .iter()
-            .all(|reason| *reason == Some(RefreshReason::Generation)),
-        "refinement under a still camera refreshes for the new chunk buffers: {reasons:?}"
+            .flatten()
+            .any(|reason| { *reason == Some(RefreshReason::Generation) }),
+        "streamed caster changes refresh only cascades whose selected chunks changed: {reasons:?}"
+    );
+    assert!(
+        reasons[1..].iter().flatten().all(|reason| matches!(
+            reason,
+            Some(RefreshReason::Generation | RefreshReason::Uninitialized)
+        )),
+        "unchanged cascade selections retain their maps: {reasons:?}"
     );
     let (passes, buffers) = settled.expect("the selection settles under a still camera");
     assert_eq!(passes, 0, "settled terrain keeps every retained cascade");

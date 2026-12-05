@@ -47,7 +47,7 @@ pub(super) struct CasterTerrain {
     /// leaves these alone.
     pub(super) geometry: ChunkGeometry,
     /// Changes whenever a cascade's casters change, so that retained cascades redraw.
-    generation: u64,
+    generations: Vec<u64>,
 }
 
 /// What one frame's caster preparation reads.
@@ -65,8 +65,8 @@ pub(super) struct CasterFrame<'a> {
 }
 
 impl CasterTerrain {
-    pub fn generation(&self) -> u64 {
-        self.generation
+    pub fn generation(&self, index: usize) -> u64 {
+        self.generations[index]
     }
 
     /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
@@ -120,10 +120,8 @@ impl CasterTerrain {
                     .then_some(leaves)
             })
             .collect();
-        if drawn != self.drawn {
-            self.drawn = drawn;
-            self.generation = self.generation.wrapping_add(1);
-        }
+        advance_generations(&self.drawn, &drawn, &mut self.generations);
+        self.drawn = drawn;
         Ok(())
     }
 
@@ -151,6 +149,19 @@ impl CasterTerrain {
             }
         }
         Ok(requests)
+    }
+}
+
+fn advance_generations(
+    previous: &[Option<Vec<TerrainChunk>>],
+    next: &[Option<Vec<TerrainChunk>>],
+    generations: &mut Vec<u64>,
+) {
+    generations.resize(next.len(), 0);
+    for (index, drawn) in next.iter().enumerate() {
+        if previous.get(index) != Some(drawn) {
+            generations[index] = generations[index].wrapping_add(1);
+        }
     }
 }
 
@@ -274,6 +285,38 @@ mod tests {
             maximum: [x * 4 + 4, 4],
             stride,
         }
+    }
+
+    #[test]
+    fn changed_drawn_list_advances_only_its_cascade_generation() {
+        let original = [Some(vec![chunk(0, 1)]), Some(vec![chunk(1, 1)])];
+        let next = [Some(vec![chunk(0, 1)]), Some(vec![chunk(2, 1)])];
+        let mut generations = vec![4, 9];
+
+        advance_generations(&original, &next, &mut generations);
+
+        assert_eq!(generations, [4, 10]);
+    }
+
+    #[test]
+    fn unchanged_drawn_lists_keep_cascade_generations() {
+        let drawn = [Some(vec![chunk(0, 1)]), None];
+        let mut generations = vec![4, 9];
+
+        advance_generations(&drawn, &drawn, &mut generations);
+
+        assert_eq!(generations, [4, 9]);
+    }
+
+    #[test]
+    fn switching_camera_chunks_advances_only_that_cascade_generation() {
+        let original = [None, Some(vec![chunk(1, 1)])];
+        let next = [Some(vec![chunk(0, 1)]), Some(vec![chunk(1, 1)])];
+        let mut generations = vec![4, 9];
+
+        advance_generations(&original, &next, &mut generations);
+
+        assert_eq!(generations, [5, 9]);
     }
 
     #[test]

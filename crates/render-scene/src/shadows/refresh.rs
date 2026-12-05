@@ -127,7 +127,7 @@ impl RefreshCache {
                 matrix: cascades.matrices[index],
                 toward_light: sun,
                 resolution: settings.resolution,
-                generation: gpu.shadow_caster_generation(),
+                generation: gpu.shadow_caster_generation(index),
                 capture: self.capture,
             };
             *refreshed = self.refresh_cascade(gpu, cascades, index, input, settings);

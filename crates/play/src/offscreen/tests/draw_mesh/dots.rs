@@ -98,6 +98,8 @@ fn batch(data: (ComputeBufferId, u64, u64), visible: Vec<u32>) -> DrawBatch {
         metadata: vec![(METADATA.to_owned(), word())],
         visible,
         pass_tags: Vec::new(),
+        split_visibility_mask: 1,
+        flags: 0,
     }
 }
 

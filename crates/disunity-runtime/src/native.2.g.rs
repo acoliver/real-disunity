@@ -190,6 +190,8 @@ pub struct DisunityDrawBatch {
     pub tags_len: u32,
     pub layer: u32,
     pub list: u64,
+    pub split_visibility_mask: u32,
+    pub flags: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

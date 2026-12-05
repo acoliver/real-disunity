@@ -380,8 +380,14 @@ if (args is ["player-scene-sprites", var nativeLibrary])
     PlayerSceneSpriteTests.Run();
     return;
 }
-if (args.Length != 1) { throw new ArgumentException("explicit native library path required"); }
+if (args.Length != 1 && args is not [_, "brg-split-visibility"])
+    throw new ArgumentException("explicit native library path required");
 DisunityHost.ConfigureNativeLibrary(args[0]);
+if (args is [_, "brg-split-visibility"])
+{
+    BatchRendererGroupDrawTests.Run();
+    return;
+}
 AbiRevisionTests.RunAgainstNative();
 MathTests.Run();
 MathGeometryTests.Run();

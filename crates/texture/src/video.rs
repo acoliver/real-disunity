@@ -1,19 +1,19 @@
 use std::{
     collections::VecDeque,
-    fs::File,
-    io::{BufReader, Read},
-    path::Path,
-    sync::Arc,
-    sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
+    io::{BufReader, Read, Seek, SeekFrom},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
 
 use thiserror::Error;
-use vp8_decoder::Decoder;
 
-const DECODE_QUEUE_SIZE: usize = 4;
 const IVF_HEADER_SIZE: usize = 32;
+const DECODE_QUEUE_SIZE: usize = 4;
 const IVF_FRAME_HEADER_SIZE: usize = 12;
 const MAX_FRAME_PAYLOAD_SIZE: usize = 16 * 1024 * 1024;
 const COLOR_FIXED_SCALE: i32 = 1 << 16;
@@ -21,7 +21,7 @@ const COLOR_LUT_SIZE: usize = (COLOR_FIXED_SCALE as usize) + 1;
 
 #[derive(Debug, Error)]
 pub enum VideoError {
-    #[error("could not read video file: {0}")]
+    #[error("video I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid IVF file: {0}")]
     Ivf(String),
@@ -191,299 +191,419 @@ impl VideoFrame {
     }
 }
 
+trait ReadSeek: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadSeek for T {}
+type Source = Arc<Mutex<Box<dyn ReadSeek>>>;
+
 enum DecodeMessage {
-    Frame(VideoFrame),
-    Finished(Option<u32>),
-    Failed(VideoError),
+    Frame(u64, VideoFrame),
+    End(u64, Duration),
+    Failed(u64, VideoError),
 }
 
-pub struct VideoStream {
-    width: u32,
-    height: u32,
-    frame_rate: f64,
-    frame_count: u32,
-    receiver: Receiver<DecodeMessage>,
+/// Metadata read synchronously from the IVF header.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoMetadata {
+    pub width: u32,
+    pub height: u32,
+    pub frame_count: u32,
+    pub duration: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoEvent {
+    Ended,
+}
+
+/// A caller-clocked VP8 player. The last visible frame interval is the delta between
+/// the final two visible timestamps; a one-frame stream uses one IVF timebase tick.
+pub struct VideoPlayer {
+    metadata: VideoMetadata,
+    timebase_num: u32,
+    timebase_den: u32,
+    source: Source,
+    generation: u64,
+    receiver: Option<Receiver<DecodeMessage>>,
+    cancel: Option<Arc<AtomicBool>>,
     worker: Option<JoinHandle<()>>,
     queued: VecDeque<VideoFrame>,
-    next: Option<VideoFrame>,
     current: Option<VideoFrame>,
+    revision: u64,
+    playing: bool,
+    paused_at: Option<Duration>,
+    play_started: Option<Duration>,
     finished: bool,
-    last_frame_index: Option<u32>,
+    last_interval: Duration,
+    last_pts: Option<Duration>,
+    ended_sent: bool,
     error: Option<VideoError>,
 }
 
-impl VideoStream {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, VideoError> {
-        let file = File::open(path)?;
-        let mut reader = BufReader::new(file);
+impl VideoPlayer {
+    pub fn open(source: impl Read + Seek + Send + 'static) -> Result<Self, VideoError> {
+        let mut reader = BufReader::new(source);
         let mut header = [0; IVF_HEADER_SIZE];
-        reader.read_exact(&mut header).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::UnexpectedEof {
-                VideoError::Ivf("truncated IVF header".to_owned())
-            } else {
-                VideoError::Io(error)
-            }
-        })?;
+        reader
+            .read_exact(&mut header)
+            .map_err(ivf_read_error("truncated IVF header"))?;
         if &header[..4] != b"DKIF" {
-            return Err(VideoError::Ivf("no DKIF signature".to_owned()));
+            return Err(VideoError::Ivf("no DKIF signature".into()));
         }
         if u16::from_le_bytes([header[4], header[5]]) != 0
             || u16::from_le_bytes([header[6], header[7]]) != 32
         {
-            return Err(VideoError::Ivf("unsupported IVF header".to_owned()));
+            return Err(VideoError::Ivf("unsupported IVF header".into()));
         }
         let fourcc = [header[8], header[9], header[10], header[11]];
         if fourcc != *b"VP80" {
             return Err(VideoError::UnsupportedCodec(fourcc));
         }
-        let width = u16::from_le_bytes([header[12], header[13]]);
-        let height = u16::from_le_bytes([header[14], header[15]]);
-        let timebase_denominator = u32::from_le_bytes(header[16..20].try_into().unwrap());
-        let timebase_numerator = u32::from_le_bytes(header[20..24].try_into().unwrap());
-        if width == 0 || height == 0 || timebase_numerator == 0 || timebase_denominator == 0 {
+        let width = u32::from(u16::from_le_bytes([header[12], header[13]]));
+        let height = u32::from(u16::from_le_bytes([header[14], header[15]]));
+        let den = u32::from_le_bytes(header[16..20].try_into().unwrap());
+        let num = u32::from_le_bytes(header[20..24].try_into().unwrap());
+        if width == 0 || height == 0 || den == 0 || num == 0 {
             return Err(VideoError::InvalidHeader);
         }
-        let width = u32::from(width);
-        let height = u32::from(height);
         let frame_count = u32::from_le_bytes(header[24..28].try_into().unwrap());
-        let frame_rate = f64::from(timebase_denominator) / f64::from(timebase_numerator);
-        let (sender, receiver) = mpsc::sync_channel(DECODE_QUEUE_SIZE);
-        let worker = thread::Builder::new()
-            .name("vp8-video-decode".to_owned())
-            .spawn(move || {
-                decode_frames(reader, timebase_numerator, timebase_denominator, &sender);
-            })?;
+        let seconds = u128::from(frame_count) * u128::from(num) / u128::from(den);
+        let nanos = (u128::from(frame_count) * u128::from(num) % u128::from(den)) * 1_000_000_000
+            / u128::from(den);
+        let duration = Duration::new(
+            u64::try_from(seconds).map_err(|_| VideoError::TimestampOverflow)?,
+            u32::try_from(nanos).unwrap(),
+        );
+        let source = Arc::new(Mutex::new(Box::new(reader) as Box<dyn ReadSeek>));
         Ok(Self {
-            width,
-            height,
-            frame_rate,
-            frame_count,
-            receiver,
-            worker: Some(worker),
+            metadata: VideoMetadata {
+                width,
+                height,
+                frame_count,
+                duration,
+            },
+            timebase_num: num,
+            timebase_den: den,
+            source,
+            generation: 0,
+            receiver: None,
+            cancel: None,
+            worker: None,
             queued: VecDeque::new(),
-            next: None,
             current: None,
+            revision: 0,
+            playing: false,
+            paused_at: None,
+            play_started: None,
             finished: false,
-            last_frame_index: None,
+            last_interval: Duration::from_secs_f64(f64::from(num) / f64::from(den)),
+            last_pts: None,
+            ended_sent: false,
             error: None,
         })
     }
 
+    pub const fn metadata(&self) -> VideoMetadata {
+        self.metadata
+    }
     pub const fn width(&self) -> u32 {
-        self.width
+        self.metadata.width
     }
-
     pub const fn height(&self) -> u32 {
-        self.height
+        self.metadata.height
     }
-
-    pub const fn frame_rate(&self) -> f64 {
-        self.frame_rate
-    }
-
     pub const fn frame_count(&self) -> u32 {
-        self.frame_count
+        self.metadata.frame_count
+    }
+    pub const fn duration(&self) -> Duration {
+        self.metadata.duration
+    }
+    pub const fn frame_revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn current_frame(&self) -> Option<&VideoFrame> {
+        self.current.as_ref()
     }
 
-    pub fn duration(&self) -> Duration {
-        Duration::from_secs_f64(f64::from(self.frame_count) / self.frame_rate)
-    }
-
-    pub fn frame_at(&mut self, time: Duration) -> Result<Option<&VideoFrame>, VideoError> {
+    pub fn play(&mut self) -> Result<(), VideoError> {
         self.report_error()?;
+        if self.playing {
+            return Ok(());
+        }
+        if self.receiver.is_none() {
+            self.start_generation()?;
+        }
+        self.playing = true;
+        self.play_started = None;
+        Ok(())
+    }
+    pub fn pause(&mut self, now: Duration) {
+        if self.playing {
+            self.paused_at = Some(self.elapsed(now));
+            self.playing = false;
+        }
+    }
+    pub fn stop(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.cancel_worker();
+        self.queued.clear();
+        self.finished = false;
+        self.ended_sent = false;
+        self.last_pts = None;
+        self.playing = false;
+        self.paused_at = None;
+        self.play_started = None;
+    }
+    pub fn update(&mut self, now: Duration) -> Result<Option<VideoEvent>, VideoError> {
+        self.report_error()?;
+        if !self.playing {
+            return Ok(None);
+        }
+        if self.receiver.is_none() {
+            self.start_generation()?;
+        }
+        let receiver = self.receiver.as_ref().expect("worker receiver exists");
         loop {
-            let candidate = if let Some(next) = self.next.take() {
-                Some(next)
-            } else {
-                self.queued.pop_front()
-            };
-            let Some(frame) = candidate else {
-                match self.receiver.try_recv() {
-                    Ok(DecodeMessage::Frame(frame)) => {
-                        if frame.pts <= time {
-                            self.current = Some(frame);
-                            continue;
-                        }
-                        self.next = Some(frame);
-                        break;
-                    }
-                    Ok(message) => {
-                        self.accept_terminal(message);
-                        self.report_error()?;
-                        break;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        if !self.finished {
-                            self.error = Some(VideoError::WorkerStopped);
-                            self.report_error()?;
-                        }
-                        break;
-                    }
+            match receiver.try_recv() {
+                Ok(DecodeMessage::Frame(generation, frame)) if generation == self.generation => {
+                    self.queued.push_back(frame);
                 }
-            };
-            if frame.pts <= time {
-                self.current = Some(frame);
-            } else {
-                self.next = Some(frame);
-                break;
+                Ok(DecodeMessage::End(generation, interval)) if generation == self.generation => {
+                    self.finished = true;
+                    self.last_interval = interval;
+                }
+                Ok(DecodeMessage::Failed(generation, error)) if generation == self.generation => {
+                    self.error = Some(error);
+                }
+                Ok(_) => {}
+                Err(_) => break,
             }
         }
-        Ok(self.current.as_ref())
+        self.report_error()?;
+        let paused = self.paused_at.take();
+        if let Some(elapsed) = paused {
+            self.play_started = Some(now.saturating_sub(elapsed));
+        }
+        let Some(first) = self.queued.front() else {
+            return Ok(None);
+        };
+        let elapsed = paused.unwrap_or_else(|| {
+            let start = *self
+                .play_started
+                .get_or_insert(now.saturating_sub(first.pts));
+            now.saturating_sub(start)
+        });
+        let mut newest = None;
+        while self
+            .queued
+            .front()
+            .is_some_and(|frame| frame.pts <= elapsed)
+        {
+            newest = self.queued.pop_front();
+        }
+        if let Some(frame) = newest
+            && self
+                .current
+                .as_ref()
+                .is_none_or(|old| old.index != frame.index || old.pts != frame.pts)
+        {
+            self.last_pts = self.current.as_ref().map(|old| old.pts);
+            if let Some(previous) = self.last_pts {
+                self.last_interval = frame.pts.saturating_sub(previous);
+            }
+            self.current = Some(frame);
+            self.revision = self.revision.wrapping_add(1);
+        }
+        if self.finished
+            && !self.ended_sent
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|frame| elapsed >= frame.pts.saturating_add(self.last_interval))
+        {
+            self.ended_sent = true;
+            self.playing = false;
+            return Ok(Some(VideoEvent::Ended));
+        }
+        Ok(None)
     }
-
-    /// Waits for one decoded frame to become available without sleeping or polling.
     pub fn wait_for_next_frame(&mut self) -> Result<(), VideoError> {
         self.report_error()?;
-        match self.receiver.recv() {
-            Ok(DecodeMessage::Frame(frame)) => self.queued.push_back(frame),
-            Ok(message) => self.accept_terminal(message),
-            Err(_) if !self.finished => self.error = Some(VideoError::WorkerStopped),
-            Err(_) => {}
+        let message = self
+            .receiver
+            .as_ref()
+            .ok_or(VideoError::WorkerStopped)?
+            .recv()
+            .map_err(|_| VideoError::WorkerStopped)?;
+        match message {
+            DecodeMessage::Frame(g, f) if g == self.generation => self.queued.push_back(f),
+            DecodeMessage::Failed(g, e) if g == self.generation => self.error = Some(e),
+            DecodeMessage::End(g, interval) if g == self.generation => {
+                self.finished = true;
+                self.last_interval = interval;
+            }
+            _ => {}
         }
         self.report_error()
     }
-
-    pub fn is_finished(&self) -> bool {
-        self.finished
-            && self.last_frame_index.is_none_or(|last| {
-                self.current
-                    .as_ref()
-                    .is_some_and(|frame| frame.index == last)
-            })
+    fn elapsed(&self, now: Duration) -> Duration {
+        self.paused_at.unwrap_or_else(|| {
+            self.play_started
+                .map_or(Duration::ZERO, |start| now.saturating_sub(start))
+        })
     }
-
-    fn accept_terminal(&mut self, message: DecodeMessage) {
-        match message {
-            DecodeMessage::Finished(last_frame_index) => {
-                self.finished = true;
-                self.last_frame_index = last_frame_index;
-            }
-            DecodeMessage::Failed(error) => self.error = Some(error),
-            DecodeMessage::Frame(_) => unreachable!("frame handled separately"),
-        }
-    }
-
     fn report_error(&mut self) -> Result<(), VideoError> {
         match self.error.take() {
-            Some(error) => Err(error),
+            Some(e) => Err(e),
             None => Ok(()),
         }
     }
-}
-
-impl Drop for VideoStream {
-    fn drop(&mut self) {
-        self.receiver = mpsc::sync_channel(0).1;
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+    fn cancel_worker(&mut self) {
+        if let Some(flag) = self.cancel.take() {
+            flag.store(true, Ordering::Release);
         }
+        self.receiver.take();
+        self.worker.take();
+    }
+    fn start_generation(&mut self) -> Result<(), VideoError> {
+        let generation = self.generation;
+        let source = self.source.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let (tx, rx) = mpsc::sync_channel(DECODE_QUEUE_SIZE);
+        let num = self.timebase_num;
+        let den = self.timebase_den;
+        let worker = thread::Builder::new()
+            .name("vp8-video-decode".into())
+            .spawn(move || decode_worker(&source, num, den, generation, &worker_cancel, &tx))?;
+        self.cancel = Some(cancel);
+        self.receiver = Some(rx);
+        self.worker = Some(worker);
+        Ok(())
+    }
+}
+impl Drop for VideoPlayer {
+    fn drop(&mut self) {
+        self.cancel_worker();
     }
 }
 
-fn decode_frames(
-    reader: BufReader<File>,
-    numerator: u32,
-    denominator: u32,
-    sender: &SyncSender<DecodeMessage>,
+fn decode_worker(
+    source: &Source,
+    num: u32,
+    den: u32,
+    generation: u64,
+    cancel: &AtomicBool,
+    tx: &SyncSender<DecodeMessage>,
 ) {
-    let message = match decode_ivf(reader, numerator, denominator, sender) {
-        Ok(last_frame_index) => DecodeMessage::Finished(last_frame_index),
-        Err(error) => DecodeMessage::Failed(error),
-    };
-    let _ = sender.send(message);
+    let result = decode_ivf(source, num, den, generation, cancel, tx);
+    match result {
+        Err(error) => {
+            let _ = tx.send(DecodeMessage::Failed(generation, error));
+        }
+        Ok(interval) if !cancel.load(Ordering::Acquire) => {
+            let _ = tx.send(DecodeMessage::End(generation, interval));
+        }
+        Ok(_) => {}
+    }
 }
-
 fn decode_ivf(
-    mut reader: BufReader<File>,
-    numerator: u32,
-    denominator: u32,
-    sender: &SyncSender<DecodeMessage>,
-) -> Result<Option<u32>, VideoError> {
-    let mut decoder = Decoder::new();
-    let mut last_frame_index = None;
+    source: &Source,
+    num: u32,
+    den: u32,
+    generation: u64,
+    cancel: &AtomicBool,
+    tx: &SyncSender<DecodeMessage>,
+) -> Result<Duration, VideoError> {
+    let mut source = source.lock().expect("video source mutex poisoned");
+    source.seek(SeekFrom::Start(IVF_HEADER_SIZE as u64))?;
+    let mut reader = BufReader::new(&mut **source);
+    let mut decoder = vp8_decoder::Decoder::new();
     let mut payload = Vec::new();
     let mut header = [0; IVF_FRAME_HEADER_SIZE];
-    let mut index = 0usize;
+    let mut first_pts = None;
+    let mut previous_visible_pts = None;
+    let mut final_interval = None;
+    let mut visible = 0u32;
     loop {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(Duration::ZERO);
+        }
         match reader.read(&mut header[..1]) {
             Ok(0) => break,
             Ok(_) => {}
-            Err(error) => return Err(VideoError::Io(error)),
+            Err(e) => return Err(e.into()),
         }
         reader
             .read_exact(&mut header[1..])
             .map_err(ivf_read_error("truncated frame header"))?;
-        let payload_size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        if payload_size > MAX_FRAME_PAYLOAD_SIZE {
+        let size = usize::try_from(u32::from_le_bytes(header[..4].try_into().unwrap())).unwrap();
+        if size > MAX_FRAME_PAYLOAD_SIZE {
             return Err(VideoError::Ivf(format!(
                 "frame payload exceeds {MAX_FRAME_PAYLOAD_SIZE} bytes"
             )));
         }
-        payload.resize(payload_size, 0);
+        payload.resize(size, 0);
         reader
             .read_exact(&mut payload)
             .map_err(ivf_read_error("truncated frame payload"))?;
         let timestamp = u64::from_le_bytes(header[4..].try_into().unwrap());
         if let Some(picture) = decoder.decode(&payload)? {
-            let pts = pts_duration(timestamp, numerator, denominator)?;
+            let raw = pts_duration(timestamp, num, den)?;
+            let first = *first_pts.get_or_insert(raw);
+            let pts = raw.saturating_sub(first);
+            if let Some(previous) = previous_visible_pts {
+                final_interval = Some(pts.saturating_sub(previous));
+            }
+            previous_visible_pts = Some(pts);
             let width = picture.width;
             let height = picture.height;
-            let mut i420 = picture.to_i420();
-            let luma_size = usize::try_from(width)
-                .ok()
-                .and_then(|width| {
-                    usize::try_from(height)
-                        .ok()
-                        .and_then(|height| width.checked_mul(height))
-                })
+            let mut planes = picture.to_i420();
+            let ys = usize::try_from(width)
+                .unwrap()
+                .checked_mul(usize::try_from(height).unwrap())
                 .ok_or(VideoError::InvalidHeader)?;
-            let chroma_size = usize::try_from(width.div_ceil(2))
-                .ok()
-                .and_then(|width| {
-                    usize::try_from(height.div_ceil(2))
-                        .ok()
-                        .and_then(|height| width.checked_mul(height))
-                })
+            let cs = usize::try_from(width.div_ceil(2))
+                .unwrap()
+                .checked_mul(usize::try_from(height.div_ceil(2)).unwrap())
                 .ok_or(VideoError::InvalidHeader)?;
-            let v = i420.split_off(luma_size + chroma_size);
-            let u = i420.split_off(luma_size);
-            let frame_index = u32::try_from(index).map_err(|_| VideoError::InvalidHeader)?;
+            if planes.len() < ys + 2 * cs {
+                return Err(VideoError::InvalidHeader);
+            }
+            let v = planes.split_off(ys + cs);
+            let u = planes.split_off(ys);
             let frame = VideoFrame {
-                index: frame_index,
+                index: visible,
                 pts,
-                y: Arc::new(i420),
+                y: Arc::new(planes),
                 u: Arc::new(u),
                 v: Arc::new(v),
                 width,
                 height,
             };
-            sender
-                .send(DecodeMessage::Frame(frame))
+            visible = visible.checked_add(1).ok_or(VideoError::InvalidHeader)?;
+            tx.send(DecodeMessage::Frame(generation, frame))
                 .map_err(|_| VideoError::WorkerStopped)?;
-            last_frame_index = Some(frame_index);
         }
-        index += 1;
     }
-    Ok(last_frame_index)
+    Ok(final_interval.unwrap_or(pts_duration(1, num, den)?))
 }
-
 fn ivf_read_error(message: &'static str) -> impl FnOnce(std::io::Error) -> VideoError {
     move |error| {
         if error.kind() == std::io::ErrorKind::UnexpectedEof {
-            VideoError::Ivf(message.to_owned())
+            VideoError::Ivf(message.into())
         } else {
             VideoError::Io(error)
         }
     }
 }
-
-fn pts_duration(timestamp: u64, numerator: u32, denominator: u32) -> Result<Duration, VideoError> {
+fn pts_duration(timestamp: u64, num: u32, den: u32) -> Result<Duration, VideoError> {
     let nanos = u128::from(timestamp)
-        .checked_mul(u128::from(numerator))
+        .checked_mul(u128::from(num))
         .and_then(|ticks| ticks.checked_mul(1_000_000_000))
         .ok_or(VideoError::TimestampOverflow)?
-        / u128::from(denominator);
-    let nanos = u64::try_from(nanos).map_err(|_| VideoError::TimestampOverflow)?;
-    Ok(Duration::from_nanos(nanos))
+        / u128::from(den);
+    Ok(Duration::from_nanos(
+        u64::try_from(nanos).map_err(|_| VideoError::TimestampOverflow)?,
+    ))
 }
+// Video playback implementation follows the immutable frame conversion helpers.

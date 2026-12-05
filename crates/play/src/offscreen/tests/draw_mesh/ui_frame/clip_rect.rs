@@ -266,11 +266,15 @@ mod stored_images {
             [0., 0., 2., 2.],
         );
         if camera_canvas {
-            let object = world.create_object(Default::default()).unwrap();
+            let object = world
+                .create_object(worldrunner_world_simulation::ObjectDesc::default())
+                .unwrap();
             let camera = world
                 .add_component(
                     object,
-                    worldrunner_world_simulation::ComponentDesc::Camera(Default::default()),
+                    worldrunner_world_simulation::ComponentDesc::Camera(
+                        worldrunner_world_simulation::presentation::Camera::default(),
+                    ),
                 )
                 .unwrap();
             super::super::globals::draw_list(&mut world, camera, 1);
@@ -315,7 +319,7 @@ mod stored_images {
         let mut reports = Vec::new();
         let original = plan.clone();
         ui.prepare(&mut plan, viewport(), &sprites, &player, |line| {
-            reports.push(line)
+            reports.push(line);
         })
         .expect("the offscreen uploader can read the authored image");
         let mut admitted = original.clone();
@@ -326,7 +330,7 @@ mod stored_images {
         );
         let Some(RetainedUpdate::Ui(overlay)) = ui
             .update(original, viewport(), &sprites, &player, |line| {
-                reports.push(line)
+                reports.push(line);
             })
             .unwrap()
         else {

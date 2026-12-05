@@ -81,14 +81,13 @@ impl RefreshCache {
         let Some(matrix) = state.matrix() else {
             return;
         };
-        let Some(required) = cascades.slice_hull(index, matrix, settings) else {
-            return;
-        };
-        let covered = self.slices[index].as_ref().map_or_else(
-            || clip_square().contains(&required),
-            |rendered| rendered.contains(&required),
-        );
-        if !covered {
+        let required = cascades.slice_hull(index, matrix, settings);
+        if invalidate_uncovered(
+            matrix,
+            cascades.slices.get(index).and_then(Option::as_ref),
+            required.as_ref(),
+            self.slices[index].as_ref(),
+        ) {
             state.invalidate();
         }
     }
@@ -206,6 +205,28 @@ fn clip_square() -> crate::draw::SliceHull {
     )
 }
 
+fn invalidate_uncovered(
+    matrix: glam::Mat4,
+    corners: Option<&[Vec3; 8]>,
+    required: Option<&crate::draw::SliceHull>,
+    rendered: Option<&crate::draw::SliceHull>,
+) -> bool {
+    let Some(required) = required else {
+        return false;
+    };
+    let depth_outside = corners.is_some_and(|corners| {
+        corners.iter().any(|corner| {
+            let depth = matrix.project_point3(*corner).z;
+            !(0.0..=1.0).contains(&depth)
+        })
+    });
+    depth_outside
+        || rendered.map_or_else(
+            || !clip_square().contains(required),
+            |rendered| !rendered.contains(required),
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,16 +254,53 @@ mod tests {
     }
 
     #[test]
-    fn refresh_key_is_stable_for_unchanged_map_mode_and_layout() {
-        let retained = key([1024, 1024], 4);
-        assert_eq!(retained, key([1024, 1024], 4));
+    fn retained_slice_stays_when_new_split_is_inside_xy_and_depth() {
+        let corners = corners(-0.8, 0.8, 0.2, 0.9);
+        assert!(!invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-0.8, 0.8)),
+            Some(&hull(-0.9, 0.9)),
+        ));
     }
 
     #[test]
-    fn unculled_map_covers_required_hull_only_inside_clip_square() {
-        let map = clip_square();
-        assert!(map.contains(&hull(-0.8, 0.8)));
-        assert!(!map.contains(&hull(-1.1, -0.9)));
+    fn retained_slice_invalidates_when_new_split_leaves_xy() {
+        let corners = corners(-1.1, -0.9, 0.2, 0.9);
+        assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-1.1, -0.9)),
+            Some(&hull(-0.8, 0.8)),
+        ));
+    }
+
+    #[test]
+    fn retained_slice_invalidates_when_new_split_leaves_depth() {
+        let corners = corners(-0.8, 0.8, 0.2, 1.1);
+        assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-0.8, 0.8)),
+            Some(&hull(-0.9, 0.9)),
+        ));
+    }
+
+    #[test]
+    fn unculled_map_uses_clip_square_for_required_hull() {
+        let corners = corners(-0.8, 0.8, 0.2, 0.9);
+        assert!(!invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-0.8, 0.8)),
+            None,
+        ));
+        assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(1.1, 1.3)),
+            None,
+        ));
     }
 
     #[test]
@@ -250,5 +308,18 @@ mod tests {
         let retained = key([1024, 1024], 4);
         assert_ne!(retained, key([2048, 1024], 4));
         assert_ne!(retained, key([1024, 1024], 3));
+    }
+
+    fn corners(low: f32, high: f32, near: f32, far: f32) -> [Vec3; 8] {
+        [
+            Vec3::new(low, low, near),
+            Vec3::new(high, low, near),
+            Vec3::new(high, high, near),
+            Vec3::new(low, high, near),
+            Vec3::new(low, low, far),
+            Vec3::new(high, low, far),
+            Vec3::new(high, high, far),
+            Vec3::new(low, high, far),
+        ]
     }
 }

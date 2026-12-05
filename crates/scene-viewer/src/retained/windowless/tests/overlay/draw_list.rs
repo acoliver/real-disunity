@@ -24,6 +24,7 @@ fn draw(depth_test: bool) -> UiDraw {
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
         desaturation: 0.,
+        gamma: 1.0,
         corner_colors: Some(COLORS),
         extra_uv: Default::default(),
         distance_field: None,

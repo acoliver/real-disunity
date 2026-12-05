@@ -110,6 +110,8 @@ pub struct UiImageOptions {
     pub source: Option<UiRect>,
     /// Blend from source colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite RGB exponent applied after tint and desaturation; 1 leaves colour unchanged.
+    pub gamma: f32,
     /// Linear RGBA in destination BL/BR/TR/TL order. Flips only affect sampling.
     pub colors: [[f32; 4]; 4],
     pub flip: UiFlip,
@@ -122,6 +124,7 @@ impl Default for UiImageOptions {
         Self {
             source: None,
             desaturation: 0.,
+            gamma: 1.0,
             colors: [[1.; 4]; 4],
             flip: UiFlip::None,
             rotation_radians: 0.,
@@ -154,6 +157,8 @@ pub struct UiNineSlice {
     pub source: Option<UiRect>,
     /// Blend from source colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite RGB exponent applied after tint and desaturation; 1 leaves colour unchanged.
+    pub gamma: f32,
     pub insets: UiInsets,
     pub scale: Vec2,
     pub mode: UiSliceMode,
@@ -166,6 +171,7 @@ impl Default for UiNineSlice {
         Self {
             source: None,
             desaturation: 0.,
+            gamma: 1.0,
             insets: UiInsets::default(),
             scale: Vec2::ONE,
             mode: UiSliceMode::Stretch,
@@ -265,5 +271,8 @@ pub struct UiBackBuffer {
     /// UI scale (1 at authored size), used for mask borders and blur resolution.
     pub scale: Vec2,
     pub insets: UiInsets,
+    /// Blend from source colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite RGB exponent applied after tint and desaturation; 1 leaves colour unchanged.
+    pub gamma: f32,
 }

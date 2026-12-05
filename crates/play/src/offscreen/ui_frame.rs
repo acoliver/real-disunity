@@ -426,6 +426,7 @@ mod vertex_tests {
             uv_rect: [0.0; 4],
             color: [0.8, 0.5, 0.25, 0.6],
             desaturation: 0.,
+            gamma: 1.0,
             distance_field: None,
             corner_colors: Some([[0.5, 0.4, 0.8, 0.5]; 4]),
             extra_uv: Default::default(),

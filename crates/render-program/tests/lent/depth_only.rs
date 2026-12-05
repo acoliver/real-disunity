@@ -197,7 +197,8 @@ fn drawn(gpu: &Gpu, format: wgpu::TextureFormat, draws: &[&PreparedProgramDraw])
         },
         |pass| {
             for draw in draws {
-                draw.record(pass);
+                worldrunner_render_program::record::ProgramPass::new(pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         },
     );
@@ -667,7 +668,10 @@ fn a_vertex_only_program_reads_a_lent_set_that_the_pass_switches_between_draws_a
             |pass| {
                 for group in groups {
                     pass.set_bind_group(0, *group, &[]);
-                    draw.record(pass);
+                    worldrunner_render_program::record::ProgramPass::new(pass).record(
+                        &draw,
+                        &worldrunner_render_program::record::DrawOffsets::NONE,
+                    );
                 }
             },
         );

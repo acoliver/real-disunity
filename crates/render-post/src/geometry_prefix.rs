@@ -149,10 +149,11 @@ impl<F: super::StageFactory> super::PostChain<F> {
         views: &mut Vec<AttachmentView>,
     ) -> Result<(), FrameError> {
         self.planned_prefix = None;
+        let mut views = crate::PlanningViews::new(views);
         let mut planned = Vec::new();
         for (index, feature) in self.features.iter().enumerate() {
             if feature.prefix {
-                let declaration = feature.source.plan(passes, views)?;
+                let declaration = feature.source.plan(passes, &mut views)?;
                 if !declaration.passes.is_empty() {
                     planned.push((index, declaration));
                 }

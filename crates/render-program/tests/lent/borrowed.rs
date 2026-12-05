@@ -96,7 +96,7 @@ impl PassCommands for Log {
     fn set_pipeline(&mut self, _: &wgpu::RenderPipeline) {
         self.0.push("pipeline".to_owned());
     }
-    fn set_bind_group(&mut self, set: u32, _: &wgpu::BindGroup) {
+    fn set_bind_group(&mut self, set: u32, _: &wgpu::BindGroup, _: &[u32]) {
         self.0.push(format!("group {set}"));
     }
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer) {

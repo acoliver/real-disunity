@@ -9,7 +9,7 @@ use worldrunner_render_gpu::submission::{
     Publications,
     capture::{CaptureError, CaptureWrites, WriteKey},
 };
-use worldrunner_render_post::{FrameError, GamePlace, PassDeclaration, PassSlot};
+use worldrunner_render_post::{FrameError, GamePlace, PassDeclaration, PassSlot, PlanningViews};
 
 const KEPT: &str = "frame start kept";
 
@@ -132,7 +132,7 @@ fn writer(targets: &GameTargets) -> PassDeclaration {
     let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
         .writing([ColorOutput::Target(target.layer(0))]);
     targets
-        .plan_pass(&spec, &mut passes, &mut Vec::new())
+        .plan_pass(&spec, &mut passes, &mut PlanningViews::new(&mut Vec::new()))
         .unwrap();
     passes.remove(1)
 }

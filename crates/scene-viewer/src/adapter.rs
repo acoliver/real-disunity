@@ -87,6 +87,7 @@ pub struct InitialContext<'a> {
 }
 
 /// A complete scene, game pass inventory, and camera, with optional frame settings.
+#[derive(Clone, Debug)]
 pub struct SceneContent {
     pub scene: worldrunner_render_plan::RenderScene,
     pub game: crate::GameRendering,

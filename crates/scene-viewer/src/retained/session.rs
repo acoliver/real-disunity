@@ -96,7 +96,6 @@ impl<'a> Session<'a> {
             && !host.readiness.page_wait
             && !host.readiness.geometry_wait
             && host.captures.startup_untouched()
-            && host.initial_scene.is_some()
             && host.scene.is_some()
             && host.initial_content.is_none()
             && !host.objects_stale
@@ -213,14 +212,31 @@ impl<'a> Session<'a> {
         self.paired_delivery.finish()
     }
 
+    fn take_notification(&mut self) -> Option<RetainedEvent> {
+        self.host
+            .captures
+            .take_event()
+            .or_else(|| self.host.readiness.replacement_events.pop_front())
+    }
+
     fn notifications(&mut self) -> Result<(), ViewerError> {
-        while let Some(event) = self.host.captures.take_event() {
-            self.notify(&event).map_err(ViewerError::Driver)?;
+        while let Some(event) = self.take_notification() {
+            let result = self.notify(&event);
+            if let Err(error) = result {
+                if !self.closed {
+                    return Err(ViewerError::Driver(error));
+                }
+                self.failure.get_or_insert(error);
+            }
         }
         Ok(())
     }
 
     fn tick(&mut self) -> Result<(), ViewerError> {
+        self.notifications()?;
+        if self.host.exit {
+            return Ok(());
+        }
         let now = self.host.timer_now();
         let tick = RetainedTick {
             frame: self.frame,
@@ -307,15 +323,10 @@ impl Content for Session<'_> {
         self.host.audio.shutdown();
         self.host.work.shutdown();
         self.host.captures.cancel();
-        let mut failure = self.failure.take();
-        while let Some(event) = self.host.captures.take_event() {
-            let result = self.notify(&event);
-            if failure.is_none() {
-                failure = result.err();
-            }
-        }
+        self.host.cancel_preparations();
+        self.notifications()?;
         let result = self.notify(&RetainedEvent::Shutdown);
-        if let Some(error) = failure {
+        if let Some(error) = self.failure.take() {
             return Err(ViewerError::Driver(error));
         }
         result.map_err(ViewerError::Driver)
@@ -405,6 +416,9 @@ impl Content for Session<'_> {
         }
         if !self.pending {
             self.tick()?;
+            if !self.pending {
+                return Ok(true);
+            }
         }
         let clock = self
             .driver

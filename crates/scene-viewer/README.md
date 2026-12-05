@@ -585,9 +585,24 @@ reduction or budget fallback is performed. Every prequeued retained settings
 generation is revalidated against the resolved profile before presentation
 allocation, and before device creation on owned paths; incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
-Derived capture-pool capacity uses the resolved sample
-count and then remains fixed for the run. `RetainedHost::options()`
+Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
+
+## Retained scene replacement
+
+`RetainedHost::apply(RetainedUpdate::ReplaceScene(Box<SceneContent>))` validates the
+bundle and queues it in one preparation slot. Read `accepted_generation()` after
+success to identify the request. The scene, camera and pass inventory do not change at
+admission. Earlier edits run first. Only UI edits without scene dependencies can queue
+behind a pending replacement. Other edits and captures of the unresolved replacement
+or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
+
+`RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
+update. `Published` means the renderer and host exchanged the scene together. It does
+not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
+`Cancelled` reports a pending request at shutdown. The host and CPU preparation paths
+are wired; the renderer currently rejects prepared replacements because GPU installation
+is unavailable.
 
 ## Drawing while the window is occluded
 

@@ -4,6 +4,7 @@ mod tests;
 use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, capture, readiness};
 use crate::scene_content::validate_scene_content;
 use crate::{FrameSettings, InitialContext, SceneContent, SceneStartCamera};
+use std::sync::Arc;
 
 pub(super) type Supplier =
     Box<dyn FnOnce(InitialContext<'_>) -> Result<SceneContent, String> + Send>;
@@ -81,36 +82,36 @@ impl RetainedHost {
             #[cfg(test)]
             texture_tier_memory_override: None,
         };
-        host.derive_maps();
+        if let Some(scene) = &host.scene {
+            host.derive_maps(Arc::new(scene.clone()));
+        }
         host
     }
 
-    fn derive_maps(&mut self) {
-        if let Some(scene) = &self.scene {
-            self.objects = scene
-                .geometry()
-                .objects()
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(index, object)| (super::ObjectId(index as u64), object))
-                .collect();
-            self.picking.initialize(scene, &self.objects);
-            self.decals = scene
-                .decals()
-                .iter()
-                .copied()
-                .enumerate()
-                .map(|(index, decal)| (index as u64, decal))
-                .collect();
-        }
+    pub(super) fn derive_maps(&mut self, scene: Arc<RenderScene>) {
+        self.objects = scene
+            .geometry()
+            .objects()
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, object)| (super::ObjectId(index as u64), object))
+            .collect();
+        self.decals = scene
+            .decals()
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, decal)| (index as u64, decal))
+            .collect();
+        self.picking.initialize(scene, &self.objects);
     }
 
     pub(crate) fn resolve_initial_content(
         &mut self,
         context: InitialContext<'_>,
     ) -> Result<(), ViewerError> {
-        if self.initial_scene.is_some() {
+        if self.scene.is_some() {
             if let Some(callback) = &self.options.adapter_callback
                 && let Some(settings) = callback.resolve(context.adapter)?
             {
@@ -141,13 +142,13 @@ impl RetainedHost {
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);
         self.initial_scene = Some(scene.clone());
-        self.scene = Some(scene);
-        self.derive_maps();
+        self.scene = Some(scene.clone());
+        self.derive_maps(Arc::new(scene));
         Ok(())
     }
 
     pub(super) fn require_initial_scene(&self) -> Result<(), ViewerError> {
-        self.initial_scene
+        self.scene
             .as_ref()
             .map(|_| ())
             .ok_or(ViewerError::InitialSceneUnavailable)
@@ -184,19 +185,15 @@ fn concrete_content(
 }
 
 fn initial_readiness(scene: Option<&RenderScene>, options: &ViewerOptions) -> readiness::Readiness {
-    let effects = scene.and_then(RenderScene::effects);
     readiness::Readiness {
         queue: std::collections::VecDeque::new(),
         limit: 64,
         accepted: 0,
         ready: 0,
         published: 0,
-        capture_features: capture::features(effects),
-        capture_ao_format: capture::ao_format(effects),
-        pages_enabled: readiness::stock_pages_enabled(
-            scene.and_then(RenderScene::terrain),
-            options,
-        ),
+        metadata: readiness::SceneReadiness::new(scene, options),
+        replacement_events: std::collections::VecDeque::new(),
+        overlay: None,
         page_wait: false,
         geometry_wait: false,
         camera: (options.pose, options.camera, options.camera_convention),

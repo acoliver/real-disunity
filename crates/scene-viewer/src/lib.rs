@@ -48,9 +48,9 @@ pub use retained::{
     PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome, RetainedCaptureProducts,
     RetainedCaptureRecipe, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
     RetainedInput, RetainedPickHit, RetainedTick, RetainedUpdate, SceneObjectEdit,
-    TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle, WheelDelta, WindowControlError,
-    WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError,
-    WorkTicket,
+    SceneReplacementOutcome, TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle,
+    WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue,
+    WorkQueueError, WorkSubmitError, WorkTicket,
 };
 #[cfg(feature = "test-support")]
 pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
@@ -173,6 +173,8 @@ pub enum ViewerError {
             worldrunner_render_post::PostError,
         >,
     ),
+    #[error("scene replacement generation {generation} is pending")]
+    PendingScene { generation: u64 },
     #[error("retained preparation bound {limit} reached")]
     BackPressure { limit: usize },
     #[error("driver failed: {0}")]

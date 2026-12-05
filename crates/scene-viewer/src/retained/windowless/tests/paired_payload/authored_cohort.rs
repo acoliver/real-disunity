@@ -170,9 +170,10 @@ fn queue_has_exact_authored_updates(
         return false;
     };
     match (&world.update, &ui.update) {
-        (RetainedUpdate::World(actual_world), RetainedUpdate::Ui(actual_ui)) => {
-            Arc::ptr_eq(actual_world, expected_world) && Arc::ptr_eq(actual_ui, expected_ui)
-        }
+        (
+            crate::retained::readiness::QueuedUpdate::Edit(RetainedUpdate::World(actual_world)),
+            crate::retained::readiness::QueuedUpdate::Edit(RetainedUpdate::Ui(actual_ui)),
+        ) => Arc::ptr_eq(actual_world, expected_world) && Arc::ptr_eq(actual_ui, expected_ui),
         _ => false,
     }
 }

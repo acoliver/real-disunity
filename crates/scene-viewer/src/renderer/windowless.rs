@@ -114,6 +114,7 @@ impl Renderer {
         })?;
         #[cfg(not(all(test, target_os = "linux")))]
         drop(instance);
+        host.initial_scene = None;
         Ok(renderer)
     }
     pub(crate) fn set_clock(&mut self, clock: crate::RenderClock) {

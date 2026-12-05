@@ -2,7 +2,8 @@ use super::game_screen::ViewMisses;
 use super::texture_tiers::TextureTiers;
 use super::{Presentation, Renderer, Resident, ViewerError, required_features};
 use crate::RetainedHost;
-use std::sync::mpsc::TryRecvError;
+use crate::retained::readiness::QueuedUpdate;
+use std::task::Poll;
 
 impl Renderer {
     pub(crate) fn view_pages_ready(
@@ -109,7 +110,7 @@ impl Renderer {
     /// requested capture still sees its own generation.
     pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
         loop {
-            let published = host.readiness.published;
+            let queued = host.readiness.queue.len();
             self.streaming.publish(
                 &self.context,
                 &mut self.resident,
@@ -117,7 +118,7 @@ impl Renderer {
                 host,
             )?;
             self.streaming.shadow_policy = host.readiness.shadow_policy;
-            if host.readiness.published == published {
+            if host.readiness.queue.len() == queued {
                 return Ok(());
             }
         }
@@ -133,15 +134,25 @@ impl Streaming {
         host: &mut RetainedHost,
     ) -> Result<(), ViewerError> {
         self.collect(context.submission().completed_serial());
-        if host.readiness.page_wait
-            || host.readiness.geometry_wait
-            || host.captures.holds_generation(host.readiness.published)
-        {
+        if host.publication_blocked() {
             return Ok(());
         }
         let Some(front) = host.readiness.queue.front_mut() else {
             return Ok(());
         };
+        if matches!(front.update, QueuedUpdate::ReplaceScene(_)) {
+            if let Poll::Ready(result) = front.poll_scene() {
+                let reason = match result {
+                    Err(error) => error.to_string(),
+                    Ok(prepared) => {
+                        assert!(prepared.is_some(), "replacement has a preparation worker");
+                        "retained scene replacement GPU installation is unavailable".into()
+                    }
+                };
+                host.reject_replacement(reason);
+            }
+            return Ok(());
+        }
         let serial = context.submission().submitted_serial();
         if !self.advance_preparation(context, resident, presentation, front)? {
             return Ok(());
@@ -184,7 +195,7 @@ impl Streaming {
         {
             return Ok(());
         }
-        host.publish_pick_front();
+        host.publish_front();
         Ok(())
     }
 
@@ -198,18 +209,21 @@ impl Streaming {
         front: &mut crate::retained::readiness::Preparation,
     ) -> Result<super::retained::UiPublication, ViewerError> {
         super::retained::preflight_preparation(presentation, front)?;
-        if let crate::RetainedUpdate::Ui(overlay) = &front.update {
+        let QueuedUpdate::Edit(update) = &front.update else {
+            unreachable!("whole-scene replacement cannot publish in place");
+        };
+        if let crate::RetainedUpdate::Ui(overlay) = update {
             return self.ui.stage(context, resident, presentation, overlay);
-        } else if let crate::RetainedUpdate::World(frame) = &front.update {
+        } else if let crate::RetainedUpdate::World(frame) = update {
             super::retained::apply_world(context, resident, frame)?;
-        } else if let crate::RetainedUpdate::Decal(update) = &front.update {
+        } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
         } else if let Some(edit) = front.edit.take() {
-            super::resource_edit::publish(context, resident, presentation, edit, &front.update)?;
+            super::resource_edit::publish(context, resident, presentation, edit, update)?;
         } else {
             let effects = self
                 .objects
-                .apply_updates(resident.scene_mut(), [front.update.clone()])?;
+                .apply_updates(resident.scene_mut(), [update.clone()])?;
             if let Some(effects) = effects {
                 super::retained::configure_effects(context, resident, presentation, &effects)?;
             }
@@ -226,18 +240,11 @@ impl Streaming {
         super::retained::preflight_preparation(presentation, front)?;
         let scene = if self.preparing.is_some() {
             None
-        } else if let Some(receive) = &front.scene {
-            match receive.try_recv() {
-                Ok(result) => Some(result?),
-                Err(TryRecvError::Empty) => return Ok(false),
-                Err(TryRecvError::Disconnected) => {
-                    return Err(ViewerError::Driver(
-                        "scene preparation worker disconnected".into(),
-                    ));
-                }
-            }
         } else {
-            None
+            match front.poll_scene() {
+                Poll::Pending => return Ok(false),
+                Poll::Ready(result) => result?,
+            }
         };
         if let Some(mut prepared) = scene {
             let chosen = self.tiers.apply(context, &mut prepared);

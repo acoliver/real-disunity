@@ -10,7 +10,6 @@ use worldrunner_render_scene::simulation::{UiOverlay, UiTarget};
 
 #[derive(Default)]
 pub(super) struct UiStaging {
-    overlay: Option<Arc<UiOverlay>>,
     offered: Vec<UiTarget>,
 }
 
@@ -23,12 +22,7 @@ impl UiStaging {
         presentation: &mut Presentation,
         overlay: &Arc<UiOverlay>,
     ) -> Result<super::retained::UiPublication, ViewerError> {
-        let publication =
-            super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)?;
-        if publication == super::retained::UiPublication::Applied {
-            self.overlay = Some(Arc::clone(overlay));
-        }
-        Ok(publication)
+        super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)
     }
 
     /// Takes `targets` as the textures on offer. The staged overlay is staged again when one of
@@ -39,9 +33,10 @@ impl UiStaging {
         resident: &mut Resident,
         presentation: &mut Presentation,
         targets: &[UiTarget],
+        overlay: Option<&Arc<UiOverlay>>,
     ) -> Result<(), ViewerError> {
         let before = std::mem::replace(&mut self.offered, targets.to_vec());
-        let Some(overlay) = self.overlay.clone() else {
+        let Some(overlay) = overlay else {
             return Ok(());
         };
         let read = |offered: &[UiTarget]| -> Vec<Option<UiTarget>> {
@@ -54,7 +49,7 @@ impl UiStaging {
         if read(&before) == read(targets) {
             return Ok(());
         }
-        super::retained::apply_ui(context, resident, presentation, &overlay, &self.offered)?;
+        super::retained::apply_ui(context, resident, presentation, overlay, &self.offered)?;
         Ok(())
     }
 }

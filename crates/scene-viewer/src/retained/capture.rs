@@ -181,7 +181,9 @@ pub enum CaptureRequestError {
     RecipeBudget { required: u64, limit: u64 },
     #[error("capture admission closed or bound {limit} reached")]
     BackPressure { limit: usize },
-    #[error("generation {generation} has not been accepted")]
+    #[error("scene replacement generation {generation} is pending")]
+    PendingScene { generation: u64 },
+    #[error("generation {generation} is not published or queued")]
     UnknownGeneration { generation: u64 },
     #[error("generation {generation} was superseded by {ready}")]
     Superseded { generation: u64, ready: u64 },
@@ -448,33 +450,9 @@ impl RetainedHost {
     }
 
     fn validate_capture_features(
-        &self,
-        generation: u64,
+        available: [bool; 6],
         recipe: &RetainedCaptureRecipe,
-    ) -> Result<wgpu::TextureFormat, CaptureRequestError> {
-        if generation > self.accepted_generation() {
-            return Err(CaptureRequestError::UnknownGeneration { generation });
-        }
-        if generation < self.readiness.published {
-            return Err(CaptureRequestError::Superseded {
-                generation,
-                ready: self.readiness.published,
-            });
-        }
-        let (available, format) = if generation == self.readiness.published {
-            (
-                self.readiness.capture_features,
-                self.readiness.capture_ao_format,
-            )
-        } else {
-            let pending = self
-                .readiness
-                .queue
-                .iter()
-                .find(|p| p.generation == generation)
-                .expect("accepted generation");
-            (pending.capture_features, pending.capture_ao_format)
-        };
+    ) -> Result<(), CaptureRequestError> {
         for (index, output) in [
             CaptureOutput::Depth,
             CaptureOutput::Normals,
@@ -495,7 +473,7 @@ impl RetainedHost {
                 }
             }
         }
-        Ok(format)
+        Ok(())
     }
 
     /// Admits typed output requests without allocating GPU or image storage.
@@ -504,11 +482,13 @@ impl RetainedHost {
         generation: u64,
         mut recipe: RetainedCaptureRecipe,
     ) -> Result<u64, CaptureRequestError> {
-        if self.initial_scene.is_none() {
+        let metadata = self.capture_metadata(generation)?;
+        if self.scene.is_none() {
             return self.queue_initial_recipe(generation, recipe);
         }
         recipe.frame_samples = self.options.frame_profile.target().1;
-        recipe.ao_format = self.validate_capture_features(generation, &recipe)?;
+        Self::validate_capture_features(metadata.capture_features, &recipe)?;
+        recipe.ao_format = metadata.capture_ao_format;
         let reserved: u64 = self.captures.reservations.values().sum();
         let limit = self.capture_pool;
         // Queued recipes can begin at any extent within the declared maximum.
@@ -519,7 +499,7 @@ impl RetainedHost {
         if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
             return Err(CaptureRequestError::UnsupportedRecipe);
         }
-        let id = self.request_capture_with_dependency(generation, recipe.require_pages)?;
+        let id = self.admit_capture(generation, recipe.require_pages, metadata.pages_enabled)?;
         if recipe.require_geometry {
             self.captures.geometry.insert(id);
         }
@@ -543,7 +523,7 @@ impl RetainedHost {
 
     pub(super) fn validate_initial_captures(&mut self) -> Result<(), super::ViewerError> {
         for (_, generation, pages) in &self.captures.waiting {
-            if *pages && !self.readiness.pages_enabled_for(*generation) {
+            if *pages && !self.readiness.capture_metadata(*generation)?.pages_enabled {
                 return Err(CaptureRequestError::PagingDisabled {
                     generation: *generation,
                 }
@@ -552,7 +532,8 @@ impl RetainedHost {
         }
         let mut recipes = self.captures.recipes.clone();
         for recipe in recipes.values_mut() {
-            recipe.ao_format = self.validate_capture_features(0, recipe)?;
+            Self::validate_capture_features(self.readiness.metadata.capture_features, recipe)?;
+            recipe.ao_format = self.readiness.metadata.capture_ao_format;
             if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
                 return Err(CaptureRequestError::UnsupportedRecipe.into());
             }
@@ -608,22 +589,27 @@ impl RetainedHost {
         generation: u64,
         require_pages: bool,
     ) -> Result<u64, CaptureRequestError> {
+        let metadata = self.capture_metadata(generation)?;
+        self.admit_capture(generation, require_pages, metadata.pages_enabled)
+    }
+
+    fn capture_metadata(
+        &self,
+        generation: u64,
+    ) -> Result<super::readiness::SceneReadiness, CaptureRequestError> {
         if self.exit {
             return Err(CaptureRequestError::Exiting);
         }
-        if generation > self.accepted_generation() {
-            return Err(CaptureRequestError::UnknownGeneration { generation });
-        }
-        if generation < self.readiness.published {
-            return Err(CaptureRequestError::Superseded {
-                generation,
-                ready: self.readiness.published,
-            });
-        }
-        if require_pages
-            && self.initial_scene.is_some()
-            && !self.readiness.pages_enabled_for(generation)
-        {
+        self.readiness.capture_metadata(generation)
+    }
+
+    fn admit_capture(
+        &mut self,
+        generation: u64,
+        require_pages: bool,
+        pages_enabled: bool,
+    ) -> Result<u64, CaptureRequestError> {
+        if require_pages && self.scene.is_some() && !pages_enabled {
             return Err(CaptureRequestError::PagingDisabled { generation });
         }
         if (generation == self.ready_generation() && !self.readiness.queue.is_empty())

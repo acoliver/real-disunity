@@ -141,7 +141,7 @@ impl Renderer {
         shared: Option<Shared>,
     ) -> Result<Self, ViewerError> {
         let monitor = crate::window_size::display_info(&window);
-        Self::surface(
+        let renderer = Self::surface(
             display,
             window,
             shared,
@@ -149,7 +149,9 @@ impl Renderer {
                 startup::resolve(host, adapter, surface_extent, monitor, census)
             },
         )
-        .await
+        .await?;
+        host.initial_scene = None;
+        Ok(renderer)
     }
 
     async fn surface<'a>(
@@ -296,6 +298,7 @@ impl Renderer {
                 &mut self.resident,
                 &mut self.presentation,
                 &host.ui_targets,
+                host.readiness.overlay.as_ref(),
             )?;
         }
         self.game_screen

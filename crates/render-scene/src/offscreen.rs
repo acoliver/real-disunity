@@ -323,7 +323,8 @@ impl OffscreenTarget {
 
     /// Selects a validated linear clear through the compositor, draws and captures.
     /// The clear colour stays selected for later captures of this target.
-    pub fn render_with_clear_color(
+    #[cfg(test)]
+    pub(crate) fn render_with_clear_color(
         &mut self,
         context: &GpuContext,
         scene: &mut SceneGpu,
@@ -361,6 +362,7 @@ impl OffscreenTarget {
     }
 
     /// What the capture renderer must be built for to draw `scene` with `pipelines`.
+    #[cfg(test)]
     fn scheduler_key(
         &self,
         scene: &SceneGpu,

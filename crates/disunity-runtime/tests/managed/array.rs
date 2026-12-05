@@ -1,5 +1,7 @@
 //! A `Texture2DArray` the portable texture fixture puts on a material, read back by the host.
-use worldrunner_disunity_runtime::{DisunityHost, PlayerTexture, TextureDimension};
+use worldrunner_disunity_runtime::{
+    DisunityHost, PlayerTexture, StoredAssetReader, TextureDimension,
+};
 
 const FIRST: u64 = 1 << 40;
 

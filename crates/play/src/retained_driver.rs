@@ -28,11 +28,11 @@ mod gpu_tests;
 #[path = "retained_legacy_text_tests.rs"]
 mod legacy_text_tests;
 #[cfg(test)]
+#[path = "retained_screen_tests.rs"]
+mod retained_screen_tests;
+#[cfg(test)]
 #[path = "screen_run_tests.rs"]
 pub(crate) mod screen_run_tests;
-#[cfg(test)]
-#[path = "retained_screen_tests.rs"]
-mod screen_tests;
 #[cfg(test)]
 #[path = "retained_ui_tests.rs"]
 pub(crate) mod ui_tests;

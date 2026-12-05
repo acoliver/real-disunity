@@ -42,7 +42,7 @@ fn fs_color(in: VOut) -> vec4<f32> {
 }
 @fragment fn fs_main(in: VOut) -> @location(0) vec4<f32> { return fs_color(in); }";
 
-fn canvas_shader(roles: &[&'static str]) -> SyntheticShader {
+pub(super) fn canvas_shader(roles: &[&'static str]) -> SyntheticShader {
     let mut parameters = placed_blit_parameters("_MainTex");
     parameters.constant_buffers[0].members = vec![vector_member("_ClipRect", 0)];
     let passes: Vec<_> = roles

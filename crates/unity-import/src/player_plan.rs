@@ -30,6 +30,7 @@ use worldrunner_unity_serialized::{
 };
 
 mod skeletons;
+mod sprites;
 
 use skeletons::Skeletons;
 
@@ -307,6 +308,7 @@ impl<'t> PlayerPlanner<'t> {
             ClassId::MESH_RENDERER,
             ClassId::SKINNED_MESH_RENDERER,
             ClassId::ANIMATOR,
+            ClassId::SPRITE_RENDERER,
         ]
         .contains(&class)
         {
@@ -364,7 +366,7 @@ impl<'t> PlayerPlanner<'t> {
         })
     }
 
-    /// A camera, light or canvas group as its plan component, and any other engine class as unsupported.
+    /// A supported engine class as its plan component, or an unsupported component slot.
     fn engine_component(
         &mut self,
         src: &mut impl PlanSource,
@@ -418,6 +420,15 @@ impl<'t> PlayerPlanner<'t> {
                 owner,
                 &animator,
                 |pptr| src.asset(path, pptr),
+                &mut self.differences,
+            ));
+        }
+        if class == ClassId::SPRITE_RENDERER {
+            return Ok(sprites::plan_sprite_renderer(
+                src,
+                &path,
+                owner,
+                component,
                 &mut self.differences,
             ));
         }

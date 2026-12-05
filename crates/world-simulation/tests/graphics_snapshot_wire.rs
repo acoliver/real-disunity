@@ -531,13 +531,16 @@ fn a_map_that_holds_a_key_twice_is_refused() {
 #[test]
 fn malformed_canvas_payloads_are_rejected_before_use() {
     use std::sync::Arc;
-    use worldrunner_world_simulation::graphics::{UiExtraUv, UiGeometry, UiVertex};
+    use worldrunner_world_simulation::graphics::{
+        GeneratedColour, UiExtraUv, UiGeometry, UiVertex,
+    };
 
     let mut frame = full_snapshot();
     let marker = [101.25_f32, 102.5, 103.75, 104.];
-    frame.renderers[0].mesh = RendererMesh::Canvas {
+    frame.renderers[0].mesh = RendererMesh::Generated {
         component: *frame.cameras.keys().next().unwrap(),
         tint: marker,
+        colour: GeneratedColour::CanvasGamma,
         sort_origin: [1., 2., 3.],
         geometry: Arc::new(
             UiGeometry::new(
@@ -564,10 +567,14 @@ fn malformed_canvas_payloads_are_rejected_before_use() {
         (0, u32::MAX, WireError::TooLong),
         (4, u32::MAX, WireError::TooLong),
         (0, 1 << 20, WireError::Truncated),
-        (4, 2, WireError::InvalidCanvasGeometry),
-        (8, f32::NAN.to_bits(), WireError::InvalidCanvasGeometry),
-        (8 + 12, f32::NAN.to_bits(), WireError::InvalidCanvasGeometry),
-        (8 + 72, 1, WireError::InvalidCanvasGeometry),
+        (4, 2, WireError::InvalidGeneratedGeometry),
+        (8, f32::NAN.to_bits(), WireError::InvalidGeneratedGeometry),
+        (
+            8 + 12,
+            f32::NAN.to_bits(),
+            WireError::InvalidGeneratedGeometry,
+        ),
+        (8 + 72, 1, WireError::InvalidGeneratedGeometry),
     ] {
         let mut invalid = bytes.clone();
         invalid[counts + offset..counts + offset + 4].copy_from_slice(&replacement.to_le_bytes());

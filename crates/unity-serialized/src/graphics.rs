@@ -182,6 +182,45 @@ impl Layout for SkinnedMeshRenderer {
     }
 }
 
+/// A `SpriteRenderer` in the player layout shared with the other renderer readers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpriteRenderer {
+    pub renderer: Renderer,
+    pub sprite: PPtr,
+    pub color: [f32; 4],
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub draw_mode: i32,
+}
+
+impl Layout for SpriteRenderer {
+    const CLASS: ClassId = ClassId::SPRITE_RENDERER;
+
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        let renderer = Renderer::read(r)?;
+        let sprite = r.pptr()?;
+        let color = r.floats()?;
+        let [flip_x, flip_y] = [r.bool()?, r.bool()?];
+        r.align()?;
+        let draw_mode = r.i32()?;
+        // Consume size, adaptive threshold, tile mode, sprite-assigned flag and sort point.
+        r.floats::<2>()?;
+        r.f32()?;
+        r.i32()?;
+        r.bool()?;
+        r.align()?;
+        r.i32()?;
+        Ok(Self {
+            renderer,
+            sprite,
+            color,
+            flip_x,
+            flip_y,
+            draw_mode,
+        })
+    }
+}
+
 /// A texture slot of a material: the texture and its UV scale and offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TexEnv {

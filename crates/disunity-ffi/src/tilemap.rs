@@ -71,7 +71,7 @@ impl DisunityTile {
             _ => return Err("unknown tile collider type".into()),
         };
         Ok(Tile {
-            sprite: sprite.map(crate::sprites::content),
+            sprite: sprite.map(crate::sprites::content).transpose()?,
             color: [self.r, self.g, self.b, self.a],
             transform: Mat4::from_cols(
                 Vec4::new(self.m00, self.m10, 0., 0.),

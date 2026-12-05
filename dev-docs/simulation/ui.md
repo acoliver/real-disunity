@@ -582,7 +582,7 @@ texture after the frame's own offscreen operations in the same submission. A rea
 naming the texture for storage reclaiming, so a texture the UI shows is the last one given back.
 `render-scene/src/compositor/overlay_target_gpu_tests.rs` checks orientation and sRGB against a
 stored image on a real adapter, `retained::windowless::tests::ui_target` the viewer, and
-`play`'s `retained_driver::screen_tests` plays a script that clears a render texture under a
+`play`'s `retained_driver::retained_screen_tests` plays a script that clears a render texture under a
 canvas quad.
 
 `SceneGpu` owns the dynamic resources. The existing compositor blends text and

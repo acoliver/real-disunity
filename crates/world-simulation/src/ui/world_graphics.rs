@@ -8,8 +8,8 @@ use super::graphics::hierarchy_order;
 use super::layout::UiPlacement;
 use super::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiTexture};
 use crate::graphics::{
-    MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties, TextureRef,
-    TextureSlot,
+    GeneratedColour, MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties,
+    TextureRef, TextureSlot,
 };
 use crate::shadows::CASTS_NO_SHADOW;
 use crate::{ComponentSnapshot, ObjectHandle, World, WorldError};
@@ -66,6 +66,19 @@ impl WorldGraphics {
         Ok(self.placements[&object].matrix)
     }
 
+    /// Use anchored placement for descendants of a world canvas without applying its draw rules.
+    pub(crate) fn anchored_world_matrix(
+        &mut self,
+        world: &World,
+        object: ObjectHandle,
+    ) -> Result<Option<Mat4>, WorldError> {
+        let node = self.node(world, object)?;
+        if matches!(node.root, Some((_, CanvasMode::WorldSpace))) {
+            return self.placement(world, object).map(Some);
+        }
+        Ok(None)
+    }
+
     pub(crate) fn admits(
         &mut self,
         world: &World,
@@ -118,10 +131,11 @@ impl WorldGraphics {
         let geometry = Arc::clone(renderer.geometry.as_ref().expect("checked triangles"));
         Ok(Some(RendererView {
             local_to_world: leaf_matrix.to_cols_array(),
-            mesh: RendererMesh::Canvas {
+            mesh: RendererMesh::Generated {
                 component: component.handle,
                 geometry,
                 tint,
+                colour: GeneratedColour::CanvasGamma,
                 sort_origin: self.placements[&node.sort_canvas.unwrap_or(root)]
                     .matrix
                     .w_axis

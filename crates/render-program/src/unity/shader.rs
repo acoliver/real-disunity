@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use worldrunner_unity_serialized::shader::{Pass, Shader};
+use worldrunner_unity_serialized::shader::{ParsedShader, Pass, Shader};
 use worldrunner_unity_serialized::shader_parameters::{
     VariantParameters, read_bind_channels, read_parameters,
 };
@@ -101,10 +101,11 @@ pub struct Resolved {
 /// A decoded shader and the decompressed chunks of its Vulkan platform. Variants are decoded and
 /// prepared when first resolved, then kept.
 pub struct ProgramShader {
-    shader: Shader,
+    shader: ParsedShader,
     chunks: Vec<Vec<u8>>,
     table: Vec<ProgramEntry>,
     states: Vec<Arc<ShaderState>>,
+    built_in_variant: Option<Arc<Variant>>,
     variants: HashMap<(usize, u32), Arc<Variant>>,
 }
 
@@ -131,25 +132,38 @@ impl ProgramShader {
             .map(|pass| Arc::new(pass.state.clone()))
             .collect();
         Ok(Self {
-            shader,
+            shader: shader.parsed,
             chunks,
             table,
             states,
+            built_in_variant: None,
             variants: HashMap::new(),
         })
+    }
+
+    /// Registers an already prepared, keyword-free pass with the ordinary pass selector.
+    pub(super) fn from_builtin(shader: ParsedShader, variant: Variant) -> Self {
+        let state = Arc::new(shader.sub_shaders[0].passes[0].state.clone());
+        Self {
+            shader,
+            chunks: Vec::new(),
+            table: Vec::new(),
+            states: vec![state],
+            built_in_variant: Some(Arc::new(variant)),
+            variants: HashMap::new(),
+        }
     }
 
     /// The name the shader source declares.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.shader.parsed.name
+        &self.shader.name
     }
 
     /// The passes of the first sub-shader.
     #[must_use]
     pub fn pass_count(&self) -> usize {
         self.shader
-            .parsed
             .sub_shaders
             .first()
             .map_or(0, |sub| sub.passes.len())
@@ -161,7 +175,6 @@ impl ProgramShader {
     pub fn pass_tags(&self, key: &str) -> (usize, Vec<String>) {
         let passes = self
             .shader
-            .parsed
             .sub_shaders
             .first()
             .map_or(&[][..], |sub| sub.passes.as_slice());
@@ -187,7 +200,6 @@ impl ProgramShader {
     #[must_use]
     pub fn declares_texture(&self, name: &str) -> bool {
         self.shader
-            .parsed
             .properties
             .iter()
             .any(|property| property.kind == TEXTURE_PROPERTY && property.name == name)
@@ -213,13 +225,10 @@ impl ProgramShader {
         keywords: &[&str],
     ) -> Result<Resolved, ResolveError> {
         let pass = self.pass_index(selector)?;
-        let (blob, parameters) = self.choose_variant(pass, keywords)?;
-        let variant = if let Some(variant) = self.variants.get(&(pass, blob)) {
-            variant.clone()
+        let (blob, variant) = if let Some(variant) = &self.built_in_variant {
+            (0, variant.clone())
         } else {
-            let built = Arc::new(self.build(pass, blob, parameters)?);
-            self.variants.insert((pass, blob), built.clone());
-            built
+            self.resolve_player_variant(pass, keywords)?
         };
         Ok(Resolved {
             pass,
@@ -229,9 +238,24 @@ impl ProgramShader {
         })
     }
 
+    fn resolve_player_variant(
+        &mut self,
+        pass: usize,
+        keywords: &[&str],
+    ) -> Result<(u32, Arc<Variant>), ResolveError> {
+        let (blob, parameters) = self.choose_variant(pass, keywords)?;
+        let variant = if let Some(variant) = self.variants.get(&(pass, blob)) {
+            variant.clone()
+        } else {
+            let built = Arc::new(self.build(pass, blob, parameters)?);
+            self.variants.insert((pass, blob), built.clone());
+            built
+        };
+        Ok((blob, variant))
+    }
+
     fn passes(&self) -> Result<&[Pass], ResolveError> {
         self.shader
-            .parsed
             .sub_shaders
             .first()
             .map(|sub| sub.passes.as_slice())
@@ -270,7 +294,7 @@ impl ProgramShader {
             keywords: keywords.iter().map(|&k| k.to_owned()).collect(),
             reason,
         };
-        let names = &self.shader.parsed.keyword_names;
+        let names = &self.shader.keyword_names;
         let enabled: BTreeSet<u16> = keywords
             .iter()
             .filter_map(|keyword| names.iter().position(|name| name == keyword))

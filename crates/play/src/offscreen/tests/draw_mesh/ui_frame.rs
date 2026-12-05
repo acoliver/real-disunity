@@ -38,6 +38,7 @@ const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
 pub(super) mod clip_rect;
+pub(super) mod colour;
 pub(super) mod globals;
 pub(super) mod screen_space;
 

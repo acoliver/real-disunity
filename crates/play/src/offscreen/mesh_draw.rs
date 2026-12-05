@@ -248,7 +248,7 @@ impl Mapper<'_> {
     /// the mesh has such a sub-mesh, and the sub-mesh has indices.
     fn check_sub_mesh(&self, mesh: u64, submesh: u32) -> Result<(), Skip> {
         let available = self.available;
-        let mesh = ids::non_canvas_mesh(mesh).ok_or(Skip::MeshUnavailable)?;
+        let mesh = ids::asset_mesh_id(mesh).ok_or(Skip::MeshUnavailable)?;
         if available.empty_meshes.contains(&mesh) {
             return Err(Skip::EmptyMesh);
         }

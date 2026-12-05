@@ -203,10 +203,18 @@ fn assert_range(frame: &GraphicsSnapshot) {
             topology: 0
         }]
     );
-    assert_eq!(
-        mesh.channels.iter().find(|ch| ch.number == 3).unwrap().data,
-        TINT.repeat(4)
-    );
+    let expected = [0.522_521_6, 0.214_041_14, 0.050_876_09, TINT[3]].repeat(4);
+    for (actual, expected) in mesh
+        .channels
+        .iter()
+        .find(|channel| channel.number == 3)
+        .unwrap()
+        .data
+        .iter()
+        .zip(expected)
+    {
+        assert!((actual - expected).abs() < 0.00001);
+    }
 }
 
 fn check_edits(world: &mut World, handle: ComponentHandle, room: &mut Room, mesh: MeshId) {
@@ -254,5 +262,40 @@ fn check_edits(world: &mut World, handle: ComponentHandle, room: &mut Room, mesh
                 .unwrap_or(0),
             uploads
         );
+    }
+}
+
+#[test]
+fn world_sprite_tint_is_decoded_from_gamma_once_without_changing_alpha() {
+    let mut world = world();
+    sprite(&mut world);
+    let frame = frame(&mut world);
+    let view = frame.renderers.iter().find(|view| view.layer == 7).unwrap();
+    let RendererMesh::Generated {
+        geometry,
+        tint,
+        colour,
+        ..
+    } = &view.mesh
+    else {
+        panic!("expected generated sprite geometry")
+    };
+    let prepared = generated_channels(
+        geometry,
+        *tint,
+        *colour,
+        generated_generation(geometry, *tint, *colour),
+    );
+    let colours = &prepared
+        .channels
+        .iter()
+        .find(|channel| channel.number == 3)
+        .unwrap()
+        .data;
+    let expected = [0.522_521_6, 0.214_041_14, 0.050_876_09, TINT[3]];
+    for colour in colours.chunks_exact(4) {
+        for channel in 0..4 {
+            assert!((colour[channel] - expected[channel]).abs() < 0.00001);
+        }
     }
 }

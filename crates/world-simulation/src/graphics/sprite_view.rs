@@ -71,7 +71,7 @@ pub(super) fn view(
             component,
             geometry: Arc::new(geometry),
             tint: renderer.color,
-            colour: GeneratedColour::Linear,
+            colour: GeneratedColour::CanvasGamma,
             sort_origin: placement.w_axis.truncate().to_array(),
         },
         layer: u32::from(layer),

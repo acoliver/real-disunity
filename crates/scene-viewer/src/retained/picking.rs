@@ -35,10 +35,10 @@ pub(super) struct Picking {
 impl Picking {
     pub(super) fn initialize(
         &mut self,
-        scene: &RenderScene,
+        scene: Arc<RenderScene>,
         objects: &BTreeMap<ObjectId, SceneObject>,
     ) {
-        self.scene = Some(Arc::new(scene.clone()));
+        self.scene = Some(scene);
         self.objects = objects.clone();
         self.since_presented.clear();
         self.presented = None;
@@ -144,16 +144,17 @@ impl RetainedHost {
             })
     }
 
-    pub(crate) fn publish_pick_front(&mut self) {
-        let scene = self
-            .readiness
-            .queue
-            .front()
-            .expect("published front")
-            .pick_scene
-            .clone();
-        let update = self.readiness.publish_front();
-        self.picking.publish(update, scene);
+    /// Publishes the queue front only after its renderer update succeeded.
+    pub(crate) fn publish_front(&mut self) {
+        use super::readiness::QueuedUpdate;
+        let front = self.readiness.publish_front();
+        match front.update {
+            QueuedUpdate::Edit(update) => self.picking.publish(update, front.pick_scene),
+            QueuedUpdate::ReplaceScene(candidate) => self.install_replacement(
+                candidate,
+                front.pick_scene.expect("validated replacement scene"),
+            ),
+        }
     }
 
     pub(crate) fn present_captured_pick(&mut self, view: &ResolvedView) {

@@ -80,15 +80,36 @@ fn scene_decal_correct_basis(surface: vec3<f32>, detail: vec3<f32>) -> vec3<f32>
     let y = vec3<f32>(b, 1.0 - surface.y * surface.y * a, -surface.y);
     return x * detail.x + y * detail.y + surface * detail.z;
 }
-fn scene_decal_basis(decal: SceneDecalVolume) -> mat3x3<f32> {
-    let inverse = transpose(mat3x3<f32>(decal.local_from_world[0].xyz,
+fn scene_decal_inverse_transpose(decal: SceneDecalVolume) -> mat3x3<f32> {
+    return transpose(mat3x3<f32>(decal.local_from_world[0].xyz,
         decal.local_from_world[1].xyz, decal.local_from_world[2].xyz));
+}
+fn scene_decal_projection_axes(axes: mat3x3<f32>, axis: u32) -> mat3x3<f32> {
+    if axis == 0u { return mat3x3<f32>(axes[1], axes[2], axes[0]); }
+    if axis == 1u { return mat3x3<f32>(axes[2], axes[0], axes[1]); }
+    return axes;
+}
+fn scene_decal_basis(decal: SceneDecalVolume) -> mat3x3<f32> {
+    let inverse = scene_decal_inverse_transpose(decal);
+    let basis = mat3x3<f32>(normalize(inverse[0]), normalize(inverse[1]), normalize(inverse[2]));
+    return scene_decal_projection_axes(basis, decal.selection.z);
+}
+fn scene_decal_has_shear(inverse: mat3x3<f32>) -> bool {
     let x = inverse[0];
     let y = inverse[1];
     let z = inverse[2];
-    if decal.selection.z == 0u { return mat3x3<f32>(y, z, x); }
-    if decal.selection.z == 1u { return mat3x3<f32>(z, x, y); }
-    return mat3x3<f32>(x, y, z);
+    let lengths = vec3<f32>(length(x), length(y), length(z));
+    let alignment = abs(vec3<f32>(dot(x, y), dot(y, z), dot(z, x)));
+    // Test the angle within float roundoff without consuming the stock normalized columns.
+    return any(alignment > 0.000001 * lengths * lengths.yzx);
+}
+fn scene_decal_affine_basis(axes: mat3x3<f32>) -> mat3x3<f32> {
+    // The cross product recovers the authored U direction from the face normals.
+    let right = cross(axes[1], axes[2]);
+    let handedness = sign(dot(axes[0], right));
+    let u = normalize(right) * handedness;
+    let z = normalize(axes[2]);
+    return mat3x3<f32>(u, cross(z, u) * handedness, z);
 }
 fn scene_decal_correct_normal(decal: SceneDecalVolume, geometric: vec3<f32>, encoded: vec2<f32>) -> vec3<f32> {
     if (decal.selection.w & 524288u) != 0u {
@@ -97,15 +118,14 @@ fn scene_decal_correct_normal(decal: SceneDecalVolume, geometric: vec3<f32>, enc
         if geometric.z == -1.0 { return vec3<f32>(detail.x, -detail.y, -detail.z); }
         return scene_decal_correct_basis(geometric, detail);
     }
-    let inverse_transpose = scene_decal_basis(decal);
-    let z = normalize(inverse_transpose[2]);
-    // Use the authored U direction projected onto the face, and preserve UV handedness.
-    let right = cross(inverse_transpose[1], inverse_transpose[2]);
-    let handedness = sign(dot(inverse_transpose[0], right));
-    let x = normalize(right) * handedness;
-    let basis = mat3x3<f32>(x, cross(z, x) * handedness, z);
-    let detail = scene_decal_correct(transpose(basis) * geometric, scene_decal_decode(encoded));
-    return basis * detail;
+    let inverse = scene_decal_inverse_transpose(decal);
+    if scene_decal_has_shear(inverse) {
+        let basis = scene_decal_affine_basis(scene_decal_projection_axes(inverse, decal.selection.z));
+        return basis * scene_decal_correct(transpose(basis) * geometric, scene_decal_decode(encoded));
+    }
+    // Keep the stock correction and multiply together, before any affine result can join them.
+    let basis = scene_decal_basis(decal);
+    return basis * scene_decal_correct(transpose(basis) * geometric, scene_decal_decode(encoded));
 }
 fn scene_project_decals(position: vec3<f32>, geometric: vec3<f32>, receiver: u32,
     albedo: vec3<f32>, properties: vec2<f32>, normal: vec3<f32>) -> SceneDecalSurface {

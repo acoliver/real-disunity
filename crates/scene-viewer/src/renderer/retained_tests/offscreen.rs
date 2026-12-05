@@ -81,6 +81,7 @@ fn runtime_on(
         .reserve::<()>(
             &limits,
             ProgramRuntime::arena_allocations_within(ARENA, &limits),
+            None,
         )
         .unwrap();
     let arena = runtime.open_arena(reservation).unwrap();

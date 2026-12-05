@@ -3,6 +3,7 @@ mod generation_boundaries;
 pub(crate) mod offscreen;
 mod resource_budget;
 mod resource_edits;
+mod scene_replacement;
 mod shadow_direction;
 #[test]
 fn retained_lighting_settings_change_the_next_frame_without_reupload() {
@@ -455,7 +456,7 @@ fn publish(
     while host.ready_generation() != host.accepted_generation() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
         streaming
-            .publish(context, resident, &mut presentation, host)
+            .publish(context, resident, &mut presentation, host, None)
             .unwrap();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();

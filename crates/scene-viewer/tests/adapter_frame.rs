@@ -9,9 +9,9 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    AdapterCallback, FrameProfile, FrameSettings, InitialContent, OrbitLimits, PresentationBudget,
-    RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, ToneMap,
-    ViewerError, ViewerOptions, ViewerStart,
+    AdapterCallback, FrameProfile, FrameSettings, OrbitLimits, PresentationBudget, RetainedDriver,
+    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, SceneContent, SceneStartCamera,
+    ToneMap, ViewerError, ViewerOptions, ViewerStart,
 };
 
 fn selected_frame() -> FrameSettings {
@@ -107,8 +107,16 @@ fn startup_host(mode: &str, calls: Arc<AtomicUsize>) -> RetainedHost {
     };
     let mut options = options();
     if mode.starts_with("supplier") {
+        let camera = SceneStartCamera {
+            pose: options.pose,
+            lens: options.camera,
+            convention: options.camera_convention,
+        };
+        let game = options.game.clone();
         RetainedHost::with_initial_content(options, move |identity| {
-            Ok(InitialContent {
+            Ok(SceneContent {
+                camera,
+                game,
                 scene: scene(),
                 settings: decide(identity.adapter)?,
             })

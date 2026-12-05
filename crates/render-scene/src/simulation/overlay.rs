@@ -1,10 +1,11 @@
 //! Screen-space native text and graphics for the retained scene compositor.
 use crate::dynamic::{DynamicError, DynamicQuad};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_world_simulation::graphics::RenderTextureId;
 use worldrunner_world_simulation::ui::{
-    UiTexture,
+    UiStreamFrame, UiTexture,
     contribution::UiRenderPlan,
     presentation::{UiDraw, UiDrawKind, UiLayers, UiPresentation, UiRun},
 };
@@ -21,6 +22,8 @@ pub struct UiOverlay {
     pub(crate) textures: Vec<SceneTexture>,
     pub(crate) texture_indices: BTreeMap<UiTexture, usize>,
     pub(crate) quads: Vec<DynamicQuad>,
+    /// Immutable planar snapshots referenced by stream quads.
+    pub(crate) streams: Vec<UiStreamFrame>,
     /// The render textures the draws read, one slot for each. A quad of a target draw names its
     /// slot after the overlay's own textures: `textures.len() + slot`.
     pub(crate) targets: Vec<RenderTextureId>,
@@ -88,6 +91,11 @@ impl UiOverlay {
         textures: &BTreeMap<u64, SceneTexture>,
         layers: &UiLayers,
     ) -> Result<Self, DynamicError> {
+        plan.validate_streams()
+            .map_err(|_| DynamicError::InvalidQuad {
+                index: 0,
+                field: "stream snapshot",
+            })?;
         let vertices: usize = plan
             .draws
             .iter()
@@ -102,17 +110,38 @@ impl UiOverlay {
             textures: vec![],
             texture_indices: BTreeMap::new(),
             quads: vec![],
+            streams: vec![],
             targets: vec![],
             layer: None,
         };
         let mut slotted = Vec::new();
+        let mut stream_slots = BTreeMap::new();
         let mut runs = layers.runs.iter().peekable();
         for (position, draw) in plan.draws.iter().enumerate() {
             match draw.kind {
+                UiDrawKind::StreamImage(key) if draw.material.is_none() => {
+                    check_distance(draw, plan, position)?;
+                    let frame = plan.streams.get(&key.id).ok_or(DynamicError::InvalidQuad {
+                        index: position,
+                        field: "stream snapshot",
+                    })?;
+                    let slot = match stream_slots.entry(key.id) {
+                        Entry::Occupied(entry) => *entry.get(),
+                        Entry::Vacant(entry) => {
+                            let slot = result.streams.len();
+                            result.streams.push(frame.clone());
+                            entry.insert(slot);
+                            slot
+                        }
+                    };
+                    let mut quad = dynamic_quad(draw, None);
+                    quad.stream_slot = Some(slot);
+                    result.quads.push(quad);
+                }
                 UiDrawKind::StreamImage(_) => {
                     return Err(DynamicError::InvalidQuad {
                         index: position,
-                        field: "stream image draws are not supported by this overlay",
+                        field: "invalid stream draw",
                     });
                 }
                 _ if draw.material.is_none() => {
@@ -377,6 +406,9 @@ fn coverage_texture(width: u32, height: u32, bytes: &[u8]) -> SceneTexture {
     })
 }
 
+#[cfg(test)]
+#[path = "overlay_stream_tests.rs"]
+mod stream_tests;
 #[cfg(test)]
 #[path = "overlay_target_tests.rs"]
 mod target_tests;

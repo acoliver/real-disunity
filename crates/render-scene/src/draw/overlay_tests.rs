@@ -61,6 +61,7 @@ fn plan() -> UiOverlay {
             (worldrunner_world_simulation::ui::UiTexture::Image(20), 1),
         ]
         .into(),
+        streams: vec![],
         quads: (0..3)
             .map(|slot| DynamicQuad {
                 texture: Some(slot),

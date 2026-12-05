@@ -65,6 +65,8 @@ pub struct DynamicQuad {
     pub desaturation: f32,
     /// Positive finite exponent applied after tint and desaturation.
     pub gamma: f32,
+    /// Index into the retained overlay's planar stream table, independent of ordinary textures.
+    pub stream_slot: Option<usize>,
     /// Only back-buffer draws and their mask slices carry a special overlay kind.
     pub back_buffer: Option<worldrunner_world_simulation::ui::presentation::UiDrawKind>,
     /// Overlay-only linear straight-alpha corner multipliers in BL/BR/TR/TL order.
@@ -99,6 +101,7 @@ impl Default for DynamicQuad {
             tint: [1.0; 4],
             desaturation: 0.,
             gamma: 1.0,
+            stream_slot: None,
             back_buffer: None,
             corner_colors: None,
             distance_field: None,

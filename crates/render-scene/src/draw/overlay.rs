@@ -60,6 +60,16 @@ impl SceneGpu {
         targets: &[UiTarget],
         layers: Option<wgpu::Texture>,
     ) -> Result<(), DynamicError> {
+        if let Some(index) = overlay
+            .quads
+            .iter()
+            .position(|quad| quad.stream_slot.is_some())
+        {
+            return Err(DynamicError::InvalidQuad {
+                index,
+                field: "stream GPU staging is not implemented",
+            });
+        }
         let previous = self.overlay.as_deref();
         if previous.is_some_and(|gpu| {
             Arc::ptr_eq(&gpu.source, overlay) && gpu.targets == targets && gpu.layers == layers

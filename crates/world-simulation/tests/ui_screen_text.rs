@@ -13,7 +13,7 @@ use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, FontBook, RectTransform, TextRun, UiLimits,
 };
 use worldrunner_world_simulation::{
-    ComponentDesc, ComponentHandle, ObjectDesc, World, WorldSettings,
+    ComponentDesc, ComponentHandle, ObjectDesc, ObjectHandle, World, WorldSettings,
 };
 
 const VIEWPORT: [u32; 2] = [800, 600];
@@ -21,26 +21,25 @@ const VIEWPORT: [u32; 2] = [800, 600];
 /// The UI plan's overlay flag for the text, and the glyph quads the presentation draws, for one
 /// canvas in `mode` presented by a camera that also renders a camera canvas.
 fn drawn(mode: impl FnOnce(ComponentHandle) -> CanvasMode) -> (bool, Vec<SpriteQuad>) {
-    presented(mode, true).unwrap()
+    let (world, fonts, _) = text_world(mode, Camera::default());
+    let ui = extract_ui(&world, &fonts, VIEWPORT).unwrap();
+    assert_eq!(ui.texts.len(), 1);
+    let overlay = ui.texts[0].overlay;
+    let mut plan = extract_world(&world, VIEWPORT).unwrap();
+    append_ui_from(&mut plan, ui, 1).unwrap();
+    (overlay, plan.quads)
 }
 
-/// As `drawn`; a disabled camera can define the plane without presenting the frame.
-fn presented(
+fn text_world(
     mode: impl FnOnce(ComponentHandle) -> CanvasMode,
-    presenting: bool,
-) -> Result<(bool, Vec<SpriteQuad>), worldrunner_camera::ViewError> {
+    camera_settings: Camera,
+) -> (World, FontBook, ObjectHandle) {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let mut fonts = FontBook::new(UiLimits::default()).unwrap();
     let font = fonts.register(ui_font::font()).unwrap();
     let camera = world.create_object(ObjectDesc::default()).unwrap();
     let camera = world
-        .add_component(
-            camera,
-            ComponentDesc::Camera(Camera {
-                enabled: presenting,
-                ..Camera::default()
-            }),
-        )
+        .add_component(camera, ComponentDesc::Camera(camera_settings))
         .unwrap();
     let canvas = world.create_object(ObjectDesc::default()).unwrap();
     for desc in [
@@ -56,11 +55,7 @@ fn presented(
     ] {
         world.add_component(canvas, desc).unwrap();
     }
-    let ui = extract_ui(&world, &fonts, VIEWPORT).unwrap();
-    let overlay = ui.texts[0].overlay;
-    let mut plan = extract_world(&world, VIEWPORT).unwrap();
-    append_ui_from(&mut plan, ui, 1)?;
-    Ok((overlay, plan.quads))
+    (world, fonts, canvas)
 }
 
 fn camera_canvas(camera: ComponentHandle) -> CanvasMode {
@@ -72,10 +67,39 @@ fn camera_canvas(camera: ComponentHandle) -> CanvasMode {
 }
 
 #[test]
-fn with_no_presented_camera_camera_canvas_text_keeps_its_world_points() {
-    let (_, quads) = presented(camera_canvas, false).expect("nothing places it on the screen");
-    assert!(!quads.is_empty());
-    assert!(quads.iter().all(|quad| !quad.overlay));
+fn disabled_canvas_camera_hides_text_without_refusing_extraction() {
+    let (world, fonts, canvas) = text_world(
+        camera_canvas,
+        Camera {
+            enabled: false,
+            ..Camera::default()
+        },
+    );
+    let ui =
+        extract_ui(&world, &fonts, VIEWPORT).expect("hidden canvas must not refuse extraction");
+    assert!(ui.layout.rect(canvas).is_none());
+    assert!(ui.texts.is_empty());
+    assert!(ui.graphics.is_empty());
+    assert!(world.ui_extent(VIEWPORT.into(), canvas).unwrap().is_some());
+}
+
+#[test]
+fn enabled_camera_on_another_display_keeps_canvas_text_at_world_points() {
+    let (world, fonts, _) = text_world(
+        camera_canvas,
+        Camera {
+            target_display: 1,
+            ..Camera::default()
+        },
+    );
+    let ui = extract_ui(&world, &fonts, VIEWPORT).unwrap();
+    assert_eq!(ui.texts.len(), 1);
+    assert!(!ui.texts[0].overlay);
+    let mut plan = extract_world(&world, VIEWPORT).unwrap();
+    assert!(plan.camera.is_none(), "no camera presents the main display");
+    append_ui_from(&mut plan, ui, 1).unwrap();
+    assert!(!plan.quads.is_empty());
+    assert!(plan.quads.iter().all(|quad| !quad.overlay));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use worldrunner_world_simulation::ui::UiLayoutRules;
 
 #[test]
 fn disabled_canvas_camera_draws_nothing() {
@@ -9,7 +10,7 @@ fn disabled_canvas_camera_draws_nothing() {
     assert!(world.active_in_hierarchy(camera_object).unwrap());
     assert!(
         world
-            .ui_layout(glam::UVec2::from(VIEWPORT), &Default::default())
+            .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
             .unwrap()
             .rect(canvas)
             .is_none()
@@ -62,7 +63,7 @@ fn canvas_under_inactive_ancestor_draws_nothing() {
 
 fn camera_canvas_graphics(world: &World) -> Vec<worldrunner_world_simulation::ui::UiGraphic> {
     let layout = world
-        .ui_layout(glam::UVec2::from(VIEWPORT), &Default::default())
+        .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
         .unwrap();
     worldrunner_world_simulation::ui::extract_graphics(world, &layout).unwrap()
 }

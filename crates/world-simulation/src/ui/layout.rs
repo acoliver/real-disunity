@@ -459,7 +459,7 @@ impl World {
         }))
     }
 
-    fn camera_canvas_visible(&self, mode: CanvasMode) -> Result<bool, WorldError> {
+    pub(super) fn camera_canvas_visible(&self, mode: CanvasMode) -> Result<bool, WorldError> {
         let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
             return Ok(true);
         };

@@ -16,7 +16,8 @@ use worldrunner_render_post::contracts::{
     CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse, TypedOperation,
 };
 use worldrunner_render_post::{
-    AuthoredEntry, PassEntry, PassSlot, ProgramImports, ResourceRef, TimingState,
+    AuthoredEntry, PassEntry, PassSlot, ProgramImports, ProgramSegment, ResourceRef,
+    encode_program_segment,
 };
 
 use crate::budget::Reservation;
@@ -132,6 +133,7 @@ impl PendingOffscreen {
         #[cfg(feature = "unity")]
         let producer = self.producer;
         let admitted = AdmittedOffscreen {
+            device: self.device,
             compiled,
             ordinary_indices,
             registry: self.registry,
@@ -161,6 +163,7 @@ impl PendingOffscreen {
 /// Operations the contract accepted, held by a frame's retained arena. Only the code that
 /// builds a frame's operations makes one.
 pub struct AdmittedOffscreen {
+    device: wgpu::Device,
     compiled: CompiledOperations,
     ordinary_indices: Option<Vec<usize>>,
     registry: ResourceRegistry,
@@ -236,21 +239,26 @@ impl AdmittedOffscreen {
         self.pins.retain(encoder)
     }
 
-    /// Encodes every operation, in order, into `encoder`. With the frame's `TimingState` each
-    /// operation is a timed pass of the frame.
-    ///
-    /// # Errors
-    /// Fails with the contract's error when a resource was replaced or the arena retired since
-    /// admission.
-    pub fn encode(
+    /// Records this admitted packet through the shared authored-entry compiler and loop.
+    pub fn encode_authored(
         &self,
-        timing: Option<&TimingState>,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<(), ContractError> {
-        match timing {
-            Some(timing) => timing.encode_checked(&self.compiled, &self.registry, encoder),
-            None => self.compiled.encode_checked(&self.registry, encoder, None),
-        }
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let entries: Vec<_> = self.entries().collect();
+        let segment = ProgramSegment::new(&entries, self.imports())?;
+        encode_program_segment(&self.device, encoder, segment)
+    }
+
+    /// Records and finishes this packet on its active recording, discarding it on any GPU
+    /// validation error before the caller can enqueue it.
+    pub fn prepare_authored(
+        &self,
+        mut frame: worldrunner_render_gpu::submission::RecordingFrame,
+    ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ProgramError> {
+        crate::runtime::guarded(&self.device, || {
+            self.encode_authored(&mut frame)?;
+            Ok(frame.finish())
+        })?
     }
 }
 

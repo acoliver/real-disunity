@@ -1,6 +1,7 @@
 //! Linear-HDR reflection composition, independent of exposure and display encoding.
 //! Radiance mips contain incident light, before the split-sum BRDF. The forward
 //! environment lobe must use the same F0, LUT coefficients and radiometric scale.
+#[cfg(test)]
 use glam::Vec3;
 
 /// Callers select composition explicitly; neither algorithm is inferred from inputs.
@@ -21,7 +22,12 @@ pub enum Receiver {
 
 /// Evaluate independently for each forward sample. Water metadata is written
 /// only by depth-tested water fragments; opaque metadata must match final depth.
-pub fn select_receiver(water_covered: bool, final_depth: f32, opaque_depth: f32) -> Receiver {
+#[cfg(test)]
+pub(crate) fn select_receiver(
+    water_covered: bool,
+    final_depth: f32,
+    opaque_depth: f32,
+) -> Receiver {
     if water_covered {
         Receiver::Water
     } else if (final_depth - opaque_depth).abs() <= (opaque_depth * 0.0001).max(0.001) {
@@ -32,7 +38,8 @@ pub fn select_receiver(water_covered: bool, final_depth: f32, opaque_depth: f32)
 }
 
 /// R7's BRDF LUT supplies A and B; neither term includes exposure or radiance.
-pub fn split_sum_factor(f0: Vec3, coefficients: [f32; 2]) -> Vec3 {
+#[cfg(test)]
+pub(crate) fn split_sum_factor(f0: Vec3, coefficients: [f32; 2]) -> Vec3 {
     f0 * coefficients[0] + Vec3::splat(coefficients[1])
 }
 
@@ -42,7 +49,8 @@ pub fn split_sum_factor(f0: Vec3, coefficients: [f32; 2]) -> Vec3 {
 /// space as incident radiance. `factor` includes the BRDF and camera
 /// transmittance, not exposure already applied to incident radiance. Stock HDR
 /// geometry is unexposed because post owns exposure.
-pub fn composition_delta(
+#[cfg(test)]
+pub(crate) fn composition_delta(
     algorithm: Composition,
     premultiplied_radiance: Vec3,
     environment_specular: Vec3,
@@ -67,7 +75,8 @@ pub fn composition_delta(
     clippy::cast_sign_loss,
     reason = "finite normalized roughness and bounded texture mip count"
 )]
-pub fn radiance_lod(roughness: f32, levels: u32) -> (u32, u32, f32) {
+#[cfg(test)]
+pub(crate) fn radiance_lod(roughness: f32, levels: u32) -> (u32, u32, f32) {
     assert!((0.0..=1.0).contains(&roughness) && (1..=32).contains(&levels));
     let lod = roughness * (levels - 1) as f32;
     let lower = lod.floor() as u32;

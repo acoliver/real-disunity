@@ -104,7 +104,7 @@ fn attachments_are_captured_from_the_stock_scene_while_the_screen_has_no_content
     host.offer_program_entries(other);
     let id = host.request_capture_recipe(0, attachments()).unwrap();
 
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
 
@@ -183,7 +183,7 @@ fn mixed_display_and_lighting_capture_completes_after_the_screen_is_withdrawn() 
     assert_refused(&mut host, &mut renderer);
 
     host.show_game_screen(None);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     let Some(RetainedEvent::Capture {
@@ -209,7 +209,7 @@ fn attachments_are_captured_when_the_queued_writer_exports_another_texture() {
     host.offer_program_entries(operations);
     let id = host.request_capture_recipe(0, attachments()).unwrap();
 
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
 

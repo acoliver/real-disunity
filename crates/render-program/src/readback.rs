@@ -42,11 +42,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// A mappable staging buffer that a recorded copy fills. Its bytes stay in the runtime's
 /// budget until it is resolved or dropped and the frame that recorded the copy is cancelled,
 /// dropped or completed on the GPU.
-struct Staged {
-    buffer: wgpu::Buffer,
+pub(crate) struct Staged {
+    pub(crate) buffer: wgpu::Buffer,
     device: wgpu::Device,
     authority: SubmissionAuthority,
-    reservation: Arc<Reservation>,
+    pub(crate) reservation: Arc<Reservation>,
 }
 
 impl Staged {
@@ -94,7 +94,7 @@ impl Staged {
 /// A buffer copy recorded into a frame, to be resolved once the frame has been submitted.
 #[must_use = "resolve the readback after submitting the frame it was recorded in"]
 pub struct PendingBufferRead {
-    staged: Staged,
+    pub(crate) staged: Staged,
     len: usize,
 }
 
@@ -132,7 +132,7 @@ impl TextureLevel {
 
 /// The copy of one level of a texture into a staging buffer, in rows of blocks.
 #[derive(Clone, Copy, Debug)]
-struct LevelCopy {
+pub(crate) struct LevelCopy {
     /// The level's logical extent in texels.
     size: [u32; 2],
     /// The level's extent in blocks (texels for an uncompressed format).
@@ -143,7 +143,7 @@ struct LevelCopy {
 }
 
 impl LevelCopy {
-    fn of(texture: &wgpu::Texture, level: TextureLevel) -> Result<Self, ProgramError> {
+    pub(crate) fn of(texture: &wgpu::Texture, level: TextureLevel) -> Result<Self, ProgramError> {
         let format = texture.format();
         let refuse = |why: String| Err(ProgramError::Readback(why));
         if level.mip >= texture.mip_level_count() {
@@ -189,12 +189,16 @@ impl LevelCopy {
         self.blocks[0] * self.block_bytes
     }
 
-    fn padded_row(self) -> u32 {
+    pub(crate) fn block_rows(self) -> u32 {
+        self.blocks[1]
+    }
+
+    pub(crate) fn padded_row(self) -> u32 {
         self.row().next_multiple_of(ROW_ALIGNMENT)
     }
 
     fn staging_bytes(self) -> u64 {
-        u64::from(self.padded_row()) * u64::from(self.blocks[1])
+        u64::from(self.padded_row()) * u64::from(self.block_rows())
     }
 
     fn layout(self, format: wgpu::TextureFormat) -> ImageLayout {
@@ -235,7 +239,7 @@ impl ImageLayout {
 /// A texture copy recorded into a frame, to be resolved once the frame has been submitted.
 #[must_use = "resolve the readback after submitting the frame it was recorded in"]
 pub struct PendingTargetRead {
-    staged: Staged,
+    pub(crate) staged: Staged,
     layout: ImageLayout,
 }
 
@@ -313,6 +317,29 @@ impl ProgramRuntime {
         handle: BufferHandle,
     ) -> Result<PendingBufferRead, ProgramError> {
         self.recording(encoder)?;
+        let read = self.stage_buffer_read(handle)?;
+        let entry = self.store.buffer(handle)?;
+        self.hold_for_frame(
+            encoder,
+            vec![
+                self.store.buffer_reservation(handle)?,
+                read.staged.reservation.clone(),
+            ],
+        )?;
+        encoder.copy_buffer_to_buffer(
+            &entry.buffer,
+            0,
+            &read.staged.buffer,
+            0,
+            entry.buffer.size(),
+        );
+        Ok(read)
+    }
+
+    pub(crate) fn stage_buffer_read(
+        &self,
+        handle: BufferHandle,
+    ) -> Result<PendingBufferRead, ProgramError> {
         let entry = self.store.buffer(handle)?;
         let size = entry.buffer.size();
         let mut allocations = AllocationSet::default();
@@ -320,14 +347,6 @@ impl ProgramRuntime {
             allocations.buffer("render-program readback", size, 1);
         }
         let staged = self.staging(size, &allocations)?;
-        self.hold_for_frame(
-            encoder,
-            vec![
-                self.store.buffer_reservation(handle)?,
-                staged.reservation.clone(),
-            ],
-        )?;
-        encoder.copy_buffer_to_buffer(&entry.buffer, 0, &staged.buffer, 0, size);
         Ok(PendingBufferRead {
             staged,
             len: usize::try_from(entry.len).unwrap_or(usize::MAX),
@@ -404,10 +423,8 @@ impl ProgramRuntime {
         mut shares: Vec<Arc<Reservation>>,
     ) -> Result<PendingTargetRead, ProgramError> {
         let copy = LevelCopy::of(texture, level)?;
-        let mut allocations = AllocationSet::default();
-        allocations.readback("render-program readback", copy.blocks, copy.block_bytes, 1);
-        let staged = self.staging(copy.staging_bytes(), &allocations)?;
-        shares.push(staged.reservation.clone());
+        let read = self.stage_texture_read(texture, copy)?;
+        shares.push(read.staged.reservation.clone());
         self.hold_for_frame(encoder, shares)?;
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -421,7 +438,7 @@ impl ProgramRuntime {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &staged.buffer,
+                buffer: &read.staged.buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(copy.padded_row()),
@@ -430,6 +447,17 @@ impl ProgramRuntime {
             },
             copy.extent,
         );
+        Ok(read)
+    }
+
+    pub(crate) fn stage_texture_read(
+        &self,
+        texture: &wgpu::Texture,
+        copy: LevelCopy,
+    ) -> Result<PendingTargetRead, ProgramError> {
+        let mut allocations = AllocationSet::default();
+        allocations.readback("render-program readback", copy.blocks, copy.block_bytes, 1);
+        let staged = self.staging(copy.staging_bytes(), &allocations)?;
         Ok(PendingTargetRead {
             staged,
             layout: copy.layout(texture.format()),

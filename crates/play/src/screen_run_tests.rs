@@ -209,7 +209,7 @@ fn a_frame_the_gpu_refuses_ends_the_run_and_no_screen_is_written_for_it_or_after
 }
 
 /// The size and RGBA bytes of a PNG.
-fn decoded(path: &std::path::Path) -> ([u32; 2], Vec<u8>) {
+pub(crate) fn decoded(path: &std::path::Path) -> ([u32; 2], Vec<u8>) {
     let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()))
         .read_info()
         .unwrap();

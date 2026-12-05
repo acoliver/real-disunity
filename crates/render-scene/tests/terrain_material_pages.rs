@@ -127,7 +127,7 @@ fn page_view() -> SceneView {
         width: 9,
         height: 9,
     };
-    SceneView::orthographic_with_up(
+    SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, 0, 5000],
             target_millimeters: [0, 0, 0],

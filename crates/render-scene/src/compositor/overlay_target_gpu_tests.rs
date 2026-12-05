@@ -127,18 +127,27 @@ fn shown(
     overlay: &std::sync::Arc<UiOverlay>,
     offers: &[&[UiTarget]],
 ) -> Vec<[u8; 4]> {
+    let mut scene = empty_overlay_scene(context);
+    for targets in offers {
+        scene
+            .set_ui_overlay(context.device(), context.submission(), overlay, targets)
+            .unwrap();
+    }
+    overlay_pixels(context, &scene)
+}
+
+fn empty_overlay_scene(context: &GpuContext) -> SceneGpu {
     let device = context.device();
     let pipelines = ScenePipelines::new(
         device,
         ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
     )
     .unwrap();
-    let mut scene = SceneGpu::empty(device, context.submission(), &pipelines).unwrap();
-    for targets in offers {
-        scene
-            .set_ui_overlay(device, context.submission(), overlay, targets)
-            .unwrap();
-    }
+    SceneGpu::empty(device, context.submission(), &pipelines).unwrap()
+}
+
+fn overlay_pixels(context: &GpuContext, scene: &SceneGpu) -> Vec<[u8; 4]> {
+    let device = context.device();
     let mut renderer = FrameRenderer::hdr(
         context,
         [SIDE, SIDE],
@@ -148,7 +157,7 @@ fn shown(
         None,
     )
     .unwrap();
-    renderer.prepare_scene_inputs(device, &scene);
+    renderer.prepare_scene_inputs(device, scene);
     renderer.overlay.prepare_depth(device, None, &frame());
     let mut target = OffscreenTarget::new(
         device,
@@ -269,6 +278,32 @@ fn stored(color_space: TextureColorSpace, texel: [u8; 4]) -> BTreeMap<u64, Scene
         }
         .with_sampler(sampler()),
     )])
+}
+
+#[test]
+fn overlay_republish_pixels_match_a_fresh_install() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let image = UiTexture::Image(1 << 40);
+    let first = overlay(image, &stored(TextureColorSpace::Linear, RED));
+    let second = overlay(image, &stored(TextureColorSpace::Linear, BLUE));
+    let mut second = (*second).clone();
+    let corners = second.quads[0].corners.as_mut().unwrap();
+    corners[1][0] = 2.;
+    corners[2][0] = 2.;
+    let second = std::sync::Arc::new(second);
+    let mut scene = empty_overlay_scene(&context);
+    scene
+        .set_ui_overlay(context.device(), context.submission(), &first, &[])
+        .unwrap();
+    assert_eq!(at(&overlay_pixels(&context, &scene), 3, 1), RED);
+    scene
+        .set_ui_overlay(context.device(), context.submission(), &second, &[])
+        .unwrap();
+    let republished = overlay_pixels(&context, &scene);
+    assert_eq!(at(&republished, 0, 1), BLUE);
+    assert_eq!(at(&republished, 3, 1), CLEAR);
+    assert_eq!(republished, shown(&context, &second, &[&[]]));
 }
 
 fn target_matches_stored(format: wgpu::TextureFormat, color_space: TextureColorSpace) {

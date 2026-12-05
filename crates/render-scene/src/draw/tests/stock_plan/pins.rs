@@ -5,7 +5,6 @@ pub(super) const FORWARD: &[Pin] = &[Pin {
     prefix: false,
     passes: &["Opaque#0 scene color:C / scene depth:C"],
     effects: &[],
-    operations: &[],
 }];
 
 pub(super) const REFLECTIONS: &[Pin] = &[Pin {
@@ -42,5 +41,4 @@ pub(super) const REFLECTIONS: &[Pin] = &[Pin {
         "ScreenSpaceAfterTransparent#0 scene color:L / ",
     ],
     effects: &["SSAO", "SSR"],
-    operations: &[],
 }];

@@ -291,6 +291,7 @@ fn orthographic_lens_preserves_size_at_different_depths_and_maps_clip_planes() {
             near_meters: 1.0,
             far_meters: 21.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: 200,
             height: 100,
@@ -354,6 +355,7 @@ fn orthographic_lens_rejects_invalid_volumes() {
                     target_millimeters: [0, 0, 0]
                 },
                 lens,
+                [0.0, 0.0, 1.0],
                 viewport(),
             ),
             Err(ViewError::InvalidOrthographicLens)

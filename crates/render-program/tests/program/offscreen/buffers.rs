@@ -10,12 +10,15 @@ use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, RendererId, ShaderId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::runtime::{
+    BoundResource, BufferHandle, DispatchRequest, ProgramRuntime,
+};
+use worldrunner_render_program::unity::module::StageKind;
 use worldrunner_render_program::unity::offscreen::MissingBufferDraws;
 use worldrunner_render_program::unity::offscreen::frame::{
     Attachment, Attachments, Clear, DrawList, DrawRaster, Instances, ListDraw, Material,
     OffscreenFrame, Record, Renderer,
 };
-use worldrunner_render_program::unity::runtime::BufferHandle;
 use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
 use worldrunner_render_program::unity::synthetic::shaders::{no_cull, variant};
 use worldrunner_render_program::unity::synthetic::{
@@ -24,7 +27,7 @@ use worldrunner_render_program::unity::synthetic::{
 use worldrunner_unity_serialized::shader_parameters::{ResourceKind, VariantParameters};
 
 use super::rig::{CLEAR, QUAD, Rig, pixel, quad, texture};
-use crate::common::Gpu;
+use crate::common::{Gpu, player_binding, same, stage};
 
 pub(super) const PROGRAM: ShaderId = ShaderId(1);
 pub(super) const TARGET: TextureId = TextureId(10);
@@ -460,4 +463,61 @@ fn an_item_of_no_instances_draws_nothing_and_the_items_around_it_still_draw() {
     assert!(operations.missing_buffer_draws().is_empty());
     let image = render(&mut rig, &frame);
     assert_cells(&image, [Some(THIRD), Some(THIRD), None]);
+}
+
+#[test]
+fn authored_draw_reads_a_buffer_before_dispatch_writes_the_same_buffer() {
+    let mut rig = Rig::new();
+    let buffer = colors(&mut rig, &[FIRST; 3]);
+    let frame = frame(
+        &mut rig,
+        reading("read", COLORS, VERTEX),
+        vec![with_buffer(buffer)],
+        vec![item(1, 3)],
+    );
+    let stage = stage(
+        "@group(0) @binding(0) var<storage, read_write> colors: array<vec4<f32>>;
+         @compute @workgroup_size(1) fn main() { colors[0] = vec4<f32>(0., 1., 0., 1.); }",
+        ("main", StageKind::Compute),
+        vec![same(0, 0)],
+        VariantParameters {
+            constant_buffers: vec![],
+            bindings: vec![player_binding(
+                PROPERTIES,
+                slot(0, 0, 0),
+                ResourceKind::Buffer,
+            )],
+        },
+    );
+    let program = ProgramRuntime::compute_program(&rig.runtime, &stage.neutral().unwrap()).unwrap();
+    let mut work = rig.build(&frame).unwrap();
+    work.dispatch(
+        &mut rig.runtime,
+        DispatchRequest {
+            program: &program,
+            bindings: &[BoundResource::buffer(0, 0, buffer)],
+            groups: [1, 1, 1],
+        },
+        0,
+    )
+    .expect("dispatch must be able to write the buffer already imported by the draw");
+    let output = work.read_runtime_buffer(&rig.runtime, buffer, 0).unwrap();
+    let image = work.read_back(TARGET, 0, 0).unwrap();
+    let encoder = rig.gpu.authority.begin(&rig.gpu.device).unwrap();
+    let submission = work
+        .admit(&encoder)
+        .unwrap()
+        .prepare_authored(encoder)
+        .unwrap()
+        .submit()
+        .unwrap();
+    assert_cells(&image.bytes(&rig.gpu.device), [Some(FIRST); 3]);
+    let mut expected = vec![[0., 1., 0., 1.]];
+    expected.extend([FIRST.map(|byte| f32::from(byte) / 255.); 2]);
+    let expected = expected
+        .into_iter()
+        .flatten()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    assert_eq!(output.resolve(submission).unwrap(), expected);
 }

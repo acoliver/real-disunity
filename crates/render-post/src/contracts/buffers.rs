@@ -96,6 +96,25 @@ impl ResourceRegistry {
         });
         Ok(key)
     }
+    pub fn upgrade_buffer_lifetime(
+        &mut self,
+        key: AllocationKey,
+        lifetime: ResourceLifetime,
+    ) -> Result<(), ContractError> {
+        let allocation = self
+            .buffers
+            .iter_mut()
+            .find(|entry| entry.key == key)
+            .ok_or(ContractError::StaleAllocation(key))?;
+        if allocation.lifetime == ResourceLifetime::ImportedReadOnly
+            && lifetime == ResourceLifetime::PersistentMutable
+        {
+            allocation.lifetime = lifetime;
+        } else if allocation.lifetime != lifetime {
+            return Err(ContractError::Identity(key));
+        }
+        Ok(())
+    }
     pub fn replace_buffer(
         &mut self,
         key: AllocationKey,

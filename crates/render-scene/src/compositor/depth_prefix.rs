@@ -125,7 +125,6 @@ impl StockDepthPrefix {
             entries: FrameEntries::Declared(&self.schedule.passes),
             views: &self.views,
             requested: &[],
-            operations: &[],
         }
     }
 
@@ -263,14 +262,12 @@ impl FrameRenderer {
         let mut passes = prefix.schedule.passes.clone();
         let mut views = prefix.views.clone();
         let mut requested = Vec::new();
-        let mut operations = Vec::new();
         let mut extra = None;
         self.plan_game_prefix(frame, &mut passes, &mut views)?;
         if let Some((declared, plan, features)) = contribution {
             passes.extend_from_slice(declared);
             views.extend_from_slice(plan.views);
             requested.extend_from_slice(plan.requested);
-            operations.extend_from_slice(plan.operations);
             extra = Some(features);
         }
         let mut geometry = match Self::prefix_geometry(gpu, pipelines, frame, prefix) {
@@ -308,7 +305,6 @@ impl FrameRenderer {
                 entries: FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &requested,
-                operations: &operations,
             },
             &mut features,
         )?;
@@ -409,7 +405,7 @@ impl FrameRenderer {
         features: &mut [BorrowedFeature<'_>],
     ) -> Result<(), FrameError> {
         #[cfg(test)]
-        super::plan_trace::record(true, &plan.entries.declared(), features, plan.operations);
+        super::plan_trace::record(true, &plan.entries.declared(), features);
         self.chain
             .encode_geometry_prefix(device, encoder, plan, features)
     }

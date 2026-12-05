@@ -29,7 +29,7 @@ mod gpu_tests;
 mod legacy_text_tests;
 #[cfg(test)]
 #[path = "screen_run_tests.rs"]
-mod screen_run_tests;
+pub(crate) mod screen_run_tests;
 #[cfg(test)]
 #[path = "retained_screen_tests.rs"]
 mod screen_tests;

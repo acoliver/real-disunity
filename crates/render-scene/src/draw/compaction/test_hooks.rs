@@ -4,7 +4,7 @@ use super::*;
 
 impl Compaction {
     /// Capacity in bytes of the committed view buffer.
-    pub fn committed_capacity(&self) -> u64 {
+    pub(crate) fn committed_capacity(&self) -> u64 {
         self.committed
             .borrow()
             .buffers

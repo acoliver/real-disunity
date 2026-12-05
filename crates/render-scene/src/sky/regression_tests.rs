@@ -144,7 +144,7 @@ fn regression_b3_billboard_is_translation_invariant() {
         .unwrap();
         let source = custom(atmosphere(0), mesh, vec![]);
         let baseline = render(&context, &source, 1.0);
-        let moved = SceneView::orthographic_with_up(
+        let moved = SceneView::orthographic(
             CameraPose {
                 eye_millimeters: [10_000, 10_000, 0],
                 target_millimeters: [10_000, 11_000, 0],

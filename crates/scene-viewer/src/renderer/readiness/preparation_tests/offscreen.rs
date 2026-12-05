@@ -71,7 +71,7 @@ fn assert_preparation_pending(
     serial: u64,
     capture_frame: u64,
 ) {
-    assert!(matches!(renderer.render_retained(host), Ok(false)));
+    assert!(matches!(renderer.render_retained(host), Ok(None)));
     // The new resident flushes its instances, then preparation uploads one terrain batch.
     assert_eq!(renderer.context.submission().submitted_serial(), serial + 2);
     assert_eq!(host.accepted_generation(), 2);

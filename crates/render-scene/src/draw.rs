@@ -362,6 +362,8 @@ pub struct SceneGpu {
     /// Whether a game feature draws the terrain surface; set by the renderer each frame.
     terrain_surface_replaced: Cell<bool>,
     pub(crate) overlay: Option<std::rc::Rc<overlay::OverlayGpu>>,
+    // Scene replacements can share buffers until one of the two scenes is dropped.
+    overlay_lineage: std::rc::Rc<()>,
     dynamic: crate::dynamic::DynamicGpu,
     player: programs::PlayerWork,
     unlit: crate::dynamic::UnlitRuntime,
@@ -491,6 +493,8 @@ impl SceneGpu {
             terrain,
             terrain_surface_replaced: Cell::new(false),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
+            overlay_lineage: previous
+                .map_or_else(Default::default, |gpu| gpu.overlay_lineage.clone()),
             dynamic: crate::dynamic::DynamicGpu::default(),
             player: programs::PlayerWork::default(),
             unlit: crate::dynamic::UnlitRuntime::default(),

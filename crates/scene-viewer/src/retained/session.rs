@@ -29,7 +29,8 @@ mod work_tests;
 use crate::renderer::{ExpectedPending, HostDispatch, OriginalGuard};
 use crate::{
     RetainedDriver, RetainedEvent, RetainedHost, RetainedInput, RetainedTick, ViewerError,
-    app::Content, renderer::Renderer,
+    app::Content,
+    renderer::{FrameOutput, Renderer},
 };
 use std::time::Instant;
 use winit::event::{DeviceEvent, DeviceId, MouseButton, Touch, TouchPhase, WindowEvent};
@@ -431,14 +432,14 @@ impl Content for Session<'_> {
                     renderer.render_retained_paired_delivery(&mut self.host, dispatch)?
                 }
             };
-            if !frame_drawn {
+            if frame_drawn.is_none() {
                 self.paired_original = original;
             }
             frame_drawn
         };
         #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
         let frame_drawn = renderer.render_retained(&mut self.host)?;
-        if frame_drawn {
+        if let Some(output) = frame_drawn {
             self.frame = renderer.submitted_frame();
             self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
@@ -451,8 +452,12 @@ impl Content for Session<'_> {
                 texture_tier: renderer.texture_tier(),
                 upload_staging: renderer.upload_staging(),
             });
-            self.notify(&RetainedEvent::Presented { frame: self.frame })
-                .map_err(ViewerError::Driver)?;
+            let frame = self.frame;
+            let event = match output {
+                FrameOutput::Presented => RetainedEvent::Presented { frame },
+                FrameOutput::Offscreen => RetainedEvent::RenderedOffscreen { frame },
+            };
+            self.notify(&event).map_err(ViewerError::Driver)?;
             self.frame += 1;
             self.pending = false;
         }

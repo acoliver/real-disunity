@@ -13,7 +13,7 @@ fn scene_adapters_share_raster_inverse_and_canonical_landmarks() {
     };
     let views = [
         SceneView::new(pose, camera(), viewport).unwrap(),
-        SceneView::orthographic_with_up(
+        SceneView::orthographic(
             pose,
             super::super::OrthographicLens {
                 vertical_half_extent_meters: 2.0,

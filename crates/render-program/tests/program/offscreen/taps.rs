@@ -41,7 +41,7 @@ fn run_tapped(rig: &mut Rig, frame: &OffscreenFrame, taps: &[usize]) -> Run {
     let authority = rig.gpu.authority.clone();
     let mut encoder = authority.begin(&rig.gpu.device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
-    admitted.encode(None, &mut encoder).unwrap();
+    admitted.encode_authored(&mut encoder).unwrap();
     encoder.finish().submit().unwrap();
     let device = rig.gpu.device.clone();
     let bytes = |image: Result<PendingImage, String>| image.map(|image| image.bytes(&device));

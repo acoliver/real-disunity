@@ -34,7 +34,7 @@ mod global_arrays;
 mod gpu;
 mod keep;
 mod keep_targets;
-mod kernels;
+pub(crate) mod kernels;
 mod light_data;
 mod light_data_gpu;
 mod lights_gpu;

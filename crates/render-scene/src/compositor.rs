@@ -716,7 +716,6 @@ impl FrameRenderer {
                     entries: authored.order(&schedule.passes),
                     views,
                     requested: &[],
-                    operations: &[],
                 },
                 &mut combined,
             )?;
@@ -761,7 +760,6 @@ impl FrameRenderer {
                 entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
-                operations: &[],
             },
             features,
         )?;

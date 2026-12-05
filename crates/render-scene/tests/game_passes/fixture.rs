@@ -203,7 +203,7 @@ pub fn view(size: [u32; 2]) -> SceneView {
 /// [`view`] from `height_millimeters` above the ground plane, which stays inside the 10 m far
 /// plane below 10 000: the ground plane's linear depth is the height in metres.
 pub fn view_from(height_millimeters: i64, size: [u32; 2]) -> SceneView {
-    SceneView::orthographic_with_up(
+    SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, 0, height_millimeters],
             target_millimeters: [0, 0, 0],

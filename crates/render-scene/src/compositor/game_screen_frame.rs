@@ -159,7 +159,6 @@ pub(super) fn encode_game_screen(
             entries: program.order(passes),
             views: &views,
             requested: &[],
-            operations: &[],
         },
         &mut [BorrowedFeature {
             declaration: pass.declaration.clone(),

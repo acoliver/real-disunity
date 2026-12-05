@@ -1,7 +1,7 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Disunity.Hosting;
-using Disunity.Native;
 
 /// <summary>One record of the frame's work, as the world's encoding carries it. <see cref="Tag"/> is the record's wire tag and
 /// <see cref="Line"/> a line of text that describes it. Tests read the fields of the kinds they record: camera renders (0),
@@ -10,6 +10,7 @@ using Disunity.Native;
 internal sealed class WorkRecord
 {
     public byte Tag { get; init; }
+    public ulong BatchList { get; init; }
     public string Line { get; init; } = "";
     /// <summary>A camera render's camera, as <c>slot.generation</c> of the world's component handle.</summary>
     public string Camera { get; init; } = "";
@@ -38,33 +39,15 @@ internal sealed class WorkRecord
 /// <summary>Reads the frame's offscreen work from the graphics snapshot, the way a host takes it, and describes each record as one
 /// line of text. The work list is the first field of the snapshot body, so this reads the header and that list and leaves the
 /// rest of the snapshot alone.</summary>
-internal static unsafe class CommandWireReader
+internal static partial class CommandWireReader
 {
-    /// <summary>The version of the snapshot encoding this reads; the work list starts the body from this version.</summary>
-    private const uint WireVersion = 29;
-
     /// <summary>Drains the world's offscreen work as one line per record, in call order. A drain also forgets the global writes the
     /// world noted for ordering, so a drain before a step leaves the globals that earlier steps set (and the world's load sent)
     /// out of the step's records.</summary>
     internal static string[] Take() => Work(DisunityHost.WorldHandle).Select(record => record.Line).ToArray();
 
-    /// <summary>Drains the world's offscreen work as records, in call order, through <c>disunity_graphics_snapshot</c>.</summary>
-    internal static WorkRecord[] Work(ulong world)
-    {
-        uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, null, 0, &length));
-        var bytes = new byte[length];
-        fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, pointer, length, &length));
-        var input = new Cursor(bytes);
-        var marker = Encoding.ASCII.GetString(bytes, 0, 4);
-        input.Skip(4);
-        var version = input.U32();
-        if (marker != "DGSN" || version != WireVersion)
-            throw new InvalidOperationException($"the snapshot has marker '{marker}' and version {version}, this reader reads DGSN version {WireVersion}");
-        input.Skip(4);
-        return input.List(() => Read(input)).ToArray();
-    }
+    /// <summary>Drains the world's offscreen work as records, in call order, through the sectioned snapshot reader.</summary>
+    internal static WorkRecord[] Work(ulong world) => Work(Snapshot(world));
 
     /// <summary>The name id of the record <see cref="TakeOrdered"/> appends to the work.</summary>
     private static readonly int MarkerId = UnityEngine.Shader.PropertyToID("_CommandWireReaderMarker");
@@ -91,9 +74,8 @@ internal static unsafe class CommandWireReader
     }
 
     /// <summary>Reads one record of the work list, whose tag is the first byte.</summary>
-    private static WorkRecord Read(Cursor input)
+    private static WorkRecord Read(byte tag, Cursor input)
     {
-        var tag = input.U8();
         return tag switch
         {
             0 => CameraRender(input),
@@ -190,46 +172,51 @@ internal static unsafe class CommandWireReader
             20 => $"Scissor rect={input.Floats(4)}",
             21 => "ScissorOff",
             22 => $"DepthBias bias={input.F32().ToString("R", CultureInfo.InvariantCulture)} slope={input.F32().ToString("R", CultureInfo.InvariantCulture)}",
-            23 => $"DrawMeshBatch mesh={input.U64()} material={input.U64()} submesh={input.U32()} pass={input.I32()} {Batch(input)}",
             var other => throw new InvalidOperationException($"no command has the tag {other}"),
         };
         return text;
     }
 
-    /// <summary>A batch draw's part after the mesh: the buffer window, the metadata words by name, the visible indexes and the pass tags.</summary>
-    private static string Batch(Cursor input)
-    {
-        var buffer = input.U64();
-        var window = $"{input.U64()}+{input.U64()}";
-        var metadata = string.Join(",", input.List(() => $"{input.Text()}={input.U32()}"));
-        var visible = string.Join(",", input.List(input.U32));
-        var tags = string.Join(",", input.List(input.Text));
-        var layer = input.U32();
-        _ = input.U64(); // The renderer list handle.
-        var split = input.U32();
-        var flags = input.U32();
-        return $"buffer={buffer} window={window} metadata=[{metadata}] visible=[{visible}] tags=[{tags}] layer={layer} split={split} flags={flags}";
-    }
-
     /// <summary>A mesh draw's instance count, written only when it is not the one instance of a plain draw.</summary>
     private static string Instances(uint count) => count == 1 ? "" : $" instances={count}";
 
-    private sealed class Cursor(byte[] bytes)
+    private sealed class Cursor(ReadOnlyMemory<byte> memory)
     {
+        private const uint MaximumCount = 1 << 22;
         private int _at;
 
-        public void Skip(int count) => _at += count;
-        public byte U8() => bytes[_at++];
+        public byte U8() => Take(1)[0];
         public bool Bool() => U8() == 1;
         public string Component() { U64(); var slot = U32(); return $"{slot}.{U32()}"; }
-        public uint U32() { var v = BitConverter.ToUInt32(bytes, _at); _at += 4; return v; }
-        public int I32() { var v = BitConverter.ToInt32(bytes, _at); _at += 4; return v; }
-        public ulong U64() { var v = BitConverter.ToUInt64(bytes, _at); _at += 8; return v; }
-        public float F32() { var v = BitConverter.ToSingle(bytes, _at); _at += 4; return v; }
+        public uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        public int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+        public ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
+        public float F32() => BitConverter.Int32BitsToSingle(I32());
         public float[] Raw(int n) => Enumerable.Range(0, n).Select(_ => F32()).ToArray();
         public string Floats(int n) => "(" + string.Join(" ", Enumerable.Range(0, n).Select(_ => F32().ToString("R", CultureInfo.InvariantCulture))) + ")";
-        public string Text() { var n = (int)U32(); var s = Encoding.UTF8.GetString(bytes, _at, n); _at += n; return s; }
-        public IEnumerable<T> List<T>(Func<T> read) { var n = (int)U32(); return Enumerable.Range(0, n).Select(_ => read()).ToList(); }
+        public string Text() => Encoding.UTF8.GetString(Take(Count()));
+        public string Tag() => Encoding.Latin1.GetString(Take(4));
+        public IEnumerable<T> List<T>(Func<T> read) => Enumerable.Range(0, Count()).Select(_ => read()).ToArray();
+        public void Finish()
+        {
+            if (_at != memory.Length) throw new SnapshotSectionException(SnapshotSectionError.TruncatedFrame, null, 0, "section payload has trailing bytes");
+        }
+
+        public int Count()
+        {
+            var count = U32();
+            if (count > MaximumCount || count > memory.Length - _at) throw new SnapshotSectionException(SnapshotSectionError.TruncatedFrame, null, count, "section count exceeds the fixture limit");
+            return (int)count;
+        }
+
+        private ReadOnlySpan<byte> Take(int count)
+        {
+            if (count < 0 || count > memory.Length - _at)
+                throw new SnapshotSectionException(SnapshotSectionError.TruncatedFrame, null, 0, "section read exceeds its bounded payload");
+            var bytes = memory.Span.Slice(_at, count);
+            _at += count;
+            return bytes;
+        }
         public string RendererList() => U8() switch
         {
             0 => DrawList(),

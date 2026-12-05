@@ -6,6 +6,7 @@ using Disunity.Hosting;
 if (args is ["graphics-snapshot-sections"])
 {
     GraphicsSnapshotSectionTests.Run();
+    GraphicsSnapshotWorkTests.Run();
     return;
 }
 

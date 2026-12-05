@@ -1,0 +1,1 @@
+field!(b"GLOB", global);

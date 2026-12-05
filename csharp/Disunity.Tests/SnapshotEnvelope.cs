@@ -10,6 +10,8 @@ internal enum SnapshotSectionError
     MissingSection,
     UnsupportedSectionVersion,
     UnsupportedRequiredSection,
+    ColumnCountMismatch,
+    InvalidSectionRow,
 }
 
 internal sealed class SnapshotSectionException(
@@ -66,10 +68,10 @@ internal sealed class SnapshotEnvelope
         var offset = 0;
         while (offset < body.Length)
         {
-            if (body.Length - offset < SectionHeaderBytes)
+            if (sections.Count >= 1024 || body.Length - offset < SectionHeaderBytes)
                 throw Error(SnapshotSectionError.TruncatedFrame, null, "section header exceeds the snapshot body");
             var header = body.Span.Slice(offset, SectionHeaderBytes);
-            var tag = Encoding.ASCII.GetString(header[..4]);
+            var tag = Encoding.Latin1.GetString(header[..4]);
             var version = BinaryPrimitives.ReadUInt16LittleEndian(header.Slice(4, 2));
             var length = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(6, 4));
             offset += SectionHeaderBytes;

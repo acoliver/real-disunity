@@ -70,6 +70,31 @@ fn snapshot(world: u64) -> GraphicsSnapshot {
     snapshot_wire::decode(&bytes).unwrap()
 }
 
+fn section_tags(bytes: &[u8]) -> Vec<[u8; 4]> {
+    assert_eq!(&bytes[..4], b"DGSN");
+    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 30);
+    let mut cursor = 12;
+    let mut tags = Vec::new();
+    while cursor < bytes.len() {
+        let tag = bytes[cursor..cursor + 4].try_into().unwrap();
+        let length =
+            u32::from_le_bytes(bytes[cursor + 6..cursor + 10].try_into().unwrap()) as usize;
+        tags.push(tag);
+        cursor += 10 + length;
+    }
+    tags
+}
+
+fn assert_core_sections(bytes: &[u8]) {
+    let tags = section_tags(bytes);
+    for tag in [
+        *b"WORK", *b"SHDR", *b"MATL", *b"RTEX", *b"GLOB", *b"ENVR", *b"CAMR", *b"LGHT", *b"REND",
+        *b"SETS", *b"CNVS", *b"CSHD", *b"CBUF",
+    ] {
+        assert!(tags.contains(&tag), "missing section {tag:?}");
+    }
+}
+
 fn passes(snapshot: &GraphicsSnapshot) -> Vec<i32> {
     snapshot
         .work
@@ -96,6 +121,7 @@ fn a_size_query_then_a_copy_returns_the_records_once() {
     let (result, bytes, written) = copy(world, first);
     assert_eq!((result.code, written), (0, first));
     let taken = snapshot_wire::decode(&bytes).unwrap();
+    assert_core_sections(&bytes);
     assert_eq!(passes(&taken), [1, -1]);
     assert_eq!(taken.render_textures.len(), 1);
     assert!(
@@ -109,6 +135,8 @@ fn a_world_without_work_has_a_snapshot_with_no_records_that_lists_its_render_tex
     let world = new_world();
     render_texture(world);
     let idle = snapshot(world);
+    let idle_bytes = copy(world, query(world)).1;
+    assert_core_sections(&idle_bytes);
     assert_eq!(
         GraphicsSnapshot {
             render_textures: Default::default(),

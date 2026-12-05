@@ -179,24 +179,27 @@ impl Streaming {
                 .add(&old_resident.scene_mut().take_statistics());
             self.retired.push_back((serial, old_resident));
             self.tiers.chosen = chosen;
-        } else {
-            self.apply_in_place(context, resident, presentation, front)?;
+        } else if self.apply_in_place(context, resident, presentation, front)?
+            == super::retained::UiPublication::Deferred
+        {
+            return Ok(());
         }
         host.publish_pick_front();
         Ok(())
     }
 
     /// Applies an update that edits the resident scene in place rather than replacing it.
+    /// A UI update whose stream planes are all still held is deferred and stays queued.
     fn apply_in_place(
         &mut self,
         context: &super::GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
         front: &mut crate::retained::readiness::Preparation,
-    ) -> Result<(), ViewerError> {
+    ) -> Result<super::retained::UiPublication, ViewerError> {
         super::retained::preflight_preparation(presentation, front)?;
         if let crate::RetainedUpdate::Ui(overlay) = &front.update {
-            self.ui.stage(context, resident, presentation, overlay)?;
+            return self.ui.stage(context, resident, presentation, overlay);
         } else if let crate::RetainedUpdate::World(frame) = &front.update {
             super::retained::apply_world(context, resident, frame)?;
         } else if let crate::RetainedUpdate::Decal(update) = &front.update {
@@ -211,7 +214,7 @@ impl Streaming {
                 super::retained::configure_effects(context, resident, presentation, &effects)?;
             }
         }
-        Ok(())
+        Ok(super::retained::UiPublication::Applied)
     }
     fn advance_preparation(
         &mut self,

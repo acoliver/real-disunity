@@ -16,6 +16,15 @@ thread_local! {
     static COMPLETED_UPLOAD_QUEUES: RefCell<Option<Vec<wgpu::Queue>>> = const { RefCell::new(None) };
 }
 
+#[cfg(feature = "test-support")]
+/// Retains the installed UI overlay and its stream-plane references for viewer tests.
+pub fn retain_ui_overlay_snapshot(scene: &crate::draw::SceneGpu) -> Option<std::rc::Rc<dyn Any>> {
+    scene
+        .overlay
+        .clone()
+        .map(|overlay| overlay as std::rc::Rc<dyn Any>)
+}
+
 /// Serializes scene queue ownership, including fixture teardown and dedicated devices.
 ///
 /// Acquire once at the beginning of each GPU test, before creating any contexts.

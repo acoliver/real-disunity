@@ -63,6 +63,50 @@ pub struct UiImage {
     pub id: UiImageId,
     pub size: UVec2,
 }
+pub enum UiImageSource<'a> {
+    Static(UiImage),
+    Stream(&'a super::super::UiStreamFrame),
+}
+
+impl From<UiImage> for UiImageSource<'_> {
+    fn from(image: UiImage) -> Self {
+        Self::Static(image)
+    }
+}
+
+impl<'a> From<&'a super::super::UiStreamFrame> for UiImageSource<'a> {
+    fn from(frame: &'a super::super::UiStreamFrame) -> Self {
+        Self::Stream(frame)
+    }
+}
+
+impl UiImageSource<'_> {
+    pub(super) fn size(&self) -> UVec2 {
+        match self {
+            Self::Static(image) => image.size,
+            Self::Stream(frame) => frame.size(),
+        }
+    }
+
+    pub(super) fn source(&self, source: Option<UiRect>) -> Result<UiRect, UiError> {
+        let size = self.size();
+        let extent = size.as_vec2();
+        let source = source.unwrap_or(UiRect {
+            origin: Vec2::ZERO,
+            size: extent,
+        });
+        source.validate().map_err(|_| UiError::InvalidImage)?;
+        if size.min_element() == 0
+            || source.empty()
+            || source.origin.min_element() < 0.
+            || (source.origin + source.size).cmpgt(extent).any()
+        {
+            return Err(UiError::InvalidImage);
+        }
+        Ok(source)
+    }
+}
+
 impl UiImage {
     pub fn new(id: UiImageId, size: UVec2) -> Result<Self, UiError> {
         if size.min_element() == 0 {
@@ -71,20 +115,7 @@ impl UiImage {
         Ok(Self { id, size })
     }
     pub(super) fn source(self, source: Option<UiRect>) -> Result<UiRect, UiError> {
-        let extent = self.size.as_vec2();
-        let source = source.unwrap_or(UiRect {
-            origin: Vec2::ZERO,
-            size: extent,
-        });
-        source.validate().map_err(|_| UiError::InvalidImage)?;
-        if self.size.min_element() == 0
-            || source.empty()
-            || source.origin.min_element() < 0.
-            || (source.origin + source.size).cmpgt(extent).any()
-        {
-            return Err(UiError::InvalidImage);
-        }
-        Ok(source)
+        UiImageSource::Static(self).source(source)
     }
 }
 

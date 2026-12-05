@@ -580,6 +580,22 @@ impl ConfiguredFrameRenderer {
         context: &GpuContext,
         settings: RendererConfiguration,
     ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, None)
+    }
+    pub fn reconfigure_guarded(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        guard: &worldrunner_render_gpu::submission::ConfigurationGuard,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, Some(guard))
+    }
+    fn reconfigure_inner(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        guard: Option<&worldrunner_render_gpu::submission::ConfigurationGuard>,
+    ) -> Result<(), ConfigurationError<PostError>> {
         // Contexts pair one device with one authority; wgpu IDs may repeat across instances.
         if !self.state.uses_authority(context.submission()) {
             return Err(ConfigurationError::ForeignDevice);
@@ -614,29 +630,35 @@ impl ConfiguredFrameRenderer {
         let water = previous.water.clone();
         let environment_conventions = previous.environment_conventions;
         let reflection = previous.ssr.as_ref().map(ReflectionInputs::new);
-        self.state
-            .replace(&context.device().limits(), allocations, || {
-                let carried = Carried {
-                    history: history_bank,
-                    timing: Some(timing),
-                    game: game.as_deref(),
-                };
-                let mut next = allocate(context, &settings, carried)?;
-                retain_water_inputs(&mut next, water.as_ref());
-                retain_reflection_inputs(context.device(), &mut next, reflection.as_ref());
-                next.retain_environment_conventions(environment_conventions);
-                next.plan_cache = plan_cache;
-                next.post_time = post_time;
-                next.exposure_reset = reset;
-                next.temporal = temporal;
-                install_jitter(&mut next, &settings)?;
-                next.reset_temporal_history();
-                next.elapsed_seconds = elapsed;
-                next.animation_time = animation_time;
-                next.selected_time = selected_time;
-                next.frame_delta = delta;
-                Ok(next)
-            })?;
+        let allocate = || {
+            let carried = Carried {
+                history: history_bank,
+                timing: Some(timing),
+                game: game.as_deref(),
+            };
+            let mut next = allocate(context, &settings, carried)?;
+            retain_water_inputs(&mut next, water.as_ref());
+            retain_reflection_inputs(context.device(), &mut next, reflection.as_ref());
+            next.retain_environment_conventions(environment_conventions);
+            next.plan_cache = plan_cache;
+            next.post_time = post_time;
+            next.exposure_reset = reset;
+            next.temporal = temporal;
+            install_jitter(&mut next, &settings)?;
+            next.reset_temporal_history();
+            next.elapsed_seconds = elapsed;
+            next.animation_time = animation_time;
+            next.selected_time = selected_time;
+            next.frame_delta = delta;
+            Ok(next)
+        };
+        if let Some(guard) = guard {
+            self.state
+                .replace_guarded(guard, &context.device().limits(), allocations, allocate)?;
+        } else {
+            self.state
+                .replace(&context.device().limits(), allocations, allocate)?;
+        }
         self.history = history(self.state.current());
         self.settings = settings;
         Ok(())

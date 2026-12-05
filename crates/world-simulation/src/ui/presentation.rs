@@ -3,7 +3,7 @@ use super::contribution::UiRenderPlan;
 pub use super::distance::{UiDistanceMode, UiDistanceStyle, validate_distance_mapping};
 pub use super::layers::{UiLayers, UiRefused, UiRun, UiSpan};
 pub use super::material::UiMaterial;
-use super::{UiExtraUv, UiTexture};
+use super::{UiExtraUv, UiStreamFrame, UiStreamFrameKey, UiStreamImageId, UiTexture};
 use crate::presentation::CoverageTexture;
 use crate::{ComponentHandle, ObjectHandle};
 use std::collections::BTreeMap;
@@ -16,6 +16,8 @@ pub enum UiDrawKind {
     BackBuffer(UiBlur),
     /// Further nine-slice mask quads sampling the same capture.
     BackBufferSlice,
+    /// A validated immutable frame snapshot owned by `UiPresentation::streams`.
+    StreamImage(UiStreamFrameKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +88,16 @@ impl UiDraw {
         if let UiDrawKind::BackBuffer(blur) = self.kind {
             blur.validate()?;
         }
+        if matches!(self.kind, UiDrawKind::StreamImage(_))
+            && (self.texture.is_some()
+                || self.material.is_some()
+                || self.canvas_camera.is_some()
+                || self.triangle_uv.is_some()
+                || self.depth_test
+                || self.distance_field.is_some())
+        {
+            return Err(super::UiError::InvalidImage);
+        }
         if matches!(
             self.kind,
             UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
@@ -125,6 +137,7 @@ impl UiDraw {
 pub struct UiPresentation {
     pub draws: Vec<UiDraw>,
     pub coverage: BTreeMap<u64, CoverageTexture>,
+    pub streams: BTreeMap<UiStreamImageId, UiStreamFrame>,
     /// The shader name of each material a draw names. The ABI carries material identities only,
     /// so the host that reads the draws looks the names up; a plan built in process has none.
     pub shaders: BTreeMap<UiMaterial, String>,
@@ -133,9 +146,42 @@ pub struct UiPresentation {
 type CanvasCameras = BTreeMap<ObjectHandle, ComponentHandle>;
 
 impl UiPresentation {
+    pub fn validate_streams(&self) -> Result<(), super::UiError> {
+        let mut referenced = std::collections::BTreeSet::new();
+        for draw in &self.draws {
+            let UiDrawKind::StreamImage(key) = draw.kind else {
+                continue;
+            };
+            draw.validate()?;
+            let frame = self
+                .streams
+                .get(&key.id)
+                .ok_or(super::UiError::MissingStreamFrame)?;
+            if frame.key() != key {
+                return Err(super::UiError::MissingStreamFrame);
+            }
+            referenced.insert(key.id);
+        }
+        if referenced.len() != self.streams.len() {
+            return Err(super::UiError::MissingStreamFrame);
+        }
+        Ok(())
+    }
+
     /// Adds a detached contribution, remapping text coverage identities without changing
     /// graphic image identities. Vertex limits apply to the combined frame, atomically.
     pub fn append(&mut self, mut other: Self) -> Result<(), super::UiError> {
+        self.validate_streams()?;
+        other.validate_streams()?;
+        for (id, incoming) in &other.streams {
+            if self
+                .streams
+                .get(id)
+                .is_some_and(|current| current != incoming)
+            {
+                return Err(super::UiError::ConflictingStreamFrame);
+            }
+        }
         let vertices: usize = self
             .draws
             .iter()
@@ -180,6 +226,7 @@ impl UiPresentation {
                 .into_iter()
                 .map(|(id, texture)| (id + offset, texture)),
         );
+        self.streams.extend(other.streams);
         self.shaders.extend(other.shaders);
         self.draws.extend(other.draws);
         Ok(())

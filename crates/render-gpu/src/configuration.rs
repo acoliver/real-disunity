@@ -563,6 +563,7 @@ impl<T> Configuration<T> {
         let guard = self.authority.try_replacement()?;
         self.replace_guarded(&guard, limits, allocations, None, allocate)
     }
+    /// `policy`, when given, becomes the budget policy of this configuration with the replacement.
     pub fn replace_guarded<E>(
         &mut self,
         guard: &ConfigurationGuard,

@@ -115,7 +115,6 @@ impl Renderer {
     pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
         loop {
             let queued = host.readiness.queue.len();
-            let published = host.readiness.published;
             self.streaming.publish(
                 &self.context,
                 &mut self.resident,
@@ -123,9 +122,6 @@ impl Renderer {
                 host,
                 self.viewport,
             )?;
-            if published != host.readiness.published && host.game_screen.is_none() {
-                self.game_screen.offer(None);
-            }
             self.streaming.shadow_policy = host.readiness.shadow_policy;
             if host.readiness.queue.len() == queued {
                 return Ok(());

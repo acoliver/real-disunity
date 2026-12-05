@@ -17,6 +17,8 @@ impl AllocationReservation {
 
 impl<T> Configuration<T> {
     /// Admits storage without replacing the current value or changing its generation.
+    /// With `pending_policy`, admission is checked against the budget a pending replacement will
+    /// install, and the current budget is left unchanged until that replacement is exchanged.
     pub fn reserve<E>(
         &mut self,
         limits: &wgpu::Limits,

@@ -83,6 +83,9 @@ pub enum OffscreenError {
     UnknownTexture(TextureId),
     #[error("{0} is not in the frame")]
     Unknown(String),
+    /// A complete reason, rather than the name of a missing resource.
+    #[error("{0}")]
+    Refused(String),
     #[error("mesh {0:?} is not registered")]
     UnknownMesh(MeshId),
     #[error("texture {0:?} is not a render texture of the frame, so it cannot be written")]

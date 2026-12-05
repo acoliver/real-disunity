@@ -412,6 +412,7 @@ fn check_live_and_capture_refusal(kind: &str, reason: &str) {
         let error = outcome
             .expect_err("both modes must stop at the refused frame")
             .to_string();
+        assert!(!error.ends_with(" is not in the frame"), "{error}");
         assert!(error.contains("frame 1: frame refused"), "{error}");
         assert!(
             error.contains(reason) && error.contains("camera"),

@@ -478,7 +478,7 @@ impl OffscreenHost {
         adapted.report.phases.adapt = started.elapsed();
         if let Some(error) = adapted.ui_error.take() {
             self.release_frame_buffers();
-            let error = OffscreenError::Unknown(error);
+            let error = OffscreenError::Refused(error);
             self.note(
                 ("frame", live_before),
                 &adapted.report,
@@ -578,7 +578,7 @@ impl OffscreenHost {
         adapted.report.reclaimed.add(reclaimed);
         adapted.report.phases.adapt = started.elapsed();
         let result = match adapted.ui_error.take() {
-            Some(error) => Err(OffscreenError::Unknown(error).into()),
+            Some(error) => Err(OffscreenError::Refused(error).into()),
             None => self.run(snapshot, &mut adapted, &mut buffers),
         };
         let error = result.as_ref().err().map(ToString::to_string);

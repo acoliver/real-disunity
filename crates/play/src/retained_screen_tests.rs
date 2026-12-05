@@ -341,8 +341,8 @@ fn selected_authored_lighting_draw_is_refused_before_capture() {
         Err(PlayError::Invalid(reason)) => assert_eq!(
             reason,
             concat!(
-                "driver failed: terminal offscreen frame refused: Refusal { ",
-                "error: Unknown(\"terminal writer has no verified clear/copy ancestry\"), record: None }"
+                "driver failed: frame 0: frame refused by the GPU: ",
+                "terminal writer has no verified clear/copy ancestry"
             )
         ),
         Err(error) => panic!("expected the selected build's ancestry refusal, got {error}"),

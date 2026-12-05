@@ -502,7 +502,7 @@ pub fn build(
             adapted.report.phases.build += started.elapsed();
             let operations = rebuilt?;
             if snapshot_copy_count(&adapted.frame) != copies {
-                return Err(OffscreenError::Unknown(
+                return Err(OffscreenError::Refused(
                     "a drained camera list's texture snapshot could not be recorded".into(),
                 ));
             }

@@ -8,7 +8,9 @@ use worldrunner_render_post::{AttachmentView, ResourceRef};
 use worldrunner_world_simulation::presentation::extraction::{
     WorldRenderPlan, append_ui, extract_world,
 };
-use worldrunner_world_simulation::presentation::{Camera, CoverageTexture, Sprite, SpriteRenderer};
+use worldrunner_world_simulation::presentation::{
+    Camera, CoverageTexture, Sprite, SpritePlacement, SpriteRenderer,
+};
 use worldrunner_world_simulation::ui::UiLayout;
 use worldrunner_world_simulation::ui::contribution::{
     UiGlyphQuad, UiRenderPlan, UiTextContribution,
@@ -54,6 +56,7 @@ pub(super) fn sprite_frame() -> WorldSceneContribution {
                     texture: 42,
                     rect: [0., 0., 1., 1.],
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                     pivot: [0.5, 0.5],
                     pixels_per_unit: 0.5,
                 }),

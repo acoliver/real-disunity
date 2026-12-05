@@ -30,6 +30,7 @@ mod renderer_lists;
 mod slab;
 pub mod snapshot;
 pub mod snapshot_wire;
+mod sprite_view;
 
 pub use crate::ui_geometry::{
     GeometryQuad, GeometryQuads, MAX_UI_INDICES, MAX_UI_VERTICES, UiExtraUv, UiGeometry, UiVertex,

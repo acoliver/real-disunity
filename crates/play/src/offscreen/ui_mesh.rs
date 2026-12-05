@@ -1,4 +1,4 @@
-//! Mesh channel packing for authored UI shaders; inputs use the native UV convention.
+//! Mesh channel packing for authored generated geometry; inputs use the native UV convention.
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
@@ -75,14 +75,14 @@ impl UiVertices {
     }
 }
 
-pub(super) fn canvas_generation(geometry: &UiGeometry, tint: [f32; 4]) -> u64 {
+pub(super) fn generated_generation(geometry: &UiGeometry, tint: [f32; 4]) -> u64 {
     let mut hash = DefaultHasher::new();
     geometry.fingerprint().hash(&mut hash);
     tint.map(f32::to_bits).hash(&mut hash);
     hash.finish().max(1)
 }
 
-pub(super) fn canvas_channels(
+pub(super) fn generated_channels(
     geometry: &UiGeometry,
     tint: [f32; 4],
     generation: u64,
@@ -94,7 +94,7 @@ pub(super) fn canvas_channels(
         vertices.normals.extend(v.normal);
     }
     let indices = geometry.indices().to_vec();
-    let count = u32::try_from(indices.len()).expect("validated canvas index limit");
+    let count = u32::try_from(indices.len()).expect("validated geometry index limit");
     vertices.finish(
         generation,
         indices,

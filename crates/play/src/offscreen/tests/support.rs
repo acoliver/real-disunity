@@ -187,13 +187,13 @@ pub fn available(snapshot: &GraphicsSnapshot, passes: usize, textures: &[u64]) -
                 )
             })
             .collect(),
-        canvas_meshes: BTreeMap::new(),
+        generated_meshes: BTreeMap::new(),
         meshes: snapshot
             .renderers
             .iter()
             .filter_map(|r| match r.mesh {
                 worldrunner_world_simulation::graphics::RendererMesh::Asset(id) => Some(id),
-                worldrunner_world_simulation::graphics::RendererMesh::Canvas { .. } => None,
+                worldrunner_world_simulation::graphics::RendererMesh::Generated { .. } => None,
             })
             .collect(),
         textures: textures.iter().copied().collect::<BTreeSet<_>>(),

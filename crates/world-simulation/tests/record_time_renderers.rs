@@ -79,7 +79,7 @@ fn drawn_by(snapshot: &GraphicsSnapshot, record: usize) -> Option<Vec<u64>> {
         .iter()
         .map(|&index| match snapshot.renderers[index as usize].mesh {
             RendererMesh::Asset(mesh) => mesh,
-            RendererMesh::Canvas { .. } => panic!("fixture contains only stored meshes"),
+            RendererMesh::Generated { .. } => panic!("fixture contains only stored meshes"),
         })
         .collect();
     meshes.sort_unstable();
@@ -691,3 +691,6 @@ fn a_set_naming_a_renderer_the_snapshot_does_not_list_is_refused_on_decode() {
         Err(WireError::RendererOutOfRange(u32::MAX))
     );
 }
+
+#[path = "record_time_renderers/sprites.rs"]
+mod sprites;

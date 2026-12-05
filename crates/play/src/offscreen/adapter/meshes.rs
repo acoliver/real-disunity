@@ -11,34 +11,34 @@ use super::super::assets::{Assets, MeshError, mesh_of};
 use super::super::bounds::Bounds;
 use super::super::frame::{Available, Report};
 use super::super::ids;
-use super::super::ui_mesh::{canvas_channels, canvas_generation};
+use super::super::ui_mesh::{generated_channels, generated_generation};
 use super::{OffscreenAdapter, Settling, Stored};
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
 };
 
-pub(super) struct CanvasIds {
+pub(super) struct GeneratedIds {
     by_component: BTreeMap<ComponentHandle, u64>,
     next: u64,
 }
 
-impl Default for CanvasIds {
+impl Default for GeneratedIds {
     fn default() -> Self {
         Self {
             by_component: BTreeMap::new(),
-            next: ids::CANVAS_MESH_START,
+            next: ids::GENERATED_MESH_START,
         }
     }
 }
 
-impl CanvasIds {
+impl GeneratedIds {
     fn get_or_assign(&mut self, component: ComponentHandle) -> Option<u64> {
         use std::collections::btree_map::Entry;
         match self.by_component.entry(component) {
             Entry::Occupied(held) => Some(*held.get()),
             Entry::Vacant(slot) => {
-                let identity = ids::canvas_mesh_id(self.next)?;
+                let identity = ids::generated_mesh_id(self.next)?;
                 self.next = identity.checked_add(1)?;
                 Some(*slot.insert(identity))
             }
@@ -52,14 +52,14 @@ impl CanvasIds {
 }
 
 #[derive(Clone, Copy)]
-struct CanvasSource<'a> {
+struct GeneratedSource<'a> {
     geometry: &'a UiGeometry,
     tint: [f32; 4],
 }
 
 pub(super) struct NamedMeshes<'a> {
     pub(super) ids: BTreeSet<u64>,
-    canvases: BTreeMap<u64, CanvasSource<'a>>,
+    generated: BTreeMap<u64, GeneratedSource<'a>>,
 }
 
 /// What uploading a mesh the engine stored came to.
@@ -84,32 +84,32 @@ impl OffscreenAdapter {
         available: &mut Available,
         notes: &mut Report,
     ) -> NamedMeshes<'a> {
-        self.canvas_ids.retain_uploaded(&self.meshes);
+        self.generated_ids.retain_uploaded(&self.meshes);
         let mut named = NamedMeshes {
             ids: BTreeSet::new(),
-            canvases: BTreeMap::new(),
+            generated: BTreeMap::new(),
         };
         for renderer in &snapshot.renderers {
             match &renderer.mesh {
                 RendererMesh::Asset(mesh) => named.add_asset(*mesh, notes),
-                RendererMesh::Canvas {
+                RendererMesh::Generated {
                     component,
                     geometry,
                     tint,
                     ..
                 } => {
-                    if let Some(identity) = self.canvas_ids.get_or_assign(*component) {
-                        available.canvas_meshes.insert(*component, identity);
+                    if let Some(identity) = self.generated_ids.get_or_assign(*component) {
+                        available.generated_meshes.insert(*component, identity);
                         named.ids.insert(identity);
-                        named.canvases.insert(
+                        named.generated.insert(
                             identity,
-                            CanvasSource {
+                            GeneratedSource {
                                 geometry,
                                 tint: *tint,
                             },
                         );
                     } else {
-                        notes.count("mesh:CanvasIdExhausted");
+                        notes.count("mesh:GeneratedIdExhausted");
                     }
                 }
             }
@@ -135,8 +135,8 @@ impl OffscreenAdapter {
     ) {
         for identity in named.ids {
             let known = self.meshes.get(&identity).map_or(0, |held| held.generation);
-            let canvas = named.canvases.get(&identity);
-            let stored = if let Some(source) = canvas {
+            let generated = named.generated.get(&identity);
+            let stored = if let Some(source) = generated {
                 source.changed_mesh(known)
             } else {
                 let Ok(stored) = assets.mesh(identity, known) else {
@@ -147,8 +147,8 @@ impl OffscreenAdapter {
             };
             let Some(stored) = stored else { continue };
             let upload = self.upload_mesh(identity, &stored, (state, runtime), notes, settling);
-            if canvas.is_some() && matches!(upload, MeshUpload::Held { .. }) {
-                notes.note_many("canvas mesh uploads", 1);
+            if generated.is_some() && matches!(upload, MeshUpload::Held { .. }) {
+                notes.note_many("generated mesh uploads", 1);
             }
             self.note_mesh(identity, stored.generation, upload, (state, runtime));
         }
@@ -258,7 +258,7 @@ impl OffscreenAdapter {
 
 impl NamedMeshes<'_> {
     fn add_asset(&mut self, mesh: u64, notes: &mut Report) {
-        if let Some(mesh) = ids::non_canvas_mesh(mesh) {
+        if let Some(mesh) = ids::asset_mesh_id(mesh) {
             self.ids.insert(mesh);
         } else {
             notes.count("mesh:ReservedCanvasId");
@@ -266,9 +266,9 @@ impl NamedMeshes<'_> {
     }
 }
 
-impl CanvasSource<'_> {
+impl GeneratedSource<'_> {
     fn changed_mesh(self, known: u64) -> Option<MeshChannels> {
-        let generation = canvas_generation(self.geometry, self.tint);
-        (generation != known).then(|| canvas_channels(self.geometry, self.tint, generation))
+        let generation = generated_generation(self.geometry, self.tint);
+        (generation != known).then(|| generated_channels(self.geometry, self.tint, generation))
     }
 }

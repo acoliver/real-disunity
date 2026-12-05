@@ -286,7 +286,7 @@ fn assert_view(frame: &GraphicsSnapshot, draw: ComponentHandle, mat: MaterialId)
     assert_eq!(decode(&encode(frame).unwrap()).unwrap(), *frame);
 
     for snapshot in [frame.clone(), decode(&encode(frame).unwrap()).unwrap()] {
-        let RendererMesh::Canvas {
+        let RendererMesh::Generated {
             component,
             geometry: data,
             tint,

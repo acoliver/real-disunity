@@ -227,7 +227,7 @@ fn world_canvas_lists_bounds_sorting_clip_and_cache() {
         held.block.values.get("_ClipRect"),
         Some(&PropertyValue::Vector(CLIP))
     );
-    assert_eq!(first.report.notes["canvas mesh uploads"], 1);
+    assert_eq!(first.report.notes["generated mesh uploads"], 1);
 
     check_sort_ties_and_reuse(&mut room, original, canvas_mesh);
     check_geometry_edits(&mut room, &mut world, leaf, canvas_mesh);
@@ -259,7 +259,7 @@ fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas
         !higher_layer
             .report
             .notes
-            .contains_key("canvas mesh uploads")
+            .contains_key("generated mesh uploads")
     );
 }
 
@@ -284,7 +284,7 @@ fn check_geometry_edits(
             revised
                 .report
                 .notes
-                .get("canvas mesh uploads")
+                .get("generated mesh uploads")
                 .copied()
                 .unwrap_or(0),
             wanted_uploads
@@ -294,12 +294,12 @@ fn check_geometry_edits(
 
 #[test]
 fn world_canvas_packs_native_channels_and_index_order() {
-    use super::super::ui_mesh::{canvas_channels, canvas_generation};
+    use super::super::ui_mesh::{generated_channels, generated_generation};
     use worldrunner_disunity_runtime::MeshRange;
 
     let geometry = geometry(8.);
     let tint = [1., 0.5, 1., 0.25];
-    let packed = canvas_channels(&geometry, tint, canvas_generation(&geometry, tint));
+    let packed = generated_channels(&geometry, tint, generated_generation(&geometry, tint));
     assert_eq!(packed.vertex_count, 3);
     assert_eq!(packed.indices, [2, 0, 1]);
     assert_eq!(

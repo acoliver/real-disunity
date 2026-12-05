@@ -54,7 +54,7 @@ pub struct OffscreenAdapter {
     settings: Settings,
     shaders: BTreeMap<WorldShaderId, (ShaderSource, ShaderInfo)>,
     meshes: BTreeMap<u64, Stored>,
-    canvas_ids: meshes::CanvasIds,
+    generated_ids: meshes::GeneratedIds,
     /// The box of each uploaded mesh's vertices.
     bounds: BTreeMap<u64, Bounds>,
     /// The index count of each sub-mesh of each uploaded mesh, by range number.
@@ -106,7 +106,7 @@ impl OffscreenAdapter {
             settings,
             shaders: BTreeMap::new(),
             meshes: BTreeMap::new(),
-            canvas_ids: meshes::CanvasIds::default(),
+            generated_ids: meshes::GeneratedIds::default(),
             bounds: BTreeMap::new(),
             sub_meshes: BTreeMap::new(),
             textures: BTreeMap::new(),
@@ -211,7 +211,7 @@ impl OffscreenAdapter {
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes.ids, &wanted);
         self.register_meshes(meshes, assets, (state, runtime), &mut notes, settling);
-        self.canvas_ids.retain_uploaded(&self.meshes);
+        self.generated_ids.retain_uploaded(&self.meshes);
         self.register_defaults(state, runtime, &mut notes);
         self.register_textures(&wanted, assets, (state, runtime), &mut notes, settling);
         self.available_assets(&mut available, &wanted);

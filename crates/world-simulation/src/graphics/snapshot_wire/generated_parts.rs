@@ -1,4 +1,4 @@
-//! Indexed `CanvasRenderer` payloads, shared by all renderer sets that name the view.
+//! Indexed generated renderer payloads, shared by all renderer sets that name the view.
 use std::sync::Arc;
 
 use super::WireError;
@@ -15,7 +15,7 @@ impl Wire for RendererMesh {
                 0_u8.write(out)?;
                 id.write(out)
             }
-            Self::Canvas {
+            Self::Generated {
                 component,
                 geometry,
                 tint,
@@ -33,7 +33,7 @@ impl Wire for RendererMesh {
     fn read(input: &mut Reader<'_>) -> Result<Self, WireError> {
         match u8::read(input)? {
             0 => Ok(Self::Asset(u64::read(input)?)),
-            1 => Ok(Self::Canvas {
+            1 => Ok(Self::Generated {
                 component: ComponentHandle::read(input)?,
                 sort_origin: <[f32; 3]>::read(input)?,
                 tint: <[f32; 4]>::read(input)?,
@@ -75,7 +75,7 @@ impl Wire for UiGeometry {
             return Err(WireError::TooLong);
         }
         if !indices.is_multiple_of(3) {
-            return Err(WireError::InvalidCanvasGeometry);
+            return Err(WireError::InvalidGeneratedGeometry);
         }
         let payload = input.take(vertices * VERTEX_BYTES + indices * size_of::<u32>())?;
         let mut input = Reader::new(payload);
@@ -85,7 +85,7 @@ impl Wire for UiGeometry {
         let indices = (0..indices)
             .map(|_| u32::read(&mut input))
             .collect::<Result<_, _>>()?;
-        Self::new(vertices, indices).map_err(|_| WireError::InvalidCanvasGeometry)
+        Self::new(vertices, indices).map_err(|_| WireError::InvalidGeneratedGeometry)
     }
 }
 

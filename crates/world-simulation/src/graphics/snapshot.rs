@@ -49,11 +49,11 @@ pub struct WorldLight {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RendererMesh {
     Asset(u64),
-    Canvas {
+    Generated {
         component: ComponentHandle,
         geometry: Arc<super::UiGeometry>,
         tint: [f32; 4],
-        /// World origin of the canvas that supplies this leaf’s sorting layer and order.
+        /// World origin used to sort the draw: the sprite pivot or the sorting canvas.
         sort_origin: [f32; 3],
     },
 }
@@ -439,6 +439,22 @@ impl RendererViews {
                     (mesh, layer),
                     world,
                 )))
+            }
+            ComponentDesc::Sprite(renderer) => {
+                if world.lifetime.components.contains(&handle)
+                    || renderer.authored_sprite().is_none()
+                {
+                    return Ok(None);
+                }
+                #[cfg(feature = "ui")]
+                if let Some(placement) =
+                    self.canvas.anchored_world_matrix(world, component.object)?
+                {
+                    return super::sprite_view::view(world, component, renderer, placement)
+                        .map(Some);
+                }
+                let placement = world.presented_matrix(component.object)?;
+                super::sprite_view::view(world, component, renderer, placement).map(Some)
             }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {

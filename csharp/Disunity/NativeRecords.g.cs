@@ -286,6 +286,15 @@ namespace Disunity.Native
         public int sorting_layer;
         public int sorting_order;
         public uint lighting;
+        public ulong material;
+        public uint rendering_layer_mask;
+        public uint draw_mode;
+        public uint force_rendering_off;
+        public uint placement;
+        public float original_width;
+        public float original_height;
+        public float trim_x;
+        public float trim_y;
     }
 
     [StructLayout(LayoutKind.Sequential)]

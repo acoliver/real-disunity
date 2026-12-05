@@ -149,7 +149,7 @@ fn setup(world: &mut World, camera: ComponentHandle, view: Mat4, target: TargetR
         .unwrap();
 }
 
-fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
+pub(super) fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
     let object = super::support::object(world, 0, Vec3::ZERO, Quat::IDENTITY);
     let camera = world
         .add_component(object, ComponentDesc::Camera(Camera::default()))

@@ -47,6 +47,7 @@ fn mipped(world: &mut World, mips: u32, auto: bool) -> RenderTextureId {
             height: SIDE,
             format: RGBA8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: mips,
             srgb: false,
             dimension: dimension::TEX_2D,

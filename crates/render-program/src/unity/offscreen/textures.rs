@@ -12,7 +12,10 @@ use crate::runtime::ProgramRuntime;
 use crate::sampler::SamplerState;
 
 use super::error::OffscreenError;
-use super::format::{depth_format, depth_format_with_stencil, render_color_format, source_format};
+use super::format::{
+    depth_format, depth_format_with_stencil, depth_graphics_format, render_color_format,
+    source_format,
+};
 use super::frame::{RenderDimension, RenderTextureSpec, SourceDimension, SourceTexture};
 
 /// A texture of the state and what its color and depth storage is.
@@ -346,9 +349,8 @@ fn create_render_texture(
     if spec.size.contains(&0) || layers == 0 || spec.mips == 0 {
         return Err(OffscreenError::EmptyTexture { id: spec.id });
     }
-    check_shape(runtime, spec)?;
-    let color_format = render_color_format(spec.graphics_format)?;
-    let depth_format = render_depth_format(spec, runtime.device().features())?;
+    let (color_format, depth_format) = render_formats(spec, runtime.device().features())?;
+    check_shape(runtime, spec, depth_format.is_some())?;
     let Some(format) = color_format.or(depth_format) else {
         return Err(OffscreenError::UnsupportedFormat {
             code: spec.graphics_format,
@@ -361,7 +363,7 @@ fn create_render_texture(
             linear: format.is_srgb(),
         });
     }
-    let shape = |format| TextureShape {
+    let shape = TextureShape {
         size: spec.size,
         layers,
         mips: spec.mips,
@@ -369,8 +371,36 @@ fn create_render_texture(
         storage,
         view,
     };
+    let (color, depth) = allocate_render_surfaces(runtime, shape, color_format, depth_format)?;
+    Ok(TextureInfo {
+        color,
+        depth,
+        size: spec.size,
+        layers,
+        dimension,
+        mips: spec.mips,
+        format,
+        depth_format,
+        storage: color.is_some() && storage,
+        sampler: None,
+        spec: Some(spec.clone()),
+        counts: None,
+        held_bytes: render_bytes(spec, runtime.device()),
+        written: false,
+    })
+}
+
+fn allocate_render_surfaces(
+    runtime: &mut ProgramRuntime,
+    shape: TextureShape,
+    color_format: Option<wgpu::TextureFormat>,
+    depth_format: Option<wgpu::TextureFormat>,
+) -> Result<(Option<TextureHandle>, Option<TextureHandle>), OffscreenError> {
     let color = color_format
-        .map(|format| runtime.create_empty_texture("offscreen render texture", shape(format)))
+        .map(|format| {
+            runtime
+                .create_empty_texture("offscreen render texture", TextureShape { format, ..shape })
+        })
         .transpose()?;
     // A depth buffer under a color texture is one layer and one mip, which the camera draws into.
     // Without color the depth is the texture and has the spec's layers and mips.
@@ -382,10 +412,10 @@ fn create_render_texture(
                     mips: 1,
                     storage: false,
                     view: wgpu::TextureViewDimension::D2,
-                    ..shape(format)
+                    ..TextureShape { format, ..shape }
                 }
             } else {
-                shape(format)
+                TextureShape { format, ..shape }
             };
             runtime.create_empty_texture(
                 "offscreen render texture depth",
@@ -406,33 +436,22 @@ fn create_render_texture(
             return Err(error.into());
         }
     };
-    Ok(TextureInfo {
-        color,
-        depth,
-        size: spec.size,
-        layers,
-        dimension,
-        mips: spec.mips,
-        format,
-        depth_format,
-        storage: color.is_some() && storage,
-        sampler: None,
-        spec: Some(spec.clone()),
-        counts: None,
-        held_bytes: render_bytes(spec, runtime.device()),
-        written: false,
-    })
+    Ok((color, depth))
 }
 
 /// Refuses a shape the state cannot make: a volume with mips or a depth buffer, a cube that is not
 /// square and a depth or layer count past what the device allows.
-fn check_shape(runtime: &ProgramRuntime, spec: &RenderTextureSpec) -> Result<(), OffscreenError> {
+fn check_shape(
+    runtime: &ProgramRuntime,
+    spec: &RenderTextureSpec,
+    has_depth: bool,
+) -> Result<(), OffscreenError> {
     let id = spec.id;
     let volume = |reason| OffscreenError::VolumeShape { id, reason };
     if spec.dimension.is_volume() && spec.mips != 1 {
         return Err(volume("has one mip"));
     }
-    if spec.dimension.is_volume() && spec.depth_bits != 0 {
+    if spec.dimension.is_volume() && has_depth {
         return Err(volume("has no depth buffer"));
     }
     let cube = matches!(
@@ -464,10 +483,7 @@ fn check_shape(runtime: &ProgramRuntime, spec: &RenderTextureSpec) -> Result<(),
 /// The bytes a render texture of `spec` takes: its color levels and its depth buffer. A spec the
 /// state cannot make takes none.
 fn render_bytes(spec: &RenderTextureSpec, device: &wgpu::Device) -> u64 {
-    let (Ok(color), Ok(depth)) = (
-        render_color_format(spec.graphics_format),
-        render_depth_format(spec, device.features()),
-    ) else {
+    let Ok((color, depth)) = render_formats(spec, device.features()) else {
         return 0;
     };
     let mut allocations = AllocationSet::default();
@@ -498,18 +514,33 @@ fn render_bytes(spec: &RenderTextureSpec, device: &wgpu::Device) -> u64 {
     allocations.validate(&device.limits()).unwrap_or(0)
 }
 
-/// The format of the depth buffer of a render texture: under a color texture, the camera's own
-/// buffer, which has stencil where the depth bits allow it (see `depth_format_with_stencil`); without color, the texture itself, which has
-/// depth alone so that it can be sampled and copied.
-fn render_depth_format(
+/// Resolve the allocation and its budget from the same format selection.
+fn render_formats(
     spec: &RenderTextureSpec,
     features: wgpu::Features,
-) -> Result<Option<wgpu::TextureFormat>, OffscreenError> {
-    if render_color_format(spec.graphics_format)?.is_some() {
-        depth_format_with_stencil(spec.depth_bits, features)
+) -> Result<(Option<wgpu::TextureFormat>, Option<wgpu::TextureFormat>), OffscreenError> {
+    let embedded_depth = depth_graphics_format(spec.graphics_format, features);
+    let color = if embedded_depth.is_some() {
+        None
     } else {
-        depth_format(spec.depth_bits)
-    }
+        render_color_format(spec.graphics_format)?
+    };
+    let depth = if spec.depth_stencil_format != 0 {
+        Some(
+            depth_graphics_format(spec.depth_stencil_format, features).ok_or(
+                OffscreenError::UnsupportedFormat {
+                    code: spec.depth_stencil_format,
+                },
+            )?,
+        )
+    } else if embedded_depth.is_some() {
+        embedded_depth
+    } else if color.is_some() {
+        depth_format_with_stencil(spec.depth_bits, features)?
+    } else {
+        depth_format(spec.depth_bits)?
+    };
+    Ok((color, depth))
 }
 
 /// How many texels `bytes` holds of `format`, and how many have a byte other than zero.

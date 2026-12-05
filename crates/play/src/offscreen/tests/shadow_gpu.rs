@@ -141,6 +141,7 @@ fn shadow_map(world: &mut World) -> RenderTextureId {
             height: SIDE,
             format: 0,
             depth_bits: 32,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: dimension::TEX_2D,

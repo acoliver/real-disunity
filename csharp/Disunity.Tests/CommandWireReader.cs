@@ -41,7 +41,7 @@ internal sealed class WorkRecord
 internal static unsafe class CommandWireReader
 {
     /// <summary>The version of the snapshot encoding this reads; the work list starts the body from this version.</summary>
-    private const uint WireVersion = 23;
+    private const uint WireVersion = 24;
 
     /// <summary>Drains the world's offscreen work as one line per record, in call order. A drain also forgets the global writes the
     /// world noted for ordering, so a drain before a step leaves the globals that earlier steps set (and the world's load sent)
@@ -366,7 +366,7 @@ internal static unsafe class CommandWireReader
 
         public string Texture()
         {
-            var (w, h, format, depth, mips) = (U32(), U32(), U32(), U32(), U32());
+            var (w, h, format, depth, _, mips) = (U32(), U32(), U32(), U32(), U32(), U32());
             var srgb = Bool();
             var (dimension, volumeDepth) = (U32(), U32());
             var autoMips = Bool() ? " automips" : "";

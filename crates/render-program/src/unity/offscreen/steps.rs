@@ -61,6 +61,7 @@ pub(super) enum Step {
     },
     Blit(BlitStep),
     Resample(Box<ResampleStep>),
+    DepthCopy(Box<super::depth_copy::DepthCopy>),
 }
 
 impl Step {
@@ -69,7 +70,7 @@ impl Step {
         match self {
             Self::Camera { draws, .. } => draws.len(),
             Self::Blit(_) => 1,
-            Self::Resample(_) | Self::Ready(_) => 0,
+            Self::Resample(_) | Self::DepthCopy(_) | Self::Ready(_) => 0,
         }
     }
 }
@@ -219,7 +220,7 @@ fn plan_record<'a>(
             (*material, *pass),
         )?,
         Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => {
-            Step::Ready(copy_step(svc, index, record)?)
+            copy_step(svc, index, record)?
         }
         Record::GenerateMips { texture } => {
             steps.extend(mips::generate_steps(svc, steps.len(), *texture)?);

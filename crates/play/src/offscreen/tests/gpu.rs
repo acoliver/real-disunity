@@ -395,6 +395,7 @@ pub(super) fn shaped_target(
             height: SIDE,
             format,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count,
             srgb: false,
             dimension,

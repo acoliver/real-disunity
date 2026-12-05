@@ -1,5 +1,5 @@
 //! The adapter a host calls each frame: it loads and uploads what a snapshot needs, maps the
-//! snapshot onto an [`OffscreenFrame`] and builds the frame's operations.
+//! snapshot onto an [`OffscreenFrame`](worldrunner_render_program::unity::offscreen::frame::OffscreenFrame) and builds the frame's operations.
 //!
 //! Shaders, meshes and stored textures are registered with the [`OffscreenState`] once and again
 //! when they change. A shader is registered again when its world shader's source changes, and a
@@ -9,15 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::{BufferHandle, ProgramArena, ProgramRuntime};
 use worldrunner_render_program::unity::offscreen::frame::{
-    ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, Record, RenderTextureSpec,
-    SubMesh,
+    ChannelFormat, Mesh, MeshChannel, MeshIndices, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    OffscreenError, OffscreenOperations, OffscreenState,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, OffscreenWork, PropertyValue, RendererView, ShaderId as WorldShaderId,
@@ -30,16 +28,15 @@ use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
 use super::frame::{
     Adapted, Available, BLIT_MESH, PASS_TAG, ProducerSelection, Report, Settings, ShaderInfo,
-    adapt_snapshot, textures_of,
+    adapt_snapshot,
 };
-use super::holdings;
 use super::ids;
-use super::record_names;
 use super::script::temporary_ids;
 use super::shaders::{ShaderLoader, ShaderSupply};
 use super::stand_ins::StandInReason;
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
+mod isolation;
 mod meshes;
 mod reclaim;
 mod terminal;
@@ -490,7 +487,8 @@ pub fn build(
     let operations = match state.build(runtime, arena, &adapted.frame) {
         Ok(operations) => operations,
         Err(first) => {
-            let rebuilt = rebuild_without_unusable_parts(state, runtime, arena, adapted, first);
+            let rebuilt =
+                isolation::rebuild_without_unusable_parts(state, runtime, arena, adapted, first);
             adapted.report.phases.build += started.elapsed();
             rebuilt?
         }
@@ -544,227 +542,4 @@ fn note_build(report: &mut Report, operations: &OffscreenOperations) {
             .sum(),
     );
     report.absorb_draws(operations);
-}
-
-/// Builds the frame again after `first` refused it, without the parts that do not build alone.
-///
-/// When `first` names a record, the render textures all built with it, so that record is built
-/// alone and left out if the state refuses it alone too, and the frame is built again until it
-/// builds: one build alone and one build of the frame for each record refused. A record that
-/// builds alone was refused for what the records do together, and a refusal that names no record
-/// leaves nothing to follow, so both build each record alone, as below.
-///
-/// The render textures come first, since the state creates them before it plans a record, so
-/// `first` may be one of theirs. A refusal for the budget is retried once with the textures that
-/// did not fit gone, and the records are tried alone only if that retry fails for another reason:
-/// a record allocates no storage, so the budget is never its fault, and building each alone costs
-/// as much as the frame.
-fn rebuild_without_unusable_parts(
-    state: &mut OffscreenState,
-    runtime: &mut ProgramRuntime,
-    arena: &ProgramArena,
-    adapted: &mut Adapted,
-    first: Refusal,
-) -> Result<OffscreenOperations, OffscreenError> {
-    adapted.report.phases.refusals += 1;
-    // Leaving records out renumbers the ones after them, so a read could land on another record.
-    adapted.frame.taps.clear();
-    adapted.report.reads.clear();
-    let over_budget = is_over_budget(&first.error);
-    if over_budget && adapted.report.holdings.is_empty() {
-        adapted.report.holdings = holdings::describe(runtime);
-    }
-    // A refusal that is the whole frame's is not found in a part, and building the parts one at a
-    // time costs as much as the frame for each of them.
-    if first.error.is_frame_wide() {
-        return Err(first.error);
-    }
-    if let Some(index) = first.record.filter(|_| !over_budget) {
-        return rebuild_without_named_records(state, runtime, arena, adapted, index);
-    }
-    adapted.report.phases.probes += adapted.frame.render_textures.len();
-    drop_unusable_textures(state, runtime, arena, adapted);
-    if over_budget {
-        match state.build(runtime, arena, &adapted.frame) {
-            Ok(operations) => return Ok(operations),
-            Err(refusal) if is_over_budget(&refusal.error) => return Err(refusal.error),
-            Err(_) => {}
-        }
-    }
-    adapted.report.phases.probes += adapted.frame.records.len();
-    drop_unusable_records(state, runtime, arena, adapted);
-    build_rest(state, runtime, arena, adapted)
-}
-
-/// Leaves out the record the state refused and builds the frame again, for as long as the state
-/// refuses a record that it also refuses alone. The frame the state then refuses for another
-/// reason has each of its records built alone.
-fn rebuild_without_named_records(
-    state: &mut OffscreenState,
-    runtime: &mut ProgramRuntime,
-    arena: &ProgramArena,
-    adapted: &mut Adapted,
-    named: usize,
-) -> Result<OffscreenOperations, OffscreenError> {
-    let mut index = named;
-    while drop_record_refused_alone(state, runtime, arena, adapted, index) {
-        match state.build(runtime, arena, &adapted.frame) {
-            Ok(operations) => return Ok(operations),
-            Err(refusal) if refusal.error.is_frame_wide() => return Err(refusal.error),
-            Err(Refusal {
-                record: Some(next), ..
-            }) => index = next,
-            Err(_) => break,
-        }
-    }
-    adapted.report.phases.probes += adapted.frame.records.len();
-    drop_unusable_records(state, runtime, arena, adapted);
-    build_rest(state, runtime, arena, adapted)
-}
-
-/// Builds what is left of the frame once its unusable parts are out.
-fn build_rest(
-    state: &mut OffscreenState,
-    runtime: &mut ProgramRuntime,
-    arena: &ProgramArena,
-    adapted: &Adapted,
-) -> Result<OffscreenOperations, OffscreenError> {
-    state
-        .build(runtime, arena, &adapted.frame)
-        .map_err(|refusal| refusal.error)
-}
-
-/// Builds the record at `index` alone, with the globals in force for it. When the state refuses
-/// it alone, the record is left out of the frame and counted by the error's name.
-fn drop_record_refused_alone(
-    state: &mut OffscreenState,
-    runtime: &mut ProgramRuntime,
-    arena: &ProgramArena,
-    adapted: &mut Adapted,
-    index: usize,
-) -> bool {
-    let Some(record) = adapted.frame.records.get(index) else {
-        return false;
-    };
-    let globals = adapted.frame.records[..index]
-        .iter()
-        .rfind(|earlier| matches!(earlier, Record::Globals(_)));
-    let alone = part(
-        &adapted.frame,
-        &adapted.frame.render_textures,
-        globals
-            .cloned()
-            .into_iter()
-            .chain([record.clone()])
-            .collect(),
-    );
-    adapted.report.phases.probes += 1;
-    let Err(error) = state.check(runtime, arena, &alone) else {
-        return false;
-    };
-    let kind = format!("record:{}", record_names::kind(record));
-    let note = record_names::drawn_with(record, &adapted.frame, state);
-    adapted.report.fail(&kind, note.as_deref(), &error);
-    adapted.report.built = adapted.report.built.saturating_sub(1);
-    adapted.frame.records.remove(index);
-    true
-}
-
-fn is_over_budget(error: &OffscreenError) -> bool {
-    matches!(
-        error,
-        OffscreenError::Program(ProgramError::OverBudget { .. })
-    )
-}
-
-/// The frame with `records` only, and `textures` as its render textures.
-fn part(
-    frame: &OffscreenFrame,
-    textures: &[RenderTextureSpec],
-    records: Vec<Record>,
-) -> OffscreenFrame {
-    OffscreenFrame {
-        render_textures: textures.to_vec(),
-        records,
-        later_reads: Vec::new(),
-        taps: Vec::new(),
-        ..frame.clone()
-    }
-}
-
-/// Removes the render textures that do not build on their own and the records that name them.
-fn drop_unusable_textures(
-    state: &mut OffscreenState,
-    runtime: &mut ProgramRuntime,
-    arena: &ProgramArena,
-    adapted: &mut Adapted,
-) {
-    let mut unusable = BTreeSet::new();
-    for spec in &adapted.frame.render_textures {
-        let alone = part(&adapted.frame, std::slice::from_ref(spec), Vec::new());
-        if let Err(error) = state.check(runtime, arena, &alone) {
-            adapted.report.fail("rendertexture", None, &error);
-            unusable.insert(spec.id);
-        }
-    }
-    if unusable.is_empty() {
-        return;
-    }
-    adapted
-        .frame
-        .render_textures
-        .retain(|spec| !unusable.contains(&spec.id));
-    let before = adapted.frame.records.len();
-    adapted
-        .frame
-        .records
-        .retain(|record| !textures_of(record).iter().any(|id| unusable.contains(id)));
-    let dropped = before - adapted.frame.records.len();
-    adapted.report.built = adapted.report.built.saturating_sub(dropped);
-    if dropped > 0 {
-        *adapted
-            .report
-            .failures
-            .entry("record:UnusableRenderTexture".to_owned())
-            .or_default() += dropped;
-    }
-    adapted
-        .frame
-        .later_reads
-        .retain(|read| !unusable.contains(&read.texture));
-}
-
-/// Removes the records that do not build on their own.
-fn drop_unusable_records(
-    state: &mut OffscreenState,
-    runtime: &mut ProgramRuntime,
-    arena: &ProgramArena,
-    adapted: &mut Adapted,
-) {
-    let records = std::mem::take(&mut adapted.frame.records);
-    let mut kept = Vec::new();
-    // A record stands alone with the globals that were in force for it.
-    let mut globals = None;
-    for record in records {
-        if matches!(record, Record::Globals(_)) {
-            globals = Some(record.clone());
-            kept.push(record);
-            continue;
-        }
-        let alone = part(
-            &adapted.frame,
-            &adapted.frame.render_textures,
-            globals.iter().cloned().chain([record.clone()]).collect(),
-        );
-        match state.check(runtime, arena, &alone) {
-            Ok(()) => kept.push(record),
-            Err(error) => {
-                let kind = format!("record:{}", record_names::kind(&record));
-                let note = record_names::drawn_with(&record, &adapted.frame, state);
-                adapted.report.fail(&kind, note.as_deref(), &error);
-                adapted.report.built = adapted.report.built.saturating_sub(1);
-            }
-        }
-    }
-    adapted.frame.records = kept;
 }

@@ -18,7 +18,7 @@ use super::Gpu;
 use super::OffscreenAdapter;
 use super::Settling;
 use super::Stored;
-use super::is_over_budget;
+use super::isolation::is_over_budget;
 use crate::textures::PlayerTextureError;
 
 /// What uploading a texture the engine stored came to.

@@ -16,8 +16,9 @@ use worldrunner_render_plan::{
     TextureAnisotropy, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::ResourceLayout;
 use worldrunner_render_program::module::StageDeclarations;
@@ -354,7 +355,7 @@ impl FrameFeature for Game {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if self.0.ask == Ask::Refusals {
             return Ok(self.declare());

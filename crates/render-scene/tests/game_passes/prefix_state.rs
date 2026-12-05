@@ -9,8 +9,8 @@ use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -249,7 +249,7 @@ impl FrameFeature for Reader {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !self.seen.lock().unwrap().read {
             return Ok(empty());
@@ -312,7 +312,7 @@ impl FrameFeature for Prefix {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !passes
             .iter()

@@ -3,6 +3,7 @@
 use super::{
     AttachmentView, FrameError, PassDeclaration, PassEntry, PreparedCommands, ResourceRef,
 };
+use crate::plan_hash::{PlanMap, map_with_capacity};
 
 /// One operation staged by a preparation, encoded in staging order.
 pub(super) struct BufferRegion {
@@ -58,6 +59,7 @@ pub struct PrepareContext<'a> {
     publications: worldrunner_render_gpu::submission::Publications,
     pub(super) staged: Vec<Staged>,
     pub(super) views: Vec<AttachmentView>,
+    resource_index: PlanMap<ResourceRef, usize>,
     pub(super) passes: Vec<PassDeclaration>,
     pub(super) completed: Vec<PassEntry>,
     /// Whether features are preparing, the only time prepared commands may be staged.
@@ -81,6 +83,7 @@ impl<'a> PrepareContext<'a> {
             publications,
             staged: Vec::new(),
             views: Vec::new(),
+            resource_index: PlanMap::default(),
             passes: Vec::new(),
             completed: Vec::new(),
             preparing: false,
@@ -105,15 +108,21 @@ impl<'a> PrepareContext<'a> {
     }
     pub(crate) fn set_views(&mut self, views: &[AttachmentView]) {
         self.views = views.to_vec();
+        let mut resource_index = map_with_capacity(views.len());
+        // Preserve the first match of the ordered view table.
+        for (position, view) in views.iter().enumerate().rev() {
+            resource_index.insert(view.resource(), position);
+        }
+        self.resource_index = resource_index;
     }
     pub(crate) fn set_passes(&mut self, passes: &[PassDeclaration]) {
         self.passes = passes.to_vec();
     }
     /// Frame-local checked inputs, available only after full plan validation.
     pub fn resource(&self, resource: ResourceRef) -> Result<&AttachmentView, FrameError> {
-        self.views
-            .iter()
-            .find(|view| view.resource() == resource)
+        self.resource_index
+            .get(&resource)
+            .map(|&position| &self.views[position])
             .ok_or(FrameError::AttachmentView(resource))
     }
     pub fn device(&self) -> &wgpu::Device {

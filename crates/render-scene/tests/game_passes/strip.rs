@@ -5,11 +5,10 @@ use super::common::{self, Counts, graphics, texture_binding};
 use std::sync::{Arc, Mutex};
 use wgpu::TextureFormat;
 use worldrunner_render_gpu::configuration::AllocationBudget;
-use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::{
     DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace, PassDeclaration,
-    PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::binding::ResourceLayout;
@@ -316,7 +315,7 @@ impl FrameFeature for Strip {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let knobs = self.knobs.lock().unwrap();
         let set: Vec<ResourceRef> = NAMES.map(ResourceRef::new).to_vec();

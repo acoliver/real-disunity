@@ -1179,6 +1179,10 @@ A layer is recorded as written when the *last* attachment that wrote that exact 
 
 `GameTargets::is_written`, `view` and the imports a capture declares answer with the state the frame started with, in every segment of that frame: both segments of one owned capture, or one transaction. A segment of a fitted capture that is submitted first records what it wrote when it is submitted, and the segment after it still plans, loads and imports as the frame's first segment did, so a feature plans the same passes in both and a completed pass keeps the declaration the executor compared it with. A later frame, and a query made outside any frame, sees the published state.
 
+`FrameFeature::plan` receives the ordered view table as `&mut PlanningViews<'_>` from `worldrunner_render_post`.
+Pass it to each `GameTargets` planning call so the features share one resource index for the frame or depth prefix being planned.
+A feature can still append its own view with `push`; the frame validates those views with the rest of the plan.
+
 ```rust,ignore
 let passes = GamePasses::new().with(Arc::new(MyGame::new()));
 let mut settings = RendererConfiguration::new(size, format, ToneMap::AcesFitted);

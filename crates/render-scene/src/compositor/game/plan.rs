@@ -1,10 +1,10 @@
 //! Placing a game's passes in the frame's pass list.
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeaturePass, FrameError, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, ResourceRef,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, ResourceRef,
 };
 
 /// One colour output of a game pass.
@@ -181,7 +181,7 @@ impl GameTargets {
         &self,
         spec: &GamePassSpec,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeaturePass, FrameError> {
         let source = self.source_pass(spec, passes)?;
         let mut pass = PassDeclaration::nth(PassSlot::Game(spec.place), spec.occurrence);
@@ -205,8 +205,7 @@ impl GameTargets {
         }
         self.check_snapshot_reads(spec.entry(), spec.snapshots)?;
         let feature = feature_pass(&pass)?;
-        let fresh = new_views(views, added)?;
-        views.extend(fresh);
+        views.extend_checked(added)?;
         passes.push(pass);
         reads.extend(sampled_depth);
         reads.extend(spec.frame_reads.iter().copied());
@@ -221,13 +220,21 @@ impl GameTargets {
         layers: &[ResourceRef],
         mips: &[ResourceRef],
     ) -> Vec<ResourceRef> {
-        let mut reads = self.layer_reads(layers);
-        let mut seen: HashSet<ResourceRef> = reads.iter().copied().collect();
-        for mip in mips {
-            if seen.insert(*mip) {
-                reads.push(*mip);
-            }
+        let mut reads = Vec::new();
+        let mut seen = HashSet::new();
+        for resource in layers {
+            let expanded = match self.mips(resource.name) {
+                Some(count) if resource.mip < count => 0..count,
+                // Leave invalid reads for the view check to refuse by resource.
+                _ => resource.mip..resource.mip + 1,
+            };
+            reads.extend(
+                expanded
+                    .map(|mip| ResourceRef { mip, ..*resource })
+                    .filter(|&read| seen.insert(read)),
+            );
         }
+        reads.extend(mips.iter().copied().filter(|&mip| seen.insert(mip)));
         reads
     }
 
@@ -334,27 +341,6 @@ impl GameTargets {
                 .ok_or(FrameError::AttachmentView(resource)),
         }
     }
-
-    /// The subresources a pass's reads sample: every mip of each layer read, once each, in the
-    /// order the reads name them. A read of a mip past the chain, or of a name no declaration
-    /// made, is left as it is for the view check to refuse.
-    fn layer_reads(&self, reads: &[ResourceRef]) -> Vec<ResourceRef> {
-        let mut expanded: Vec<ResourceRef> = Vec::new();
-        let mut seen: HashSet<ResourceRef> = HashSet::new();
-        for resource in reads {
-            let mips = match self.mips(resource.name) {
-                Some(mips) if resource.mip < mips => 0..mips,
-                _ => resource.mip..resource.mip + 1,
-            };
-            for mip in mips {
-                let read = ResourceRef { mip, ..*resource };
-                if seen.insert(read) {
-                    expanded.push(read);
-                }
-            }
-        }
-        expanded
-    }
 }
 
 /// The frame's depth as a pass in `spec`'s place attaches it: loaded after the depth prepass,
@@ -449,7 +435,7 @@ impl GameTargets {
         &self,
         reads: &[ResourceRef],
         writes: &[ResourceRef],
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<(), FrameError> {
         let mut added = Vec::new();
         for resource in reads {
@@ -463,15 +449,9 @@ impl GameTargets {
             added.push(view);
         }
         let written = self.prepared_views(writes, views)?;
-        views.extend(new_views(views, added)?);
+        views.extend_checked(added)?;
         for view in written {
-            match views
-                .iter_mut()
-                .find(|known| known.resource() == view.resource())
-            {
-                Some(known) => *known = known.clone().with_prepared_contents(),
-                None => views.push(view.with_prepared_contents()),
-            }
+            views.mark_prepared(view);
         }
         Ok(())
     }
@@ -500,38 +480,6 @@ impl GameTargets {
         }
         Ok(written)
     }
-}
-
-/// The views of `added` the table lacks. A view the table already holds for the same resource is
-/// left out when it is the same texture, and refused when it is not: a game's target that shares
-/// a name with another attachment of the frame, such as a stock one, would otherwise stand in
-/// for it and the pass would use the wrong texture.
-pub(super) fn new_views(
-    views: &[AttachmentView],
-    added: Vec<AttachmentView>,
-) -> Result<Vec<AttachmentView>, FrameError> {
-    let mut fresh: Vec<AttachmentView> = Vec::new();
-    let known: HashMap<ResourceRef, &AttachmentView> =
-        views.iter().map(|view| (view.resource(), view)).collect();
-    let mut known_fresh: HashMap<ResourceRef, AttachmentView> = HashMap::new();
-    for view in added {
-        let resource = view.resource();
-        if let Some(known_view) = known.get(&resource) {
-            if known_view.texture() != view.texture() {
-                return Err(FrameError::AttachmentHazard(view.resource()));
-            }
-            continue;
-        }
-        if let Some(known_view) = known_fresh.get(&resource) {
-            if known_view.texture() != view.texture() {
-                return Err(FrameError::AttachmentHazard(view.resource()));
-            }
-            continue;
-        }
-        known_fresh.insert(resource, view.clone());
-        fresh.push(view);
-    }
-    Ok(fresh)
 }
 
 fn feature_pass(pass: &PassDeclaration) -> Result<FeaturePass, FrameError> {

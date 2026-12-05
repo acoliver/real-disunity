@@ -7,6 +7,7 @@ use super::{AttachmentLoad, GamePlace, PassEntry, PassSlot, ResourceRef, opaque,
 use std::sync::Arc;
 use wgpu::CompareFunction;
 use worldrunner_render_post::FrameError;
+use worldrunner_render_post::PlanningViews;
 
 const AFTER_PREPASS: GamePlace = GamePlace::AfterDepthPrepass;
 
@@ -27,7 +28,7 @@ fn plan(
     spec: &GamePassSpec,
 ) -> Result<Vec<worldrunner_render_post::PassDeclaration>, FrameError> {
     let mut passes = vec![prepass(), opaque(AttachmentLoad::Load)];
-    targets.plan_pass(spec, &mut passes, &mut Vec::new())?;
+    targets.plan_pass(spec, &mut passes, &mut PlanningViews::new(&mut Vec::new()))?;
     Ok(passes)
 }
 
@@ -76,7 +77,7 @@ fn a_frame_without_a_depth_prepass_refuses_the_place() {
     let spec = GamePassSpec::new(AFTER_PREPASS, 0).with_depth(DepthAccess::ReadWrite);
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
     assert_eq!(
-        prefix_targets().plan_pass(&spec, &mut passes, &mut Vec::new()),
+        prefix_targets().plan_pass(&spec, &mut passes, &mut PlanningViews::new(&mut Vec::new())),
         Err(FrameError::MissingPass(PassEntry::new(
             PassSlot::DepthNormalPrepass
         )))

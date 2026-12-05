@@ -31,6 +31,13 @@ public static class PlayBridge
     }
 
     [UnmanagedCallersOnly]
+    public static int SetScreen(uint width, uint height)
+    {
+        try { DisunityHost.SetScreen(checked((int)width), checked((int)height), 96f, 60f); return 0; }
+        catch (Exception error) { LastError = Describe(error); return -1; }
+    }
+
+    [UnmanagedCallersOnly]
     public static int Run(nint utf8Request)
     {
         try

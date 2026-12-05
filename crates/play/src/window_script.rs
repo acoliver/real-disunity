@@ -18,6 +18,7 @@ use worldrunner_scene_viewer::{
     RetainedCaptureOutcome, RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput,
     RetainedTick,
 };
+use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent};
 
 #[cfg(feature = "test-support")]
 use crate::AuthoredProducerOutcome;
@@ -25,8 +26,44 @@ use crate::{
     PlayError, PlayerWindow, ScheduledKey, TerminalCapture, driver::Capture, keys::key_code,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScheduledPointer {
+    pub frame: u64,
+    pub event: PointerEvent,
+}
+
+pub(crate) fn validate_pointer_events(
+    events: &[ScheduledPointer],
+    max_frames: Option<u64>,
+) -> Result<(), String> {
+    for event in events {
+        if max_frames.is_some_and(|max| event.frame >= max) {
+            return Err(format!(
+                "pointer event frame {} is outside the run",
+                event.frame
+            ));
+        }
+        let valid = match event.event {
+            PointerEvent::Moved([x, y])
+            | PointerEvent::Wheel(
+                worldrunner_world_simulation::PointerWheel::Lines([x, y])
+                | worldrunner_world_simulation::PointerWheel::Pixels([x, y]),
+            ) => x.is_finite() && y.is_finite(),
+            PointerEvent::Button { button, .. } => matches!(
+                button,
+                PointerButton::Left | PointerButton::Right | PointerButton::Middle
+            ),
+            PointerEvent::Cancel => true,
+        };
+        if !valid {
+            return Err(format!("pointer event at frame {} is invalid", event.frame));
+        }
+    }
+    Ok(())
+}
+
 /// What one update of the viewer does with the game.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum Turn {
     /// The game stays as it is: a requested capture has not arrived, or the last frame is done.
     Held,
@@ -34,6 +71,7 @@ pub(crate) enum Turn {
     Advance {
         frame: u64,
         keys: Vec<(u16, bool)>,
+        pointer_events: Vec<PointerEvent>,
         step: Duration,
     },
 }
@@ -79,6 +117,7 @@ struct PendingCapture {
 
 pub(crate) struct WindowScript {
     keys: Vec<ScheduledKey>,
+    pointer_events: Vec<ScheduledPointer>,
     fixed_dt: Option<Duration>,
     max_frames: Option<u64>,
     capture_frames: BTreeSet<u64>,
@@ -107,6 +146,7 @@ impl WindowScript {
     pub(crate) fn new(window: &PlayerWindow) -> Self {
         Self {
             keys: window.keys.clone(),
+            pointer_events: window.pointer_events.clone(),
             fixed_dt: window.fixed_dt,
             max_frames: window.max_frames,
             capture_frames: window.captured_frames(),
@@ -127,13 +167,22 @@ impl WindowScript {
     /// Sends a key to the game at the time it arrives: after the last advanced frame, where the
     /// next update reads it.
     pub(crate) fn push_key(
-        &self,
         host: &mut DisunityHost,
         code: u16,
         pressed: bool,
     ) -> Result<(), PlayError> {
-        let at = self.simulated + Duration::from_nanos(1);
+        let at = host.input_time()? + Duration::from_nanos(1);
         Ok(host.push_key(at, code, pressed)?)
+    }
+
+    fn push_pointer(host: &mut DisunityHost, event: PointerEvent) -> Result<(), PlayError> {
+        let at = host.input_time()? + Duration::from_nanos(1);
+        Ok(host.push_pointer(at, event)?)
+    }
+
+    fn push_focus(host: &mut DisunityHost, focused: bool) -> Result<(), PlayError> {
+        let at = host.input_time()? + Duration::from_nanos(1);
+        Ok(host.push_focus(at, focused)?)
     }
 
     /// What this update does. It holds the game while a capture is outstanding and once the last
@@ -155,6 +204,12 @@ impl WindowScript {
                 .filter(|key| key.frame == frame)
                 .map(|key| (key.code, key.pressed))
                 .collect(),
+            pointer_events: self
+                .pointer_events
+                .iter()
+                .filter(|event| event.frame == frame)
+                .map(|event| event.event)
+                .collect(),
             step: self
                 .fixed_dt
                 .unwrap_or(if frame == 0 { Duration::ZERO } else { tick.dt }),
@@ -167,12 +222,21 @@ impl WindowScript {
         host: &mut DisunityHost,
         turn: &Turn,
     ) -> Result<(), PlayError> {
-        let Turn::Advance { keys, step, .. } = turn else {
+        let Turn::Advance {
+            keys,
+            pointer_events,
+            step,
+            ..
+        } = turn
+        else {
             return Ok(());
         };
         self.started = Some(Instant::now());
         for (code, pressed) in keys {
-            self.push_key(host, *code, *pressed)?;
+            Self::push_key(host, *code, *pressed)?;
+        }
+        for event in pointer_events {
+            Self::push_pointer(host, *event)?;
         }
         let nanos = u64::try_from(step.as_nanos())
             .map_err(|_| PlayError::Invalid("frame delta too long".into()))?;
@@ -294,15 +358,25 @@ impl WindowScript {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         match event {
-            RetainedEvent::Input(RetainedInput::Key {
-                key,
-                pressed,
-                repeat: false,
-                ..
-            }) => {
-                if let Some(code) = key_code(key) {
-                    self.push_key(host, code, *pressed)
-                        .map_err(|error| error.to_string())?;
+            RetainedEvent::Input(input) => {
+                if let RetainedInput::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                    ..
+                } = input
+                    && let Some(code) = key_code(key)
+                {
+                    Self::push_key(host, code, *pressed).map_err(|error| error.to_string())?;
+                }
+                match input.simulation_action() {
+                    Some(InputAction::Pointer(event)) => {
+                        Self::push_pointer(host, event).map_err(|error| error.to_string())?;
+                    }
+                    Some(InputAction::Focus(focused)) => {
+                        Self::push_focus(host, focused).map_err(|error| error.to_string())?;
+                    }
+                    _ => {}
                 }
             }
             RetainedEvent::Presented { .. } => self.close_time(),

@@ -96,6 +96,7 @@ mod scenarios {
             capture_frames: captures.iter().copied().collect(),
             capture_files: Vec::new(),
             keys,
+            pointer_events: Vec::new(),
         };
         let frames_shown = play_game_window(prepared, &window).unwrap();
         let presented: Vec<u64> = frames_shown.iter().map(|capture| capture.frame).collect();

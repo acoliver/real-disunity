@@ -148,6 +148,7 @@ impl PlayDriver {
         if turn == Turn::Held {
             return Ok(());
         }
+        self.host.set_screen(viewer.size()[0], viewer.size()[1])?;
         self.script.advance(&mut self.host, &turn)?;
         let frame = self.frame(viewer.size())?;
         viewer

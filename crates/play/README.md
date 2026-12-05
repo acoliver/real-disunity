@@ -26,6 +26,8 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
+- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. FRAME+1 must be within `--frames` when specified.
+- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts require a windowed run; they are rejected with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
 
 Keyboard input from the window works the same way as scheduled keys.

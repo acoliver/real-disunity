@@ -45,6 +45,7 @@ pub(crate) struct ManagedBridge {
     pub token_live: unsafe extern "system" fn() -> i32,
     /// Renders the frame just advanced; a bridge without the export renders nothing.
     pub render_frame: Option<unsafe extern "system" fn() -> i32>,
+    pub set_screen: Option<unsafe extern "system" fn(u32, u32) -> i32>,
     configure: unsafe extern "system" fn(*const c_char) -> i32,
 }
 
@@ -82,6 +83,13 @@ impl ManagedBridge {
                 .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn() -> i32>(
                     &bridge_type,
                     &pdcstring(OsStr::new("RenderFrame"))?,
+                )
+                .ok()
+                .map(|function| *function),
+            set_screen: loader
+                .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(u32, u32) -> i32>(
+                    &bridge_type,
+                    &pdcstring(OsStr::new("SetScreen"))?,
                 )
                 .ok()
                 .map(|function| *function),

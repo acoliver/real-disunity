@@ -106,6 +106,8 @@ CheckImport("disunity_coroutine_stop", u64, u64);
 CheckImport("disunity_coroutine_cancelled", u64, u64.MakePointerType());
 CheckImport("disunity_input_push", u64, u64, u64, u32, u32, f32);
 CheckImport("disunity_input_read", u64, u32, u32, u32.MakePointerType(), f32.MakePointerType());
+CheckImport("disunity_input_pointer_push", u64, u64, u64, u32, u32, typeof(double), typeof(double));
+CheckImport("disunity_input_pointer_read", u64, u32, u32, typeof(double).MakePointerType(), u32.MakePointerType(), typeof(double).MakePointerType());
 CheckImport("disunity_physics_create", u64, u64, u32, u64.MakePointerType());
 CheckImport("disunity_body_write", u64, u64, AbiType("DisunityBody2d").MakePointerType());
 CheckImport("disunity_body_read", u64, u64, AbiType("DisunityBody2d").MakePointerType());

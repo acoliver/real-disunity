@@ -57,6 +57,7 @@ fn window(capture_frames: &[u64]) -> PlayerWindow {
         capture_frames: capture_frames.iter().copied().collect(),
         capture_files: Vec::new(),
         keys: vec![],
+        pointer_events: Vec::new(),
     }
 }
 
@@ -355,6 +356,7 @@ fn selected_authored_lighting_draw_is_refused_before_capture() {
         capture_frames: [0].into_iter().collect(),
         capture_files: vec![(0, output.clone())],
         keys: vec![],
+        pointer_events: Vec::new(),
     };
 
     match play_player_windowless_terminal(&prepared, &window, 0) {

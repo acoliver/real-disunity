@@ -74,7 +74,7 @@ use crate::{
     scene_light::{CameraPublication, SceneLighting},
     scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
     scene_transform::orbit_limits,
-    window_script::{CaptureCheck, CheckedCapture, Turn, WindowScript},
+    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, Turn, WindowScript},
 };
 
 const LEFT_HANDED: ViewConvention = ViewConvention {
@@ -106,6 +106,7 @@ pub struct PlayerWindow {
     /// well, and the run fails when one of these files was not written.
     pub capture_files: Vec<(u64, PathBuf)>,
     pub keys: Vec<ScheduledKey>,
+    pub pointer_events: Vec<ScheduledPointer>,
 }
 
 impl PlayerWindow {
@@ -114,6 +115,8 @@ impl PlayerWindow {
     /// # Errors
     /// Fails naming the first capture frame that `max_frames` does not reach.
     pub fn validate(&self) -> Result<(), PlayError> {
+        crate::window_script::validate_pointer_events(&self.pointer_events, self.max_frames)
+            .map_err(PlayError::Invalid)?;
         match (self.max_frames, self.captured_frames().last()) {
             (Some(max), Some(frame)) if *frame >= max => Err(PlayError::Invalid(format!(
                 "screen frame {frame} is not among the {max} frames the run plays"
@@ -627,6 +630,7 @@ impl PlayerRetainedDriver {
             return self.check_waiting();
         };
         self.resize_screen(viewer.size());
+        self.host.set_screen(self.size[0], self.size[1])?;
         self.script.advance(&mut self.host, &turn)?;
         let stand_ins = self
             .report_each_frame

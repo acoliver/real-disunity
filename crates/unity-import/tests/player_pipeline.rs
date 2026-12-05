@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/pipeline.rs"]
 mod shader_bytes;
 
 use serde_json::json;

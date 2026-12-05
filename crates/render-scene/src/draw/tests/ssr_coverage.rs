@@ -110,7 +110,7 @@ fn coverage_scene() -> RenderScene {
 }
 
 fn coverage_frame(source: &RenderScene) -> FrameUniform {
-    let view = SceneView::orthographic_with_up(
+    let view = SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0; 3],
             target_millimeters: [0, 1000, 0],

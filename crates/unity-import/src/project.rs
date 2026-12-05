@@ -67,11 +67,7 @@ pub struct Project {
 
 impl Project {
     /// Opens the project at `root` and catalogs every `.meta` file under `Assets`.
-    pub fn open(root: &Path) -> Result<Self, ImportError> {
-        Self::open_with(root, Limits::default())
-    }
-
-    pub fn open_with(root: &Path, limits: Limits) -> Result<Self, ImportError> {
+    pub fn open(root: &Path, limits: Limits) -> Result<Self, ImportError> {
         if !root.join("Assets").is_dir() {
             return Err(ImportError::NotProject(root.to_owned(), "Assets"));
         }

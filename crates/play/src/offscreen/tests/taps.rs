@@ -44,7 +44,7 @@ fn submit(
     let (device, authority) = (runtime.device().clone(), runtime.authority().clone());
     let mut encoder = authority.begin(&device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
-    admitted.encode(None, &mut encoder).unwrap();
+    admitted.encode_authored(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {

@@ -369,28 +369,12 @@ fn pipeline(
             vec![Some(FORMAT.into()); 1],
         )
     };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("taa_upscale"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(entry_point),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &overrides,
-                ..Default::default()
-            },
-            targets: &targets,
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+    crate::fullscreen_pipeline::build(
+        device,
+        module,
+        "taa_upscale",
+        entry_point,
+        &overrides,
+        &targets,
+    )
 }

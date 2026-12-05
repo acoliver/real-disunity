@@ -1,4 +1,4 @@
-#[path = "../examples/bridge.rs"]
+#[path = "../examples/bridge/run.rs"]
 mod bridge;
 
 #[test]

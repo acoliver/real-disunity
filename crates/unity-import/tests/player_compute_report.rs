@@ -1,11 +1,17 @@
 //! The counts `player-compute-report` prints, on a synthetic player whose compute shaders are
 //! written by the layout writer and compiled from WGSL.
 
+#[path = "../../unity-serialized/tests/support/glsl_platform.rs"]
+mod glsl_platform;
 #[path = "../../unity-serialized/tests/support/compute_bytes.rs"]
 mod layout;
 
+#[path = "../../unity-serialized/tests/support/binding_kinds.rs"]
+mod binding_kinds;
+
+use glsl_platform::GLSL;
 use layout::{
-    Binding, BufferLayout, GLSL, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
+    Binding, BufferLayout, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
 };
 use naga::ShaderStage;
 use worldrunner_render_program::unity::synthetic::stage_spirv;

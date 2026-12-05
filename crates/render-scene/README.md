@@ -264,6 +264,10 @@ Staging quads prepares a draw for each frame slot, which can fail and allocate, 
 
 The scene's pass does not clip: `DynamicQuad::clip_rect` splits draws there and is applied only by the retained-UI overlay. The overlay keeps its own fixed pipeline (`vs_ui_overlay`, `fs_ui_overlay`) over the same staged quad buffers, with a material bind group per draw and a scissor per draw taken from the clip rectangle (clamped to the output, flipped to the top-left origin, skipped when nothing is left). Its draw returns the calls and instances it recorded for the UI pass statistics. `scissor_rect` in `src/dynamic/gpu.rs` holds the scissor's arithmetic. `src/dynamic/capture_tests/clipping.rs` draws partial, disjoint, full, oversized, outside and mixed clip rectangles in every target set through the scene's pass and requires each attachment to equal the same quads drawn without clip rectangles in the same run. It draws the same cases through the overlay's own pipeline and requires the overlay to draw exactly when something is left inside the scissors, to leave the output as the unclipped quads make it when the clip is the whole target, and, for one quad over the whole target, to keep the pixels inside the lower-left rectangle and nothing outside it.
 
+`SceneGpu::set_ui_overlay` keeps the overlay's layouts, samplers, transparent target texel and unchanged image payloads across publishes.
+It updates only the quad streams whose packed data changes and replaces a buffer if it no longer fits or an unsubmitted frame still needs the previous contents.
+`bind_ui_layers` changes the atlas bindings without re-uploading the overlay images.
+
 `src/dynamic/capture_tests.rs` draws quads, sprites and glyphs with this path under each target set above with the auxiliary attachments pre-filled, and requires the colour attachment to change and every other attachment to stay as it was. It prints a hash per attachment.
 
 
@@ -364,7 +368,7 @@ top, matching the bottom-first row order of the player screen.
 
 Place the composite at the existing opaque entry and omit the stock opaque feature
 from that authored plan. Add UI at a later entry that loads the same target. Plans
-without a registered composite retain their existing behavior. A current-frame writer exports the screen through a `FrameOperations` group
+without a registered composite retain their existing behavior. A current-frame writer exports the screen through authored `GameProgram` entries
 positioned before the composite. It must supply the matching retained view. A retained view can also supply the last
 submitted screen in a frame without a current writer. Operation, composite and UI
 commands use the frame's encoder and submission authority. Unsupported source or

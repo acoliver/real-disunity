@@ -15,11 +15,16 @@ use worldrunner_world_simulation::graphics::{ComputeKernel, ShaderSource, WorldC
 use super::super::compute::{ComputeLoadError, ComputeSupply};
 use super::super::kernels::PlayerKernels;
 
+#[path = "../../../../unity-serialized/tests/support/binding_kinds.rs"]
+mod binding_kinds;
 #[path = "../../../../unity-serialized/tests/support/compute_bytes.rs"]
-pub(super) mod compute_bytes;
+pub(crate) mod compute_bytes;
+#[path = "../../../../unity-serialized/tests/support/glsl_platform.rs"]
+mod glsl_platform;
 use compute_bytes::{
-    Binding, BufferLayout, GLSL, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
+    Binding, BufferLayout, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
 };
+pub(crate) use glsl_platform::GLSL;
 
 /// The shape of the terrain read-back: it reads an R16 float render texture and writes a storage
 /// buffer, and a vector in a constant buffer scales the values.
@@ -39,7 +44,7 @@ const PAINT: &str = "
     textureStore(image, vec2<i32>(id.xy), vec4<f32>(1.0));
 }";
 
-fn code(wgsl: &str) -> Vec<u8> {
+pub(crate) fn code(wgsl: &str) -> Vec<u8> {
     compute_spirv(wgsl, "main")
         .iter()
         .flat_map(|word| word.to_le_bytes())
@@ -74,7 +79,7 @@ fn globals() -> BufferLayout {
 }
 
 /// A compute shader with a GLSL platform and a SPIR-V one, each with the kernels `kernels`.
-pub(super) fn shader_bytes(name: &str, kernels: Vec<Kernel>) -> Vec<u8> {
+pub(crate) fn shader_bytes(name: &str, kernels: Vec<Kernel>) -> Vec<u8> {
     let glsl = Platform::new(
         GLSL,
         10,
@@ -101,7 +106,7 @@ pub(super) fn text_object() -> Vec<u8> {
 }
 
 /// Writes `file` under `directory` with one compute shader object per `(path id, bytes)`.
-pub(super) fn write_compute(directory: &Path, file: &str, objects: Vec<(i64, Vec<u8>)>) {
+pub(crate) fn write_compute(directory: &Path, file: &str, objects: Vec<(i64, Vec<u8>)>) {
     let contents = FileContents {
         version: 22,
         big_endian: false,

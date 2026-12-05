@@ -270,7 +270,6 @@ fn empty_plan() -> FramePlan<'static> {
         entries: worldrunner_render_post::FrameEntries::Declared(&[]),
         views: &[],
         requested: &[],
-        operations: &[],
     }
 }
 

@@ -58,6 +58,12 @@ use crate::{
     presentation::{Extents, Presentation},
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum FrameOutput {
+    Presented,
+    Offscreen,
+}
+
 pub(super) struct Renderer {
     // Surface is dropped before its instance/window; it also owns an Arc<Window>.
     execution: target::Execution,
@@ -236,11 +242,17 @@ impl Renderer {
         &mut self,
         host: &mut crate::RetainedHost,
         dispatch: HostDispatch<'_>,
-    ) -> Result<Option<worldrunner_render_gpu::flight::CompletionTicket>, ViewerError> {
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        use execution::SurfaceOutput;
         if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
-        let Some(ready) = self.acquire_render_frame()? else {
+        let output = match (host.keep_drawing_while_occluded, host.occluded) {
+            (false, _) => SurfaceOutput::Drawable,
+            (true, false) => SurfaceOutput::DrawableOrOffscreen,
+            (true, true) => SurfaceOutput::Offscreen,
+        };
+        let Some(ready) = self.acquire_render_frame(output)? else {
             return Ok(None);
         };
         if host.offscreen.is_none() {
@@ -258,7 +270,12 @@ impl Renderer {
         view: &SceneView,
         mut host: Option<&mut crate::RetainedHost>,
         dispatch: HostDispatch<'_>,
-    ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
+    ) -> Result<FrameOutput, ViewerError> {
+        let frame_output = if self.window.is_some() && ready.frame.surface.is_none() {
+            FrameOutput::Offscreen
+        } else {
+            FrameOutput::Presented
+        };
         let _ = &dispatch;
         if let Some(host) = host.as_deref() {
             self.reject_offscreen_depth_fitting(host)?;
@@ -351,8 +368,8 @@ impl Renderer {
             }),
         )?;
         self.game_screen.submitted();
-        retained::finish_admitted_frame(self, host, view, retained_capture, ticket.clone())?;
-        Ok(ticket)
+        retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
+        Ok(frame_output)
     }
 
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -433,9 +450,12 @@ impl Renderer {
         self.resident.apply_shadow_policy(policy)
     }
 
-    fn acquire_render_frame(&mut self) -> Result<Option<execution::ReadyFrame>, ViewerError> {
+    fn acquire_render_frame(
+        &mut self,
+        output: execution::SurfaceOutput,
+    ) -> Result<Option<execution::ReadyFrame>, ViewerError> {
         self.poll()?;
-        self.execution.acquire(&self.context)
+        self.execution.acquire(&self.context, output)
     }
 
     fn encode_frame(

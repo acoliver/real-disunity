@@ -82,7 +82,8 @@ impl PageKey {
     }
 
     /// Maps local page UV into a resident ancestor's interior coordinates.
-    pub fn uv_in_ancestor(
+    #[cfg(test)]
+    pub(crate) fn uv_in_ancestor(
         self,
         uv: [f64; 2],
         ancestor: Self,

@@ -37,32 +37,6 @@ pub(super) fn pack(
     bytes
 }
 
-pub(super) fn upload(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    style: Option<UiDistanceStyle>,
-    premultiplied: bool,
-    desaturation: f32,
-) -> (wgpu::BindGroup, Vec<u8>) {
-    let bytes = pack(style, premultiplied, desaturation);
-    let uniform = worldrunner_render_gpu::resource::upload_buffer(
-        device,
-        queue,
-        "UI distance style",
-        wgpu::BufferUsages::UNIFORM,
-        &bytes,
-    );
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("UI distance style"),
-        layout: &layout(device),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform.as_entire_binding(),
-        }],
-    });
-    (group, bytes)
-}
-
 pub(super) fn validate(quad: &super::DynamicQuad, index: usize) -> Result<(), super::DynamicError> {
     let Some(style) = quad.distance_field else {
         return Ok(());

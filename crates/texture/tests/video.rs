@@ -1,4 +1,4 @@
-use std::{fs, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
 use sha2::{Digest, Sha256};
 use worldrunner_texture::video::{VideoError, VideoFrame, VideoRgba8Converter, VideoStream};
@@ -179,7 +179,7 @@ fn decodes_every_i420_plane_exactly() {
             (&frame.u, hashes[1]),
             (&frame.v, hashes[2]),
         ] {
-            assert_eq!(format!("{:x}", Sha256::digest(plane)), expected);
+            assert_eq!(format!("{:x}", Sha256::digest(plane.as_slice())), expected);
         }
         if index == FRAME_HASHES.len() - 1 {
             stream.wait_for_next_frame().expect("decoder finished");
@@ -187,6 +187,46 @@ fn decodes_every_i420_plane_exactly() {
         assert_eq!(stream.is_finished(), index == FRAME_HASHES.len() - 1);
     }
     assert!(stream.is_finished());
+}
+
+#[test]
+fn selected_plane_storage_is_shared() {
+    let mut stream = VideoStream::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/testsrc2-96x64.ivf"
+    ))
+    .expect("open fixture");
+    stream.wait_for_next_frame().expect("first decoded frame");
+    let first = stream
+        .frame_at(Duration::ZERO)
+        .expect("stream")
+        .expect("first frame");
+    let old_planes = [first.y.clone(), first.u.clone(), first.v.clone()];
+    let old_hashes = FRAME_HASHES[0];
+
+    let repeated = stream
+        .frame_at(Duration::ZERO)
+        .expect("stream")
+        .expect("repeated first frame");
+    for (old, current) in old_planes
+        .iter()
+        .zip([&repeated.y, &repeated.u, &repeated.v])
+    {
+        assert!(Arc::ptr_eq(old, current));
+    }
+
+    stream.wait_for_next_frame().expect("second decoded frame");
+    let second = stream
+        .frame_at(Duration::from_millis(34))
+        .expect("stream")
+        .expect("second frame");
+    assert_eq!(second.index, 1);
+    for (old, current) in old_planes.iter().zip([&second.y, &second.u, &second.v]) {
+        assert!(!Arc::ptr_eq(old, current));
+    }
+    for (plane, expected) in old_planes.iter().zip(old_hashes) {
+        assert_eq!(format!("{:x}", Sha256::digest(plane.as_slice())), expected);
+    }
 }
 
 #[test]
@@ -250,9 +290,9 @@ fn converts_neutral_and_red_samples_to_rgba8() {
     let neutral = VideoFrame {
         index: 0,
         pts: Duration::ZERO,
-        y: vec![128],
-        u: vec![128],
-        v: vec![128],
+        y: Arc::new(vec![128]),
+        u: Arc::new(vec![128]),
+        v: Arc::new(vec![128]),
         width: 1,
         height: 1,
     };
@@ -263,9 +303,9 @@ fn converts_neutral_and_red_samples_to_rgba8() {
     assert!(rgba[..3].iter().all(|channel| channel.abs_diff(150) <= 1));
 
     let red = VideoFrame {
-        y: vec![76],
-        u: vec![85],
-        v: vec![255],
+        y: Arc::new(vec![76]),
+        u: Arc::new(vec![85]),
+        v: Arc::new(vec![255]),
         ..neutral
     };
     red.write_rgba8(&VideoRgba8Converter::new(1.0), &mut rgba);
@@ -284,9 +324,9 @@ fn converter_table_tracks_direct_power_reference() {
         let frame = VideoFrame {
             index: 0,
             pts: Duration::ZERO,
-            y: vec![sample],
-            u: vec![128],
-            v: vec![128],
+            y: Arc::new(vec![sample]),
+            u: Arc::new(vec![128]),
+            v: Arc::new(vec![128]),
             width: 1,
             height: 1,
         };
@@ -318,15 +358,21 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
     let mut frame = VideoFrame {
         index: 0,
         pts: Duration::ZERO,
-        y: (0..width * height)
-            .map(|sample| (sample % 256) as u8)
-            .collect(),
-        u: (0..chroma_width * chroma_height)
-            .map(|sample| (sample % 256) as u8)
-            .collect(),
-        v: (0..chroma_width * chroma_height)
-            .map(|sample| ((sample / 256) % 256) as u8)
-            .collect(),
+        y: Arc::new(
+            (0..width * height)
+                .map(|sample| (sample % 256) as u8)
+                .collect(),
+        ),
+        u: Arc::new(
+            (0..chroma_width * chroma_height)
+                .map(|sample| (sample % 256) as u8)
+                .collect(),
+        ),
+        v: Arc::new(
+            (0..chroma_width * chroma_height)
+                .map(|sample| ((sample / 256) % 256) as u8)
+                .collect(),
+        ),
         width: u32::try_from(width).unwrap(),
         height: u32::try_from(height).unwrap(),
     };
@@ -365,9 +411,9 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
 
     frame.width = 3;
     frame.height = 3;
-    frame.y.truncate(9);
-    frame.u.truncate(4);
-    frame.v.truncate(4);
+    Arc::make_mut(&mut frame.y).truncate(9);
+    Arc::make_mut(&mut frame.u).truncate(4);
+    Arc::make_mut(&mut frame.v).truncate(4);
     let mut odd_rgba = [0; 36];
     frame.write_rgba8(&VideoRgba8Converter::new(1.0), &mut odd_rgba);
     assert!(odd_rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
@@ -399,9 +445,9 @@ fn measures_full_hd_rgba_conversion() {
     let frame = VideoFrame {
         index: 0,
         pts: Duration::ZERO,
-        y: vec![128; 2560 * 1440],
-        u: vec![128; 1280 * 720],
-        v: vec![128; 1280 * 720],
+        y: Arc::new(vec![128; 2560 * 1440]),
+        u: Arc::new(vec![128; 1280 * 720]),
+        v: Arc::new(vec![128; 1280 * 720]),
         width: 2560,
         height: 1440,
     };

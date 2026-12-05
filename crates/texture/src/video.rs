@@ -3,6 +3,7 @@ use std::{
     fs::File,
     io::{BufReader, Read},
     path::Path,
+    sync::Arc,
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     thread::{self, JoinHandle},
     time::Duration,
@@ -40,9 +41,9 @@ pub enum VideoError {
 pub struct VideoFrame {
     pub index: u32,
     pub pts: Duration,
-    pub y: Vec<u8>,
-    pub u: Vec<u8>,
-    pub v: Vec<u8>,
+    pub y: Arc<Vec<u8>>,
+    pub u: Arc<Vec<u8>>,
+    pub v: Arc<Vec<u8>>,
     pub width: u32,
     pub height: u32,
 }
@@ -451,9 +452,9 @@ fn decode_ivf(
             let frame = VideoFrame {
                 index: frame_index,
                 pts,
-                y: i420,
-                u,
-                v,
+                y: Arc::new(i420),
+                u: Arc::new(u),
+                v: Arc::new(v),
                 width,
                 height,
             };

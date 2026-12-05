@@ -130,6 +130,10 @@ impl SceneGpu {
             overlay.textures.len() + overlay.targets.len(),
             overlay.streams.len(),
         )?;
+        let exclusive = self
+            .overlay
+            .as_ref()
+            .filter(|gpu| Rc::strong_count(gpu) == 1);
         let plan = DynamicGpu::plan_overlay_images(
             device,
             OverlayImages {
@@ -139,11 +143,8 @@ impl SceneGpu {
                 previous: previous.map(|gpu| (gpu.source.as_ref(), &gpu.geometry)),
             },
             &residency,
+            exclusive.map(|gpu| &gpu.geometry),
         )?;
-        let exclusive = self
-            .overlay
-            .as_ref()
-            .filter(|gpu| Rc::strong_count(gpu) == 1);
         // Scene replacements can share buffers even when their OverlayGpu objects differ.
         let stream_geometry = !overlay.streams.is_empty() || residency.has_slots();
         let may_write_geometry =
@@ -162,13 +163,7 @@ impl SceneGpu {
             |gpu| gpu.layout.clone(),
         );
         let mut geometry = DynamicGpu::default();
-        geometry.stage_overlay_images(
-            device,
-            authority.queue(),
-            plan,
-            &mut residency,
-            exclusive.map(|gpu| &gpu.geometry),
-        )?;
+        geometry.stage_overlay_images(device, authority.queue(), plan, &mut residency)?;
         geometry.stage_quads(
             device,
             authority.queue(),

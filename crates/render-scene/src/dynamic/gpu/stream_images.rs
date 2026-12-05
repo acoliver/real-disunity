@@ -120,7 +120,7 @@ impl StreamResidency {
         Ok(writes)
     }
 
-    // Called after preflight, and under replacement exclusion if any plane will be written.
+    // Called after preflight and before the replacement guard; `stage` writes planes under it.
     pub(super) fn plan<'a>(
         &self,
         frames: &'a [UiStreamFrame],

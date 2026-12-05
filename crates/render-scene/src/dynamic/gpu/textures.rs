@@ -31,19 +31,27 @@ enum StillImage<'a> {
 pub(crate) struct OverlayImagePlan<'a> {
     images: OverlayImages<'a>,
     stills: Vec<StillImage<'a>>,
+    streams: super::stream_images::StreamPlan<'a>,
     pub writes_planes: bool,
 }
 
 impl DynamicGpu {
+    /// Chooses stream slots too, so `StreamImagesBusy` is reported before anything is committed.
+    /// `exclusive` is the installed overlay's geometry when nothing else holds it.
     pub(crate) fn plan_overlay_images<'a>(
         device: &Device,
         images: OverlayImages<'a>,
         residency: &super::StreamResidency,
+        exclusive: Option<&Self>,
     ) -> Result<OverlayImagePlan<'a>, DynamicError> {
         let OverlayImages {
             overlay, previous, ..
         } = images;
         let writes_planes = residency.validate(&overlay.streams)?;
+        let streams = residency.plan(
+            &overlay.streams,
+            exclusive.map(|gpu| gpu.stream_slots.as_slice()),
+        )?;
         let slots = previous_slots(overlay, previous.map(|(source, _)| source));
         let stills = overlay
             .textures
@@ -71,17 +79,18 @@ impl DynamicGpu {
         Ok(OverlayImagePlan {
             images,
             stills,
+            streams,
             writes_planes,
         })
     }
 
+    /// Takes `residency` as it was when `plan` was made.
     pub(crate) fn stage_overlay_images(
         &mut self,
         device: &Device,
         queue: &Queue,
         plan: OverlayImagePlan<'_>,
         residency: &mut super::StreamResidency,
-        exclusive: Option<&Self>,
     ) -> Result<(), DynamicError> {
         let OverlayImages {
             overlay,
@@ -89,10 +98,6 @@ impl DynamicGpu {
             atlas,
             previous,
         } = plan.images;
-        let streams = residency.plan(
-            &overlay.streams,
-            exclusive.map(|gpu| gpu.stream_slots.as_slice()),
-        )?;
         let mut cache = previous
             .map(|(_, gpu)| gpu.overlay_texture_cache.clone())
             .unwrap_or_default();
@@ -115,7 +120,7 @@ impl DynamicGpu {
             self.overlay_atlas = Some(texture.clone());
         }
         self.overlay_texture_cache = cache;
-        self.stream_slots = residency.stage(streams);
+        self.stream_slots = residency.stage(plan.streams);
         Ok(())
     }
 }

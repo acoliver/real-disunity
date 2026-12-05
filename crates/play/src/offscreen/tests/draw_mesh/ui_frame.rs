@@ -6,6 +6,8 @@
 //! and `layers` blends a second pass by its alpha. Every expected texel comes from the tints, the
 //! rectangles and the clear, with channel values of 0 or 1 that any encoding keeps.
 
+use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialId, OffscreenWork, TargetRef, TextureRef,
 };
@@ -18,9 +20,11 @@ use worldrunner_world_simulation::ui::{
 use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace};
 
 use super::super::super::flush::FlushOutcome;
+use super::super::super::frame::{Settings, adapt};
+use super::super::super::ids;
 use super::super::super::kernels::PlayerKernels;
 use super::super::super::ui_frame::{UiFrame, atlas_id};
-use super::super::support::{snapshot, world};
+use super::super::support::{available, snapshot, world};
 use super::{
     BLUE, GREEN, MESH, Mat4, RED, World, byte, draw_mesh, flat, host, identity_view, left_half,
     scene, stored,
@@ -35,6 +39,7 @@ const READ: u64 = 7;
 
 pub(super) mod clip_rect;
 pub(super) mod globals;
+pub(super) mod screen_space;
 
 fn material(world: &World, id: MaterialId) -> UiMaterial {
     UiMaterial {
@@ -110,7 +115,7 @@ fn joined(
     plan: &UiPresentation,
     layers: &UiLayers,
 ) -> (UiFrame, GraphicsSnapshot, usize) {
-    let frame = UiFrame::new(plan, layers).expect("the plan has runs");
+    let frame = UiFrame::new(plan, layers, [SIDE, SIDE]).expect("the plan has runs");
     let mut frame_snapshot = snapshot(world);
     frame_snapshot.include_materials(
         world,
@@ -183,7 +188,12 @@ fn a_material_draw_fills_its_run_with_the_programs_colour() {
 
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
 
-    assert!(atlas.is([0, 0, 4, 3], RED), "the run");
+    assert!(
+        atlas.is([0, 0, 4, 3], RED),
+        "the run {:?}, failures {:?}",
+        atlas.texels,
+        atlas.outcome.report.failures
+    );
     assert!(atlas.is([4, 0, 4, 8], ZERO), "right of the run");
     assert!(atlas.is([0, 3, 8, 5], ZERO), "above the run");
     assert!(
@@ -307,6 +317,25 @@ fn a_span_per_material_draws_each_with_its_own_shader_state() {
 }
 
 #[test]
+fn a_later_overlapping_run_starts_with_transparent_scratch_pixels() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let green = flat(&mut world, [0.0, 1.0, 0.0, 1.0]);
+    let mut partial = quad(Some(material(&world, green)), None, [0., 0., 8., 8.]);
+    partial.triangle_uv = Some([[0., 0.], [1., 0.], [1., 1.]]);
+    let (plan, layers) = plan(vec![
+        quad(Some(material(&world, red)), None, [0., 0., 8., 8.]),
+        quad(None, None, [0., 0., 1., 1.]),
+        partial,
+    ]);
+    assert_eq!(layers.runs.len(), 2);
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    let second = layers.runs[1].atlas;
+    assert_eq!(atlas.at(second[0] + 1, second[1] + 1), GREEN);
+    assert_eq!(atlas.at(second[0] + 1, second[1] + 6), ZERO);
+}
+
+#[test]
 fn a_run_lands_in_its_atlas_rectangle_and_not_where_it_sits_on_screen() {
     let mut world = world();
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
@@ -322,7 +351,12 @@ fn a_run_lands_in_its_atlas_rectangle_and_not_where_it_sits_on_screen() {
 
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
 
-    assert!(atlas.is([0, 0, 3, 3], RED), "the first run");
+    assert!(
+        atlas.is([0, 0, 3, 3], RED),
+        "the first run: {:?}; failures {:?}",
+        atlas.texels,
+        atlas.outcome.report.failures
+    );
     assert!(atlas.is([3, 0, 2, 2], GREEN), "the second run");
     assert!(atlas.is([5, 0, 3, 8], ZERO));
 }
@@ -372,7 +406,7 @@ fn a_draws_image_is_the_main_texture_of_its_span() {
         ),
         quad(Some(used), None, [4., 0., 2., 2.]),
     ]);
-    let frame = UiFrame::new(&plan, &layers).unwrap();
+    let frame = UiFrame::new(&plan, &layers, [SIDE, SIDE]).unwrap();
     let mut joined = snapshot(&mut world);
     frame.join(&mut joined);
 
@@ -605,6 +639,103 @@ fn check_texcoords(file: &str, first: usize) {
             );
         }
     }
+}
+
+#[test]
+fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let (plan, layers) = plan(vec![quad(
+        Some(material(&world, red)),
+        None,
+        [2., 3., 5., 4.],
+    )]);
+    let frame = UiFrame::new(&plan, &layers, [1280, 720]).unwrap();
+    world
+        .set_global_property(
+            worldrunner_world_simulation::graphics::PropertyValue::Vector(
+                "_ProjectionParams".to_owned(),
+                [1.0, 0.3, 1000.0, 0.001],
+            ),
+        )
+        .unwrap();
+    let mut snapshot = snapshot(&mut world);
+    snapshot.include_materials(
+        &world,
+        plan.draws
+            .iter()
+            .filter_map(|draw| draw.material)
+            .map(|m| m.id),
+    );
+    frame.join(&mut snapshot);
+    let mut available = available(&snapshot, 1, &[]);
+    let mesh = 1_u64 << 62;
+    available.meshes.insert(mesh);
+    available.sub_meshes.insert(mesh, vec![6]);
+    let adapted = adapt(
+        &snapshot,
+        &available,
+        &Settings {
+            screen: Some([1280, 720]),
+            ..Settings::default()
+        },
+    );
+    let draw = adapted
+        .frame
+        .records
+        .iter()
+        .find_map(|record| match record {
+            Record::Draws(draw) => Some(draw),
+            _ => None,
+        })
+        .expect("the game-material UI run is drawn");
+
+    assert_eq!(frame.atlas_size(), [8, 8]);
+    assert_eq!(
+        draw.target.colors[0].texture,
+        ids::render_texture(
+            worldrunner_world_simulation::graphics::RenderTextureId::from_bits(
+                (1 << 32) | 0xFFFF_FFFE
+            )
+        )
+    );
+    assert_eq!(layers.runs[0].atlas, [0, 0, 5, 4]);
+    assert_eq!(
+        draw.values.values.get("_ScreenParams"),
+        Some(&PropertyValue::Vector([
+            1280.0,
+            720.0,
+            1.0 + 1.0 / 1280.0,
+            1.0 + 1.0 / 720.0,
+        ])),
+        "the shader's screen globals describe the display, not the atlas"
+    );
+    assert!(
+        draw.values.values.get("_ProjectionParams").is_none(),
+        "screen-space UI draws have no inherited camera projection parameters"
+    );
+    let renderer = &adapted.frame.renderers[&draw.draws[0].renderer];
+    assert_eq!(
+        renderer.per_draw.values.get("unity_ObjectToWorld"),
+        Some(&PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()))
+    );
+    let PropertyValue::Matrix(view) = draw.values.values.get("unity_MatrixV").unwrap() else {
+        panic!("UI view matrix is not a matrix");
+    };
+    assert_eq!(
+        view.map(f32::to_bits),
+        Mat4::IDENTITY.to_cols_array().map(f32::to_bits)
+    );
+    let PropertyValue::Matrix(view_projection) = draw.values.values.get("unity_MatrixVP").unwrap()
+    else {
+        panic!("UI view-projection matrix is not a matrix");
+    };
+    let width = 1280.0_f32;
+    let height = 720.0_f32;
+    let x_pixels_per_canvas_pixel = view_projection[0].abs() * width * 0.5;
+    let y_pixels_per_canvas_pixel = view_projection[5].abs() * height * 0.5;
+    assert_eq!(x_pixels_per_canvas_pixel.to_bits(), 1.0_f32.to_bits());
+    assert_eq!(y_pixels_per_canvas_pixel.to_bits(), 1.0_f32.to_bits());
 }
 
 #[test]

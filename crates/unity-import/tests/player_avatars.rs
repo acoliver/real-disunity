@@ -1,15 +1,18 @@
 //! Skinned renderers of prefabs that name no bones: the importer adds the skeleton of their
 //! animator's avatar to the prefab as objects and names the bones the mesh lists.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::player_resources::{ResourcesPlan, plan_player_resources};
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/avatar_bytes.rs"]
@@ -25,10 +28,6 @@ use renderer_bytes::{
     transform as transform_bytes,
 };
 
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
-
 const TYPES: [ClassId; 9] = [
     ClassId::GAME_OBJECT,
     ClassId::TRANSFORM,
@@ -40,49 +39,6 @@ const TYPES: [ClassId; 9] = [
     ClassId::MESH_FILTER,
     ClassId::MESH_RENDERER,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn animator_bytes(owner: i64, avatar: PPtr) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -164,23 +120,45 @@ fn objects(prefab: &Prefab) -> Vec<ObjectData> {
     let mut components = vec![ptr(0, 3), ptr(0, 11), ptr(0, 12)];
     components.extend(prefab.avatar.as_ref().map(|_| ptr(0, 7)));
     let mut objects = vec![
-        object(2, ClassId::GAME_OBJECT, game_object("Rig", &components)),
         object(
+            &TYPES,
+            2,
+            ClassId::GAME_OBJECT,
+            game_object("Rig", &components),
+        ),
+        object(
+            &TYPES,
             3,
             ClassId::TRANSFORM,
             transform_bytes(2, ptr(0, 0), &children),
         ),
-        object(10, ClassId::MESH, mesh_bytes(&skinned_mesh(prefab.hashes))),
-        object(11, ClassId::MESH_FILTER, filter_bytes(2, ptr(0, 10))),
         object(
+            &TYPES,
+            10,
+            ClassId::MESH,
+            mesh_bytes(&skinned_mesh(prefab.hashes)),
+        ),
+        object(
+            &TYPES,
+            11,
+            ClassId::MESH_FILTER,
+            filter_bytes(2, ptr(0, 10)),
+        ),
+        object(
+            &TYPES,
             12,
             ClassId::MESH_RENDERER,
             mesh_renderer_bytes(2, &enabled, &[]),
         ),
     ];
     if let Some(avatar) = &prefab.avatar {
-        objects.push(object(7, ClassId::ANIMATOR, animator_bytes(2, ptr(0, 9))));
-        objects.push(object(9, ClassId::AVATAR, avatar_bytes(avatar)));
+        objects.push(object(
+            &TYPES,
+            7,
+            ClassId::ANIMATOR,
+            animator_bytes(2, ptr(0, 9)),
+        ));
+        objects.push(object(&TYPES, 9, ClassId::AVATAR, avatar_bytes(avatar)));
     }
     let bones: Vec<PPtr> = prefab.bones.iter().flatten().map(|&b| ptr(0, b)).collect();
     for n in 0..prefab.renderers {
@@ -195,16 +173,19 @@ fn objects(prefab: &Prefab) -> Vec<ObjectData> {
             root_bone: bones.first().copied().unwrap_or(ptr(0, 0)),
         };
         objects.push(object(
+            &TYPES,
             base,
             ClassId::GAME_OBJECT,
             game_object(&name, &[ptr(0, base + 1), ptr(0, base + 2)]),
         ));
         objects.push(object(
+            &TYPES,
             base + 1,
             ClassId::TRANSFORM,
             transform_bytes(base, ptr(0, 3), &[]),
         ));
         objects.push(object(
+            &TYPES,
             base + 2,
             ClassId::SKINNED_MESH_RENDERER,
             skinned_bytes(base, &enabled, ptr(0, 10), &[], &rig),
@@ -224,10 +205,17 @@ fn plan_prefab(dir: &Path, prefab: &Prefab) -> ResourcesPlan {
     write_file(
         dir,
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, managers.finish())],
+        &TYPES,
+        None,
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            managers.finish(),
+        )],
         &["resources.assets"],
     );
-    write_file(dir, "resources.assets", objects(prefab), &[]);
+    write_file(dir, "resources.assets", &TYPES, None, objects(prefab), &[]);
     plan_player_resources(dir, &ScriptLayouts::new(Vec::new()), &dir.join("out")).unwrap()
 }
 

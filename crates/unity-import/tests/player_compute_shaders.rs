@@ -1,5 +1,8 @@
 //! Compute shaders a player's script fields reference, in resource plans and in scene plans.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::json;
@@ -9,19 +12,15 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
 
 #[path = "support/compute_bytes.rs"]
 mod compute_bytes;
 use compute_bytes::compute_shader;
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 7] = [
     ClassId::RESOURCE_MANAGER,
@@ -32,49 +31,6 @@ const TYPES: [ClassId; 7] = [
     ClassId::TRANSFORM,
     ClassId::SHADER,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn script() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -134,26 +90,38 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     let references = [ptr(0, 2), ptr(0, 5), ptr(0, 3), ptr(0, 2)];
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::COMPUTE_SHADER,
                 compute_shader("TerrainReadBackShader", &[("TerrainReadBackCS", [8, 8, 1])]),
             ),
-            object(3, ClassId::COMPUTE_SHADER, broken()),
+            object(&TYPES, 3, ClassId::COMPUTE_SHADER, broken()),
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(0, ptr(0, 6), &references),
             ),
             object(
+                &TYPES,
                 5,
                 ClassId::COMPUTE_SHADER,
                 compute_shader(
@@ -161,7 +129,7 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
                     &[("KGather", [16, 16, 1]), ("KClear", [0, 0, 0])],
                 ),
             ),
-            object(6, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
         ],
         &[],
     );
@@ -277,29 +245,35 @@ fn write_scene(dir: &Path) {
     write_file(
         dir,
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, game_object),
-            object(3, ClassId::TRANSFORM, transform),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, game_object),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform),
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(2, ptr(0, 5), &references),
             ),
-            object(5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
         ],
         &["sharedassets0.assets"],
     );
     write_file(
         dir,
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 10,
                 ClassId::COMPUTE_SHADER,
                 compute_shader("Scene/Read", &[("Main", [8, 4, 1])]),
             ),
-            object(11, ClassId::COMPUTE_SHADER, broken()),
-            object(12, ClassId::SHADER, Vec::new()),
+            object(&TYPES, 11, ClassId::COMPUTE_SHADER, broken()),
+            object(&TYPES, 12, ClassId::SHADER, Vec::new()),
         ],
         &[],
     );

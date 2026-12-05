@@ -17,9 +17,17 @@ use worldrunner_render_program::runtime::{PassCommands, PreparedPipeline};
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SliceHull {
     points: Vec<Vec2>,
-    /// Each point with the vector to the next, which every box test reads.
-    edges: Vec<(Vec2, Vec2)>,
+    /// Each point with prepared coefficients for every box test.
+    edges: Vec<PreparedEdge>,
     extent: Extent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PreparedEdge {
+    anchor: Vec2,
+    vector: Vec2,
+    abs_anchor: Vec2,
+    abs_vector: Vec2,
 }
 
 /// The lowest and highest coordinates of a hull's points, the rectangle that bounds it.
@@ -88,8 +96,14 @@ impl SliceHull {
         let count = points.len();
         let edges = (0..count)
             .map(|index| {
-                let (a, b) = (points[index], points[(index + 1) % count]);
-                (a, b - a)
+                let anchor = points[index];
+                let vector = points[(index + 1) % count] - anchor;
+                PreparedEdge {
+                    anchor,
+                    vector,
+                    abs_anchor: anchor.abs(),
+                    abs_vector: vector.abs(),
+                }
             })
             .collect();
         let extent = points.iter().fold(
@@ -119,7 +133,7 @@ impl SliceHull {
         other.points.iter().all(|&point| {
             self.edges
                 .iter()
-                .all(|&(a, edge)| edge.perp_dot(point - a) >= 0.0)
+                .all(|edge| edge.vector.perp_dot(point - edge.anchor) >= 0.0)
         })
     }
 
@@ -136,17 +150,12 @@ impl SliceHull {
         {
             return false;
         }
-        let corners = [
-            low,
-            Vec2::new(high.x, low.y),
-            high,
-            Vec2::new(low.x, high.y),
-        ];
         // Separating axes: the rectangle's were tested above, the hull's edges remain.
-        !self.edges.iter().any(|&(a, edge)| {
-            corners
-                .iter()
-                .all(|&corner| edge.perp_dot(corner - a) < 0.0)
+        !self.edges.iter().any(|edge| {
+            let Some((greatest, _)) = side_extrema(edge, low, high) else {
+                return false;
+            };
+            greatest < 0.0
         })
     }
 
@@ -164,28 +173,20 @@ impl SliceHull {
         {
             return Region::Outside;
         }
-        let corners = [
-            low,
-            Vec2::new(high.x, low.y),
-            high,
-            Vec2::new(low.x, high.y),
-        ];
         let reach = low.abs().max(high.abs());
         let mut covered = self.points.len() >= 3;
-        for &(a, edge) in &self.edges {
-            let magnitude =
-                edge.x.abs() * (reach.y + a.y.abs()) + edge.y.abs() * (reach.x + a.x.abs());
+        for edge in &self.edges {
+            let magnitude = edge.abs_vector.x * (reach.y + edge.abs_anchor.y)
+                + edge.abs_vector.y * (reach.x + edge.abs_anchor.x);
             let margin = GROUP_MARGIN * magnitude;
-            let (mut behind, mut ahead) = (true, true);
-            for corner in corners {
-                let side = edge.perp_dot(corner - a);
-                behind &= side < -margin;
-                ahead &= side > margin;
-            }
-            if behind {
+            let Some((greatest, least)) = side_extrema(edge, low, high) else {
+                covered = false;
+                continue;
+            };
+            if greatest < -margin {
                 return Region::Outside;
             }
-            covered &= ahead;
+            covered &= least > margin;
         }
         if covered {
             Region::Inside
@@ -207,6 +208,25 @@ fn grow(points: impl Iterator<Item = Vec2>, margin: f32) -> Vec<Vec2> {
             .map(|offset| point + offset)
         })
         .collect()
+}
+
+/// The greatest and least edge cross products over a rectangle, preserving unordered inputs.
+fn side_extrema(edge: &PreparedEdge, low: Vec2, high: Vec2) -> Option<(f32, f32)> {
+    let y_low = edge.vector.x * (low.y - edge.anchor.y);
+    let y_high = edge.vector.x * (high.y - edge.anchor.y);
+    let x_low = edge.vector.y * (low.x - edge.anchor.x);
+    let x_high = edge.vector.y * (high.x - edge.anchor.x);
+    if [y_low, y_high, x_low, x_high]
+        .iter()
+        .any(|value| value.is_nan())
+    {
+        return None;
+    }
+    let max_y = if y_low > y_high { y_low } else { y_high };
+    let min_y = if y_low < y_high { y_low } else { y_high };
+    let max_x = if x_low > x_high { x_low } else { x_high };
+    let min_x = if x_low < x_high { x_low } else { x_high };
+    Some((max_y - min_x, min_y - max_x))
 }
 
 /// Andrew's monotone chain; counter-clockwise without collinear points.
@@ -388,6 +408,126 @@ mod tests {
             min: Vec3::new(low[0], low[1], 0.0),
             max: Vec3::new(high[0], high[1], 1.0),
         }
+    }
+
+    fn oracle_region(hull: &SliceHull, bounds: Bounds, matrix: Mat4) -> Region {
+        reference::region(hull, bounds, matrix)
+    }
+
+    fn assert_matches_oracle(hull: &SliceHull, bounds: Bounds, matrix: Mat4) {
+        assert_eq!(
+            hull.overlaps(bounds, &LightMap::new(matrix)),
+            reference::overlaps(hull, bounds, matrix),
+            "overlap: {hull:?}, {bounds:?}"
+        );
+        assert_eq!(
+            hull.region(bounds, &LightMap::new(matrix)),
+            oracle_region(hull, bounds, matrix),
+            "region: {hull:?}, {bounds:?}"
+        );
+    }
+
+    #[test]
+    fn hull_box_tests_match_the_four_corner_oracle_at_boundaries_and_degeneracies() {
+        let hulls = [
+            square(1.0),
+            SliceHull::from_points(vec![Vec2::ZERO, Vec2::X, Vec2::Y]),
+            SliceHull::from_points(vec![Vec2::ZERO, Vec2::X]),
+            SliceHull::from_points(vec![Vec2::ZERO, Vec2::ZERO, Vec2::X]),
+            SliceHull::from_points(vec![Vec2::new(1.0, 0.0), Vec2::ZERO, Vec2::Y]),
+        ];
+        let bounds_cases = [
+            bounds([1.0, -0.2], [1.5, 0.2]),
+            bounds([1.0001, -0.2], [1.5, 0.2]),
+            bounds([-0.2, 1.0], [0.2, 1.5]),
+            bounds([0.4, 0.4], [0.8, 0.8]),
+            bounds([0.8, 0.8], [0.4, 0.4]),
+            bounds([f32::INFINITY, 0.0], [f32::INFINITY, 1.0]),
+            bounds([f32::NAN, 0.0], [1.0, 1.0]),
+            bounds([f32::MAX, -f32::MAX], [f32::MAX, f32::MAX]),
+        ];
+        for hull in &hulls {
+            for bounds in bounds_cases {
+                assert_matches_oracle(hull, bounds, Mat4::IDENTITY);
+            }
+        }
+        for points in [
+            vec![Vec2::ZERO, Vec2::new(2.0, 1.0), Vec2::new(1.0, 2.0)],
+            vec![Vec2::new(1.0, 2.0), Vec2::new(2.0, 1.0), Vec2::ZERO],
+        ] {
+            let hull = SliceHull::from_points(points);
+            for bounds in [
+                bounds([0.5, 0.5], [1.0, 1.0]),
+                bounds([1.0, 1.0], [1.5, 1.5]),
+                bounds([1.0, 0.0], [2.0, 1.0]),
+            ] {
+                assert_matches_oracle(&hull, bounds, Mat4::IDENTITY);
+            }
+        }
+    }
+
+    fn randomized_cases() -> Vec<(SliceHull, Bounds, Mat4)> {
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            f32::from((state >> 16) as u16) / 65_535.0 * 4.0
+        };
+        (0..3000)
+            .map(|_| {
+                let center = Vec2::new(next(), next());
+                let hull = SliceHull::new(
+                    &[
+                        Vec3::new(center.x - 1.0, center.y - 0.7, 0.0),
+                        Vec3::new(center.x + 1.0, center.y - 0.7, 0.0),
+                        Vec3::new(center.x + 0.6, center.y + 1.0, 0.0),
+                        Vec3::new(center.x - 0.8, center.y + 0.9, 0.0),
+                    ],
+                    Mat4::IDENTITY,
+                    0.0,
+                );
+                let low = Vec2::new(next(), next());
+                let high = low + Vec2::new(next().abs(), next().abs());
+                let matrix = Mat4::from_translation(Vec3::new(next() * 0.1, next() * 0.1, 0.0));
+                (hull, bounds(low.to_array(), high.to_array()), matrix)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hull_box_tests_match_the_four_corner_oracle_for_seeded_random_cases() {
+        for (hull, bounds, matrix) in randomized_cases() {
+            assert_matches_oracle(&hull, bounds, matrix);
+        }
+    }
+
+    #[test]
+    #[ignore = "run separately in release to compare oracle and prepared hull tests"]
+    fn extrema_hull_test_timing_comparison() {
+        let cases = randomized_cases();
+        let start = std::time::Instant::now();
+        let reference_result = cases.iter().fold(0usize, |sum, (hull, bounds, matrix)| {
+            let region = reference::region(hull, *bounds, *matrix);
+            sum + usize::from(reference::overlaps(hull, *bounds, *matrix))
+                + usize::from(region == Region::Outside)
+                + usize::from(region == Region::Inside)
+        });
+        let reference_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let prepared_result = cases.iter().fold(0usize, |sum, (hull, bounds, matrix)| {
+            let light = LightMap::new(*matrix);
+            let region = hull.region(*bounds, &light);
+            sum + usize::from(hull.overlaps(*bounds, &light))
+                + usize::from(region == Region::Outside)
+                + usize::from(region == Region::Inside)
+        });
+        let prepared_time = start.elapsed();
+        assert_eq!(prepared_result, reference_result);
+        eprintln!(
+            "reference={reference_time:?} prepared={prepared_time:?} ratio={:.3}",
+            prepared_time.as_secs_f64() / reference_time.as_secs_f64()
+        );
     }
 
     #[test]

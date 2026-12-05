@@ -1,6 +1,6 @@
 use super::gpu_math_tests::evaluate_source;
 use crate::device::GpuContext;
-use glam::{Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 
 #[test]
 fn default_normal_frame_preserves_projection_float_bytes() {
@@ -84,20 +84,70 @@ fn receiver_world_uses_reference_rotation_until_the_exact_south_pole() {
     }
 }
 
+#[test]
+fn projection_normals_follow_sheared_uv_axes_and_reflections() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    for handedness in [1.0, -1.0] {
+        let columns = [
+            Vec3::new(2.0 * handedness, 0.0, 0.0),
+            Vec3::new(1.0, 3.0, 0.0),
+            Vec3::new(1.0, 1.0, 4.0),
+        ];
+        // Outward face normals come from the planes of constant local X, Y and Z.
+        let outward = [
+            Vec3::new(6.0, -2.0, -1.0) * handedness,
+            Vec3::new(0.0, 4.0, -1.0),
+            Vec3::Z,
+        ];
+        let inverse = Mat4::from_cols(
+            columns[0].extend(0.0),
+            columns[1].extend(0.0),
+            columns[2].extend(0.0),
+            Vec3::ZERO.extend(1.0),
+        )
+        .inverse();
+        for (axis, normal) in outward.into_iter().enumerate() {
+            let z = normal.normalize();
+            let u = columns[(axis + 1) % 3].normalize();
+            let v = z.cross(u) * handedness;
+            let expected = 0.6 * u - 0.3 * v + 0.55_f32.sqrt() * z;
+            let decal = decal_volume(inverse, axis, 0);
+            let result = evaluate(
+                &context,
+                &format!(
+                    "vec4<f32>(scene_decal_correct_normal({decal}, vec3<f32>({},{},{}), vec2<f32>(0.65,0.8)), 1.0)",
+                    z.x, z.y, z.z,
+                ),
+            );
+            assert!(
+                Vec3::from_slice(&result).abs_diff_eq(expected, 0.000_002),
+                "axis={axis}, handedness={handedness}: {result:?} != {expected:?}"
+            );
+        }
+    }
+}
+
 fn frame_expression(rotation: Quat, geometric: Vec3, world: bool) -> String {
     let inverse =
-        glam::Mat4::from_scale_rotation_translation(Vec3::new(2.0, 3.0, 4.0), rotation, Vec3::ZERO)
-            .inverse()
-            .to_cols_array();
+        Mat4::from_scale_rotation_translation(Vec3::new(2.0, 3.0, 4.0), rotation, Vec3::ZERO)
+            .inverse();
+    let decal = decal_volume(inverse, 2, if world { 524_288 } else { 0 });
+    format!(
+        "vec4<f32>(frame_test_normal({decal},vec3<f32>({},{},{})),1.0)",
+        geometric.x, geometric.y, geometric.z,
+    )
+}
+
+fn decal_volume(inverse: Mat4, axis: usize, flags: u32) -> String {
     let columns = inverse
+        .to_cols_array()
         .chunks_exact(4)
         .map(|v| format!("vec4<f32>({},{},{},{})", v[0], v[1], v[2], v[3]))
         .collect::<Vec<_>>()
         .join(",");
-    let flags = if world { 524_288 } else { 0 };
     format!(
-        "vec4<f32>(frame_test_normal(SceneDecalVolume(mat4x4<f32>({columns}),vec4<f32>(0.0),vec4<f32>(0.0),vec4<u32>(0u,0u,2u,{flags}u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(1.0)),vec3<f32>({},{},{})),1.0)",
-        geometric.x, geometric.y, geometric.z,
+        "SceneDecalVolume(mat4x4<f32>({columns}),vec4<f32>(0.0),vec4<f32>(0.0),vec4<u32>(0u,0u,{axis}u,{flags}u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(1.0))"
     )
 }
 
@@ -107,7 +157,13 @@ fn context() -> GpuContext {
 fn evaluate(context: &GpuContext, expression: &str) -> Vec<f32> {
     let entry = format!(
         "fn frame_test_normal(decal: SceneDecalVolume, geometric: vec3<f32>) -> vec3<f32> {{ return scene_decal_correct_normal(decal, geometric, vec2<f32>(0.5,0.8)); }}
-fn frame_stock_normal(decal: SceneDecalVolume, geometric: vec3<f32>) -> vec3<f32> {{ let basis = scene_decal_basis(decal); return basis * scene_decal_correct(transpose(basis) * geometric, scene_decal_decode(vec2<f32>(0.5,0.8))); }}\n@group(0) @binding(1) var<storage, read_write> result: array<vec4<f32>>;\n@compute @workgroup_size(1) fn evaluate_math() {{ result[0] = {expression}; }}"
+// Freeze the stock Z projection basis independently of scene_decal_basis.
+fn frame_stock_normal(decal: SceneDecalVolume, geometric: vec3<f32>) -> vec3<f32> {{
+    let inverse = transpose(mat3x3<f32>(decal.local_from_world[0].xyz,
+        decal.local_from_world[1].xyz, decal.local_from_world[2].xyz));
+    let basis = mat3x3<f32>(normalize(inverse[0]), normalize(inverse[1]), normalize(inverse[2]));
+    return basis * scene_decal_correct(transpose(basis) * geometric, scene_decal_decode(vec2<f32>(0.5,0.8)));
+}}\n@group(0) @binding(1) var<storage, read_write> result: array<vec4<f32>>;\n@compute @workgroup_size(1) fn evaluate_math() {{ result[0] = {expression}; }}"
     );
     evaluate_source(context, super::ENVIRONMENT_WGSL, &entry, None, None)
 }

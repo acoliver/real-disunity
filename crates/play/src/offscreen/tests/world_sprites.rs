@@ -13,7 +13,7 @@ use worldrunner_world_simulation::{
 };
 
 use super::super::{
-    adapter::Settling,
+    adapter::{Gpu, Settling},
     frame::Adapted,
     ui_mesh::{generated_channels, generated_generation},
 };
@@ -126,8 +126,12 @@ fn adapt(room: &mut Room, frame: &GraphicsSnapshot) -> Adapted {
     room.adapter.adapt(
         frame,
         &Quad,
-        (&mut room.state, &mut room.runtime),
-        (false, &BTreeMap::new()),
+        &mut Gpu {
+            state: &mut room.state,
+            runtime: &mut room.runtime,
+        },
+        false,
+        &BTreeMap::new(),
         Settling::Wait,
     )
 }

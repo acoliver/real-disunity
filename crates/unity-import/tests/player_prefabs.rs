@@ -1,16 +1,18 @@
 //! Resource game objects planned as prefabs: a scene plan of template objects per prefab.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::player_resources::{
     ResourceAsset, ResourcesPlan, plan_player_resources,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/sprite_bytes.rs"]
@@ -19,10 +21,6 @@ mod sprite_bytes;
 mod sprite_renderer_bytes;
 use sprite_bytes::{Pixels, sprite, texture};
 use sprite_renderer_bytes::{material, sprite_renderer};
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 10] = [
     ClassId::RESOURCE_MANAGER,
@@ -36,49 +34,6 @@ const TYPES: [ClassId; 10] = [
     ClassId::TEXTURE_2D,
     ClassId::MATERIAL,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// Resource objects of `resources.assets` (path IDs in the player):
 /// 10 Crate (root) with 11 transform, script 14 and child 12 Lid with transform 13;
@@ -197,40 +152,70 @@ fn objects() -> Vec<ObjectData> {
     }
     vec![
         object(
+            &TYPES,
             10,
             ClassId::GAME_OBJECT,
             game_object("Crate", &[ptr(0, 11), ptr(0, 14)]),
         ),
         object(
+            &TYPES,
             11,
             ClassId::TRANSFORM,
             transform(10, ptr(0, 0), &[ptr(0, 13)]),
         ),
-        object(12, ClassId::GAME_OBJECT, game_object("Lid", &[ptr(0, 13)])),
-        object(13, ClassId::TRANSFORM, transform(12, ptr(0, 11), &[])),
-        object(14, ClassId::MONO_BEHAVIOUR, crate_behaviour),
-        object(16, ClassId::MONO_SCRIPT, script("Crate")),
-        object(17, ClassId::MONO_SCRIPT, script("Nope")),
-        object(18, ClassId::MONO_SCRIPT, script("Config")),
         object(
+            &TYPES,
+            12,
+            ClassId::GAME_OBJECT,
+            game_object("Lid", &[ptr(0, 13)]),
+        ),
+        object(
+            &TYPES,
+            13,
+            ClassId::TRANSFORM,
+            transform(12, ptr(0, 11), &[]),
+        ),
+        object(&TYPES, 14, ClassId::MONO_BEHAVIOUR, crate_behaviour),
+        object(&TYPES, 16, ClassId::MONO_SCRIPT, script("Crate")),
+        object(&TYPES, 17, ClassId::MONO_SCRIPT, script("Nope")),
+        object(&TYPES, 18, ClassId::MONO_SCRIPT, script("Config")),
+        object(
+            &TYPES,
             20,
             ClassId::MONO_BEHAVIOUR,
             behaviour(0, 18, "main", &[ptr(0, 40), ptr(0, 12)]),
         ),
         object(
+            &TYPES,
             30,
             ClassId::GAME_OBJECT,
             game_object("Broken", &[ptr(0, 31), ptr(0, 32)]),
         ),
-        object(31, ClassId::TRANSFORM, transform(30, ptr(0, 0), &[])),
-        object(32, ClassId::MONO_BEHAVIOUR, behaviour(30, 17, "", &[])),
         object(
+            &TYPES,
+            31,
+            ClassId::TRANSFORM,
+            transform(30, ptr(0, 0), &[]),
+        ),
+        object(
+            &TYPES,
+            32,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(30, 17, "", &[]),
+        ),
+        object(
+            &TYPES,
             40,
             ClassId::GAME_OBJECT,
             game_object("Hidden", &[ptr(0, 41)]),
         ),
-        object(41, ClassId::TRANSFORM, transform(40, ptr(0, 0), &[])),
-        object(50, ClassId::TEXT_ASSET, text_asset()),
+        object(
+            &TYPES,
+            41,
+            ClassId::TRANSFORM,
+            transform(40, ptr(0, 0), &[]),
+        ),
+        object(&TYPES, 50, ClassId::TEXT_ASSET, text_asset()),
     ]
 }
 
@@ -239,14 +224,24 @@ fn planned() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             1,
             ClassId::RESOURCE_MANAGER,
             resource_manager(&CONTAINER),
         )],
         &["resources.assets"],
     );
-    write_file(dir.path(), "resources.assets", objects(), &[]);
+    write_file(
+        dir.path(),
+        "resources.assets",
+        &TYPES,
+        Some([7; 16]),
+        objects(),
+        &[],
+    );
     let plan = plan_player_resources(dir.path(), &layouts(), &dir.path().join("out")).unwrap();
     (dir, plan)
 }
@@ -383,7 +378,10 @@ fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             1,
             ClassId::RESOURCE_MANAGER,
             resource_manager(&[("prefabs/crest", 10)]),
@@ -392,30 +390,40 @@ fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
     );
     let mut all = vec![
         object(
+            &TYPES,
             10,
             ClassId::GAME_OBJECT,
             game_object("Crest", &[ptr(0, 11), ptr(0, 14)]),
         ),
         object(
+            &TYPES,
             11,
             ClassId::TRANSFORM,
             transform(10, ptr(0, 0), &[ptr(0, 13)]),
         ),
-        object(13, ClassId::TRANSFORM, transform(12, ptr(0, 11), &[])),
         object(
+            &TYPES,
+            13,
+            ClassId::TRANSFORM,
+            transform(12, ptr(0, 11), &[]),
+        ),
+        object(
+            &TYPES,
             14,
             ClassId::MONO_BEHAVIOUR,
             behaviour(10, 16, "", &[ptr(0, 15)]),
         ),
-        object(16, ClassId::MONO_SCRIPT, script("Crest")),
-        object(20, ClassId::SPRITE, sprite("crest", 21, false)),
+        object(&TYPES, 16, ClassId::MONO_SCRIPT, script("Crest")),
+        object(&TYPES, 20, ClassId::SPRITE, sprite("crest", 21, false)),
         object(
+            &TYPES,
             21,
             ClassId::TEXTURE_2D,
             texture("crest sheet", 1, 2, &Pixels::Streamed("pixels.resS", 0, 16)),
         ),
-        object(22, ClassId::MATERIAL, material()),
+        object(&TYPES, 22, ClassId::MATERIAL, material()),
         object(
+            &TYPES,
             23,
             ClassId::TEXTURE_2D,
             texture("unused", 1, 2, &Pixels::Inline(&[0; 16])),
@@ -424,12 +432,20 @@ fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
     let mut slots = vec![ptr(0, 13)];
     slots.extend(components.iter().map(|c| ptr(0, c.path_id)));
     all.push(object(
+        &TYPES,
         12,
         ClassId::GAME_OBJECT,
         game_object("Leaf", &slots),
     ));
     all.extend(components);
-    write_file(dir.path(), "resources.assets", all, &[]);
+    write_file(
+        dir.path(),
+        "resources.assets",
+        &TYPES,
+        Some([7; 16]),
+        all,
+        &[],
+    );
     std::fs::write(dir.path().join("pixels.resS"), [0_u8; 16]).unwrap();
     let layouts = ScriptLayouts::new(vec![ScriptType {
         key: "Example.Game:Example.Crest".into(),
@@ -449,6 +465,7 @@ fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
 #[test]
 fn prefab_sprite_renderer_plans_its_resources_and_keeps_its_component_slot() {
     let (scene, resources) = sprite_prefab(vec![object(
+        &TYPES,
         15,
         ClassId::SPRITE_RENDERER,
         sprite_renderer(12, ptr(0, 20), &[ptr(0, 22)], 0),
@@ -493,11 +510,13 @@ fn null_sprite_and_empty_or_null_material_slot_keep_a_renderer() {
     let null = ptr(0, 0);
     let (scene, resources) = sprite_prefab(vec![
         object(
+            &TYPES,
             15,
             ClassId::SPRITE_RENDERER,
             sprite_renderer(12, null, &[], 0),
         ),
         object(
+            &TYPES,
             17,
             ClassId::SPRITE_RENDERER,
             sprite_renderer(12, null, &[null], 0),
@@ -520,26 +539,30 @@ fn unsupported_sprite_renderers_name_the_problem_and_keep_their_slots() {
     truncated.pop();
     let (scene, resources) = sprite_prefab(vec![
         object(
+            &TYPES,
             15,
             ClassId::SPRITE_RENDERER,
             sprite_renderer(12, sprite, &[], 1),
         ),
         object(
+            &TYPES,
             17,
             ClassId::SPRITE_RENDERER,
             sprite_renderer(12, sprite, &[ptr(0, 999)], 0),
         ),
         object(
+            &TYPES,
             18,
             ClassId::SPRITE_RENDERER,
             sprite_renderer(12, ptr(0, 998), &[], 0),
         ),
         object(
+            &TYPES,
             19,
             ClassId::SPRITE_RENDERER,
             sprite_renderer(12, sprite, &[null, ptr(0, 22)], 0),
         ),
-        object(24, ClassId::SPRITE_RENDERER, truncated),
+        object(&TYPES, 24, ClassId::SPRITE_RENDERER, truncated),
     ]);
     let components = scene["objects"][1]["components"].as_array().unwrap();
     assert_eq!(components.len(), 5);

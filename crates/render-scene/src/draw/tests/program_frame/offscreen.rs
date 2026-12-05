@@ -158,6 +158,7 @@ fn texture(id: TextureId, layers: u32) -> RenderTextureSpec {
         },
         graphics_format: 8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

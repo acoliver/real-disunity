@@ -514,8 +514,7 @@ frame.finish().submit()?;
 
 - **Preparation and recording.** `prepare_draw` takes a `DrawPacket`, which is a `DrawRequest` without its target, and a `TargetSignature`.
   It builds the pipeline for the signature's formats and sample count, the bind groups and the buffer references, and returns a `PreparedProgramDraw`.
-  `PreparedProgramDraw::record` only sets state and draws, so it cannot fail inside a pass.
-  `draw` is `prepare_draw` followed by `record` into a pass over the target.
+  `ProgramPass` records the prepared draw while eliding state already set on that pass, so recording cannot fail inside a pass. `draw` is `prepare_draw` followed by recording through `ProgramPass` into a pass over the target.
 - **Target signature.** A `TargetSignature` is one to eight color formats (none for a depth-only pass, which `TargetSignature::depth_only(format, samples)` makes), an optional depth format and a sample count.
   `TargetSignature::new` refuses what the runtime does not draw into, by name: more than one sample (`UnsupportedTarget::Multisampled`), other than one color attachment (`ColorAttachments`), a depth format with a stencil aspect (`Stencil`) and a depth attachment without depth (`NotDepth`).
   The pipeline cache key includes the signature.
@@ -607,7 +606,7 @@ A renderer that already owns buffers, textures and samplers can have a program d
   A draw that is recorded once and forgotten, as a scene object walk does for each object, skips the `GeometryDraw`: `PreparedPipeline::draw_borrowed(pass, &layout, &[&Buffer], BorrowedGeometry, instances)` makes the same checks in the same order (`VertexBufferCount`, `InstanceRange`, the extents, then `GeometryLayoutMismatch`), records the same commands and allocates nothing, because the buffers and the index buffer are borrowed for the call (`BorrowedGeometry` is `ImportedGeometry` with a borrowed index buffer, and `From<&ImportedGeometry>` converts).
   `GeometryDraw::new` and `draw_borrowed` share one check, so they cannot disagree.
   `tests/lent/borrowed.rs` compares the two paths command by command and error by error.
-  `PreparedProgramDraw::record` is `bind` then `draw`, and `bind`, `draw` and `record` take any `PassCommands`, which `wgpu::RenderPass` implements.
+  `ProgramPass` owns `&mut PassCommands` and elides consecutive pipeline, group-plus-offset and buffer state that is already bound. It records prepared draws with `record(&draw, &DrawOffsets::NONE)`, binds pass-owned groups with `bind_external`, and reports emitted command counts. `wgpu::RenderPass` implements `PassCommands`.
   `tests/lent/batch.rs` counts the commands, draws four geometries from one instance buffer and checks that steady-state frames add nothing to `RuntimeStats`. [The guide](../../docs/render-program-native.md#many-geometries-through-one-pipeline) has a compiled example.
 - **Stencil.** A `RenderState` given to `prepare_pipeline` or `prepare_imported_draw` may carry `StencilState { ops, reference }`, for a pass whose depth attachment has a stencil aspect (`TargetSignature::has_stencil`).
   `ops` (compare, operations, masks, per face) become the pipeline's stencil state and are part of its cache key, so states that differ only in stencil are distinct pipelines.
@@ -644,7 +643,7 @@ A renderer that already owns buffers, textures and samplers can have a program d
 - **Groups for external sets.** `ProgramRuntime::prepare_external_set(&ExternalSet, &ImportTable)` builds the group of a set the pass owner binds, from imports by engine semantic, so an owner that keeps its resources elsewhere (a game whose resources the renderer owns) never builds a bind group itself.
   Every declared binding must name an engine semantic (`MissingBinding` otherwise) with an entry in the table (`MissingImport` naming the semantic, set and binding); entries the set does not declare are ignored.
   Each import is checked as a draw's imports are (kind, sample type, view dimension, sample count, buffer size: `WrongResource`, `BufferTooSmall`).
-  The returned `ExternalGroup` binds itself with `bind(pass)` at its `set()`.
+  The returned `ExternalGroup` is bound through `ProgramPass::bind_external`, at its `set()`.
   `Import`, `ImportedResource`, `ImportedTexture` and `ImportTable` compare equal when they lend the same wgpu objects the same way (wgpu compares handles by identity), so an owner can key a cached group on the imports it was made from.
   A depth texture, or the depth aspect of a depth-stencil texture, suits a binding declared `Float { filterable: false }`, as wgpu allows.
   `tests/lent/set_layout.rs` draws through a group the runtime built from imports and reads the channels back bitwise, and checks the refusals and the depth case.
@@ -719,8 +718,8 @@ See [the frame executor](../../dev-docs/rendering/frame-executor.md) for submiss
   - Operation: `TypedWork::CopyTexture` when the sizes and formats agree, else `TypedWork::Fullscreen` of a built-in sampling program
   - Resource uses: Copy or sampled read, and write
 - `CopyTexture`
-  - Operation: `TypedWork::CopyTexture` with element and mip in the `TextureRange` of each view
-  - Resource uses: Copy read of the source range, copy write of the destination range
+  - Operation: `TypedWork::CopyTexture` with element and mip in the `TextureRange` of each view, or `TypedWork::Fullscreen` for depth format conversion
+  - Resource uses: Copy read and write, or sampled depth read and depth attachment write
 - `GenerateMips`
   - Operation: One `TypedWork::Fullscreen` of the built-in sampling program for each layer of each level from 1
   - Resource uses: Sampled read of the layer's level above, attachment write of its level, every layer of a level at one new version
@@ -798,21 +797,18 @@ A split combined sampler takes the state of the texture it was split from.
 
 ### Render textures
 
-A `RenderTexture` has a caller id, a size, a `GraphicsFormat` code, depth bits, a mip count, an sRGB flag and a generation.
+A `RenderTexture` has a caller id, a size, a `GraphicsFormat` code, a depth/stencil format or depth bits, a mip count, an sRGB flag and a generation.
 `OffscreenState` creates it through the runtime, so it counts against the runtime's budget and the renderer's arena, and creates it again when the generation or any of the other fields change.
 The old texture is released when the runtime is not recording, and a release that finds a frame being recorded is retried at the next build.
-The `GraphicsFormat` codes are the engine's own managed `GraphicsFormat` values; the table has 4 (`Rgba8UnormSrgb`), 5 (`R8Unorm`), 8 (`Rgba8Unorm`), 45 (`R16Float`), 48 (`Rgba16Float`) and 52 (`Rgba32Float`), and any other is `OffscreenError::UnsupportedFormat`.
-Depth is 16 bits (`Depth16Unorm`), 24 or 32; any other count is a named error.
-A render texture with color and 24 depth bits has a `Depth24PlusStencil8` depth buffer, and one with 32 bits has `Depth32FloatStencil8` on a device with that feature and `Depth32Float`, without stencil, on one without.
-So a draw into a render texture with color and 24 or 32 depth bits can test and write 8 bits of stencil where the device allows it, and a 16-bit one has none.
-A render texture specified with format 0 is pure depth (`Depth16Unorm`, `Depth24Plus`, or `Depth32Float`). A separate attachment specified as D24/S8 (92) or D32/S8 (94, feature-dependent) keeps its stencil aspect. Shaders sampling its depth use a depth-aspect view.
+The color `GraphicsFormat` table contains 4 (`Rgba8UnormSrgb`), 5 (`R8Unorm`), 8 (`Rgba8Unorm`), 45 (`R16Float`), 48 (`Rgba16Float`) and 52 (`Rgba32Float`). A render texture specified with format 0 is pure depth (`Depth16Unorm`, `Depth24Plus` or `Depth32Float`). A depth/stencil `GraphicsFormat` can name the whole render texture or its separate depth attachment; an unsupported code is `OffscreenError::UnsupportedFormat`.
+Explicit depth-only formats preserve their depth-only aspect. `D16_UNorm_S8_UInt`, `D24_UNorm_S8_UInt` and `S8_UInt` use `Depth24PlusStencil8` backing. `D32_SFloat_S8_UInt` uses `Depth32FloatStencil8` where enabled, otherwise `Depth24PlusStencil8` to preserve stencil at reduced depth precision. With only a legacy depth bit count, a color texture gets stencil for 24 or 32 bits; a depth-only texture gets depth alone. A separate D24/S8 (92) or D32/S8 (94) attachment keeps its stencil aspect, and shaders sampling its depth use a depth-aspect view.
 
 **Stencil on camera draws.** A pass's `Stencil` state is resolved per draw into the draw's state: the comparison, pass, fail and depth-fail operations (the serialized state carries each operation as a number from 0 to 7, which this engine maps to `Keep`, `Zero`, `Replace`, `IncrementClamp`, `DecrementClamp`, `Invert`, `IncrementWrap`, `DecrementWrap` in that order), the read and write masks and the reference, each of which may name a material property (`Ref [_StencilRef]`).
 A face takes its own value of a setting unless it holds the unset one (keep, `Disabled` or `Always`), and then the value set for both faces.
 A state that keeps the buffer and always passes is no stencil.
 The pipeline takes the operations and masks and is keyed without the reference; each draw sets its own reference on the pass (`CheckedDraw::with_stencil_reference`), so draws of one pipeline with different `Ref` values each write their own.
 The stencil is kept between passes and cleared to 0 with the depth.
-A draw whose pass has no stencil aspect (no depth buffer, 16 bits, a depth-only render texture, or 32 bits without the device feature) ignores its stencil state: the test passes and nothing is written, because there is no stencil buffer to test or write.
+A draw whose pass has no stencil aspect (for example, no depth buffer or a depth-only format) ignores its stencil state: the test passes and nothing is written, because there is no stencil buffer to test or write.
 A value outside the numbers the engine maps (0 to 7 for an operation, 0 to 8 for a comparison) or past 255 for a mask or the reference is a named `StateError::UnknownValue`.
 A `Clear` record's stencil value is not drawn; only the depth clear's reset to 0.
 
@@ -836,7 +832,10 @@ A camera renders into it in a `RasterPass` with no color attachment (`colors` is
 `TargetSignature::depth_only` is the crate-internal signature of that pass, and `TargetSignature::color` is `None` for it.
 `TargetSignature::new` still refuses anything but one color attachment.
 A blit with a material needs a color attachment to draw over and refuses a depth-only target with `OffscreenError::NoColorAttachment`.
-`CopyTexture` between two depth-only textures of the same format is a texture copy, and a blit with a material samples the depth as a non-filterable float through a point sampler (the rule for textures the device cannot filter).
+`CopyTexture` between two depth textures of the same format uses a native copy and preserves stencil when both have it.
+A whole-level copy or same-size plain blit from another depth format into `Depth32Float` loads the source depth aspect per texel and writes it through a raster pass with the destination format.
+Sampled depth textures use depth-aspect views, including for textures that also carry stencil.
+A float slot reads depth as a non-filterable float through a point sampler.
 A readback copies into a buffer, which `Depth24Plus` does not allow, so `read_back` of it is `OffscreenError::UnreadableFormat`; `Depth32Float` reads back.
 GraphicsFormat 0 with no depth bits is `OffscreenError::UnsupportedFormat { code: 0 }`.
 
@@ -893,7 +892,8 @@ A source that holds depth, is not a floating-point color format, or is the targe
 
 ### Copies
 
-`CopyTexture` checks the source and destination before the executor does: the mip and the element exist, the sizes at those mips are equal and the formats are equal up to sRGB.
+`CopyTexture` checks that the source and destination mips and elements exist and that their extents agree.
+Formats must match up to sRGB, except for a whole-level depth conversion into `Depth32Float`.
 Anything else is `OffscreenError::CopyMismatch` (size or format) or `OffscreenError::NoSuchSubresource`.
 
 ### Generating mips

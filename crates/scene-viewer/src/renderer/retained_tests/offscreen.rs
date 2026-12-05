@@ -28,6 +28,7 @@ fn clear() -> OffscreenFrame {
             dimension: RenderDimension::D2,
             graphics_format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: false,
             generation: 0,

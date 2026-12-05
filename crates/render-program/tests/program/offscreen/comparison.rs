@@ -153,3 +153,14 @@ fn the_draw_builds_where_the_runtime_once_refused_the_comparison_sampler() {
     let built = rig.build(&frame);
     assert!(built.is_ok(), "{:?}", built.err());
 }
+
+#[test]
+fn a_comparison_sampler_reads_the_depth_aspect_of_a_stencil_camera_target() {
+    let mut rig = Rig::with_stencil_formats();
+    for format in [92, 94] {
+        let mut frame = shadow_frame(&mut rig, BOTH, SHADOW_MAP);
+        frame.render_textures[0].depth_stencil_format = format;
+        let image = rig.run(&frame, &[(LIT_MAP, 0, 0)]).unwrap().remove(0);
+        assert_columns(&image, LEFT_DEPTH, RIGHT_DEPTH);
+    }
+}

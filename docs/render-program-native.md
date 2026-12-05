@@ -519,7 +519,7 @@ pipeline.draw(pass, &chunk)?;
 - **Retention.** A frame that calls `PreparedPipeline::retain` once holds the pipeline's owners and the owners of its prepared sets until it is cancelled, dropped or completed on the GPU, however many geometries it draws. Put whatever keeps the geometry's buffers alive in the pipeline's `owners`; wgpu itself keeps a buffer that a recorded command uses.
 - **One-shot draws.** A renderer that records each draw once keeps no `GeometryDraw`: `PreparedPipeline::draw_borrowed(pass, &layout, &[&vertices, &instances], BorrowedGeometry::from(geometry), 7..8)` makes the checks of `GeometryDraw::new` and `draw`, with the same errors in the same order, and records the same commands without allocating.
 - **Cost.** Neither `bind` nor `draw` reaches the runtime, so a frame that binds and draws prepared pipelines and geometries adds nothing to `RuntimeStats`. `prepare_pipeline` is not a draw and adds none to `draws_prepared`.
-- **Passes.** `bind` and `draw` take any `PassCommands`, which `wgpu::RenderPass` implements. `PreparedProgramDraw::record` is `bind` then `draw` for one geometry, so existing callers are unchanged.
+- **Passes.** `ProgramPass` owns the mutable `PassCommands` for its recording scope. It elides repeated pipelines, groups with equal offsets, and buffers; use `record(&draw, &DrawOffsets::NONE)` for prepared draws and `bind_external(&group)` for pass-owned groups. `wgpu::RenderPass` implements `PassCommands`.
 
 ## One parse for a whole source
 

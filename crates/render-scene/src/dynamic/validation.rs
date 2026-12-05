@@ -41,6 +41,9 @@ pub(crate) fn validate_quad(
     if !(0.0..=1.0).contains(&quad.desaturation) {
         return Err(invalid("desaturation"));
     }
+    if !quad.gamma.is_finite() || quad.gamma <= 0.0 {
+        return Err(invalid("gamma"));
+    }
     if !quad.position.into_iter().all(f32::is_finite) {
         return Err(invalid("position"));
     }
@@ -145,6 +148,28 @@ fn validate_overlay_metadata(quad: &DynamicQuad, index: usize) -> Result<(), Dyn
         return Err(DynamicError::InvalidQuad {
             index,
             field: "corner_colors",
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn validate_stream_quad(
+    quad: &DynamicQuad,
+    index: usize,
+    stream_count: usize,
+) -> Result<(), DynamicError> {
+    if let Some(slot) = quad.stream_slot
+        && (slot >= stream_count
+            || !quad.overlay
+            || quad.texture.is_some()
+            || quad.depth_test
+            || quad.distance_field.is_some()
+            || quad.back_buffer.is_some()
+            || quad.triangle_uv.is_some())
+    {
+        return Err(DynamicError::InvalidQuad {
+            index,
+            field: "stream slot or draw kind",
         });
     }
     Ok(())

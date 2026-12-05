@@ -32,16 +32,16 @@ public struct RenderTextureDescriptor
     public RenderTextureDescriptor(int width, int height, RenderTextureFormat colorFormat, int depthBufferBits, int mipCount,
         RenderTextureReadWrite readWrite) :
         this(width, height, GraphicsFormats.ColorFormat(colorFormat, GraphicsFormats.UsesSrgb(readWrite)),
-            GraphicsFormats.DepthFormat(depthBufferBits), mipCount)
+            LegacyDepthFormat(depthBufferBits, colorFormat == RenderTextureFormat.Shadowmap), mipCount)
     {
         if (colorFormat == RenderTextureFormat.Shadowmap) _shadowSamplingMode = ShadowSamplingMode.CompareDepths;
     }
 
     public RenderTextureDescriptor(int width, int height, GraphicsFormat colorFormat, int depthBufferBits) :
-        this(width, height, colorFormat, GraphicsFormats.DepthFormat(depthBufferBits), Texture.GenerateAllMips) { }
+        this(width, height, colorFormat, LegacyDepthFormat(depthBufferBits, false), Texture.GenerateAllMips) { }
 
     public RenderTextureDescriptor(int width, int height, GraphicsFormat colorFormat, int depthBufferBits, int mipCount) :
-        this(width, height, colorFormat, GraphicsFormats.DepthFormat(depthBufferBits), mipCount) { }
+        this(width, height, colorFormat, LegacyDepthFormat(depthBufferBits, false), mipCount) { }
 
     public RenderTextureDescriptor(int width, int height, GraphicsFormat colorFormat, GraphicsFormat depthStencilFormat) :
         this(width, height, colorFormat, depthStencilFormat, Texture.GenerateAllMips) { }
@@ -112,8 +112,15 @@ public struct RenderTextureDescriptor
     public int depthBufferBits
     {
         readonly get => GraphicsFormats.DepthBits(_depthStencilFormat);
-        set => _depthStencilFormat = GraphicsFormats.DepthFormat(value);
+        set => _depthStencilFormat = LegacyDepthFormat(value, _shadowSamplingMode == ShadowSamplingMode.CompareDepths);
     }
+
+    private static GraphicsFormat LegacyDepthFormat(int bits, bool shadow) => (bits, shadow) switch
+    {
+        (24, true) => GraphicsFormat.D24_UNorm,
+        (32, false) => GraphicsFormat.D32_SFloat_S8_UInt,
+        _ => GraphicsFormats.DepthFormat(bits),
+    };
 
     public TextureDimension dimension { readonly get => _dimension; set => _dimension = value; }
     public ShadowSamplingMode shadowSamplingMode { readonly get => _shadowSamplingMode; set => _shadowSamplingMode = value; }

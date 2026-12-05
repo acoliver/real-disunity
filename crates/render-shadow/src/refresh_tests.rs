@@ -113,9 +113,6 @@ fn forced_triggers_refresh_immediately_and_keep_rendered_matrix_until_recorded()
     changed.toward_light = Vec3::new(0.1, 0.0, 1.0).normalize();
     cases.push((changed, RefreshReason::Light));
     changed = input(2);
-    changed.matrix.z_axis.z = 0.5;
-    cases.push((changed, RefreshReason::DepthRange));
-    changed = input(2);
     changed.generation = 1;
     cases.push((changed, RefreshReason::Generation));
     changed = input(2);

@@ -55,6 +55,7 @@ fn texture(world: &mut World, mips: u32, auto: bool) -> RenderTextureId {
             height: 8,
             format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: mips,
             srgb: false,
             dimension: dimension::TEX_2D,

@@ -13,6 +13,7 @@ struct UiDistanceStyle {
     // Nonzero when the texture holds colour multiplied by its alpha, as a layer atlas does.
     premultiplied: u32,
     desaturation: f32,
+    gamma: f32,
     effect: vec4<f32>,
 }
 @group(2) @binding(0) var<uniform> ui_distance: UiDistanceStyle;
@@ -78,6 +79,28 @@ fn fs_ui_overlay(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     }
     let luminance = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     colour = vec4<f32>(mix(colour.rgb, vec3<f32>(luminance), ui_distance.desaturation), colour.a);
+    if ui_distance.gamma != 1.0 {
+        colour = vec4<f32>(pow(max(colour.rgb, vec3<f32>(0.0)), vec3<f32>(ui_distance.gamma)), colour.a);
+    }
     UI_DEPTH_TEST
     return colour;
+}
+// UI_STREAM_FRAGMENT
+@group(3) @binding(0) var ui_luma: texture_2d<f32>;
+@group(3) @binding(1) var ui_cb: texture_2d<f32>;
+@group(3) @binding(2) var ui_cr: texture_2d<f32>;
+@group(3) @binding(3) var ui_plane_sampler: sampler;
+
+@fragment
+fn fs_ui_stream(input: UiOverlayVertex) -> @location(0) vec4<f32> {
+    let y = textureSample(ui_luma, ui_plane_sampler, input.uv).r;
+    let cb = textureSample(ui_cb, ui_plane_sampler, input.uv).r - 0.5;
+    let cr = textureSample(ui_cr, ui_plane_sampler, input.uv).r - 0.5;
+    var rgb = clamp(vec3<f32>(y + 1.402 * cr, y - 0.714 * cr - 0.344 * cb, y + 1.772 * cb), vec3<f32>(0.0), vec3<f32>(1.0));
+    if ui_distance.gamma != 1.0 {
+        rgb = pow(rgb, vec3<f32>(ui_distance.gamma));
+    }
+    let luminance = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    rgb = mix(rgb, vec3<f32>(luminance), ui_distance.desaturation);
+    return vec4<f32>(rgb * input.tint.rgb, input.tint.a);
 }

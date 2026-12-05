@@ -621,7 +621,7 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityRenderTexture>("filter").ToInt32() != 48) throw new InvalidOperationException("DisunityRenderTexture.filter offset");
         if (Marshal.OffsetOf<DisunityRenderTexture>("aniso_level").ToInt32() != 52) throw new InvalidOperationException("DisunityRenderTexture.aniso_level offset");
         if (Marshal.OffsetOf<DisunityRenderTexture>("mip_bias").ToInt32() != 56) throw new InvalidOperationException("DisunityRenderTexture.mip_bias offset");
-        if (Marshal.OffsetOf<DisunityRenderTexture>("padding").ToInt32() != 60) throw new InvalidOperationException("DisunityRenderTexture.padding offset");
+        if (Marshal.OffsetOf<DisunityRenderTexture>("depth_stencil_format").ToInt32() != 60) throw new InvalidOperationException("DisunityRenderTexture.depth_stencil_format offset");
         if (Marshal.OffsetOf<DisunityRenderTexture>("generation").ToInt32() != 64) throw new InvalidOperationException("DisunityRenderTexture.generation offset");
         if (Marshal.SizeOf<DisunityRenderTexture>() != 72 || typeof(DisunityRenderTexture).GetFields().Length != 17) throw new InvalidOperationException("DisunityRenderTexture layout");
         if (Marshal.OffsetOf<DisunityDrawBatch>("mesh").ToInt32() != 0) throw new InvalidOperationException("DisunityDrawBatch.mesh offset");
@@ -635,7 +635,9 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityDrawBatch>("names_len").ToInt32() != 52) throw new InvalidOperationException("DisunityDrawBatch.names_len offset");
         if (Marshal.OffsetOf<DisunityDrawBatch>("visible_count").ToInt32() != 56) throw new InvalidOperationException("DisunityDrawBatch.visible_count offset");
         if (Marshal.OffsetOf<DisunityDrawBatch>("tags_len").ToInt32() != 60) throw new InvalidOperationException("DisunityDrawBatch.tags_len offset");
-        if (Marshal.SizeOf<DisunityDrawBatch>() != 64 || typeof(DisunityDrawBatch).GetFields().Length != 11) throw new InvalidOperationException("DisunityDrawBatch layout");
+        if (Marshal.OffsetOf<DisunityDrawBatch>("layer").ToInt32() != 64) throw new InvalidOperationException("DisunityDrawBatch.layer offset");
+        if (Marshal.OffsetOf<DisunityDrawBatch>("list").ToInt32() != 72) throw new InvalidOperationException("DisunityDrawBatch.list offset");
+        if (Marshal.SizeOf<DisunityDrawBatch>() != 80 || typeof(DisunityDrawBatch).GetFields().Length != 13) throw new InvalidOperationException("DisunityDrawBatch layout");
         if (Marshal.OffsetOf<DisunityTargetRef>("kind").ToInt32() != 0) throw new InvalidOperationException("DisunityTargetRef.kind offset");
         if (Marshal.OffsetOf<DisunityTargetRef>("name_id").ToInt32() != 4) throw new InvalidOperationException("DisunityTargetRef.name_id offset");
         if (Marshal.OffsetOf<DisunityTargetRef>("render").ToInt32() != 8) throw new InvalidOperationException("DisunityTargetRef.render offset");

@@ -35,10 +35,12 @@ use codec::{Reader, Wire, Writer};
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
 /// Version 23 added each renderer's rendering-layer mask.
 /// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
-/// Version 25 carries the world origin of the sorting canvas with each leaf.
-/// Version 26 includes per-vertex normals in canvas geometry.
-/// Version 27 generalizes indexed geometry (tag 1) to canvas and sprite renderers.
-/// Version 28 distinguishes gamma-encoded canvas colours (tag 1) from linear sprite colours (tag 2).
+/// Version 25 added the batch renderer layer and renderer-list handles.
+/// Version 26 carries the world origin of the sorting canvas with each leaf.
+/// Version 27 includes per-vertex normals in canvas geometry.
+/// Version 28 generalizes indexed meshes to canvas and sprite renderers, using geometry tag 1
+/// for gamma-encoded colours and tag 2 for linear colours. Both carry component, sort origin,
+/// tint and indexed geometry.
 pub const WIRE_VERSION: u32 = 28;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;

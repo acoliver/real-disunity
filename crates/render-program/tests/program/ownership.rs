@@ -324,7 +324,10 @@ fn a_prepared_draw_that_outlives_its_runtime_keeps_the_renderers_bytes_until_its
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
     prepared.retain(&frame).unwrap();
     let mut pass = surface.open(&mut frame);
-    prepared.record(&mut pass);
+    worldrunner_render_program::record::ProgramPass::new(&mut pass).record(
+        &prepared,
+        &worldrunner_render_program::record::DrawOffsets::NONE,
+    );
     drop(pass);
     drop(prepared);
     assert_eq!(

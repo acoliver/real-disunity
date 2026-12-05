@@ -253,9 +253,9 @@ pub use frame::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
     BuildContext, ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass,
     FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace, PassDeclaration, PassEntry,
-    PassSlot, PrepareContext, PreparedAccess, PreparedCommands, PreparedCompute, PreparedFeature,
-    PreparedRefusal, PreparedWrite, ProgramImports, ProgramSegment, ResourceRef, SampledRead,
-    StorageWrite, validate_frame,
+    PassSlot, PlanningViews, PrepareContext, PreparedAccess, PreparedCommands, PreparedCompute,
+    PreparedFeature, PreparedRefusal, PreparedWrite, ProgramImports, ProgramSegment, ResourceRef,
+    SampledRead, StorageWrite, validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;

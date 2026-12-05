@@ -167,7 +167,7 @@ fn assert_view(
     assert_eq!(*component, handle);
     assert_eq!(
         *colour,
-        worldrunner_world_simulation::graphics::GeneratedColour::Linear
+        worldrunner_world_simulation::graphics::GeneratedColour::CanvasGamma
     );
     assert_eq!(
         sort_origin.map(f32::to_bits),

@@ -20,7 +20,7 @@
 //! * A renderer a camera render draws is shared by every camera of the frame that sees its layer,
 //!   so it has one value: the one the cameras agree on, and 0 when they pick different results.
 //!   A camera a script sets up after the frame's renderers were made does not count.
-//! * A mesh, procedural or batch draw has no layer: `z` is 1 when the frame has a main light.
+//! * Mesh, procedural and batch draws use the frame light: `z` is 1 when the frame has a main light.
 
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
@@ -34,7 +34,7 @@ use crate::scene_light::main_light_index;
 pub const LIGHT_DATA: &str = "unity_LightData";
 
 /// Whether bit `layer` of a layer mask is set.
-fn has_layer(mask: u32, layer: u32) -> bool {
+pub(super) fn has_layer(mask: u32, layer: u32) -> bool {
     mask.checked_shr(layer).is_some_and(|bits| bits & 1 == 1)
 }
 
@@ -135,8 +135,8 @@ impl Mapper<'_> {
         self.with_layerless_light(draw_layer(local_to_world))
     }
 
-    /// The per-draw values of a batch draw, which has no layer and no matrix of its own: the
-    /// shader reads each instance's matrices from the batch's buffer.
+    /// The per-draw values of a batch draw use the frame light. The shader reads each instance's
+    /// matrices from the batch's buffer.
     pub(super) fn layerless_batch_draw(&self) -> PropertyLayer {
         self.with_layerless_light(instanced_draw_layer())
     }

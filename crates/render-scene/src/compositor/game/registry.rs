@@ -22,7 +22,6 @@ use crate::device::GpuContext;
 use std::sync::Arc;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
-use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::DrawContext;
 use worldrunner_render_post::FeatureDeclaration;
@@ -30,6 +29,7 @@ use worldrunner_render_post::FrameConfig;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::FrameFeature;
 use worldrunner_render_post::PassDeclaration;
+use worldrunner_render_post::PlanningViews;
 use worldrunner_render_post::PostError;
 use worldrunner_render_post::PrepareContext;
 use worldrunner_render_post::PreparedFeature;
@@ -383,7 +383,7 @@ impl FrameFeature for Registered {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         self.feature.plan(passes, views)
     }

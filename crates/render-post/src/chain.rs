@@ -455,10 +455,11 @@ impl<F: StageFactory> PostChain<F> {
         passes: &mut Vec<crate::PassDeclaration>,
         views: &mut Vec<crate::AttachmentView>,
     ) -> Result<Vec<crate::FeatureDeclaration>, crate::FrameError> {
+        let mut views = crate::PlanningViews::new(views);
         let declarations = self
             .features
             .iter()
-            .map(|feature| feature.source.plan(passes, views))
+            .map(|feature| feature.source.plan(passes, &mut views))
             .collect::<Result<Vec<_>, _>>()?;
         for (feature, declaration) in self.features.iter_mut().zip(&declarations) {
             feature.declaration = declaration.clone();

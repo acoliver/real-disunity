@@ -119,7 +119,7 @@ impl SceneGpu {
             .published
             .clone();
         let selection = self.select_objects(cascade, &frame);
-        pass.set_bind_group(FRAME_GROUP, frame_group);
+        pass.set_bind_group(FRAME_GROUP, frame_group, &[]);
         ObjectView {
             frame,
             published,

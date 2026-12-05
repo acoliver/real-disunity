@@ -254,6 +254,9 @@ mask alpha. All slices share one capture. Later draws see earlier composites, an
 fullscreen blit writes the completed frame to the provided output. Without a blur draw the
 post chain and overlay write directly to the output. The Linux single-pass overlay trace
 covers only those direct-output frames.
+Each back buffer reuses horizontal and vertical Gaussian stride bindings by exact blur radius.
+If the cache exceeds 32 pairs, it drops radii absent from the current frame.
+A change in output size or format replaces the back buffer and its cache.
 
 
 Dynamic quads, native sprites and tilemaps, and UI glyphs routed into the world draw with the scene shader's `vs_unlit` and `fs_unlit`. That material is a `render-program` graphics program over the unchanged scene WGSL, and `ScenePipelines` no longer builds a pipeline for it. The runtime builds the pipeline for the pass it is given, with straight alpha over location zero, `LessEqual` depth without a depth write, no culling and an empty write mask on every other colour attachment, so the velocity and reflection targets of a pass keep what other materials wrote. Plain, SSAO, velocity and SSR pipeline sets, `Rgba8UnormSrgb` and `Rgba16Float`, and any sample count the pipelines were built for take the same material.
@@ -1021,9 +1024,13 @@ also form a valid policy.
 
 Initialization, explicit `invalidate_shadows`, changed settings or cascade
 layout, map resolution, target extent, caster membership, light direction beyond
-the threshold and depth projection changes refresh immediately. Depth projection
-changes are conservative, including orientation changes affecting the depth row.
-Fitted XY motion alone follows each cascade's periodic slot. A retained far map
+the threshold, and a fitted cascade whose receiver square or near plane leaves its
+retained map refresh immediately. The fitted near plane is checked at all four
+corners to account for a tilted depth row, with a small floating-point tolerance;
+the receiver slice check already covers the far side. A fitted interval that stays
+inside the retained map does not refresh: the retained layer is sampled with its own
+matrix and depth bias, which keep the same world-space offset. Fitted motion that
+stays covered follows each cascade's periodic slot. A retained far map
 keeps its rendered matrix and depth bias until its slot or a correctness
 invalidation refreshes it. Camera-split fits retain their existing stable texel
 snapping.
@@ -1034,7 +1041,7 @@ submission. Submit encoders in preparation order, as required by frame admission
 
 Caster insertion, removal and visibility edits change the membership generation.
 Transform animation may remain stale until the next periodic refresh unless it
-changes the fitted depth range. Hosts needing immediate animated shadows should
+moves the fitted depth interval outside the retained map's. Hosts needing immediate animated shadows should
 use the default policy or call `invalidate_shadows()` after their edits.
 Far-cascade reuse can produce visible temporal stepping and delayed occluder motion.
 
@@ -1174,6 +1181,10 @@ The targets count against the allocation budget. A kept backing is charged once 
 A layer is recorded as written when the *last* attachment that wrote that exact texture in a submitted frame stored its contents; a last write that discarded them leaves the layer unwritten. Only the declared texture counts: a stock attachment with the same name is another texture and never marks it, and a pass or read that would stand a declared target in for a same-named attachment of the frame is refused at planning with `FrameError::AttachmentHazard`. A same-frame fitted capture lists each game target's texture and each persistent target's publication in its suffix writes, so a game's passes run inside it, and a capture that fails publishes none of the game's bookkeeping.
 
 `GameTargets::is_written`, `view` and the imports a capture declares answer with the state the frame started with, in every segment of that frame: both segments of one owned capture, or one transaction. A segment of a fitted capture that is submitted first records what it wrote when it is submitted, and the segment after it still plans, loads and imports as the frame's first segment did, so a feature plans the same passes in both and a completed pass keeps the declaration the executor compared it with. A later frame, and a query made outside any frame, sees the published state.
+
+`FrameFeature::plan` receives the ordered view table as `&mut PlanningViews<'_>` from `worldrunner_render_post`.
+Pass it to each `GameTargets` planning call so the features share one resource index for the frame or depth prefix being planned.
+A feature can still append its own view with `push`; the frame validates those views with the rest of the plan.
 
 ```rust,ignore
 let passes = GamePasses::new().with(Arc::new(MyGame::new()));

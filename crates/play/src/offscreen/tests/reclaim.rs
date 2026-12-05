@@ -112,8 +112,12 @@ impl Room {
         let adapted = self.adapter.adapt(
             snapshot,
             &self.textures,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         let reclaimed = self.adapter.make_room(
@@ -149,8 +153,12 @@ impl Room {
             .adapt(
                 snapshot,
                 &self.textures,
-                (&mut self.state, &mut self.runtime),
-                (false, &std::collections::BTreeMap::new()),
+                &mut super::super::adapter::Gpu {
+                    state: &mut self.state,
+                    runtime: &mut self.runtime,
+                },
+                false,
+                &std::collections::BTreeMap::new(),
                 Settling::Wait,
             )
             .report
@@ -162,8 +170,12 @@ impl Room {
         self.adapter.adapt(
             snapshot,
             &self.textures,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Poll,
         )
     }
@@ -688,8 +700,12 @@ fn evicting_meshes_releases_their_metadata_and_later_draws_reload_them() {
         let adapted = room.adapter.adapt(
             &drawing,
             &Meshes,
-            (&mut room.state, &mut room.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut room.state,
+                runtime: &mut room.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         assert!(

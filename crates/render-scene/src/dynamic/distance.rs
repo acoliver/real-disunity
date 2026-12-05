@@ -22,6 +22,7 @@ pub(super) fn pack(
     style: Option<UiDistanceStyle>,
     premultiplied: bool,
     desaturation: f32,
+    gamma: f32,
 ) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(48);
     let (spread, radius, mode, color) = style.map_or((0., 0., 0, [0.; 4]), |s| {
@@ -32,7 +33,8 @@ pub(super) fn pack(
     bytes.extend(mode.to_le_bytes());
     bytes.extend(u32::from(premultiplied).to_le_bytes());
     bytes.extend(desaturation.to_le_bytes());
-    bytes.extend([0; 12]);
+    bytes.extend(gamma.to_le_bytes());
+    bytes.extend([0; 8]);
     bytes.extend(color.into_iter().flat_map(f32::to_le_bytes));
     bytes
 }
@@ -60,8 +62,16 @@ mod tests {
     use worldrunner_world_simulation::ui::presentation::UiDistanceMode;
     #[test]
     fn uniform_layout_and_ordinary_reset() {
-        assert_eq!(pack(None, false, 0.), vec![0; 48]);
-        assert_eq!(&pack(None, true, 0.)[12..16], &1_u32.to_le_bytes());
+        let ordinary = pack(None, false, 0., 1.);
+        assert_eq!(ordinary.len(), 48);
+        assert_eq!(&ordinary[20..24], &1_f32.to_le_bytes());
+        assert!(
+            ordinary[..20]
+                .iter()
+                .chain(&ordinary[24..])
+                .all(|byte| *byte == 0)
+        );
+        assert_eq!(&pack(None, true, 0., 1.)[12..16], &1_u32.to_le_bytes());
         let bytes = pack(
             Some(UiDistanceStyle {
                 spread_px: 8.,
@@ -71,6 +81,7 @@ mod tests {
             }),
             false,
             0.25,
+            1.7,
         );
         assert_eq!(bytes.len(), 48);
         assert_eq!(&bytes[0..4], &8_f32.to_le_bytes());
@@ -78,6 +89,7 @@ mod tests {
         assert_eq!(&bytes[8..12], &3_u32.to_le_bytes());
         assert_eq!(&bytes[12..16], &[0; 4]);
         assert_eq!(&bytes[16..20], &0.25_f32.to_le_bytes());
+        assert_eq!(&bytes[20..24], &1.7_f32.to_le_bytes());
         assert_eq!(&bytes[32..36], &0.25_f32.to_le_bytes());
         assert_eq!(&bytes[44..48], &1_f32.to_le_bytes());
     }
@@ -93,9 +105,11 @@ mod tests {
             }),
             true,
             1.,
+            1.,
         );
         assert_eq!(bytes.len(), 48);
         assert_eq!(&bytes[16..20], &1_f32.to_le_bytes());
+        assert_eq!(&bytes[20..24], &1_f32.to_le_bytes());
         assert_eq!(&bytes[8..12], &3_u32.to_le_bytes());
         assert_eq!(&bytes[12..16], &1_u32.to_le_bytes());
     }

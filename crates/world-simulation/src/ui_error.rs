@@ -8,10 +8,18 @@ pub enum UiError {
     InvalidColor,
     #[error("UI desaturation is outside 0..=1")]
     InvalidDesaturation,
+    #[error("UI gamma must be finite and positive")]
+    InvalidGamma,
     #[error("UI blur radius is outside the scaled 10..=300 range")]
     InvalidBlurRadius,
     #[error("invalid image source, insets or tile scale")]
     InvalidImage,
+    #[error("invalid streamed image frame dimensions or plane lengths")]
+    InvalidStreamFrame,
+    #[error("streamed image frame conflicts with an existing snapshot")]
+    ConflictingStreamFrame,
+    #[error("streamed image draw has no matching frame snapshot")]
+    MissingStreamFrame,
     #[error("draw-list expanded vertex budget exceeded")]
     DrawLimit,
     #[error("draw-list hierarchy range exhausted")]

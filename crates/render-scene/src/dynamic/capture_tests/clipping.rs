@@ -235,9 +235,12 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
         staged
             .draw_overlay(
                 &mut pass,
-                &pipeline,
+                crate::dynamic::OverlayPipelines {
+                    ordinary: &pipeline,
+                    depth: None,
+                    stream: None,
+                },
                 [SIZE, SIZE],
-                None,
                 staged.overlay_range(),
                 #[cfg(all(feature = "test-support", target_os = "linux"))]
                 None,

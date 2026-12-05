@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::wgpu;
 
@@ -36,7 +36,7 @@ impl FrameFeature for Refusal {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        _: &mut Vec<AttachmentView>,
+        _: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let entry = PassEntry::new(PassSlot::Opaque);
         let opaque = passes

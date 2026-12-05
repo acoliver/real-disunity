@@ -63,6 +63,50 @@ pub struct UiImage {
     pub id: UiImageId,
     pub size: UVec2,
 }
+pub enum UiImageSource<'a> {
+    Static(UiImage),
+    Stream(&'a super::super::UiStreamFrame),
+}
+
+impl From<UiImage> for UiImageSource<'_> {
+    fn from(image: UiImage) -> Self {
+        Self::Static(image)
+    }
+}
+
+impl<'a> From<&'a super::super::UiStreamFrame> for UiImageSource<'a> {
+    fn from(frame: &'a super::super::UiStreamFrame) -> Self {
+        Self::Stream(frame)
+    }
+}
+
+impl UiImageSource<'_> {
+    pub(super) fn size(&self) -> UVec2 {
+        match self {
+            Self::Static(image) => image.size,
+            Self::Stream(frame) => frame.size(),
+        }
+    }
+
+    pub(super) fn source(&self, source: Option<UiRect>) -> Result<UiRect, UiError> {
+        let size = self.size();
+        let extent = size.as_vec2();
+        let source = source.unwrap_or(UiRect {
+            origin: Vec2::ZERO,
+            size: extent,
+        });
+        source.validate().map_err(|_| UiError::InvalidImage)?;
+        if size.min_element() == 0
+            || source.empty()
+            || source.origin.min_element() < 0.
+            || (source.origin + source.size).cmpgt(extent).any()
+        {
+            return Err(UiError::InvalidImage);
+        }
+        Ok(source)
+    }
+}
+
 impl UiImage {
     pub fn new(id: UiImageId, size: UVec2) -> Result<Self, UiError> {
         if size.min_element() == 0 {
@@ -71,20 +115,7 @@ impl UiImage {
         Ok(Self { id, size })
     }
     pub(super) fn source(self, source: Option<UiRect>) -> Result<UiRect, UiError> {
-        let extent = self.size.as_vec2();
-        let source = source.unwrap_or(UiRect {
-            origin: Vec2::ZERO,
-            size: extent,
-        });
-        source.validate().map_err(|_| UiError::InvalidImage)?;
-        if self.size.min_element() == 0
-            || source.empty()
-            || source.origin.min_element() < 0.
-            || (source.origin + source.size).cmpgt(extent).any()
-        {
-            return Err(UiError::InvalidImage);
-        }
-        Ok(source)
+        UiImageSource::Static(self).source(source)
     }
 }
 
@@ -110,6 +141,8 @@ pub struct UiImageOptions {
     pub source: Option<UiRect>,
     /// Blend from source colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite RGB exponent applied after tint and desaturation; 1 leaves colour unchanged.
+    pub gamma: f32,
     /// Linear RGBA in destination BL/BR/TR/TL order. Flips only affect sampling.
     pub colors: [[f32; 4]; 4],
     pub flip: UiFlip,
@@ -122,6 +155,7 @@ impl Default for UiImageOptions {
         Self {
             source: None,
             desaturation: 0.,
+            gamma: 1.0,
             colors: [[1.; 4]; 4],
             flip: UiFlip::None,
             rotation_radians: 0.,
@@ -154,6 +188,8 @@ pub struct UiNineSlice {
     pub source: Option<UiRect>,
     /// Blend from source colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite RGB exponent applied after tint and desaturation; 1 leaves colour unchanged.
+    pub gamma: f32,
     pub insets: UiInsets,
     pub scale: Vec2,
     pub mode: UiSliceMode,
@@ -166,6 +202,7 @@ impl Default for UiNineSlice {
         Self {
             source: None,
             desaturation: 0.,
+            gamma: 1.0,
             insets: UiInsets::default(),
             scale: Vec2::ONE,
             mode: UiSliceMode::Stretch,
@@ -265,5 +302,8 @@ pub struct UiBackBuffer {
     /// UI scale (1 at authored size), used for mask borders and blur resolution.
     pub scale: Vec2,
     pub insets: UiInsets,
+    /// Blend from source colour to Rec. 709 luminance, in 0..=1.
     pub desaturation: f32,
+    /// Positive finite RGB exponent applied after tint and desaturation; 1 leaves colour unchanged.
+    pub gamma: f32,
 }

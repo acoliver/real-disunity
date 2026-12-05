@@ -70,6 +70,7 @@ pub(in crate::offscreen::tests) fn quad(
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
         desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),
@@ -300,6 +301,65 @@ fn a_run_that_covers_the_whole_screen_is_drawn_whole() {
 }
 
 #[test]
+fn fresh_non_overlapping_runs_share_one_scratch_pass() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let green = flat(&mut world, [0.0, 1.0, 0.0, 1.0]);
+    let materials = [material(&world, red), material(&world, green)];
+    let draws = [0.0, 2.0, 4.0, 6.0]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(number, x)| {
+            [
+                quad(Some(materials[number % 2]), None, [x, 0.0, 2.0, 2.0]),
+                quad(None, None, [0.0, 0.0, 1.0, 1.0]),
+            ]
+        })
+        .collect();
+    let (plan, layers) = plan(draws);
+    assert_eq!(layers.runs.len(), 4);
+    let frame = UiFrame::new(&plan, &layers, [SIDE, SIDE]).unwrap();
+    let mut snapshot = snapshot(&mut world);
+    snapshot.include_materials(
+        &world,
+        plan.draws
+            .iter()
+            .filter_map(|draw| draw.material)
+            .map(|used| used.id),
+    );
+    frame.join(&mut snapshot);
+
+    let copies = snapshot
+        .work
+        .iter()
+        .filter(|work| matches!(work, OffscreenWork::CopyTextureRegion { .. }))
+        .count();
+    let scratch_binds = snapshot
+        .work
+        .iter()
+        .filter(|work| {
+            matches!(work, OffscreenWork::SetRenderTarget { color, .. }
+            if color.len() == 1 && color[0] != TargetRef::Render(atlas_id()))
+        })
+        .count();
+
+    assert_eq!(copies, 4, "fresh run rectangles need only outbound copies");
+    assert_eq!(scratch_binds, 1, "all disjoint runs share one scratch pass");
+
+    let atlas = flush_atlas(&frame, snapshot, &stored([]));
+    for (number, run) in layers.runs.iter().enumerate() {
+        let expected = if number % 2 == 0 { RED } else { GREEN };
+        assert!(
+            atlas.is(run.atlas, expected),
+            "run {number} at {:?}, pixels {:?}, failures {:?}",
+            run.atlas,
+            atlas.texels,
+            atlas.outcome.report.failures
+        );
+    }
+}
+
+#[test]
 fn a_span_per_material_draws_each_with_its_own_shader_state() {
     let mut world = world();
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
@@ -367,7 +427,7 @@ fn the_ui_frame_runs_after_the_games_own_work_and_leaves_it_alone() {
     let (mut world, _drawn) = scene();
     identity_view(&mut world);
     let blue = flat(&mut world, [0.0, 0.0, 1.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), blue, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, blue, 0, -1);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     let (plan, layers) = plan(vec![quad(
         Some(material(&world, red)),

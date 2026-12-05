@@ -1,6 +1,9 @@
 //! Sprites a player scene's script fields reference, planned as scene assets with the textures
 //! they draw.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -9,10 +12,10 @@ use worldrunner_unity_import::{
     player_plan::plan_player_scene,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
 
 #[path = "support/sprite_bytes.rs"]
@@ -41,53 +44,6 @@ const PIXELS: [u8; 16] = [
 const STREAM: [u8; 24] = [
     90, 91, 92, 93, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10,
 ];
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn script() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -178,15 +134,18 @@ fn write_level(dir: &Path) {
     write_file(
         dir,
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, game_object),
-            object(3, ClassId::TRANSFORM, transform),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, game_object),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform),
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(2, ptr(0, 5), &references),
             ),
-            object(5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
         ],
         &["sharedassets0.assets"],
     );
@@ -197,24 +156,33 @@ fn write_shared_assets(dir: &Path) {
     write_file(
         dir,
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 20,
                 ClassId::TEXTURE_2D,
                 texture("sheet", 1, 2, &Pixels::Inline(&PIXELS)),
             ),
             object(
+                &TYPES,
                 21,
                 ClassId::TEXTURE_2D,
                 texture("cube", 6, 4, &Pixels::Inline(&[])),
             ),
-            object(22, ClassId::TEXTURE_2D, texture("far", 1, 2, &streamed)),
-            object(10, ClassId::SPRITE, sprite("first", 20, false)),
-            object(11, ClassId::SPRITE, sprite("sibling", 20, false)),
-            object(12, ClassId::SPRITE, sprite("cubed", 21, false)),
-            object(13, ClassId::SPRITE, sprite("distant", 22, false)),
-            object(14, ClassId::SPRITE, sprite("bare", 0, false)),
-            object(15, ClassId::SPRITE, sprite("boned", 20, true)),
+            object(
+                &TYPES,
+                22,
+                ClassId::TEXTURE_2D,
+                texture("far", 1, 2, &streamed),
+            ),
+            object(&TYPES, 10, ClassId::SPRITE, sprite("first", 20, false)),
+            object(&TYPES, 11, ClassId::SPRITE, sprite("sibling", 20, false)),
+            object(&TYPES, 12, ClassId::SPRITE, sprite("cubed", 21, false)),
+            object(&TYPES, 13, ClassId::SPRITE, sprite("distant", 22, false)),
+            object(&TYPES, 14, ClassId::SPRITE, sprite("bare", 0, false)),
+            object(&TYPES, 15, ClassId::SPRITE, sprite("boned", 20, true)),
         ],
         &[],
     );
@@ -421,14 +389,17 @@ fn a_scene_sprite_renderer_resolves_sprite_and_material_into_scene_assets() {
     write_file(
         dir.path(),
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 20,
                 ClassId::TEXTURE_2D,
                 texture("sheet", 1, 2, &Pixels::Inline(&PIXELS)),
             ),
-            object(10, ClassId::SPRITE, sprite("crest", 20, false)),
-            object(11, ClassId::MATERIAL, material()),
+            object(&TYPES, 10, ClassId::SPRITE, sprite("crest", 20, false)),
+            object(&TYPES, 11, ClassId::MATERIAL, material()),
         ],
         &[],
     );
@@ -450,10 +421,13 @@ fn a_scene_sprite_renderer_resolves_sprite_and_material_into_scene_assets() {
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, root.finish()),
-            object(3, ClassId::TRANSFORM, transform.finish()),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, root.finish()),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform.finish()),
             object(
+                &TYPES,
                 4,
                 ClassId::SPRITE_RENDERER,
                 sprite_renderer(2, ptr(1, 10), &[ptr(1, 11)], 0),

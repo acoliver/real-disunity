@@ -157,11 +157,16 @@ fn frame(world: &mut World) -> GraphicsSnapshot {
 }
 
 fn adapt(room: &mut Room, frame: &GraphicsSnapshot) -> Adapted {
+    let mut gpu = super::super::adapter::Gpu {
+        state: &mut room.state,
+        runtime: &mut room.runtime,
+    };
     room.adapter.adapt(
         frame,
         &Quad,
-        (&mut room.state, &mut room.runtime),
-        (false, &BTreeMap::new()),
+        &mut gpu,
+        false,
+        &BTreeMap::new(),
         Settling::Wait,
     )
 }

@@ -680,7 +680,7 @@ fn canvas_with_two_cameras() -> (World, [ComponentHandle; 2], UiPresentation) {
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
         .unwrap();
     let mode = CanvasMode::ScreenSpaceCamera {
-        camera: world.component(cameras[1]).unwrap().object,
+        camera: cameras[1],
         orthographic_size: 4.,
         plane_distance: 10.,
     };

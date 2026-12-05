@@ -12,30 +12,36 @@ use worldrunner_world_simulation::ui::contribution::extract_ui;
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, FontBook, RectTransform, TextRun, UiLimits,
 };
-use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, ObjectHandle, World, WorldSettings};
+use worldrunner_world_simulation::{
+    ComponentDesc, ComponentHandle, ObjectDesc, World, WorldSettings,
+};
 
 const VIEWPORT: [u32; 2] = [800, 600];
 
 /// The UI plan's overlay flag for the text, and the glyph quads the presentation draws, for one
 /// canvas in `mode` presented by a camera that also renders a camera canvas.
-fn drawn(mode: impl FnOnce(ObjectHandle) -> CanvasMode) -> (bool, Vec<SpriteQuad>) {
+fn drawn(mode: impl FnOnce(ComponentHandle) -> CanvasMode) -> (bool, Vec<SpriteQuad>) {
     presented(mode, true).unwrap()
 }
 
-/// As `drawn`; without `presenting`, the camera object has no camera, so none presents the frame.
+/// As `drawn`; a disabled camera can define the plane without presenting the frame.
 fn presented(
-    mode: impl FnOnce(ObjectHandle) -> CanvasMode,
+    mode: impl FnOnce(ComponentHandle) -> CanvasMode,
     presenting: bool,
 ) -> Result<(bool, Vec<SpriteQuad>), worldrunner_camera::ViewError> {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let mut fonts = FontBook::new(UiLimits::default()).unwrap();
     let font = fonts.register(ui_font::font()).unwrap();
     let camera = world.create_object(ObjectDesc::default()).unwrap();
-    if presenting {
-        world
-            .add_component(camera, ComponentDesc::Camera(Camera::default()))
-            .unwrap();
-    }
+    let camera = world
+        .add_component(
+            camera,
+            ComponentDesc::Camera(Camera {
+                enabled: presenting,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
     let canvas = world.create_object(ObjectDesc::default()).unwrap();
     for desc in [
         ComponentDesc::RectTransform(RectTransform::default()),
@@ -57,7 +63,7 @@ fn presented(
     Ok((overlay, plan.quads))
 }
 
-fn camera_canvas(camera: ObjectHandle) -> CanvasMode {
+fn camera_canvas(camera: ComponentHandle) -> CanvasMode {
     CanvasMode::ScreenSpaceCamera {
         camera,
         orthographic_size: 3.,

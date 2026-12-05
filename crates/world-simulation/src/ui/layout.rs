@@ -204,7 +204,7 @@ impl World {
         let cameras: Vec<_> = canvases
             .values()
             .filter_map(|c| match c.mode {
-                CanvasMode::ScreenSpaceCamera { camera, .. } => Some(camera),
+                CanvasMode::ScreenSpaceCamera { camera, .. } => self.camera_owner(camera).ok(),
                 _ => None,
             })
             .collect();
@@ -307,7 +307,7 @@ impl World {
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
-                canvas_camera: self.canvas_camera(settings.mode),
+                canvas_camera: self.canvas_camera(settings.mode)?,
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -436,36 +436,40 @@ impl World {
         })
     }
 
-    fn canvas_camera(&self, mode: CanvasMode) -> Option<ComponentHandle> {
+    fn canvas_camera(&self, mode: CanvasMode) -> Result<Option<ComponentHandle>, WorldError> {
         let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
-            return None;
+            return Ok(None);
         };
-        self.live_object(camera)
-            .ok()?
-            .components
-            .iter()
-            .copied()
-            .find(|handle| {
-                self.component(*handle)
-                    .is_ok_and(|component| matches!(component.desc, ComponentDesc::Camera(_)))
-            })
+        self.camera_owner(camera)?;
+        Ok(Some(camera))
+    }
+
+    fn camera_owner(&self, camera: ComponentHandle) -> Result<ObjectHandle, WorldError> {
+        let component = self.component(camera)?;
+        if self.lifetime.components.contains(&camera)
+            || !matches!(component.desc, ComponentDesc::Camera(_))
+        {
+            return Err(UiError::InvalidCamera.into());
+        }
+        Ok(component.object)
     }
 
     fn ui_camera(
         &self,
-        camera: ObjectHandle,
+        camera: ComponentHandle,
         canvases: &BTreeMap<ObjectHandle, Canvas>,
     ) -> Result<Mat4, WorldError> {
-        let mut current = Some(camera);
+        let owner = self.camera_owner(camera)?;
+        let mut current = Some(owner);
         while let Some(node) = current {
             if canvases.contains_key(&node) {
                 return Err(UiError::InvalidCamera.into());
             }
             current = self.parent(node)?;
         }
-        let matrix = self.world_matrix(camera)?;
+        let matrix = self.world_matrix(owner)?;
         let rigid =
-            Mat4::from_rotation_translation(self.world_rotation(camera)?, matrix.w_axis.truncate());
+            Mat4::from_rotation_translation(self.world_rotation(owner)?, matrix.w_axis.truncate());
         if !matrix.is_finite() || !matrix.abs_diff_eq(rigid, 1e-4) {
             return Err(UiError::InvalidCamera.into());
         }

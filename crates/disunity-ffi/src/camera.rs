@@ -145,7 +145,7 @@ impl DisunityCamera {
     }
 }
 
-fn camera(
+pub(crate) fn camera(
     session: &crate::store::Session,
     handle: u64,
 ) -> Result<(ComponentHandle, Camera), crate::errors::AbiError> {

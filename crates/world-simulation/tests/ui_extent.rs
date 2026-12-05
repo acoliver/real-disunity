@@ -3,8 +3,8 @@
 use glam::{UVec2, Vec2, Vec3};
 use worldrunner_world_simulation::ui::*;
 use worldrunner_world_simulation::{
-    ComponentDesc, DestroyWhen, LocalTransform, ObjectDesc, ObjectHandle, ParentSpace, World,
-    WorldError, WorldSettings,
+    ComponentDesc, ComponentHandle, DestroyWhen, LocalTransform, ObjectDesc, ObjectHandle,
+    ParentSpace, World, WorldError, WorldSettings, presentation::Camera,
 };
 
 fn world() -> World {
@@ -209,7 +209,7 @@ fn anchored(min: Vec2, max: Vec2, delta: Vec2, pivot: Vec2) -> RectTransform {
     }
 }
 
-fn camera_canvas(w: &mut World, camera: ObjectHandle) -> ObjectHandle {
+fn camera_canvas(w: &mut World, camera: ComponentHandle) -> ObjectHandle {
     let root = rect(w, None, RectTransform::default());
     w.add_component(
         root,
@@ -260,6 +260,9 @@ fn each_extent_matches_the_full_layout() {
         ),
     );
     let camera = w.create_object(ObjectDesc::default()).unwrap();
+    let camera = w
+        .add_component(camera, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
     let other = camera_canvas(&mut w, camera);
     let item = rect(
         &mut w,
@@ -284,6 +287,9 @@ fn an_extent_through_a_camera_inside_a_canvas_fails_like_the_layout() {
     let holder = screen_canvas(&mut w, None);
     let camera = w.create_object(ObjectDesc::default()).unwrap();
     w.set_parent(camera, Some(holder), ParentSpace::KeepLocal)
+        .unwrap();
+    let camera = w
+        .add_component(camera, ComponentDesc::Camera(Camera::default()))
         .unwrap();
     let root = camera_canvas(&mut w, camera);
     let item = rect(&mut w, Some(root), stretched(1.));

@@ -112,7 +112,7 @@ internal static class NativeLayouts
         if (Marshal.SizeOf<DisunityRect>() != 40 || typeof(DisunityRect).GetFields().Length != 10) throw new InvalidOperationException("DisunityRect layout");
         if (Marshal.OffsetOf<DisunityCanvas>("mode").ToInt32() != 0) throw new InvalidOperationException("DisunityCanvas.mode offset");
         if (Marshal.OffsetOf<DisunityCanvas>("enabled").ToInt32() != 4) throw new InvalidOperationException("DisunityCanvas.enabled offset");
-        if (Marshal.OffsetOf<DisunityCanvas>("camera").ToInt32() != 8) throw new InvalidOperationException("DisunityCanvas.camera offset");
+        if (Marshal.OffsetOf<DisunityCanvas>("camera_component").ToInt32() != 8) throw new InvalidOperationException("DisunityCanvas.camera_component offset");
         if (Marshal.OffsetOf<DisunityCanvas>("orthographic_size").ToInt32() != 16) throw new InvalidOperationException("DisunityCanvas.orthographic_size offset");
         if (Marshal.OffsetOf<DisunityCanvas>("plane_distance").ToInt32() != 20) throw new InvalidOperationException("DisunityCanvas.plane_distance offset");
         if (Marshal.OffsetOf<DisunityCanvas>("sorting_order").ToInt32() != 24) throw new InvalidOperationException("DisunityCanvas.sorting_order offset");

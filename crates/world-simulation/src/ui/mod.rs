@@ -62,7 +62,7 @@ impl Default for GlyphRaster {
 pub use text_field::{TextFieldStyle, TextReject, UiTextField};
 mod texture;
 mod wrap;
-use crate::{ObjectHandle, WorldError};
+use crate::{ComponentHandle, WorldError};
 pub use atlas::GlyphAtlas;
 pub use faces::{FaceBook, FaceId, FaceInfo, FaceLimits, GlyphMetrics, GlyphPair, MAX_POINT_SIZE};
 pub use faces_render::{GlyphJob, GlyphRect, RenderMode};
@@ -135,7 +135,7 @@ impl RectTransform {
 pub enum CanvasMode {
     ScreenSpaceOverlay,
     ScreenSpaceCamera {
-        camera: ObjectHandle,
+        camera: ComponentHandle,
         orthographic_size: f32,
         plane_distance: f32,
     },

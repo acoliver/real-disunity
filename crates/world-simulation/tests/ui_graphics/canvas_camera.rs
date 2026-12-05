@@ -36,7 +36,7 @@ fn assert_presented_camera(two_cameras: bool) {
             root,
             ComponentDesc::Canvas(Canvas {
                 mode: CanvasMode::ScreenSpaceCamera {
-                    camera: world.component(camera).unwrap().object,
+                    camera,
                     orthographic_size: 3.,
                     plane_distance: 10.,
                 },

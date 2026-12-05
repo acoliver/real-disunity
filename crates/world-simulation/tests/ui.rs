@@ -4,6 +4,9 @@
 fn scaler_pivot_and_camera_resize_have_matching_pixel_corners() {
     let mut w = world();
     let camera = w.create_object(ObjectDesc::default()).unwrap();
+    let camera = w
+        .add_component(camera, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
     for mode in [
         CanvasMode::ScreenSpaceOverlay,
         CanvasMode::ScreenSpaceCamera {
@@ -161,6 +164,7 @@ use glam::{Quat, UVec2, Vec2, Vec3};
 use worldrunner_world_simulation::ui::*;
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, World, WorldSettings,
+    presentation::Camera,
 };
 
 fn world() -> World {
@@ -248,6 +252,9 @@ fn screen_canvas_owns_effective_zero_scale_but_world_canvas_does_not() {
             },
             ..Default::default()
         })
+        .unwrap();
+    let camera = w
+        .add_component(camera, ComponentDesc::Camera(Camera::default()))
         .unwrap();
     for mode in [
         CanvasMode::ScreenSpaceOverlay,

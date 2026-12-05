@@ -108,10 +108,20 @@ impl UiOverlay {
         let mut slotted = Vec::new();
         let mut runs = layers.runs.iter().peekable();
         for (position, draw) in plan.draws.iter().enumerate() {
-            if draw.material.is_none() {
-                result.add_draw(draw, plan, textures, &mut slotted)?;
-            } else if let Some(run) = runs.next_if(|run| run.draws.start == position) {
-                result.add_run(run, draw, layers.atlas_size);
+            match draw.kind {
+                UiDrawKind::StreamImage(_) => {
+                    return Err(DynamicError::InvalidQuad {
+                        index: position,
+                        field: "stream image draws are not supported by this overlay",
+                    });
+                }
+                _ if draw.material.is_none() => {
+                    result.add_draw(draw, plan, textures, &mut slotted)?;
+                }
+                _ if let Some(run) = runs.next_if(|run| run.draws.start == position) => {
+                    result.add_run(run, draw, layers.atlas_size);
+                }
+                _ => {}
             }
         }
         let first_slot = result.textures.len();

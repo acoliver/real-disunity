@@ -39,6 +39,8 @@ mod sdf;
 mod text;
 mod text_metrics;
 pub use text_metrics::TextMeasurement;
+mod stream_image;
+pub use stream_image::{UiStreamFrame, UiStreamFrameKey, UiStreamImageId};
 pub mod draw_list;
 pub use draw_list::*;
 mod text_cache;

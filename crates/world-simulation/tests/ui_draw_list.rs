@@ -4,6 +4,8 @@
 mod back_buffer;
 #[path = "ui_draw_list/clips.rs"]
 mod clips;
+#[path = "ui_draw_list/stream_images.rs"]
+mod stream_images;
 
 #[path = "ui_draw_list/edges.rs"]
 mod edges;

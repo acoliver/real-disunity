@@ -79,8 +79,12 @@ fn made(
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Quad,
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     );
     build(&mut rig.state, &mut rig.runtime, &rig.arena, &mut adapted).unwrap();
@@ -151,8 +155,12 @@ fn a_dimension_code_the_world_does_not_define_is_refused_by_name_and_the_rest_is
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Quad,
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     );
 

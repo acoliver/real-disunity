@@ -38,7 +38,7 @@ fn a_scissor_limits_a_mesh_draw_to_its_rectangle_of_the_target() {
             rect: [1.0, 2.0, 2.0, 1.0],
         },
     );
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, mesh_of(&[WHOLE]))]));
 
@@ -59,9 +59,9 @@ fn after_a_disable_the_next_draw_covers_the_whole_target_again() {
             rect: [1.0, 1.0, 2.0, 2.0],
         },
     );
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
     record(&mut world, OffscreenWork::DisableScissor);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), blue, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, blue, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, mesh_of(&[WHOLE]))]));
 
@@ -80,7 +80,7 @@ fn binding_the_target_again_ends_the_scissor() {
         },
     );
     bind_and_clear(&mut world, drawn);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, mesh_of(&[WHOLE]))]));
 
@@ -98,7 +98,7 @@ fn a_scissor_with_no_texel_in_it_draws_nothing() {
             rect: [2.0, 2.0, 0.0, 3.0],
         },
     );
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, mesh_of(&[WHOLE]))]));
 
@@ -116,7 +116,7 @@ fn a_viewport_inside_the_target_maps_the_mesh_to_its_rectangle() {
             rect: [1.0, 1.0, 2.0, 2.0],
         },
     );
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, mesh_of(&[WHOLE]))]));
 
@@ -141,7 +141,7 @@ fn a_scissor_clips_the_draw_inside_a_viewport_of_the_target() {
             rect: [1.0, 1.0, 3.0, 3.0],
         },
     );
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let run = flush(&mut world, drawn, &stored([(MESH, mesh_of(&[WHOLE]))]));
 

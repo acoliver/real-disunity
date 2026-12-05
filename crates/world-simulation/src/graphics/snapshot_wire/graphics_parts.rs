@@ -118,6 +118,7 @@ wire_struct!(WorldRenderTexture {
     height,
     format,
     depth_bits,
+    depth_stencil_format,
     mip_count,
     srgb,
     dimension,

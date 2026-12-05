@@ -22,9 +22,6 @@ const SLICE_SLACK_TEXELS: f32 = 32.0;
 
 #[derive(Clone, Debug, PartialEq)]
 struct RefreshKey {
-    splits: [f32; 4],
-    near: f32,
-    blend: f32,
     camera_splits: bool,
     no_receivers: bool,
     size: [u32; 2],
@@ -81,13 +78,17 @@ impl RefreshCache {
         settings: DirectionalShadowSettings,
     ) {
         let state = &mut self.states[index];
-        let (Some(rendered), Some(matrix)) = (&self.slices[index], state.matrix()) else {
+        let Some(matrix) = state.matrix() else {
             return;
         };
-        if !cascades
-            .slice_hull(index, matrix, settings)
-            .is_none_or(|required| rendered.contains(&required))
-        {
+        let Some(required) = cascades.slice_hull(index, matrix, settings) else {
+            return;
+        };
+        let covered = self.slices[index].as_ref().map_or_else(
+            || clip_square().contains(&required),
+            |rendered| rendered.contains(&required),
+        );
+        if !covered {
             state.invalidate();
         }
     }
@@ -106,9 +107,6 @@ impl RefreshCache {
             return [false; 4];
         }
         let key = RefreshKey {
-            splits: cascades.splits,
-            near: cascades.near,
-            blend: cascades.blend,
             camera_splits: cascades.camera_splits,
             no_receivers: cascades.no_receivers,
             size,
@@ -192,5 +190,65 @@ impl super::ShadowedScene {
     /// Evidence for the maps used by receivers in the last submitted frame.
     pub fn cascade_refresh_states(&self) -> [CascadeRefreshState; 4] {
         self.refresh.borrow().states
+    }
+}
+
+fn clip_square() -> crate::draw::SliceHull {
+    crate::draw::SliceHull::new(
+        &[
+            Vec3::new(-1.0, -1.0, 0.0),
+            Vec3::new(1.0, -1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(-1.0, 1.0, 0.0),
+        ],
+        glam::Mat4::IDENTITY,
+        0.0,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(size: [u32; 2], layers: usize) -> RefreshKey {
+        RefreshKey {
+            camera_splits: true,
+            no_receivers: false,
+            size,
+            layers,
+        }
+    }
+
+    fn hull(low: f32, high: f32) -> crate::draw::SliceHull {
+        crate::draw::SliceHull::new(
+            &[
+                Vec3::new(low, low, 0.0),
+                Vec3::new(high, low, 0.0),
+                Vec3::new(high, high, 0.0),
+                Vec3::new(low, high, 0.0),
+            ],
+            glam::Mat4::IDENTITY,
+            0.0,
+        )
+    }
+
+    #[test]
+    fn refresh_key_is_stable_for_unchanged_map_mode_and_layout() {
+        let retained = key([1024, 1024], 4);
+        assert_eq!(retained, key([1024, 1024], 4));
+    }
+
+    #[test]
+    fn unculled_map_covers_required_hull_only_inside_clip_square() {
+        let map = clip_square();
+        assert!(map.contains(&hull(-0.8, 0.8)));
+        assert!(!map.contains(&hull(-1.1, -0.9)));
+    }
+
+    #[test]
+    fn map_layout_changes_remain_refresh_key_changes() {
+        let retained = key([1024, 1024], 4);
+        assert_ne!(retained, key([2048, 1024], 4));
+        assert_ne!(retained, key([1024, 1024], 3));
     }
 }

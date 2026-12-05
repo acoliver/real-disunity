@@ -314,15 +314,12 @@ impl<'a> Filters<'a> {
         });
     }
     fn texture(&mut self, size: [u32; 2]) -> wgpu::TextureView {
-        let texture = color_texture(
+        self.set.resources.texture_view(
             self.device,
             "HDR post intermediate",
             size,
             wgpu::TextureFormat::Rgba16Float,
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.set.resources.textures.push(texture);
-        view
+        )
     }
     fn pass(&mut self, p: FilterPass<'_>) {
         let pipeline = crate::fullscreen_pipeline::build(

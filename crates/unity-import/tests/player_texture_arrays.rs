@@ -1,14 +1,17 @@
 //! Texture arrays that the script fields of a player's resources name.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::player_resources::{
     ResourceAsset, ResourcesPlan, plan_player_resources,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
 
 const TYPES: [ClassId; 5] = [
@@ -21,56 +24,6 @@ const TYPES: [ClassId; 5] = [
 
 /// The streamed array's pixels: bytes 4 to 12 of `resources.assets.resS`.
 const STREAM: [u8; 16] = [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0];
-
-fn ptr(path_id: i64) -> PPtr {
-    PPtr {
-        file_id: 0,
-        path_id,
-    }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &std::path::Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// An array of three 4x2 slices with two mips, trilinear, wrap modes 0, 1 and 2, whose pixels
 /// are `pixels` when inline and the first eight bytes of `STREAM[4..]` when streamed.
@@ -110,7 +63,7 @@ fn script() -> Vec<u8> {
 
 fn behaviour(targets: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0)).u8(1).align().pptr(ptr(5));
+    w.pptr(ptr(0, 0)).u8(1).align().pptr(ptr(0, 5));
     w.string("main").unwrap();
     for &target in targets {
         w.pptr(target);
@@ -150,25 +103,36 @@ fn plan() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     std::fs::write(dir.path().join("resources.assets.resS"), STREAM).unwrap();
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::TEXTURE_2D_ARRAY,
                 array("Albedo", Some(&[9, 8, 7])),
             ),
-            object(3, ClassId::TEXTURE_2D_ARRAY, array("Alpha", None)),
-            object(5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 3, ClassId::TEXTURE_2D_ARRAY, array("Alpha", None)),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
             object(
+                &TYPES,
                 6,
                 ClassId::MONO_BEHAVIOUR,
-                behaviour(&[ptr(2), ptr(3), ptr(2), ptr(99)]),
+                behaviour(&[ptr(0, 2), ptr(0, 3), ptr(0, 2), ptr(0, 99)]),
             ),
         ],
         &[],

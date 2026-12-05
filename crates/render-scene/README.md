@@ -1021,9 +1021,13 @@ also form a valid policy.
 
 Initialization, explicit `invalidate_shadows`, changed settings or cascade
 layout, map resolution, target extent, caster membership, light direction beyond
-the threshold and depth projection changes refresh immediately. Depth projection
-changes are conservative, including orientation changes affecting the depth row.
-Fitted XY motion alone follows each cascade's periodic slot. A retained far map
+the threshold, and a fitted cascade whose receiver square or near plane leaves its
+retained map refresh immediately. The fitted near plane is checked at all four
+corners to account for a tilted depth row, with a small floating-point tolerance;
+the receiver slice check already covers the far side. A fitted interval that stays
+inside the retained map does not refresh: the retained layer is sampled with its own
+matrix and depth bias, which keep the same world-space offset. Fitted motion that
+stays covered follows each cascade's periodic slot. A retained far map
 keeps its rendered matrix and depth bias until its slot or a correctness
 invalidation refreshes it. Camera-split fits retain their existing stable texel
 snapping.
@@ -1034,7 +1038,7 @@ submission. Submit encoders in preparation order, as required by frame admission
 
 Caster insertion, removal and visibility edits change the membership generation.
 Transform animation may remain stale until the next periodic refresh unless it
-changes the fitted depth range. Hosts needing immediate animated shadows should
+moves the fitted depth interval outside the retained map's. Hosts needing immediate animated shadows should
 use the default policy or call `invalidate_shadows()` after their edits.
 Far-cascade reuse can produce visible temporal stepping and delayed occluder motion.
 

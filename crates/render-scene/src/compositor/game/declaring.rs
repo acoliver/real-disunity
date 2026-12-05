@@ -3,8 +3,8 @@
 use super::{GameBuild, GameFeatureFactory, GamePasses, StockReplacement};
 use std::sync::Arc;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedFeature,
 };
 
 struct Declaring(StockReplacement);
@@ -22,7 +22,7 @@ impl FrameFeature for Silent {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }

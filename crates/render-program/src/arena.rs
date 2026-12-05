@@ -149,8 +149,9 @@ impl AdmittedPrograms {
     /// Records every admitted draw, in admission order, into a pass whose attachments match
     /// [`signature`](Self::signature).
     pub fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let mut recording = crate::record::ProgramPass::new(pass);
         for draw in &self.draws {
-            draw.record(pass);
+            recording.record_inner(draw);
         }
     }
 }

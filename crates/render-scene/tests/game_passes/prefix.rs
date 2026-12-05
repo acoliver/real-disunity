@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -139,7 +139,7 @@ impl FrameFeature for Observer {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         self.seen
             .lock()
@@ -189,7 +189,7 @@ impl FrameFeature for Prefix {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !passes
             .iter()
@@ -253,13 +253,11 @@ impl PreparedFeature for Prefix {
     }
 
     fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        self.parts
-            .lock()
-            .unwrap()
-            .draw
-            .as_ref()
-            .expect("prepared")
-            .record(pass);
+        let parts = self.parts.lock().unwrap();
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts.draw.as_ref().expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
         self.seen.lock().unwrap().draws += 1;
     }
 }

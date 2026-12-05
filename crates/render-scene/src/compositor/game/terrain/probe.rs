@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedFeature,
 };
 
 /// One publication of the frame terrain handle: the transaction that published and what it lent.
@@ -101,7 +101,7 @@ impl FrameFeature for ProbeFeature {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }

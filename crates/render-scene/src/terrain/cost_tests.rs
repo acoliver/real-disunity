@@ -24,7 +24,7 @@ impl PassCommands for Recorded {
     fn set_pipeline(&mut self, _: &wgpu::RenderPipeline) {
         self.0.pipelines += 1;
     }
-    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup) {
+    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup, _: &[u32]) {
         self.0.groups += 1;
     }
     fn set_vertex_buffer(&mut self, _: u32, _: &wgpu::Buffer) {

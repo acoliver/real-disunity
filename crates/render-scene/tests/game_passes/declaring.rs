@@ -2,8 +2,8 @@
 //! declaration takes out of the stock frame.
 use std::sync::Arc;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::{
     compositor::{GameBuild, GameFeatureFactory, GamePasses, StockReplacement},
@@ -25,7 +25,7 @@ impl FrameFeature for Silent {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }

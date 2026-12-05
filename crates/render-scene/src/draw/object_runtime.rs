@@ -98,8 +98,8 @@ impl<P: PassCommands + ?Sized> PassCommands for Elided<'_, P> {
         }
     }
 
-    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup) {
-        self.pass.set_bind_group(set, group);
+    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, offsets: &[u32]) {
+        self.pass.set_bind_group(set, group, offsets);
     }
 
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &Buffer) {

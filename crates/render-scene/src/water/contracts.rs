@@ -36,7 +36,7 @@ use super::*;
 use crate::compositor::{FrameInput, PassPlan};
 use std::{cell::Cell, rc::Rc};
 use worldrunner_render_post::{
-    BuildContext, DrawContext, FrameFeature, PrepareContext, validate_frame,
+    BuildContext, DrawContext, FrameFeature, PlanningViews, PrepareContext, validate_frame,
 };
 
 struct Reader {
@@ -54,7 +54,7 @@ impl FrameFeature for Reader {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        _: &mut Vec<AttachmentView>,
+        _: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut pass = passes
             .iter()

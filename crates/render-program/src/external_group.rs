@@ -10,11 +10,11 @@ use crate::runtime::ProgramRuntime;
 use crate::set::ImportTable;
 
 /// The group of an [`ExternalSet`], filled from an [`ImportTable`]. The owner of a pass binds it
-/// once with [`bind`](Self::bind) and every draw of a program that lends the set reads it.
+/// once with [`ProgramPass::bind_external`](crate::record::ProgramPass::bind_external) and every draw of a program that lends the set reads it.
 #[derive(Clone, Debug)]
 pub struct ExternalGroup {
-    set: u32,
-    group: wgpu::BindGroup,
+    pub(crate) set: u32,
+    pub(crate) group: wgpu::BindGroup,
 }
 
 impl ExternalGroup {
@@ -22,11 +22,6 @@ impl ExternalGroup {
     #[must_use]
     pub fn set(&self) -> u32 {
         self.set
-    }
-
-    /// Binds the group at its set in `pass`.
-    pub fn bind(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_bind_group(self.set, &self.group, &[]);
     }
 }
 

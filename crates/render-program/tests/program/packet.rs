@@ -39,7 +39,10 @@ fn a_prepared_draw_records_into_a_pass_the_caller_opened_without_submitting() {
     let before = gpu.authority.submitted_serial();
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
     let mut pass = surface.open(&mut frame);
-    prepared.record(&mut pass);
+    worldrunner_render_program::record::ProgramPass::new(&mut pass).record(
+        &prepared,
+        &worldrunner_render_program::record::DrawOffsets::NONE,
+    );
     drop(pass);
     let readback = surface.copy_color(&gpu.device, &mut frame);
     assert_eq!(

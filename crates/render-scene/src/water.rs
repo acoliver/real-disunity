@@ -32,7 +32,7 @@ use snapshots::Snapshots;
 use worldrunner_render_plan::SceneWaterBody;
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassEntry,
-    PassSlot, PreparedFeature, ResourceRef,
+    PassSlot, PlanningViews, PreparedFeature, ResourceRef,
 };
 
 /// What the registered water feature draws in the current frame: the frame's prepared water. A
@@ -63,7 +63,7 @@ impl worldrunner_render_post::FrameFeature for WaterRegistration {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         self.state
             .borrow()
@@ -386,7 +386,7 @@ impl WaterFeature {
     pub fn schedule(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let config = worldrunner_render_post::FrameConfig::new(
             self.snapshots.size,
@@ -491,7 +491,8 @@ impl PreparedFeature for WaterFeature {
                     pass.set_bind_group(1, shadow, &[]);
                 }
                 for draw in self.draws.iter().flatten() {
-                    draw.record(pass);
+                    worldrunner_render_program::record::ProgramPass::new(pass)
+                        .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
                     count.draw(1);
                 }
                 self.water.draw_count.record(count);

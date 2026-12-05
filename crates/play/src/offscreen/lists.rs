@@ -40,14 +40,14 @@ use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
 use worldrunner_world_simulation::graphics::RendererView;
-use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
+use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh, TargetRef};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
 use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
-use super::builtins::{PROJECTION_PARAMS, view_layer};
+use super::builtins::{PROJECTION_PARAMS, ProjectionTarget, view_layer};
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
 use super::frame::PASS_TAG;
@@ -264,8 +264,20 @@ impl<'a> Mapper<'a> {
                     .then_some(self.settings.screen)
                     .flatten()
                     .or_else(|| self.target_size());
-                let mut values =
-                    view_layer(&setup.view, &setup.projection, size, setup.half_height);
+                let destination = if setup.buffers.is_some()
+                    || matches!(setup.target, TargetRef::Render(_) | TargetRef::Temporary(_))
+                {
+                    ProjectionTarget::Texture
+                } else {
+                    ProjectionTarget::Screen
+                };
+                let mut values = view_layer(
+                    &setup.view,
+                    &setup.projection,
+                    size,
+                    setup.half_height,
+                    destination,
+                );
                 if ui_atlas {
                     values.values.set(
                         PROJECTION_PARAMS,

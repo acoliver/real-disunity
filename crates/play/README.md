@@ -120,7 +120,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` is the projection with the reversed depth of `unity_MatrixVP` but OpenGL's clip Y (see `builtins` for the evidence).
+`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y for a camera whose destination is a render texture or explicit target buffers, and keeps OpenGL's clip Y for a presenting camera. Intermediate attachments do not change the camera's convention. Both destinations store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 

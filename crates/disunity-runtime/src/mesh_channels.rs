@@ -1,6 +1,6 @@
 //! Every vertex channel and sub-mesh of the meshes the managed engine gave the host, read from the
 //! same native image as [`crate::meshes`]. A shader reads its inputs by channel number.
-use crate::{DisunityHost, HostError, native};
+use crate::{HostError, native};
 
 /// One vertex channel. `number` is the engine's vertex attribute number: 0 position, 1 normal,
 /// 2 tangent, 3 colour (linear RGBA), 4 to 11 texture coordinates 0 to 7, 12 blend weight and
@@ -47,29 +47,6 @@ pub(crate) type Read = unsafe extern "C" fn(
     *mut u32,
     *mut native::DisunityMeshRange,
 ) -> native::DisunityResult;
-
-impl DisunityHost {
-    /// The channels stored under mesh `identity`, or `None` when the managed engine stored none or
-    /// when the stored generation is still `known_generation`, so an unchanged mesh costs no copy.
-    /// A stored generation is at least 1, so a `known_generation` of 0 always gets the channels.
-    pub fn mesh_channels_since(
-        &self,
-        identity: u64,
-        known_generation: u64,
-    ) -> Result<Option<MeshChannels>, HostError> {
-        let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: Read = unsafe {
-            *self
-                ._library
-                .get(b"disunity_mesh_channels_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_mesh_channels_read".into()))?
-        };
-        read_channels(world, read, identity, known_generation, |result| {
-            self.check(result)
-        })
-    }
-}
 
 /// Reads the channels of mesh `identity` through `read`, `None` when none are stored or the
 /// stored generation is still `known_generation`. `check` turns a failed call into its error.

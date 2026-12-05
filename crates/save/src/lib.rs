@@ -341,7 +341,7 @@ mod tests {
     use std::fs;
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
-    use worldrunner_world_generation::{WorldGenerationRequest, generate_world};
+    use worldrunner_world_generation::{WorldGenerationRequest, generate_world_with_hash};
 
     #[test]
     fn world_round_trips_through_save_envelope() {
@@ -653,7 +653,7 @@ mod tests {
                 .expect("authored generation profile parses");
         let mut request = WorldGenerationRequest::from_profile(profile, "smoke").unwrap();
         request.seed = worldrunner_core_types::WorldSeed(seed);
-        generate_world(&request).unwrap()
+        generate_world_with_hash(&request).unwrap().document
     }
 
     fn test_directory(label: &str) -> PathBuf {

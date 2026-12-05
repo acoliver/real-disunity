@@ -16,6 +16,14 @@ Instantiation, reparenting and activation changes return world-local mutation ID
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
 
+## Spatial queries
+
+`enable_spatial_index(cell_size)` indexes the world positions of live, active, published objects in a uniform grid.
+Choose a cell size near the typical query radius, in world units.
+Small box and radius queries visit only intersecting grid cells and collect matching handles directly into the returned vector, sorted by ascending handle.
+A query also checks objects waiting for placement, so moves and removals are reflected before `refresh_spatial_index`.
+When the query bounds span more cells than the grid contains, it scans the occupied cells instead.
+
 ## Short-clip audio
 
 The caller-owned `audio::AudioMixer` holds typed clip and voice identities,

@@ -77,7 +77,7 @@ fn check_pixels(image: &Capture, fresh: bool) {
     assert_eq!(
         image.rgb(24, 62),
         b,
-        "host probe confirms B's current grab before the UI request"
+        "host probe confirms B's current grab before the canvas list draw"
     );
     assert_eq!(image.rgb(50, 25), BLACK, "overlay samples frame-end black");
     assert_eq!(image.rgb(30, 25), b, "B samples its own current grab");
@@ -256,12 +256,73 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
 }
 
 #[test]
+fn camera_canvas_uses_the_last_matching_transparent_draw_before_the_overlay_camera() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path(), "portable-camera-canvas-overlay-v1");
+    let mut settings = window(&[0]);
+    settings.max_frames = Some(1);
+    let (viewer, mut driver, gpu) = start_prepared_fixture(request, stage.path(), &settings);
+    let trace = observe(|| {
+        for submissions in run_frames(viewer, &mut driver, gpu) {
+            assert_eq!(submissions, 1);
+        }
+    });
+    let report = driver.gpu.report();
+    assert!(report.errors.is_empty(), "{:?}", report.examples);
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    let captures = driver.script.finish().unwrap();
+    let image = &captures[0];
+    assert_eq!(
+        image.rgb(12, 25),
+        [255, 0, 0],
+        "A samples the grab bound after the first transparent draw"
+    );
+    assert_eq!(
+        image.rgb(24, 25),
+        BLACK,
+        "the overlay composites above A and samples tail black"
+    );
+    assert_eq!(image.rgb(24, 62), [0, 255, 0], "B's scene draw ran");
+    let draw_extents: Vec<_> = trace
+        .recordings
+        .iter()
+        .filter_map(|r| match &r.recording {
+            Recording::Draw { color_targets, .. } => Some(color_targets[0].extent),
+            _ => None,
+        })
+        .collect();
+    let screen = [SIZE; 2];
+    let atlas = [SIZE, SIZE * 2];
+    assert_eq!(
+        draw_extents,
+        [
+            [8; 2], screen, atlas, screen, [12; 2], screen, screen, atlas
+        ]
+    );
+}
+
+#[test]
+fn camera_canvas_cull_mask_must_include_the_root_layer() {
+    check_missing_placement("portable-camera-canvas-mask-v1");
+}
+
+#[test]
+fn camera_canvas_renderer_list_must_include_the_material_queue() {
+    check_missing_placement("portable-camera-canvas-queue-v1");
+}
+
+#[test]
 fn missing_camera_canvas_placement_rejects_the_retained_capture() {
+    check_missing_placement("portable-camera-canvas-missing-v1");
+}
+
+fn check_missing_placement(kind: &str) {
     let _turn = fixture_turn();
     let stage = tempfile::tempdir().unwrap();
     let prepared = PreparedPlayer {
         config: fixture_config(),
-        request: fixture(stage.path(), "portable-camera-canvas-missing-v1"),
+        request: fixture(stage.path(), kind),
         data: stage.path().to_owned(),
         screen: None,
         gpu: GpuLaunch::default(),
@@ -289,8 +350,5 @@ fn missing_camera_canvas_placement_rejects_the_retained_capture() {
         message.contains("missing UI placement for camera"),
         "{message}"
     );
-    assert!(
-        message.contains("no UGUI draw request in host work"),
-        "{message}"
-    );
+    assert!(message.contains("in host work"), "{message}");
 }

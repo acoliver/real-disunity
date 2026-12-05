@@ -17,7 +17,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
     private int _updates;
-    internal enum Mode { Whole, Flush, Missing }
+    internal enum Mode { Whole, Flush, Missing, Overlay, Mask, Queue }
     private Mode _mode;
 
     internal static void Create(Mode mode)
@@ -43,7 +43,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
             paint.SetColor("_Tint", i == 0 ? Color.red : Color.green);
             paint.SetVector("_Place", new Vector4(1, 1, 0, 0));
             marker.AddComponent<MeshRenderer>().sharedMaterial = paint;
-            fixture.AddCanvas(camera, -29 + i * 16, i);
+            fixture.AddCanvas(camera, -29 + i * 16, i, mode == Mode.Overlay && i == 1);
         }
         fixture.AddCanvas(null, 3, 2);
         fixture._black = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
@@ -52,12 +52,13 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         Shader.SetGlobalTexture(Grab, fixture._black);
     }
 
-    private void AddCanvas(Camera? camera, int x, int order)
+    private void AddCanvas(Camera? camera, int x, int order, bool overlay = false)
     {
         var root = DisunityHost.CreateGameObject();
         var rect = root.AddComponent<RectTransform>();
         var canvas = root.AddComponent<Canvas>();
-        canvas.renderMode = camera == null ? RenderMode.ScreenSpaceOverlay : RenderMode.ScreenSpaceCamera;
+        root.layer = 8 + order;
+        canvas.renderMode = camera == null || overlay ? RenderMode.ScreenSpaceOverlay : RenderMode.ScreenSpaceCamera;
         canvas.worldCamera = camera;
         canvas.sortingOrder = order;
         var child = DisunityHost.CreateGameObject();
@@ -84,7 +85,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         context.ExecuteCommandBuffer(commands);
         if (_updates >= 3)
         {
-            // Repeat A's cull without consuming a UI list, and replace B's grab contents.
+            // Repeat A's cull without drawing a list, and replace B's grab contents.
             Cull(context, _cameras[0]);
             _paint[1].SetColor("_Tint", Color.blue);
         }
@@ -101,37 +102,42 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private void DrawCamera(ScriptableRenderContext context, int i)
     {
         var camera = _cameras[i];
+        bool resetBeforeDraw = i == 0 && _updates >= 3;
+        if (resetBeforeDraw && _mode == Mode.Mask) camera.cullingMask = 1 << 15;
         var culled = Cull(context, camera);
-        bool resetBeforeUi = i == 0 && _updates >= 3;
-        var drawing = new DrawingSettings(new ShaderTagId(resetBeforeUi ? "Empty" : "Alpha"), new SortingSettings(camera)
-            { criteria = SortingCriteria.CommonTransparent });
-        var parameters = new RendererListParams(culled, drawing, new FilteringSettings(RenderQueueRange.transparent));
-        var transparent = context.CreateRendererList(ref parameters);
-        var ui = context.CreateUIOverlayRendererList(camera);
+        bool wrongQueue = resetBeforeDraw && _mode is Mode.Missing or Mode.Queue;
+        var opaque = List(context, camera, culled, RenderQueueRange.opaque, "Alpha");
+        var scene = List(context, camera, culled, RenderQueueRange.transparent, "Alpha");
+        var canvas = List(context, camera, culled,
+            wrongQueue ? new RenderQueueRange { lowerBound = 3100, upperBound = 5000 } : RenderQueueRange.transparent, "Empty");
         using var commands = new CommandBuffer();
         commands.SetRenderTarget(_targets[i]);
         commands.ClearRenderTarget(false, true, Sentinel);
-        commands.DrawRendererList(transparent);
-        if (!resetBeforeUi)
+        commands.DrawRendererList(opaque);
+        if (!resetBeforeDraw)
         {
+            commands.DrawRendererList(scene);
             commands.Blit(_targets[i], _grabs[i]);
             commands.SetGlobalTexture(Grab, _grabs[i]);
         }
         else
         {
-            // There is no intervening raster work: the event itself must observe black.
+            // The empty list still places the canvas and observes this pending write.
             commands.SetGlobalTexture(Grab, _black);
         }
         commands.SetRenderTarget(Screen);
-        if (!resetBeforeUi)
+        if (!resetBeforeDraw)
         {
             commands.EnableScissorRect(new Rect(4 + 16 * i, 0, 8, 4));
             commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
         }
         commands.EnableScissorRect(new Rect(4 + 16 * i, 4, 8, 8));
-        // The second frame still culls and draws A's transparent list but never consumes its UI list.
-        if (!(_mode == Mode.Missing && resetBeforeUi)) commands.DrawRendererList(ui);
-        if (_mode != Mode.Whole && i == 0)
+        commands.DrawRendererList(canvas);
+        if (_mode is Mode.Mask or Mode.Queue || (_mode == Mode.Overlay && i == 1))
+        {
+            commands.DrawRendererList(context.CreateUIOverlayRendererList(camera));
+        }
+        if (_mode is Mode.Flush or Mode.Missing && i == 0)
         {
             context.ExecuteCommandBuffer(commands);
             context.Submit();
@@ -144,5 +150,14 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         commands.DrawMesh(_quad, Matrix4x4.identity, _sample, 0, 0);
         commands.DisableScissorRect();
         context.ExecuteCommandBuffer(commands);
+    }
+
+    private static RendererList List(ScriptableRenderContext context, Camera camera,
+        CullingResults culled, RenderQueueRange range, string tag)
+    {
+        var drawing = new DrawingSettings(new ShaderTagId(tag), new SortingSettings(camera)
+            { criteria = SortingCriteria.CommonTransparent });
+        var parameters = new RendererListParams(culled, drawing, new FilteringSettings(range));
+        return context.CreateRendererList(ref parameters);
     }
 }

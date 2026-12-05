@@ -1,21 +1,19 @@
 //! Resource game objects planned as prefabs: a scene plan of template objects per prefab.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::player_resources::{
     ResourceAsset, ResourcesPlan, plan_player_resources,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 6] = [
     ClassId::RESOURCE_MANAGER,
@@ -25,49 +23,6 @@ const TYPES: [ClassId; 6] = [
     ClassId::MONO_SCRIPT,
     ClassId::TEXT_ASSET,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// Resource objects of `resources.assets` (path IDs in the player):
 /// 10 Crate (root) with 11 transform, script 14 and child 12 Lid with transform 13;
@@ -186,40 +141,70 @@ fn objects() -> Vec<ObjectData> {
     }
     vec![
         object(
+            &TYPES,
             10,
             ClassId::GAME_OBJECT,
             game_object("Crate", &[ptr(0, 11), ptr(0, 14)]),
         ),
         object(
+            &TYPES,
             11,
             ClassId::TRANSFORM,
             transform(10, ptr(0, 0), &[ptr(0, 13)]),
         ),
-        object(12, ClassId::GAME_OBJECT, game_object("Lid", &[ptr(0, 13)])),
-        object(13, ClassId::TRANSFORM, transform(12, ptr(0, 11), &[])),
-        object(14, ClassId::MONO_BEHAVIOUR, crate_behaviour),
-        object(16, ClassId::MONO_SCRIPT, script("Crate")),
-        object(17, ClassId::MONO_SCRIPT, script("Nope")),
-        object(18, ClassId::MONO_SCRIPT, script("Config")),
         object(
+            &TYPES,
+            12,
+            ClassId::GAME_OBJECT,
+            game_object("Lid", &[ptr(0, 13)]),
+        ),
+        object(
+            &TYPES,
+            13,
+            ClassId::TRANSFORM,
+            transform(12, ptr(0, 11), &[]),
+        ),
+        object(&TYPES, 14, ClassId::MONO_BEHAVIOUR, crate_behaviour),
+        object(&TYPES, 16, ClassId::MONO_SCRIPT, script("Crate")),
+        object(&TYPES, 17, ClassId::MONO_SCRIPT, script("Nope")),
+        object(&TYPES, 18, ClassId::MONO_SCRIPT, script("Config")),
+        object(
+            &TYPES,
             20,
             ClassId::MONO_BEHAVIOUR,
             behaviour(0, 18, "main", &[ptr(0, 40), ptr(0, 12)]),
         ),
         object(
+            &TYPES,
             30,
             ClassId::GAME_OBJECT,
             game_object("Broken", &[ptr(0, 31), ptr(0, 32)]),
         ),
-        object(31, ClassId::TRANSFORM, transform(30, ptr(0, 0), &[])),
-        object(32, ClassId::MONO_BEHAVIOUR, behaviour(30, 17, "", &[])),
         object(
+            &TYPES,
+            31,
+            ClassId::TRANSFORM,
+            transform(30, ptr(0, 0), &[]),
+        ),
+        object(
+            &TYPES,
+            32,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(30, 17, "", &[]),
+        ),
+        object(
+            &TYPES,
             40,
             ClassId::GAME_OBJECT,
             game_object("Hidden", &[ptr(0, 41)]),
         ),
-        object(41, ClassId::TRANSFORM, transform(40, ptr(0, 0), &[])),
-        object(50, ClassId::TEXT_ASSET, text_asset()),
+        object(
+            &TYPES,
+            41,
+            ClassId::TRANSFORM,
+            transform(40, ptr(0, 0), &[]),
+        ),
+        object(&TYPES, 50, ClassId::TEXT_ASSET, text_asset()),
     ]
 }
 
@@ -228,10 +213,24 @@ fn planned() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
-    write_file(dir.path(), "resources.assets", objects(), &[]);
+    write_file(
+        dir.path(),
+        "resources.assets",
+        &TYPES,
+        Some([7; 16]),
+        objects(),
+        &[],
+    );
     let plan = plan_player_resources(dir.path(), &layouts(), &dir.path().join("out")).unwrap();
     (dir, plan)
 }

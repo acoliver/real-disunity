@@ -1,5 +1,5 @@
 use crate::scene_color::{self, Read, SceneColor};
-use crate::{Bloom, GaussianLevel, StageId, StageSet, StageTarget, color_texture};
+use crate::{Bloom, GaussianLevel, StageId, StageSet, StageTarget};
 use wgpu::util::DeviceExt;
 
 pub(crate) struct GaussianPyramid<'a> {
@@ -203,30 +203,23 @@ impl<'a> GaussianPyramid<'a> {
     }
 
     fn texture(&mut self, size: [u32; 2]) -> wgpu::TextureView {
-        let texture = color_texture(
+        self.set.resources.texture_view(
             self.device,
             "Gaussian level",
             size,
             wgpu::TextureFormat::Rgba16Float,
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.set.resources.textures.push(texture);
-        view
+        )
     }
 
-    fn pipeline(&self, p: &Pass<'_>) -> wgpu::RenderPipeline {
-        crate::fullscreen_pipeline::build(
+    fn pass(&mut self, p: Pass<'_>) {
+        let pipeline = crate::fullscreen_pipeline::build(
             self.device,
             &self.module,
             p.entry,
             p.entry,
             p.constants,
             &[Some(wgpu::TextureFormat::Rgba16Float.into())],
-        )
-    }
-
-    fn pass(&mut self, p: Pass<'_>) {
-        let pipeline = self.pipeline(&p);
+        );
         let reads = [p.source];
         let groups: Vec<_> = (0..scene_color::variants(&reads))
             .map(|variant| self.bind_group(&p, &pipeline, p.source.view(variant)))

@@ -1,6 +1,9 @@
 //! Sorting groups in player scenes and prefabs: the stored values reach the plan, and a group
 //! that does not decode plans the defaults and is listed once.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
@@ -9,15 +12,11 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 fn game_object(name: &str, components: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -41,49 +40,6 @@ const TYPES: [ClassId; 4] = [
     ClassId::RESOURCE_MANAGER,
 ];
 
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| worldrunner_unity_serialized::External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
-
 /// A group as the layout stores it: owner, enabled, layer id, layer index, order, sort at root.
 fn group_bytes(enabled: bool, layer_id: i32, order: i16, sort_at_root: bool) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -96,12 +52,13 @@ fn group_bytes(enabled: bool, layer_id: i32, order: i16, sort_at_root: bool) -> 
 fn widget(group: Vec<u8>) -> Vec<ObjectData> {
     vec![
         object(
+            &TYPES,
             2,
             ClassId::GAME_OBJECT,
             game_object("Widget", &[ptr(0, 3), ptr(0, 4)]),
         ),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-        object(4, ClassId::SORTING_GROUP, group),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+        object(&TYPES, 4, ClassId::SORTING_GROUP, group),
     ]
 }
 
@@ -118,6 +75,8 @@ fn a_scene_plans_the_stored_sorting_group_values() {
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        None,
         widget(group_bytes(false, 0, -12, true)),
         &[],
     );
@@ -141,6 +100,8 @@ fn the_layer_id_and_a_positive_order_are_planned_as_stored() {
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        None,
         widget(group_bytes(true, 41, 300, false)),
         &[],
     );
@@ -154,7 +115,14 @@ fn the_layer_id_and_a_positive_order_are_planned_as_stored() {
 #[test]
 fn a_group_that_does_not_decode_plans_the_defaults_and_is_listed_once() {
     let dir = tempfile::tempdir().unwrap();
-    write_file(dir.path(), "level0", widget(vec![1, 2, 3]), &[]);
+    write_file(
+        dir.path(),
+        "level0",
+        &TYPES,
+        None,
+        widget(vec![1, 2, 3]),
+        &[],
+    );
     let (json, differences) = planned_group(dir.path());
     assert_eq!(
         json,
@@ -186,12 +154,21 @@ fn a_prefab_plans_its_sorting_group() {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        None,
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        None,
         widget(group_bytes(true, 0, 5, true)),
         &[],
     );

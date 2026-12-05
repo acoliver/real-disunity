@@ -1,58 +1,7 @@
 //! Indexed generated renderer payloads, shared by all renderer sets that name the view.
-use std::sync::Arc;
-
 use super::WireError;
 use super::codec::{Reader, Wire, Writer};
-use crate::ComponentHandle;
-use crate::graphics::{
-    GeneratedColour, MAX_UI_INDICES, MAX_UI_VERTICES, RendererMesh, UiExtraUv, UiGeometry, UiVertex,
-};
-
-impl Wire for RendererMesh {
-    fn write(&self, out: &mut Writer) -> Result<(), WireError> {
-        match self {
-            Self::Asset(id) => {
-                0_u8.write(out)?;
-                id.write(out)
-            }
-            Self::Generated {
-                component,
-                geometry,
-                tint,
-                colour,
-                sort_origin,
-            } => {
-                let tag = match colour {
-                    GeneratedColour::CanvasGamma => 1_u8,
-                    GeneratedColour::Linear => 2_u8,
-                };
-                tag.write(out)?;
-                component.write(out)?;
-                sort_origin.write(out)?;
-                tint.write(out)?;
-                geometry.write(out)
-            }
-        }
-    }
-
-    fn read(input: &mut Reader<'_>) -> Result<Self, WireError> {
-        match u8::read(input)? {
-            0 => Ok(Self::Asset(u64::read(input)?)),
-            tag @ (1 | 2) => Ok(Self::Generated {
-                colour: if tag == 1 {
-                    GeneratedColour::CanvasGamma
-                } else {
-                    GeneratedColour::Linear
-                },
-                component: ComponentHandle::read(input)?,
-                sort_origin: <[f32; 3]>::read(input)?,
-                tint: <[f32; 4]>::read(input)?,
-                geometry: Arc::new(UiGeometry::read(input)?),
-            }),
-            tag => Err(WireError::UnknownTag(u32::from(tag))),
-        }
-    }
-}
+use crate::graphics::{MAX_UI_INDICES, MAX_UI_VERTICES, UiExtraUv, UiGeometry, UiVertex};
 
 const VERTEX_BYTES: usize = (3 + 3 + 4 + 4 + 4) * size_of::<f32>();
 

@@ -427,8 +427,8 @@ fn snapshot_of(records: &[OffscreenWork], world: &mut World) -> GraphicsSnapshot
 }
 
 #[test]
-fn the_wire_version_is_thirty_and_every_command_round_trips() {
-    assert_eq!(WIRE_VERSION, 30);
+fn the_wire_version_is_thirty_one_and_every_command_round_trips() {
+    assert_eq!(WIRE_VERSION, 31);
     let mut world = world();
     let id = texture(&mut world);
     let records = every_command(id);
@@ -489,31 +489,15 @@ fn clear_values_keep_their_bits_on_the_wire() {
     assert_eq!(*stencil_value, u32::MAX);
 }
 
-/// A snapshot body that holds one record and nothing else: the work list of one, then `record`,
-/// three empty maps, no global, no environment ambient or reflection, and the empty remainder.
-fn one_record(record: &[u8]) -> Vec<u8> {
-    let mut body = 1_u32.to_le_bytes().to_vec();
-    body.extend_from_slice(record);
-    body.extend_from_slice(&[0; 12]);
-    body.push(0);
-    body.extend_from_slice(&[0; 2]);
-    body.extend_from_slice(&[0; 36]);
-    let mut bytes = b"DGSN".to_vec();
-    bytes.extend_from_slice(&WIRE_VERSION.to_le_bytes());
-    bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
-    bytes.extend_from_slice(&body);
-    bytes
-}
-
 #[test]
 fn an_unknown_target_or_property_tag_is_refused_by_name() {
     // SetRenderTarget (kind 4) with one color whose target tag is 9.
     let mut target = vec![4];
     target.extend_from_slice(&1_u32.to_le_bytes());
     target.push(9);
-    assert_eq!(decode(&one_record(&target)), Err(WireError::UnknownTag(9)));
+    assert_eq!(decode_work(&target), Err(WireError::UnknownTag(9)));
     // SetGlobal (kind 6) with a property tag of 9.
-    assert_eq!(decode(&one_record(&[6, 9])), Err(WireError::UnknownTag(9)));
+    assert_eq!(decode_work(&[6, 9]), Err(WireError::UnknownTag(9)));
 }
 
 #[test]

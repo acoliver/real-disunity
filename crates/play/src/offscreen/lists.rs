@@ -32,6 +32,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;
@@ -46,7 +47,7 @@ use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
-use super::builtins::view_layer;
+use super::builtins::{PROJECTION_PARAMS, view_layer};
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
 use super::frame::PASS_TAG;
@@ -54,6 +55,7 @@ use super::frame::RendererSkip;
 use super::frame::ShaderInfo;
 use super::frame::Skip;
 use super::frame::fills_target;
+use super::ids;
 use super::light_data::MainLight;
 use super::light_data::item_values;
 use super::script::Culled;
@@ -244,16 +246,33 @@ impl<'a> Mapper<'a> {
         match &self.script.camera {
             Some(setup) if !fills_target(setup.viewport) => Err(Skip::PartialViewport),
             Some(setup) => {
-                let values = view_layer(
-                    &setup.view,
-                    &setup.projection,
-                    self.target_size(),
-                    setup.half_height,
-                );
+                let ui_atlas = self.is_ui_atlas_target();
+                let size = ui_atlas
+                    .then_some(self.settings.screen)
+                    .flatten()
+                    .or_else(|| self.target_size());
+                let mut values =
+                    view_layer(&setup.view, &setup.projection, size, setup.half_height);
+                if ui_atlas {
+                    values.values.set(
+                        PROJECTION_PARAMS,
+                        PropertyValue::Vector([-1.0, 0.0, 0.0, 0.0]),
+                    );
+                }
                 Ok((values, setup.view.inverse().w_axis.truncate()))
             }
             None => Ok((PropertyLayer::default(), Vec3::ZERO)),
         }
+    }
+
+    fn is_ui_atlas_target(&self) -> bool {
+        let atlas = ids::render_texture(super::ui_frame::atlas_id());
+        self.script.target.as_ref().is_some_and(|target| {
+            target
+                .colors
+                .iter()
+                .any(|attachment| attachment.texture == atlas)
+        })
     }
 
     fn left_out(&mut self, reason: &str, count: usize) {

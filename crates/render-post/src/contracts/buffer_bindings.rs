@@ -79,7 +79,7 @@ impl CheckedBindings {
         buffers: &[BufferBinding],
         samplers: &[super::SamplerBinding],
     ) -> Result<Self, ContractError> {
-        Self::build_resources(device, registry, (textures, buffers, samplers), None)
+        Self::build_resources(device, registry, textures, buffers, samplers, None)
     }
 
     /// Builds the group from checked resources against the pipeline's reflected layout.
@@ -88,7 +88,9 @@ impl CheckedBindings {
         Self::build_resources(
             request.device,
             request.registry,
-            (request.textures, request.buffers, request.samplers),
+            request.textures,
+            request.buffers,
+            request.samplers,
             Some((request.layout, request.entries)),
         )
     }
@@ -96,11 +98,9 @@ impl CheckedBindings {
     fn build_resources(
         device: &wgpu::Device,
         registry: &ResourceRegistry,
-        (textures, buffers, samplers): (
-            &[TextureBinding],
-            &[BufferBinding],
-            &[super::SamplerBinding],
-        ),
+        textures: &[TextureBinding],
+        buffers: &[BufferBinding],
+        samplers: &[super::SamplerBinding],
         reflected: Option<(&wgpu::BindGroupLayout, &[wgpu::BindGroupLayoutEntry])>,
     ) -> Result<Self, ContractError> {
         let mut layout_entries = texture_layouts(device, registry, textures)?;

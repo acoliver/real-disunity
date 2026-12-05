@@ -41,7 +41,7 @@ fn legacy_and_graded_gpu_bloom_composition_match_reference() {
                 &settings,
                 "return vec4(0.25,0.25,0.25,0.25);",
             );
-            let expected = grading.evaluate(curve, [0.25; 3], 0.5, ([0.25; 3], 0.5), [0.5; 2]);
+            let expected = grading.evaluate(curve, [0.25; 3], 0.5, [0.25; 3], 0.5, [0.5; 2]);
             assert_readback(&actual, expected);
         }
     }
@@ -132,7 +132,8 @@ fn aces_gpu_composition_power_and_radial_grade_at_odd_size() {
             ToneMap::AcesFitted,
             [0.5; 3],
             0.5,
-            ([0.5; 3], 0.5),
+            [0.5; 3],
+            0.5,
             [(f64::from(x) + 0.5) / 5.0, (f64::from(y) + 0.5) / 5.0],
         );
         for (&actual, linear) in pixel[..3].iter().zip(expected) {
@@ -193,7 +194,8 @@ fn aces_gpu_special_values() {
                     ToneMap::AcesFitted,
                     [reference; 3],
                     exposure,
-                    ([0.0; 3], 0.0),
+                    [0.0; 3],
+                    0.0,
                     [0.5; 2],
                 );
                 assert_readback(&actual, expected);

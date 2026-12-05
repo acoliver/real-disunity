@@ -271,7 +271,7 @@ impl ResourceRegistry {
         dimension: wgpu::TextureViewDimension,
         format: wgpu::TextureFormat,
     ) -> Result<CheckedView, ContractError> {
-        self.view_format_reusing(key, range, version, (dimension, format), None)
+        self.view_format_reusing(key, range, version, dimension, format, None)
     }
     /// [`Self::view`] of a single mip and layer in the allocation's format, checked in full, that
     /// takes `held` as its native view when `held` selects exactly that range and a created view
@@ -288,7 +288,8 @@ impl ResourceRegistry {
             key,
             range,
             version,
-            (wgpu::TextureViewDimension::D2, format),
+            wgpu::TextureViewDimension::D2,
+            format,
             Some(held),
         )
     }
@@ -297,7 +298,8 @@ impl ResourceRegistry {
         key: AllocationKey,
         range: TextureRange,
         version: u32,
-        (dimension, format): (wgpu::TextureViewDimension, wgpu::TextureFormat),
+        dimension: wgpu::TextureViewDimension,
+        format: wgpu::TextureFormat,
         held: Option<&wgpu::TextureView>,
     ) -> Result<CheckedView, ContractError> {
         let entry = self.allocation(key)?;

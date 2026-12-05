@@ -135,8 +135,11 @@ impl SceneFoliageWind {
     pub const fn origin_millimeters(self) -> [i32; 3] {
         self.origin_millimeters
     }
+    /// Sets the nonnegative force multiplier in millionths. The ceiling is `2^24`
+    /// millionths, the last integer before the GPU encoder's `f32` conversion
+    /// starts merging adjacent integer inputs, before conversion to whole units.
     pub fn with_strength(mut self, micro: u32) -> Result<Self, SceneValidationError> {
-        bounded("wind strength", micro, 4_000_000)?;
+        bounded("wind strength", micro, 1 << f32::MANTISSA_DIGITS)?;
         self.strength_micro = micro;
         Ok(self)
     }

@@ -298,7 +298,7 @@ fn camera_canvas_overlay_and_unrendered_camera_sample_the_atlas_value() {
     );
     write_last(&mut world, TextureRef::Render(red));
     let paint = flat(&mut world, [1.; 4]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), paint, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, paint, 0, -1);
     write_last(&mut world, TextureRef::Render(blue));
     record(
         &mut world,

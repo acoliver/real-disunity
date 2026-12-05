@@ -172,8 +172,12 @@ fn frame_refused_whole(rig: &mut Rig, world: &mut World) -> (Adapted, RenderText
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Quad,
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     );
     adapted.frame.later_reads.push(ReadRange {

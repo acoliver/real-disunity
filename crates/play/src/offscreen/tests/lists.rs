@@ -32,8 +32,7 @@ mod shadow;
 mod shadows_only;
 mod sorting_order;
 
-/// A renderer of mesh `MESH + number` at `position` on `layer`, one slot for each material, that
-/// casts shadows.
+/// A renderer of `MESH + number` at `position` on `layer`, one slot per material, that casts shadows.
 pub(super) fn placed(
     world: &mut World,
     place: (u64, u8, Vec3),
@@ -51,7 +50,19 @@ pub(super) fn placed_with_rendering_mask(
     queue: Option<i32>,
     rendering_layer_mask: u32,
 ) {
-    placed_casting_with_rendering_mask(world, place, materials, queue, 1, rendering_layer_mask);
+    let (number, layer, position) = place;
+    placed_casting_with_rendering_mask(
+        world,
+        Placement {
+            number,
+            layer,
+            position,
+        },
+        materials,
+        queue,
+        1,
+        rendering_layer_mask,
+    );
 }
 
 /// Like [`placed`], with the render queue and the shadow casting mode of the renderer.
@@ -61,9 +72,14 @@ fn placed_casting(
     materials: &[MaterialId],
     (queue, casting): (Option<i32>, u32),
 ) {
+    let (number, layer, position) = place;
     placed_casting_with_rendering_mask(
         world,
-        place,
+        Placement {
+            number,
+            layer,
+            position,
+        },
         materials,
         queue,
         casting,
@@ -71,18 +87,25 @@ fn placed_casting(
     );
 }
 
+#[derive(Clone, Copy)]
+struct Placement {
+    number: u64,
+    layer: u8,
+    position: Vec3,
+}
+
 fn placed_casting_with_rendering_mask(
     world: &mut World,
-    (number, layer, position): (u64, u8, Vec3),
+    placement: Placement,
     materials: &[MaterialId],
     queue: Option<i32>,
     casting: u32,
     rendering_layer_mask: u32,
 ) {
     let desc = ObjectDesc {
-        layer,
+        layer: placement.layer,
         local_transform: LocalTransform {
-            translation: position,
+            translation: placement.position,
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
         },
@@ -91,7 +114,7 @@ fn placed_casting_with_rendering_mask(
     let object = world.create_object(desc).unwrap();
     let filter = MeshFilter {
         mesh: 3,
-        drawn_mesh: MESH + number,
+        drawn_mesh: MESH + placement.number,
     };
     world
         .add_component(object, ComponentDesc::MeshFilter(filter))

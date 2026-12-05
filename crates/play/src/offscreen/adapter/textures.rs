@@ -7,8 +7,6 @@ use std::collections::BTreeSet;
 use worldrunner_disunity_runtime::PlayerTexture;
 use worldrunner_disunity_runtime::TextureSampler;
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_render_program::runtime::ProgramRuntime;
-use worldrunner_render_program::unity::offscreen::OffscreenState;
 
 use super::super::assets::Assets;
 use super::super::assets::sampler_of_stored;
@@ -16,6 +14,7 @@ use super::super::assets::texture_of;
 use super::super::frame::Report;
 use super::super::ids;
 use super::super::stand_ins::StandInReason;
+use super::Gpu;
 use super::OffscreenAdapter;
 use super::Settling;
 use super::Stored;
@@ -42,7 +41,7 @@ impl OffscreenAdapter {
         &mut self,
         identities: &BTreeSet<u64>,
         assets: &dyn Assets,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) {
@@ -77,18 +76,13 @@ impl OffscreenAdapter {
                     continue;
                 }
             };
-            let upload = self.upload_texture(
-                id,
-                (&stored, stored_sampler.as_ref()),
-                (state, runtime),
-                notes,
-                settling,
-            );
+            let upload =
+                self.upload_texture(id, &stored, stored_sampler.as_ref(), gpu, notes, settling);
             let generations = (
                 stored.generation,
                 stored_sampler.map_or(0, |found| found.generation),
             );
-            self.note_texture((identity, id), generations, upload, (state, runtime));
+            self.note_texture(identity, id, generations.0, generations.1, upload, gpu);
         }
     }
 
@@ -96,13 +90,15 @@ impl OffscreenAdapter {
     fn upload_texture(
         &mut self,
         id: TextureId,
-        (stored, sampler): (&PlayerTexture, Option<&TextureSampler>),
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        stored: &PlayerTexture,
+        sampler: Option<&TextureSampler>,
+        gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) -> TextureUpload {
         let blocks = self.block_sources
-            && runtime
+            && gpu
+                .runtime
                 .device()
                 .features()
                 .contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
@@ -123,7 +119,7 @@ impl OffscreenAdapter {
                 });
             }
         };
-        let uploaded = self.with_room(state, runtime, notes, settling, |state, runtime| {
+        let uploaded = self.with_room(gpu.state, gpu.runtime, notes, settling, |state, runtime| {
             state.set_texture(runtime, &texture)
         });
         match uploaded {
@@ -155,22 +151,24 @@ impl OffscreenAdapter {
     /// replacement that failed leaves no old texels behind.
     fn note_texture(
         &mut self,
-        (identity, id): (u64, TextureId),
-        (generation, sampler_generation): (u64, u64),
+        identity: u64,
+        id: TextureId,
+        generation: u64,
+        sampler_generation: u64,
         upload: TextureUpload,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        gpu: &mut Gpu<'_>,
     ) {
         self.refused.remove(&identity);
         let usable = match upload {
             TextureUpload::Held => true,
             TextureUpload::Unusable(reason) => {
-                state.release_source_texture(runtime, id);
+                gpu.state.release_source_texture(gpu.runtime, id);
                 self.refused.insert(identity, reason);
                 false
             }
             TextureUpload::OverBudget => {
                 // Without the generation, the engine gives the whole texture again next time.
-                state.release_source_texture(runtime, id);
+                gpu.state.release_source_texture(gpu.runtime, id);
                 self.textures.remove(&identity);
                 return;
             }

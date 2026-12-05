@@ -11,7 +11,7 @@ use super::super::assets::{Assets, MeshError, mesh_of};
 use super::super::bounds::Bounds;
 use super::super::frame::Report;
 use super::super::ids;
-use super::{OffscreenAdapter, Settling, Stored};
+use super::{Gpu, OffscreenAdapter, Settling, Stored};
 
 /// What uploading a mesh the engine stored came to.
 enum MeshUpload {
@@ -34,7 +34,7 @@ impl OffscreenAdapter {
         &mut self,
         identities: BTreeSet<u64>,
         assets: &dyn Assets,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) {
@@ -48,8 +48,8 @@ impl OffscreenAdapter {
                     continue;
                 }
             };
-            let upload = self.upload_mesh(identity, &stored, (state, runtime), notes, settling);
-            self.note_mesh(identity, stored.generation, upload, (state, runtime));
+            let upload = self.upload_mesh(identity, &stored, gpu, notes, settling);
+            self.note_mesh(identity, stored.generation, upload, gpu);
         }
     }
 
@@ -58,7 +58,7 @@ impl OffscreenAdapter {
         &mut self,
         identity: u64,
         stored: &MeshChannels,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) -> MeshUpload {
@@ -78,7 +78,7 @@ impl OffscreenAdapter {
                 return MeshUpload::Malformed;
             }
         };
-        let uploaded = self.with_room(state, runtime, notes, settling, |state, runtime| {
+        let uploaded = self.with_room(gpu.state, gpu.runtime, notes, settling, |state, runtime| {
             state.set_mesh(runtime, ids::mesh(identity), &mesh)
         });
         match uploaded {
@@ -103,13 +103,7 @@ impl OffscreenAdapter {
     /// Keeps what an upload came to. The state holds the mesh exactly when the adapter's entry is
     /// usable: any other outcome gives back the storage of the mesh that was held and its
     /// metadata, so a replacement that failed leaves no old geometry behind.
-    fn note_mesh(
-        &mut self,
-        identity: u64,
-        generation: u64,
-        upload: MeshUpload,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
-    ) {
+    fn note_mesh(&mut self, identity: u64, generation: u64, upload: MeshUpload, gpu: &mut Gpu<'_>) {
         let (usable, empty) = match upload {
             MeshUpload::Held { bounds, sub_meshes } => {
                 match bounds {
@@ -120,12 +114,12 @@ impl OffscreenAdapter {
                 (true, false)
             }
             MeshUpload::NothingToDraw | MeshUpload::Malformed => {
-                self.release_mesh(identity, state, runtime);
+                self.release_mesh(identity, gpu.state, gpu.runtime);
                 (false, matches!(upload, MeshUpload::NothingToDraw))
             }
             MeshUpload::Refused => {
                 // Without the generation, the engine gives the whole mesh again next time.
-                self.release_mesh(identity, state, runtime);
+                self.release_mesh(identity, gpu.state, gpu.runtime);
                 self.meshes.remove(&identity);
                 return;
             }

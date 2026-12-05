@@ -110,7 +110,7 @@ impl UiTextField {
                 _ => None,
             })
             .unwrap_or_default();
-        let layout = fonts.layout(&run, rect.size)?;
+        let layout = fonts.layout(&run, rect.size, crate::ui::GlyphRaster::default())?;
         let mut text = contribution::contribution(rect, &layout, true, run.color, canvas);
         let clip = field_clip(world, &plan.layout, rect)?;
         text.clip_rect = clip;

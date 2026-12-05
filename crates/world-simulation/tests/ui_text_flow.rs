@@ -24,7 +24,13 @@ fn paragraphs_wrap_words_break_long_words_and_report_full_height() {
     let (fonts, mut run) = fixture("AA AA\nAAAAA");
     run.line_height = Some(25.);
     run.paragraph_spacing = 7.;
-    let layout = fonts.layout(&run, Vec2::new(30., 100.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::new(30., 100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(
         layout.lines.iter().map(|l| l.width).collect::<Vec<_>>(),
         [24., 24., 24., 24., 12.]
@@ -35,7 +41,13 @@ fn paragraphs_wrap_words_break_long_words_and_report_full_height() {
     );
     assert_eq!(layout.content_height.to_bits(), 127_f32.to_bits());
     run.vertical_overflow = VerticalOverflow::Truncate;
-    let short = fonts.layout(&run, Vec2::new(30., 60.)).unwrap();
+    let short = fonts
+        .layout(
+            &run,
+            Vec2::new(30., 60.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(short.lines.len(), 2);
     assert_eq!(short.content_height.to_bits(), 127_f32.to_bits());
 }
@@ -51,7 +63,13 @@ fn alignment_and_blank_paragraphs_keep_their_spacing() {
         (HorizontalAlign::Right, 38.),
     ] {
         run.horizontal = horizontal;
-        let layout = fonts.layout(&run, Vec2::new(50., 100.)).unwrap();
+        let layout = fonts
+            .layout(
+                &run,
+                Vec2::new(50., 100.),
+                worldrunner_world_simulation::ui::GlyphRaster::default(),
+            )
+            .unwrap();
         assert_eq!(layout.lines.len(), 3);
         assert_eq!(layout.glyphs[0].origin.x.to_bits(), expected.to_bits());
         assert_eq!(
@@ -63,7 +81,11 @@ fn alignment_and_blank_paragraphs_keep_their_spacing() {
     run.text.clear();
     assert_eq!(
         fonts
-            .layout(&run, Vec2::splat(100.))
+            .layout(
+                &run,
+                Vec2::splat(100.),
+                worldrunner_world_simulation::ui::GlyphRaster::default()
+            )
             .unwrap()
             .content_height
             .to_bits(),
@@ -79,7 +101,13 @@ fn styled_ranges_preserve_source_indices_across_consumed_spaces_and_newlines() {
         range: 3..7,
         color: [1., 0., 0., 1.],
     }];
-    let layout = fonts.layout(&run, Vec2::new(30., 100.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::new(30., 100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(
         layout.glyphs.iter().map(|g| g.color).collect::<Vec<_>>(),
         [
@@ -93,7 +121,11 @@ fn styled_ranges_preserve_source_indices_across_consumed_spaces_and_newlines() {
     for range in [0..99, std::ops::Range { start: 4, end: 2 }] {
         run.spans[0].range = range;
         assert_eq!(
-            fonts.layout(&run, Vec2::splat(100.)),
+            fonts.layout(
+                &run,
+                Vec2::splat(100.),
+                worldrunner_world_simulation::ui::GlyphRaster::default()
+            ),
             Err(UiError::InvalidText)
         );
     }
@@ -110,7 +142,11 @@ fn styled_ranges_preserve_source_indices_across_consumed_spaces_and_newlines() {
         },
     ];
     assert_eq!(
-        fonts.layout(&run, Vec2::splat(100.)),
+        fonts.layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::InvalidText)
     );
 }
@@ -119,26 +155,62 @@ fn styled_ranges_preserve_source_indices_across_consumed_spaces_and_newlines() {
 fn layout_and_atlas_reuse_storage_and_invalidate_each_layout_input() {
     let (fonts, mut run) = fixture("AA AA");
     let size = Vec2::splat(100.);
-    let first = fonts.layout(&run, size).unwrap();
+    let first = fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     let stats = fonts.cache_stats();
     for _ in 0..100 {
-        let next = fonts.layout(&run, size).unwrap();
+        let next = fonts
+            .layout(
+                &run,
+                size,
+                worldrunner_world_simulation::ui::GlyphRaster::default(),
+            )
+            .unwrap();
         assert!(Arc::ptr_eq(&first, &next));
         assert!(Arc::ptr_eq(&first.atlas.alpha, &next.atlas.alpha));
     }
     assert_eq!(fonts.cache_stats(), stats);
     run.text.push('A');
-    let changed = fonts.layout(&run, size).unwrap();
+    let changed = fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert!(!Arc::ptr_eq(&first, &changed));
     run.spans.push(TextSpan {
         link: None,
         range: 0..1,
         color: [0., 1., 0., 1.],
     });
-    fonts.layout(&run, size).unwrap();
+    fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     run.line_height = Some(30.);
-    fonts.layout(&run, size).unwrap();
-    fonts.layout(&run, Vec2::new(30., 100.)).unwrap();
+    fonts
+        .layout(
+            &run,
+            size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
+    fonts
+        .layout(
+            &run,
+            Vec2::new(30., 100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(fonts.cache_stats().layouts, stats.layouts + 4);
     assert_eq!(fonts.cache_stats().atlas_builds, stats.atlas_builds + 4);
 }
@@ -147,12 +219,20 @@ fn layout_and_atlas_reuse_storage_and_invalidate_each_layout_input() {
 fn missing_latin1_glyphs_and_unsupported_scripts_are_typed_errors() {
     let (fonts, mut run) = fixture("é");
     assert_eq!(
-        fonts.layout(&run, Vec2::splat(100.)),
+        fonts.layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::MissingGlyph('é'))
     );
     run.text = "中".into();
     assert_eq!(
-        fonts.layout(&run, Vec2::splat(100.)),
+        fonts.layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::UnsupportedShaping('中'))
     );
     assert_eq!(fonts.cache_stats().layouts, 0);
@@ -206,7 +286,7 @@ fn extracted_span_colours_scroll_clips_and_unrelated_updates_share_the_atlas() {
         contribution::extract_ui_layout(
             world,
             &fonts,
-            world.ui_layout_with(UVec2::splat(100), &rules).unwrap(),
+            world.ui_layout(UVec2::splat(100), &rules).unwrap(),
         )
         .unwrap()
     };

@@ -4,12 +4,20 @@
 mod compute_bytes;
 #[path = "support/decode.rs"]
 mod decode;
+#[path = "support/glsl_platform.rs"]
+mod glsl_platform;
 mod support;
 
+#[path = "support/binding_buffer.rs"]
+mod binding_buffer;
+#[path = "support/binding_kinds.rs"]
+mod binding_kinds;
+
 use compute_bytes::{
-    Binding, BufferLayout, GLSL, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
+    Binding, BufferLayout, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
 };
 use decode::decode_one;
+use glsl_platform::GLSL;
 use worldrunner_unity_serialized::{
     ClassId, SerializedError,
     compute_shader::{ComputeBinding, ComputeShader, ComputeSlot},

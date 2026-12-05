@@ -100,7 +100,11 @@ fn sprites_without_a_reproducible_shape_are_refused() {
 
 #[test]
 fn breakouts_brick_tile_collides_with_its_whole_rectangle() {
-    let project = Project::open(&checkout(Game::Breakout).unwrap()).unwrap();
+    let project = Project::open(
+        &checkout(Game::Breakout).unwrap(),
+        worldrunner_unity_import::Limits::default(),
+    )
+    .unwrap();
     let texture = import_texture(
         &project,
         "e137195f441c425a79bb0d5da5dd2655".parse().unwrap(),

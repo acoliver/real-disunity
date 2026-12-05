@@ -494,7 +494,7 @@ fn print_counts(counts: BTreeMap<String, usize>) {
 }
 
 fn catalog(root: &Path) -> Result<(), Box<dyn Error>> {
-    let project = Project::open(root)?;
+    let project = Project::open(root, worldrunner_unity_import::Limits::default())?;
     let mut importers = BTreeMap::<&str, usize>::new();
     for (_, asset) in project.assets() {
         *importers.entry(asset.importer.as_str()).or_default() += 1;
@@ -514,7 +514,7 @@ fn catalog(root: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn documents(root: &Path, asset: &Path) -> Result<(), Box<dyn Error>> {
-    let project = Project::open(root)?;
+    let project = Project::open(root, worldrunner_unity_import::Limits::default())?;
     let documents = project.read_documents(asset)?;
     let mut kinds = BTreeMap::<(i32, &str), (usize, usize)>::new();
     for document in &documents {
@@ -532,7 +532,7 @@ fn documents(root: &Path, asset: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 fn scene(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
-    let project = Project::open(root)?;
+    let project = Project::open(root, worldrunner_unity_import::Limits::default())?;
     let scene = import_scene(&project, path)?;
     for root in scene.roots() {
         print_tree(&scene, *root, 0);
@@ -590,7 +590,7 @@ fn print_tree(scene: &Scene, transform: ObjectId, depth: usize) {
 }
 
 fn texture(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
-    let project = Project::open(root)?;
+    let project = Project::open(root, worldrunner_unity_import::Limits::default())?;
     let guid = project
         .guid_of(path)
         .ok_or_else(|| format!("{} is not a cataloged asset", path.display()))?;
@@ -615,7 +615,7 @@ fn texture(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
 
 /// Resolves every reference from the scene's objects into a texture asset.
 fn sprites(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
-    let project = Project::open(root)?;
+    let project = Project::open(root, worldrunner_unity_import::Limits::default())?;
     let scene = import_scene(&project, path)?;
     let mut references = Vec::new();
     for (_, object) in scene.objects() {
@@ -696,7 +696,7 @@ fn engine_view(scene: &Scene, id: ObjectId, type_name: &str) -> Option<String> {
 
 /// Reads every typed component view in the scene.
 fn components(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
-    let project = Project::open(root)?;
+    let project = Project::open(root, worldrunner_unity_import::Limits::default())?;
     let scene = import_scene(&project, path)?;
     for (id, object) in scene.objects() {
         if let Some(line) = engine_view(&scene, id, &object.type_name) {
@@ -708,14 +708,20 @@ fn components(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
 
 /// Prints the scene's plan as JSON.
 fn plan(root: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
-    let plan = plan_scene(&Project::open(root)?, path)?;
+    let plan = plan_scene(
+        &Project::open(root, worldrunner_unity_import::Limits::default())?,
+        path,
+    )?;
     println!("{}", serde_json::to_string_pretty(&plan)?);
     Ok(())
 }
 
 /// Prints the project's input axes in file order.
 fn axes(root: &Path) -> Result<(), Box<dyn Error>> {
-    for axis in input_axes(&Project::open(root)?)? {
+    for axis in input_axes(&Project::open(
+        root,
+        worldrunner_unity_import::Limits::default(),
+    )?)? {
         println!(
             "{} {:?}: -{:?}/{:?} +{:?}/{:?}",
             axis.name,

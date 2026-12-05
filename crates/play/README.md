@@ -454,7 +454,7 @@ A requested window capture reads the composed output, including the UI, and hold
 A frame whose snapshot holds no work returns at once and leaves the device alone, so the run is the one it was before.
 With work, the records are adapted, built, admitted against a frame of the authority, encoded, submitted and waited for; the counts of records, dispatches, skips and failures print at the end as `[gpu]` lines.
 
-The flush handler reads meshes, textures and samplers through `GpuFlush` (`mesh_channels_since`, `player_texture` and `texture_sampler`), as `PlayerGpu::frame` reads them through `DisunityHost`, so a mesh or texture the first flush names is read for that flush.
+The flush handler and `PlayerGpu::frame` read meshes, textures and samplers through `StoredAssetReader`, so a mesh or texture the first flush names is read for that flush.
 `tests` in `gpu_flush_tests.rs` runs a managed fixture whose flush reads a stored texture, its sampler and a stored mesh with no frame before it.
 
 `play_player_window` (the windowed built player, used when `play --player` gets `--size`, `--capture` or `--key`) runs the same offscreen work and answers the same synchronous flushes as the headless run.

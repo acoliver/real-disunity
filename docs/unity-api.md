@@ -766,7 +766,7 @@ Which renderers a camera render draws is fixed at the call, but their poses, mat
 A culling (`Cull`, which a render pipeline makes inside `Camera.Render`) has a set in the same way, with its own culling mask, so the renderer list a pipeline draws from its result holds the renderers that were drawable when it culled.
 A renderer that is drawable only after a record was made is in no set of it, and a record with no set draws nothing.
 A skinned mesh renderer is in no set because skinned meshes are not drawn yet. The snapshot's `skinned_not_drawn` counts the enabled skinned renderers on active objects that the frame's camera renders and culls admit by layer, each once for the frame, and the player reports them as `SkinnedNotDrawn` among its skipped renderers.
-The encoding is version 30 (`WIRE_VERSION`).
+The [sectioned encoding](../crates/disunity-ffi/abi/graphics-snapshot-sections.md) uses framing version 31 (`WIRE_VERSION`).
 Renderer views carry indexed generated geometry for world-space canvases and sprite renderers, with separate tags for gamma-encoded and linear colours.
 Each batch draw carries its split visibility mask and flags along with its layer and renderer-list handle.
 
@@ -774,7 +774,7 @@ Each batch draw carries its split visibility mask and flags along with its layer
 - A host that loads the engine image calls `DisunityHost::graphics_snapshot()`, and a GPU flush handler calls `GpuFlush::snapshot()`.
   Both drain the pending work, so a second call returns only work recorded after the first, and a frame with no work gives a snapshot with no records that still lists every live render texture, because the host gives back the render textures a snapshot omits.
 - Across the ABI the call is `disunity_graphics_snapshot(world, buffer, capacity, length)`.
-  The image encodes the snapshot with `graphics::snapshot_wire::encode` (a marker, a version and a length, then every field, floats bit for bit) and the host decodes it with `decode`, which refuses truncated or corrupt bytes, another version and any length over its cap with a named `WireError`.
+  The image encodes the snapshot with `graphics::snapshot_wire::encode` (a marker, a framing version and a length, then independently versioned sections, with float bits preserved) and the host decodes it with `decode`, which refuses truncated or corrupt bytes, another version and any length over its cap with a named `WireError`.
   A call with a zero `capacity` reports the length and takes the work into the image; the call that copies hands the bytes out.
   A `capacity` that is too small fails and loses nothing, and work recorded between the two calls comes with the next snapshot.
   A snapshot nobody copied is dropped when the world advances.

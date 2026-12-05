@@ -11,7 +11,7 @@ only to tag 1. `disunity_sprite_register`, `disunity_sprite_validate`, `disunity
 record. The texture rect and stock lighting retain their existing meanings. The export manifest's
 function list and signatures are unchanged; the generated ABI surface records the new layout.
 
-Graphics snapshot version 30 uses renderer mesh tag 1 for indexed generated geometry with
-gamma-encoded colours and tag 2 for indexed generated geometry with linear colours. Each carries
+The [graphics snapshot](graphics-snapshot-sections.md) section `GMSH` uses colour tag 1 for
+gamma-encoded colours and tag 2 for linear colours. Each row carries
 the component handle, sort origin, tint, vertex and index counts, vertices and indices. The sprite
 texture is carried by the existing slot-0 property block.

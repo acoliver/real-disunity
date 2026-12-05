@@ -221,7 +221,12 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
     for (index, capture) in trace.captures.iter().enumerate() {
         check_pixels(&captures[index], index == 0);
         assert!(capture.ticket.is_complete());
-        let prefix = transactions.next().unwrap();
+        // On the second frame A's empty list leaves no draws in the prefix.
+        let prefix = if index == 0 {
+            transactions.next().unwrap()
+        } else {
+            &[]
+        };
         let suffix = transactions.next().unwrap();
         let draws: Vec<_> = prefix
             .iter()
@@ -250,7 +255,7 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
         let mut expected = vec![
             (false, square(8)),
             (false, square(SIZE)),
-            (false, scratch),
+            (true, scratch),
             (true, square(SIZE)),
             (true, square(12)),
             (true, square(SIZE)),

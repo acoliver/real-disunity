@@ -90,6 +90,7 @@ mod taps;
 mod trace;
 mod ui_authoring;
 mod ui_frame;
+mod ui_snapshot;
 mod volume_assets;
 
 #[cfg(test)]
@@ -200,7 +201,7 @@ pub use supplied::SuppliedGlobal;
 pub use supplied::supplied_line;
 pub use trace::Phases;
 pub use trace::WorkTrace;
-pub(crate) use ui_authoring::{UiBatch, UiProgress, draws_renderer_list};
+pub(crate) use ui_authoring::{UiBatch, UiProgress};
 pub use ui_frame::UiAssets;
 pub use ui_frame::UiFrame;
 pub use ui_frame::atlas_id;

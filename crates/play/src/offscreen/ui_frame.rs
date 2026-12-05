@@ -61,9 +61,8 @@ pub struct UiFrame {
     meshes: BTreeMap<u64, MeshChannels>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct AtlasRun {
-    pub(super) mesh: u64,
     pub(super) owner: Option<CanvasCamera>,
     pub(super) material: MaterialId,
     pub(super) work: Vec<OffscreenWork>,
@@ -83,7 +82,6 @@ impl UiFrame {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
             runs.push(AtlasRun {
-                mesh: identity,
                 owner: plan.draws[run.draws.start].canvas_camera,
                 material: run.spans[0].material.id,
                 work: run_work(run, identity, screen),
@@ -135,10 +133,6 @@ impl UiFrame {
 
     pub(super) fn work(&self) -> impl Iterator<Item = &OffscreenWork> {
         self.runs.iter().flat_map(|run| &run.work)
-    }
-
-    pub(super) fn mesh_generation(&self, run: &AtlasRun) -> u64 {
-        self.meshes[&run.mesh].generation
     }
 
     pub(super) fn meshes(&self) -> impl Iterator<Item = u64> + '_ {

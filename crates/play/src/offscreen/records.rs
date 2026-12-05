@@ -85,6 +85,7 @@ impl Mapper<'_> {
             }
         });
         let mut atlas = UiSchedule::new(ui, batch, self)?;
+        atlas.before_work(self);
         for (index, work) in self.snapshot.work.iter().enumerate() {
             let selected = selected.filter(|(ordinal, _)| *ordinal == index);
             self.map_work(index, work, selected);
@@ -166,7 +167,7 @@ impl Mapper<'_> {
     }
 
     /// Adds records the adapter made of its own, which no command of the world listed.
-    fn add_generated(&mut self, records: Vec<Record>) {
+    pub(super) fn add_generated(&mut self, records: Vec<Record>) {
         self.report.built += records.len();
         self.frame.records.extend(records);
     }

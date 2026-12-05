@@ -63,10 +63,15 @@ impl Mapper<'_> {
             return None;
         }
         globals.dirty = false;
-        Some(Record::Globals(Arc::new(GlobalState {
+        Some(Record::Globals(Arc::new(self.global_state())))
+    }
+
+    pub(in crate::offscreen) fn global_state(&self) -> GlobalState {
+        let globals = &self.script.globals;
+        GlobalState {
             values: globals.layer.clone(),
             keywords: globals.keywords.iter().cloned().collect(),
-        })))
+        }
     }
 
     /// The name and input of a global texture that names a temporary render texture, read with the

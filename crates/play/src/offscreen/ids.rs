@@ -29,6 +29,8 @@ const PROBE_VARIANT_SHIFT: u32 = 52;
 /// screen's texture. A world render texture's id stays below
 /// [`PROBE_VARIANT_SHIFT`], so none shares them.
 const SCREEN: u64 = 1 << 60;
+/// Set in the private GPU copies retained for a drained camera list.
+const UI_SNAPSHOT: u64 = 1 << 59;
 /// Set in the id of a renderer that a mesh draw makes.
 const MESH_DRAW: u64 = 1 << 63;
 /// Set in the id of a material made from a world material and a renderer's own render queue.
@@ -87,6 +89,16 @@ pub fn is_temporary(id: TextureId) -> bool {
     id.0 & RENDER_TEXTURE != 0 && id.0 & TEMPORARY != 0 && id.0 & PROBE_SCRATCH == 0
 }
 
+pub(super) fn ui_snapshot(index: u64) -> TextureId {
+    assert!(index < UI_SNAPSHOT);
+    TextureId(RENDER_TEXTURE | UI_SNAPSHOT | index)
+}
+
+pub(super) fn is_ui_snapshot(id: TextureId) -> bool {
+    id.0 & (RENDER_TEXTURE | PROBE_SCRATCH | TEMPORARY | SCREEN | UI_SNAPSHOT)
+        == RENDER_TEXTURE | UI_SNAPSHOT
+}
+
 /// The scratch copy a test render of the render texture `id` draws into.
 #[must_use]
 pub fn probe_scratch(id: TextureId) -> TextureId {
@@ -113,6 +125,10 @@ pub fn stored_texture(identity: u64) -> Option<TextureId> {
     (identity < DEFAULT_TEXTURES).then_some(TextureId(identity))
 }
 
+pub(super) fn stored_texture_of(id: TextureId) -> Option<u64> {
+    (id.0 < DEFAULT_TEXTURES).then_some(id.0)
+}
+
 /// The name of the `index`-th default texture, below 16.
 #[must_use]
 pub fn default_texture(index: u64) -> TextureId {
@@ -135,6 +151,6 @@ pub fn mesh(identity: u64) -> MeshId {
 /// a temporary's and the screen's.
 #[must_use]
 pub fn render_texture_of(id: TextureId) -> Option<RenderTextureId> {
-    (id.0 & RENDER_TEXTURE != 0 && id.0 & (PROBE_SCRATCH | TEMPORARY | SCREEN) == 0)
+    (id.0 & RENDER_TEXTURE != 0 && id.0 & (PROBE_SCRATCH | TEMPORARY | SCREEN | UI_SNAPSHOT) == 0)
         .then(|| RenderTextureId::from_bits(id.0 & !RENDER_TEXTURE))
 }

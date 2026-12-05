@@ -54,10 +54,15 @@ pub(in super::super) fn sampling_passes() -> SyntheticShader {
 
 fn filled(world: &mut World, value: [f32; 4]) -> RenderTextureId {
     let id = target(world, ARGB32);
+    clear(world, TargetRef::Render(id), value);
+    id
+}
+
+fn clear(world: &mut World, target: TargetRef, value: [f32; 4]) {
     record(
         world,
         OffscreenWork::SetRenderTarget {
-            color: vec![TargetRef::Render(id)],
+            color: vec![target],
             depth: None,
             mip: 0,
             face: -1,
@@ -75,7 +80,6 @@ fn filled(world: &mut World, value: [f32; 4]) -> RenderTextureId {
             stencil_value: 0,
         },
     );
-    id
 }
 
 fn new_camera(world: &mut World) -> ComponentHandle {
@@ -331,6 +335,108 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
         std::array::from_fn(|channel| super::byte(rgba[channel])),
         BLUE
     );
+}
+
+fn allocate_grab(world: &mut World, name_id: i32) {
+    use worldrunner_world_simulation::graphics::{WorldRenderTexture, WorldSampler};
+
+    record(
+        world,
+        OffscreenWork::AllocateTemporary {
+            name_id,
+            desc: WorldRenderTexture {
+                width: 4,
+                height: 4,
+                format: 8,
+                depth_bits: 0,
+                mip_count: 1,
+                srgb: false,
+                dimension: 2,
+                volume_depth: 1,
+                auto_generate_mips: false,
+                sampler: WorldSampler::default(),
+                generation: 0,
+            },
+        },
+    );
+}
+
+#[test]
+fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
+    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+
+    let mut world = world();
+    start_with_asset(&mut world);
+    let camera = new_camera(&mut world);
+    let name_id = 42;
+    let grab = TargetRef::Temporary(name_id);
+    allocate_grab(&mut world, name_id);
+    clear(&mut world, grab, [1., 0., 0., 1.]);
+    write_last(&mut world, TextureRef::Temporary(name_id));
+    draw_list(&mut world, camera, 1);
+    clear(&mut world, grab, [0., 1., 0., 1.]);
+    record(&mut world, OffscreenWork::ReleaseTemporary { name_id });
+    let prefix = super::snapshot(&mut world);
+
+    allocate_grab(&mut world, name_id);
+    clear(&mut world, grab, [0., 0., 1., 1.]);
+    write_last(&mut world, TextureRef::Temporary(name_id));
+    let reuse = super::snapshot(&mut world);
+
+    write_last(&mut world, RESET);
+    let (frame, mut suffix, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let mut progress = UiProgress::default();
+    for snapshot in [&prefix, &reuse] {
+        let flushed = host
+            .flush_work(
+                FrameWork {
+                    snapshot,
+                    ui: None,
+                    batch: UiBatch::Prefix(&mut progress),
+                },
+                &assets,
+            )
+            .unwrap();
+        assert!(
+            flushed.report.failures.is_empty(),
+            "{:?}",
+            flushed.report.examples
+        );
+        assert!(!flushed.report.built_by_kind.contains_key("DrawMesh"));
+    }
+    let finished = host
+        .flush_work(
+            FrameWork {
+                snapshot: &suffix,
+                ui: Some(&frame),
+                batch: UiBatch::Final(&progress),
+            },
+            &frame.assets(&assets),
+        )
+        .expect("final presentation must use the drained list");
+    assert!(
+        finished.report.failures.is_empty(),
+        "{:?}",
+        finished.report.examples
+    );
+    assert_eq!(finished.report.built_by_kind["DrawMesh"], 2);
+    let [width, height] = frame.atlas_size();
+    suffix.work.push(OffscreenWork::ReadPixels {
+        request: 1,
+        texture: atlas_id(),
+        x: 0,
+        y: 0,
+        width,
+        height,
+    });
+    let read = host.flush(&suffix, &frame.assets(&assets)).unwrap();
+    assert_eq!(read.pixels.len(), 1);
+    let texel =
+        |x: usize| std::array::from_fn(|channel| super::byte(read.pixels[0].rgba[4 * x + channel]));
+    assert_eq!(texel(0), RED, "the recorded allocation was red at the list");
+    assert_eq!(texel(2), BLACK, "overlay sees the current reset binding");
 }
 
 #[test]

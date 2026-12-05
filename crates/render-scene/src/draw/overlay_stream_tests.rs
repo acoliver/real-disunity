@@ -191,6 +191,38 @@ fn guarded_commit_failure_preserves_the_installed_overlay() {
 }
 
 #[test]
+fn guarded_republish_of_the_installed_overlay_defers_while_work_is_prepared() {
+    let mut f = Fixture::new();
+    let overlay = Arc::new(picture(1));
+    f.scene
+        .set_ui_overlay_guarded(&f.device, &f.authority, &overlay, &[], |_| Ok::<(), ()>(()))
+        .unwrap();
+    let previous = f.scene.overlay.clone().unwrap();
+    let pending = f.authority.begin(&f.device).unwrap().finish();
+    let mut configured = false;
+    let result = f
+        .scene
+        .set_ui_overlay_guarded(&f.device, &f.authority, &overlay, &[], |_| {
+            configured = true;
+            Ok::<(), ()>(())
+        });
+    assert!(matches!(
+        result,
+        Err(OverlayInstallError::Stage(DynamicError::StreamImagesBusy))
+    ));
+    assert!(!configured);
+    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));
+    pending.cancel();
+    f.scene
+        .set_ui_overlay_guarded(&f.device, &f.authority, &overlay, &[], |_| {
+            configured = true;
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert!(configured);
+}
+
+#[test]
 fn stream_and_still_bindings_record_together_on_noop() {
     let mut f = Fixture::new();
     let mut overlay = picture(1);

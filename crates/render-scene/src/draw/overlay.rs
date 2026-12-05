@@ -118,7 +118,8 @@ impl SceneGpu {
             Arc::ptr_eq(&gpu.source, overlay) && gpu.targets == targets && gpu.layers == layers
         }) {
             if let Some(before_commit) = before_commit {
-                let guard = authority.try_replacement().map_err(DynamicError::from)?;
+                let guard = replacement_guard(authority, true, true)?
+                    .ok_or(DynamicError::StreamImagesBusy)?;
                 before_commit(&guard).map_err(OverlayInstallError::BeforeCommit)?;
             }
             return Ok(());

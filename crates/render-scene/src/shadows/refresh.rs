@@ -84,6 +84,7 @@ impl RefreshCache {
         let required = cascades.slice_hull(index, matrix, settings);
         if invalidate_uncovered(
             matrix,
+            cascades.matrices[index],
             cascades.slices.get(index).and_then(Option::as_ref),
             required.as_ref(),
             self.slices[index].as_ref(),
@@ -192,6 +193,20 @@ impl super::ShadowedScene {
     }
 }
 
+// The light may turn within the refresh threshold, so the retained depth row can tilt
+// against the candidate's: test every corner of the candidate clip box, not its axis.
+fn depth_interval_outside(retained: glam::Mat4, candidate: glam::Mat4) -> bool {
+    let candidate_to_retained = retained * candidate.inverse();
+    (0..8).any(|corner| {
+        let clip = Vec3::new(
+            if corner & 1 == 0 { -1.0 } else { 1.0 },
+            if corner & 2 == 0 { -1.0 } else { 1.0 },
+            if corner & 4 == 0 { 0.0 } else { 1.0 },
+        );
+        !(0.0..=1.0).contains(&candidate_to_retained.project_point3(clip).z)
+    })
+}
+
 fn clip_square() -> crate::draw::SliceHull {
     crate::draw::SliceHull::new(
         &[
@@ -207,6 +222,7 @@ fn clip_square() -> crate::draw::SliceHull {
 
 fn invalidate_uncovered(
     matrix: glam::Mat4,
+    candidate: glam::Mat4,
     corners: Option<&[Vec3; 8]>,
     required: Option<&crate::draw::SliceHull>,
     rendered: Option<&crate::draw::SliceHull>,
@@ -219,7 +235,7 @@ fn invalidate_uncovered(
             let depth = matrix.project_point3(*corner).z;
             !(0.0..=1.0).contains(&depth)
         })
-    });
+    }) || depth_interval_outside(matrix, candidate);
     depth_outside
         || rendered.map_or_else(
             || !clip_square().contains(required),
@@ -258,6 +274,7 @@ mod tests {
         let corners = corners(-0.8, 0.8, 0.2, 0.9);
         assert!(!invalidate_uncovered(
             glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
             Some(&corners),
             Some(&hull(-0.8, 0.8)),
             Some(&hull(-0.9, 0.9)),
@@ -268,6 +285,7 @@ mod tests {
     fn retained_slice_invalidates_when_new_split_leaves_xy() {
         let corners = corners(-1.1, -0.9, 0.2, 0.9);
         assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
             glam::Mat4::IDENTITY,
             Some(&corners),
             Some(&hull(-1.1, -0.9)),
@@ -280,6 +298,7 @@ mod tests {
         let corners = corners(-0.8, 0.8, 0.2, 1.1);
         assert!(invalidate_uncovered(
             glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
             Some(&corners),
             Some(&hull(-0.8, 0.8)),
             Some(&hull(-0.9, 0.9)),
@@ -291,16 +310,44 @@ mod tests {
         let corners = corners(-0.8, 0.8, 0.2, 0.9);
         assert!(!invalidate_uncovered(
             glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
             Some(&corners),
             Some(&hull(-0.8, 0.8)),
             None,
         ));
         assert!(invalidate_uncovered(
             glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
             Some(&corners),
             Some(&hull(1.1, 1.3)),
             None,
         ));
+    }
+
+    #[test]
+    fn retained_depth_interval_contains_candidate_depth_range() {
+        let retained = glam::Mat4::IDENTITY;
+        let mut inside = glam::Mat4::IDENTITY;
+        inside.z_axis.z = 2.0;
+        inside.w_axis.z = -0.5;
+        assert!(!depth_interval_outside(retained, inside));
+        assert!(!depth_interval_outside(retained, retained));
+
+        let mut past_near = glam::Mat4::IDENTITY;
+        past_near.w_axis.z = 0.1;
+        assert!(depth_interval_outside(retained, past_near));
+
+        let mut past_far = glam::Mat4::IDENTITY;
+        past_far.w_axis.z = -0.1;
+        assert!(depth_interval_outside(retained, past_far));
+
+        // A light turned within the threshold tilts the retained depth row: the
+        // candidate's axis spans 0.25..0.75 in both, but its corners reach +-tilt.
+        let mut tilted = glam::Mat4::IDENTITY;
+        tilted.x_axis.z = 0.2;
+        assert!(!depth_interval_outside(tilted, inside));
+        tilted.x_axis.z = 0.3;
+        assert!(depth_interval_outside(tilted, inside));
     }
 
     #[test]

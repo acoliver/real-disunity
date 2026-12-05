@@ -38,9 +38,9 @@ use codec::{Reader, Wire, Writer};
 /// Version 25 added the batch renderer layer and renderer-list handles.
 /// Version 26 carries the world origin of the sorting canvas with each leaf.
 /// Version 27 includes per-vertex normals in canvas geometry.
-/// Version 28 combines canvas geometry with explicit depth/stencil formats and removes the
-/// unused camera UI work kind (24).
-pub const WIRE_VERSION: u32 = 28;
+/// Version 29 carries canvas geometry, explicit depth/stencil formats, and batch draw split
+/// visibility masks and flags. It has no camera UI work kind (24).
+pub const WIRE_VERSION: u32 = 29;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

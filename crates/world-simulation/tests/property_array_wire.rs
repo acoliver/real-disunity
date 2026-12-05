@@ -115,8 +115,8 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_twenty_eight_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 28);
+fn the_version_is_twenty_nine_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 29);
     for old in 4..WIRE_VERSION {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());

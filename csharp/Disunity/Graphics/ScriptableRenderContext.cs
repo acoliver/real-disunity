@@ -183,7 +183,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         {
             Id = WorldGraphics.CreateShadowList(cull, settings.lightIndex, planes, split.cullingSphere, (uint)settings.objectsFilter,
                 (uint)settings.projectionType, settings.useRenderingLayerMaskTest),
-            Batches = BatchListDraws.ForShadows(batches),
+            Batches = BatchListDraws.ForShadows(batches, split.SplitVisibilityMask),
         };
     }
 

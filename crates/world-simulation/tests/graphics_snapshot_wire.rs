@@ -340,7 +340,9 @@ fn floats_keep_their_bits_including_negative_zero_and_nan_payloads() {
 #[test]
 fn an_empty_snapshot_round_trips() {
     let empty = GraphicsSnapshot::default();
-    assert_eq!(decode(&encode(&empty).unwrap()).unwrap(), empty);
+    let bytes = encode(&empty).unwrap();
+    assert_eq!(&bytes[..8], b"DGSN\x1d\0\0\0");
+    assert_eq!(decode(&bytes).unwrap(), empty);
 }
 
 #[test]
@@ -392,7 +394,7 @@ fn another_marker_or_version_is_refused_by_name() {
     let mut marker = bytes.clone();
     marker[0] = b'X';
     assert_eq!(decode(&marker), Err(WireError::BadMarker));
-    for version in [0, WIRE_VERSION + 1, u32::MAX] {
+    for version in [0, 28, WIRE_VERSION + 1, u32::MAX] {
         let mut other = bytes.clone();
         other[4..8].copy_from_slice(&version.to_le_bytes());
         assert_eq!(decode(&other), Err(WireError::UnknownVersion(version)));

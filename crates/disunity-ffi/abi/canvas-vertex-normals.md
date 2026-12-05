@@ -1,1 +1,1 @@
-Canvas mesh vertices carry a local-space normal. DisunityUiVertex appends normal_x, normal_y and normal_z, growing from 60 to 72 bytes. Graphics snapshot wire version 28 carries the same normal with every canvas vertex.
+Canvas mesh vertices carry a local-space normal. DisunityUiVertex appends normal_x, normal_y and normal_z, growing from 60 to 72 bytes. Graphics snapshot wire version 29 carries the same normal with every canvas vertex.

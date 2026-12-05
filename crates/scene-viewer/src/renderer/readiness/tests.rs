@@ -390,6 +390,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
+
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(host.preparations_in_flight(), 1);
     streaming
@@ -428,4 +429,154 @@ fn keep_previous_generation(
         assert_eq!(draw(context, resident, presentation, host, target), initial);
     }
     initial
+}
+
+fn stream_overlay(
+    revision: u64,
+    needs_depth: bool,
+) -> worldrunner_render_scene::simulation::UiOverlay {
+    use std::num::NonZeroU64;
+    use worldrunner_world_simulation::ui::{
+        UiStreamFrame, UiStreamFrameKey, UiStreamImageId,
+        presentation::{UiDraw, UiDrawKind, UiPresentation},
+    };
+
+    let id = UiStreamImageId(9);
+    let frame = UiStreamFrame::new(
+        UiStreamFrameKey {
+            id,
+            revision: NonZeroU64::new(revision).unwrap(),
+        },
+        glam::UVec2::new(4, 4),
+        [16, 4, 4].map(|length| std::sync::Arc::new(vec![u8::try_from(revision).unwrap(); length])),
+    )
+    .unwrap();
+    let mut ui = UiPresentation::default();
+    ui.streams.insert(id, frame.clone());
+    ui.draws.push(UiDraw {
+        canvas_camera: None,
+        kind: UiDrawKind::StreamImage(frame.key()),
+        depth_test: false,
+        triangle_uv: None,
+        corners: [[8., 8., 0.], [24., 8., 0.], [24., 24., 0.], [8., 24., 0.]],
+        uv_rect: [0., 0., 1., 1.],
+        color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.,
+        extra_uv: [worldrunner_world_simulation::ui::UiExtraUv::default(); 4],
+        distance_field: None,
+        corner_colors: None,
+        texture: None,
+        material: None,
+        sorting_layer: 0,
+        sorting_order: 0,
+        hierarchy_order: 0,
+        clip_rect: [0, 0, 64, 64],
+    });
+    if needs_depth {
+        ui.draws.push(UiDraw {
+            kind: UiDrawKind::Graphic,
+            depth_test: true,
+            hierarchy_order: 1,
+            texture: None,
+            ..ui.draws[0].clone()
+        });
+    }
+    worldrunner_render_scene::simulation::UiOverlay::from_presentation(
+        &ui,
+        &std::collections::BTreeMap::default(),
+        &worldrunner_world_simulation::ui::presentation::UiLayers::default(),
+    )
+    .unwrap()
+}
+
+fn prepare_stream_frame(
+    context: &GpuContext,
+    resident: &mut Resident,
+    presentation: &mut Presentation,
+    host: &RetainedHost,
+) -> worldrunner_render_gpu::submission::PreparedFrame {
+    let view = host.view().unwrap().unwrap();
+    context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            resident.render(
+                context,
+                &view,
+                &presentation.targets,
+                encoder,
+                presentation.scheduler.encoding(),
+            )?;
+            Ok::<_, ViewerError>(())
+        })
+        .unwrap()
+}
+
+#[test]
+fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
+    let source = super::super::retained_tests::source();
+    let size = Viewport {
+        width: 64,
+        height: 64,
+    };
+    let mut host = RetainedHost::new(
+        source.clone(),
+        crate::ViewerOptions {
+            size: [64, 64],
+            ..crate::tests::options()
+        },
+    )
+    .unwrap();
+    let mut resident = Resident::new(&context, &source, None, crate::tests::CLAMP).unwrap();
+    let mut presentation =
+        crate::presentation::fixtures::presentation(&context, crate::presentation::COLOR, size);
+    let mut streaming = Streaming::new(None, crate::tests::CLAMP);
+
+    for revision in [1, 2] {
+        host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
+            revision, false,
+        ))))
+        .unwrap();
+        streaming
+            .publish(&context, &mut resident, &mut presentation, &mut host)
+            .unwrap();
+        prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
+            .submit()
+            .unwrap();
+    }
+
+    let configured_depth = presentation.scheduler.configuration().ui_depth;
+    host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
+        3, true,
+    ))))
+    .unwrap();
+    let accepted = host.accepted_generation();
+    let ready = host.ready_generation();
+    let published = host.readiness.published;
+    streaming
+        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .unwrap();
+    assert_eq!(host.ready_generation(), ready);
+    assert_eq!(host.readiness.published, published);
+    assert_eq!(host.readiness.queue.front().unwrap().generation, accepted);
+    assert_eq!(
+        presentation.scheduler.configuration().ui_depth,
+        configured_depth
+    );
+
+    context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .unwrap();
+    streaming
+        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .unwrap();
+    assert_eq!(host.readiness.published, accepted);
+    assert!(host.readiness.queue.is_empty());
+    assert!(presentation.scheduler.configuration().ui_depth);
 }

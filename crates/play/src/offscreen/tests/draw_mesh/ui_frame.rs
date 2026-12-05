@@ -39,6 +39,7 @@ const LIMIT: u32 = 64;
 const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
+pub(super) mod atlas_blend;
 pub(super) mod camera_scratch;
 pub(super) mod clip_rect;
 pub(super) mod globals;
@@ -134,10 +135,9 @@ fn frame_snapshot(
 /// Flushes a frame snapshot with the meshes the game stores and reads the atlas back.
 fn flush_atlas(
     frame: &UiFrame,
-    mut frame_snapshot: GraphicsSnapshot,
+    frame_snapshot: GraphicsSnapshot,
     meshes: &dyn crate::offscreen::assets::Assets,
 ) -> Atlas {
-    let [width, height] = frame.atlas_size();
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
     let work = crate::offscreen::FrameWork {
@@ -146,6 +146,22 @@ fn flush_atlas(
         batch: crate::offscreen::UiBatch::Whole,
     };
     let outcome = host.flush_work(work, &frame.assets(meshes)).unwrap();
+    let [width, _] = frame.atlas_size();
+    let texels = read_atlas(&mut host, frame, frame_snapshot, meshes);
+    Atlas {
+        texels,
+        width,
+        outcome,
+    }
+}
+
+fn read_atlas(
+    host: &mut super::OffscreenHost,
+    frame: &UiFrame,
+    mut frame_snapshot: GraphicsSnapshot,
+    meshes: &dyn crate::offscreen::assets::Assets,
+) -> Vec<[u8; 4]> {
+    let [width, height] = frame.atlas_size();
     frame_snapshot.work = vec![OffscreenWork::ReadPixels {
         request: READ,
         texture: atlas_id(),
@@ -160,16 +176,11 @@ fn flush_atlas(
         .iter()
         .find(|answer| answer.request == READ)
         .expect("the atlas was read");
-    let texels = answer
+    answer
         .rgba
         .chunks_exact(4)
         .map(|texel| std::array::from_fn(|channel| byte(texel[channel])))
-        .collect();
-    Atlas {
-        texels,
-        width,
-        outcome,
-    }
+        .collect()
 }
 
 fn draw(

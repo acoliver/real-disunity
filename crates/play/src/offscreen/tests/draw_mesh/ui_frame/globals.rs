@@ -111,7 +111,7 @@ fn write_last(world: &mut World, texture: TextureRef) {
     );
 }
 
-fn draw_list(world: &mut World, camera: ComponentHandle, id: u64) {
+pub(super) fn draw_list(world: &mut World, camera: ComponentHandle, id: u64) {
     draw_list_in_queue(world, camera, id, 2501, 5000);
 }
 

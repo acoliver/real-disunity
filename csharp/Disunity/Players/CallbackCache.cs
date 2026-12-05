@@ -13,7 +13,7 @@ internal sealed class CallbackCache(string directory, Action<string>? log)
 {
     /// <summary>The revision of what the rewrite produces. Images stored under another revision are not reused, so any change
     /// to the rewrite's output (a new kind of edit, like the job registration access grant of revision 2) must raise it.</summary>
-    internal const int Revision = 2;
+    internal const int Revision = 3;
 
     /// <summary>
     /// The file to load for the game assembly at <paramref name="path"/>: the cached rewritten image, written now if
@@ -36,6 +36,7 @@ internal sealed class CallbackCache(string directory, Action<string>? log)
         CopySymbols(path, folder);
         Publish(cached, rewrite.Image);
         if (rewrite.Sites > 0) log?.Invoke($"native callbacks kept: {name} ({rewrite.Sites} sites)");
+        if (rewrite.CompressionReadSites > 0) log?.Invoke($"compression reads fill: {name} ({rewrite.CompressionReadSites} sites)");
         if (rewrite.SelfAccess) log?.Invoke($"ignores access checks to itself: {name}");
         return cached;
     }

@@ -254,6 +254,9 @@ mask alpha. All slices share one capture. Later draws see earlier composites, an
 fullscreen blit writes the completed frame to the provided output. Without a blur draw the
 post chain and overlay write directly to the output. The Linux single-pass overlay trace
 covers only those direct-output frames.
+Each back buffer reuses horizontal and vertical Gaussian stride bindings by exact blur radius.
+If the cache exceeds 32 pairs, it drops radii absent from the current frame.
+A change in output size or format replaces the back buffer and its cache.
 
 
 Dynamic quads, native sprites and tilemaps, and UI glyphs routed into the world draw with the scene shader's `vs_unlit` and `fs_unlit`. That material is a `render-program` graphics program over the unchanged scene WGSL, and `ScenePipelines` no longer builds a pipeline for it. The runtime builds the pipeline for the pass it is given, with straight alpha over location zero, `LessEqual` depth without a depth write, no culling and an empty write mask on every other colour attachment, so the velocity and reflection targets of a pass keep what other materials wrote. Plain, SSAO, velocity and SSR pipeline sets, `Rgba8UnormSrgb` and `Rgba16Float`, and any sample count the pipelines were built for take the same material.

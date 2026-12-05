@@ -174,7 +174,7 @@ fn player_flush_reads_authored_camera_and_dispatch_in_call_order() {
         let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
         gpu.offscreen.borrow_mut().set_draw_budget(budget);
         let mut host = booted_fixture_host();
-        gpu.install(&mut host).unwrap();
+        gpu.install(&mut host, false).unwrap();
         let trace = observe(|| host.run_slice(&request).unwrap());
         let report = gpu.report();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
@@ -202,7 +202,7 @@ fn authored_headless_draw_and_tap_share_one_submission() {
         file: file.clone(),
     }]);
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     host.run_slice(&request).unwrap();
     host.advance(16_000_000, 1_000_000_000).unwrap();
     let before = gpu.authority.submitted_serial();
@@ -263,7 +263,7 @@ fn authored_headless_refusal_leaves_the_target_read_unwritten() {
         file: file.clone(),
     }]);
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     host.run_slice(&request).unwrap();
     host.advance(16_000_000, 1_000_000_000).unwrap();
     let before = gpu.authority.submitted_serial();

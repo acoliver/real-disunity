@@ -169,6 +169,7 @@ impl Mapper<'_> {
         );
         let slot = usize::try_from(submesh).unwrap_or(usize::MAX);
         Ok(vec![Record::Draws(Arc::new(DrawList {
+            camera_ui: None,
             raster,
             target,
             values,

@@ -375,6 +375,7 @@ fn list_draws(
             continue;
         };
         let look = Look {
+            camera_ui: list.camera_ui,
             selector: &item.pass,
             values: &list.values,
             own: Some(&item.per_draw),

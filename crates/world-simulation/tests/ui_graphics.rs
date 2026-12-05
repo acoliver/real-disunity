@@ -427,7 +427,10 @@ fn overlay_quads_under_a_perspective_camera_lie_inside_its_view() {
 #[test]
 fn a_nested_canvas_under_a_camera_canvas_draws_at_its_screen_pixels() {
     let mut world = World::new(WorldSettings::default()).unwrap();
-    let camera = world.create_object(ObjectDesc::default()).unwrap();
+    let camera_object = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = world
+        .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
     let root = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))

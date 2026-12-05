@@ -607,7 +607,7 @@ namespace Disunity.Native
     {
         public uint mode;
         public uint enabled;
-        public ulong camera;
+        public ulong camera_component;
         public float orthographic_size;
         public float plane_distance;
         public int sorting_order;

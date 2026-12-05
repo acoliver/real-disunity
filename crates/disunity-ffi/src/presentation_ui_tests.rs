@@ -387,6 +387,7 @@ fn ui_draw_metadata_matches_the_abi_layout() {
     assert_eq!(offset_of!(DisunityUiDraw, effect_r), 136);
     assert_eq!(offset_of!(DisunityUiDraw, effect_a), 148);
     assert_eq!(offset_of!(DisunityUiDraw, texture_kind), 152);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_layer), 156);
     assert_eq!(offset_of!(DisunityUiDraw, material), 160);
     assert_eq!(offset_of!(DisunityUiDraw, material_generation), 168);
     assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_world), 176);

@@ -26,8 +26,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: a list without a culling result, pass name or valid queue range, or with a destroyed override material, throws ArgumentException");
             StatusFollowsValidity();
             Console.WriteLine("PASS: QueryRendererListStatus reports invalid for the null list and populated for a list; PrepareRendererListsAsync does nothing");
-            UiOverlayListDrawsNothing();
-            Console.WriteLine("PASS: the overlay UI list is valid, reports empty, is the same for every subset and records nothing when drawn");
+            UiOverlayListsRecordNoOffscreenWork();
+            Console.WriteLine("PASS: the camera UI request records its camera and subset between the surrounding global writes");
             ListsEndWithTheirFrame();
             Console.WriteLine("PASS: a list cannot be drawn after the frame that made it, and a stale list is refused when the draw is sent");
             ParamsValidityFollowsTheCullingResult();
@@ -210,19 +210,29 @@ internal static class RendererListTests
         Expect.Equal(0, CommandWireReader.Take().Length, "preparing records nothing");
     }
 
-    private static void UiOverlayListDrawsNothing()
+    private static void UiOverlayListsRecordNoOffscreenWork()
     {
         var context = default(ScriptableRenderContext);
         var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
-        var overlay = context.CreateUIOverlayRendererList(camera);
-        Expect.That(overlay.isValid && overlay != RendererList.nullRendererList, "the overlay list is valid");
-        Expect.That(overlay == context.CreateUIOverlayRendererList(camera, UISubset.LowLevel), "every subset gives the same list");
-        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(overlay), "the overlay list reports empty");
         CommandWireReader.Take();
-        var buffer = new CommandBuffer();
-        buffer.DrawRendererList(overlay);
-        Graphics.ExecuteCommandBuffer(buffer);
-        Expect.Equal(0, CommandWireReader.Take().Length, "drawing it records nothing");
+        var all = context.CreateUIOverlayRendererList(camera);
+        var low = context.CreateUIOverlayRendererList(camera, UISubset.LowLevel);
+        Expect.That(all.isValid && all == low, "subsets share the empty overlay list");
+        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(all), "overlay lists have no offscreen work");
+        Expect.Equal(0, CommandWireReader.Take().Length, "creation records no draw");
+        using var buffer = new CommandBuffer();
+        buffer.SetGlobalFloat("_UiDrawPosition", 1);
+        buffer.DrawRendererList(all);
+        buffer.SetGlobalFloat("_UiDrawPosition", 2);
+        buffer.DrawRendererList(low);
+        buffer.SetViewport(new Rect(1, 2, 3, 4));
+        context.ExecuteCommandBuffer(buffer);
+        Expect.Equal(0, CommandWireReader.Take().Length, "the queued buffer has not executed");
+        context.Submit();
+        var taken = CommandWireReader.Take();
+        Expect.That(taken.SequenceEqual(new[] {
+            "SetGlobal _UiDrawPosition=float (2)", "Viewport rect=(1 2 3 4)",
+        }), $"empty overlay lists do not record work or drain the pending globals: {string.Join("; ", taken)}");
         Expect.Throws<ArgumentNullException>(() => context.CreateUIOverlayRendererList(null!), "a null camera");
     }
 

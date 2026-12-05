@@ -1,14 +1,11 @@
 //! A font a resource names is planned with the byte range of its font file, so the engine can load
 //! a face from it.
-use std::path::Path;
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 
 use worldrunner_unity_import::player_resources::{ResourceAsset, plan_player_resources};
-use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
-    object::PPtr,
-    script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
-};
+use worldrunner_unity_serialized::{ClassId, script_data::ScriptLayouts, write::ObjectWriter};
 
 #[path = "support/font_bytes.rs"]
 mod font_bytes;
@@ -17,58 +14,10 @@ use font_bytes::font;
 const TYPES: [ClassId; 2] = [ClassId::RESOURCE_MANAGER, ClassId::FONT];
 const FONT_FILE: &[u8] = b"\x00\x01\x00\x00 not a real font, only bytes to find again";
 
-fn ptr(path_id: i64) -> PPtr {
-    PPtr {
-        file_id: 1,
-        path_id,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<(i64, usize, Vec<u8>)>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects: objects
-            .into_iter()
-            .map(|(path_id, type_index, data)| ObjectData {
-                path_id,
-                type_index: i32::try_from(type_index).unwrap(),
-                data,
-            })
-            .collect(),
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
-
 fn resource_manager() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.i32(2);
-    for (path, target) in [("fonts/sans", ptr(2)), ("fonts/empty", ptr(3))] {
+    for (path, target) in [("fonts/sans", ptr(1, 2)), ("fonts/empty", ptr(1, 3))] {
         w.string(path).unwrap().pptr(target);
     }
     w.i32(0);
@@ -81,13 +30,25 @@ fn a_resource_font_is_planned_with_the_range_of_its_file() {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![(1, 0, resource_manager())],
+        &TYPES,
+        None,
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
-        vec![(2, 1, font("Sans", FONT_FILE)), (3, 1, font("Empty", &[]))],
+        &TYPES,
+        None,
+        vec![
+            object(&TYPES, 2, ClassId::FONT, font("Sans", FONT_FILE)),
+            object(&TYPES, 3, ClassId::FONT, font("Empty", &[])),
+        ],
         &[],
     );
     let plan = plan_player_resources(

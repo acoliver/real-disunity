@@ -1,3 +1,6 @@
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::json;
@@ -9,16 +12,11 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
-    object::PPtr,
+    ClassId,
     player_settings::{FIELDS, Field},
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 8] = [
     ClassId::RESOURCE_MANAGER,
@@ -30,49 +28,6 @@ const TYPES: [ClassId; 8] = [
     ClassId::PLAYER_SETTINGS,
     ClassId::QUALITY_SETTINGS,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn resource_manager() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -146,17 +101,26 @@ fn planned() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::TEXT_ASSET, text_asset()),
-            object(3, ClassId::MONO_BEHAVIOUR, config()),
-            object(4, ClassId::LIGHT, Vec::new()),
-            object(5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 2, ClassId::TEXT_ASSET, text_asset()),
+            object(&TYPES, 3, ClassId::MONO_BEHAVIOUR, config()),
+            object(&TYPES, 4, ClassId::LIGHT, Vec::new()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
         ],
         &[],
     );
@@ -300,9 +264,16 @@ fn reads_the_identity_a_player_reports() {
     write_file(
         &data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("6000.3.15f1")),
-            object(2, ClassId::PLAYER_SETTINGS, player_settings()),
+            object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("6000.3.15f1"),
+            ),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, player_settings()),
         ],
         &[],
     );
@@ -323,9 +294,16 @@ fn reads_the_identity_a_player_reports() {
     write_file(
         &data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("2022.3.1f1")),
-            object(2, ClassId::PLAYER_SETTINGS, vec![0; 4]),
+            object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("2022.3.1f1"),
+            ),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, vec![0; 4]),
         ],
         &[],
     );
@@ -346,9 +324,16 @@ fn write_managers_in(data: &Path, release: &str, space: i32) {
     write_file(
         data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings(release)),
-            object(2, ClassId::PLAYER_SETTINGS, player_settings_in(space)),
+            object(&TYPES, 1, ClassId::BUILD_SETTINGS, build_settings(release)),
+            object(
+                &TYPES,
+                2,
+                ClassId::PLAYER_SETTINGS,
+                player_settings_in(space),
+            ),
         ],
         &[],
     );
@@ -389,7 +374,14 @@ fn a_release_whose_settings_layout_is_unread_gives_no_color_space() {
     let dir = tempfile::tempdir().unwrap();
     write_managers_in(dir.path(), "2022.3.1f1", 1);
     assert_eq!(player_project_graphics(dir.path()).unwrap(), None);
-    write_file(dir.path(), "globalgamemanagers", Vec::new(), &[]);
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
+        Vec::new(),
+        &[],
+    );
     assert_eq!(player_project_graphics(dir.path()).unwrap(), None);
 }
 
@@ -398,9 +390,16 @@ fn write_managers(data: &Path) {
     write_file(
         data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("6000.3.15f1")),
-            object(2, ClassId::PLAYER_SETTINGS, player_settings()),
+            object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("6000.3.15f1"),
+            ),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, player_settings()),
         ],
         &[],
     );
@@ -449,9 +448,17 @@ fn reads_the_quality_levels_a_player_defines() {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("6000.3.15f1")),
             object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("6000.3.15f1"),
+            ),
+            object(
+                &TYPES,
                 2,
                 ClassId::QUALITY_SETTINGS,
                 quality_settings(1, &["Low", "Medium", "High"]),
@@ -501,7 +508,10 @@ fn reads_the_scene_paths_of_a_players_build_in_build_order() {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             1,
             ClassId::BUILD_SETTINGS,
             build_settings_with_scenes(&[
@@ -523,6 +533,13 @@ fn reads_the_scene_paths_of_a_players_build_in_build_order() {
 #[test]
 fn a_player_without_build_settings_lists_no_scenes() {
     let dir = tempfile::tempdir().unwrap();
-    write_file(dir.path(), "globalgamemanagers", vec![], &[]);
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
+        vec![],
+        &[],
+    );
     assert!(player_scene_paths(dir.path()).unwrap().is_empty());
 }

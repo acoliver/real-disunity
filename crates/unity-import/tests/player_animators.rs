@@ -3,7 +3,9 @@
 //! override controllers plan with the clips they list, and what the plan cannot hold binds
 //! null and is listed.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::{
@@ -11,15 +13,11 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 fn game_object(name: &str, components: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -45,49 +43,6 @@ const TYPES: [ClassId; 7] = [
     ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
     ClassId::ANIMATION_CLIP,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// What an animator of a test sets: the references and the two modes and flag bytes.
 struct AnimatorSpec {
@@ -166,12 +121,18 @@ fn resource_manager(prefabs: &[(&str, i64)]) -> Vec<u8> {
 fn prefab(object_id: i64, name: &str, spec: &AnimatorSpec) -> Vec<ObjectData> {
     vec![
         object(
+            &TYPES,
             object_id,
             ClassId::GAME_OBJECT,
             game_object(name, &[ptr(0, object_id + 1), ptr(0, object_id + 2)]),
         ),
-        object(object_id + 1, ClassId::TRANSFORM, transform(object_id)),
-        object(object_id + 2, ClassId::ANIMATOR, animator(spec)),
+        object(
+            &TYPES,
+            object_id + 1,
+            ClassId::TRANSFORM,
+            transform(object_id),
+        ),
+        object(&TYPES, object_id + 2, ClassId::ANIMATOR, animator(spec)),
     ]
 }
 
@@ -184,7 +145,10 @@ fn plan() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        None,
         vec![object(
+            &TYPES,
             1,
             ClassId::RESOURCE_MANAGER,
             resource_manager(&[("unit", 2), ("static", 5), ("lost", 8)]),
@@ -205,6 +169,7 @@ fn plan() -> (tempfile::TempDir, ResourcesPlan) {
     objects.extend(prefab(5, "Static", &plain(5, ptr(0, 0))));
     objects.extend(prefab(8, "Lost", &lost));
     objects.push(object(
+        &TYPES,
         20,
         ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
         override_controller(
@@ -214,14 +179,15 @@ fn plan() -> (tempfile::TempDir, ResourcesPlan) {
         ),
     ));
     objects.push(object(
+        &TYPES,
         21,
         ClassId::ANIMATOR_CONTROLLER,
         controller("Base", &[ptr(0, 30), ptr(0, 32)]),
     ));
     for (id, name) in [(30, "Walk"), (31, "WalkNets"), (32, "Idle")] {
-        objects.push(object(id, ClassId::ANIMATION_CLIP, clip(name)));
+        objects.push(object(&TYPES, id, ClassId::ANIMATION_CLIP, clip(name)));
     }
-    write_file(dir.path(), "resources.assets", objects, &[]);
+    write_file(dir.path(), "resources.assets", &TYPES, None, objects, &[]);
     let plan = plan_player_resources(
         dir.path(),
         &ScriptLayouts::new(Vec::new()),
@@ -347,11 +313,12 @@ fn a_scene_animator_plans_with_a_null_controller_and_says_scenes_hold_none() {
     let dir = tempfile::tempdir().unwrap();
     let mut objects = prefab(2, "Hero", &plain(2, ptr(0, 20)));
     objects.push(object(
+        &TYPES,
         20,
         ClassId::ANIMATOR_CONTROLLER,
         controller("Base", &[]),
     ));
-    write_file(dir.path(), "level0", objects, &[]);
+    write_file(dir.path(), "level0", &TYPES, None, objects, &[]);
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     let component = serde_json::to_value(&plan.objects[0].components[0]).unwrap();
     assert_eq!(component["type"], "Animator");

@@ -1,7 +1,10 @@
 //! The render pipeline assets a player's `GraphicsSettings` and `QualitySettings` name are
 //! planned as script assets, with their fields and references to each other.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
+mod player_file;
+use player_file::{object, write_file};
 
 #[path = "support/shader_bytes/pipeline.rs"]
 mod shader_bytes;
@@ -11,10 +14,10 @@ use worldrunner_unity_import::player_resources::{
     ResourceAsset, ResourcesPlan, plan_player_resources,
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
 
 const NONE: PPtr = PPtr {
@@ -46,49 +49,6 @@ const TYPES: [ClassId; 6] = [
     ClassId::LIGHT,
     ClassId::SHADER,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// A `GraphicsSettings` in the layout of the Old World player, naming the two assets.
 fn graphics_settings(pipeline: PPtr, global_settings: PPtr) -> Vec<u8> {
@@ -186,30 +146,51 @@ fn planned(
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 1,
                 ClassId::GRAPHICS_SETTINGS,
                 graphics_settings(pipeline, global_settings),
             ),
-            object(2, ClassId::QUALITY_SETTINGS, quality_settings(levels)),
+            object(
+                &TYPES,
+                2,
+                ClassId::QUALITY_SETTINGS,
+                quality_settings(levels),
+            ),
         ],
         &["globalgamemanagers.assets"],
     );
     write_file(
         dir.path(),
         "globalgamemanagers.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(10, ClassId::MONO_BEHAVIOUR, asset(13, "High", 3, local(11))),
             object(
+                &TYPES,
+                10,
+                ClassId::MONO_BEHAVIOUR,
+                asset(13, "High", 3, local(11)),
+            ),
+            object(
+                &TYPES,
                 11,
                 ClassId::MONO_BEHAVIOUR,
                 asset(14, "Global", 4, local(10)),
             ),
-            object(12, ClassId::MONO_BEHAVIOUR, asset(13, "Low", 1, NONE)),
-            object(13, ClassId::MONO_SCRIPT, script("Pipeline")),
-            object(14, ClassId::MONO_SCRIPT, script("Settings")),
-            object(15, ClassId::LIGHT, Vec::new()),
+            object(
+                &TYPES,
+                12,
+                ClassId::MONO_BEHAVIOUR,
+                asset(13, "Low", 1, NONE),
+            ),
+            object(&TYPES, 13, ClassId::MONO_SCRIPT, script("Pipeline")),
+            object(&TYPES, 14, ClassId::MONO_SCRIPT, script("Settings")),
+            object(&TYPES, 15, ClassId::LIGHT, Vec::new()),
         ],
         &[],
     );
@@ -301,7 +282,10 @@ fn always_included_shaders_plan_as_shaders_in_settings_order() {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             1,
             ClassId::GRAPHICS_SETTINGS,
             graphics_settings_with(NONE, NONE, &shaders),
@@ -311,10 +295,13 @@ fn always_included_shaders_plan_as_shaders_in_settings_order() {
     write_file(
         dir.path(),
         "globalgamemanagers.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(15, ClassId::LIGHT, Vec::new()),
-            object(16, ClassId::SHADER, shader_bytes::lit()),
+            object(&TYPES, 15, ClassId::LIGHT, Vec::new()),
+            object(&TYPES, 16, ClassId::SHADER, shader_bytes::lit()),
             object(
+                &TYPES,
                 17,
                 ClassId::SHADER,
                 shader_bytes::shader("Mohawk/Packed", None, &[2]),

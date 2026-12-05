@@ -1,5 +1,8 @@
 //! Shaders a player's script fields reference, in resource plans and in scene plans.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::json;
@@ -9,19 +12,15 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
 
 #[path = "support/shader_bytes/refs.rs"]
 mod shader_bytes;
 use shader_bytes::{lit, named_shader, shader, tagged_shader};
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 6] = [
     ClassId::RESOURCE_MANAGER,
@@ -31,49 +30,6 @@ const TYPES: [ClassId; 6] = [
     ClassId::GAME_OBJECT,
     ClassId::TRANSFORM,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn broken() -> Vec<u8> {
     let bytes = lit();
@@ -144,7 +100,14 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     let references = [
@@ -158,17 +121,26 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::SHADER, lit()),
-            object(3, ClassId::SHADER, broken()),
+            object(&TYPES, 2, ClassId::SHADER, lit()),
+            object(&TYPES, 3, ClassId::SHADER, broken()),
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(0, ptr(0, 6), "main", &references),
             ),
-            object(5, ClassId::SHADER, shader("Test/Hidden", None, &[1, 4])),
-            object(6, ClassId::MONO_SCRIPT, script()),
             object(
+                &TYPES,
+                5,
+                ClassId::SHADER,
+                shader("Test/Hidden", None, &[1, 4]),
+            ),
+            object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
+            object(
+                &TYPES,
                 7,
                 ClassId::SHADER,
                 named_shader(
@@ -178,11 +150,13 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
                 ),
             ),
             object(
+                &TYPES,
                 8,
                 ClassId::SHADER,
                 shader("Test/Odd", Some(("QUEUE", "Sideways")), &[1]),
             ),
             object(
+                &TYPES,
                 9,
                 ClassId::SHADER,
                 tagged_shader(
@@ -399,25 +373,30 @@ fn write_scene(dir: &Path) {
     write_file(
         dir,
         "level0",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::GAME_OBJECT, game_object),
-            object(3, ClassId::TRANSFORM, transform),
+            object(&TYPES, 2, ClassId::GAME_OBJECT, game_object),
+            object(&TYPES, 3, ClassId::TRANSFORM, transform),
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(2, ptr(0, 5), "", &references),
             ),
-            object(5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
         ],
         &["sharedassets0.assets"],
     );
     write_file(
         dir,
         "sharedassets0.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(10, ClassId::SHADER, lit()),
-            object(11, ClassId::SHADER, broken()),
-            object(12, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 10, ClassId::SHADER, lit()),
+            object(&TYPES, 11, ClassId::SHADER, broken()),
+            object(&TYPES, 12, ClassId::MONO_SCRIPT, script()),
         ],
         &[],
     );
@@ -489,14 +468,23 @@ fn planned_queue(text: &str) -> Result<i32, String> {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, manager.finish())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            manager.finish(),
+        )],
         &["resources.assets"],
     );
     let declared = shader("Test/Queue", Some(("QUEUE", text)), &[1]);
     write_file(
         dir.path(),
         "resources.assets",
-        vec![object(2, ClassId::SHADER, declared)],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(&TYPES, 2, ClassId::SHADER, declared)],
         &[],
     );
     let plan = plan_player_resources(
@@ -550,19 +538,29 @@ fn planned_built_in_shaders() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, manager.finish())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            manager.finish(),
+        )],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
             object(
+                &TYPES,
                 4,
                 ClassId::MONO_BEHAVIOUR,
                 behaviour(0, ptr(0, 6), "main", &[ptr(1, 2), ptr(2, 3)]),
             ),
-            object(6, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
         ],
         &[
             "Resources/unity_builtin_extra",
@@ -574,7 +572,10 @@ fn planned_built_in_shaders() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         &resources,
         "unity_builtin_extra",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             2,
             ClassId::SHADER,
             shader("Test/BuiltIn", None, &[1]),
@@ -584,7 +585,10 @@ fn planned_built_in_shaders() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         &resources,
         "unity default resources",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             3,
             ClassId::SHADER,
             shader("Test/Default", None, &[1]),

@@ -719,8 +719,8 @@ See [the frame executor](../../dev-docs/rendering/frame-executor.md) for submiss
   - Operation: `TypedWork::CopyTexture` when the sizes and formats agree, else `TypedWork::Fullscreen` of a built-in sampling program
   - Resource uses: Copy or sampled read, and write
 - `CopyTexture`
-  - Operation: `TypedWork::CopyTexture` with element and mip in the `TextureRange` of each view
-  - Resource uses: Copy read of the source range, copy write of the destination range
+  - Operation: `TypedWork::CopyTexture` with element and mip in the `TextureRange` of each view, or `TypedWork::Fullscreen` for depth format conversion
+  - Resource uses: Copy read and write, or sampled depth read and depth attachment write
 - `GenerateMips`
   - Operation: One `TypedWork::Fullscreen` of the built-in sampling program for each layer of each level from 1
   - Resource uses: Sampled read of the layer's level above, attachment write of its level, every layer of a level at one new version
@@ -837,7 +837,10 @@ A camera renders into it in a `RasterPass` with no color attachment (`colors` is
 `TargetSignature::depth_only` is the crate-internal signature of that pass, and `TargetSignature::color` is `None` for it.
 `TargetSignature::new` still refuses anything but one color attachment.
 A blit with a material needs a color attachment to draw over and refuses a depth-only target with `OffscreenError::NoColorAttachment`.
-`CopyTexture` between two depth-only textures of the same format is a texture copy, and a blit with a material samples the depth as a non-filterable float through a point sampler (the rule for textures the device cannot filter).
+`CopyTexture` between two depth textures of the same format uses a native copy and preserves stencil when both have it.
+A whole-level copy or same-size plain blit from another depth format into `Depth32Float` loads the source depth aspect per texel and writes it through a raster pass with the destination format.
+Sampled depth textures use depth-aspect views, including for textures that also carry stencil.
+A float slot reads depth as a non-filterable float through a point sampler.
 A readback copies into a buffer, which `Depth24Plus` does not allow, so `read_back` of it is `OffscreenError::UnreadableFormat`; `Depth32Float` reads back.
 GraphicsFormat 0 with no depth bits is `OffscreenError::UnsupportedFormat { code: 0 }`.
 
@@ -894,7 +897,8 @@ A source that holds depth, is not a floating-point color format, or is the targe
 
 ### Copies
 
-`CopyTexture` checks the source and destination before the executor does: the mip and the element exist, the sizes at those mips are equal and the formats are equal up to sRGB.
+`CopyTexture` checks that the source and destination mips and elements exist and that their extents agree.
+Formats must match up to sRGB, except for a whole-level depth conversion into `Depth32Float`.
 Anything else is `OffscreenError::CopyMismatch` (size or format) or `OffscreenError::NoSuchSubresource`.
 
 ### Generating mips

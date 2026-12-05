@@ -217,6 +217,7 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
 - `build`: `OffscreenState::build` for the adapted frame.
   When the state refuses the frame for a record (the refusal's `record` is the index of the record it was planning), that record is built alone with the globals in force for it through `OffscreenState::check`, left out and counted by the error's name if it is refused alone too, and the frame is built again, so a frame with k refused records costs k builds alone and k+1 builds of the frame.
   A record that builds alone was refused for what the records do together, and a refusal that names no record (a render texture, the frame's reads after its records) builds each render texture and then each record alone; the ones refused are left out and counted by the error's name, and the rest are built together.
+  Isolation checks reuse the frame’s renderer, material and camera tables and substitute only the work under test.
   `check` plans a frame as `build` does and counts nothing as written, so a build that is never run does not make a render texture look written to a later frame, which would bind it with no stand-in and read zeros.
   `tests/rebuild.rs` holds these claims.
 - `ShaderLoader`: Opens the serialized file a `ShaderSource` names under the data directory (a path that leaves it is refused), decodes the shader object, takes the chunks of its Vulkan platform and builds the `ProgramShader`.

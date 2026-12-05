@@ -44,16 +44,14 @@ pub struct StateVariant {
     pub blend_off: bool,
     /// The depth test always passes.
     pub depth_always: bool,
-    /// The fragment stage is replaced by one that writes [`CONSTANT_COLOR`], whatever it read.
+    /// The fragment stage is replaced by one that writes (0.0625, 0.9375, 0.0625, 0.9375),
+    /// whatever it read.
     pub constant_fragment: bool,
 }
 
-/// What a constant fragment stage writes: channels 0 and 2 below and channels 1 and 3 above the
-/// clear colours a test render uses (0.3 to 0.82), so that a blend that keeps the lesser or the
-/// greater of the two still changes a texel.
-pub const CONSTANT_COLOR: [f32; 4] = [0.0625, 0.9375, 0.0625, 0.9375];
-
-/// The fragment stage of [`StateVariant::constant_fragment`].
+/// The fragment stage of [`StateVariant::constant_fragment`]. Channels 0 and 2 are below and
+/// channels 1 and 3 above the clear colours a test render uses (0.3 to 0.82), so that a blend
+/// that keeps the lesser or the greater of the two still changes a texel.
 pub(super) const CONSTANT_FRAGMENT: &str = "@fragment fn constant_fragment() -> @location(0) vec4<f32> { return vec4<f32>(0.0625, 0.9375, 0.0625, 0.9375); }";
 /// The entry point of [`CONSTANT_FRAGMENT`].
 pub(super) const CONSTANT_ENTRY: &str = "constant_fragment";

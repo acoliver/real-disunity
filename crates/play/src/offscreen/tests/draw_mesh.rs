@@ -9,7 +9,9 @@
 use glam::{Mat4, Vec3};
 use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
 use worldrunner_render_program::unity::shader::ProgramShader;
-use worldrunner_render_program::unity::synthetic::shaders::{POSITION_AND_UV, no_cull, variant};
+use worldrunner_render_program::unity::synthetic::shaders::{
+    POSITION_AND_UV, camera_passes, no_cull, variant,
+};
 use worldrunner_render_program::unity::synthetic::{
     FRAGMENT, PassSpec, SyntheticShader, VERTEX, binding, constant_buffer, fixed, matrix_member,
     shader as synthetic_shader, slot, vector_member,
@@ -112,6 +114,7 @@ fn pass(fragment: &'static str) -> PassSpec {
 /// source alpha).
 fn synthetic(file: &str) -> SyntheticShader {
     match file {
+        "camera" => camera_passes(),
         "flat" => no_cull(synthetic_shader(&[], &[pass("fs_tint")])),
         "layers" => {
             let mut layers = no_cull(synthetic_shader(&[], &[pass("fs_tint"), pass("fs_over")]));

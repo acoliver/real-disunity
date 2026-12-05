@@ -9,14 +9,14 @@ use crate::offscreen::assets::Assets;
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 
 use super::super::super::assets::texture;
-use super::super::super::support::{camera, set_global_in_earlier_take, texture_slot};
+use super::super::super::support::{camera, renderer, set_global_in_earlier_take, texture_slot};
 use super::super::{
     ARGB32, FRAGMENT, PassSpec, ResourceKind, SyntheticShader, WGSL, binding, no_cull, parameters,
     record, slot, stored_assets::Meshes, synthetic_shader, target, variant,
 };
 use super::{
-    Atlas, BLUE, GREEN, OffscreenWork, PlayerKernels, RED, TextureRef, UiFrame, World, atlas_id,
-    flush_atlas, frame_snapshot, host, material, plan, quad, set_ui_queue, stored, world,
+    Atlas, BLUE, GREEN, MESH, OffscreenWork, PlayerKernels, RED, TextureRef, UiFrame, World,
+    atlas_id, flush_atlas, frame_snapshot, host, material, plan, quad, set_ui_queue, stored, world,
 };
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
@@ -108,6 +108,16 @@ fn write_last(world: &mut World, texture: TextureRef) {
 }
 
 fn draw_list(world: &mut World, camera: ComponentHandle, id: u64) {
+    draw_list_in_queue(world, camera, id, 2501, 5000);
+}
+
+fn draw_list_in_queue(
+    world: &mut World,
+    camera: ComponentHandle,
+    id: u64,
+    queue_min: i32,
+    queue_max: i32,
+) {
     record(
         world,
         OffscreenWork::Cull {
@@ -122,8 +132,8 @@ fn draw_list(world: &mut World, camera: ComponentHandle, id: u64) {
         .create_renderer_list(RendererListDesc::Draw {
             cull: id,
             pass_tags: vec!["Alpha".into()],
-            queue_min: 2501,
-            queue_max: 5000,
+            queue_min,
+            queue_max,
             layer_mask: u32::MAX,
             rendering_layer_mask: u32::MAX,
             sorting: 0,
@@ -216,6 +226,59 @@ fn camera_canvas_samples_the_unrestored_frame_global() {
     let atlas = sample_atlas(&mut world, &[Some(camera), None], BLACK);
     assert!(atlas.is([0, 0, 2, 2], BLUE), "camera canvas samples blue");
     assert!(atlas.is([2, 0, 2, 2], BLUE), "overlay samples blue");
+}
+
+#[test]
+fn camera_canvas_samples_globals_at_empty_and_nonempty_transparent_lists() {
+    for transparent_has_draw in [false, true] {
+        let mut world = world();
+        start_with_asset(&mut world);
+        let red = filled(&mut world, [1., 0., 0., 1.]);
+        let green = filled(&mut world, [0., 1., 0., 1.]);
+        let camera = new_camera(&mut world);
+        let opaque = super::super::material(&mut world, "camera", [0., 0., 1., 1.], [0.; 4]);
+        renderer(&mut world, 0, MESH, vec![Some(opaque)]);
+        if transparent_has_draw {
+            let transparent =
+                super::super::material(&mut world, "camera", [0., 0., 1., 1.], [0.; 4]);
+            set_ui_queue(&mut world, transparent);
+            renderer(&mut world, 0, MESH, vec![Some(transparent)]);
+        }
+        let camera_target = target(&mut world, ARGB32);
+        record(
+            &mut world,
+            OffscreenWork::CameraRender {
+                camera,
+                target: camera_target,
+            },
+        );
+        draw_list_in_queue(&mut world, camera, 1, 0, 2500);
+        write_last(&mut world, TextureRef::Render(red));
+        draw_list(&mut world, camera, 2);
+        write_last(&mut world, TextureRef::Render(green));
+
+        let (frame, snapshot, mut assets) = sampling_frame(&mut world, &[Some(camera)], BLACK);
+        assets.meshes.insert(MESH, super::super::left_half());
+        let atlas = flush_atlas(&frame, snapshot, &assets);
+
+        assert!(
+            atlas.outcome.report.failures.is_empty(),
+            "{:?}",
+            atlas.outcome.report
+        );
+        assert_eq!(
+            atlas.outcome.report.lists.empty,
+            usize::from(!transparent_has_draw)
+        );
+        assert_eq!(
+            atlas.outcome.report.lists.drawn,
+            1 + usize::from(transparent_has_draw)
+        );
+        assert!(
+            atlas.is([0, 0, 2, 2], RED),
+            "camera canvas uses the texture set before its transparent list; list has draw: {transparent_has_draw}"
+        );
+    }
 }
 
 #[test]

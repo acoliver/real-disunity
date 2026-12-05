@@ -374,13 +374,9 @@ pub(super) fn planned_draw(
     .into_iter()
     .flatten()
     .collect();
-    let mut keywords = keywords(material, look.globals);
-    if look.dots.is_some() {
-        dots::select_variant(&mut keywords);
-    }
     let spec = DrawSpec {
         shader,
-        keywords,
+        keywords: draw_keywords(material, look),
         selector: look.selector.clone(),
         layers: Layers::new(&layers),
         dots: look.dots,
@@ -391,16 +387,7 @@ pub(super) fn planned_draw(
     if sub.count == 0 {
         return Ok(None);
     }
-    if let Some(ui) = look.camera_ui
-        && let Some(image) = ui.image
-        && !renderer.block.textures.contains_key("_MainTex")
-    {
-        return Err(ui_binding_refusal(
-            ui,
-            material_id,
-            &format!("UI image {image} has no GPU binding for _MainTex"),
-        ));
-    }
+    require_ui_image(look.camera_ui, material_id, &renderer.block)?;
     // A draw left out after its constants were packed leaves none of them in the frame.
     let constants_mark = svc.constants.mark();
     let planned = camera_draw(
@@ -414,16 +401,51 @@ pub(super) fn planned_draw(
     if planned.is_err() {
         svc.constants.rollback(constants_mark);
     }
-    if let Some(ui) = look.camera_ui
+    require_ui_bindings(look.camera_ui, material_id, &planned)?;
+    counted(svc, &spec, planned)
+}
+
+fn draw_keywords<'a>(material: &'a Material, look: &Look<'a>) -> Vec<&'a str> {
+    let mut keywords = keywords(material, look.globals);
+    if look.dots.is_some() {
+        dots::select_variant(&mut keywords);
+    }
+    keywords
+}
+
+fn require_ui_image(
+    ui: Option<CameraUiDraw>,
+    material: MaterialId,
+    block: &PropertyLayer,
+) -> Result<(), OffscreenError> {
+    if let Some(ui) = ui
+        && let Some(image) = ui.image
+        && !block.textures.contains_key("_MainTex")
+    {
+        return Err(ui_binding_refusal(
+            ui,
+            material,
+            &format!("UI image {image} has no GPU binding for _MainTex"),
+        ));
+    }
+    Ok(())
+}
+
+fn require_ui_bindings(
+    ui: Option<CameraUiDraw>,
+    material: MaterialId,
+    planned: &Result<CameraDraw, OffscreenError>,
+) -> Result<(), OffscreenError> {
+    if let Some(ui) = ui
         && let Err(
             error @ (OffscreenError::MissingTexture { .. }
             | OffscreenError::UnknownTexture(_)
             | OffscreenError::MissingBuffer { .. }),
-        ) = &planned
+        ) = planned
     {
-        return Err(ui_binding_refusal(ui, material_id, &error.to_string()));
+        return Err(ui_binding_refusal(ui, material, &error.to_string()));
     }
-    counted(svc, &spec, planned)
+    Ok(())
 }
 
 fn ui_binding_refusal(ui: CameraUiDraw, material: MaterialId, reason: &str) -> OffscreenError {

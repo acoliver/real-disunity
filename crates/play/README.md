@@ -483,8 +483,8 @@ Text coverage and image quads retain native
 hierarchy order and pixel clip bounds.
 UI replacements track draw changes, image
 texture generations and viewport size; unchanged frames reuse the overlay.
-An image whose identity has no available sprite texture is left out of the UI
-frame.
+An engine-drawn image whose identity has no available sprite texture is left out of the UI frame.
+Authored overlay draws use the offscreen program's images, including supported formats such as BC6H that sprite conversion cannot read.
 The driver names each unavailable identity once on stderr as
 `UI image <id> is left out: <reason>`: a missing scene texture, an identity the
 managed host has not stored, or a texture conversion failure.
@@ -525,6 +525,7 @@ using the saved state for a winner from a flushed prefix.
 An invisible canvas contributes no spans, even if its camera had a matching list before a flush.
 A missing list or required camera span image stops live display and capture before either can
 publish a partial frame. The error names the frame and the camera.
+For authored camera spans, an image accepted by the offscreen source builder does not require a sprite texture.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.
 Other images, text and 3D

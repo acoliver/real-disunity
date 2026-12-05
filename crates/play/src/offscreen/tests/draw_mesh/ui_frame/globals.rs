@@ -251,7 +251,7 @@ fn camera_canvas_uses_the_later_all_queue_list_over_a_transparent_only_list() {
 
 #[test]
 fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
-    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+    use crate::offscreen::{UiBatch, UiProgress};
 
     let mut world = world();
     start_with_asset(&mut world);
@@ -264,72 +264,90 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
     let mut host = host(PlayerKernels::new(directory.path()));
     let mut progress = UiProgress::default();
     let assets = frame.assets(&assets);
-    let first = host
-        .flush_work(
-            FrameWork {
-                snapshot: &first,
-                ui: Some(&frame),
-                batch: UiBatch::Prefix(&mut progress),
-            },
-            &assets,
-        )
-        .expect("first synchronous prefix");
+    let first = flush_canvas_batch(
+        &mut host,
+        &first,
+        &frame,
+        UiBatch::Prefix(&mut progress),
+        &assets,
+    )
+    .expect("first synchronous prefix");
 
     let blue = filled(&mut world, [0., 0., 1., 1.]);
     write_last(&mut world, TextureRef::Render(blue));
     draw_list(&mut world, camera, 2);
     write_last(&mut world, RESET);
-    let mut second = super::snapshot(&mut world);
-    second.include_materials(&world, frame.runs.iter().map(|run| run.material));
-    frame.register(&mut second);
-    let second = host
-        .flush_work(
-            FrameWork {
-                snapshot: &second,
-                ui: Some(&frame),
-                batch: UiBatch::Prefix(&mut progress),
-            },
-            &assets,
-        )
-        .expect("the later matching synchronous prefix must win");
+    let second = canvas_snapshot(&mut world, &frame);
+    let second = flush_canvas_batch(
+        &mut host,
+        &second,
+        &frame,
+        UiBatch::Prefix(&mut progress),
+        &assets,
+    )
+    .expect("the later matching synchronous prefix must win");
 
-    let mut final_snapshot = super::snapshot(&mut world);
-    final_snapshot.include_materials(&world, frame.runs.iter().map(|run| run.material));
-    frame.register(&mut final_snapshot);
-    let final_batch = host
-        .flush_work(
-            FrameWork {
-                snapshot: &final_snapshot,
-                ui: Some(&frame),
-                batch: UiBatch::Final(&progress),
-            },
-            &assets,
-        )
-        .expect("frame with two prefixes");
+    let final_snapshot = canvas_snapshot(&mut world, &frame);
+    let final_batch = flush_canvas_batch(
+        &mut host,
+        &final_snapshot,
+        &frame,
+        UiBatch::Final(&progress),
+        &assets,
+    )
+    .expect("frame with two prefixes");
+    assert_prefixes_did_not_draw([first, second]);
+    assert_final_canvas(&mut host, &frame, final_snapshot, &assets, &final_batch);
+}
 
-    for outcome in [first, second] {
+fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
+    let mut snapshot = super::snapshot(world);
+    snapshot.include_materials(world, frame.runs.iter().map(|run| run.material));
+    frame.register(&mut snapshot);
+    snapshot
+}
+
+fn flush_canvas_batch(
+    host: &mut crate::offscreen::OffscreenHost,
+    snapshot: &GraphicsSnapshot,
+    frame: &UiFrame,
+    batch: crate::offscreen::UiBatch<'_>,
+    assets: &dyn Assets,
+) -> Result<super::FlushOutcome, crate::offscreen::FlushError> {
+    host.flush_work(
+        crate::offscreen::FrameWork {
+            snapshot,
+            ui: Some(frame),
+            batch,
+        },
+        assets,
+    )
+}
+
+fn assert_prefixes_did_not_draw(outcomes: [super::FlushOutcome; 2]) {
+    for outcome in outcomes {
         assert!(
             !outcome.report.built_by_kind.contains_key("DrawMesh"),
             "a synchronous prefix must not commit a tentative canvas draw"
         );
     }
+}
+
+fn assert_final_canvas(
+    host: &mut crate::offscreen::OffscreenHost,
+    frame: &UiFrame,
+    mut snapshot: GraphicsSnapshot,
+    assets: &dyn Assets,
+    final_batch: &super::FlushOutcome,
+) {
     assert_eq!(final_batch.report.built_by_kind["DrawMesh"], 1);
     assert!(
         final_batch.report.failures.is_empty(),
         "{:?}",
         final_batch.report.examples
     );
-    assert_blue_atlas_pixel(&mut host, &frame, final_snapshot, &assets);
-}
-
-fn assert_blue_atlas_pixel(
-    host: &mut crate::offscreen::OffscreenHost,
-    frame: &UiFrame,
-    mut final_snapshot: GraphicsSnapshot,
-    assets: &dyn Assets,
-) {
     let [width, height] = frame.atlas_size();
-    final_snapshot.work.push(OffscreenWork::ReadPixels {
+    snapshot.work.push(OffscreenWork::ReadPixels {
         request: 1,
         texture: atlas_id(),
         x: 0,
@@ -337,7 +355,7 @@ fn assert_blue_atlas_pixel(
         width,
         height,
     });
-    let atlas_readback = host.flush(&final_snapshot, assets).unwrap();
+    let atlas_readback = host.flush(&snapshot, assets).unwrap();
     assert_eq!(atlas_readback.pixels.len(), 1);
     let rgba = &atlas_readback.pixels[0].rgba[..4];
     assert_eq!(

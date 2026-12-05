@@ -175,6 +175,7 @@ pub use frame::adapt_probing;
 pub use frame::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use frame::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
+pub(crate) use ids::stored_texture;
 pub use kernels::PlayerKernels;
 pub use pixels::PixelAnswer;
 pub use pixels::REFUSED_BUDGET;

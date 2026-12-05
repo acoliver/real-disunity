@@ -4,10 +4,7 @@
 mod tests;
 
 use crate::{
-    PlayError,
-    gpu_player::UiOffer,
-    offscreen::UiFrame,
-    player_textures::{FIRST_PLAYER_TEXTURE, PlayerTextures},
+    PlayError, gpu_player::UiOffer, offscreen::UiFrame, player_textures::PlayerTextures,
     player_ui_materials::GameMaterials,
 };
 use std::{
@@ -215,9 +212,9 @@ impl PlayerUi {
     }
 
     /// Leaves out the draws that cannot be drawn now. A graphic the engine draws needs its image in
-    /// `textures`. A draw through a game's shader can also use scene textures from the program.
-    /// Each image left out is named once, and the draws of each game shader are counted for the
-    /// report. Camera material draws with missing images have already refused in preparation.
+    /// `textures`. An authored overlay draw uses the program's textures and is left out only if
+    /// the managed host never stored its image. Camera material draws with unavailable images
+    /// have already refused in preparation. Each image left out is named once.
     fn available(
         &mut self,
         plan: &mut UiPresentation,
@@ -232,7 +229,9 @@ impl PlayerUi {
             let Some(UiTexture::Image(id)) = draw.texture else {
                 return true;
             };
-            if image_available(id, draw.material.is_some(), textures, player) {
+            if textures.textures.contains_key(&id)
+                || (draw.material.is_some() && !player.never_stored(id))
+            {
                 return true;
             }
             let reason = player.unavailable_reason(id);
@@ -266,7 +265,8 @@ fn check_camera_images(
         if let (Some(owner), Some(material), Some(UiTexture::Image(id))) =
             (draw.canvas_camera, draw.material, draw.texture)
             && draw.kind == UiDrawKind::Graphic
-            && !image_available(id, true, textures, player)
+            && !textures.textures.contains_key(&id)
+            && !player.has_offscreen_image(id)
         {
             return Err(format!(
                 "missing UI image {id} for camera {:?}, canvas layer {}, material {:?}: {}",
@@ -278,14 +278,4 @@ fn check_camera_images(
         }
     }
     Ok(())
-}
-
-fn image_available(
-    id: u64,
-    authored: bool,
-    textures: &SpriteTextures,
-    player: &PlayerTextures,
-) -> bool {
-    !player.conversion_failed(id)
-        && (textures.textures.contains_key(&id) || (authored && id < FIRST_PLAYER_TEXTURE))
 }

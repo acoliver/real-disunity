@@ -53,6 +53,18 @@ struct VOut {
 }";
 
 pub(in super::super) fn sampling_pass() -> SyntheticShader {
+    sample_image(WGSL, 4)
+}
+
+pub(in super::super) fn volume_sampling_pass() -> SyntheticShader {
+    let source = WGSL.replace("texture_2d<f32>", "texture_3d<f32>").replace(
+        "image_sampler, in.uv, 0.0",
+        "image_sampler, vec3<f32>(in.uv, 0.25), 0.0",
+    );
+    sample_image(&source, 6)
+}
+
+fn sample_image(source: &str, dimension: i32) -> SyntheticShader {
     let params = VariantParameters {
         constant_buffers: vec![
             constant_buffer("Draw", 64, vec![matrix_member("unity_MatrixVP", 0)]),
@@ -66,13 +78,13 @@ pub(in super::super) fn sampling_pass() -> SyntheticShader {
                 slot(0, 2, FRAGMENT),
                 ResourceKind::Texture {
                     sampler: Some(slot(0, 3, FRAGMENT)),
-                    dimension: 4,
+                    dimension,
                 },
             ),
             binding("", slot(0, 3, FRAGMENT), ResourceKind::Sampler { state: 0 }),
         ],
     };
-    let mut spec = variant(&[], WGSL, "fs_clip", params);
+    let mut spec = variant(&[], source, "fs_clip", params);
     spec.channels = POSITION_AND_UV.to_vec();
     no_cull(synthetic_shader(
         &[],
@@ -232,4 +244,180 @@ fn material_clip_rect_gates_coverage_in_original_vertex_space() {
     assert!(atlas.is([4, 7, 2, 7], ZERO), "right of the clip");
     assert!(atlas.is([0, 7, 6, 1], ZERO), "below the clip");
     assert!(atlas.is([0, 12, 6, 2], ZERO), "above the clip");
+}
+
+mod stored_images {
+    use super::*;
+    use crate::offscreen::texture_of;
+    use crate::player_textures::PlayerTextures;
+    use crate::player_ui::{PlayerUi, Screen};
+    use worldrunner_render_plan::simulation::SpriteTextures;
+    use worldrunner_scene_viewer::RetainedUpdate;
+    use worldrunner_world_simulation::ui::presentation::CanvasCamera;
+
+    fn authored_image(shader_name: &str, camera_canvas: bool) -> (World, UiPresentation) {
+        let mut world = world();
+        let shader = shader(&mut world, shader_name);
+        let id = world.create_material(shader).unwrap();
+        super::super::set_ui_queue(&mut world, id);
+        let mut draw = quad(
+            Some(material(&world, id)),
+            Some(UiTexture::Image(IMAGE)),
+            [0., 0., 2., 2.],
+        );
+        if camera_canvas {
+            let object = world.create_object(Default::default()).unwrap();
+            let camera = world
+                .add_component(
+                    object,
+                    worldrunner_world_simulation::ComponentDesc::Camera(Default::default()),
+                )
+                .unwrap();
+            super::super::globals::draw_list(&mut world, camera, 1);
+            draw.canvas_camera = Some(CanvasCamera { camera, layer: 0 });
+        }
+        let mut plan = UiPresentation {
+            draws: vec![draw],
+            ..Default::default()
+        };
+        plan.shaders
+            .insert(material(&world, id), shader_name.to_owned());
+        (world, plan)
+    }
+
+    fn without_sprite(stored: &PlayerTexture) -> (PlayerTextures, SpriteTextures) {
+        let mut player = PlayerTextures::default();
+        let mut sprites = SpriteTextures::default();
+        player.convert(IMAGE, stored, &mut sprites);
+        assert!(
+            !sprites.textures.contains_key(&IMAGE),
+            "fixture must lack a converted sprite"
+        );
+        (player, sprites)
+    }
+
+    fn viewport() -> Screen {
+        Screen {
+            size: [SIDE; 2],
+            max_texture: super::super::LIMIT,
+        }
+    }
+
+    fn assert_atlas_image(
+        stored: PlayerTexture,
+        shader: &str,
+        camera_canvas: bool,
+        expected: [u8; 4],
+    ) {
+        let (mut world, mut plan) = authored_image(shader, camera_canvas);
+        let (player, sprites) = without_sprite(&stored);
+        let mut ui = PlayerUi::default();
+        let mut reports = Vec::new();
+        let original = plan.clone();
+        ui.prepare(&mut plan, viewport(), &sprites, &player, |line| {
+            reports.push(line)
+        })
+        .expect("the offscreen uploader can read the authored image");
+        let mut admitted = original.clone();
+        admitted.shaders.clear(); // Admission consumes the shader names for its report.
+        assert_eq!(
+            plan, admitted,
+            "prepare dropped the authored image: {reports:?}"
+        );
+        let Some(RetainedUpdate::Ui(overlay)) = ui
+            .update(original, viewport(), &sprites, &player, |line| {
+                reports.push(line)
+            })
+            .unwrap()
+        else {
+            panic!("the draw must update the retained overlay")
+        };
+        assert_eq!(
+            overlay.quad_count(),
+            1,
+            "the atlas run is composited: {reports:?}"
+        );
+        assert!(reports.is_empty(), "{reports:?}");
+        let frame = ui
+            .frame()
+            .expect("the authored image must have a draw in the atlas");
+        let mut snapshot = super::super::snapshot(&mut world);
+        snapshot.include_materials(
+            &world,
+            plan.draws
+                .iter()
+                .filter_map(|draw| draw.material)
+                .map(|material| material.id),
+        );
+        frame.register(&mut snapshot);
+        let mut assets = super::super::stored([]);
+        assets.textures.insert(IMAGE, stored);
+        let atlas = flush_atlas(frame, snapshot, &assets);
+        assert!(
+            atlas.outcome.report.failures.is_empty(),
+            "{:?}",
+            atlas.outcome.report.examples
+        );
+        assert!(atlas.is([0, 0, 2, 2], expected));
+    }
+
+    fn bc6h() -> PlayerTexture {
+        PlayerTexture {
+            width: 4,
+            height: 4,
+            ..super::super::super::super::assets::texture(24, true, vec![0; 16])
+        }
+    }
+
+    #[test]
+    fn authored_image_overlay_draws_bc6h() {
+        assert_atlas_image(bc6h(), "ui_clip", false, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn authored_image_overlay_draws_graphics_format_88_volume() {
+        let volume = PlayerTexture {
+            format: 0,
+            graphics_format: 88,
+            width: 1,
+            height: 1,
+            dimension: TextureDimension::D3,
+            depth: 2,
+            bytes: [RED, [0, 0, 255, 255]].concat(),
+            ..bc6h()
+        };
+        assert_atlas_image(volume, "ui_volume", false, RED);
+    }
+
+    #[test]
+    fn authored_image_camera_canvas_draws_bc6h() {
+        assert_atlas_image(bc6h(), "ui_clip", true, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn authored_image_camera_canvas_refuses_an_unsupported_format_by_name() {
+        let unsupported = PlayerTexture {
+            format: 17,
+            ..bc6h()
+        };
+        let (player, sprites) = without_sprite(&unsupported);
+        let id = ids::stored_texture(IMAGE).unwrap();
+        assert!(texture_of(id, &unsupported, None, true).is_err());
+        let (_, mut plan) = authored_image("ui_clip", true);
+        let draw = &plan.draws[0];
+        let owner = draw.canvas_camera.unwrap();
+        let material = draw.material.unwrap().id;
+        let error = PlayerUi::default()
+            .prepare(&mut plan, viewport(), &sprites, &player, |line| {
+                panic!("{line}")
+            })
+            .expect_err("the visible camera draw needs its image");
+        assert_eq!(
+            error,
+            format!(
+                "missing UI image {IMAGE} for camera {:?}, canvas layer {}, material {material:?}: texture conversion failed: TextureFormat 17 textures are not drawn yet",
+                owner.camera, owner.layer
+            )
+        );
+    }
 }

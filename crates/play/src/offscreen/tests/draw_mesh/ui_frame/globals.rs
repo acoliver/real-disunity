@@ -229,6 +229,156 @@ fn camera_canvas_samples_the_unrestored_frame_global() {
 }
 
 #[test]
+fn camera_canvas_uses_the_later_all_queue_list_over_a_transparent_only_list() {
+    let mut world = world();
+    start_with_asset(&mut world);
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    let blue = filled(&mut world, [0., 0., 1., 1.]);
+    let camera = new_camera(&mut world);
+    write_last(&mut world, TextureRef::Render(red));
+    draw_list(&mut world, camera, 1);
+    write_last(&mut world, TextureRef::Render(blue));
+    draw_list_in_queue(&mut world, camera, 2, 0, 5000);
+    write_last(&mut world, RESET);
+
+    let atlas = sample_atlas(&mut world, &[Some(camera)], BLACK);
+    assert_eq!(atlas.at(0, 0), BLUE, "the later qualifying list wins");
+}
+
+#[test]
+fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
+    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+
+    let mut world = world();
+    start_with_asset(&mut world);
+    let camera = new_camera(&mut world);
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    write_last(&mut world, TextureRef::Render(red));
+    draw_list(&mut world, camera, 1);
+    let (frame, first, assets) = sampling_frame(&mut world, &[Some(camera)], BLACK);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let mut progress = UiProgress::default();
+    let assets = frame.assets(&assets);
+    let first = host
+        .flush_work(
+            FrameWork {
+                snapshot: &first,
+                ui: Some(&frame),
+                batch: UiBatch::Prefix(&mut progress),
+            },
+            &assets,
+        )
+        .expect("first synchronous prefix");
+
+    let blue = filled(&mut world, [0., 0., 1., 1.]);
+    write_last(&mut world, TextureRef::Render(blue));
+    draw_list(&mut world, camera, 2);
+    write_last(&mut world, RESET);
+    let mut second = super::snapshot(&mut world);
+    second.include_materials(&world, frame.runs.iter().map(|run| run.material));
+    frame.register(&mut second);
+    let second = host
+        .flush_work(
+            FrameWork {
+                snapshot: &second,
+                ui: Some(&frame),
+                batch: UiBatch::Prefix(&mut progress),
+            },
+            &assets,
+        )
+        .expect("the later matching synchronous prefix must win");
+
+    let mut final_snapshot = super::snapshot(&mut world);
+    final_snapshot.include_materials(&world, frame.runs.iter().map(|run| run.material));
+    frame.register(&mut final_snapshot);
+    let final_batch = host
+        .flush_work(
+            FrameWork {
+                snapshot: &final_snapshot,
+                ui: Some(&frame),
+                batch: UiBatch::Final(&progress),
+            },
+            &assets,
+        )
+        .expect("frame with two prefixes");
+
+    for outcome in [first, second] {
+        assert!(
+            !outcome.report.built_by_kind.contains_key("DrawMesh"),
+            "a synchronous prefix must not commit a tentative canvas draw"
+        );
+    }
+    assert_eq!(final_batch.report.built_by_kind["DrawMesh"], 1);
+    assert!(
+        final_batch.report.failures.is_empty(),
+        "{:?}",
+        final_batch.report.examples
+    );
+    let [width, height] = frame.atlas_size();
+    final_snapshot.work.push(OffscreenWork::ReadPixels {
+        request: 1,
+        texture: atlas_id(),
+        x: 0,
+        y: 0,
+        width,
+        height,
+    });
+    let read = host.flush(&final_snapshot, &assets).unwrap();
+    assert_eq!(read.pixels.len(), 1);
+    let rgba = &read.pixels[0].rgba[..4];
+    assert_eq!(
+        std::array::from_fn(|channel| super::byte(rgba[channel])),
+        BLUE
+    );
+}
+
+#[test]
+fn camera_canvas_uses_the_final_visibility_after_a_prefix() {
+    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+
+    let mut world = world();
+    start_with_asset(&mut world);
+    let camera = new_camera(&mut world);
+    draw_list(&mut world, camera, 1);
+    let (frame, prefix, assets) = sampling_frame(&mut world, &[Some(camera)], BLACK);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let mut progress = UiProgress::default();
+    let earlier = host
+        .flush_work(
+            FrameWork {
+                snapshot: &prefix,
+                ui: Some(&frame),
+                batch: UiBatch::Prefix(&mut progress),
+            },
+            &frame.assets(&assets),
+        )
+        .unwrap();
+
+    filled(&mut world, [1., 0., 1., 1.]);
+    let final_snapshot = super::snapshot(&mut world);
+    let later = host
+        .flush_work(
+            FrameWork {
+                snapshot: &final_snapshot,
+                ui: None,
+                batch: UiBatch::Final(&progress),
+            },
+            &assets,
+        )
+        .expect("a canvas gone from the final presentation needs no placement");
+    for outcome in [earlier, later] {
+        assert!(!outcome.report.built_by_kind.contains_key("DrawMesh"));
+        assert!(
+            outcome.report.failures.is_empty(),
+            "{:?}",
+            outcome.report.examples
+        );
+    }
+}
+
+#[test]
 fn camera_canvas_samples_globals_at_empty_and_nonempty_transparent_lists() {
     for transparent_has_draw in [false, true] {
         let mut world = world();

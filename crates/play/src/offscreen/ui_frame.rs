@@ -58,7 +58,7 @@ pub struct UiFrame {
     pub(super) runs: Vec<AtlasRun>,
     atlas: WorldRenderTexture,
     scratch: WorldRenderTexture,
-    scratch_setup: [OffscreenWork; 4],
+    scratch_setup: [OffscreenWork; 3],
     meshes: BTreeMap<u64, MeshChannels>,
 }
 
@@ -68,7 +68,8 @@ pub(super) struct AtlasRun {
     pub(super) material: MaterialId,
     bounds: [u32; 4],
     draws: Vec<OffscreenWork>,
-    copy: OffscreenWork,
+    copy_in: OffscreenWork,
+    copy_out: OffscreenWork,
 }
 
 impl UiFrame {
@@ -84,12 +85,14 @@ impl UiFrame {
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
+            let (copy_in, copy_out) = scratch_copies(run);
             runs.push(AtlasRun {
                 owner: plan.draws[run.draws.start].canvas_camera,
                 material: run.spans[0].material.id,
                 bounds: run.bounds,
                 draws: run_draws(run, identity),
-                copy: copy_to_atlas(run),
+                copy_in,
+                copy_out,
             });
         }
         Some(Self {
@@ -150,11 +153,13 @@ impl UiFrame {
     ) -> impl Iterator<Item = &'a OffscreenWork> {
         run_batches(runs).into_iter().flat_map(move |batch| {
             let runs = &runs[batch];
-            self.scratch_setup
-                .iter()
+            // Seed the blend destinations from the atlas, including any earlier batch's writes.
+            runs.iter()
+                .map(|run| &run.copy_in)
+                .chain(&self.scratch_setup)
                 .chain(runs.iter().flat_map(|run| &run.draws))
                 .chain(std::iter::once(&OffscreenWork::DisableScissor))
-                .chain(runs.iter().map(|run| &run.copy))
+                .chain(runs.iter().map(|run| &run.copy_out))
         })
     }
 
@@ -205,8 +210,8 @@ fn rectangles_overlap(left: [u32; 4], right: [u32; 4]) -> bool {
         && right_y < left_y.saturating_add(left_height)
 }
 
-/// Sets up a cleared, depthless scratch pass in screen coordinates.
-fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 4] {
+/// Sets up a depthless scratch pass in screen coordinates.
+fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 3] {
     let [screen_width, screen_height] =
         screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
@@ -218,14 +223,6 @@ fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 4] {
             mip: 0,
             face: -1,
             slice: -1,
-        },
-        OffscreenWork::ClearRenderTarget {
-            color: true,
-            depth: false,
-            stencil: false,
-            value: [0.0; 4],
-            depth_value: 1.0,
-            stencil_value: 0,
         },
         OffscreenWork::SetViewport {
             rect: [0.0, 0.0, screen_width, screen_height],
@@ -259,20 +256,26 @@ fn run_draws(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
     work
 }
 
-fn copy_to_atlas(run: &UiRun) -> OffscreenWork {
+fn scratch_copies(run: &UiRun) -> (OffscreenWork, OffscreenWork) {
     let [x, y, width, height] = run.bounds;
-    let atlas = run.atlas;
-    OffscreenWork::CopyTextureRegion {
-        source: TextureRef::Render(scratch_id()),
+    let screen = [x, y];
+    let [atlas_x, atlas_y, _, _] = run.atlas;
+    let atlas = [atlas_x, atlas_y];
+    let copy = |source, source_origin, target, target_origin| OffscreenWork::CopyTextureRegion {
+        source: TextureRef::Render(source),
         source_element: 0,
         source_mip: 0,
-        source_origin: [x, y],
-        target: TargetRef::Render(atlas_id()),
+        source_origin,
+        target: TargetRef::Render(target),
         target_element: 0,
         target_mip: 0,
-        target_origin: [atlas[0], atlas[1]],
+        target_origin,
         extent: [width, height],
-    }
+    };
+    (
+        copy(atlas_id(), atlas, scratch_id(), screen),
+        copy(scratch_id(), screen, atlas_id(), atlas),
+    )
 }
 
 /// Each span gets the run's clip and, when the player stored its image, a main texture.

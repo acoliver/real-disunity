@@ -511,8 +511,9 @@ matching list refuses the frame and names the camera. Screen Space - Overlay spa
 frame-end globals at the frame tail, even when the canvas names an event camera.
 
 The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
-scratch pass. Scratch draws preserve the camera's targets, viewport, view and projection, and
-raster state.
+scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing
+so blending sees destination texels from earlier passes. The pass copies the results back.
+Scratch draws preserve the camera's targets, viewport, view and projection, and raster state.
 The viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
 `_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the
 bottom-first row order of render textures. A synchronous flush saves candidate list globals and

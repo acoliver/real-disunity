@@ -25,7 +25,7 @@ use super::super::super::flush::FlushOutcome;
 use super::super::super::frame::{FrameWork, Settings, adapt_snapshot};
 use super::super::super::ids;
 use super::super::super::kernels::PlayerKernels;
-use super::super::super::ui_frame::{UiFrame, atlas_id};
+use super::super::super::ui_frame::{UiFrame, atlas_id, scratch_id};
 use super::super::support::{available, snapshot, world};
 use super::{
     BLUE, GREEN, MESH, Mat4, RED, World, byte, draw_mesh, flat, host, identity_view, left_half,
@@ -353,20 +353,29 @@ fn fresh_non_overlapping_runs_share_one_scratch_pass() {
     );
     assert!(adapted.ui_error.is_none(), "{:?}", adapted.ui_error);
     let atlas_target = ids::render_texture(atlas_id());
+    let scratch_target = ids::render_texture(scratch_id());
     let records = &adapted.frame.records;
-    let copies = records
+    let copies = records.iter().filter_map(|record| match record {
+        Record::CopyTextureRegion { source, target, .. } => Some((*source, *target)),
+        _ => None,
+    });
+    let expected_copies = [(atlas_target, scratch_target); 4]
+        .into_iter()
+        .chain([(scratch_target, atlas_target); 4]);
+    assert!(
+        copies.eq(expected_copies),
+        "all four runs load and store in one batch"
+    );
+    assert_eq!(
+        adapted.report.built_by_kind["SetRenderTarget"], 2,
+        "one atlas bind and one shared scratch bind"
+    );
+    let clears: Vec<_> = records
         .iter()
-        .filter(|record| matches!(record, Record::CopyTextureRegion { target, .. } if *target == atlas_target))
-        .count();
-    let scratch_binds = records
-        .iter()
-        .filter(|record| {
-            matches!(record, Record::Clear { .. }) && record.target() != Some(atlas_target)
-        })
-        .count();
-
-    assert_eq!(copies, 4, "fresh run rectangles need only outbound copies");
-    assert_eq!(scratch_binds, 1, "all disjoint runs share one scratch pass");
+        .filter(|record| matches!(record, Record::Clear { .. }))
+        .map(Record::target)
+        .collect();
+    assert_eq!(clears, [Some(atlas_target)], "clear only the atlas, once");
 
     let atlas = flush_atlas(&frame, snapshot, &stored([]));
     for (number, run) in layers.runs.iter().enumerate() {

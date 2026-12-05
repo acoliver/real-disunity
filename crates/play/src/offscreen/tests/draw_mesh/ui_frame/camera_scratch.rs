@@ -1,3 +1,4 @@
+use worldrunner_render_program::ids::TextureId;
 use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef};
 
 use crate::offscreen::ui_frame::scratch_id;
@@ -69,40 +70,40 @@ fn camera_scratch_draw_and_copy_preserve_the_following_host_draw_state() {
         None,
     );
     assert!(adapted.ui_error.is_none(), "{:?}", adapted.ui_error);
-    let scratch_target = ids::render_texture(scratch_id());
     let records: Vec<_> = adapted
         .frame
         .records
         .iter()
         .filter(|record| {
-            matches!(record, Record::Draws(_) | Record::CopyTextureRegion { .. })
-                || matches!(record, Record::Clear { .. }) && record.target() == Some(scratch_target)
+            matches!(
+                record,
+                Record::Draws(_) | Record::CopyTextureRegion { .. } | Record::Clear { .. }
+            )
         })
         .collect();
     let [
+        Record::Clear {
+            target: host_target,
+            ..
+        },
         Record::Draws(before),
         Record::Clear {
             target: cleared,
             clear,
         },
+        load,
         Record::Draws(scratch),
-        Record::CopyTextureRegion {
-            source,
-            target,
-            source_origin,
-            target_origin,
-            extent,
-            ..
-        },
+        store,
         Record::Draws(after),
     ] = records.as_slice()
     else {
         panic!(
-            "expected one scratch clear, draw and outbound copy between the host draws; skips: {:?}",
+            "expected atlas clear and scratch load, draw and store between host draws; skips: {:?}",
             adapted.report.skipped
         );
     };
     assert_eq!(before.target.colors[0].texture, ids::render_texture(output));
+    assert_eq!(host_target.colors[0].texture, ids::render_texture(output));
     assert_eq!(after.target, before.target);
     assert_eq!(before.raster.viewport, Some(VIEWPORT));
     assert_eq!(before.raster.scissor, Some(SCISSOR));
@@ -112,15 +113,31 @@ fn camera_scratch_draw_and_copy_preserve_the_following_host_draw_state() {
         assert_ne!(scratch.values.values.get(name), Some(expected));
         assert_eq!(after.values.values.get(name), Some(expected));
     }
-    assert_eq!(cleared, &scratch.target);
+    assert_eq!(cleared.colors[0].texture, ids::render_texture(atlas_id()));
     assert_eq!(clear.color, Some([0.; 4]));
     assert_eq!((clear.depth, clear.stencil), (None, None));
     assert_eq!(scratch.raster.scissor, Some([3., 2., 2., 2.]));
     assert_eq!(scratch.raster.depth_bias.map(f32::to_bits), [0; 2]);
-    assert_eq!(*source, scratch.target.colors[0].texture);
-    assert_eq!(*target, ids::render_texture(atlas_id()));
-    assert_eq!(
-        (*source_origin, *target_origin, *extent),
-        ([3, 2], [0, 0], [2, 2])
-    );
+    let atlas_target = ids::render_texture(atlas_id());
+    let scratch_target = ids::render_texture(scratch_id());
+    assert_eq!(scratch.target.colors[0].texture, scratch_target);
+    assert_copy(load, (atlas_target, [0, 0]), (scratch_target, [3, 2]));
+    assert_copy(store, (scratch_target, [3, 2]), (atlas_target, [0, 0]));
+}
+
+fn assert_copy(record: &Record, from: (TextureId, [u32; 2]), to: (TextureId, [u32; 2])) {
+    let Record::CopyTextureRegion {
+        source,
+        target,
+        source_origin,
+        target_origin,
+        extent,
+        ..
+    } = record
+    else {
+        panic!("expected a scratch region copy");
+    };
+    assert_eq!((*source, *source_origin), from);
+    assert_eq!((*target, *target_origin), to);
+    assert_eq!(*extent, [2, 2]);
 }

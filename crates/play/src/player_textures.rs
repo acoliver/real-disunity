@@ -5,7 +5,7 @@ mod ui_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use worldrunner_disunity_runtime::DisunityHost;
+use worldrunner_disunity_runtime::{DisunityHost, StoredAssetReader};
 use worldrunner_render_plan::simulation::SpriteTextures;
 
 use crate::{

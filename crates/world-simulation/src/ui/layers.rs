@@ -52,6 +52,14 @@ pub struct UiRefused {
     pub size: [u32; 2],
 }
 
+impl UiDraw {
+    /// Whether the draw's bounds cover any pixel inside its clip rectangle and the viewport.
+    #[must_use]
+    pub fn has_visible_bounds(&self, viewport: [u32; 2]) -> bool {
+        visible_bounds(std::slice::from_ref(self), self.clip_rect, viewport).is_some()
+    }
+}
+
 impl UiPresentation {
     /// Groups the draws that a game's shader draws into runs inside `viewport` and packs them
     /// into an atlas. The atlas is the size of the viewport while the runs fit it, and grows

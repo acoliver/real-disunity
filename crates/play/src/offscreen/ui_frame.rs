@@ -40,7 +40,7 @@ const FIRST_MESH: u64 = 1 << 62;
 /// The `GraphicsFormat` of 8-bit RGBA in sRGB, the format of every screen.
 const ATLAS_FORMAT: u32 = 4;
 /// The property a UI shader samples its draw's image through.
-const MAIN_TEXTURE: &str = "_MainTex";
+pub(super) const MAIN_TEXTURE: &str = "_MainTex";
 const CLIP_RECT: &str = "_ClipRect";
 
 /// The render texture the runs are drawn into.
@@ -147,16 +147,20 @@ impl UiFrame {
     pub(super) fn scratch_work<'a>(
         &'a self,
         runs: &'a [&AtlasRun],
-    ) -> impl Iterator<Item = &'a OffscreenWork> {
+    ) -> impl Iterator<Item = (&'a OffscreenWork, Option<CanvasCamera>)> {
         run_batches(runs).into_iter().flat_map(move |batch| {
             let runs = &runs[batch];
             // Seed the blend destinations from the atlas, including any earlier batch's writes.
             runs.iter()
                 .map(|run| &run.copy_in)
                 .chain(&self.scratch_setup)
-                .chain(runs.iter().flat_map(|run| &run.draws))
-                .chain(std::iter::once(&OffscreenWork::DisableScissor))
-                .chain(runs.iter().map(|run| &run.copy_out))
+                .map(|work| (work, None))
+                .chain(
+                    runs.iter()
+                        .flat_map(|run| run.draws.iter().map(|draw| (draw, run.owner))),
+                )
+                .chain(std::iter::once((&OffscreenWork::DisableScissor, None)))
+                .chain(runs.iter().map(|run| (&run.copy_out, None)))
         })
     }
 

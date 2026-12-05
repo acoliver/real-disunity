@@ -242,6 +242,7 @@ impl<'a> Mapper<'a> {
             lists.drawn += 1;
         }
         Ok(vec![Record::Draws(Arc::new(DrawList {
+            camera_ui: None,
             raster,
             target,
             values,

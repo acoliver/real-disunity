@@ -18,7 +18,9 @@ use crate::unity::shader::{PassSelector, ResolveError};
 use super::blit_steps::{BlitStep, blit_step, copy_step};
 use super::dots::{self, DotsDraw};
 use super::error::{OffscreenError, Refusal};
-use super::frame::{Attachment, Attachments, Camera, Material, OffscreenFrame, Record, SubMesh};
+use super::frame::{
+    Attachment, Attachments, Camera, CameraUiDraw, Material, OffscreenFrame, Record, SubMesh,
+};
 use super::list_steps::{self, Loads, Written};
 use super::mips;
 use super::pass_report::{pass_report, program_probes};
@@ -86,6 +88,7 @@ pub(super) struct Globals<'a> {
 /// the globals and the target's formats.
 #[derive(Clone, Copy)]
 pub(super) struct Look<'a> {
+    pub(super) camera_ui: Option<CameraUiDraw>,
     pub(super) selector: &'a PassSelector,
     pub(super) values: &'a PropertyLayer,
     /// The values of the one draw, above its renderer's own: a list item's.
@@ -271,6 +274,7 @@ fn camera_step(
     let variant = frame.probe.variants.get(&target).copied();
     svc.constant_fragment = variant.is_some_and(|variant| variant.constant_fragment);
     let look = Look {
+        camera_ui: None,
         selector: &camera.pass,
         values: &camera.values,
         own: None,
@@ -387,6 +391,16 @@ pub(super) fn planned_draw(
     if sub.count == 0 {
         return Ok(None);
     }
+    if let Some(ui) = look.camera_ui
+        && let Some(image) = ui.image
+        && !renderer.block.textures.contains_key("_MainTex")
+    {
+        return Err(ui_binding_refusal(
+            ui,
+            material_id,
+            &format!("UI image {image} has no GPU binding for _MainTex"),
+        ));
+    }
     // A draw left out after its constants were packed leaves none of them in the frame.
     let constants_mark = svc.constants.mark();
     let planned = camera_draw(
@@ -400,7 +414,24 @@ pub(super) fn planned_draw(
     if planned.is_err() {
         svc.constants.rollback(constants_mark);
     }
+    if let Some(ui) = look.camera_ui
+        && let Err(
+            error @ (OffscreenError::MissingTexture { .. }
+            | OffscreenError::UnknownTexture(_)
+            | OffscreenError::MissingBuffer { .. }),
+        ) = &planned
+    {
+        return Err(ui_binding_refusal(ui, material_id, &error.to_string()));
+    }
     counted(svc, &spec, planned)
+}
+
+fn ui_binding_refusal(ui: CameraUiDraw, material: MaterialId, reason: &str) -> OffscreenError {
+    let (world, slot, generation) = ui.camera;
+    OffscreenError::Refused(format!(
+        "missing UI binding for camera {world}:{slot}:{generation}, canvas layer {}, material {material:?}: {reason}",
+        ui.canvas_layer
+    ))
 }
 
 /// The draw `planned` made, or `None` when it was left out for a cause the report counts: no

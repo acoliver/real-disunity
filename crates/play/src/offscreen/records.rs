@@ -2,11 +2,14 @@
 //! or is placed (a dispatch, a pixel read) or is counted as left out.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_render_program::unity::offscreen::frame::Record;
+use worldrunner_render_program::unity::offscreen::frame::{CameraUiDraw, Record};
 use worldrunner_render_program::unity::offscreen::producer::{AuthoredProducer, ColorOutput};
 use worldrunner_world_simulation::graphics::{ComputeBindings, OffscreenWork, TextureRef};
+
+use worldrunner_world_simulation::ui::presentation::CanvasCamera;
 
 use super::UiFrame;
 use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
@@ -14,6 +17,7 @@ use super::ids;
 use super::pixels::{self, Wanted};
 use super::script::kind;
 use super::ui_authoring::{UiBatch, UiSchedule};
+use super::ui_frame::MAIN_TEXTURE;
 use super::{AdaptProducerError, RequestedOutput};
 
 /// Pins one exact original work item before classifying what it could write.
@@ -88,7 +92,7 @@ impl Mapper<'_> {
         atlas.before_work(self);
         for (index, work) in self.snapshot.work.iter().enumerate() {
             let selected = selected.filter(|(ordinal, _)| *ordinal == index);
-            self.map_work(index, work, selected);
+            self.map_work(index, work, selected, None);
             atlas.at(self, index);
         }
         atlas.finish(self, self.snapshot.work.len());
@@ -102,6 +106,7 @@ impl Mapper<'_> {
         index: usize,
         work: &OffscreenWork,
         selected: Option<(usize, ColorOutput)>,
+        owner: Option<CanvasCamera>,
     ) {
         if let OffscreenWork::Dispatch { bindings, .. } = work {
             self.dispatch(index, bindings);
@@ -111,7 +116,7 @@ impl Mapper<'_> {
             self.pixel_read(index, wanted);
             return;
         }
-        let records = match self.record(index, work) {
+        let mut records = match self.record(index, work) {
             Ok(records) => records,
             Err(skip) => {
                 self.count_skipped(work, skip);
@@ -123,6 +128,27 @@ impl Mapper<'_> {
             .built_by_kind
             .entry(kind(work).to_owned())
             .or_default() += 1;
+        if let (Some(owner), OffscreenWork::DrawMesh { block, .. }) = (owner, work) {
+            let image = block.as_ref().and_then(|block| {
+                block
+                    .textures
+                    .iter()
+                    .find_map(|(name, slot)| match slot.texture {
+                        TextureRef::Asset(id) if name == MAIN_TEXTURE => Some(id),
+                        _ => None,
+                    })
+            });
+            let ui = CameraUiDraw {
+                camera: owner.camera.identity_parts(),
+                canvas_layer: owner.layer,
+                image,
+            };
+            for record in &mut records {
+                if let Record::Draws(list) = record {
+                    Arc::make_mut(list).camera_ui = Some(ui);
+                }
+            }
+        }
         self.append_records(records, selected);
     }
 

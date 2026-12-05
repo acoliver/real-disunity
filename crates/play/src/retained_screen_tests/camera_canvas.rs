@@ -18,13 +18,27 @@ fn fixture(stage: &std::path::Path, kind: &str) -> PathBuf {
     );
     let mut params = shaders::albedo_parameters();
     params.bindings[2].name = "_CanvasGrab".into();
-    let sample = shaders::no_cull(shader(
+    let mut sample = shaders::no_cull(shader(
         &[],
         &[PassSpec {
             tags: vec![],
             variants: vec![shaders::variant(&[], &sample, "fs_shifted", params)],
         }],
     ));
+    if kind == "portable-camera-canvas-binding-v1" {
+        use worldrunner_unity_serialized::shader::ShaderProperty;
+
+        sample.shader.parsed.properties.push(ShaderProperty {
+            name: "_CanvasGrab".into(),
+            description: "required grab".into(),
+            attributes: Vec::new(),
+            kind: 4,
+            flags: 0,
+            default_value: [0.; 4],
+            default_texture: String::new(),
+            texture_dimension: 2,
+        });
+    }
     let paint = camera_pass_reading(TINT, &POSITION_AND_UV);
     write_objects(
         stage,
@@ -377,6 +391,19 @@ fn retained_refusal_is_the_same_for_live_and_capture_placement() {
 #[test]
 fn retained_refusal_is_the_same_for_live_and_capture_images() {
     check_live_and_capture_refusal("portable-camera-canvas-image-v1", "missing UI image");
+}
+
+#[test]
+fn camera_canvas_image_conversion_failure_refuses_live_and_capture() {
+    check_live_and_capture_refusal(
+        "portable-camera-canvas-conversion-v1",
+        "texture conversion failed: TextureFormat 17 textures are not drawn yet",
+    );
+}
+
+#[test]
+fn camera_canvas_missing_gpu_binding_refuses_live_and_capture() {
+    check_live_and_capture_refusal("portable-camera-canvas-binding-v1", "_CanvasGrab");
 }
 
 fn check_live_and_capture_refusal(kind: &str, reason: &str) {

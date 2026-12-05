@@ -278,6 +278,7 @@ impl<'a> UiSchedule<'a> {
                 slice: -1,
             },
             None,
+            None,
         );
         if !self.cleared {
             mapper.map_work(
@@ -291,11 +292,12 @@ impl<'a> UiSchedule<'a> {
                     stencil_value: 0,
                 },
                 None,
+                None,
             );
             self.cleared = true;
         }
-        for draw in ui.scratch_work(runs) {
-            mapper.map_work(at, draw, None);
+        for (work, owner) in ui.scratch_work(runs) {
+            mapper.map_work(at, work, None, owner);
         }
         let script = &mut mapper.script;
         (script.target, script.viewport, script.camera, script.raster) = host;

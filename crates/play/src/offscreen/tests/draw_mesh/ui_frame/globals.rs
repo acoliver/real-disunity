@@ -319,6 +319,15 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
         "{:?}",
         final_batch.report.examples
     );
+    assert_blue_atlas_pixel(&mut host, &frame, final_snapshot, &assets);
+}
+
+fn assert_blue_atlas_pixel(
+    host: &mut crate::offscreen::OffscreenHost,
+    frame: &UiFrame,
+    mut final_snapshot: GraphicsSnapshot,
+    assets: &dyn Assets,
+) {
     let [width, height] = frame.atlas_size();
     final_snapshot.work.push(OffscreenWork::ReadPixels {
         request: 1,
@@ -328,7 +337,7 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
         width,
         height,
     });
-    let atlas_readback = host.flush(&final_snapshot, &assets).unwrap();
+    let atlas_readback = host.flush(&final_snapshot, assets).unwrap();
     assert_eq!(atlas_readback.pixels.len(), 1);
     let rgba = &atlas_readback.pixels[0].rgba[..4];
     assert_eq!(

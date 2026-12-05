@@ -4,7 +4,10 @@
 mod tests;
 
 use crate::{
-    PlayError, gpu_player::UiOffer, offscreen::UiFrame, player_textures::PlayerTextures,
+    PlayError,
+    gpu_player::UiOffer,
+    offscreen::UiFrame,
+    player_textures::{FIRST_PLAYER_TEXTURE, PlayerTextures},
     player_ui_materials::GameMaterials,
 };
 use std::{
@@ -78,6 +81,7 @@ impl PlayerUi {
             Some(UiTexture::Target(id)) => !self.gone.contains(&id),
             _ => true,
         });
+        clip_camera_draws(plan, screen);
         self.materials.admit(plan, &mut report);
         check_camera_images(plan, textures, player)?;
         self.available(plan, textures, player, &mut report);
@@ -97,6 +101,7 @@ impl PlayerUi {
         player: &PlayerTextures,
         mut report: impl FnMut(String),
     ) -> Result<Option<RetainedUpdate>, PlayError> {
+        clip_camera_draws(&mut plan, screen);
         self.materials.admit(&mut plan, &mut report);
         self.available(&mut plan, textures, player, &mut report);
         let layers = screen.layers(&plan);
@@ -210,10 +215,9 @@ impl PlayerUi {
     }
 
     /// Leaves out the draws that cannot be drawn now. A graphic the engine draws needs its image in
-    /// `textures`. A draw through a game's shader reads its image through the program, which also
-    /// reads scene textures and stored textures sprite conversion refused, so it is left out only
-    /// when the managed host never stored its image. Each image left out is named once, and the
-    /// draws of each game shader are counted for the report.
+    /// `textures`. A draw through a game's shader can also use scene textures from the program.
+    /// Each image left out is named once, and the draws of each game shader are counted for the
+    /// report. Camera material draws with missing images have already refused in preparation.
     fn available(
         &mut self,
         plan: &mut UiPresentation,
@@ -245,6 +249,14 @@ impl PlayerUi {
     }
 }
 
+fn clip_camera_draws(plan: &mut UiPresentation, screen: Screen) {
+    plan.draws.retain(|draw| {
+        draw.canvas_camera.is_none()
+            || draw.material.is_none()
+            || draw.has_visible_bounds(screen.size)
+    });
+}
+
 fn check_camera_images(
     plan: &UiPresentation,
     textures: &SpriteTextures,
@@ -274,5 +286,6 @@ fn image_available(
     textures: &SpriteTextures,
     player: &PlayerTextures,
 ) -> bool {
-    textures.textures.contains_key(&id) || (authored && !player.never_stored(id))
+    !player.conversion_failed(id)
+        && (textures.textures.contains_key(&id) || (authored && id < FIRST_PLAYER_TEXTURE))
 }

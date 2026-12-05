@@ -18,7 +18,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
     private int _updates;
-    internal enum Mode { Whole, Flush, Missing, Overlay, Mask, Queue, Image }
+    internal enum Mode { Whole, Flush, Missing, Overlay, Mask, Queue, Image, Conversion, Binding }
     private Mode _mode;
 
     internal static void Create(Mode mode)
@@ -82,6 +82,8 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         if (++_updates == 1) return;
         if (_updates == 3 && _mode == Mode.Image)
             _firstCanvas!.SetTexture(new Texture2D(0, 0));
+        if (_updates == 3 && _mode == Mode.Conversion)
+            _firstCanvas!.SetTexture(new Texture2D(1, 1, TextureFormat.RGBAHalf, false, true));
         var context = new ScriptableRenderContext();
         using var commands = new CommandBuffer();
         commands.SetRenderTarget(Screen);
@@ -127,7 +129,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         else
         {
             // The empty list still places the canvas and observes this pending write.
-            commands.SetGlobalTexture(Grab, _black);
+            commands.SetGlobalTexture(Grab, _mode == Mode.Binding ? RenderTargetIdentifier.Invalid : _black);
         }
         commands.SetRenderTarget(Screen);
         if (!resetBeforeDraw)

@@ -222,7 +222,8 @@ impl OffscreenError {
     pub fn is_frame_wide(&self) -> bool {
         matches!(
             self,
-            Self::ConstantsTooLarge { .. }
+            Self::Refused(_)
+                | Self::ConstantsTooLarge { .. }
                 | Self::ConstantsOverBudget { .. }
                 | Self::Program(ProgramError::DeviceLost(_))
         )

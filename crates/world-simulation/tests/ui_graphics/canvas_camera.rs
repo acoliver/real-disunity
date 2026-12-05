@@ -2,6 +2,35 @@ use super::*;
 use worldrunner_world_simulation::ui::UiLayoutRules;
 
 #[test]
+fn hidden_camera_canvas_with_invalid_pose_does_not_refuse_when_disabled() {
+    check_hidden_camera_with_invalid_pose(false, true);
+}
+
+#[test]
+fn hidden_camera_canvas_with_invalid_pose_does_not_refuse_when_inactive() {
+    check_hidden_camera_with_invalid_pose(true, false);
+}
+
+fn check_hidden_camera_with_invalid_pose(enabled: bool, active: bool) {
+    use worldrunner_world_simulation::LocalTransform;
+
+    let (mut world, camera_object, camera) = camera_canvas_fixture(enabled);
+    camera_canvas_with_graphic(&mut world, camera);
+    world.set_active(camera_object, active).unwrap();
+    world
+        .set_local_transform(
+            camera_object,
+            LocalTransform {
+                scale: glam::Vec3::new(2., 1., 1.),
+                ..LocalTransform::default()
+            },
+        )
+        .unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
 fn disabled_canvas_camera_draws_nothing() {
     let (mut world, camera_object, camera) = camera_canvas_fixture(false);
     let canvas = camera_canvas_with_graphic(&mut world, camera);

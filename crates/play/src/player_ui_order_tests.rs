@@ -87,6 +87,41 @@ fn screen(side: u32, max_texture: u32) -> Screen {
     }
 }
 
+#[test]
+fn fully_clipped_camera_draw_needs_no_image_even_in_a_visible_run() {
+    use worldrunner_world_simulation::{ComponentHandle, ui::presentation::CanvasCamera};
+
+    let material = game_material();
+    let owner = Some(CanvasCamera {
+        camera: ComponentHandle::from_identity_parts(1, 1, 1).unwrap(),
+        layer: 8,
+    });
+    let visible = UiDraw {
+        canvas_camera: owner,
+        material: Some(material),
+        ..draw(7, 1, [0, 0, 32, 32])
+    };
+    let mut clipped = material_draw(material, [40., 8., 16., 16.]);
+    clipped.canvas_camera = owner;
+    clipped.clip_rect = visible.clip_rect;
+    let mut plan = UiPresentation {
+        draws: vec![visible.clone(), clipped],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    let mut ui = PlayerUi::default();
+    ui.prepare(
+        &mut plan,
+        screen(64, 4096),
+        &SpriteTextures::default(),
+        &PlayerTextures::default(),
+        |message| panic!("{message}"),
+    )
+    .expect("the clipped draw does not require a texture");
+    assert_eq!(plan.draws, [visible]);
+    assert!(ui.frame().is_some(), "the visible draw still has an atlas");
+}
+
 /// The updates of `plan` three frames in a row on a square screen of 64 pixels whose device
 /// takes textures up to `max_texture` pixels a side.
 fn update_three_times(

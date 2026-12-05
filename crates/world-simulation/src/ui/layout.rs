@@ -387,6 +387,9 @@ impl World {
         let mut placement = self.ui_placement(object, rect, parent.map(|p| p.placement))?;
         let outer = parent.and_then(|p| p.canvas);
         let mut canvas = canvas;
+        let mut visible = self.live_object(object)?.active
+            && parent.is_none_or(|p| p.visible)
+            && canvas.is_none_or(|c| c.enabled);
         if let Some(c) = canvas.as_mut() {
             if rect.is_none() {
                 return Err(UiError::MissingLayout.into());
@@ -403,17 +406,16 @@ impl World {
                 // A screen canvas fills the screen wherever it sits in the hierarchy.
                 let factor = c.scale.factor(viewport)?;
                 placement.size = viewport.as_vec2() / factor;
-                placement.matrix =
-                    self.screen_matrix(c.mode, placement.pivot, viewport, factor, canvases)?;
+                visible = visible && self.camera_canvas_visible(c.mode)?;
+                if visible || c.mode == CanvasMode::ScreenSpaceOverlay {
+                    placement.matrix =
+                        self.screen_matrix(c.mode, placement.pivot, viewport, factor, canvases)?;
+                }
             }
         }
         // A layout group whose padding exceeds its own size gives its children negative sizes, which
         // scripts read back from the rectangle, so a negative size is kept; only non-finite values fail.
         placement.validate()?;
-        let camera_visible = match canvas {
-            Some(settings) => self.camera_canvas_visible(settings.mode)?,
-            None => true,
-        };
         Ok(Resolved {
             placement,
             canvas: canvas
@@ -422,10 +424,7 @@ impl World {
             root_canvas: parent
                 .and_then(|p| p.root_canvas)
                 .or(canvas.map(|_| object)),
-            visible: self.live_object(object)?.active
-                && parent.is_none_or(|p| p.visible)
-                && canvas.is_none_or(|c| c.enabled)
-                && camera_visible,
+            visible,
         })
     }
 

@@ -173,7 +173,7 @@ impl OverlayStage {
         self.back_buffer
             .as_mut()
             .expect("prepared back buffer")
-            .prepare_reduced(filters);
+            .prepare(filters);
     }
 
     pub(super) fn back_buffer_view(&self) -> Option<&wgpu::TextureView> {

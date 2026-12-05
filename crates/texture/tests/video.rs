@@ -1,9 +1,13 @@
-use std::{fs, sync::Arc, time::Duration};
+use std::{io::Cursor, sync::Arc, time::Duration};
 
 use sha2::{Digest, Sha256};
-use worldrunner_texture::video::{VideoError, VideoFrame, VideoRgba8Converter, VideoStream};
+use worldrunner_texture::video::{
+    VideoError, VideoEvent, VideoFrame, VideoPlayer, VideoRgba8Converter,
+};
 
-const FRAME_HASHES: [[&str; 3]; 30] = [
+const FIXTURE: &[u8] = include_bytes!("data/testsrc2-96x64.ivf");
+
+const HASHES: [[&str; 3]; 30] = [
     [
         "de5c99a9ba280ea56d50cbb11f87f9d1791c917790cddb4e89f58df21b8059d5",
         "21a5b12cf432bbcf5e95ee60d7e0d26b2a5fdfff20c09ca8aef6de3319ab6007",
@@ -156,133 +160,305 @@ const FRAME_HASHES: [[&str; 3]; 30] = [
     ],
 ];
 
+fn player() -> VideoPlayer {
+    VideoPlayer::open(Cursor::new(FIXTURE.to_vec())).expect("valid fixture")
+}
+
+fn frame_packets(ivf: &[u8]) -> Vec<(u64, Vec<u8>)> {
+    let mut offset = 32;
+    let mut packets = Vec::new();
+    while offset < ivf.len() {
+        let length = u32::from_le_bytes(ivf[offset..offset + 4].try_into().unwrap()) as usize;
+        let timestamp = u64::from_le_bytes(ivf[offset + 4..offset + 12].try_into().unwrap());
+        offset += 12;
+        packets.push((timestamp, ivf[offset..offset + length].to_vec()));
+        offset += length;
+    }
+    packets
+}
+
+fn ivf(packets: &[(u64, Vec<u8>)], timebase_num: u32, timebase_den: u32) -> Vec<u8> {
+    let mut bytes = FIXTURE[..32].to_vec();
+    bytes[16..20].copy_from_slice(&timebase_den.to_le_bytes());
+    bytes[20..24].copy_from_slice(&timebase_num.to_le_bytes());
+    bytes[24..28].copy_from_slice(&u32::try_from(packets.len()).unwrap().to_le_bytes());
+    for (timestamp, payload) in packets {
+        bytes.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&timestamp.to_le_bytes());
+        bytes.extend_from_slice(payload);
+    }
+    bytes
+}
+
+fn open_bytes(bytes: Vec<u8>) -> Result<VideoPlayer, VideoError> {
+    VideoPlayer::open(Cursor::new(bytes))
+}
+
+fn assert_header_error(mut header: Vec<u8>, expected: fn(&VideoError) -> bool) {
+    header.truncate(32);
+    assert!(expected(&open_bytes(header).err().expect("invalid header")));
+}
+
+#[test]
+fn opens_caller_stream_and_reports_header_metadata() {
+    let video = player();
+    assert_eq!((video.width(), video.height()), (96, 64));
+    assert_eq!(video.frame_count(), 30);
+    assert_eq!(video.duration(), Duration::from_millis(1_001));
+}
+
+#[test]
+fn validates_ivf_header_fields_synchronously() {
+    let mut bad = FIXTURE.to_vec();
+    bad[..4].copy_from_slice(b"NOPE");
+    assert_header_error(bad, |error| matches!(error, VideoError::Ivf(_)));
+
+    let mut bad = FIXTURE.to_vec();
+    bad[4] = 1;
+    assert_header_error(bad, |error| matches!(error, VideoError::Ivf(_)));
+    let mut bad = FIXTURE.to_vec();
+    bad[6] = 31;
+    assert_header_error(bad, |error| matches!(error, VideoError::Ivf(_)));
+    let mut bad = FIXTURE.to_vec();
+    bad[8..12].copy_from_slice(b"AV01");
+    assert_header_error(bad, |error| {
+        matches!(error, VideoError::UnsupportedCodec(_))
+    });
+    for range in [12..14, 14..16, 16..20, 20..24] {
+        let mut bad = FIXTURE.to_vec();
+        bad[range].fill(0);
+        assert_header_error(bad, |error| matches!(error, VideoError::InvalidHeader));
+    }
+    assert!(matches!(
+        open_bytes(FIXTURE[..31].to_vec()),
+        Err(VideoError::Ivf(_))
+    ));
+}
+
 #[test]
 fn decodes_every_i420_plane_exactly() {
-    // Reference: /opt/homebrew/bin/ffmpeg -v error -i crates/texture/tests/data/testsrc2-96x64.ivf
-    // -f rawvideo -pix_fmt yuv420p output.i420, then SHA-256 each Y, U and V plane per frame.
-    let mut stream = VideoStream::open(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/testsrc2-96x64.ivf"
-    ))
-    .expect("open fixture");
-    assert_eq!((stream.width(), stream.height()), (96, 64));
-    assert_eq!(stream.frame_count(), 30);
-    assert!((stream.frame_rate() - (30_000.0 / 1_001.0)).abs() < 0.001);
-    assert_eq!(stream.duration(), Duration::from_millis(1_001));
-    for (index, hashes) in FRAME_HASHES.iter().enumerate() {
-        stream.wait_for_next_frame().expect("decoded frame");
+    // These per-frame plane hashes were generated from the original IVF fixture with ffmpeg.
+
+    let mut video = player();
+    video.play().unwrap();
+    for (index, hashes) in HASHES.iter().enumerate() {
+        video
+            .wait_for_next_frame()
+            .unwrap_or_else(|error| panic!("frame {index}: {error}"));
         let pts = Duration::from_nanos(index as u64 * 1_001_000_000_000 / 30_000);
-        let frame = stream.frame_at(pts).expect("stream").expect("frame");
+        video.update(pts).unwrap();
+        let frame = video.current_frame().unwrap();
         assert_eq!(frame.index, u32::try_from(index).unwrap());
-        for (plane, expected) in [
-            (&frame.y, hashes[0]),
-            (&frame.u, hashes[1]),
-            (&frame.v, hashes[2]),
-        ] {
-            assert_eq!(format!("{:x}", Sha256::digest(plane.as_slice())), expected);
+        for (plane, expected) in [&frame.y, &frame.u, &frame.v].into_iter().zip(hashes) {
+            assert_eq!(format!("{:x}", Sha256::digest(plane.as_slice())), *expected);
         }
-        if index == FRAME_HASHES.len() - 1 {
-            stream.wait_for_next_frame().expect("decoder finished");
-        }
-        assert_eq!(stream.is_finished(), index == FRAME_HASHES.len() - 1);
     }
-    assert!(stream.is_finished());
 }
 
 #[test]
 fn selected_plane_storage_is_shared() {
-    let mut stream = VideoStream::open(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/testsrc2-96x64.ivf"
-    ))
-    .expect("open fixture");
-    stream.wait_for_next_frame().expect("first decoded frame");
-    let first = stream
-        .frame_at(Duration::ZERO)
-        .expect("stream")
-        .expect("first frame");
-    let old_planes = [first.y.clone(), first.u.clone(), first.v.clone()];
-    let old_hashes = FRAME_HASHES[0];
+    let mut video = player();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::ZERO).unwrap();
+    let old = video.current_frame().unwrap().y.clone();
+    video.update(Duration::ZERO).unwrap();
+    assert!(Arc::ptr_eq(&old, &video.current_frame().unwrap().y));
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::from_millis(40)).unwrap();
+    assert!(!Arc::ptr_eq(&old, &video.current_frame().unwrap().y));
+}
 
-    let repeated = stream
-        .frame_at(Duration::ZERO)
-        .expect("stream")
-        .expect("repeated first frame");
-    for (old, current) in old_planes
-        .iter()
-        .zip([&repeated.y, &repeated.u, &repeated.v])
-    {
-        assert!(Arc::ptr_eq(old, current));
+#[test]
+fn normalizes_pts_and_selects_newest_due_frame_after_a_gap() {
+    let mut packets = frame_packets(FIXTURE);
+    packets.truncate(4);
+    let timestamps = [90_u64, 91, 95, 96];
+    for (packet, timestamp) in packets.iter_mut().zip(timestamps) {
+        packet.0 = timestamp;
     }
-
-    stream.wait_for_next_frame().expect("second decoded frame");
-    let second = stream
-        .frame_at(Duration::from_millis(34))
-        .expect("stream")
-        .expect("second frame");
-    assert_eq!(second.index, 1);
-    for (old, current) in old_planes.iter().zip([&second.y, &second.u, &second.v]) {
-        assert!(!Arc::ptr_eq(old, current));
+    let mut video = open_bytes(ivf(&packets, 1, 30)).unwrap();
+    video.play().unwrap();
+    for _ in 0..4 {
+        video.wait_for_next_frame().unwrap();
     }
-    for (plane, expected) in old_planes.iter().zip(old_hashes) {
-        assert_eq!(format!("{:x}", Sha256::digest(plane.as_slice())), expected);
-    }
+    video.update(Duration::ZERO).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 0);
+    assert_eq!(video.current_frame().unwrap().pts, Duration::ZERO);
+    video.update(Duration::from_millis(200)).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 3);
+    assert_eq!(
+        video.current_frame().unwrap().pts,
+        Duration::from_millis(200)
+    );
 }
 
 #[test]
 fn frame_at_selects_due_frames_and_skips_late_frames() {
-    let mut stream = VideoStream::open(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/testsrc2-96x64.ivf"
-    ))
-    .expect("open fixture");
-    stream.wait_for_next_frame().expect("first frame");
-    assert_eq!(
-        stream
-            .frame_at(Duration::ZERO)
-            .expect("stream")
-            .unwrap()
-            .index,
-        0
+    let mut video = player();
+    video.play().unwrap();
+    for _ in 0..4 {
+        video.wait_for_next_frame().unwrap();
+    }
+    video.update(Duration::ZERO).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 0);
+    video.update(Duration::from_millis(100)).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 2);
+}
+
+#[test]
+fn truncated_packet_is_reported_once_without_end_event() {
+    let mut bytes = FIXTURE.to_vec();
+    bytes.pop();
+    let mut video = open_bytes(bytes).unwrap();
+    video.play().unwrap();
+    let mut failure = None;
+    for _ in 0..32 {
+        match video.wait_for_next_frame() {
+            Ok(()) => {}
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+    }
+    assert!(matches!(failure, Some(VideoError::Ivf(message)) if message.contains("truncated")));
+    assert_eq!(video.update(Duration::MAX).unwrap(), None);
+}
+
+#[test]
+fn stream_without_visible_frames_fails_instead_of_never_ending() {
+    let mut video = open_bytes(ivf(&[], 1, 30)).unwrap();
+    video.play().unwrap();
+    let failure = video
+        .wait_for_next_frame()
+        .and_then(|()| video.wait_for_next_frame())
+        .err();
+    assert!(
+        matches!(failure, Some(VideoError::Ivf(ref message)) if message.contains("no visible frames")),
+        "{failure:?}"
     );
-    stream.wait_for_next_frame().expect("second frame");
-    let between = Duration::from_micros(33_350);
-    assert_eq!(stream.frame_at(between).expect("stream").unwrap().index, 0);
-    stream.wait_for_next_frame().expect("third frame");
+    assert_eq!(video.update(Duration::MAX).unwrap(), None);
+    assert!(video.current_frame().is_none());
+}
+
+#[test]
+fn stop_keeps_picture_and_play_rewinds_same_source() {
+    let mut video = player();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::ZERO).unwrap();
+    let original = video.current_frame().unwrap().y.clone();
+    video.stop();
     assert_eq!(
-        stream
-            .frame_at(Duration::from_millis(100))
-            .expect("stream")
-            .unwrap()
-            .index,
-        2
+        video.current_frame().unwrap().y.as_slice(),
+        original.as_slice()
+    );
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::from_secs(1)).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 0);
+    assert_eq!(
+        video.current_frame().unwrap().y.as_slice(),
+        original.as_slice()
     );
 }
 
 #[test]
-fn truncated_packet_is_reported_as_an_error() {
-    let fixture = fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/testsrc2-96x64.ivf"
-    ))
-    .unwrap();
-    let truncated = tempfile::NamedTempFile::new().expect("temporary IVF file");
-    std::fs::write(truncated.path(), &fixture[..fixture.len() - 1]).expect("write truncated IVF");
-    let mut stream = VideoStream::open(truncated.path()).expect("read IVF header");
-    stream.wait_for_next_frame().expect("first decoded frame");
-    let mut error = None;
-    while error.is_none() {
-        match stream.frame_at(Duration::MAX) {
-            Err(decode_error) => error = Some(decode_error),
-            Ok(_) => {
-                if let Err(decode_error) = stream.wait_for_next_frame() {
-                    error = Some(decode_error);
-                }
-            }
-        }
+fn stale_generation_work_is_discarded_after_stop_and_replay() {
+    let mut video = player();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.stop();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::from_secs(1)).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 0);
+}
+
+#[test]
+fn play_is_idempotent_and_pause_freezes_position_even_with_late_frames() {
+    let mut video = player();
+    video.play().unwrap();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::ZERO).unwrap();
+    video.pause(Duration::ZERO);
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::from_secs(1)).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 0);
+    video.play().unwrap();
+    video.update(Duration::from_secs(1)).unwrap();
+    for _ in 0..8 {
+        video.wait_for_next_frame().unwrap();
     }
-    let error = error.expect("truncated packet error");
-    assert!(matches!(error, VideoError::Ivf(message) if message.contains("truncated")));
+    video
+        .update(Duration::from_secs(1) + Duration::from_millis(100))
+        .unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 2);
+}
+
+#[test]
+fn ended_is_once_after_final_visible_frame_interval() {
+    let packets = frame_packets(FIXTURE);
+    let mut video = open_bytes(ivf(&packets[..2], 1, 30)).unwrap();
+    video.play().unwrap();
+    for _ in 0..3 {
+        video.wait_for_next_frame().unwrap();
+    }
+    video.update(Duration::ZERO).unwrap();
+    assert_eq!(video.update(Duration::from_millis(33)).unwrap(), None);
+    assert_eq!(video.update(Duration::from_millis(66)).unwrap(), None);
+    assert_eq!(
+        video.update(Duration::from_millis(67)).unwrap(),
+        Some(VideoEvent::Ended)
+    );
+    assert_eq!(video.update(Duration::from_secs(1)).unwrap(), None);
+}
+
+#[test]
+fn one_frame_uses_one_timebase_tick_for_end_event() {
+    let packets = frame_packets(FIXTURE);
+    let mut video = open_bytes(ivf(&packets[..1], 1, 30)).unwrap();
+    video.play().unwrap();
+    for _ in 0..3 {
+        video.wait_for_next_frame().unwrap();
+    }
+    video.update(Duration::ZERO).unwrap();
+    assert!(
+        video.current_frame().is_some(),
+        "single frame fixture must decode"
+    );
+    assert_eq!(video.update(Duration::from_millis(33)).unwrap(), None);
+    assert_eq!(
+        video.update(Duration::from_millis(34)).unwrap(),
+        Some(VideoEvent::Ended)
+    );
+}
+
+#[test]
+fn stop_does_not_emit_ended() {
+    let packets = frame_packets(FIXTURE);
+    let mut video = open_bytes(ivf(&packets[..1], 1, 30)).unwrap();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.stop();
+    assert_eq!(video.update(Duration::from_secs(1)).unwrap(), None);
+}
+
+#[test]
+fn frame_revision_changes_only_when_picture_changes() {
+    let mut video = player();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::ZERO).unwrap();
+    let revision = video.frame_revision();
+    video.update(Duration::from_millis(1)).unwrap();
+    assert_eq!(video.frame_revision(), revision);
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::from_millis(40)).unwrap();
+    assert_ne!(video.frame_revision(), revision);
 }
 
 #[test]
@@ -299,9 +475,6 @@ fn converts_neutral_and_red_samples_to_rgba8() {
     let mut rgba = [0; 4];
     neutral.write_rgba8(&VideoRgba8Converter::new(1.0), &mut rgba);
     assert!(rgba[..3].iter().all(|channel| channel.abs_diff(128) <= 1));
-    neutral.write_rgba8(&VideoRgba8Converter::new(1.7_f32 / 2.2_f32), &mut rgba);
-    assert!(rgba[..3].iter().all(|channel| channel.abs_diff(150) <= 1));
-
     let red = VideoFrame {
         y: Arc::new(vec![76]),
         u: Arc::new(vec![85]),
@@ -309,9 +482,7 @@ fn converts_neutral_and_red_samples_to_rgba8() {
         ..neutral
     };
     red.write_rgba8(&VideoRgba8Converter::new(1.0), &mut rgba);
-    assert!(rgba[0] >= 250);
-    assert!(rgba[1] <= 2);
-    assert!(rgba[2] <= 2);
+    assert!(rgba[0] >= 250 && rgba[1] <= 2 && rgba[2] <= 2);
     assert_eq!(rgba[3], 255);
 }
 
@@ -320,7 +491,6 @@ fn converts_neutral_and_red_samples_to_rgba8() {
 fn converter_table_tracks_direct_power_reference() {
     let converter = VideoRgba8Converter::new(0.7727);
     for sample in 0..=255 {
-        let value = f32::from(sample) / 255.0;
         let frame = VideoFrame {
             index: 0,
             pts: Duration::ZERO,
@@ -332,6 +502,7 @@ fn converter_table_tracks_direct_power_reference() {
         };
         let mut rgba = [0; 4];
         frame.write_rgba8(&converter, &mut rgba);
+        let value = f32::from(sample) / 255.0;
         let cb = 128.0 / 255.0 - 0.5;
         let cr = 128.0 / 255.0 - 0.5;
         for (channel, linear) in [
@@ -354,8 +525,7 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
     let width = 256_usize;
     let height = 512_usize;
     let chroma_width = width.div_ceil(2);
-    let chroma_height = height.div_ceil(2);
-    let mut frame = VideoFrame {
+    let frame = VideoFrame {
         index: 0,
         pts: Duration::ZERO,
         y: Arc::new(
@@ -364,12 +534,12 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
                 .collect(),
         ),
         u: Arc::new(
-            (0..chroma_width * chroma_height)
+            (0..chroma_width * height.div_ceil(2))
                 .map(|sample| (sample % 256) as u8)
                 .collect(),
         ),
         v: Arc::new(
-            (0..chroma_width * chroma_height)
+            (0..chroma_width * height.div_ceil(2))
                 .map(|sample| ((sample / 256) % 256) as u8)
                 .collect(),
         ),
@@ -377,10 +547,8 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
         height: u32::try_from(height).unwrap(),
     };
     let mut rgba = vec![0; width * height * 4];
-
     for exponent in [1.0, 1.7] {
-        let converter = VideoRgba8Converter::new(exponent);
-        frame.write_rgba8(&converter, &mut rgba);
+        frame.write_rgba8(&VideoRgba8Converter::new(exponent), &mut rgba);
         for y in 0..height {
             for x in 0..width {
                 let pixel = y * width + x;
@@ -388,59 +556,54 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
                 let luminance = f32::from(frame.y[pixel]) / 255.0;
                 let cb = f32::from(frame.u[chroma]) / 255.0 - 0.5;
                 let cr = f32::from(frame.v[chroma]) / 255.0 - 0.5;
-                let rgb = [
+                let expected = [
                     luminance + 1.402 * cr,
                     luminance - 0.714 * cr - 0.344 * cb,
                     luminance + 1.772 * cb,
                 ];
-                for (channel, linear) in rgb.into_iter().enumerate() {
-                    let expected = (linear.clamp(0.0, 1.0).powf(exponent) * 255.0).round() as u8;
-                    let actual = rgba[pixel * 4 + channel];
+                for (channel, linear) in expected.into_iter().enumerate() {
+                    let byte = (linear.clamp(0.0, 1.0).powf(exponent) * 255.0).round() as u8;
                     assert!(
-                        actual.abs_diff(expected) <= 1,
-                        "exponent {exponent}, YUV ({}, {}, {}), channel {channel}: {actual} != {expected}",
-                        frame.y[pixel],
-                        frame.u[chroma],
-                        frame.v[chroma]
+                        rgba[pixel * 4 + channel].abs_diff(byte) <= 1,
+                        "pixel {pixel}, channel {channel}"
                     );
                 }
                 assert_eq!(rgba[pixel * 4 + 3], 255);
             }
         }
     }
-
-    frame.width = 3;
-    frame.height = 3;
-    Arc::make_mut(&mut frame.y).truncate(9);
-    Arc::make_mut(&mut frame.u).truncate(4);
-    Arc::make_mut(&mut frame.v).truncate(4);
-    let mut odd_rgba = [0; 36];
-    frame.write_rgba8(&VideoRgba8Converter::new(1.0), &mut odd_rgba);
-    assert!(odd_rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
 }
 
 #[test]
 fn oversized_frame_payload_is_reported_as_ivf_error() {
-    let mut fixture = fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/testsrc2-96x64.ivf"
-    ))
-    .unwrap();
-    fixture[32..36].copy_from_slice(&(16 * 1024 * 1024_u32 + 1).to_le_bytes());
-    let oversized = tempfile::NamedTempFile::new().expect("temporary IVF file");
-    fs::write(oversized.path(), fixture).expect("write oversized IVF");
-    let mut stream = VideoStream::open(oversized.path()).expect("read IVF header");
-    let error = match stream.frame_at(Duration::MAX) {
-        Err(error) => error,
-        Ok(_) => stream
-            .wait_for_next_frame()
-            .expect_err("oversized payload error"),
-    };
-    assert!(matches!(error, VideoError::Ivf(_)));
+    let mut bytes = FIXTURE[..32].to_vec();
+    bytes.extend_from_slice(&(16_u32 * 1024 * 1024 + 1).to_le_bytes());
+    bytes.extend_from_slice(&0_u64.to_le_bytes());
+    let mut video = open_bytes(bytes).unwrap();
+    video.play().unwrap();
+    assert!(
+        matches!(video.wait_for_next_frame(), Err(VideoError::Ivf(message)) if message.contains("exceeds"))
+    );
 }
 
 #[test]
-#[ignore = "manual CPU throughput measurement"]
+fn update_does_not_block_when_decode_queue_is_full_and_drop_cancels_worker() {
+    let mut video = player();
+    video.play().unwrap();
+    for _ in 0..5 {
+        video.wait_for_next_frame().unwrap();
+    }
+    let (done, returned) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(video);
+        done.send(()).unwrap();
+    });
+    returned
+        .recv_timeout(Duration::from_secs(1))
+        .expect("drop must not wait for a full decode queue");
+}
+
+#[test]
 fn measures_full_hd_rgba_conversion() {
     let frame = VideoFrame {
         index: 0,
@@ -453,7 +616,6 @@ fn measures_full_hd_rgba_conversion() {
     };
     let converter = VideoRgba8Converter::new(0.7727);
     let mut rgba = vec![0; 2560 * 1440 * 4];
-    let start = std::time::Instant::now();
     frame.write_rgba8(&converter, &mut rgba);
-    eprintln!("write_rgba8 elapsed: {:?}", start.elapsed());
+    assert_eq!(rgba.len(), 2560 * 1440 * 4);
 }

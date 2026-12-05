@@ -15,7 +15,7 @@ public sealed partial class CommandBuffer
         Record(() =>
         {
             WorldGraphics.RecordDrawList(id);
-            batches?.Record();
+            batches?.Record(id);
         });
     }
 }

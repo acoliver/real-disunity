@@ -80,9 +80,12 @@ or, for a prefab, the resource assets. Project plans keep using `sprite` to inde
 uses an asset index for an explicit material. An unreadable layout, unresolved
 explicit reference, extra material slot or non-Simple draw mode leaves an
 `Unsupported` component slot and names the cause in the plan differences.
-This loads the component for scripts and prefab clones; it does not add sprites
-to authored camera renderer lists. The class-212 reader is covered by synthetic
-fixtures for the supported layout.
+The loader creates a real renderer for scripts and prefab clones. Simple sprites
+with supported rectangular geometry can draw in authored Play camera lists. An
+empty material slot uses the executable `Sprites/Default` unlit pass, selected
+by lists that name `SRPDefaultUnlit` and include the transparent queue. Regenerate
+the scene, resource index and prefab plans together when updating from plans
+that marked `SpriteRenderer` unsupported.
 
 For a project with one scene holding one object, `scene` prints:
 

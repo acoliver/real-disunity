@@ -4,7 +4,8 @@ using Disunity.Native;
 namespace UnityEngine;
 
 /// <summary>A renderer with one sprite and one material. Authored camera lists use the live material
-/// and the sprite's texture. Stock 2D presentation uses the built-in lit or unlit identity.</summary>
+/// and the sprite's texture, with an unlit Sprites/Default pass when the slot is unassigned.
+/// Stock 2D presentation uses the built-in lit or unlit identity.</summary>
 public sealed class SpriteRenderer : Renderer
 {
     private DisunityMeshRenderer _other = Defaults();

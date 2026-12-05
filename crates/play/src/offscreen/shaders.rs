@@ -10,6 +10,10 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::unity::built_in::{
+    SPRITES_DEFAULT, SPRITES_DEFAULT_QUEUE, sprites_default,
+};
 use worldrunner_render_program::unity::shader::{ProgramShader, ResolveError};
 use worldrunner_unity_import::{
     PlayerError,
@@ -17,7 +21,7 @@ use worldrunner_unity_import::{
     player_shader_refs::shader_render_queue,
 };
 use worldrunner_unity_serialized::shader::Shader;
-use worldrunner_world_simulation::graphics::ShaderSource;
+use worldrunner_world_simulation::graphics::{MAIN_TEXTURE, ShaderSource, WorldShader};
 
 use super::defaults::{DefaultTexture, ShaderFill, declared, declared_fill, declared_names};
 
@@ -103,6 +107,33 @@ pub struct LoadedShader {
     pub declared_defaults: Vec<(String, String)>,
     /// What the shader declares for a material that sets no value for a property.
     pub fill: ShaderFill,
+}
+
+/// A serialized source takes precedence, even if it fails to load. Only known source-less
+/// shaders are supplied by the engine.
+pub(super) fn load_world_shader(
+    supply: &mut dyn ShaderSupply,
+    shader: &WorldShader,
+) -> Option<Result<LoadedShader, ShaderLoadError>> {
+    if let Some(source) = &shader.source {
+        return Some(supply.load(source));
+    }
+    (shader.name == SPRITES_DEFAULT).then(|| {
+        let program = sprites_default()?;
+        Ok(LoadedShader {
+            passes: program.pass_count(),
+            program,
+            queue: SPRITES_DEFAULT_QUEUE,
+            texture_defaults: vec![(MAIN_TEXTURE.into(), DefaultTexture::White)],
+            declared_defaults: vec![(MAIN_TEXTURE.into(), "white".into())],
+            fill: ShaderFill {
+                textures: vec![MAIN_TEXTURE.into()],
+                declared_textures: vec![MAIN_TEXTURE.into()],
+                values: vec![("_Color".into(), PropertyValue::Vector([1.; 4]))],
+                colours: vec!["_Color".into()],
+            },
+        })
+    })
 }
 
 impl ShaderLoader {

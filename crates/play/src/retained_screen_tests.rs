@@ -22,6 +22,8 @@ use crate::player::window_gpu;
 mod camera_stack;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
+#[path = "retained_screen_tests/world_sprite.rs"]
+mod world_sprite;
 
 fn stage_fixture(
     file: &str,

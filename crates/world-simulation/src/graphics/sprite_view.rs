@@ -5,16 +5,46 @@ use std::sync::Arc;
 use glam::{Mat4, UVec2};
 
 use super::{
-    MAIN_TEXTURE, PropertyValue, RendererMesh, RendererView, ShaderProperties, TextureRef,
-    TextureSlot, UiExtraUv, UiGeometry, UiVertex,
+    MAIN_TEXTURE, MaterialEdit, MaterialId, PropertyValue, RendererMesh, RendererView,
+    ShaderProperties, TextureRef, TextureSlot, UiExtraUv, UiGeometry, UiVertex, WorldShader,
 };
 use crate::presentation::{Sprite, SpritePlacement, SpriteRenderer};
 use crate::shadows::CASTS_NO_SHADOW;
-use crate::{ComponentSnapshot, World, WorldError};
+use crate::{ComponentHandle, World, WorldError};
+
+impl World {
+    fn default_sprite_material(&mut self) -> Result<MaterialId, WorldError> {
+        if let Some(id) = self.graphics.default_sprite_material
+            && self
+                .material(id)
+                .is_ok_and(|material| self.shader(material.shader).is_ok())
+        {
+            return Ok(id);
+        }
+        let shader = self.create_shader(WorldShader {
+            name: "Sprites/Default".into(),
+            source: None,
+        })?;
+        let id = match self.create_material(shader) {
+            Ok(id) => id,
+            Err(error) => {
+                self.destroy_shader(shader)?;
+                return Err(error);
+            }
+        };
+        self.edit_material(
+            id,
+            MaterialEdit::Property(PropertyValue::Vector("_Color".into(), [1.; 4])),
+        )?;
+        self.graphics.default_sprite_material = Some(id);
+        Ok(id)
+    }
+}
 
 pub(super) fn view(
-    world: &World,
-    component: &ComponentSnapshot,
+    world: &mut World,
+    component: ComponentHandle,
+    layer: u8,
     renderer: &SpriteRenderer,
     placement: Mat4,
 ) -> Result<RendererView, WorldError> {
@@ -30,18 +60,22 @@ pub(super) fn view(
             ..TextureSlot::default()
         },
     ))?;
+    let material = match renderer.material {
+        Some(id) => world.material(id).is_ok().then_some(id),
+        None => Some(world.default_sprite_material()?),
+    };
     Ok(RendererView {
         local_to_world: placement.to_cols_array(),
         mesh: RendererMesh::Generated {
-            component: component.handle,
+            component,
             geometry: Arc::new(geometry),
             tint: renderer.color,
             sort_origin: placement.w_axis.truncate().to_array(),
         },
-        layer: u32::from(world.object_layer(component.object)?),
+        layer: u32::from(layer),
         rendering_layer_mask: renderer.rendering_layer_mask,
         shadow_casting_mode: CASTS_NO_SHADOW,
-        materials: vec![renderer.material.filter(|id| world.material(*id).is_ok())],
+        materials: vec![material],
         render_queue: None,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,

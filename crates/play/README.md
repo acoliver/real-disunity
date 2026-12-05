@@ -322,12 +322,19 @@ A shadow list keeps it.
 Authored camera lists can draw indexed world-space CanvasRenderer geometry with the live material in slot 0. Canvas geometry uses the same camera bounds, layer and queue filters, and depth/stencil attachments as a mesh renderer. Rectangles without a rectangle parent retain their native transform. Leaves of a sorting canvas share its distance key, so leaves with otherwise equal sort keys draw in hierarchy order. It does not cast shadows. The mesh upload preserves local positions, RGBA, and both four-component UV sets. For rect clipping, the root rectangle must map to an axis-aligned rectangle in leaf XY. The adapter reports and skips a leaf whose relative clip cannot be expressed as `_ClipRect`. Authored shader uploads preserve the raw Alpha8 values of distance field atlases; stock sprite and UI textures still convert those values to coverage.
 An explicit `CanvasRenderer` main texture (stored image or render texture) binds as a per-draw `_MainTex` override. With no override, the shader reads the live material. A colour-masked world draw can still sample the explicit texture to write an alpha-shaped stencil; it needs a stencil-capable attachment shared with the later test. Screen-space canvases keep their existing presentation path, and world-space leaves are never emitted into that overlay. The managed `world-canvas.fixture` verifies this route in Play through submitted renderer lists, covering explicit colour, live material fallback, depth occlusion, local clipping, layer exclusion, screen composition and stencil.
 
-Authored camera lists draw Simple SpriteRenderers with executable slot-0 materials. Sprites use
+Authored camera lists draw Simple SpriteRenderers. Sprites use
 one indexed quad in local XY, the object's full transform, numeric sorting layer and order, and
 straight RGBA vertex tint. The sprite's texture overrides `_MainTex` for that draw only. Full
 rectangles and unrotated, unscaled rectangular atlas crops are supported. Non-Simple draws and
 unsupported atlas geometry stay out of authored lists; sprites do not cast shadows. Stock 2D
-presentation remains separate. The executable `Sprites/Default` fallback is a follow-up.
+presentation remains separate. An unassigned slot uses a shared per-world material with the
+engine's executable `Sprites/Default` pass. An explicitly assigned `Sprites/Default` also uses
+that program when no serialized source is present. The untagged pass matches `SRPDefaultUnlit`
+in the transparent queue. It multiplies the sprite texture, vertex tint and material `_Color`,
+blends with straight alpha, tests depth without writing it, and draws both faces. An explicit
+serialized source takes precedence; an unreadable source remains a reported skip. The managed
+`world-sprite.fixture` checks the raw camera target and the composed screen, including both
+materials, depth occlusion, camera and list masks, and a separate screen canvas.
 
 
 The `[gpu] renderer lists:` line of `play` counts what the culling records and renderer lists did: culling records, renderers kept by culling (inside the view volume, from the set the world made on the culling record's layer mask), renderers culled by planes, lists made, drawing lists drawn, shadow lists drawn and lists with nothing to draw, then each reason a renderer was left out of a list.

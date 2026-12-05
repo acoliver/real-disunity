@@ -6,7 +6,7 @@ pub use application::{
 };
 pub use byte_io::ByteFile;
 pub use settings::{SettingValue, Settings};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use thiserror::Error;
 use worldrunner_core_types::{SchemaVersion, WorldStateHash};
 use worldrunner_world_schema::{CURRENT_WORLD_SCHEMA, WorldDocument, canonical_world_hash};
@@ -58,20 +58,6 @@ pub enum SaveError {
     CanonicalHashMismatch,
     #[error("transaction verification failed: {0}")]
     TransactionVerification(String),
-    #[error("both primary save and backup are unavailable or invalid")]
-    RecoveryFailed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LoadSource {
-    Primary,
-    Backup,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct RecoveredWorld {
-    pub world: WorldDocument,
-    pub source: LoadSource,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,7 +111,7 @@ pub fn save_world_transactional(path: &Path, world: &WorldDocument) -> Result<()
                 "staged save canonical hash differs from source world".to_owned(),
             ));
         }
-        preserve_backup(path)
+        Ok(())
     })?;
     verify_committed_world(path, expected_hash)?;
     Ok(())
@@ -134,25 +120,6 @@ pub fn save_world_transactional(path: &Path, world: &WorldDocument) -> Result<()
 pub fn load_world(path: &Path, max_payload_bytes: usize) -> Result<WorldDocument, SaveError> {
     let bytes = read_bounded(path, max_payload_bytes, HEADER_LENGTH)?;
     decode_world(&bytes, max_payload_bytes)
-}
-
-pub fn load_world_recovering(
-    path: &Path,
-    max_payload_bytes: usize,
-) -> Result<RecoveredWorld, SaveError> {
-    if let Ok(world) = load_world(path, max_payload_bytes) {
-        return Ok(RecoveredWorld {
-            world,
-            source: LoadSource::Primary,
-        });
-    }
-    let backup = backup_path(path);
-    load_world(&backup, max_payload_bytes)
-        .map(|world| RecoveredWorld {
-            world,
-            source: LoadSource::Backup,
-        })
-        .map_err(|_| SaveError::RecoveryFailed)
 }
 
 fn encode_payload(
@@ -289,31 +256,6 @@ fn verify_committed_world(path: &Path, expected_hash: WorldStateHash) -> Result<
     Ok(())
 }
 
-fn preserve_backup(path: &Path) -> Result<(), SaveError> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let backup = backup_path(path);
-    if load_world(path, DEFAULT_MAX_PAYLOAD_BYTES).is_err() {
-        load_world(&backup, DEFAULT_MAX_PAYLOAD_BYTES)?;
-        return Ok(());
-    }
-    let bytes = read_bounded(path, DEFAULT_MAX_PAYLOAD_BYTES, HEADER_LENGTH)?;
-    ByteFile::new(DEFAULT_MAX_PAYLOAD_BYTES + HEADER_LENGTH).write(&backup, &bytes, |staged| {
-        decode_world(staged, DEFAULT_MAX_PAYLOAD_BYTES).map(|_| ())
-    })?;
-    load_world(&backup, DEFAULT_MAX_PAYLOAD_BYTES)?;
-    Ok(())
-}
-
-fn backup_path(path: &Path) -> PathBuf {
-    let mut name = path
-        .file_name()
-        .map_or_else(|| "world".into(), std::ffi::OsStr::to_os_string);
-    name.push(".bak");
-    path.with_file_name(name)
-}
-
 fn blake3_digest(bytes: &[u8]) -> [u8; DIGEST_LENGTH] {
     *blake3::hash(bytes).as_bytes()
 }
@@ -340,6 +282,7 @@ mod tests {
     use atomic_write_file::AtomicWriteFile;
     use std::fs;
     use std::io::Write;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
     use worldrunner_world_generation::{WorldGenerationRequest, generate_world};
 
@@ -545,69 +488,16 @@ mod tests {
     }
 
     #[test]
-    fn transactional_replace_preserves_previous_world_as_backup() {
+    fn transactional_replace_writes_only_the_new_world() {
         let directory = test_directory("replace");
         let path = directory.join("world.rdsave");
-        let first = world(1);
-        let second = world(2);
-        save_world_transactional(&path, &first).unwrap();
-        save_world_transactional(&path, &second).unwrap();
+        save_world_transactional(&path, &world(1)).unwrap();
+        save_world_transactional(&path, &world(2)).unwrap();
         assert_eq!(
             load_world(&path, DEFAULT_MAX_PAYLOAD_BYTES).unwrap(),
-            second
+            world(2)
         );
-        assert_eq!(
-            load_world(&backup_path(&path), DEFAULT_MAX_PAYLOAD_BYTES).unwrap(),
-            first
-        );
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn recovery_prefers_a_valid_primary() {
-        let directory = test_directory("primary-recovery");
-        let path = directory.join("world.rdsave");
-        let first = world(1);
-        let second = world(2);
-        save_world_transactional(&path, &first).unwrap();
-        save_world_transactional(&path, &second).unwrap();
-        let recovered = load_world_recovering(&path, DEFAULT_MAX_PAYLOAD_BYTES).unwrap();
-        assert_eq!(recovered.source, LoadSource::Primary);
-        assert_eq!(recovered.world, second);
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn recovery_uses_backup_when_primary_is_corrupt() {
-        let directory = test_directory("recovery");
-        let path = directory.join("world.rdsave");
-        let first = world(1);
-        let second = world(2);
-        save_world_transactional(&path, &first).unwrap();
-        save_world_transactional(&path, &second).unwrap();
-        fs::write(&path, b"corrupt").unwrap();
-        let recovered = load_world_recovering(&path, DEFAULT_MAX_PAYLOAD_BYTES).unwrap();
-        assert_eq!(recovered.source, LoadSource::Backup);
-        assert_eq!(recovered.world, first);
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn valid_backup_is_retained_when_replacing_a_corrupt_primary() {
-        let directory = test_directory("replace-corrupt");
-        let path = directory.join("world.rdsave");
-        let first = world(1);
-        let second = world(2);
-        let third = world(3);
-        save_world_transactional(&path, &first).unwrap();
-        save_world_transactional(&path, &second).unwrap();
-        fs::write(&path, b"corrupt").unwrap();
-        save_world_transactional(&path, &third).unwrap();
-        assert_eq!(load_world(&path, DEFAULT_MAX_PAYLOAD_BYTES).unwrap(), third);
-        assert_eq!(
-            load_world(&backup_path(&path), DEFAULT_MAX_PAYLOAD_BYTES).unwrap(),
-            first
-        );
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         fs::remove_dir_all(directory).unwrap();
     }
 

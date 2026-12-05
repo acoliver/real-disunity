@@ -59,9 +59,8 @@ already happened. Windows uses the dependency's replacement semantics without a
 parent-directory fsync. OS permission and read-only failures remain typed
 `SaveError::Io` values with the original `std::io::Error` and its kind.
 
-Application slots/settings keep no backup and perform no recovery fallback.
-WorldDocument APIs keep their existing format, previous-world backup validation
-and explicit `RecoveredWorld::source` (`Primary` or `Backup`). Both use `ByteFile`.
+Application slots, settings and WorldDocument saves keep no backup and perform no
+recovery fallback. All three use `ByteFile`.
 
 ## Application directories
 

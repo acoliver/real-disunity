@@ -534,18 +534,33 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         crate::presentation::fixtures::presentation(&context, crate::presentation::COLOR, size);
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
 
-    for revision in [1, 2] {
-        host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
-            revision, false,
-        ))))
+    host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
+        1, false,
+    ))))
+    .unwrap();
+    streaming
+        .publish(&context, &mut resident, &mut presentation, &mut host)
         .unwrap();
-        streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host)
+    let first_planes =
+        worldrunner_render_scene::test_support::retain_ui_overlay_snapshot(resident.scene_mut())
             .unwrap();
-        prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
-            .submit()
+    prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
+        .submit()
+        .unwrap();
+
+    host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
+        2, false,
+    ))))
+    .unwrap();
+    streaming
+        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .unwrap();
+    let _second_planes =
+        worldrunner_render_scene::test_support::retain_ui_overlay_snapshot(resident.scene_mut())
             .unwrap();
-    }
+    prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
+        .submit()
+        .unwrap();
 
     let configured_depth = presentation.scheduler.configuration().ui_depth;
     host.apply(RetainedUpdate::Ui(std::sync::Arc::new(stream_overlay(
@@ -566,13 +581,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         configured_depth
     );
 
-    context
-        .device()
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        })
-        .unwrap();
+    drop(first_planes);
     streaming
         .publish(&context, &mut resident, &mut presentation, &mut host)
         .unwrap();

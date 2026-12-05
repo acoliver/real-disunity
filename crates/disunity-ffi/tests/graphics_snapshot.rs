@@ -72,7 +72,7 @@ fn snapshot(world: u64) -> GraphicsSnapshot {
 
 fn section_tags(bytes: &[u8]) -> Vec<[u8; 4]> {
     assert_eq!(&bytes[..4], b"DGSN");
-    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 30);
+    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 31);
     let mut cursor = 12;
     let mut tags = Vec::new();
     while cursor < bytes.len() {

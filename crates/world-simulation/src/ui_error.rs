@@ -56,7 +56,7 @@ pub enum UiError {
     UnsupportedWorldClip,
     #[error("invalid viewport")]
     InvalidViewport,
-    #[error("camera must be outside a Canvas and have a nonsingular rigid transform")]
+    #[error("camera must be a live Camera outside a Canvas with a nonsingular rigid transform")]
     InvalidCamera,
     #[error("UI requires a RectTransform and Canvas ancestor")]
     MissingLayout,

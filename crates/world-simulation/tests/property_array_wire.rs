@@ -104,7 +104,7 @@ fn write_sections(parts: &[Section]) -> Vec<u8> {
         .collect::<Vec<_>>();
     [
         b"DGSN".as_slice(),
-        &30_u32.to_le_bytes(),
+        &31_u32.to_le_bytes(),
         &u32::try_from(body.len()).unwrap().to_le_bytes(),
         &body,
     ]
@@ -154,8 +154,8 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_thirty_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 30);
+fn the_version_is_thirty_one_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 31);
     for old in 4..WIRE_VERSION {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());

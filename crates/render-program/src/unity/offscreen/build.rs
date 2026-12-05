@@ -85,7 +85,7 @@ impl OffscreenState {
         Refusal,
     > {
         if !frame.taps.is_empty() {
-            return Err(OffscreenError::Unknown(
+            return Err(OffscreenError::Refused(
                 "terminal observation requires ordinary work without eager taps".into(),
             )
             .into());

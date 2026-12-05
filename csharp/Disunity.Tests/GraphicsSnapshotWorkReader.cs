@@ -3,6 +3,7 @@ using Disunity.Native;
 
 internal static unsafe partial class CommandWireReader
 {
+    private const ushort WorkSectionVersion = 2;
     private const byte SectionReference = byte.MaxValue;
 
     internal static WorkRecord[] Work(ReadOnlyMemory<byte> frame)
@@ -11,7 +12,7 @@ internal static unsafe partial class CommandWireReader
         var dependencies = ReadDependencies(envelope);
         RequireDependencies(envelope, dependencies, "DEPS");
         RequireDependencies(envelope, dependencies, "WORK");
-        var work = new Cursor(envelope.Require("WORK", 1).Payload);
+        var work = new Cursor(envelope.Require("WORK", WorkSectionVersion).Payload);
         var records = new WorkRecord[work.Count()];
         var tables = new WorkTables(envelope, dependencies);
         for (var index = 0; index < records.Length; index++)
@@ -41,14 +42,14 @@ internal static unsafe partial class CommandWireReader
 
     internal static int Count(byte[] frame, string tag, ReadOnlySpan<byte> value)
     {
-        var section = SnapshotEnvelope.Read(frame).Require(tag, 1).Payload.Span;
+        var section = SnapshotEnvelope.Read(frame).Require(tag, SectionVersion(tag)).Payload.Span;
         var count = 0;
         for (var offset = 0; offset + value.Length <= section.Length; offset++)
             if (section.Slice(offset, value.Length).SequenceEqual(value)) count++;
         return count;
     }
 
-    internal static byte[] SectionBytes(byte[] frame, string tag) => SnapshotEnvelope.Read(frame).Require(tag, 1).Payload.ToArray();
+    internal static byte[] SectionBytes(byte[] frame, string tag) => SnapshotEnvelope.Read(frame).Require(tag, SectionVersion(tag)).Payload.ToArray();
 
     private sealed class WorkTables(SnapshotEnvelope envelope, (string Owner, string Required)[] dependencies)
     {
@@ -82,7 +83,7 @@ internal static unsafe partial class CommandWireReader
 
         private Table Open(string tag)
         {
-            var section = envelope.Require(tag, 1);
+            var section = envelope.Require(tag, SectionVersion(tag));
             RequireDependencies(envelope, dependencies, tag);
             return new Table(tag, new Cursor(section.Payload));
         }
@@ -194,11 +195,13 @@ internal static unsafe partial class CommandWireReader
                 if (source != tag || !visited.Add(required)) continue;
                 if (required is not ("WORK" or "LIST" or "BATC" or "BLST" or "BLYR" or "BSPL" or "BFLG" or "DEPS"))
                     throw SectionError(SnapshotSectionError.UnsupportedRequiredSection, required, $"section {tag} requires unsupported section {required}");
-                envelope.Require(required, 1);
+                envelope.Require(required, SectionVersion(required));
                 pending.Push(required);
             }
         }
     }
+
+    private static ushort SectionVersion(string tag) => tag == "WORK" ? WorkSectionVersion : (ushort)1;
 
     private static SnapshotSectionException SectionError(SnapshotSectionError kind, string tag, string message) =>
         new(kind, tag, 0, message);

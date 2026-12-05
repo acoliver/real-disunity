@@ -31,7 +31,7 @@ internal sealed class SnapshotSection(string tag, ushort version, ReadOnlyMemory
 
 internal sealed class SnapshotEnvelope
 {
-    internal const uint FramingVersion = 30;
+    internal const uint FramingVersion = 31;
     private const int HeaderBytes = 12;
     private const int SectionHeaderBytes = 10;
     private readonly Dictionary<string, SnapshotSection> _sections;

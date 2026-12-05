@@ -21,7 +21,7 @@ use graphics_world::{
 
 use worldrunner_world_simulation::graphics::GeneratedColour;
 
-const FRAME_VERSION: u32 = 30;
+const FRAME_VERSION: u32 = 31;
 const SECTION_HEADER_BYTES: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,7 +397,9 @@ fn floats_keep_their_bits_including_negative_zero_and_nan_payloads() {
 #[test]
 fn an_empty_snapshot_round_trips() {
     let empty = GraphicsSnapshot::default();
-    assert_eq!(decode(&encode(&empty).unwrap()).unwrap(), empty);
+    let bytes = encode(&empty).unwrap();
+    assert_eq!(&bytes[..8], b"DGSN\x1f\0\0\0");
+    assert_eq!(decode(&bytes).unwrap(), empty);
 }
 
 #[test]
@@ -449,7 +451,7 @@ fn another_marker_or_version_is_refused_by_name() {
     let mut marker = bytes.clone();
     marker[0] = b'X';
     assert_eq!(decode(&marker), Err(WireError::BadMarker));
-    for version in [0, FRAME_VERSION + 1, u32::MAX] {
+    for version in [0, 28, 29, 30, FRAME_VERSION + 1, u32::MAX] {
         let mut other = bytes.clone();
         other[4..8].copy_from_slice(&version.to_le_bytes());
         assert_eq!(decode(&other), Err(WireError::UnknownVersion(version)));
@@ -664,34 +666,36 @@ fn missing_and_unsupported_required_sections_are_rejected() {
         Err(WireError::MissingSection { tag: *b"GLOB" }),
         "GLOB is required even when empty"
     );
-    let changed = frame(
-        &parts
-            .iter()
-            .map(|part| {
-                section(
-                    part.tag,
-                    if part.tag == *b"WORK" {
-                        2
-                    } else {
-                        part.version
-                    },
-                    &part.payload,
-                )
-            })
-            .collect::<Vec<_>>(),
-    );
-    assert_eq!(
-        decode(&changed),
-        Err(WireError::UnsupportedSectionVersion {
-            tag: *b"WORK",
-            found: 2,
-            supported: 1
-        }),
-        "a required section has its own version"
-    );
+    for version in [1, 3] {
+        let changed = frame(
+            &parts
+                .iter()
+                .map(|part| {
+                    section(
+                        part.tag,
+                        if part.tag == *b"WORK" {
+                            version
+                        } else {
+                            part.version
+                        },
+                        &part.payload,
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            decode(&changed),
+            Err(WireError::UnsupportedSectionVersion {
+                tag: *b"WORK",
+                found: version,
+                supported: 2
+            }),
+            "a required section has its own version"
+        );
+    }
     let duplicate = frame(&[
-        section(*b"WORK", 1, &[0, 0, 0, 0]),
-        section(*b"WORK", 1, &[0, 0, 0, 0]),
+        section(*b"WORK", 2, &[0, 0, 0, 0]),
+        section(*b"WORK", 2, &[0, 0, 0, 0]),
     ]);
     assert_eq!(
         decode(&duplicate),
@@ -922,4 +926,13 @@ fn referenced_batch_columns_are_required() {
             Err(WireError::MissingSection { tag: required })
         );
     }
+}
+
+#[test]
+fn removed_camera_ui_opcode_is_refused() {
+    let payload = [1, 0, 0, 0, 24];
+    assert_eq!(
+        decode(&with_section(*b"WORK", &payload)),
+        Err(WireError::UnknownTag(24))
+    );
 }

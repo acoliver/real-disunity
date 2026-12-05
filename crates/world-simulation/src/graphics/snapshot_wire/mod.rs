@@ -22,7 +22,7 @@ use super::{GraphicsSnapshot, OffscreenWork};
 use codec::{Reader, Wire, Writer};
 
 /// Version of the packed frame envelope. Payload versions belong to each section.
-pub const WIRE_VERSION: u32 = 30;
+pub const WIRE_VERSION: u32 = 31;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

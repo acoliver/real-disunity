@@ -71,7 +71,7 @@ pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPla
                 append_tiles(&mut result.quads, map, matrix, &lighting);
             }
             ComponentDesc::Camera(camera)
-                if selected.is_some_and(|(object, _)| object == component.object) =>
+                if selected.is_some_and(|(camera, _)| camera.handle == component.handle) =>
             {
                 result.clear = camera.clear_color()?;
                 let state =
@@ -103,8 +103,14 @@ pub(crate) fn view_basis() -> Mat4 {
 pub(crate) fn selected_camera<'a>(
     world: &World,
     components: impl IntoIterator<Item = &'a crate::world::ComponentSnapshot>,
-) -> Result<Option<(crate::ObjectHandle, crate::presentation::Camera)>, WorldError> {
-    let mut selected: Option<(crate::ObjectHandle, crate::presentation::Camera)> = None;
+) -> Result<
+    Option<(
+        &'a crate::world::ComponentSnapshot,
+        crate::presentation::Camera,
+    )>,
+    WorldError,
+> {
+    let mut selected = None;
     for component in components {
         let ComponentDesc::Camera(camera) = component.desc else {
             continue;
@@ -115,7 +121,7 @@ pub(crate) fn selected_camera<'a>(
             && selected.is_none_or(|(_, best)| camera.outranks(best))
             && world.active_in_hierarchy(component.object)?
         {
-            selected = Some((component.object, camera));
+            selected = Some((component, camera));
         }
     }
     Ok(selected)

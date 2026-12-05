@@ -52,28 +52,28 @@ internal static class GraphicsSnapshotSectionTests
     private static void RejectsMissingRequiredSection()
     {
         var envelope = SnapshotEnvelope.Read(Frame(Section("TEST", 1, [])));
-        var error = Expect.Catch<SnapshotSectionException>(() => envelope.Require("WORK", 1), "missing required section");
+        var error = Expect.Catch<SnapshotSectionException>(() => envelope.Require("WORK", 2), "missing required section");
         Require(error.Kind == SnapshotSectionError.MissingSection && error.Tag == "WORK", "missing section error identifies its tag");
     }
 
     private static void RejectsUnsupportedRequiredVersion()
     {
-        var envelope = SnapshotEnvelope.Read(Frame(Section("WORK", 2, [])));
-        var error = Expect.Catch<SnapshotSectionException>(() => envelope.Require("WORK", 1), "unsupported required version");
-        Require(error.Kind == SnapshotSectionError.UnsupportedSectionVersion && error.Tag == "WORK" && error.FoundVersion == 2,
+        var envelope = SnapshotEnvelope.Read(Frame(Section("WORK", 3, [])));
+        var error = Expect.Catch<SnapshotSectionException>(() => envelope.Require("WORK", 2), "unsupported required version");
+        Require(error.Kind == SnapshotSectionError.UnsupportedSectionVersion && error.Tag == "WORK" && error.FoundVersion == 3,
             "unsupported version error carries the section and version");
     }
 
     private static void RejectsDuplicateSections()
     {
         var error = Expect.Catch<SnapshotSectionException>(
-            () => SnapshotEnvelope.Read(Frame(Section("WORK", 1, []), Section("WORK", 1, []))), "duplicate tags");
+            () => SnapshotEnvelope.Read(Frame(Section("WORK", 2, []), Section("WORK", 2, []))), "duplicate tags");
         Require(error.Kind == SnapshotSectionError.DuplicateSection && error.Tag == "WORK", "duplicate error identifies its tag");
     }
 
     private static void RejectsTruncatedAndOverflowingSections()
     {
-        var complete = Frame(Section("WORK", 1, [7]));
+        var complete = Frame(Section("WORK", 2, [7]));
         var truncated = complete[..^1];
         AssertFrameError(truncated, SnapshotSectionError.TruncatedFrame, "truncated payload");
         var overflow = complete.ToArray();

@@ -10,6 +10,7 @@ use worldrunner_render_plan::simulation::SpriteTextures;
 
 use crate::{
     PlayError,
+    offscreen::{stored_texture, texture_of},
     textures::{BlockPath, player_scene_texture},
 };
 
@@ -26,6 +27,8 @@ pub struct PlayerTextures {
     generations: BTreeMap<u64, u64>,
     reported: BTreeSet<u64>,
     failures: BTreeMap<u64, String>,
+    /// Stored images the offscreen source builder accepts without a sprite texture.
+    offscreen_images: BTreeSet<u64>,
     /// The textures converted again since [`PlayerTextures::take_changed`] last ran.
     changed: BTreeSet<u64>,
 }
@@ -44,6 +47,11 @@ impl PlayerTextures {
     /// path can read.
     pub(crate) fn never_stored(&self, identity: u64) -> bool {
         identity >= FIRST_PLAYER_TEXTURE && !self.failures.contains_key(&identity)
+    }
+
+    /// Whether an authored camera draw can source this image without a converted sprite.
+    pub(crate) fn has_offscreen_image(&self, identity: u64) -> bool {
+        identity < FIRST_PLAYER_TEXTURE || self.offscreen_images.contains(&identity)
     }
 
     pub(crate) fn unavailable_reason(&self, identity: u64) -> String {
@@ -84,13 +92,14 @@ impl PlayerTextures {
         Ok(())
     }
 
-    fn convert(
+    pub(crate) fn convert(
         &mut self,
         identity: u64,
         stored: &worldrunner_disunity_runtime::PlayerTexture,
         textures: &mut SpriteTextures,
     ) {
         self.generations.insert(identity, stored.generation);
+        self.offscreen_images.remove(&identity);
         match player_scene_texture(stored, BLOCK_PATH) {
             Ok(scene) => {
                 self.failures.remove(&identity);
@@ -98,6 +107,12 @@ impl PlayerTextures {
                 self.changed.insert(identity);
             }
             Err(error) => {
+                // Check source conversion once per generation. GPU binding is checked at the draw.
+                if let Some(id) = stored_texture(identity)
+                    && texture_of(id, stored, None, true).is_ok()
+                {
+                    self.offscreen_images.insert(identity);
+                }
                 self.failures.insert(identity, error.to_string());
                 textures.textures.remove(&identity);
                 if self.reported.insert(identity) {

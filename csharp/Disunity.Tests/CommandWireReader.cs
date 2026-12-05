@@ -37,8 +37,7 @@ internal sealed class WorkRecord
 }
 
 /// <summary>Reads the frame's offscreen work from the graphics snapshot, the way a host takes it, and describes each record as one
-/// line of text. The work list is the first field of the snapshot body, so this reads the header and that list and leaves the
-/// rest of the snapshot alone.</summary>
+/// line of text. The reader consumes WORK and its required sections and skips unrelated payloads.</summary>
 internal static partial class CommandWireReader
 {
     /// <summary>Drains the world's offscreen work as one line per record, in call order. A drain also forgets the global writes the

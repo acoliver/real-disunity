@@ -122,12 +122,12 @@ mod merge_proof {
         let body = [left, right].concat();
         let bytes = [
             b"DGSN".as_slice(),
-            &30_u32.to_le_bytes(),
+            &crate::WIRE_VERSION.to_le_bytes(),
             &u32::try_from(body.len()).unwrap().to_le_bytes(),
             &body,
         ]
         .concat();
-        let result = crate::frame::Frame::parse(&bytes, 30);
+        let result = crate::frame::Frame::parse(&bytes, crate::WIRE_VERSION);
         if crate::sections::alpha::TAG == crate::sections::beta::TAG {
             assert!(
                 matches!(result, Err(crate::WireError::DuplicateSection { tag }) if tag == crate::sections::alpha::TAG)

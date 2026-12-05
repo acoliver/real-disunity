@@ -1,6 +1,6 @@
 use super::{WireError, frame::Frame};
 
-const VERSION: u32 = 30;
+const VERSION: u32 = 31;
 const WORK: [u8; 4] = *b"WORK";
 const GLOB: [u8; 4] = *b"GLOB";
 

@@ -374,6 +374,12 @@ if (args is ["screen-identity"])
     ScreenTests.Run();
     return;
 }
+if (args is ["player-scene-sprites", var nativeLibrary])
+{
+    DisunityHost.ConfigureNativeLibrary(nativeLibrary);
+    PlayerSceneSpriteTests.Run();
+    return;
+}
 if (args.Length != 1) { throw new ArgumentException("explicit native library path required"); }
 DisunityHost.ConfigureNativeLibrary(args[0]);
 AbiRevisionTests.RunAgainstNative();

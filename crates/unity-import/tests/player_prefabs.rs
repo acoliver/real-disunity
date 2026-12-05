@@ -13,17 +13,28 @@ use worldrunner_unity_serialized::{
     write::{FileContents, ObjectData, ObjectWriter},
 };
 
+#[path = "support/sprite_bytes.rs"]
+mod sprite_bytes;
+#[path = "support/sprite_renderer_bytes.rs"]
+mod sprite_renderer_bytes;
+use sprite_bytes::{Pixels, sprite, texture};
+use sprite_renderer_bytes::{material, sprite_renderer};
+
 fn ptr(file_id: i32, path_id: i64) -> PPtr {
     PPtr { file_id, path_id }
 }
 
-const TYPES: [ClassId; 6] = [
+const TYPES: [ClassId; 10] = [
     ClassId::RESOURCE_MANAGER,
     ClassId::GAME_OBJECT,
     ClassId::TRANSFORM,
     ClassId::MONO_BEHAVIOUR,
     ClassId::MONO_SCRIPT,
     ClassId::TEXT_ASSET,
+    ClassId::SPRITE_RENDERER,
+    ClassId::SPRITE,
+    ClassId::TEXTURE_2D,
+    ClassId::MATERIAL,
 ];
 
 fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
@@ -81,10 +92,10 @@ const CONTAINER: [(&str, i64); 5] = [
     ("config/main", 20),
 ];
 
-fn resource_manager() -> Vec<u8> {
+fn resource_manager(entries: &[(&str, i64)]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.i32(i32::try_from(CONTAINER.len()).unwrap());
-    for (path, id) in CONTAINER {
+    w.i32(i32::try_from(entries.len()).unwrap());
+    for &(path, id) in entries {
         w.string(path).unwrap().pptr(ptr(1, id));
     }
     w.i32(0);
@@ -228,7 +239,11 @@ fn planned() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        vec![object(
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(&CONTAINER),
+        )],
         &["resources.assets"],
     );
     write_file(dir.path(), "resources.assets", objects(), &[]);
@@ -361,4 +376,193 @@ fn a_prefab_that_does_not_plan_keeps_its_error_and_the_rest_still_plan() {
         "{:?}",
         plan.differences
     );
+}
+
+fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        vec![object(
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(&[("prefabs/crest", 10)]),
+        )],
+        &["resources.assets"],
+    );
+    let mut all = vec![
+        object(
+            10,
+            ClassId::GAME_OBJECT,
+            game_object("Crest", &[ptr(0, 11), ptr(0, 14)]),
+        ),
+        object(
+            11,
+            ClassId::TRANSFORM,
+            transform(10, ptr(0, 0), &[ptr(0, 13)]),
+        ),
+        object(13, ClassId::TRANSFORM, transform(12, ptr(0, 11), &[])),
+        object(
+            14,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(10, 16, "", &[ptr(0, 15)]),
+        ),
+        object(16, ClassId::MONO_SCRIPT, script("Crest")),
+        object(20, ClassId::SPRITE, sprite("crest", 21, false)),
+        object(
+            21,
+            ClassId::TEXTURE_2D,
+            texture("crest sheet", 1, 2, &Pixels::Streamed("pixels.resS", 0, 16)),
+        ),
+        object(22, ClassId::MATERIAL, material()),
+        object(
+            23,
+            ClassId::TEXTURE_2D,
+            texture("unused", 1, 2, &Pixels::Inline(&[0; 16])),
+        ),
+    ];
+    let mut slots = vec![ptr(0, 13)];
+    slots.extend(components.iter().map(|c| ptr(0, c.path_id)));
+    all.push(object(
+        12,
+        ClassId::GAME_OBJECT,
+        game_object("Leaf", &slots),
+    ));
+    all.extend(components);
+    write_file(dir.path(), "resources.assets", all, &[]);
+    std::fs::write(dir.path().join("pixels.resS"), [0_u8; 16]).unwrap();
+    let layouts = ScriptLayouts::new(vec![ScriptType {
+        key: "Example.Game:Example.Crest".into(),
+        value_type: false,
+        fields: vec![ScriptField {
+            name: "leaf".into(),
+            ty: FieldType::Object("UnityEngine.SpriteRenderer".into()),
+        }],
+    }]);
+    let plan = plan_player_resources(dir.path(), &layouts, &dir.path().join("out")).unwrap();
+    (
+        read_plan(&dir, "prefabs/0.json"),
+        serde_json::to_value(plan).unwrap(),
+    )
+}
+
+#[test]
+fn prefab_sprite_renderer_plans_its_resources_and_keeps_its_component_slot() {
+    let (scene, resources) = sprite_prefab(vec![object(
+        15,
+        ClassId::SPRITE_RENDERER,
+        sprite_renderer(12, ptr(0, 20), &[ptr(0, 22)], 0),
+    )]);
+    let leaf = &scene["objects"][1];
+    let renderer = &leaf["components"][0];
+    let assets = resources["assets"].as_array().unwrap();
+    assert_eq!(
+        renderer["type"],
+        "SpriteRenderer",
+        "class 212 planned as {renderer}; planned resource names: {:?}; differences: {}",
+        assets.iter().map(|a| &a["name"]).collect::<Vec<_>>(),
+        resources["differences"]
+    );
+    assert_eq!(leaf["parent"], 0);
+    assert_eq!(
+        scene["objects"][0]["components"][0]["fields"]["leaf"],
+        json!({"$component": [1, 0]})
+    );
+    assert_eq!(scene["sprites"], json!([]));
+    assert_eq!(scene["assets"], json!([]));
+    let asset = |i: &Json| &assets[usize::try_from(i.as_u64().unwrap()).unwrap()];
+    let sprite = asset(&renderer["sprite_asset"]);
+    assert_eq!(sprite["type"], "Sprite");
+    assert_eq!(sprite["name"], "crest");
+    assert_eq!(asset(&sprite["texture"]["$asset"])["name"], "crest sheet");
+    assert_eq!(asset(&renderer["material"])["name"], "Crest Ink");
+    assert_eq!(renderer["enabled"], false);
+    assert_eq!(renderer["color"], json!([0.25, 0.5, 0.75, 1.0]));
+    assert_eq!(
+        (&renderer["flip_x"], &renderer["flip_y"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(renderer["sorting_layer_id"], -123);
+    assert_eq!(renderer["sorting_order"], 7);
+    assert_eq!(renderer["rendering_layer_mask"], 0xF0F0);
+    assert!(renderer["sprite"].is_null());
+}
+
+#[test]
+fn null_sprite_and_empty_or_null_material_slot_keep_a_renderer() {
+    let null = ptr(0, 0);
+    let (scene, resources) = sprite_prefab(vec![
+        object(
+            15,
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer(12, null, &[], 0),
+        ),
+        object(
+            17,
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer(12, null, &[null], 0),
+        ),
+    ]);
+    for renderer in scene["objects"][1]["components"].as_array().unwrap() {
+        assert_eq!(renderer["type"], "SpriteRenderer", "{renderer}");
+        assert!(renderer["sprite_asset"].is_null());
+        assert_eq!(renderer["material"], "SpritesDefault");
+    }
+    assert_eq!(resources["assets"].as_array().unwrap().len(), 1);
+    assert_eq!(resources["differences"], json!([]));
+}
+
+#[test]
+fn unsupported_sprite_renderers_name_the_problem_and_keep_their_slots() {
+    let sprite = ptr(0, 20);
+    let null = ptr(0, 0);
+    let mut truncated = sprite_renderer(12, sprite, &[], 0);
+    truncated.pop();
+    let (scene, resources) = sprite_prefab(vec![
+        object(
+            15,
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer(12, sprite, &[], 1),
+        ),
+        object(
+            17,
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer(12, sprite, &[ptr(0, 999)], 0),
+        ),
+        object(
+            18,
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer(12, ptr(0, 998), &[], 0),
+        ),
+        object(
+            19,
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer(12, sprite, &[null, ptr(0, 22)], 0),
+        ),
+        object(24, ClassId::SPRITE_RENDERER, truncated),
+    ]);
+    let components = scene["objects"][1]["components"].as_array().unwrap();
+    assert_eq!(components.len(), 5);
+    for renderer in components {
+        assert_eq!(
+            *renderer,
+            json!({"type": "Unsupported", "class": "SpriteRenderer"})
+        );
+    }
+    let differences = resources["differences"].as_array().unwrap();
+    for reason in [
+        "draw mode 1",
+        "material slot 0",
+        "sprite references object 998",
+        "2 material slots",
+        "truncated",
+    ] {
+        assert!(
+            differences.iter().any(|d| {
+                let text = d.as_str().unwrap();
+                text.contains("Leaf: SpriteRenderer") && text.contains(reason)
+            }),
+            "missing {reason}: {differences:?}"
+        );
+    }
 }

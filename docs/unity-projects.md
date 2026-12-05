@@ -70,6 +70,20 @@ Exact byte consumption detects size differences, but does not establish compatib
 with other Unity versions or layouts of the same size. These commands inspect content;
 they do not instantiate or run the player.
 
+### Built-player sprite renderers
+
+Built-player scenes and resource prefabs plan Simple `SpriteRenderer` components
+with their enabled state, tint, flips, sorting layer and order, and rendering
+layer mask. The component's `sprite_asset` indexes a `Sprite` in the scene assets
+or, for a prefab, the resource assets. Project plans keep using `sprite` to index
+`sprites`. A renderer uses `SpritesDefault` when its material slot is empty, and
+uses an asset index for an explicit material. An unreadable layout, unresolved
+explicit reference, extra material slot or non-Simple draw mode leaves an
+`Unsupported` component slot and names the cause in the plan differences.
+This loads the component for scripts and prefab clones; it does not add sprites
+to authored camera renderer lists. The class-212 reader is covered by synthetic
+fixtures for the supported layout.
+
 For a project with one scene holding one object, `scene` prints:
 
 ```text

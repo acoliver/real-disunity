@@ -47,10 +47,13 @@ internal static class HierarchyMessages
 
     private static void Send(GameObject target, string message)
     {
-        if (target.IsDestroyed || !target.activeInHierarchy) return;
+        // A move can deactivate the subtree; its scripts still need the new ancestry during the move.
+        var requiresActive = message == ChildrenChanged;
+        if (target.IsDestroyed || (requiresActive && !target.activeInHierarchy)) return;
         foreach (var script in target.GetComponents<MonoBehaviour>())
         {
-            if (script.Life != ComponentLife.Alive || script.Destroyed || !script.isActiveAndEnabled) continue;
+            if (script.Life != ComponentLife.Alive || script.Destroyed) continue;
+            if (!(requiresActive ? script.isActiveAndEnabled : script.enabled)) continue;
             if (!ScriptMessages.Defines(script.GetType(), message)) continue;
             ScriptMessages.Invoke(script, message);
         }

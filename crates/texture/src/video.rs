@@ -604,6 +604,11 @@ fn decode_ivf(
                 .map_err(|_| VideoError::WorkerStopped)?;
         }
     }
+    // A stream that never shows a picture has no final dwell to end on, so it would
+    // otherwise play forever without an `Ended` event.
+    if previous_visible_pts.is_none() {
+        return Err(VideoError::Ivf("stream has no visible frames".to_owned()));
+    }
     Ok((
         previous_visible_pts,
         final_interval.unwrap_or(pts_duration(1, num, den)?),

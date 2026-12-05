@@ -327,6 +327,22 @@ fn truncated_packet_is_reported_once_without_end_event() {
 }
 
 #[test]
+fn stream_without_visible_frames_fails_instead_of_never_ending() {
+    let mut video = open_bytes(ivf(&[], 1, 30)).unwrap();
+    video.play().unwrap();
+    let failure = video
+        .wait_for_next_frame()
+        .and_then(|()| video.wait_for_next_frame())
+        .err();
+    assert!(
+        matches!(failure, Some(VideoError::Ivf(ref message)) if message.contains("no visible frames")),
+        "{failure:?}"
+    );
+    assert_eq!(video.update(Duration::MAX).unwrap(), None);
+    assert!(video.current_frame().is_none());
+}
+
+#[test]
 fn stop_keeps_picture_and_play_rewinds_same_source() {
     let mut video = player();
     video.play().unwrap();

@@ -91,8 +91,10 @@ pub(super) fn resolve(
     apply_impulse(motions, collider_b.owner, rb, normal * impulse);
     friction_impulse(
         motions,
-        (collider_a.owner, collider_b.owner),
-        (ra, rb),
+        collider_a.owner,
+        collider_b.owner,
+        ra,
+        rb,
         normal,
         material.friction() * impulse,
     );
@@ -123,16 +125,16 @@ fn correct_positions(colliders: &[Collider], motions: &mut Motions, impact: Impa
 }
 fn friction_impulse(
     m: &mut Motions,
-    owners: (ObjectHandle, ObjectHandle),
-    arms: (Vec2, Vec2),
+    a: ObjectHandle,
+    b: ObjectHandle,
+    ra: Vec2,
+    rb: Vec2,
     normal: Vec2,
     limit: f32,
 ) {
     if limit == 0.0 {
         return;
     }
-    let (a, b) = owners;
-    let (ra, rb) = arms;
     let tangent = normal.perp();
     let denominator = effective_mass(m, a, ra, tangent) + effective_mass(m, b, rb, tangent);
     if denominator <= 0.0 {

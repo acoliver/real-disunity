@@ -296,6 +296,15 @@ pub struct ComputeAdapter {
     kernels: BTreeMap<(ComputeShaderId, u32), Held>,
 }
 
+/// The inputs for one compute dispatch.
+#[derive(Clone, Copy)]
+pub struct ComputeDispatch<'a> {
+    pub shader: ComputeShaderId,
+    pub kernel: u32,
+    pub groups: [u32; 3],
+    pub bindings: &'a ComputeBindings,
+}
+
 /// A dispatch ready to record.
 pub struct Prepared {
     kernel: Rc<Kernel>,
@@ -734,13 +743,19 @@ impl ComputeAdapter {
     /// on the GPU.
     pub fn prepare(
         &mut self,
-        (runtime, state): (&mut ProgramRuntime, &OffscreenState),
+        runtime: &mut ProgramRuntime,
+        state: &OffscreenState,
         snapshot: &GraphicsSnapshot,
         buffers: &mut GpuBuffers,
-        dispatch: (ComputeShaderId, u32, [u32; 3], &ComputeBindings),
+        dispatch: ComputeDispatch<'_>,
         trace: &mut DispatchTrace,
     ) -> Result<Prepared, String> {
-        let (id, index, groups, bindings) = dispatch;
+        let ComputeDispatch {
+            shader: id,
+            kernel: index,
+            groups,
+            bindings,
+        } = dispatch;
         trace.groups = groups;
         trace.constants = constant_values(bindings);
         trace.textures_set = bindings

@@ -38,7 +38,7 @@ use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, 
 
 use super::adapter::{BuiltOperations, OffscreenAdapter, Settling, build, build_terminal};
 use super::assets::Assets;
-use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared};
+use super::compute::{ComputeAdapter, ComputeDispatch, DispatchTrace, GpuBuffers, Prepared};
 use super::frame::{Adapted, ProducerSelection, Reclaimed, Report, is_test_render};
 use super::ids;
 use super::pass_notes;
@@ -766,10 +766,16 @@ impl OffscreenHost {
         };
         let mut trace = DispatchTrace::default();
         let prepared = self.compute.prepare(
-            (&mut self.runtime, &self.state),
+            &mut self.runtime,
+            &self.state,
             snapshot,
             buffers,
-            (*shader, *kernel, *groups, bindings),
+            ComputeDispatch {
+                shader: *shader,
+                kernel: *kernel,
+                groups: *groups,
+                bindings,
+            },
             &mut trace,
         );
         for texture in &mut trace.textures {

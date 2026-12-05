@@ -178,7 +178,9 @@ pub(super) fn draws(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
     look: &Look<'_>,
-    ids: (MaterialId, RendererId, usize),
+    material: MaterialId,
+    renderer: RendererId,
+    slot: usize,
     batch: &DotsBatch,
 ) -> Result<Vec<CameraDraw>, OffscreenError> {
     let mut draws = Vec::new();
@@ -189,7 +191,7 @@ pub(super) fn draws(
             dots: Some(dots),
             ..*look
         };
-        let Some(mut draw) = planned_draw(svc, frame, &look, ids)? else {
+        let Some(mut draw) = planned_draw(svc, frame, &look, (material, renderer, slot))? else {
             break;
         };
         let taken = dots.indexes(block_capacity(&draw.plan.entry)?).len();

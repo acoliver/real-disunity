@@ -364,7 +364,8 @@ impl Scheduler {
         thread: Thread,
         clock: usize,
         parking: Parking,
-        game: (i64, String),
+        flags: i64,
+        source: String,
     ) -> Result<(), String> {
         if self.is_running_thread(&thread) {
             return Err("a running thread cannot be adopted".into());
@@ -372,7 +373,8 @@ impl Scheduler {
         self.remove(&thread);
         self.parked.remove(&id(&thread));
         let mut origin = Origin::new(None);
-        (origin.flags, origin.source) = game;
+        origin.flags = flags;
+        origin.source = source;
         self.origins.insert(id(&thread), origin);
         let mut waiting = self.waiting(thread, MultiValue::new(), clock);
         let (wait, timeout) = match parking {

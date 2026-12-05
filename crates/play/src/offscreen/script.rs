@@ -101,6 +101,7 @@ impl Screen {
             height,
             format: SCREEN_COLOR_FORMAT,
             depth_bits: SCREEN_DEPTH_BITS,
+            depth_stencil_format: 0,
             mip_count: 1,
             auto_generate_mips: false,
             srgb: true,
@@ -678,14 +679,9 @@ impl Mapper<'_> {
             .filter_map(|id| {
                 let desc = self.held(*id)?;
                 Some(RenderTextureSpec {
-                    id: *id,
-                    size: [desc.width, desc.height],
                     dimension: RenderDimension::D2,
-                    graphics_format: desc.format,
-                    depth_bits: u8::try_from(desc.depth_bits).unwrap_or(u8::MAX),
-                    mips: desc.mip_count,
-                    srgb: desc.srgb,
                     generation: 0,
+                    ..super::frame::texture_spec(*id, desc)
                 })
             })
             .collect()

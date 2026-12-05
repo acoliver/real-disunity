@@ -185,6 +185,7 @@ fn the_screen_is_described_as_one_render_texture_with_colour_and_depth() {
             dimension: RenderDimension::D2,
             graphics_format: 4,
             depth_bits: 24,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: true,
             generation: 0,

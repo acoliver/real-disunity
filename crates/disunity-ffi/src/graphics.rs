@@ -354,8 +354,8 @@ pub unsafe extern "C" fn disunity_material_read(
 /// `auto_generate_mips` is 1 when the host regenerates the smaller mip levels whenever the texture
 /// is drawn into and 0 when only a generate-mips record fills them. `wrap_*`, `filter`,
 /// `aniso_level` and `mip_bias` are the sampler, with the values of `DisunitySampler`.
-/// `padding` keeps `generation` 8-byte aligned and is ignored. `generation` is ignored on input
-/// and starts at 1.
+/// `depth_stencil_format` is the requested depth/stencil GraphicsFormat, or zero for depth bits.
+/// `generation` is ignored on input and starts at 1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityRenderTexture {
@@ -374,7 +374,7 @@ pub struct DisunityRenderTexture {
     pub filter: u32,
     pub aniso_level: u32,
     pub mip_bias: f32,
-    pub padding: u32,
+    pub depth_stencil_format: u32,
     pub generation: u64,
 }
 
@@ -391,6 +391,7 @@ impl DisunityRenderTexture {
             height: self.height,
             format: self.format,
             depth_bits: self.depth_bits,
+            depth_stencil_format: self.depth_stencil_format,
             mip_count: self.mip_count,
             srgb: self.srgb == 1,
             dimension: self.dimension,
@@ -472,6 +473,7 @@ pub unsafe extern "C" fn disunity_render_texture_read(
                 height: held.height,
                 format: held.format,
                 depth_bits: held.depth_bits,
+                depth_stencil_format: held.depth_stencil_format,
                 mip_count: held.mip_count,
                 srgb: u32::from(held.srgb),
                 dimension: held.dimension,
@@ -483,7 +485,6 @@ pub unsafe extern "C" fn disunity_render_texture_read(
                 filter: held.sampler.filter,
                 aniso_level: held.sampler.aniso_level,
                 mip_bias: held.sampler.mip_bias,
-                padding: 0,
                 generation: held.generation,
             };
         }

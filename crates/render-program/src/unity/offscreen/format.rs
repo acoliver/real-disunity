@@ -62,20 +62,42 @@ pub(crate) fn depth_format(bits: u8) -> Result<Option<wgpu::TextureFormat>, Offs
     })
 }
 
-/// The depth format of the depth buffer of `bits` under a color texture. This engine gives 24
-/// and 32 bits an 8-bit stencil aspect, which a draw may test and write; 16 bits is depth
-/// alone. A device without `DEPTH32FLOAT_STENCIL8` gets a 32-bit buffer with no stencil.
+/// The combined format available for a 32-bit request. Preserve stencil on devices without D32S8.
+fn float_depth_stencil(features: wgpu::Features) -> wgpu::TextureFormat {
+    if features.contains(wgpu::Features::DEPTH32FLOAT_STENCIL8) {
+        wgpu::TextureFormat::Depth32FloatStencil8
+    } else {
+        wgpu::TextureFormat::Depth24PlusStencil8
+    }
+}
+
+/// A legacy depth buffer under a color texture. Separate legacy depth textures use `depth_format`.
 pub(crate) fn depth_format_with_stencil(
     bits: u8,
     features: wgpu::Features,
 ) -> Result<Option<wgpu::TextureFormat>, OffscreenError> {
-    Ok(match (bits, depth_format(bits)?) {
-        (24, _) => Some(wgpu::TextureFormat::Depth24PlusStencil8),
-        (32, plain) if features.contains(wgpu::Features::DEPTH32FLOAT_STENCIL8) => {
-            plain.map(|_| wgpu::TextureFormat::Depth32FloatStencil8)
-        }
-        (_, plain) => plain,
-    })
+    match bits {
+        24 => Ok(Some(wgpu::TextureFormat::Depth24PlusStencil8)),
+        32 => Ok(Some(float_depth_stencil(features))),
+        _ => depth_format(bits),
+    }
+}
+
+/// An explicit managed depth/stencil `GraphicsFormat`. Stencil-only and D16S8 requests use
+/// D24S8 backing so they can attach through the same raster contract as other stencil targets.
+pub(super) fn depth_graphics_format(
+    code: u32,
+    features: wgpu::Features,
+) -> Option<wgpu::TextureFormat> {
+    use wgpu::TextureFormat as F;
+    match code {
+        90 => Some(F::Depth16Unorm),
+        91 => Some(F::Depth24Plus),
+        92 | 95 | 151 => Some(F::Depth24PlusStencil8),
+        93 => Some(F::Depth32Float),
+        94 => Some(float_depth_stencil(features)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -183,7 +205,7 @@ mod tests {
         );
         assert_eq!(
             depth_format_with_stencil(32, none).unwrap(),
-            Some(F::Depth32Float)
+            Some(F::Depth24PlusStencil8)
         );
         assert_eq!(
             depth_format_with_stencil(32, d32s8).unwrap(),

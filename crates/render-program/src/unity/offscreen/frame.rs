@@ -103,6 +103,8 @@ pub struct RenderTextureSpec {
     pub graphics_format: u32,
     /// 0 for no depth, else 16, 24 or 32.
     pub depth_bits: u8,
+    /// Explicit depth/stencil `GraphicsFormat` code, or zero to use the depth bit count.
+    pub depth_stencil_format: u32,
     pub mips: u32,
     /// Must agree with the format.
     pub srgb: bool,

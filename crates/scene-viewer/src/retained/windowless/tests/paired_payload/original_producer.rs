@@ -167,6 +167,7 @@ fn authored_yellow_clear_frame(texture: TextureId) -> OffscreenFrame {
             dimension: RenderDimension::D2,
             graphics_format: 4,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: true,
             generation: 0,

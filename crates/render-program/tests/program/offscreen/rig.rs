@@ -108,6 +108,7 @@ pub fn texture(id: u64, size: [u32; 2]) -> RenderTextureSpec {
         dimension: RenderDimension::D2,
         graphics_format: RGBA8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

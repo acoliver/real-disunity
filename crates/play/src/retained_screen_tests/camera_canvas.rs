@@ -363,3 +363,54 @@ fn check_missing_placement(kind: &str) {
     );
     assert!(message.contains("in host work"), "{message}");
 }
+
+#[test]
+fn retained_refusal_is_the_same_for_live_and_capture_placement() {
+    check_live_and_capture_refusal("portable-camera-canvas-missing-v1", "missing UI placement");
+}
+
+#[test]
+fn retained_refusal_is_the_same_for_live_and_capture_images() {
+    check_live_and_capture_refusal("portable-camera-canvas-image-v1", "missing UI image");
+}
+
+fn check_live_and_capture_refusal(kind: &str, reason: &str) {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path(), kind);
+    let live = {
+        let (mut viewer, mut driver, _) =
+            start_prepared_fixture(request.clone(), stage.path(), &window(&[]));
+        let tick = |frame| RetainedTick {
+            frame,
+            elapsed: Duration::from_millis(frame * 16),
+            dt: Duration::from_millis(16),
+        };
+        driver.step(&mut viewer, &tick(0)).unwrap();
+        driver.step(&mut viewer, &tick(1))
+    };
+    let prepared = PreparedPlayer {
+        config: fixture_config(),
+        request,
+        data: stage.path().to_owned(),
+        screen: None,
+        gpu: GpuLaunch::default(),
+    };
+    let mut settings = window(&[]);
+    let first = stage.path().join("accepted.png");
+    let refused = stage.path().join("refused.png");
+    settings.capture_files = vec![(0, first.clone()), (1, refused.clone())];
+    let capture = crate::play_player_windowless(&prepared, &settings).map(drop);
+    assert!(first.is_file(), "the first frame was valid");
+    assert!(!refused.exists(), "the refused frame must not be captured");
+    for outcome in [live, capture] {
+        let error = outcome
+            .expect_err("both modes must stop at the refused frame")
+            .to_string();
+        assert!(error.contains("frame 1: frame refused"), "{error}");
+        assert!(
+            error.contains(reason) && error.contains("camera"),
+            "{error}"
+        );
+    }
+}

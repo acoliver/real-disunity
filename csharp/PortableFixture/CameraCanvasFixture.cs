@@ -9,6 +9,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private const string Grab = "_CanvasGrab";
     private static readonly Color Sentinel = new(1, 0, 1, 1);
     private static readonly RenderTargetIdentifier Screen = new(BuiltinRenderTextureType.CameraTarget);
+    private CanvasRenderer? _firstCanvas;
     private readonly Camera[] _cameras = new Camera[2];
     private readonly RenderTexture[] _targets = [new(8, 8, 0), new(12, 12, 0)];
     private readonly RenderTexture[] _grabs = [new(8, 8, 0), new(12, 12, 0)];
@@ -17,7 +18,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private readonly Material[] _paint = new Material[2];
     private Mesh _quad = null!;
     private int _updates;
-    internal enum Mode { Whole, Flush, Missing, Overlay, Mask, Queue }
+    internal enum Mode { Whole, Flush, Missing, Overlay, Mask, Queue, Image }
     private Mode _mode;
 
     internal static void Create(Mode mode)
@@ -66,6 +67,7 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
         var renderer = child.AddComponent<CanvasRenderer>();
         renderer.SetMesh(Quad(x, -12, 28, 40));
         renderer.SetMaterial(_sample, null);
+        if (order == 0) _firstCanvas = renderer;
     }
 
     private static Mesh Quad(float x, float y, float width, float? height = null) => new()
@@ -78,6 +80,8 @@ internal sealed class CameraCanvasFixture : MonoBehaviour
     private void Update()
     {
         if (++_updates == 1) return;
+        if (_updates == 3 && _mode == Mode.Image)
+            _firstCanvas!.SetTexture(new Texture2D(0, 0));
         var context = new ScriptableRenderContext();
         using var commands = new CommandBuffer();
         commands.SetRenderTarget(Screen);

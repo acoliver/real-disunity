@@ -1021,11 +1021,13 @@ also form a valid policy.
 
 Initialization, explicit `invalidate_shadows`, changed settings or cascade
 layout, map resolution, target extent, caster membership, light direction beyond
-the threshold, and a fitted cascade whose receiver square or depth interval leaves
-its retained map refresh immediately. A fitted depth interval that stays inside the
-retained map's depth range does not refresh: the retained layer is sampled with its
-own matrix and depth bias, which keep the same world-space offset. Fitted motion
-that stays covered follows each cascade's periodic slot. A retained far map
+the threshold, and a fitted cascade whose receiver square or near plane leaves its
+retained map refresh immediately. The fitted near plane is checked at all four
+corners to account for a tilted depth row, with a small floating-point tolerance;
+the receiver slice check already covers the far side. A fitted interval that stays
+inside the retained map does not refresh: the retained layer is sampled with its own
+matrix and depth bias, which keep the same world-space offset. Fitted motion that
+stays covered follows each cascade's periodic slot. A retained far map
 keeps its rendered matrix and depth bias until its slot or a correctness
 invalidation refreshes it. Camera-split fits retain their existing stable texel
 snapping.

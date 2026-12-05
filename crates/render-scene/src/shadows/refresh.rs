@@ -193,17 +193,17 @@ impl super::ShadowedScene {
     }
 }
 
-// The light may turn within the refresh threshold, so the retained depth row can tilt
-// against the candidate's: test every corner of the candidate clip box, not its axis.
+// The retained depth row can tilt, so test all corners of the candidate's near plane.
 fn depth_interval_outside(retained: glam::Mat4, candidate: glam::Mat4) -> bool {
     let candidate_to_retained = retained * candidate.inverse();
-    (0..8).any(|corner| {
+    let tolerance = 4.0 * f32::EPSILON;
+    (0..4).any(|corner| {
         let clip = Vec3::new(
             if corner & 1 == 0 { -1.0 } else { 1.0 },
             if corner & 2 == 0 { -1.0 } else { 1.0 },
-            if corner & 4 == 0 { 0.0 } else { 1.0 },
+            0.0,
         );
-        !(0.0..=1.0).contains(&candidate_to_retained.project_point3(clip).z)
+        candidate_to_retained.project_point3(clip).z < -tolerance
     })
 }
 
@@ -325,6 +325,25 @@ mod tests {
     }
 
     #[test]
+    fn depth_interval_allows_xy_snap_and_rejects_near_plane_motion() {
+        let direction = Vec3::new(0.3, -0.8, 0.5).normalize();
+        let light_rotation = glam::Quat::from_rotation_arc(Vec3::Z, direction);
+        let projection = glam::Mat4::from_scale(Vec3::new(1.0 / 250.0, 1.0 / 250.0, 1.0 / 1500.0));
+        let retained = projection * glam::Mat4::from_quat(light_rotation);
+        let mut retained = retained;
+        retained.w_axis.z = 0.5;
+        let mut snapped = retained;
+        snapped.w_axis.x += 8.0 / 2048.0;
+        snapped.w_axis.y -= 8.0 / 2048.0;
+        assert!(!depth_interval_outside(retained, snapped));
+
+        let mut nearer = retained;
+        nearer.z_axis.z *= 1.01;
+        nearer.w_axis.z += 0.01;
+        assert!(depth_interval_outside(retained, nearer));
+    }
+
+    #[test]
     fn retained_depth_interval_contains_candidate_depth_range() {
         let retained = glam::Mat4::IDENTITY;
         let mut inside = glam::Mat4::IDENTITY;
@@ -339,7 +358,7 @@ mod tests {
 
         let mut past_far = glam::Mat4::IDENTITY;
         past_far.w_axis.z = -0.1;
-        assert!(depth_interval_outside(retained, past_far));
+        assert!(!depth_interval_outside(retained, past_far));
 
         // A light turned within the threshold tilts the retained depth row: the
         // candidate's axis spans 0.25..0.75 in both, but its corners reach +-tilt.

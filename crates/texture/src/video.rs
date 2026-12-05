@@ -197,7 +197,7 @@ type Source = Arc<Mutex<Box<dyn ReadSeek>>>;
 
 enum DecodeMessage {
     Frame(u64, VideoFrame),
-    End(u64, Duration),
+    End(u64, Option<Duration>, Duration),
     Failed(u64, VideoError),
 }
 
@@ -233,6 +233,7 @@ pub struct VideoPlayer {
     paused_at: Option<Duration>,
     play_started: Option<Duration>,
     finished: bool,
+    final_pts: Option<Duration>,
     last_interval: Duration,
     last_pts: Option<Duration>,
     ended_sent: bool,
@@ -295,6 +296,7 @@ impl VideoPlayer {
             paused_at: None,
             play_started: None,
             finished: false,
+            final_pts: None,
             last_interval: Duration::from_secs_f64(f64::from(num) / f64::from(den)),
             last_pts: None,
             ended_sent: false,
@@ -347,6 +349,7 @@ impl VideoPlayer {
         self.cancel_worker();
         self.queued.clear();
         self.finished = false;
+        self.final_pts = None;
         self.ended_sent = false;
         self.last_pts = None;
         self.playing = false;
@@ -367,8 +370,11 @@ impl VideoPlayer {
                 Ok(DecodeMessage::Frame(generation, frame)) if generation == self.generation => {
                     self.queued.push_back(frame);
                 }
-                Ok(DecodeMessage::End(generation, interval)) if generation == self.generation => {
+                Ok(DecodeMessage::End(generation, final_pts, interval))
+                    if generation == self.generation =>
+                {
                     self.finished = true;
+                    self.final_pts = final_pts;
                     self.last_interval = interval;
                 }
                 Ok(DecodeMessage::Failed(generation, error)) if generation == self.generation => {
@@ -383,13 +389,18 @@ impl VideoPlayer {
         if let Some(elapsed) = paused {
             self.play_started = Some(now.saturating_sub(elapsed));
         }
-        let Some(first) = self.queued.front() else {
+        let first_pts = self
+            .queued
+            .front()
+            .map(|frame| frame.pts)
+            .or_else(|| self.current.as_ref().map(|frame| frame.pts));
+        let Some(first_pts) = first_pts else {
             return Ok(None);
         };
         let elapsed = paused.unwrap_or_else(|| {
             let start = *self
                 .play_started
-                .get_or_insert(now.saturating_sub(first.pts));
+                .get_or_insert(now.saturating_sub(first_pts));
             now.saturating_sub(start)
         });
         let mut newest = None;
@@ -414,6 +425,9 @@ impl VideoPlayer {
             self.revision = self.revision.wrapping_add(1);
         }
         if self.finished
+            && self
+                .final_pts
+                .is_some_and(|pts| self.current.as_ref().is_some_and(|frame| frame.pts == pts))
             && !self.ended_sent
             && self
                 .current
@@ -432,13 +446,18 @@ impl VideoPlayer {
             .receiver
             .as_ref()
             .ok_or(VideoError::WorkerStopped)?
-            .recv()
-            .map_err(|_| VideoError::WorkerStopped)?;
+            .recv();
+        let message = match message {
+            Ok(message) => message,
+            Err(_) if self.finished => return Ok(()),
+            Err(_) => return Err(VideoError::WorkerStopped),
+        };
         match message {
             DecodeMessage::Frame(g, f) if g == self.generation => self.queued.push_back(f),
             DecodeMessage::Failed(g, e) if g == self.generation => self.error = Some(e),
-            DecodeMessage::End(g, interval) if g == self.generation => {
+            DecodeMessage::End(g, final_pts, interval) if g == self.generation => {
                 self.finished = true;
+                self.final_pts = final_pts;
                 self.last_interval = interval;
             }
             _ => {}
@@ -500,8 +519,8 @@ fn decode_worker(
         Err(error) => {
             let _ = tx.send(DecodeMessage::Failed(generation, error));
         }
-        Ok(interval) if !cancel.load(Ordering::Acquire) => {
-            let _ = tx.send(DecodeMessage::End(generation, interval));
+        Ok((final_pts, interval)) if !cancel.load(Ordering::Acquire) => {
+            let _ = tx.send(DecodeMessage::End(generation, final_pts, interval));
         }
         Ok(_) => {}
     }
@@ -513,7 +532,7 @@ fn decode_ivf(
     generation: u64,
     cancel: &AtomicBool,
     tx: &SyncSender<DecodeMessage>,
-) -> Result<Duration, VideoError> {
+) -> Result<(Option<Duration>, Duration), VideoError> {
     let mut source = source.lock().expect("video source mutex poisoned");
     source.seek(SeekFrom::Start(IVF_HEADER_SIZE as u64))?;
     let mut reader = BufReader::new(&mut **source);
@@ -526,7 +545,7 @@ fn decode_ivf(
     let mut visible = 0u32;
     loop {
         if cancel.load(Ordering::Acquire) {
-            return Ok(Duration::ZERO);
+            return Ok((None, Duration::ZERO));
         }
         match reader.read(&mut header[..1]) {
             Ok(0) => break,
@@ -585,7 +604,10 @@ fn decode_ivf(
                 .map_err(|_| VideoError::WorkerStopped)?;
         }
     }
-    Ok(final_interval.unwrap_or(pts_duration(1, num, den)?))
+    Ok((
+        previous_visible_pts,
+        final_interval.unwrap_or(pts_duration(1, num, den)?),
+    ))
 }
 fn ivf_read_error(message: &'static str) -> impl FnOnce(std::io::Error) -> VideoError {
     move |error| {

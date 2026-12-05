@@ -4,7 +4,9 @@ use worldrunner_render_program::unity::synthetic::shaders::{
     ALBEDO, POSITION_AND_UV, TINT, camera_pass_reading,
 };
 use worldrunner_render_program::unity::synthetic::{PassSpec, shader, shaders};
-use worldrunner_scene_viewer::entry_observation::{ColorTarget, PassSlot, Recording, observe};
+use worldrunner_scene_viewer::entry_observation::{
+    ColorTarget, ComposedCapture, Observation, PassSlot, Recording, observe,
+};
 
 const BLACK: [u8; 3] = [0, 0, 0];
 const MAGENTA: [u8; 3] = [255, 0, 255];
@@ -117,66 +119,75 @@ fn camera_canvas_samples_its_grab_at_the_authored_draw_position() {
     let captures = driver.script.finish().unwrap();
     assert_eq!(trace.captures.len(), 2);
     for (index, capture) in trace.captures.iter().enumerate() {
-        assert!(capture.ticket.is_complete());
-        let draws: Vec<_> = trace
-            .recordings
-            .iter()
-            .filter(|r| r.frame.same_transaction(&capture.frame))
-            .filter_map(|r| match &r.recording {
-                Recording::Draw {
-                    workload,
-                    entry,
-                    color_targets,
-                } => {
-                    assert_eq!(entry.unwrap().slot(), PassSlot::GameProgram);
-                    assert_eq!(color_targets.len(), 1);
-                    Some((workload.stage.name, color_targets[0]))
-                }
-                _ => None,
-            })
-            .collect();
-        let scratch = (
-            "offscreen list",
-            ColorTarget {
-                extent: [SIZE; 2],
-                levels: 1,
-            },
-        );
-        let screen = (
-            "offscreen list",
-            ColorTarget {
-                extent: [SIZE; 2],
-                levels: 1,
-            },
-        );
-        let transparent = |size| {
-            (
-                "offscreen list",
-                ColorTarget {
-                    extent: [size; 2],
-                    levels: 1,
-                },
-            )
-        };
-        let mut expected = vec![
-            transparent(8),
-            screen,
-            scratch,
-            screen,
-            transparent(12),
-            screen,
-            scratch,
-            screen,
-            scratch,
-        ];
-        if index == 1 {
-            expected.drain(..2); // A consumed an empty transparent list and did not produce a grab.
-        }
-        // Evaluate the recording witness even if the pixel assertion detects the regression.
-        eprintln!("composed frame {index} draw order: {draws:?}");
-        check_pixels(&captures[index], index == 0);
-        assert_eq!(draws, expected);
+        assert_authored_camera_canvas_frame(&trace, &captures, index, capture);
     }
+}
+
+fn assert_authored_camera_canvas_frame(
+    trace: &Observation,
+    captures: &[Capture],
+    index: usize,
+    capture: &ComposedCapture,
+) {
+    assert!(capture.ticket.is_complete());
+    let draws = authored_draws(trace, capture);
+    let expected = expected_authored_draws(index);
+    eprintln!("composed frame {index} draw order: {draws:?}");
+    check_pixels(&captures[index], index == 0);
+    assert_eq!(draws, expected);
+}
+
+fn authored_draws(
+    trace: &Observation,
+    capture: &ComposedCapture,
+) -> Vec<(&'static str, ColorTarget)> {
+    trace
+        .recordings
+        .iter()
+        .filter(|r| r.frame.same_transaction(&capture.frame))
+        .filter_map(|r| match &r.recording {
+            Recording::Draw {
+                workload,
+                entry,
+                color_targets,
+            } => {
+                assert_eq!(entry.unwrap().slot(), PassSlot::GameProgram);
+                assert_eq!(color_targets.len(), 1);
+                Some((workload.stage.name, color_targets[0]))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn expected_authored_draws(index: usize) -> Vec<(&'static str, ColorTarget)> {
+    let scratch = authored_target(SIZE);
+    let screen = authored_target(SIZE);
+    let mut expected = vec![
+        authored_target(8),
+        screen,
+        scratch,
+        screen,
+        authored_target(12),
+        screen,
+        scratch,
+        screen,
+        scratch,
+    ];
+    if index == 1 {
+        expected.drain(..2); // A consumed an empty transparent list and did not produce a grab.
+    }
+    expected
+}
+
+fn authored_target(size: u32) -> (&'static str, ColorTarget) {
+    (
+        "offscreen list",
+        ColorTarget {
+            extent: [size; 2],
+            levels: 1,
+        },
+    )
 }
 
 #[test]

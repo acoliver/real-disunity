@@ -212,3 +212,15 @@ pub(crate) fn rgba(image: &Capture, x: u32, y: u32) -> &[u8] {
     let offset = ((image.height - 1 - y) * image.width + x) as usize * 4;
     &image.pixels[offset..offset + 4]
 }
+
+#[test]
+fn retained_play_delivers_pointer_state_to_the_managed_fixture() {
+    let _turn = fixture_turn();
+    let _run = play_fixture("pointer.fixture");
+}
+
+#[test]
+fn retained_play_delivers_mouse_down_to_the_world_pick_fixture() {
+    let _turn = fixture_turn();
+    let _run = play_fixture("world-pick.fixture");
+}

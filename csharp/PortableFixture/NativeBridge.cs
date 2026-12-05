@@ -56,7 +56,7 @@ public static class NativeBridge
         {
             var path = Marshal.PtrToStringUTF8(utf8Fixture);
             var kind = path == null ? "" : File.ReadAllText(path).Trim();
-            if (kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1"))
+            if (kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1"))
             {
                 return -2;
             }
@@ -90,6 +90,8 @@ public static class NativeBridge
             }
             if (kind == "portable-offscreen-v1") OffscreenPass.Create();
             if (kind == "portable-retained-ui-v1") RetainedUiFixture.Create();
+            if (kind == "portable-pointer-v1") DisunityHost.CreateGameObject().AddComponent<PointerFixture>();
+            if (kind == "portable-world-pick-v1") DisunityHost.CreateGameObject().AddComponent<WorldPickFixture>();
             if (kind == "portable-legacy-text-v1") LegacyTextFixture.Create();
             if (kind == "portable-ui-triangle-v1") UiTriangleFixture.Create();
             if (kind == "portable-ui-target-v1") UiTargetFixture.Create();
@@ -120,6 +122,10 @@ public static class NativeBridge
             {
                 throw new InvalidOperationException("all lifecycle phases must run in the first step");
             }
+            if (kind == "portable-pointer-v1" && !PointerFixture.SawPointer)
+                throw new InvalidOperationException("pointer fixture: InputMembers returned zero mousePosition");
+            if (kind == "portable-world-pick-v1" && !WorldPickFixture.SawMouseDown)
+                throw new InvalidOperationException("world-pick fixture: InputMembers returned a false mouse-down edge");
             TriangleBehaviour.FailUpdates = kind is "portable-callback-failure-v1" or "portable-long-failure-v1";
             return 0;
         }

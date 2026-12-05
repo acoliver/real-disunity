@@ -77,6 +77,11 @@ variance from a rippling normal map, and check neutral bytes and snapshot isolat
 
 Stock rendering supports material and instance tint, baked and optional vertex AO, rigid periodic wind translation, thin-surface transmission, card dimensions and mesh/card transitions. The frame owns `animation_time_milliseconds`; all geometry passes consume the same clock. Card fitting inverse-transposes authored normals before the placement transform.
 
+`SceneObject::with_foliage_wind_shape` lets placements with one foliage material share a draw while using different bend shapes.
+The placement supplies positive axial and radial extents in world-space millimetres and a strength multiplier in millionths.
+The material still supplies the wind mode, axis, hinge, bands and phase, and supplies all wind values when no placement shape is set.
+Stock color and shadow passes read the same placement shape.
+
 Transition draws compare one coverage fraction against a shared integer hash of fragment pixel coordinates. Mesh and card acceptance is exclusive and complete wherever their rasterized silhouettes overlap, independently of their UV interpolation. Outside that overlap each representation retains its own silhouette and alpha cutouts. Every pass uses the same function; shadow pixels belong to the shadow view's raster grid.
 
 Terrain contact blends toward authored constant linear albedo, roughness and metalness using the selected terrain geometry's triangle heights, including shortened final cells. It does not sample the terrain material pages. Contact retains only selected height samples and validates buffer and storage binding limits before allocation. Scenes with no contact material bind a shared inactive 48-byte scene buffer. Arbitrary layers, geometry features on terrain palette materials and authored water refraction bounds remain explicitly rejected before upload.

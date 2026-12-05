@@ -106,9 +106,9 @@ pub(crate) fn adopt(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
             let parking = scheduler
                 .parking_of(&kind, left)
                 .map_err(mlua::Error::runtime)?;
-            let game = (flags, source.unwrap_or_default());
+            let source = source.unwrap_or_default();
             scheduler
-                .adopt(thread, clock, parking, game)
+                .adopt(thread, clock, parking, flags, source)
                 .map_err(mlua::Error::runtime)?;
             Ok(true)
         },

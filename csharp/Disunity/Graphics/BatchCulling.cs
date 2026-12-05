@@ -69,6 +69,7 @@ public struct BatchFilterSettings
     private bool _receiveShadows;
 
     public uint renderingLayerMask;
+    public byte layer;
 
     public ShadowCastingMode shadowCastingMode
     {

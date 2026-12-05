@@ -483,6 +483,8 @@ namespace Disunity.Native
         public uint names_len;
         public uint visible_count;
         public uint tags_len;
+        public uint layer;
+        public ulong list;
     }
 
     /// <summary>

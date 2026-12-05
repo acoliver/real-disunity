@@ -203,6 +203,9 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   The sub-mesh number is the mesh's range number.
   A `pass` of -1 draws every pass of the material's shader in order inside one draw, so a later pass blends over an earlier one; any other pass draws that one.
   A mesh draw is left out and counted in `Report::skipped` (and `skipped_by_kind` as `DrawMesh: <reason>`) as `MeshUnavailable` (the store does not hold the mesh, or it failed to upload), `EmptyMesh` (the mesh has nothing to draw, which also adds the `mesh with nothing to draw` census line when the mesh is read, or the sub-mesh has no indices), `NoSuchSubmesh` (the sub-mesh number is past the mesh's ranges), `NoSuchPass` (the pass is past the shader's passes), `UnboundTarget`, `PartialViewport`, `StaleMaterial` or `ShaderUnavailable`.
+- Batch draws (`OffscreenWork::DrawMeshBatch`): A batch from a renderer list records its draw range's ordinary layer and the owning list.
+  The ordinary layer must be in both the list's layer mask and its culling result's camera mask; a shadow list has only the camera mask.
+  The managed drawing list separately checks the draw range's rendering-layer mask.
 - Viewports (`OffscreenWork::SetViewport`): A command buffer's viewport is the rectangle in pixels of the bound render targets that the draws after it cover.
   One rectangle applies to every colour attachment and to the depth of the bound set, which share the first colour's size at the bound mip (or the depth's, when no colour is bound).
   `SetRenderTarget` and a camera setup reset it to the whole target, and a binding that leaves nothing bound leaves the draws unbound before any viewport is looked at.

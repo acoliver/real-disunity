@@ -26,10 +26,6 @@ use super::ids;
 use super::lists::{IMAGE_FRONT_FACE, list_pass_selector};
 use super::properties::layer;
 
-/// The layer of a mesh draw's renderer. No layer has this number, so no camera of the frame
-/// culls the renderer in.
-const NO_CAMERA_LAYER: u32 = 32;
-
 /// What a mesh draw makes instances of.
 enum Instanced<'a> {
     /// The sub-mesh repeated `instances` times with `matrix` and the record's own `block`.
@@ -101,6 +97,9 @@ impl Mapper<'_> {
         pass: i32,
         batch: &DrawBatch,
     ) -> Result<Vec<Record>, Skip> {
+        if batch.list != 0 && !self.batch_layer_allowed(batch.list, batch.layer)? {
+            return Ok(Vec::new());
+        }
         let records = self.mesh_draw(mesh, submesh, material, pass, &Instanced::Batch(batch))?;
         if !records.is_empty() {
             self.note_batch(material, batch);
@@ -159,7 +158,10 @@ impl Mapper<'_> {
             Renderer {
                 mesh: ids::mesh(mesh),
                 materials: Vec::new(),
-                layer: NO_CAMERA_LAYER,
+                layer: match instanced {
+                    Instanced::Batch(batch) => batch.layer,
+                    Instanced::Count { .. } => 0,
+                },
                 block: prepared.block,
                 slot_blocks: BTreeMap::new(),
                 per_draw: prepared.per_draw,

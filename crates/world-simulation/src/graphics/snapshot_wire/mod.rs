@@ -35,9 +35,10 @@ use codec::{Reader, Wire, Writer};
 /// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
 /// Version 23 added each renderer's rendering-layer mask.
 /// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
-/// Version 25 carries the world origin of the sorting canvas with each leaf.
-/// Version 26 includes per-vertex normals in canvas geometry.
-pub const WIRE_VERSION: u32 = 26;
+/// Version 25 added the batch renderer layer and renderer-list handles.
+/// Version 26 carries the world origin of the sorting canvas with each leaf.
+/// Version 27 includes per-vertex normals in canvas geometry.
+pub const WIRE_VERSION: u32 = 27;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 

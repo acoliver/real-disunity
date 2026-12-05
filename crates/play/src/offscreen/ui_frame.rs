@@ -94,7 +94,13 @@ impl UiFrame {
                     .zip(&run.spans)
                     .filter_map(|(submesh, span)| span.canvas_camera.map(|_| (identity, submesh))),
             );
-            work.extend(run_work(run, identity, screen));
+        }
+        for batch in run_batches(&layers.runs) {
+            work.extend(batch_work(
+                &layers.runs[batch.clone()],
+                FIRST_MESH + u64::try_from(batch.start).unwrap_or(u64::MAX),
+                screen,
+            ));
         }
         Some(Self {
             work,
@@ -159,32 +165,55 @@ fn scratch_id() -> RenderTextureId {
     RenderTextureId::from_bits(SCRATCH_BITS)
 }
 
-/// Draws each run in its screen-space rectangle, then copies those texels into the atlas slot.
-fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
-    let [bounds_x, bounds_y, bounds_width, bounds_height] = run.bounds;
-    let atlas = run.atlas;
+/// Groups consecutive runs whose screen rectangles do not overlap, preserving draw order.
+fn run_batches(runs: &[UiRun]) -> Vec<std::ops::Range<usize>> {
+    let mut batches = Vec::new();
+    let mut start = 0;
+    for index in 0..runs.len() {
+        if runs[start..index]
+            .iter()
+            .any(|earlier| rectangles_overlap(earlier.bounds, runs[index].bounds))
+        {
+            batches.push(start..index);
+            start = index;
+        }
+    }
+    if start < runs.len() {
+        batches.push(start..runs.len());
+    }
+    batches
+}
+
+fn rectangles_overlap(left: [u32; 4], right: [u32; 4]) -> bool {
+    let [left_x, left_y, left_width, left_height] = left;
+    let [right_x, right_y, right_width, right_height] = right;
+    left_x < right_x.saturating_add(right_width)
+        && right_x < left_x.saturating_add(left_width)
+        && left_y < right_y.saturating_add(right_height)
+        && right_y < left_y.saturating_add(left_height)
+}
+
+/// Draws non-overlapping screen rectangles in one cleared scratch pass.
+fn batch_work(runs: &[UiRun], first_mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
     let [screen_width, screen_height] =
         screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
         * Mat4::from_scale(Vec3::new(2.0 / screen_width, 2.0 / screen_height, 0.0));
     let mut work = vec![
-        OffscreenWork::CopyTextureRegion {
-            source: TextureRef::Render(atlas_id()),
-            source_element: 0,
-            source_mip: 0,
-            source_origin: [atlas[0], atlas[1]],
-            target: TargetRef::Render(scratch_id()),
-            target_element: 0,
-            target_mip: 0,
-            target_origin: [bounds_x, bounds_y],
-            extent: [bounds_width, bounds_height],
-        },
         OffscreenWork::SetRenderTarget {
             color: vec![TargetRef::Render(scratch_id())],
             depth: None,
             mip: 0,
             face: -1,
             slice: -1,
+        },
+        OffscreenWork::ClearRenderTarget {
+            color: true,
+            depth: false,
+            stencil: false,
+            value: [0.0; 4],
+            depth_value: 1.0,
+            stencil_value: 0,
         },
         OffscreenWork::SetViewport {
             rect: [0.0, 0.0, screen_width, screen_height],
@@ -193,11 +222,22 @@ fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
             view: Mat4::IDENTITY.to_cols_array(),
             projection: projection.to_cols_array(),
         },
-        OffscreenWork::EnableScissor {
-            rect: [bounds_x, bounds_y, bounds_width, bounds_height]
-                .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX))),
-        },
     ];
+    let mut copies = Vec::with_capacity(runs.len());
+    for (number, run) in (first_mesh..).zip(runs) {
+        append_run_draws(&mut work, run, number);
+        copies.push(copy_to_atlas(run));
+    }
+    work.push(OffscreenWork::DisableScissor);
+    work.extend(copies);
+    work
+}
+
+fn append_run_draws(work: &mut Vec<OffscreenWork>, run: &UiRun, mesh: u64) {
+    let bounds = run
+        .bounds
+        .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
+    work.push(OffscreenWork::EnableScissor { rect: bounds });
     let [clip_x, clip_y, clip_width, clip_height] = run.clip;
     let clip = [clip_x, clip_y, clip_x + clip_width, clip_y + clip_height]
         .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
@@ -212,21 +252,22 @@ fn run_work(run: &UiRun, mesh: u64, screen: [u32; 2]) -> Vec<OffscreenWork> {
             instances: 1,
         });
     }
-    work.extend([
-        OffscreenWork::DisableScissor,
-        OffscreenWork::CopyTextureRegion {
-            source: TextureRef::Render(scratch_id()),
-            source_element: 0,
-            source_mip: 0,
-            source_origin: [bounds_x, bounds_y],
-            target: TargetRef::Render(atlas_id()),
-            target_element: 0,
-            target_mip: 0,
-            target_origin: [atlas[0], atlas[1]],
-            extent: [bounds_width, bounds_height],
-        },
-    ]);
-    work
+}
+
+fn copy_to_atlas(run: &UiRun) -> OffscreenWork {
+    let [x, y, width, height] = run.bounds;
+    let atlas = run.atlas;
+    OffscreenWork::CopyTextureRegion {
+        source: TextureRef::Render(scratch_id()),
+        source_element: 0,
+        source_mip: 0,
+        source_origin: [x, y],
+        target: TargetRef::Render(atlas_id()),
+        target_element: 0,
+        target_mip: 0,
+        target_origin: [atlas[0], atlas[1]],
+        extent: [width, height],
+    }
 }
 
 /// Each span gets the run's clip and, when the player stored its image, a main texture.

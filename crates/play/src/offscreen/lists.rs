@@ -57,6 +57,7 @@ use super::frame::Skip;
 use super::frame::fills_target;
 use super::ids;
 use super::light_data::MainLight;
+use super::light_data::has_layer;
 use super::light_data::item_values;
 use super::script::Culled;
 
@@ -122,6 +123,14 @@ struct Candidate {
     sorting: (i32, i32),
     distance: f32,
     tag: String,
+}
+
+struct DrawingFilter<'a> {
+    layers: u32,
+    rendering_layers: u32,
+    queues: std::ops::RangeInclusive<i32>,
+    pass_tags: &'a [String],
+    override_pass: Option<i32>,
 }
 
 #[derive(Clone, Copy)]
@@ -299,6 +308,27 @@ impl<'a> Mapper<'a> {
             .or_default() += 1;
     }
 
+    /// The ordinary layers the cull and list both admit. Shadow lists have no extra layer mask.
+    fn list_layer_mask(&self, desc: &RendererListDesc) -> u32 {
+        let (cull, layers) = match desc {
+            RendererListDesc::Draw {
+                cull, layer_mask, ..
+            } => (cull, *layer_mask),
+            RendererListDesc::Shadow { cull, .. } => (cull, u32::MAX),
+        };
+        self.script.cull_masks.get(cull).copied().unwrap_or(0) & layers
+    }
+
+    /// Batches use the same ordinary layer filter as the renderers in their list.
+    pub(super) fn batch_layer_allowed(&mut self, list: u64, layer: u32) -> Result<bool, Skip> {
+        let desc = self.script.lists.get(&list).ok_or(Skip::UnknownList)?;
+        let allowed = has_layer(self.list_layer_mask(desc), layer);
+        if !allowed {
+            self.left_out(LAYER_MASK, 1);
+        }
+        Ok(allowed)
+    }
+
     /// The draws of the culled renderers that a drawing list admits, in the order it sorts them.
     fn draw_items(
         &mut self,
@@ -310,7 +340,6 @@ impl<'a> Mapper<'a> {
             pass_tags,
             queue_min,
             queue_max,
-            layer_mask,
             rendering_layer_mask,
             sorting,
             override_material,
@@ -333,56 +362,16 @@ impl<'a> Mapper<'a> {
         } else {
             list_pass_selector(pass_tags)
         };
+        let filter = DrawingFilter {
+            layers: self.list_layer_mask(desc),
+            rendering_layers: *rendering_layer_mask,
+            queues: *queue_min..=*queue_max,
+            pass_tags,
+            override_pass: replacement.map(|_| *override_pass),
+        };
         let mut candidates = Vec::new();
         for &index in culled {
-            let view = &self.snapshot.renderers[index];
-            if view.layer >= 32 || (layer_mask >> view.layer) & 1 == 0 {
-                self.left_out(LAYER_MASK, 1);
-                continue;
-            }
-            if view.rendering_layer_mask & rendering_layer_mask == 0 {
-                self.left_out(RENDERING_LAYER_MASK, 1);
-                continue;
-            }
-            if view.shadow_casting_mode == SHADOWS_ONLY {
-                self.left_out(SHADOWS_ONLY_LEFT_OUT, 1);
-                continue;
-            }
-            if !self.usable_renderer(index) {
-                continue;
-            }
-            let slots = self.frame.renderers[&RendererId(index as u64)]
-                .materials
-                .len();
-            for (slot, material) in view.materials.iter().enumerate().take(slots) {
-                let Some(material) = *material else {
-                    continue;
-                };
-                let Some((queue, info)) = self.queue_and_modes(view, material) else {
-                    self.left_out(MATERIAL_UNAVAILABLE, 1);
-                    continue;
-                };
-                if !(*queue_min..=*queue_max).contains(&queue) {
-                    self.left_out(QUEUE_RANGE, 1);
-                    continue;
-                }
-                let tag = if replacement.is_some() {
-                    format!("override pass {override_pass}")
-                } else if let Some(tag) = info.list_tag(pass_tags) {
-                    tag.clone()
-                } else {
-                    self.left_out(NO_TAGGED_PASS, 1);
-                    continue;
-                };
-                candidates.push(Candidate {
-                    renderer: index,
-                    slot,
-                    queue,
-                    sorting: (view.sorting_layer, view.sorting_order),
-                    distance: (sort_origin(view) - eye).length_squared(),
-                    tag,
-                });
-            }
+            self.add_drawing_candidates(index, &filter, eye, &mut candidates);
         }
         sort(&mut candidates, *sorting);
         self.items(
@@ -392,6 +381,63 @@ impl<'a> Mapper<'a> {
             main,
             ItemLightFactor::RenderingLayer,
         )
+    }
+
+    fn add_drawing_candidates(
+        &mut self,
+        index: usize,
+        filter: &DrawingFilter<'_>,
+        eye: Vec3,
+        candidates: &mut Vec<Candidate>,
+    ) {
+        let view = &self.snapshot.renderers[index];
+        if !has_layer(filter.layers, view.layer) {
+            self.left_out(LAYER_MASK, 1);
+            return;
+        }
+        if view.rendering_layer_mask & filter.rendering_layers == 0 {
+            self.left_out(RENDERING_LAYER_MASK, 1);
+            return;
+        }
+        if view.shadow_casting_mode == SHADOWS_ONLY {
+            self.left_out(SHADOWS_ONLY_LEFT_OUT, 1);
+            return;
+        }
+        if !self.usable_renderer(index) {
+            return;
+        }
+        let slots = self.frame.renderers[&RendererId(index as u64)]
+            .materials
+            .len();
+        for (slot, material) in view.materials.iter().enumerate().take(slots) {
+            let Some(material) = *material else {
+                continue;
+            };
+            let Some((queue, info)) = self.queue_and_modes(view, material) else {
+                self.left_out(MATERIAL_UNAVAILABLE, 1);
+                continue;
+            };
+            if !filter.queues.contains(&queue) {
+                self.left_out(QUEUE_RANGE, 1);
+                continue;
+            }
+            let tag = if let Some(pass) = filter.override_pass {
+                format!("override pass {pass}")
+            } else if let Some(tag) = info.list_tag(filter.pass_tags) {
+                tag.clone()
+            } else {
+                self.left_out(NO_TAGGED_PASS, 1);
+                continue;
+            };
+            candidates.push(Candidate {
+                renderer: index,
+                slot,
+                queue,
+                sorting: (view.sorting_layer, view.sorting_order),
+                distance: (sort_origin(view) - eye).length_squared(),
+                tag,
+            });
+        }
     }
 
     /// The draws of the renderers inside a shadow split that cast a shadow and have a pass to draw

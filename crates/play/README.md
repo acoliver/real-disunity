@@ -206,6 +206,9 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
 - Batch draws (`OffscreenWork::DrawMeshBatch`): A batch from a renderer list records its draw range's ordinary layer and the owning list.
   The ordinary layer must be in both the list's layer mask and its culling result's camera mask; a shadow list has only the camera mask.
   The managed drawing list separately checks the draw range's rendering-layer mask.
+  The registered handle identifies the material at draw time.
+  Batch and ordinary draws use the material's enabled keywords and the global keywords in force for the draw; batches also request `DOTS_INSTANCING_ON`.
+  The missing and defaulted vertex channel counts only include inputs declared by the selected vertex stage.
 - Viewports (`OffscreenWork::SetViewport`): A command buffer's viewport is the rectangle in pixels of the bound render targets that the draws after it cover.
   One rectangle applies to every colour attachment and to the depth of the bound set, which share the first colour's size at the bound mip (or the depth's, when no colour is bound).
   `SetRenderTarget` and a camera setup reset it to the whole target, and a binding that leaves nothing bound leaves the draws unbound before any viewport is looked at.

@@ -498,20 +498,21 @@ Without a UI clip, those bounds cover the full viewport. The span supplies the c
 
 Screen Space - Camera spans are authored at an ordinary `DrawRendererList`. The list must
 come from a cull of the exact camera component, the culling mask must admit the canvas root's
-GameObject layer, and the queue range must include the span's effective material queue. When
-several lists qualify in a batch, the last transparent-range draw wins. Each span uses the
-globals and keywords in effect at the selected draw. A visible camera span without a matching
-list refuses the frame and names the camera. Screen Space - Overlay spans use frame-end globals
-at the frame tail, even when the canvas names an event camera.
+GameObject layer, and the queue range must include the span's effective material queue. The
+last matching draw in the frame wins, including draws drained by a synchronous flush. Each
+span uses the globals and keywords from the selected draw. A visible camera span without a
+matching list refuses the frame and names the camera. Screen Space - Overlay spans use
+frame-end globals at the frame tail, even when the canvas names an event camera.
 
 The atlas is cleared once. Scratch draws preserve the camera's targets, viewport, view and projection, and raster state.
 The viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
 `_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the
-bottom-first row order of render textures. A synchronous flush can commit atlas spans in its
-prefix; the display batch preserves those pixels and refuses a later draw that would supersede
-a committed placement, or a layout change that invalidates it.
-A refused UI placement ends a capture run before it can write a screen from earlier work or a
-synchronous prefix. The error names the frame and the placement that failed.
+bottom-first row order of render textures. A synchronous flush saves candidate list globals and
+copies the render textures they bind at those draws. The player draws each visible span once,
+using the saved state for a winner from a flushed prefix.
+An invisible canvas contributes no spans, even if its camera had a matching list before a flush.
+A missing list or required camera span image stops live display and capture before either can
+publish a partial frame. The error names the frame and the camera.
 Draws on the engine's own look (a material with no shader source, or `UI/Default`) are
 unchanged.
 Other images, text and 3D

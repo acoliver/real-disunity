@@ -4,7 +4,7 @@
 mod tests;
 
 use crate::{
-    DisunityHost, GpuFlush, HostError,
+    DisunityHost, HostError,
     gpu_flush::symbol,
     native,
     presentation::{decode_quad, read_coverage},
@@ -20,8 +20,8 @@ use worldrunner_world_simulation::{
     },
 };
 
-pub(crate) type Count = unsafe extern "C" fn(u64, *mut u32, *mut u32) -> native::DisunityResult;
-pub(crate) type Draw = unsafe extern "C" fn(
+type Count = unsafe extern "C" fn(u64, *mut u32, *mut u32) -> native::DisunityResult;
+type Draw = unsafe extern "C" fn(
     u64,
     u32,
     *mut native::DisunityUiDraw,
@@ -71,37 +71,6 @@ impl DisunityHost {
         let mut texture = native::DisunityRenderTexture::default();
         self.check(unsafe { read(world, id, &mut texture) })?;
         Ok(texture)
-    }
-}
-
-impl GpuFlush<'_> {
-    /// Prepares current presentation data before taking the graphics snapshot so it includes
-    /// the materials named by the UI at this boundary.
-    pub fn prepare_presentation(&self, size: [u32; 2], next_texture: u64) -> Result<(), HostError> {
-        crate::presentation::prepare_frame(
-            self.calls.prepare,
-            self.world,
-            size,
-            next_texture,
-            |r| self.check(r),
-        )
-        .map(drop)
-    }
-
-    /// Reads the prepared UI geometry and material names. Coverage bytes are only needed by the
-    /// display compositor, which reads them when it prepares the final presentation.
-    pub fn ui_draws(&self) -> Result<UiPresentation, HostError> {
-        let (mut plan, _) = read_draws(self.world, self.calls.ui_count, self.calls.ui_draw, |r| {
-            self.check(r)
-        })?;
-        plan.shaders = ui_shader_names(
-            self.world,
-            self.calls.material,
-            self.calls.shader,
-            &plan.draws,
-            |r| self.check(r),
-        )?;
-        Ok(plan)
     }
 }
 

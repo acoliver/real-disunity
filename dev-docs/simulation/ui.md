@@ -658,12 +658,14 @@ run that does not fit the atlas is listed in `too_large`. A run holds spans of c
 material and image draws. Camera runs also share one root layer and material so that their spans
 can land at the same list draw. The player (`offscreen::UiFrame`) turns the runs into authored
 offscreen work. The adapter matches each camera run to a consumed renderer list, using the exact
-cull camera, culling mask and material queue. The last matching transparent draw in the batch
-wins, and supplies the ordered shader globals and keywords. Non-camera spans stay at the display
-tail. A synchronous flush records the camera spans placed in that prefix, and later batches load
-the same atlas. A missing placement, a superseding draw after a committed placement, or a layout
-change that invalidates a committed run refuses the remaining work. Separating runs with different
-placements preserves blend order in the viewer composite. The atlas is cleared once. Each run
+cull camera, culling mask and material queue. The last matching draw in the frame wins and
+supplies the ordered globals and keywords. Synchronous flushes save those values and copy bound
+render textures at candidate draws. The player draws camera spans once it knows which list wins. Non-camera spans stay at the
+display tail. An inactive canvas or a canvas whose camera is disabled or inactive contributes
+no spans. A visible camera run with no matching draw refuses the frame. The camera plane distance
+positions the layout plane. The depthless screen presentation sorts by layer, sorting order,
+then hierarchy. Separating runs with different placements preserves that blend order in the
+viewer composite. The atlas is cleared once. Each run
 draws at its original pixel coordinates into a screen-sized scratch texture, then copies its
 rectangle into the atlas. The scratch draw preserves the host target, viewport, matrices and
 raster state. Each span is a `DrawMesh` of the run's mesh (position, colour and texture coordinates)

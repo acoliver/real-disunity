@@ -53,6 +53,8 @@ struct IndexedBatch<'a> {
     placements: &'a [Option<(SceneObject, bool)>],
     /// What each slot is to a view, in one byte per slot (see `CAMERA` and `CASTER`).
     flags: &'a [u8],
+    /// The union of `flags` for slots in this batch.
+    view_flags: u8,
     bounds: &'a SlotBounds,
     largest_relief: f32,
     /// What can fade out a placement of the batch.
@@ -98,6 +100,7 @@ struct Row {
     largest_relief: f32,
     fade_reach: FadeReach,
     small: bool,
+    view_flags: u8,
 }
 
 impl PlacementRows {
@@ -130,16 +133,22 @@ impl PlacementRows {
                 .get_or_insert_with(|| meshes[key.1].slot_fade_reach(&instances.fades));
             let live = bounds.tree().len();
             self.live += live;
+            let flags_at = self.flags.len();
+            self.flags
+                .extend(placements.iter().map(Option::as_ref).map(flags));
+            let view_flags = self.flags[flags_at..]
+                .iter()
+                .copied()
+                .fold(0, |union, slot_flags| union | slot_flags);
             self.rows.push(Row {
                 key,
-                flags_at: self.flags.len(),
+                flags_at,
                 slots: placements.len(),
                 largest_relief: largest_relief(bounds.reliefs()),
                 fade_reach: slot_reach.with(instances.fades[key.2]),
                 small: live <= SMALL_LEAF,
+                view_flags,
             });
-            self.flags
-                .extend(placements.iter().map(Option::as_ref).map(flags));
         }
         self.at = Some(stamp);
     }
@@ -188,6 +197,7 @@ pub(in crate::draw) fn with_placements<R>(
                 key: row.key,
                 placements,
                 flags: &rows.flags[row.flags_at..row.flags_at + row.slots],
+                view_flags: row.view_flags,
                 bounds,
                 largest_relief: row.largest_relief,
                 fade_reach: row.fade_reach,
@@ -223,6 +233,9 @@ impl Selection {
         let mut admitted = Admitted::default();
         let mut stack = Vec::new();
         for batch in &placements.batches[batches] {
+            if batch.view_flags & view.flag == 0 {
+                continue;
+            }
             if batch.small {
                 // The slots of a lone small leaf ascend, so they are tested and emitted in
                 // place, without the list and sort of a walk.

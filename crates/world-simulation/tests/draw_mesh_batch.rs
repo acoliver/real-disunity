@@ -41,6 +41,8 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
     DrawBatch {
         buffer,
         offset: 16,
+        layer: 0,
+        list: 0,
         size: 48,
         metadata: vec![
             ("unity_ObjectToWorld".into(), 0x8000_0010),

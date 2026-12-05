@@ -26,7 +26,10 @@ impl StageFactory for CasOnly {
             &mut set,
             &self.source,
             self.settings,
-            (wgpu::TextureFormat::Rgba32Float, StageTarget::Output),
+            crate::StageOutput {
+                format: wgpu::TextureFormat::Rgba32Float,
+                target: StageTarget::Output,
+            },
         );
         Ok(set)
     }

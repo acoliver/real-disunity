@@ -156,7 +156,7 @@ fn a_texture_copy_lands_before_the_dispatch_that_samples_it_and_the_copy_after_i
                 extent(WIDTH, 1),
             );
             context.dispatch("double texture", &pipeline, &group, [1, 1, 1]);
-            context.copy_buffer_region((&doubled, 0), (&copied, 0), 16);
+            context.copy_buffer_region(&doubled, 0, &copied, 0, 16);
             context.finish();
             Ok::<_, FrameError>(())
         })
@@ -265,7 +265,7 @@ fn a_texture_copy_between_two_dispatches_stays_between_them() {
                 extent(WIDTH, 1),
             );
             context.dispatch("double texture", &double, &double_group, [1, 1, 1]);
-            context.copy_buffer_region((&doubled, 0), (&copied, 0), 16);
+            context.copy_buffer_region(&doubled, 0, &copied, 0, 16);
             context.finish();
             Ok::<_, FrameError>(())
         })

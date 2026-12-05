@@ -125,7 +125,9 @@ fn pass(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     entry: &'static str,
-    (name, entries, size): (&'static str, &[wgpu::BindGroupEntry<'_>], [u32; 2]),
+    name: &'static str,
+    entries: &[wgpu::BindGroupEntry<'_>],
+    size: [u32; 2],
 ) -> Stage {
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(name),
@@ -205,7 +207,7 @@ pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) ->
         ("reconstruct", STAGES[1], &reconstruct[..]),
         ("depth_clip", STAGES[2], &clip[..]),
     ] {
-        let stage = pass(device, &module, entry_point, (name, bindings, inputs.size));
+        let stage = pass(device, &module, entry_point, name, bindings, inputs.size);
         set.stages.push(stage);
     }
     out

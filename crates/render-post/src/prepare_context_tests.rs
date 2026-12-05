@@ -29,8 +29,8 @@ fn a_region_copy_reads_bytes_uploaded_earlier_in_the_same_context() {
             let mut context = PrepareContext::new(&device, encoder)?;
             context.upload_buffer(&destination, 0, &[0xEE; 32]);
             context.upload_buffer(&source, 0, &pattern);
-            context.copy_buffer_region((&source, 8), (&destination, 20), 12);
-            context.copy_buffer_region((&source, 0), (&destination, 0), 4);
+            context.copy_buffer_region(&source, 8, &destination, 20, 12);
+            context.copy_buffer_region(&source, 0, &destination, 0, 4);
             context.finish();
             Ok::<_, crate::FrameError>(())
         })
@@ -53,7 +53,7 @@ fn a_cancelled_context_leaves_the_destination_unchanged() {
     let prepared = authority
         .prepare(&device, |encoder, _| {
             let mut context = PrepareContext::new(&device, encoder)?;
-            context.copy_buffer_region((&source, 0), (&destination, 0), 16);
+            context.copy_buffer_region(&source, 0, &destination, 0, 16);
             context.finish();
             Ok::<_, crate::FrameError>(())
         })
@@ -124,7 +124,7 @@ fn a_dispatch_reads_earlier_uploads_and_later_copies_read_its_output() {
             let mut context = PrepareContext::new(&device, encoder)?;
             context.upload_buffer(&source, 0, &pattern);
             context.dispatch("double", &pipeline, &group, [1, 1, 1]);
-            context.copy_buffer_region((&doubled, 0), (&copied, 0), 16);
+            context.copy_buffer_region(&doubled, 0, &copied, 0, 16);
             context.finish();
             Ok::<_, crate::FrameError>(())
         })

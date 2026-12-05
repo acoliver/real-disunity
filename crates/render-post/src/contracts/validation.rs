@@ -14,7 +14,8 @@ impl Versions {
         &self,
         registry: &ResourceRegistry,
         key: AllocationKey,
-        (mip, layer): (u32, u32),
+        mip: u32,
+        layer: u32,
     ) -> Result<(Option<u32>, Option<u32>), ContractError> {
         let allocation = registry.allocation(key)?;
         let aspects = aspect_cells(allocation.texture.format(), wgpu::TextureAspect::All);

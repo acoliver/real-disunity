@@ -1,7 +1,9 @@
 //! Schedules the three SMAA 1x passes. The shader is `smaa.wgsl`.
 use wgpu::util::DeviceExt;
 
-use crate::{SmaaSettings, Stage, StageId, StageSet, StageTarget, color_texture, smaa_lut};
+use crate::{
+    SmaaSettings, Stage, StageId, StageOutput, StageSet, StageTarget, color_texture, smaa_lut,
+};
 
 /// Stage names, in execution order. Identities are stable for timing.
 pub(crate) const STAGES: [&str; 3] = ["smaa_edges", "smaa_weights", "smaa_blend"];
@@ -128,7 +130,7 @@ pub(crate) fn append(
     source: &wgpu::TextureView,
     size: [u32; 2],
     smaa: SmaaSettings,
-    output: (wgpu::TextureFormat, StageTarget),
+    output: StageOutput,
 ) {
     let builder = Builder {
         device,
@@ -176,8 +178,8 @@ pub(crate) fn append(
                 resource: wgpu::BindingResource::Sampler(&inputs.sampler),
             },
         ],
-        format: output.0,
-        target: output.1,
+        format: output.format,
+        target: output.target,
     }));
     set.resources.buffers.extend([inputs.area, inputs.search]);
 }

@@ -53,7 +53,8 @@ fn record_schedule(
             crate::AuthoredEntry::Program { operation, .. } => {
                 raster.encode_program(
                     index,
-                    (operation, &crate::DrawContext::new(entry)),
+                    operation,
+                    &crate::DrawContext::new(entry),
                     encoder,
                     stamp.as_ref(),
                     #[cfg(feature = "test-support")]
@@ -125,10 +126,14 @@ impl<F: StageFactory> PostChain<F> {
             device,
             encoder,
             borrowed,
-            (plan, &raster, declarations),
+            crate::chain::FeaturePreparation {
+                plan,
+                raster: &raster,
+                declarations,
+            },
             &completed,
         )?;
-        self.record_entries(encoder, plan, (&raster, &compute), borrowed, &completed)?;
+        self.record_entries(encoder, plan, &raster, &compute, borrowed, &completed)?;
         self.finish_feature_draws(device, encoder, borrowed, &completed)
     }
 
@@ -136,10 +141,8 @@ impl<F: StageFactory> PostChain<F> {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         plan: &crate::FramePlan<'_>,
-        (raster, compute): (
-            &crate::contracts::StockRaster,
-            &crate::frame::ComputeStaging,
-        ),
+        raster: &crate::contracts::StockRaster,
+        compute: &crate::frame::ComputeStaging,
         borrowed: &[crate::BorrowedFeature<'_>],
         completed: &[crate::PassEntry],
     ) -> Result<(), crate::FrameError> {
@@ -157,7 +160,8 @@ impl<F: StageFactory> PostChain<F> {
                     })
                 } else {
                     self.record_feature_raster(
-                        (index, &crate::DrawContext::new(entry)),
+                        index,
+                        &crate::DrawContext::new(entry),
                         raster,
                         encoder,
                         stamp,
@@ -170,7 +174,8 @@ impl<F: StageFactory> PostChain<F> {
 
     fn record_feature_raster(
         &self,
-        (index, context): (usize, &crate::DrawContext),
+        index: usize,
+        context: &crate::DrawContext,
         raster: &crate::contracts::StockRaster,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,

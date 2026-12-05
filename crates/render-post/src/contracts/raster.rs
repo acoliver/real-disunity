@@ -366,7 +366,8 @@ impl StockRaster {
     pub(crate) fn encode_program(
         &self,
         index: usize,
-        (operation, context): (&super::TypedOperation, &crate::DrawContext),
+        operation: &super::TypedOperation,
+        context: &crate::DrawContext,
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
         #[cfg(feature = "test-support")] trace: Option<&mut super::ProgramTrace<'_>>,

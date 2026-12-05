@@ -264,6 +264,7 @@ mod gpu_tests;
 mod readback;
 mod shader;
 mod targets;
+pub(crate) use chain::StageOutput;
 pub use chain::{
     BufferSpec, Operation, PostChain, Resources, Stage, StageFactory, StageSet, StageTarget,
     TimingState,

@@ -57,7 +57,8 @@ impl ColorGrading {
         curve: ToneMap,
         rgb: [f64; 3],
         exposure: f64,
-        bloom: ([f64; 3], f64),
+        bloom_color: [f64; 3],
+        bloom_intensity: f64,
         uv: [f64; 2],
     ) -> [f64; 3] {
         if curve != ToneMap::AcesFitted && self == Self::default() {
@@ -65,8 +66,8 @@ impl ColorGrading {
                 if !rgb[i].is_finite() {
                     return curve.evaluate(rgb[i], exposure);
                 }
-                let glow = if bloom.1 > 0.0 {
-                    bloom.0[i] * bloom.1
+                let glow = if bloom_intensity > 0.0 {
+                    bloom_color[i] * bloom_intensity
                 } else {
                     0.0
                 };
@@ -82,10 +83,10 @@ impl ColorGrading {
             } else {
                 sanitize(rgb[i]) * exposure
             };
-            let glow = if bloom.1 == 0.0 {
+            let glow = if bloom_intensity == 0.0 {
                 0.0
             } else {
-                sanitize(bloom.0[i]) * bloom.1
+                sanitize(bloom_color[i]) * bloom_intensity
             };
             (exposed + glow) * f64::from(self.linear_scale)
         });

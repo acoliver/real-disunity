@@ -66,13 +66,7 @@ fn composition_and_display_stages_have_explicit_order() {
         display_power: [2.0, 1.0, 0.5],
         vignette: None,
     };
-    let actual = grading.evaluate(
-        ToneMap::AcesFitted,
-        [0.5; 3],
-        0.5,
-        ([0.25; 3], 0.5),
-        [0.5; 2],
-    );
+    let actual = grading.evaluate(ToneMap::AcesFitted, [0.5; 3], 0.5, [0.25; 3], 0.5, [0.5; 2]);
     let curve = ToneMap::AcesFitted.evaluate_rgb([0.75; 3], 1.0);
     assert_rgb(actual, [curve[0].powi(2), curve[1], curve[2].sqrt()]);
     let neutral = ColorGrading::default();
@@ -103,7 +97,7 @@ fn legacy_reference_preserves_composition_and_special_values() {
                     curve.evaluate(value, exposure)
                 };
                 assert_rgb(
-                    grading.evaluate(curve, [value; 3], exposure, ([0.25; 3], 0.5), [0.5; 2]),
+                    grading.evaluate(curve, [value; 3], exposure, [0.25; 3], 0.5, [0.5; 2]),
                     [expected; 3],
                 );
             }
@@ -113,7 +107,7 @@ fn legacy_reference_preserves_composition_and_special_values() {
             ..grading
         };
         assert_rgb(
-            graded.evaluate(curve, [0.5; 3], 0.5, ([0.25; 3], 0.5), [0.5; 2]),
+            graded.evaluate(curve, [0.5; 3], 0.5, [0.25; 3], 0.5, [0.5; 2]),
             curve.evaluate_rgb([0.75; 3], 1.0),
         );
     }
@@ -137,7 +131,8 @@ fn positive_infinity_survives_small_positive_multipliers() {
                     ToneMap::AcesFitted,
                     [f64::INFINITY; 3],
                     exposure,
-                    ([0.0; 3], 0.0),
+                    [0.0; 3],
+                    0.0,
                     [0.5; 2],
                 ),
                 expected,

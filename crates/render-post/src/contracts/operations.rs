@@ -392,7 +392,8 @@ impl CompiledOperations {
                 encoder,
                 staging[index].as_ref(),
                 stamp.as_ref(),
-                (&self.labels[index], None),
+                &self.labels[index],
+                None,
                 &mut draw,
             );
             #[cfg(feature = "test-support")]
@@ -434,7 +435,8 @@ impl TypedOperation {
         encoder: &mut wgpu::CommandEncoder,
         staging: Option<&wgpu::Buffer>,
         stamp: Option<&crate::timing::Stamp>,
-        (label, context): (&str, Option<&crate::DrawContext>),
+        label: &str,
+        context: Option<&crate::DrawContext>,
         draw: &mut impl FnMut(RasterId, &mut wgpu::RenderPass<'_>),
     ) {
         let _ = context;
@@ -490,7 +492,7 @@ impl TypedOperation {
                 pipeline,
                 bindings,
                 workgroups,
-            } => encode_compute(encoder, stamp, label, (pipeline, bindings), *workgroups),
+            } => encode_compute(encoder, stamp, label, pipeline, bindings, *workgroups),
             _ => {
                 timestamp_boundary(encoder, stamp, label, true);
                 self.encode_transfer(encoder, staging);
@@ -641,7 +643,8 @@ impl ProgramEntry {
             encoder,
             self.staging.as_ref(),
             stamp,
-            (label.as_ref(), Some(context)),
+            label.as_ref(),
+            Some(context),
             &mut |_, _| unreachable!("validated typed work"),
         );
         #[cfg(feature = "test-support")]
@@ -707,7 +710,8 @@ fn encode_compute(
     encoder: &mut wgpu::CommandEncoder,
     stamp: Option<&crate::timing::Stamp>,
     label: &str,
-    (pipeline, bindings): (&wgpu::ComputePipeline, &[(u32, CheckedBindings)]),
+    pipeline: &wgpu::ComputePipeline,
+    bindings: &[(u32, CheckedBindings)],
     workgroups: [u32; 3],
 ) {
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {

@@ -10,7 +10,7 @@ use std::{
 };
 
 use worldrunner_unity_serialized::{
-    ClassId, SerializedError,
+    SerializedError,
     shader::Shader,
     shader_parameters::{
         ResourceBinding, ResourceKind, VariantParameters, read_bind_channels, read_parameters,
@@ -25,8 +25,8 @@ use worldrunner_unity_serialized::{
 use crate::{
     PlayerError,
     player_module_resources::{ModuleResource, ResourceClass, module_resources},
-    player_objects::{OpenFile, load_shader, shader_platforms},
-    player_shaders::VulkanCensus,
+    player_objects::load_shader,
+    player_shaders::visit_vulkan_shaders,
 };
 
 /// How many of some things pass a check.
@@ -544,28 +544,12 @@ impl fmt::Display for ParameterReport {
 /// with a Vulkan platform; an entry that does not decode is counted, not an error.
 pub fn parameter_report(paths: &[PathBuf]) -> Result<ParameterReport, PlayerError> {
     let mut report = ParameterReport::default();
-    let mut census = VulkanCensus::default();
-    for path in paths {
-        let mut open = OpenFile::open(path)?;
-        let shaders: Vec<i64> = open
-            .file
-            .objects()
-            .iter()
-            .filter(|object| object.class_id == ClassId::SHADER)
-            .map(|object| object.path_id)
-            .collect();
-        for path_id in shaders {
-            let platforms = shader_platforms(&mut open, path_id)?;
-            let Some(platform) = census.platform(&platforms) else {
-                continue;
-            };
-            report.shaders += 1;
-            let (shader, kind, chunks) = load_shader(&mut open, path_id, platform)?;
-            report
-                .add_platform(&shader, kind, &chunks)
-                .map_err(|source| open.error(source))?;
-        }
-    }
-    census.finish()?;
+    visit_vulkan_shaders(paths, &mut |open, path_id, platform| {
+        report.shaders += 1;
+        let (shader, kind, chunks) = load_shader(open, path_id, platform)?;
+        report
+            .add_platform(&shader, kind, &chunks)
+            .map_err(|source| open.error(source))
+    })?;
     Ok(report)
 }

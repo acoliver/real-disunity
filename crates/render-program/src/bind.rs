@@ -147,7 +147,9 @@ impl ProgramRuntime {
             } else {
                 &self.sampler
             };
-            return Ok(Resolved::Borrowed(wgpu::BindingResource::Sampler(sampler)));
+            return Ok(Resolved::Borrowed(wgpu::BindingResource::Sampler(
+                sampler.sampler(),
+            )));
         }
         let address = BindingAddress {
             set: slot.set,
@@ -449,7 +451,7 @@ fn snapshot_resource<'a>(
 
 /// Every bound resource names a distinct binding of the program that is neither a sampler, nor
 /// sourced from an engine semantic, nor filled by a snapshot, and is not in a prepared set.
-fn check_bound(
+pub(crate) fn check_bound(
     gpu: &GpuLayout,
     bound: &[BoundResource],
     snapshots: &[Snapshot],
@@ -485,7 +487,7 @@ fn check_bound(
 /// A bound texture suits the slot when its view has the slot's dimension, its sample count
 /// agrees with the slot's multisampling and its format suits the shader's sample type on a
 /// device with `features`: `R32Float` is filterable with `FLOAT32_FILTERABLE`, as wgpu has it.
-fn check_texture(
+pub(crate) fn check_texture(
     slot: &Slot,
     texture: &wgpu::Texture,
     dimension: wgpu::TextureViewDimension,

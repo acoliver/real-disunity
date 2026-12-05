@@ -1,80 +1,9 @@
 #[cfg(all(test, feature = "test-support"))]
 use super::overlay_indexed;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
-use super::{Buffer, Draw, PassWitness};
-use super::{
-    BufferUsages, Device, DynamicQuad, MATERIAL_GROUP, MATERIAL_UNIFORM_BYTES, QuadBindings,
-    QuadDraw, QuadResources, Queue, RenderPass, set_scissor, upload_buffer,
-};
-
-pub(super) struct QuadUploadData<'a> {
-    pub(super) vertices: &'a [u8],
-    pub(super) instances: &'a [u8],
-    pub(super) tints: &'a [u8],
-    pub(super) corner_colors: Option<&'a [u8]>,
-}
-
-pub(super) fn upload_resources(
-    device: &Device,
-    queue: &Queue,
-    bindings: &QuadBindings<'_>,
-    quad: &DynamicQuad,
-    upload: &QuadUploadData<'_>,
-) -> QuadResources {
-    let albedo = quad.texture.map_or(bindings.placeholder.texture, |index| {
-        &bindings.textures.textures[index]
-    });
-    let albedo_view = quad.texture.map_or(bindings.placeholder.view, |index| {
-        &bindings.textures.views[index]
-    });
-    let sampler = quad
-        .texture
-        .map_or(bindings.sampler, |index| &bindings.samplers[index]);
-    QuadResources {
-        vertices: upload_buffer(
-            device,
-            queue,
-            "dynamic quad",
-            BufferUsages::VERTEX,
-            upload.vertices,
-        ),
-        instance: upload_buffer(
-            device,
-            queue,
-            "dynamic instances",
-            BufferUsages::VERTEX,
-            upload.instances,
-        ),
-        tint: upload_buffer(
-            device,
-            queue,
-            "dynamic tints",
-            BufferUsages::VERTEX,
-            upload.tints,
-        ),
-        corner_colors: bindings.overlay_layout.map(|_| {
-            upload_buffer(
-                device,
-                queue,
-                "overlay corner colours",
-                BufferUsages::VERTEX,
-                upload.corner_colors.expect("overlay corner bytes"),
-            )
-        }),
-        material: upload_buffer(
-            device,
-            queue,
-            "dynamic material",
-            BufferUsages::UNIFORM,
-            &[0u8; MATERIAL_UNIFORM_BYTES],
-        ),
-        albedo: albedo.clone(),
-        albedo_view: albedo_view.clone(),
-        sampler: sampler.clone(),
-        indices: bindings.indices.clone(),
-        index_count: if quad.triangle_uv.is_some() { 3 } else { 6 },
-    }
-}
+use super::{Draw, PassWitness};
+use super::{QuadDraw, RenderPass, set_scissor};
+use crate::upload::MATERIAL_GROUP;
 
 pub(super) fn record_overlay_item(
     pass: &mut RenderPass<'_>,
@@ -82,7 +11,6 @@ pub(super) fn record_overlay_item(
     pipeline: &wgpu::RenderPipeline,
     viewport: [u32; 2],
     depth_pipeline: Option<&wgpu::RenderPipeline>,
-    #[cfg(all(feature = "test-support", target_os = "linux"))] index_buffer: &Buffer,
     #[cfg(all(feature = "test-support", target_os = "linux"))] witness: Option<&PassWitness<'_>>,
 ) -> Option<bool> {
     // The applied scissor is recorded by the Linux witness or the cross-platform test recorder.
@@ -102,7 +30,7 @@ pub(super) fn record_overlay_item(
         .expect("overlay quads carry a material group");
     pass.set_bind_group(MATERIAL_GROUP, material, &[]);
     let distance = draw.distance.as_ref().expect("overlay distance group");
-    pass.set_bind_group(2, distance, &[]);
+    pass.set_bind_group(2, &distance.group, &[]);
     let resources = &draw.resources;
     let corners = resources
         .corner_colors
@@ -121,39 +49,13 @@ pub(super) fn record_overlay_item(
         first_instance..end_instance,
     );
     #[cfg(all(feature = "test-support", target_os = "linux"))]
-    if let Some(chronology_token) = witness.and_then(PassWitness::draw_token) {
-        PassWitness::draw(Draw {
-            pipeline: selected_pipeline.clone(),
-            depth_tested: draw.depth_test,
-            viewport_extent: viewport,
-            authored_clip: draw.clip_rect,
-            scissor: effective_scissor,
-            index_buffer: index_buffer.clone(),
-            index_format: wgpu::IndexFormat::Uint32,
-            indices: first_index..end_index,
-            base_vertex,
-            instances: first_instance..end_instance,
-            material_group: material.clone(),
-            distance_group: distance.clone(),
-            texture: resources.albedo.clone(),
-            texture_view: resources.albedo_view.clone(),
-            sampler: resources.sampler.clone(),
-            streams: [
-                resources.vertices.clone(),
-                resources.instance.clone(),
-                resources.tint.clone(),
-                corners.clone(),
-            ],
-            vertex_uv_bytes: draw.vertex_uv_bytes.clone(),
-            distance_uniform_bytes: draw.distance_uniform_bytes.clone(),
-            sampler_creation: draw.sampler_creation,
-            geometry_creation: draw
-                .geometry_creation
-                .clone()
-                .expect("overlay draws carry geometry creation evidence"),
-            chronology_token,
-        });
-    }
+    record_witness(
+        draw,
+        selected_pipeline,
+        viewport,
+        effective_scissor,
+        witness,
+    );
     #[cfg(all(test, feature = "test-support"))]
     overlay_indexed::record(overlay_indexed::IndexedCommand {
         depth_tested: draw.depth_test,
@@ -162,4 +64,57 @@ pub(super) fn record_overlay_item(
         instances: draw.instance_count,
     });
     Some(draw.depth_test)
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+fn record_witness(
+    draw: &QuadDraw,
+    selected_pipeline: &wgpu::RenderPipeline,
+    viewport: [u32; 2],
+    effective_scissor: [u32; 4],
+    witness: Option<&PassWitness<'_>>,
+) {
+    let resources = &draw.resources;
+    if let Some(chronology_token) = witness.and_then(PassWitness::draw_token) {
+        let distance = draw.distance.as_ref().expect("overlay distance group");
+        PassWitness::draw(Draw {
+            pipeline: selected_pipeline.clone(),
+            depth_tested: draw.depth_test,
+            viewport_extent: viewport,
+            authored_clip: draw.clip_rect,
+            scissor: effective_scissor,
+            index_buffer: resources.indices.clone(),
+            index_format: wgpu::IndexFormat::Uint32,
+            indices: 0..resources.index_count,
+            base_vertex: 0,
+            instances: 0..draw.instance_count,
+            material_group: draw
+                .material
+                .as_ref()
+                .expect("overlay material group")
+                .clone(),
+            distance_group: distance.group.clone(),
+            texture: resources.albedo.clone(),
+            texture_view: resources.albedo_view.clone(),
+            sampler: resources.sampler.clone(),
+            streams: [
+                resources.vertices.clone(),
+                resources.instance.clone(),
+                resources.tint.clone(),
+                resources
+                    .corner_colors
+                    .as_ref()
+                    .expect("overlay corner colours")
+                    .clone(),
+            ],
+            vertex_uv_bytes: draw.vertex_uv_bytes.clone(),
+            distance_uniform_bytes: distance.bytes.clone(),
+            sampler_creation: draw.sampler_creation,
+            geometry_creation: draw
+                .geometry_creation
+                .clone()
+                .expect("overlay draws carry geometry creation evidence"),
+            chronology_token,
+        });
+    }
 }

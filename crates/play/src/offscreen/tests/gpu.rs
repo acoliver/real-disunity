@@ -342,7 +342,7 @@ impl Rig {
     pub(super) fn run(&self, operations: OffscreenOperations) {
         let mut encoder = self.authority.begin(&self.device).unwrap();
         let admitted = operations.admit(&encoder).unwrap();
-        admitted.encode(None, &mut encoder).unwrap();
+        admitted.encode_authored(&mut encoder).unwrap();
         encoder.finish().submit().unwrap();
     }
 }

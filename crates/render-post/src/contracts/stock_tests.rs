@@ -135,7 +135,7 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
 }
 
 #[test]
-fn authored_packet_upload_reuses_the_admission_staging_buffer() {
+fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     use crate::operations_tests::{buffer, upload};
 
     let (device, _) = crate::gpu_tests::gpu();
@@ -146,6 +146,7 @@ fn authored_packet_upload_reuses_the_admission_staging_buffer() {
         .unwrap();
     let upload = upload(registry.buffer_view(key, 0..4, 0).unwrap(), &[1, 2, 3, 4]);
     let packet = registry.compile_operations(&device, &[upload]).unwrap();
+    assert!(packet.staging.get().is_none(), "admission only validates");
     let clear = declaration(PassSlot::Opaque, SOURCE);
     let views = [AttachmentView::new(SOURCE, &texture(&device)).unwrap()];
     let entries = [
@@ -174,9 +175,113 @@ fn authored_packet_upload_reuses_the_admission_staging_buffer() {
     let [_, StockPass::Program(program)] = raster.passes.as_slice() else {
         panic!("the program upload must follow the feature entry");
     };
+    assert!(
+        packet.staging.get().is_some(),
+        "authored compilation stages the upload"
+    );
     assert_eq!(
         program.upload_staging().unwrap(),
-        packet.staging[0].as_ref().unwrap(),
-        "the authored upload should use the one buffer staged at packet admission"
+        packet.staged_uploads().next().unwrap().1,
+        "authored and standalone recording should share the packet upload buffer"
     );
+}
+
+fn compute_operation(device: &wgpu::Device, ordinal: u32, workgroups: [u32; 3]) -> TypedOperation {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("authored compute fixture"),
+        source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        bind_group_layouts: &[],
+        immediate_size: 0,
+        label: Some("authored compute fixture"),
+    });
+    let pipeline = crate::compute_pipeline(
+        device,
+        crate::ComputeDescriptor {
+            label: None,
+            layout: &layout,
+            module: &module,
+            entry: "main",
+            constants: &[],
+        },
+    );
+    TypedOperation::new(
+        RasterId::new(StageId::new("authored compute", 0), ordinal),
+        TypedWork::Compute {
+            pipeline,
+            bindings: Vec::new(),
+            workgroups,
+        },
+    )
+}
+
+#[test]
+fn authored_program_schedule_accepts_checked_compute_entries() {
+    let (device, _) = crate::gpu_tests::gpu();
+    let operation = compute_operation(&device, 0, [1, 1, 1]);
+    let entries = [AuthoredEntry::Program {
+        entry: PassEntry::new(PassSlot::GameProgram),
+        operation: &operation,
+    }];
+    let imports_registry = ResourceRegistry::default();
+    let segment = crate::ProgramSegment::new(
+        &entries,
+        ProgramImports {
+            registry: &imports_registry,
+            final_reads: &[],
+            original_packet: None,
+        },
+    )
+    .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    crate::encode_program_segment(&device, &mut encoder, segment).unwrap();
+    let _commands = encoder.finish();
+}
+
+#[test]
+fn invalid_dispatch_refuses_the_whole_authored_segment_before_recording() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = worldrunner_render_gpu::submission::SubmissionAuthority::new(queue);
+    let valid = compute_operation(&device, 0, [1, 1, 1]);
+    let invalid_groups = [0, 1, 1];
+    let invalid = compute_operation(&device, 1, invalid_groups);
+    let entries = [
+        AuthoredEntry::Program {
+            entry: PassEntry::new(PassSlot::GameProgram),
+            operation: &valid,
+        },
+        AuthoredEntry::Program {
+            entry: PassEntry::nth(PassSlot::GameProgram, 1),
+            operation: &invalid,
+        },
+    ];
+    let registry = ResourceRegistry::default();
+    let segment = crate::ProgramSegment::new(
+        &entries,
+        ProgramImports {
+            registry: &registry,
+            original_packet: None,
+            final_reads: &[],
+        },
+    )
+    .unwrap();
+    let mut frame = authority.begin(&device).unwrap();
+    let reject = |frame: &mut wgpu::CommandEncoder| {
+        let error = crate::encode_program_segment(&device, frame, segment).unwrap_err();
+        assert!(
+            matches!(error, FrameError::ResourceContract(ContractError::Pass { pass, source })
+            if pass == invalid.id && matches!(*source, ContractError::Dispatch(groups) if groups == invalid_groups))
+        );
+    };
+    #[cfg(feature = "test-support")]
+    assert!(
+        crate::entry_observation::observe(|| reject(&mut frame))
+            .recordings
+            .is_empty()
+    );
+    #[cfg(not(feature = "test-support"))]
+    reject(&mut frame);
+    frame.finish().cancel();
+    assert_eq!(authority.submitted_serial(), 0);
 }

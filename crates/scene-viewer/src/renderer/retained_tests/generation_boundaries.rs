@@ -66,7 +66,7 @@ fn offscreen_work_added_between_accumulated_samples_is_rejected_while_fitted() {
     )
     .unwrap();
     host.request_capture_recipe(0, recipe).unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     assert!(host.captures.holds_generation(0));

@@ -172,22 +172,37 @@ impl Probe {
     pub(super) fn record(
         &self,
         runtime: &ProgramRuntime,
-        frame: &mut wgpu::CommandEncoder,
+        operations: &mut OffscreenOperations,
     ) -> BeforeDispatch {
         BeforeDispatch {
             textures: self
                 .textures
                 .iter()
                 .filter_map(|probed| {
-                    let read = runtime.read_texture(frame, probed.handle).ok()?;
+                    let read = operations
+                        .read_runtime_texture(
+                            runtime,
+                            probed.handle,
+                            "flush probe",
+                            u32::try_from(probed.texture).ok()?,
+                        )
+                        .ok()?;
                     Some((probed.texture, read))
                 })
                 .collect(),
             sources: self
                 .sources
                 .iter()
-                .filter_map(|probed| {
-                    let read = runtime.read_texture(frame, probed.handle).ok()?;
+                .enumerate()
+                .filter_map(|(index, probed)| {
+                    let read = operations
+                        .read_runtime_texture(
+                            runtime,
+                            probed.handle,
+                            "flush probe source",
+                            u32::try_from(index).ok()?,
+                        )
+                        .ok()?;
                     Some((probed.texture, probed.source, read))
                 })
                 .collect(),

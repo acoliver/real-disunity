@@ -199,7 +199,7 @@ fn expected_stand_in_source() -> worldrunner_render_plan::SceneTexture {
 const EXTENT: [u32; 2] = [64, 64];
 const VERTEX_COUNT: usize = 4;
 const VERTEX_STRIDE: usize = 56;
-const UNIFORM_BYTES: usize = 32;
+const UNIFORM_BYTES: usize = 48;
 
 /// Independently selected middle-row backing from the installation's layer slot.
 pub enum MiddleBacking<'a> {

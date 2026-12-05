@@ -4,7 +4,11 @@ use super::*;
 
 impl Fade {
     /// `empty` for one placement measured on its own.
-    pub fn empty_alone(self, object: worldrunner_render_plan::SceneObject, eye: Vec3) -> bool {
+    pub(crate) fn empty_alone(
+        self,
+        object: worldrunner_render_plan::SceneObject,
+        eye: Vec3,
+    ) -> bool {
         let references: Vec<_> = self.reference.into_iter().collect();
         let anchors: Vec<_> = references
             .iter()

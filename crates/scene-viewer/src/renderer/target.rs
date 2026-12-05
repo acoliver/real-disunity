@@ -1,6 +1,6 @@
 use super::{
     GpuContext, ViewerError,
-    execution::{ReadyFrame, SurfaceExecution},
+    execution::{ReadyFrame, SurfaceExecution, SurfaceOutput},
 };
 use worldrunner_render_gpu::flight::{AdmissionError, CompletionTicket, FrameAdmission};
 use worldrunner_render_gpu::submission::PreparedFrame;
@@ -44,9 +44,13 @@ impl Execution {
             }
         }
     }
-    pub fn acquire(&mut self, context: &GpuContext) -> Result<Option<ReadyFrame>, ViewerError> {
+    pub fn acquire(
+        &mut self,
+        context: &GpuContext,
+        output: SurfaceOutput,
+    ) -> Result<Option<ReadyFrame>, ViewerError> {
         match self {
-            Self::Surface(surface) => surface.acquire(context),
+            Self::Surface(surface) => surface.acquire(context, output),
             Self::Offscreen { texture, flight } => {
                 let admission = match flight.try_acquire() {
                     Ok(admission) => admission,
@@ -119,6 +123,10 @@ impl Execution {
         }
     }
 }
-fn texture(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
+pub(super) fn texture(
+    device: &wgpu::Device,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     worldrunner_render_post::color_texture(device, "retained output", size, format)
 }

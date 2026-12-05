@@ -14,7 +14,7 @@ fn primed_page_scene() -> (RetainedHost, Renderer) {
     )
     .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     (host, renderer)
 }
@@ -57,7 +57,7 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
     host.offer_program_entries(operations);
     let serial = authority.submitted_serial();
 
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), serial + 1);
     let active = renderer.streaming.captures.active.as_ref().unwrap();
     assert_eq!((active.id, active.sample), (id, 0));
@@ -92,7 +92,7 @@ fn depth_fitted_recipe_then_ordinary_frame_and_plain_capture_keep_frame_identity
         .unwrap();
     let mut source = None;
     for frame in 0..2 {
-        assert!(!renderer.render_retained(&mut host).unwrap());
+        assert!(renderer.render_retained(&mut host).unwrap().is_none());
         assert_eq!(renderer.streaming.captures.next_frame(), frame + 1);
         if frame == 0 {
             source = Some(renderer.resident.scene_mut().statistics());
@@ -101,11 +101,11 @@ fn depth_fitted_recipe_then_ordinary_frame_and_plain_capture_keep_frame_identity
         renderer.collect_retained(&mut host).unwrap();
     }
     assert_recipe_observation(&mut host, id, &source.unwrap());
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(renderer.streaming.captures.next_frame(), 3);
     renderer.drain().unwrap();
     let plain = host.request_capture(0).unwrap();
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(renderer.streaming.captures.next_frame(), 4);
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
@@ -144,7 +144,7 @@ fn retained_hdr_reserves_recipe_storage_at_startup_and_preserves_it_across_resiz
     assert_eq!(reserved, ordinary + 256 * 1024 * 1024);
     host.request_capture_recipe(0, recipe(1, 2, CaptureJitter::None))
         .unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(inventory(&renderer), ordinary + 256 * 1024 * 1024);
     assert_eq!(renderer.presentation.scheduler.generation(), generation);
     renderer.drain().unwrap();
@@ -215,7 +215,7 @@ fn await_capture(
 ) -> RetainedCaptureProducts {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        renderer.render_retained(host).unwrap();
+        let _ = renderer.render_retained(host).unwrap();
         renderer.poll().unwrap();
         renderer.collect_retained(host).unwrap();
         if let Some(RetainedEvent::Capture {
@@ -354,7 +354,7 @@ fn cancellation_during_accumulation_preserves_request_and_drops_no_completion() 
     let id = host
         .request_capture_recipe(0, recipe(2, 4, CaptureJitter::Halton23))
         .unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert!(renderer.streaming.captures.active.is_some());
     assert!(host.captures.waiting.iter().any(|r| r.0 == id));
     host.captures.cancel();
@@ -413,7 +413,7 @@ fn hdr_upscaled_accumulation_uses_full_resolution_and_restores_plain_render_scal
         }
     );
     host.request_capture(0).unwrap();
-    renderer.render_retained(&mut host).unwrap();
+    let _ = renderer.render_retained(&mut host).unwrap();
     assert_eq!(renderer.presentation.targets.color.texture().width(), 32);
 }
 
@@ -479,7 +479,7 @@ fn temporal_accumulation_pins_generation_until_last_sample() {
     let (mut host, mut renderer) = setup();
     host.request_capture_recipe(0, recipe(1, 4, CaptureJitter::Halton23))
         .unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     host.apply(crate::RetainedUpdate::Camera {
         convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
         pose: crate::tests::options().pose,
@@ -492,13 +492,13 @@ fn temporal_accumulation_pins_generation_until_last_sample() {
         renderer.collect_retained(&mut host).unwrap();
         assert_eq!(host.ready_generation(), 0);
         assert!(host.captures.holds_generation(0));
-        assert!(!renderer.render_retained(&mut host).unwrap());
+        assert!(renderer.render_retained(&mut host).unwrap().is_none());
     }
     renderer.drain().unwrap();
     renderer.poll().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     assert!(!host.captures.holds_generation(0));
-    renderer.render_retained(&mut host).unwrap();
+    let _ = renderer.render_retained(&mut host).unwrap();
     assert_eq!(host.ready_generation(), 1);
 }
 
@@ -516,7 +516,7 @@ fn accumulated_capture_freezes_left_handed_camera_across_queued_edit_and_resize(
     let fixed = recipe(2, 2, CaptureJitter::None);
     let reference = completed(&mut host, &mut renderer, fixed.clone());
     host.request_capture_recipe(0, fixed).unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     host.apply(crate::RetainedUpdate::Camera {
@@ -526,7 +526,7 @@ fn accumulated_capture_freezes_left_handed_camera_across_queued_edit_and_resize(
     })
     .unwrap();
     host.input(crate::RetainedInput::Resized([48, 32]));
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     let Some(RetainedEvent::Capture {
@@ -591,14 +591,14 @@ fn geometry_recipe_observations_match_first_source_sample() {
     let id = host
         .request_capture_recipe(0, recipe(1, 2, CaptureJitter::Halton23))
         .unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     let first = renderer.resident.scene_mut().statistics();
     assert!(matches!(
         first.terrain_geometry,
         Some(crate::TerrainGeometryStatistics::Streaming(_))
     ));
     renderer.drain().unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     assert_recipe_observation(&mut host, id, &first);

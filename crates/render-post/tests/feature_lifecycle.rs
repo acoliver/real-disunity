@@ -81,7 +81,6 @@ fn invalid_feature_contract_is_rejected_before_build_and_after_resize() {
                     entries: worldrunner_render_post::FrameEntries::Declared(&[pass]),
                     views: &[view],
                     requested: &[],
-                    operations: &[],
                 },
                 &mut []
             ),
@@ -146,7 +145,6 @@ fn checked_nonzero_subresources_are_valid_in_generic_executor() {
                 entries: worldrunner_render_post::FrameEntries::Declared(&[pass]),
                 views: &[view],
                 requested: &[],
-                operations: &[],
             },
             &mut [],
         )

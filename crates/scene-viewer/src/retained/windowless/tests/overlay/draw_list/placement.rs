@@ -27,7 +27,7 @@ fn placement_translates_and_scales_the_drawn_pixels() {
     )
     .unwrap();
     l.push_placement(UiPlacement::Affine {
-        scale: 2.,
+        scale: Vec2::splat(2.),
         offset: Vec2::new(4., 4.),
     })
     .unwrap();

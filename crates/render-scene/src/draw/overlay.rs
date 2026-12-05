@@ -1,15 +1,13 @@
 use super::SceneGpu;
 use crate::{
     dynamic::{
-        DynamicBindings, DynamicError, DynamicGpu, ExternalTexture, QuadTarget, create_sampler,
+        DynamicBindings, DynamicError, DynamicGpu, OverlayImages, OverlayStaging, QuadTarget,
     },
     simulation::{UiOverlay, UiTarget},
-    texture::prepare_texture,
-    upload::upload_texture,
 };
 use std::rc::Rc;
 use std::sync::Arc;
-use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace, TextureSampler};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Debug)]
 pub(crate) struct OverlayGpu {
@@ -17,22 +15,18 @@ pub(crate) struct OverlayGpu {
     pub depth_test: bool,
     pub layout: wgpu::BindGroupLayout,
     source: Arc<UiOverlay>,
-    /// The render textures the host offered with the overlay.
     targets: Vec<UiTarget>,
-    /// The texture of the layer atlas the overlay's runs sample, when the host offers one.
     layers: Option<wgpu::Texture>,
 }
+
 impl SceneGpu {
-    /// Replaces only native screen-space UI resources. Rejected uploads preserve residency.
-    /// `targets` are the host's render textures the overlay's draws read, by the ids
-    /// `overlay.targets()` lists; a slot that no target names, or whose texture the host has not
-    /// made, draws as transparent black. Offering a different texture for an id means staging the
-    /// overlay again. The layer atlas the overlay's runs show stays the one
-    /// [`Self::bind_ui_layers`] bound.
+    /// Publishes the screen-space UI, reusing unchanged GPU resources. Rejected uploads preserve
+    /// residency. A target without an offered texture draws as transparent black. The layer atlas
+    /// stays the one [`Self::bind_ui_layers`] bound.
     pub fn set_ui_overlay(
         &mut self,
         device: &wgpu::Device,
-        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+        authority: &SubmissionAuthority,
         overlay: &Arc<UiOverlay>,
         targets: &[UiTarget],
     ) -> Result<(), DynamicError> {
@@ -40,12 +34,12 @@ impl SceneGpu {
         self.install_overlay(device, authority, overlay, targets, layers)
     }
 
-    /// Binds the host's layer atlas to the overlay's runs, or unbinds it with `None`, which
-    /// leaves them transparent. Nothing is uploaded again while the texture is the one bound.
+    /// Binds the host's layer atlas, or leaves runs transparent with `None`. The overlay's
+    /// owned textures stay resident.
     pub fn bind_ui_layers(
         &mut self,
         device: &wgpu::Device,
-        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+        authority: &SubmissionAuthority,
         layers: Option<&wgpu::Texture>,
     ) -> Result<(), DynamicError> {
         let Some(current) = &self.overlay else {
@@ -61,39 +55,55 @@ impl SceneGpu {
     fn install_overlay(
         &mut self,
         device: &wgpu::Device,
-        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+        authority: &SubmissionAuthority,
         overlay: &Arc<UiOverlay>,
         targets: &[UiTarget],
         layers: Option<wgpu::Texture>,
     ) -> Result<(), DynamicError> {
-        let layout = crate::upload::material_bind_group_layout(device);
+        let previous = self.overlay.as_deref();
+        if previous.is_some_and(|gpu| {
+            Arc::ptr_eq(&gpu.source, overlay) && gpu.targets == targets && gpu.layers == layers
+        }) {
+            return Ok(());
+        }
+        let layout = previous.map_or_else(
+            || crate::upload::material_bind_group_layout(device),
+            |gpu| gpu.layout.clone(),
+        );
         let mut geometry = DynamicGpu::default();
-        geometry.set_textures(device, authority.queue(), &overlay.textures)?;
-        #[cfg(all(feature = "test-support", target_os = "linux"))]
-        geometry.capture_overlay_layer_stand_in(overlay);
-        geometry.set_external(external_textures(
+        geometry.stage_overlay_images(
             device,
             authority.queue(),
-            overlay,
-            targets,
-        )?);
-        if let Some((slot, atlas)) = overlay.layer.zip(layers.as_ref()) {
-            geometry.replace_texture(slot, atlas.clone());
-        }
+            OverlayImages {
+                overlay,
+                targets,
+                atlas: layers.as_ref(),
+                previous: previous.map(|gpu| (gpu.source.as_ref(), &gpu.geometry)),
+            },
+        )?;
+        // Submitted work sees old bytes by queue order. Recorded work, and another live scene
+        // sharing this lineage, must keep their buffers if the bytes change.
+        let guard = (previous.is_some() && Rc::strong_count(&self.overlay_lineage) == 1)
+            .then(|| authority.try_replacement().ok())
+            .flatten();
         geometry.set_quads(
             device,
             authority.queue(),
             DynamicBindings {
                 placeholder: &self.retained.placeholder,
                 sampler: &self.retained.sampler,
-                target: QuadTarget::Overlay(&layout),
+                target: QuadTarget::Overlay(OverlayStaging {
+                    layout: &layout,
+                    previous: previous.map(|gpu| &gpu.geometry),
+                    write_in_place: guard.is_some(),
+                }),
             },
             &overlay.quads,
         )?;
         self.overlay = Some(Rc::new(OverlayGpu {
             geometry,
             layout,
-            depth_test: overlay.quads.iter().any(|q| q.depth_test),
+            depth_test: overlay.needs_depth(),
             source: overlay.clone(),
             targets: targets.to_vec(),
             layers,
@@ -102,50 +112,6 @@ impl SceneGpu {
     }
 }
 
-/// The texture of each slot of the overlay: the host's, or one transparent texel.
-fn external_textures(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    overlay: &UiOverlay,
-    targets: &[UiTarget],
-) -> Result<Vec<ExternalTexture>, DynamicError> {
-    let mut unwritten = None;
-    let mut external = Vec::with_capacity(overlay.targets.len());
-    for id in &overlay.targets {
-        let offered = targets
-            .iter()
-            .find(|target| target.id() == *id)
-            .and_then(|target| Some((target.texture()?, target.sampler())));
-        external.push(if let Some((texture, sampler)) = offered {
-            ExternalTexture {
-                texture: texture.clone(),
-                sampler: create_sampler(device, sampler),
-            }
-        } else if let Some(held) = &unwritten {
-            ExternalTexture::clone(held)
-        } else {
-            unwritten.insert(transparent_texel(device, queue)?).clone()
-        });
-    }
-    Ok(external)
-}
-
-fn transparent_texel(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-) -> Result<ExternalTexture, DynamicError> {
-    let texel = SceneTexture::Texels {
-        format: TexelFormat::Rgba8Unorm,
-        color_space: TextureColorSpace::Linear,
-        width: 1,
-        height: 1,
-        mips: 1,
-        bytes: vec![0; 4].into(),
-    };
-    let prepared =
-        prepare_texture(&texel).map_err(|source| DynamicError::Texture { index: 0, source })?;
-    Ok(ExternalTexture {
-        texture: upload_texture(device, queue, &prepared)?,
-        sampler: create_sampler(device, TextureSampler::default()),
-    })
-}
+#[cfg(all(test, feature = "test-support"))]
+#[path = "overlay_tests.rs"]
+mod tests;

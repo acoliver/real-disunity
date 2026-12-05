@@ -61,7 +61,8 @@ impl Renderer {
     /// Draws `view` with no host. Admission and completion progress never wait for GPU work on the
     /// event thread. Only the Linux window tests (`mod tests`) draw without a host.
     pub fn render(&mut self, view: &SceneView) -> Result<bool, ViewerError> {
-        let Some(ready) = self.acquire_render_frame()? else {
+        let Some(ready) = self.acquire_render_frame(super::execution::SurfaceOutput::Drawable)?
+        else {
             return Ok(false);
         };
         self.draw_admitted(ready, view, None, HostDispatch::ordinary())?;

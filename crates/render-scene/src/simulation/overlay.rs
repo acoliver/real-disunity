@@ -9,9 +9,6 @@ use worldrunner_world_simulation::ui::{
     presentation::{UiDraw, UiDrawKind, UiLayers, UiPresentation, UiRun},
 };
 
-/// The overlay texture each kind of draw and texture got when first named.
-type TextureIndices = BTreeMap<UiTexture, usize>;
-
 /// A quad that samples a render texture, and which of the overlay's target slots it reads.
 struct TargetQuad {
     quad: usize,
@@ -22,6 +19,7 @@ struct TargetQuad {
 #[derive(Clone, Debug)]
 pub struct UiOverlay {
     pub(crate) textures: Vec<SceneTexture>,
+    pub(crate) texture_indices: BTreeMap<UiTexture, usize>,
     pub(crate) quads: Vec<DynamicQuad>,
     /// The render textures the draws read, one slot for each. A quad of a target draw names its
     /// slot after the overlay's own textures: `textures.len() + slot`.
@@ -102,16 +100,16 @@ impl UiOverlay {
         }
         let mut result = Self {
             textures: vec![],
+            texture_indices: BTreeMap::new(),
             quads: vec![],
             targets: vec![],
             layer: None,
         };
-        let mut indices = BTreeMap::new();
         let mut slotted = Vec::new();
         let mut runs = layers.runs.iter().peekable();
         for (position, draw) in plan.draws.iter().enumerate() {
             if draw.material.is_none() {
-                result.add_draw(draw, plan, textures, &mut indices, &mut slotted)?;
+                result.add_draw(draw, plan, textures, &mut slotted)?;
             } else if let Some(run) = runs.next_if(|run| run.draws.start == position) {
                 result.add_run(run, draw, layers.atlas_size);
             }
@@ -137,7 +135,6 @@ impl UiOverlay {
         draw: &UiDraw,
         plan: &UiPresentation,
         textures: &BTreeMap<u64, SceneTexture>,
-        indices: &mut TextureIndices,
         slotted: &mut Vec<TargetQuad>,
     ) -> Result<(), DynamicError> {
         let index = self.quads.len();
@@ -149,7 +146,7 @@ impl UiOverlay {
             });
             flipped(dynamic_quad(draw, None))
         } else {
-            let texture = self.texture_index(draw, plan, textures, indices)?;
+            let texture = self.texture_index(draw, plan, textures)?;
             dynamic_quad(draw, texture)
         };
         self.quads.push(quad);
@@ -183,7 +180,6 @@ impl UiOverlay {
         draw: &UiDraw,
         plan: &UiPresentation,
         textures: &BTreeMap<u64, SceneTexture>,
-        indices: &mut TextureIndices,
     ) -> Result<Option<usize>, DynamicError> {
         let Some(texture) = draw.texture else {
             if draw.kind == UiDrawKind::Text {
@@ -195,13 +191,13 @@ impl UiOverlay {
             return Ok(None);
         };
         let key = texture;
-        if let Some(&index) = indices.get(&key) {
+        if let Some(&index) = self.texture_indices.get(&key) {
             return Ok(Some(index));
         }
         let source = draw_texture(draw, plan, textures, self.quads.len())?;
         let index = self.textures.len();
         self.textures.push(source);
-        indices.insert(key, index);
+        self.texture_indices.insert(key, index);
         Ok(Some(index))
     }
 }

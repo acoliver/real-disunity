@@ -522,6 +522,7 @@ fn texel_center_frame(source: &RenderScene) -> FrameUniform {
             near_meters: 0.1,
             far_meters: 10.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: 32,
             height: 32,

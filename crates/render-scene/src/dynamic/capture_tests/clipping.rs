@@ -192,7 +192,11 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
             DynamicBindings {
                 placeholder: &placeholder,
                 sampler: &sampler,
-                target: QuadTarget::Overlay(&layout),
+                target: QuadTarget::Overlay(crate::dynamic::OverlayStaging {
+                    layout: &layout,
+                    previous: None,
+                    write_in_place: false,
+                }),
             },
             quads,
         )

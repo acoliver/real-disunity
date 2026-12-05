@@ -264,6 +264,10 @@ Staging quads prepares a draw for each frame slot, which can fail and allocate, 
 
 The scene's pass does not clip: `DynamicQuad::clip_rect` splits draws there and is applied only by the retained-UI overlay. The overlay keeps its own fixed pipeline (`vs_ui_overlay`, `fs_ui_overlay`) over the same staged quad buffers, with a material bind group per draw and a scissor per draw taken from the clip rectangle (clamped to the output, flipped to the top-left origin, skipped when nothing is left). Its draw returns the calls and instances it recorded for the UI pass statistics. `scissor_rect` in `src/dynamic/gpu.rs` holds the scissor's arithmetic. `src/dynamic/capture_tests/clipping.rs` draws partial, disjoint, full, oversized, outside and mixed clip rectangles in every target set through the scene's pass and requires each attachment to equal the same quads drawn without clip rectangles in the same run. It draws the same cases through the overlay's own pipeline and requires the overlay to draw exactly when something is left inside the scissors, to leave the output as the unclipped quads make it when the clip is the whole target, and, for one quad over the whole target, to keep the pixels inside the lower-left rectangle and nothing outside it.
 
+`SceneGpu::set_ui_overlay` keeps the overlay's layouts, samplers, transparent target texel and unchanged image payloads across publishes.
+It updates only the quad streams whose packed data changes and replaces a buffer if it no longer fits or an unsubmitted frame still needs the previous contents.
+`bind_ui_layers` changes the atlas bindings without re-uploading the overlay images.
+
 `src/dynamic/capture_tests.rs` draws quads, sprites and glyphs with this path under each target set above with the auxiliary attachments pre-filled, and requires the colour attachment to change and every other attachment to stay as it was. It prints a hash per attachment.
 
 
@@ -364,7 +368,7 @@ top, matching the bottom-first row order of the player screen.
 
 Place the composite at the existing opaque entry and omit the stock opaque feature
 from that authored plan. Add UI at a later entry that loads the same target. Plans
-without a registered composite retain their existing behavior. A current-frame writer exports the screen through a `FrameOperations` group
+without a registered composite retain their existing behavior. A current-frame writer exports the screen through authored `GameProgram` entries
 positioned before the composite. It must supply the matching retained view. A retained view can also supply the last
 submitted screen in a frame without a current writer. Operation, composite and UI
 commands use the frame's encoder and submission authority. Unsupported source or
@@ -558,10 +562,22 @@ RGB scales affect only written albedo; all written channels share the same
 weight. Unwritten channels retain the receiver values. `ReceiverWorld` normal
 correction operates in world space independently of these controls.
 
+Placed decal textures are grouped independently for albedo, normal and
+roughness/metalness by format, width, height and mip count. Each group keeps the
+original texels and full mip chain. A channel supports at most two shapes, and
+CPU preparation rejects a third with `decal channel exceeds two texture shapes`.
+The device must expose 20 sampled textures per shader stage to bind the second
+set of arrays alongside the existing forward effects. A lower-limit device
+still supports one shape per channel and rejects two with
+`decal channel shape arrays exceed device texture-stage budget`.
+
 The uniform has a 16-byte header and 160-byte volumes. In `selection.x`, bits
 0..1 select receivers, 2..21 hold the alpha cutoff and 22 enables its test.
 In `selection.w`, bits 0..7 and 8..15 hold normal and surface layers, 16..18
 hold the inverted write mask, 19 selects `ReceiverWorld` and 20 selects `OpacityEdge`.
+Bits 21 through 23 select the albedo, normal and surface arrays, respectively.
+`selection.y` carries the albedo layer. Optional channels encode layer plus one;
+zero means no map, and each optional array supports at most 255 layers.
 
 ## Editing resident placements
 

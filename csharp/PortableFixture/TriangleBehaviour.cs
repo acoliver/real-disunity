@@ -7,7 +7,7 @@ namespace PortableFixture;
 /// Update throws a native error, which fails the step; an exception of the game's own is logged.</summary>
 public sealed class TriangleBehaviour(int index) : MonoBehaviour
 {
-    public static int Destroyed { get; private set; }
+    public new static int Destroyed { get; private set; }
     public static bool FailUpdates { get; set; }
     public static bool LongFailure { get; set; }
     private FixtureAsset? _asset;
@@ -47,6 +47,6 @@ public sealed class TriangleBehaviour(int index) : MonoBehaviour
 
 public sealed class FixtureAsset : ScriptableObject
 {
-    public static int Destroyed { get; private set; }
+    public new static int Destroyed { get; private set; }
     private void OnDestroy() => Destroyed++;
 }

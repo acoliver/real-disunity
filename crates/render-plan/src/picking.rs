@@ -42,7 +42,7 @@ impl RenderScene {
         let mut nearest = None;
         for (id, object) in objects {
             if include(id) {
-                self.pick_object((origin, direction), id, object, &mut nearest);
+                self.pick_object(Ray { origin, direction }, id, object, &mut nearest);
             }
         }
         nearest
@@ -50,7 +50,7 @@ impl RenderScene {
 
     fn pick_object(
         &self,
-        ray: (DVec3, DVec3),
+        ray: Ray,
         id: ObjectId,
         object: SceneObject,
         nearest: &mut Option<PickHit>,
@@ -72,10 +72,10 @@ impl RenderScene {
         // The rasterizer reverses its front-face convention for a mirror. Inverse-
         // transforming the ray cancels the same reversal, so local winding is authoritative.
         let inverse = model.inverse();
-        let local = (
-            inverse.transform_point3(ray.0),
-            inverse.transform_vector3(ray.1),
-        );
+        let local = Ray {
+            origin: inverse.transform_point3(ray.origin),
+            direction: inverse.transform_vector3(ray.direction),
+        };
         let mut material_slot = 0;
         for (triangle, indices) in lod.indices().chunks_exact(3).enumerate() {
             let vertices = [indices[0], indices[1], indices[2]]
@@ -87,7 +87,7 @@ impl RenderScene {
                 let hit = PickHit {
                     object: id,
                     distance_meters: distance.abs(),
-                    point_meters: (ray.0 + ray.1 * distance).as_vec3(),
+                    point_meters: (ray.origin + ray.direction * distance).as_vec3(),
                     triangle,
                     barycentric,
                 };
@@ -115,6 +115,14 @@ impl RenderScene {
     }
 }
 
+/// Pick ray in scene metres with a unit direction. The object-local copy keeps the
+/// inverse-transformed direction unnormalized, so its hit parameter is a scene-space distance.
+#[derive(Clone, Copy)]
+struct Ray {
+    origin: DVec3,
+    direction: DVec3,
+}
+
 fn precedes(hit: PickHit, old: PickHit) -> bool {
     hit.distance_meters
         .total_cmp(&old.distance_meters)
@@ -123,17 +131,17 @@ fn precedes(hit: PickHit, old: PickHit) -> bool {
         .is_lt()
 }
 
-fn intersects_bounds(ray: (DVec3, DVec3), minimum: DVec3, maximum: DVec3) -> bool {
+fn intersects_bounds(ray: Ray, minimum: DVec3, maximum: DVec3) -> bool {
     let mut near = 0.0_f64;
     let mut far = f64::INFINITY;
     for axis in 0..3 {
-        if ray.1[axis] == 0.0 {
-            if ray.0[axis] < minimum[axis] || ray.0[axis] > maximum[axis] {
+        if ray.direction[axis] == 0.0 {
+            if ray.origin[axis] < minimum[axis] || ray.origin[axis] > maximum[axis] {
                 return false;
             }
         } else {
-            let a = (minimum[axis] - ray.0[axis]) / ray.1[axis];
-            let b = (maximum[axis] - ray.0[axis]) / ray.1[axis];
+            let a = (minimum[axis] - ray.origin[axis]) / ray.direction[axis];
+            let b = (maximum[axis] - ray.origin[axis]) / ray.direction[axis];
             near = near.max(a.min(b));
             far = far.min(a.max(b));
         }
@@ -142,21 +150,21 @@ fn intersects_bounds(ray: (DVec3, DVec3), minimum: DVec3, maximum: DVec3) -> boo
 }
 
 fn intersect_triangle(
-    ray: (DVec3, DVec3),
+    ray: Ray,
     vertices: [DVec3; 3],
     double_sided: bool,
 ) -> Option<(f64, [f64; 3])> {
     let edge1 = vertices[1] - vertices[0];
     let edge2 = vertices[2] - vertices[0];
-    let p = ray.1.cross(edge2);
+    let p = ray.direction.cross(edge2);
     let determinant = edge1.dot(p);
     if determinant == 0.0 || (!double_sided && determinant < 0.0) {
         return None;
     }
-    let offset = ray.0 - vertices[0];
+    let offset = ray.origin - vertices[0];
     let u = offset.dot(p) / determinant;
     let q = offset.cross(edge1);
-    let v = ray.1.dot(q) / determinant;
+    let v = ray.direction.dot(q) / determinant;
     let distance = edge2.dot(q) / determinant;
     if u < 0.0 || v < 0.0 || u + v > 1.0 || distance < 0.0 {
         return None;

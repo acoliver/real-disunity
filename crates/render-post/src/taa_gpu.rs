@@ -266,28 +266,12 @@ fn pipeline(
     fragment: &str,
     constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(fragment),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(fragment),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants,
-                ..Default::default()
-            },
-            targets: &[Some(FORMAT.into()), Some(DEPTH_FORMAT.into())],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+    crate::fullscreen_pipeline::build(
+        device,
+        module,
+        fragment,
+        fragment,
+        constants,
+        &[Some(FORMAT.into()), Some(DEPTH_FORMAT.into())],
+    )
 }

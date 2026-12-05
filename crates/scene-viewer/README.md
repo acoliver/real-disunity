@@ -583,11 +583,20 @@ Derived capture-pool capacity uses the resolved sample
 count and then remains fixed for the run. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
 
+## Drawing while the window is occluded
+
+A retained desktop host stops drawing while occluded by default.
+Call `RetainedHost::set_keep_drawing_while_occluded(true)` before running an unattended session to keep driver updates and drawing on the usual cadence.
+A zero-sized or suspended surface still pauses drawing.
+An occluded window draws the same frame into a copyable offscreen color target, skipping native presentation.
+The driver receives `RenderedOffscreen` with ordinary frame statistics in place of `Presented`; the displayed picking snapshot stays unchanged.
+The capture receipt and its readback still follow the regular capture path.
+
 ## Retained frame statistics
 
 `RetainedHost::statistics()` and `RetainedEventHost::statistics()` return the
 latest `RetainedFrameStatistics`. It is absent before the first ordinary
-submission and replaced before each `Presented` callback. A snapshot identifies
+submission and replaced before each `Presented` or `RenderedOffscreen` callback. A snapshot identifies
 its renderer submission frame and published accepted scene generation. Frame IDs
 share the capture/timing sequence; capture-only subframes can leave gaps between
 ordinary snapshots. `presentation_budget_bytes` reports the

@@ -445,7 +445,7 @@ fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
 fn submit_like_the_viewer(gpu: &PlayerGpu, operations: PendingOffscreen) {
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
     let admitted = operations.admit(&frame).unwrap();
-    admitted.encode(None, &mut frame).unwrap();
+    admitted.encode_authored(&mut frame).unwrap();
     frame.finish().submit().unwrap();
 }
 

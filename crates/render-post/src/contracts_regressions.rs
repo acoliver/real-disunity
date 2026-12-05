@@ -672,3 +672,56 @@ fn a_sampled_view_binds_when_each_level_has_a_use_at_its_own_version() {
         "the base level has no use at the view's version"
     );
 }
+
+#[test]
+fn a_sampled_array_view_binds_layers_at_their_individual_versions() {
+    let (device, _queue) = device();
+    let mut registry = ResourceRegistry::default();
+    let key = import(&mut registry, &storage_array(&device));
+    let whole = registry
+        .view(
+            key,
+            TextureRange {
+                mips: 0..1,
+                layers: 0..2,
+                aspect: wgpu::TextureAspect::All,
+            },
+            0,
+        )
+        .unwrap();
+    let binding = binding(
+        whole,
+        TextureBindingKind::Sampled(wgpu::TextureSampleType::Float { filterable: false }),
+    );
+    let checked = CheckedBindings::build(&device, &registry, &[binding]).unwrap();
+    let layer_zero = registry
+        .view(
+            key,
+            TextureRange {
+                mips: 0..1,
+                layers: 0..1,
+                aspect: wgpu::TextureAspect::All,
+            },
+            0,
+        )
+        .unwrap();
+    let layer_one = registry
+        .view(
+            key,
+            TextureRange {
+                mips: 0..1,
+                layers: 1..2,
+                aspect: wgpu::TextureAspect::All,
+            },
+            1,
+        )
+        .unwrap();
+    let mut consumer = reader(&device, &mut registry, "array layers at their own versions");
+    consumer
+        .uses
+        .push(ResourceUse::read(layer_zero, UseKind::Sampled));
+    consumer
+        .uses
+        .push(ResourceUse::read(layer_one, UseKind::Sampled));
+    assert_eq!(checked.validate(&registry, &consumer), Ok(()));
+}

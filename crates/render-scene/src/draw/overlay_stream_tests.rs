@@ -168,6 +168,29 @@ fn clearing_and_reappearing_reuses_a_set_until_submitted_retirement() {
 }
 
 #[test]
+fn guarded_commit_failure_preserves_the_installed_overlay() {
+    let mut f = Fixture::new();
+    install(&mut f, picture(1)).unwrap();
+    let previous = f.scene.overlay.clone().unwrap();
+    let mut result = Ok(());
+    let work = measure(|| {
+        result = f.scene.set_ui_overlay_guarded(
+            &f.device,
+            &f.authority,
+            &Arc::new(picture(2)),
+            &[],
+            |_| Err("reject configuration"),
+        );
+    });
+    assert!(matches!(
+        result,
+        Err(OverlayInstallError::BeforeCommit("reject configuration"))
+    ));
+    assert_eq!(work, GpuWork::default());
+    assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &previous));
+}
+
+#[test]
 fn stream_and_still_bindings_record_together_on_noop() {
     let mut f = Fixture::new();
     let mut overlay = picture(1);

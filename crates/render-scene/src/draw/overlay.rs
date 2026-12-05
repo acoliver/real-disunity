@@ -20,6 +20,17 @@ pub(crate) struct OverlayGpu {
     layers: Option<wgpu::Texture>,
 }
 
+#[derive(Debug)]
+pub enum OverlayInstallError<E> {
+    Stage(DynamicError),
+    BeforeCommit(E),
+}
+impl<E> From<DynamicError> for OverlayInstallError<E> {
+    fn from(error: DynamicError) -> Self {
+        Self::Stage(error)
+    }
+}
+
 impl SceneGpu {
     /// Publishes the screen-space UI, reusing unchanged GPU resources. Rejected uploads preserve
     /// residency. A target without an offered texture draws as transparent black. The layer atlas
@@ -32,7 +43,34 @@ impl SceneGpu {
         targets: &[UiTarget],
     ) -> Result<(), DynamicError> {
         let layers = self.overlay.as_ref().and_then(|gpu| gpu.layers.clone());
-        self.install_overlay(device, authority, overlay, targets, layers)
+        self.install_overlay::<std::convert::Infallible, _>(
+            device,
+            authority,
+            overlay,
+            targets,
+            layers,
+            None::<fn(&ConfigurationGuard) -> Result<(), std::convert::Infallible>>,
+        )
+        .map_err(stage_only)
+    }
+
+    pub fn set_ui_overlay_guarded<E>(
+        &mut self,
+        device: &wgpu::Device,
+        authority: &SubmissionAuthority,
+        overlay: &Arc<UiOverlay>,
+        targets: &[UiTarget],
+        before_commit: impl FnOnce(&ConfigurationGuard) -> Result<(), E>,
+    ) -> Result<(), OverlayInstallError<E>> {
+        let layers = self.overlay.as_ref().and_then(|gpu| gpu.layers.clone());
+        self.install_overlay(
+            device,
+            authority,
+            overlay,
+            targets,
+            layers,
+            Some(before_commit),
+        )
     }
 
     /// Binds the host's layer atlas, or leaves runs transparent with `None`. The overlay's
@@ -50,23 +88,39 @@ impl SceneGpu {
             return Ok(());
         }
         let (source, targets) = (current.source.clone(), current.targets.clone());
-        self.install_overlay(device, authority, &source, &targets, layers.cloned())
+        self.install_overlay::<std::convert::Infallible, _>(
+            device,
+            authority,
+            &source,
+            &targets,
+            layers.cloned(),
+            None::<fn(&ConfigurationGuard) -> Result<(), std::convert::Infallible>>,
+        )
+        .map_err(stage_only)
     }
 
-    fn install_overlay(
+    fn install_overlay<E, F>(
         &mut self,
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
         overlay: &Arc<UiOverlay>,
         targets: &[UiTarget],
         layers: Option<wgpu::Texture>,
-    ) -> Result<(), DynamicError> {
+        before_commit: Option<F>,
+    ) -> Result<(), OverlayInstallError<E>>
+    where
+        F: FnOnce(&ConfigurationGuard) -> Result<(), E>,
+    {
         let mut residency = self.overlay_lineage.borrow_mut();
         residency.check_owner(device, authority)?;
         let previous = self.overlay.as_deref();
         if previous.is_some_and(|gpu| {
             Arc::ptr_eq(&gpu.source, overlay) && gpu.targets == targets && gpu.layers == layers
         }) {
+            if let Some(before_commit) = before_commit {
+                let guard = authority.try_replacement().map_err(DynamicError::from)?;
+                before_commit(&guard).map_err(OverlayInstallError::BeforeCommit)?;
+            }
             return Ok(());
         }
         let ordered = DynamicGpu::preflight_quads(
@@ -98,6 +152,10 @@ impl SceneGpu {
             plan.writes_planes,
             may_write_geometry || stream_geometry,
         )?;
+        if let Some(before_commit) = before_commit {
+            let guard = guard.as_ref().ok_or(DynamicError::StreamImagesBusy)?;
+            before_commit(guard).map_err(OverlayInstallError::BeforeCommit)?;
+        }
         let layout = previous.map_or_else(
             || crate::upload::material_bind_group_layout(device),
             |gpu| gpu.layout.clone(),
@@ -194,3 +252,10 @@ mod tests;
 #[cfg(all(test, feature = "test-support"))]
 #[path = "overlay_stream_tests.rs"]
 mod stream_tests;
+
+fn stage_only(error: OverlayInstallError<std::convert::Infallible>) -> DynamicError {
+    match error {
+        OverlayInstallError::Stage(error) => error,
+        OverlayInstallError::BeforeCommit(never) => match never {},
+    }
+}

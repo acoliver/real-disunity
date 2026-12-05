@@ -41,6 +41,11 @@ impl UiOverlay {
         self.quads.len()
     }
 
+    /// Whether this overlay samples immutable video-frame snapshots.
+    pub fn has_streams(&self) -> bool {
+        !self.streams.is_empty()
+    }
+
     /// Whether the overlay shows runs of the layer atlas, which the host offers separately.
     pub fn shows_layers(&self) -> bool {
         self.layer.is_some()

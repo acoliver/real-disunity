@@ -64,6 +64,7 @@ use mesh_arena::GpuMesh;
 use mesh_arena::MeshArena;
 mod object_runtime;
 pub(crate) mod overlay;
+pub use overlay::OverlayInstallError;
 mod pages;
 pub(crate) mod pass_statistics;
 mod programs;

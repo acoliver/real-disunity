@@ -256,8 +256,8 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
     let mut world = world();
     start_with_asset(&mut world);
     let camera = new_camera(&mut world);
-    let red = filled(&mut world, [1., 0., 0., 1.]);
-    write_last(&mut world, TextureRef::Render(red));
+    let first_texture = filled(&mut world, [1., 0., 0., 1.]);
+    write_last(&mut world, TextureRef::Render(first_texture));
     draw_list(&mut world, camera, 1);
     let (frame, first, assets) = sampling_frame(&mut world, &[Some(camera)], BLACK);
     let directory = tempfile::tempdir().unwrap();
@@ -328,9 +328,9 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
         width,
         height,
     });
-    let read = host.flush(&final_snapshot, &assets).unwrap();
-    assert_eq!(read.pixels.len(), 1);
-    let rgba = &read.pixels[0].rgba[..4];
+    let atlas_readback = host.flush(&final_snapshot, &assets).unwrap();
+    assert_eq!(atlas_readback.pixels.len(), 1);
+    let rgba = &atlas_readback.pixels[0].rgba[..4];
     assert_eq!(
         std::array::from_fn(|channel| super::byte(rgba[channel])),
         BLUE

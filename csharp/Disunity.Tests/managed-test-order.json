@@ -184,6 +184,7 @@
     {"entry":"BehaviourTypeTests.Run","arguments":""},
     {"entry":"AdaptivePerformanceTests.Run","arguments":""},
     {"entry":"CanvasRendererTests.Run","arguments":""},
+    {"entry":"CanvasRaycastInputTests.Run","arguments":"args[0]"},
     {"entry":"CanvasRendererGraphicsTests.Run","arguments":""},
     {"entry":"SpriteMaterialTests.Run","arguments":""},
     {"entry":"SpriteDrawModeTests.Run","arguments":""},
@@ -271,6 +272,7 @@
     {"arguments":["player-scene-sprites","<library>"],"selects":["PlayerSceneSpriteTests.Run"],"library":"after","name":"player-scene-sprites"},
     {"arguments":["<library>","brg-split-visibility"],"selects":["BatchRendererGroupDrawTests.Run"],"library":"before","name":"brg-split-visibility"},
     {"arguments":["<library>","camera-registry"],"selects":["CameraRegistryTests.Run"],"library":"before","name":"camera-registry"},
-    {"arguments":["<library>","render-object-roster"],"selects":["RenderObjectCallbackTests.Run"],"library":"before","name":"render-object-roster"}
+    {"arguments":["<library>","render-object-roster"],"selects":["RenderObjectCallbackTests.Run"],"library":"before","name":"render-object-roster"},
+    {"arguments":["<library>","canvas-raycast-inputs"],"selects":["CanvasRaycastInputTests.Run"],"library":"before","name":"canvas-raycast-inputs"}
   ]
 }

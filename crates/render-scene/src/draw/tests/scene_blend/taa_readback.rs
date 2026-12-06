@@ -62,7 +62,7 @@ fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 
     )
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
-    let target = OffscreenTarget::new(
+    let mut target = OffscreenTarget::new(
         context.device(),
         Viewport {
             width: TARGET,

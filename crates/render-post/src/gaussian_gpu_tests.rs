@@ -342,6 +342,6 @@ fn gpu_gaussian_weight_preserves_main_half_float_overflow() {
             .chunks_exact(2)
             .map(crate::tone_map_gpu_tests::half)
             .collect();
-        assert_eq!(actual, [f32::INFINITY, 40_000.0, 0.0, 1.0]);
+        assert_eq!(actual, [f64::INFINITY, 40_000.0, 0.0, 1.0]);
     }
 }

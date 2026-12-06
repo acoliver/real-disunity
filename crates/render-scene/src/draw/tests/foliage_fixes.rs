@@ -56,7 +56,7 @@ fn accepted(
     let condition = if mesh { "==" } else { "!=" };
     let source = source.replace(
         "fn scene_geometry_covered(input: VertexOutput) -> bool {",
-        &format!("fn scene_geometry_covered(input: VertexOutput) -> bool {{\nif (input.coverage & 0x80000000u) {condition} 0u {{ return false; }}\n{}", if full { "return true;" } else { "" }),
+        &format!("fn scene_geometry_covered(input: VertexOutput) -> bool {{\nif (input.coverage_and_mask.x & 0x80000000u) {condition} 0u {{ return false; }}\n{}", if full { "return true;" } else { "" }),
     );
     let entry = if index == 3 {
         "fs_depth_opaque"

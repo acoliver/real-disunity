@@ -43,8 +43,10 @@ public sealed class SkinnedMeshRenderer : Renderer
         get => _sharedMesh;
         set
         {
+            value?.PublishShadowBounds();
             _sharedMesh = value;
             WriteSkin();
+            ShadowCasterCache.InvalidateSources();
         }
     }
 
@@ -97,10 +99,16 @@ public sealed class SkinnedMeshRenderer : Renderer
 
     public bool updateWhenOffscreen { get; set; }
 
+    internal Bounds? ShadowBoundsOverride => _localBounds;
+
     public override Bounds localBounds
     {
         get => _localBounds ?? base.localBounds;
-        set => _localBounds = value;
+        set
+        {
+            _localBounds = value;
+            ShadowCasterCache.InvalidateSources();
+        }
     }
 
     /// <summary>The weight of a blend shape, 0 until it is set. The index is not checked against the mesh, which has

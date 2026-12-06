@@ -25,10 +25,16 @@ internal static class RectDimensionMessageTests
             var watcher = panel.gameObject.AddComponent<Watcher>();
             var other = Stretched(holder).gameObject.AddComponent<Watcher>();
             Step();
+            var initialDeliveries = watcher.Sizes.Count;
+            DisunityHost.SetViewport(800, 600);
+            Expect.That(!RectDimensionMessages.HasPendingChange, "setting the current viewport does not mark dimensions changed");
+            Expect.Equal(initialDeliveries, watcher.Sizes.Count, "setting the current viewport delivers nothing");
             Latest(watcher, new Vector2(800, 600), "the first frame reports the size laid out");
 
             DisunityHost.SetViewport(1280, 720);
             Step();
+            Expect.Equal(initialDeliveries + 1, watcher.Sizes.Count, "a changed viewport delivers once to a listener");
+            Expect.Equal(initialDeliveries + 1, other.Sizes.Count, "a changed viewport delivers once to every listener");
             Latest(watcher, new Vector2(1280, 720), "a new screen size reaches a descendant of the canvas");
 
             holder.sizeDelta = new Vector2(-80, -20);

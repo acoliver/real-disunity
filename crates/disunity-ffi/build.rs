@@ -54,6 +54,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/graphics_snapshot.rs",
     "src/script_messages.rs",
     "src/shadows.rs",
+    "src/shadow_gather.rs",
     "src/presentation_ui.rs",
     "src/presentation_lights.rs",
 ];

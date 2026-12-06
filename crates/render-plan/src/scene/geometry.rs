@@ -454,6 +454,7 @@ impl SceneRotation {
 /// One ordered scene object: canonical placement plus dense resource handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneObject {
+    light_layer_mask: u32,
     contour_id: u8,
     casts_shadow: bool,
     shadow_only: bool,
@@ -468,6 +469,17 @@ pub struct SceneObject {
 }
 
 impl SceneObject {
+    /// Limits which local lights affect this placement. Zero receives none.
+    #[must_use]
+    pub const fn with_light_layer_mask(mut self, mask: u32) -> Self {
+        self.light_layer_mask = mask;
+        self
+    }
+
+    pub const fn light_layer_mask(&self) -> u32 {
+        self.light_layer_mask
+    }
+
     /// Overrides bend lengths and strength on foliage wind materials only. The material still
     /// selects the wind mode and supplies its axis, hinge, bands and phase.
     #[must_use]
@@ -587,6 +599,7 @@ impl SceneObject {
     ) -> Self {
         Self {
             contour_id: 0,
+            light_layer_mask: u32::MAX,
             casts_shadow: true,
             shadow_only: false,
             lod_distance_scale_millionths: None,

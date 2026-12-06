@@ -72,13 +72,15 @@ mod phase_index;
 mod script_messages;
 mod transform;
 mod unpublished;
+#[cfg(test)]
+mod unpublished_iteration_tests;
 mod world;
 pub use clone::Instantiation;
 pub use construction::Construction;
 pub use fields::FieldValue;
 pub use hierarchy::ParentSpace;
 pub use lifecycle::{LifecycleWork, MutationId, ScriptMessage};
-pub use lifetime::DestroyWhen;
+pub use lifetime::{DestroyWhen, ObjectRetirements};
 pub use script_messages::ScriptMessages;
 
 pub use components::{ComponentDesc, LocalTransform};

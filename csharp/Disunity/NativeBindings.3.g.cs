@@ -11,14 +11,6 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
-        ///  Creates a material of a live shader and writes its id.
-        ///
-        ///  # Safety
-        ///  `output` is writable for one id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_create(ulong world, ulong shader, ulong* output);
-        /// <summary>
         ///  Removes a material. Renderer slots that name it read as having none.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_material_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -488,6 +480,22 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shadow_query", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shadow_query(DisunityShadowRequest* request, float* matrices, DisunityShadowCaster* casters, DisunityShadowResult* result, float* output);
+        /// <summary>
+        ///  Counts or writes eligible casters in input order. A short buffer receives a prefix and `written`
+        ///  receives the full required count. Capacity equal to the input count always suffices.
+        ///  # Safety
+        ///  Buffers must be aligned, non-overlapping and valid for their specified lengths (or null for
+        ///  a zero length). `written` is writable for one count.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shadow_casters", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shadow_casters(ulong world, DisunityShadowSource* sources, uint count, DisunityShadowCaster* output, uint capacity, uint* written);
+        /// <summary>
+        ///  Stores a mesh's current local bounds under its managed instance identity.
+        ///  # Safety
+        ///  `values` must be readable for six floats: center xyz followed by extents xyz.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shadow_mesh_bounds_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shadow_mesh_bounds_write(ulong world, ulong mesh, float* values);
         /// <summary>
         ///  # Safety
         ///  Both outputs must be writable for one count.

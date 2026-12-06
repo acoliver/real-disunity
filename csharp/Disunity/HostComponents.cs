@@ -23,12 +23,39 @@ public static partial class DisunityHost
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> joins or leaves the native components.</summary>
     internal static int NativeComponentVersion<TKind>() where TKind : Component => NativeComponents.VersionOfKind<TKind>();
 
+    internal static DisunityShadowSource[] ShadowSources() => NativeComponents.OfKind<Renderer>()
+        .Where(value => !value.gameObject.IsMarkedDestroyed && value.Life < ComponentLife.Hidden)
+        .Select(ShadowSource).ToArray();
+
+    private static DisunityShadowSource ShadowSource(Renderer renderer)
+    {
+        var source = new DisunityShadowSource { renderer = renderer.Handle };
+        switch (renderer)
+        {
+            case MeshRenderer:
+                source.filter = renderer.GetComponent<MeshFilter>()?.Handle ?? 0;
+                break;
+            case SkinnedMeshRenderer skin:
+                source.skin_mesh = skin.sharedMesh?.ShadowMeshId ?? 0;
+                if (skin.ShadowBoundsOverride is { } bounds)
+                {
+                    source.has_skin_bounds = 1;
+                    (source.center_x, source.center_y, source.center_z) = (bounds.center.x, bounds.center.y, bounds.center.z);
+                    (source.extent_x, source.extent_y, source.extent_z) = (bounds.extents.x, bounds.extents.y, bounds.extents.z);
+                }
+                break;
+            case SpriteRenderer sprite:
+                source.sprite_mode = sprite.ShadowMode;
+                break;
+        }
+        return source;
+    }
+
     internal static Camera? ResolveCanvasCamera(ulong handle) => handle == 0 ? null : (Camera)NativeComponents[handle];
     internal static Collider2D ResolveCollider(ulong handle) => (Collider2D)NativeComponents[handle];
     internal static unsafe T AttachComponent<T>(GameObject owner, T value) where T : Component
     {
         UnsupportedComponents.Reject(value);
-        if (value is RectTransform or Canvas) RectDimensionMessages.MarkChanged();
         if (value is MonoBehaviour script && !NativeBehaviourState.IsNative(value)) return (T)(Component)Attach(owner, script);
         if (value is not (NativeComponent or Light or CanvasGroup or RectTransform or Camera or Canvas or Collider2D or UnityEngine.Tilemaps.Tilemap) && !NativeBehaviourState.IsNative(value)) throw new NotSupportedException($"component {typeof(T)}");
         ulong handle;
@@ -71,6 +98,7 @@ public static partial class DisunityHost
         value.gameObject = owner;
         NativeComponents.Add(handle, value);
         if (value is RectTransform rect) owner.Transform = rect;
+        if (value is RectTransform or Canvas) RectDimensionMessages.MarkSubtree(owner);
         return value;
     }
 

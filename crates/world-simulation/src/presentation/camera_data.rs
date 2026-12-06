@@ -1,3 +1,4 @@
+use super::extraction::ScreenCamera;
 use super::lighting::unsupported;
 use crate::WorldError;
 /// Settings accepted by the current single-camera 2D pipeline.
@@ -62,16 +63,21 @@ impl UniversalAdditionalCameraData {
 /// # Errors
 /// Fails when the world cannot resolve the presented camera's object.
 pub fn presented_render_shadows(world: &crate::World) -> Result<Option<bool>, WorldError> {
-    let Some((camera, _)) =
-        super::extraction::selected_camera(world, world.published_components())?
-    else {
+    presented_render_shadows_in(&ScreenCamera::new(world))
+}
+
+pub(super) fn presented_render_shadows_in(
+    screen: &ScreenCamera<'_>,
+) -> Result<Option<bool>, WorldError> {
+    let world = screen.world;
+    let Some(selected) = screen.selected()? else {
         return Ok(None);
     };
     Ok(world
         .published_components()
         .find_map(|component| match &component.desc {
             crate::ComponentDesc::UniversalAdditionalCameraData(data)
-                if component.object == camera.object =>
+                if component.object == selected.component.object =>
             {
                 data.get(RENDER_SHADOWS)
             }

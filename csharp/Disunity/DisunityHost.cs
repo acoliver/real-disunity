@@ -32,7 +32,6 @@ public static partial class DisunityHost
         ThrowIfError(NativeBindings.disunity_abi_version(&actualRevision));
         NativeAbi.VerifyRevision(actualRevision);
         if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
-        GameObject.InitializeLiveness();
         RenderingLayerMask.ClearNames();
         ulong world;
         ThrowIfError(NativeBindings.disunity_world_create(&world));
@@ -83,6 +82,12 @@ public static partial class DisunityHost
     {
         Scripts.Add(identity, script);
         RectDimensionMessages.Register(script);
+    }
+
+    private static void ForgetScript(ulong identity)
+    {
+        RectDimensionMessages.Forget(Scripts[identity]);
+        Scripts.Remove(identity);
     }
 
     internal static unsafe T Attach<T>(GameObject owner, T behaviour) where T : MonoBehaviour
@@ -203,7 +208,7 @@ public static partial class DisunityHost
         {
             uint retained;
             ThrowIfError(NativeBindings.disunity_script_retained(WorldHandle, pair.Key, &retained));
-            if (retained == 0) Scripts.Remove(pair.Key);
+            if (retained == 0) ForgetScript(pair.Key);
         }
         foreach (var handle in NativeComponents.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) NativeComponents.Remove(handle);
         RemoveDestroyedObjects();
@@ -212,7 +217,7 @@ public static partial class DisunityHost
     private static void PruneRetired()
     {
         RetirePendingComponents();
-        foreach (var identity in Scripts.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) Scripts.Remove(identity);
+        foreach (var identity in Scripts.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) ForgetScript(identity);
         foreach (var handle in NativeComponents.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) NativeComponents.Remove(handle);
         RemoveDestroyedObjects();
     }
@@ -255,12 +260,12 @@ public static partial class DisunityHost
             {
                 DisposeRenderPipeline();
                 foreach (var value in Tracked) value.MarkDestroyed();
-                CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
+                CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
                 var world = WorldHandle;
                 WorldHandle = 0;
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
-                UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+                UnityEngine.Rendering.ShadowCasterCache.Reset();
                 RenderSettings.Reset();
                 RenderingLayerMask.ClearNames();
                 global::UnityEngine.LowLevel.PlayerLoop.Reset();

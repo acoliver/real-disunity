@@ -71,7 +71,7 @@ mod slot_blocks;
 mod stand_ins;
 mod storage;
 mod supplied_gpu;
-mod support;
+pub(super) mod support;
 mod taps;
 mod temporary_gpu;
 mod temporary_textures;

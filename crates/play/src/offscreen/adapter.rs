@@ -40,6 +40,8 @@ use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 mod isolation;
 mod meshes;
 mod reclaim;
+#[cfg(test)]
+mod reclaim_targets_test;
 mod terminal;
 mod textures;
 

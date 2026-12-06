@@ -285,7 +285,7 @@ struct ImageInput<'a> {
 }
 
 impl ImageInput<'_> {
-    fn error(&self, reason: impl ToString) -> GltfError {
+    fn error(&self, reason: &(impl ToString + ?Sized)) -> GltfError {
         GltfError::Image {
             index: self.index,
             reason: reason.to_string(),
@@ -298,15 +298,15 @@ impl ImageInput<'_> {
         decoder.set_limits(png::Limits {
             bytes: DECODER_SCRATCH_LIMIT,
         });
-        let header = decoder.read_header_info().map_err(|e| self.error(e))?;
+        let header = decoder.read_header_info().map_err(|e| self.error(&e))?;
         let (width, height) = (header.width, header.height);
         let size = charge_texture(budget, width, height)?;
-        let mut reader = decoder.read_info().map_err(|e| self.error(e))?;
+        let mut reader = decoder.read_info().map_err(|e| self.error(&e))?;
         let output_size = reader
             .output_buffer_size()
             .ok_or_else(|| self.error("PNG output size overflow"))?;
         let mut output = vec![0; output_size];
-        let frame = reader.next_frame(&mut output).map_err(|e| self.error(e))?;
+        let frame = reader.next_frame(&mut output).map_err(|e| self.error(&e))?;
         if (frame.width, frame.height) != (width, height) {
             return Err(self.error("PNG first frame does not cover the declared image"));
         }
@@ -337,13 +337,13 @@ impl ImageInput<'_> {
         use jpeg_decoder::PixelFormat;
         let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
         decoder.set_max_decoding_buffer_size(DECODER_SCRATCH_LIMIT);
-        decoder.read_info().map_err(|e| self.error(e))?;
+        decoder.read_info().map_err(|e| self.error(&e))?;
         let info = decoder
             .info()
             .ok_or_else(|| self.error("missing JPEG header"))?;
         let (width, height) = (u32::from(info.width), u32::from(info.height));
         let size = charge_texture(budget, width, height)?;
-        let pixels = decoder.decode().map_err(|e| self.error(e))?;
+        let pixels = decoder.decode().map_err(|e| self.error(&e))?;
         let bytes = match info.pixel_format {
             PixelFormat::L8 => gray_rgba(pixels),
             PixelFormat::RGB24 => rgb_rgba(&pixels),

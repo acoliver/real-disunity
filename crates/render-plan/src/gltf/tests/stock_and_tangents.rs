@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::{hardening::edit_glb, *};
 
-fn textured(material: Value) -> Vec<u8> {
+fn textured(material: &Value) -> Vec<u8> {
     quad(
         5123,
         json!({"images":[{"mimeType":"image/png","bufferView":6}],
@@ -13,10 +13,13 @@ fn textured(material: Value) -> Vec<u8> {
 
 #[test]
 fn mirrored_uv_corners_keep_separate_frames_and_streams() {
-    let bytes = edit_glb(&textured(json!({"normalTexture":{"index":0}})), |_, bin| {
-        // Fold the second UV triangle onto the first without changing geometric winding.
-        bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
-    });
+    let bytes = edit_glb(
+        &textured(&json!({"normalTexture":{"index":0}})),
+        |_, bin| {
+            // Fold the second UV triangle onto the first without changing geometric winding.
+            bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+        },
+    );
     let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
     let p = &asset.meshes()[0].primitives[0];
     let lod = &p.mesh.lods()[0];
@@ -66,9 +69,12 @@ fn mirrored_uv_corners_keep_separate_frames_and_streams() {
 
 #[test]
 fn same_sign_corners_with_different_tangent_directions_split() {
-    let bytes = edit_glb(&textured(json!({"normalTexture":{"index":0}})), |_, bin| {
-        bin[108..112].copy_from_slice(&[0, 0, 0, 128]);
-    });
+    let bytes = edit_glb(
+        &textured(&json!({"normalTexture":{"index":0}})),
+        |_, bin| {
+            bin[108..112].copy_from_slice(&[0, 0, 0, 128]);
+        },
+    );
     let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
     let lod = &asset.meshes()[0].primitives[0].mesh.lods()[0];
     let [a, b] = [0, 3].map(|i| lod.indices()[i] as usize);
@@ -82,7 +88,7 @@ fn same_sign_corners_with_different_tangent_directions_split() {
 
 #[test]
 fn higher_normal_uv_set_and_reflected_mapping_survive_stock_conversion() {
-    let bytes = textured(json!({"normalTexture":{"index":0,"extensions":{
+    let bytes = textured(&json!({"normalTexture":{"index":0,"extensions":{
         "KHR_texture_transform":{"texCoord":2,"scale":[-1.0,1.0]}}}}));
     let bytes = edit_glb(&bytes, |doc, _| {
         doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_2"] = json!(2);
@@ -150,7 +156,7 @@ fn shared_uv_transform_is_baked_into_owned_stock_mesh() {
     let mapping = json!({"index":0,"extensions":{"KHR_texture_transform":{
         "texCoord":1,"offset":[0.25,0.5],"scale":[2.0,3.0]}}});
     let bytes = textured(
-        json!({"pbrMetallicRoughness":{"baseColorTexture":mapping},"normalTexture":mapping}),
+        &json!({"pbrMetallicRoughness":{"baseColorTexture":mapping},"normalTexture":mapping}),
     );
     let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
     let mut parts = asset.into_parts();
@@ -176,7 +182,7 @@ fn stock_conversion_names_conflicting_slot_and_keeps_raw_bindings() {
         json!({"index":0,"extensions":{
         "KHR_texture_transform":{"rotation":1.0}}}),
     ] {
-        let bytes = textured(json!({"name":"Conflict","normalTexture":normal,
+        let bytes = textured(&json!({"name":"Conflict","normalTexture":normal,
             "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}));
         let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
         let (_, p, m) = asset.instances().next().unwrap();
@@ -189,7 +195,7 @@ fn stock_conversion_names_conflicting_slot_and_keeps_raw_bindings() {
 
 #[test]
 fn missing_uv_is_a_typed_load_error() {
-    let bytes = textured(json!({"name":"Missing UV","occlusionTexture":{"index":0,"texCoord":2}}));
+    let bytes = textured(&json!({"name":"Missing UV","occlusionTexture":{"index":0,"texCoord":2}}));
     let error = load_glb(&bytes, GltfOptions::default()).unwrap_err();
     assert!(
         matches!(error, GltfError::Invalid(ref msg) if msg.contains("TEXCOORD_2") && msg.contains("occlusionTexture"))
@@ -212,7 +218,7 @@ fn legal_stock_range_mismatches_only_fail_conversion() {
             "normalTexture.scale",
         ),
     ] {
-        let asset = load_glb(&textured(mat.clone()), GltfOptions::default()).unwrap();
+        let asset = load_glb(&textured(&mat), GltfOptions::default()).unwrap();
         let (_, p, raw) = asset.instances().next().unwrap();
         if field == "alphaCutoff" {
             assert_eq!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff: 1.5 });

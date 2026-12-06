@@ -39,6 +39,11 @@ impl From<GltfTextureBinding> for Mapping {
     }
 }
 
+struct Prepared {
+    material: SceneMaterial,
+    mapping: Option<(&'static str, Mapping)>,
+}
+
 struct Conversion<'a> {
     index: Option<usize>,
     raw: &'a GltfMaterial,
@@ -60,7 +65,7 @@ impl GltfAsset {
             index: primitive.material,
             raw,
         };
-        let (_, mapping) = conversion.prepare(primitive, self.white_texture)?;
+        let mapping = conversion.prepare(primitive, self.white_texture)?.mapping;
         if let Some((slot, mapping)) = mapping {
             let uv = primitive
                 .uv_set(mapping.set)
@@ -85,7 +90,7 @@ impl GltfPrimitive {
             index: self.material,
             raw: material,
         };
-        let (material, mapping) = conversion.prepare(&self, white_texture)?;
+        let Prepared { material, mapping } = conversion.prepare(&self, white_texture)?;
         let mut mesh = self.mesh;
         if let Some((slot, mapping)) = mapping {
             let uv = select_uv(
@@ -104,7 +109,7 @@ impl GltfPrimitive {
 }
 
 impl Conversion<'_> {
-    fn error(&self, slot: &'static str, reason: impl ToString) -> StockConversionError {
+    fn error(&self, slot: &'static str, reason: &(impl ToString + ?Sized)) -> StockConversionError {
         StockConversionError {
             material: self.raw.name.clone(),
             material_index: self.index,
@@ -117,25 +122,28 @@ impl Conversion<'_> {
         &self,
         primitive: &GltfPrimitive,
         white_texture: Option<TextureHandle>,
-    ) -> Result<(SceneMaterial, Option<(&'static str, Mapping)>), StockConversionError> {
+    ) -> Result<Prepared, StockConversionError> {
         let emissive = self.active_emissive();
-        let scene = self.material(white_texture, emissive)?;
+        let material = self.material(white_texture, emissive)?;
         let mut bindings = self.raw.core_bindings(emissive);
         let Some((slot, first)) = bindings.next() else {
-            return Ok((scene, None));
+            return Ok(Prepared {
+                material,
+                mapping: None,
+            });
         };
         let mapping = Mapping::from(first);
         for (other_slot, binding) in bindings {
             if Mapping::from(binding) != mapping {
                 return Err(self.error(
                     other_slot,
-                    format!("UV set or transform differs from {slot}"),
+                    &format!("UV set or transform differs from {slot}"),
                 ));
             }
         }
         let uv = primitive
             .uv_set(mapping.set)
-            .ok_or_else(|| self.error(slot, format!("missing TEXCOORD_{}", mapping.set)))?;
+            .ok_or_else(|| self.error(slot, &format!("missing TEXCOORD_{}", mapping.set)))?;
         if uv.len()
             != primitive
                 .mesh
@@ -146,7 +154,10 @@ impl Conversion<'_> {
         {
             return Err(self.error(slot, "UV count differs from vertex count"));
         }
-        Ok((scene, Some((slot, mapping))))
+        Ok(Prepared {
+            material,
+            mapping: Some((slot, mapping)),
+        })
     }
 
     fn uv(
@@ -162,7 +173,7 @@ impl Conversion<'_> {
                 .to_array(),
             1_000_000.0,
         )
-        .map_err(|e| self.error(slot, e))
+        .map_err(|e| self.error(slot, &e))
     }
 
     fn active_emissive(&self) -> Option<GltfTextureBinding> {
@@ -201,7 +212,7 @@ impl Conversion<'_> {
             self.scalar(g, 1.0, "baseColorFactor")?,
             self.scalar(b, 1.0, "baseColorFactor")?,
         ])
-        .map_err(|e| self.error("baseColorFactor", e))?;
+        .map_err(|e| self.error("baseColorFactor", &e))?;
         let mat = SceneMaterial::new(SceneMaterialParts {
             albedo,
             normal: raw.normal.map(|v| v.texture),
@@ -213,17 +224,17 @@ impl Conversion<'_> {
             alpha_mode,
             double_sided: raw.double_sided,
         })
-        .map_err(|e| self.error("material", e))?
+        .map_err(|e| self.error("material", &e))?
         .with_normal_encoding(SceneNormalEncoding::Rgb, SceneNormalY::Up)
         .with_normal_scale(self.scalar(raw.normal_scale, 4.0, "normalTexture.scale")?)
-        .map_err(|e| self.error("normalTexture.scale", e))?
+        .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(self.scalar(a, 1.0, "baseColorFactor")?)
-        .map_err(|e| self.error("baseColorFactor", e))?;
+        .map_err(|e| self.error("baseColorFactor", &e))?;
         let ambient_occlusion = SceneAmbientOcclusion::new(
             self.scalar(raw.occlusion_strength, 1.0, "occlusionTexture.strength")?,
             false,
         )
-        .map_err(|e| self.error("occlusionTexture.strength", e))?;
+        .map_err(|e| self.error("occlusionTexture.strength", &e))?;
         mat.with_features(SceneMaterialFeatures {
             tint,
             ambient_occlusion,
@@ -231,7 +242,7 @@ impl Conversion<'_> {
             layer: None,
             translucency: None,
         })
-        .map_err(|e| self.error("material", e))
+        .map_err(|e| self.error("material", &e))
     }
 
     fn scalar(

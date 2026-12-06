@@ -195,7 +195,7 @@ fn interleaved_accessors_allow_valid_stride_and_reject_bad_layouts() {
     assert_invalid(&interleaved(22, 72), "stride");
     assert_invalid(&interleaved(24, 71), "exceeds");
     let misaligned = edit_glb(&interleaved(24, 72), |doc, _| {
-        doc["accessors"][1]["byteOffset"] = json!(10)
+        doc["accessors"][1]["byteOffset"] = json!(10);
     });
     assert_invalid(&misaligned, "alignment");
     let strided_indices = edit_glb(&quad(5123, json!({}), &[]), |doc, bin| {

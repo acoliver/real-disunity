@@ -128,6 +128,11 @@ impl ImageInput<'_> {
         if width == 0 || height == 0 {
             return Err(self.error("empty JPEG dimensions"));
         }
+        // jpeg-decoder 0.3.2 computes noninterleaved MCU row offsets in u16.
+        const MAX_DIMENSION: u32 = 65_528;
+        if width > MAX_DIMENSION || height > MAX_DIMENSION {
+            return Err(self.error(&format!("JPEG dimensions must not exceed {MAX_DIMENSION}")));
+        }
         Ok(JpegFrame {
             width,
             height,
@@ -144,7 +149,21 @@ impl ImageInput<'_> {
             .strip_prefix(IHDR)
             .and_then(|bytes| bytes.first_chunk::<13>())
             .ok_or_else(|| self.error("missing PNG IHDR"))?;
-        let &[w0, w1, w2, w3, h0, h1, h2, h3, depth, color, ..] = data;
+        let &[
+            w0,
+            w1,
+            w2,
+            w3,
+            h0,
+            h1,
+            h2,
+            h3,
+            depth,
+            color,
+            compression,
+            filter,
+            interlace,
+        ] = data;
         let width = u32::from_be_bytes([w0, w1, w2, w3]);
         let height = u32::from_be_bytes([h0, h1, h2, h3]);
         if !(1..=i32::MAX as u32).contains(&width) || !(1..=i32::MAX as u32).contains(&height) {
@@ -154,6 +173,9 @@ impl ImageInput<'_> {
             png::BitDepth::from_u8(depth).ok_or_else(|| self.error("invalid PNG bit depth"))?;
         let color =
             png::ColorType::from_u8(color).ok_or_else(|| self.error("invalid PNG colour type"))?;
+        if !valid_png_depth(color, depth) || compression != 0 || filter != 0 || interlace > 1 {
+            return Err(self.error("invalid PNG IHDR fields"));
+        }
         Ok(PngHeader {
             width,
             height,
@@ -163,11 +185,20 @@ impl ImageInput<'_> {
     }
 }
 
+fn valid_png_depth(color: png::ColorType, depth: png::BitDepth) -> bool {
+    use png::{BitDepth, ColorType};
+    match color {
+        ColorType::Grayscale => true,
+        ColorType::Indexed => depth != BitDepth::Sixteen,
+        _ => matches!(depth, BitDepth::Eight | BitDepth::Sixteen),
+    }
+}
+
 pub(super) struct PngHeader {
     pub width: u32,
     pub height: u32,
-    depth: png::BitDepth,
-    color: png::ColorType,
+    pub(super) depth: png::BitDepth,
+    pub(super) color: png::ColorType,
 }
 
 impl PngHeader {

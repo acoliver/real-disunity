@@ -267,8 +267,9 @@ The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the C
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers the node, mesh, material and texture tables to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes and nesting depth, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget.
-The loader passes only pixel-bearing PNG chunks and their structural metadata to the decoder.
-Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG.
+The loader validates PNG pixel chunk order, palette and transparency metadata, and CRCs before passing those chunks to the decoder.
+Indexed pixels outside the supplied palette decode as opaque black.
+Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
 - `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.

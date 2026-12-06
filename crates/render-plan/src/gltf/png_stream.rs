@@ -1,6 +1,8 @@
 use std::io::{self, BufRead, Read, Seek, SeekFrom};
 
-use super::{GltfError, images::ImageInput};
+use png::ColorType;
+
+use super::{GltfError, image_headers::PngHeader, images::ImageInput};
 
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -25,6 +27,17 @@ impl<'a> Chunk<'a> {
         })
     }
 
+    fn payload_len(&self) -> usize {
+        self.encoded.len() - 12
+    }
+
+    fn valid_crc(&self) -> bool {
+        let Some((body, checksum)) = self.encoded.split_last_chunk::<4>() else {
+            return false;
+        };
+        crc32fast::hash(&body[4..]) == u32::from_be_bytes(*checksum)
+    }
+
     fn retained(&self) -> bool {
         matches!(&self.kind, b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" | b"IEND")
     }
@@ -40,12 +53,12 @@ pub(super) struct PixelPng<'a> {
 }
 
 impl<'a> PixelPng<'a> {
-    pub(super) fn new(input: &ImageInput<'a>) -> Result<Self, GltfError> {
+    pub(super) fn new(input: &ImageInput<'a>, header: &PngHeader) -> Result<Self, GltfError> {
         let bytes = input
             .bytes
             .strip_prefix(SIGNATURE)
             .ok_or_else(|| input.error("missing PNG signature"))?;
-        let length = validate_chunks(bytes, input)?;
+        let length = validate_chunks(bytes, input, header)?;
         Ok(Self {
             source: bytes,
             position: 0,
@@ -56,38 +69,108 @@ impl<'a> PixelPng<'a> {
     }
 }
 
-fn validate_chunks(mut bytes: &[u8], input: &ImageInput<'_>) -> Result<usize, GltfError> {
+#[derive(Clone, Copy)]
+enum Phase {
+    Header,
+    BeforeData { palette: Option<usize>, trns: bool },
+    Data,
+    AfterData,
+}
+
+fn validate_chunks(
+    mut bytes: &[u8],
+    input: &ImageInput<'_>,
+    header: &PngHeader,
+) -> Result<usize, GltfError> {
     let mut length = SIGNATURE.len();
-    let mut idat = false;
-    let mut after_idat = false;
+    let mut phase = Phase::Header;
     loop {
         let chunk =
             Chunk::split(bytes).ok_or_else(|| input.error("truncated or oversized PNG chunk"))?;
         if chunk.retained() {
+            if !chunk.valid_crc() {
+                return Err(input.error("invalid PNG pixel chunk CRC"));
+            }
             length += chunk.encoded.len();
         }
-        let payload = chunk.encoded.len() - 12;
-        match &chunk.kind {
-            b"acTL" | b"fcTL" | b"fdAT" => return Err(input.error("animated PNG is unsupported")),
-            b"IHDR" | b"PLTE" | b"tRNS" if payload > 768 => {
-                return Err(input.error("oversized PNG pixel metadata"));
-            }
-            b"IDAT" if after_idat => return Err(input.error("nonconsecutive PNG IDAT chunks")),
-            b"IDAT" => idat = true,
-            b"IEND"
-                if payload == 0
-                    && chunk.tail.len() <= 3
-                    && chunk.tail.iter().all(|&byte| byte == 0) =>
+        if &chunk.kind == b"IEND" {
+            let aligned_tail = chunk.tail.len() <= 3 && chunk.tail.iter().all(|&byte| byte == 0);
+            if matches!(phase, Phase::Data | Phase::AfterData)
+                && chunk.payload_len() == 0
+                && aligned_tail
             {
                 return Ok(length);
             }
-            b"IEND" => return Err(input.error("invalid PNG end chunk")),
-            _ if !chunk.retained() && !chunk.kind.first().is_some_and(u8::is_ascii_lowercase) => {
-                return Err(input.error("unrecognized critical PNG chunk"));
-            }
-            _ => after_idat |= idat,
+            return Err(input.error("invalid PNG end chunk or missing IDAT"));
         }
+        phase = advance(phase, &chunk, header).map_err(|reason| input.error(reason))?;
         bytes = chunk.tail;
+    }
+}
+
+fn advance(phase: Phase, chunk: &Chunk<'_>, header: &PngHeader) -> Result<Phase, &'static str> {
+    use Phase::{AfterData, BeforeData, Data, Header};
+    let len = chunk.payload_len();
+    match (phase, &chunk.kind) {
+        (Header, b"IHDR") if len == 13 => Ok(BeforeData {
+            palette: None,
+            trns: false,
+        }),
+        (Header, _) | (_, b"IHDR") => Err("PNG must start with exactly one IHDR"),
+        (
+            BeforeData {
+                palette: None,
+                trns: false,
+            },
+            b"PLTE",
+        ) => Ok(BeforeData {
+            palette: Some(palette_size(header, len)?),
+            trns: false,
+        }),
+        (_, b"PLTE") => Err("PNG PLTE must occur once before tRNS and IDAT"),
+        (
+            BeforeData {
+                palette,
+                trns: false,
+            },
+            b"tRNS",
+        ) if valid_trns(header.color, palette, len) => Ok(BeforeData {
+            palette,
+            trns: true,
+        }),
+        (_, b"tRNS") => Err("invalid PNG tRNS length, colour type or order"),
+        (BeforeData { palette: None, .. }, b"IDAT") if header.color == ColorType::Indexed => {
+            Err("indexed PNG requires PLTE before IDAT")
+        }
+        (AfterData, b"IDAT") => Err("nonconsecutive PNG IDAT chunks"),
+        (_, b"IDAT") => Ok(Data),
+        (_, b"acTL" | b"fcTL" | b"fdAT") => Err("animated PNG is unsupported"),
+        (_, kind) if !kind[0].is_ascii_lowercase() => Err("unrecognized critical PNG chunk"),
+        (Data, _) => Ok(AfterData),
+        _ => Ok(phase),
+    }
+}
+
+fn palette_size(header: &PngHeader, bytes: usize) -> Result<usize, &'static str> {
+    let entries = bytes / 3;
+    let max_entries = 1 << (header.depth as u8).min(8);
+    if matches!(
+        header.color,
+        ColorType::Grayscale | ColorType::GrayscaleAlpha
+    ) || !bytes.is_multiple_of(3)
+        || !(1..=max_entries).contains(&entries)
+    {
+        return Err("invalid PNG PLTE length or colour type");
+    }
+    Ok(entries)
+}
+
+fn valid_trns(color: ColorType, palette: Option<usize>, bytes: usize) -> bool {
+    match color {
+        ColorType::Grayscale => bytes == 2,
+        ColorType::Rgb => bytes == 6,
+        ColorType::Indexed => palette.is_some_and(|entries| (1..=entries).contains(&bytes)),
+        ColorType::GrayscaleAlpha | ColorType::Rgba => false,
     }
 }
 

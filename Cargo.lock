@@ -5087,6 +5087,7 @@ dependencies = [
 name = "worldrunner-render-plan"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "glam",
  "gltf",
  "jpeg-decoder",

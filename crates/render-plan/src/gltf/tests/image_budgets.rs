@@ -78,3 +78,17 @@ fn wide_single_mcu_row_jpeg_has_a_checked_scratch_boundary() {
     ));
     assert!(load(bound + 1).is_ok());
 }
+
+#[test]
+fn jpeg_rejects_either_dimension_beyond_decoder_row_bound() {
+    for (width, height) in [(1_u16, 65_529_u16), (65_529, 1)] {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xc0, 0, 11, 8];
+        jpeg.extend_from_slice(&height.to_be_bytes());
+        jpeg.extend_from_slice(&width.to_be_bytes());
+        jpeg.extend_from_slice(&[1, 1, 0x11, 0]);
+        assert!(matches!(
+            load_glb(&textured_quad("image/jpeg", &jpeg), GltfOptions::default()),
+            Err(GltfError::Image { index: 0, reason }) if reason.contains("65528")
+        ));
+    }
+}

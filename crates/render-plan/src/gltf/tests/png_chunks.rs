@@ -1,0 +1,210 @@
+use std::{ops::Range, panic::catch_unwind};
+
+use super::{hardening::textured_quad, *};
+
+type Chunk = ([u8; 4], Vec<u8>);
+
+fn png_ranges(png: &[u8]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 8;
+    while start < png.len() {
+        let size = u32::from_be_bytes(png[start..start + 4].try_into().unwrap()) as usize;
+        ranges.push(start..start + size + 12);
+        start += size + 12;
+    }
+    ranges
+}
+
+fn chunks(png: &[u8]) -> Vec<Chunk> {
+    png_ranges(png)
+        .into_iter()
+        .map(|r| {
+            (
+                png[r.start + 4..r.start + 8].try_into().unwrap(),
+                png[r.start + 8..r.end - 4].to_vec(),
+            )
+        })
+        .collect()
+}
+
+fn assemble(chunks: &[Chunk]) -> Vec<u8> {
+    let mut encoded = b"\x89PNG\r\n\x1a\n".to_vec();
+    for (kind, data) in chunks {
+        let start = encoded.len() + 4;
+        encoded.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+        encoded.extend_from_slice(kind);
+        encoded.extend_from_slice(data);
+        encoded.extend_from_slice(&crc32fast::hash(&encoded[start..]).to_be_bytes());
+    }
+    encoded
+}
+
+fn encode(color: png::ColorType, depth: png::BitDepth, pixels: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    if color == png::ColorType::Indexed {
+        encoder.set_palette(vec![255, 0, 0, 0, 255, 0]);
+        encoder.set_trns(vec![42]);
+    }
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(pixels).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+pub(super) fn rgba(texel: [u8; 4]) -> Vec<u8> {
+    encode(png::ColorType::Rgba, png::BitDepth::Eight, &texel)
+}
+
+fn indexed(index: u8) -> Vec<u8> {
+    encode(png::ColorType::Indexed, png::BitDepth::One, &[index << 7])
+}
+
+fn load(png: &[u8]) -> Result<GltfAsset, GltfError> {
+    load_glb(&textured_quad("image/png", png), GltfOptions::default())
+}
+
+fn rejected(png: &[u8], case: &str) {
+    assert!(
+        matches!(load(png), Err(GltfError::Image { index: 0, .. })),
+        "{case}"
+    );
+}
+
+#[test]
+fn png_rejects_invalid_palettes() {
+    let source = indexed(0);
+    for colors in [vec![], vec![0; 5], vec![0; 9]] {
+        let mut parts = chunks(&source);
+        parts[1].1 = colors;
+        rejected(&assemble(&parts), "empty, incomplete or over-depth palette");
+    }
+    let mut parts = chunks(&source);
+    parts.drain(1..3);
+    rejected(&assemble(&parts), "indexed image without PLTE");
+    for (color, pixel) in [
+        (png::ColorType::Grayscale, vec![0]),
+        (png::ColorType::GrayscaleAlpha, vec![0, 255]),
+    ] {
+        let mut parts = chunks(&encode(color, png::BitDepth::Eight, &pixel));
+        parts.insert(1, (*b"PLTE", vec![0; 3]));
+        rejected(&assemble(&parts), "greyscale image with PLTE");
+    }
+}
+
+#[test]
+fn png_rejects_illegal_transparency_lengths_and_colour_types() {
+    for alpha in [vec![], vec![0; 3]] {
+        let mut parts = chunks(&indexed(0));
+        parts[2].1 = alpha;
+        rejected(&assemble(&parts), "empty or longer than the palette");
+    }
+    for (color, pixel, lengths) in [
+        (png::ColorType::Grayscale, vec![0], [1, 3]),
+        (png::ColorType::Rgb, vec![0; 3], [5, 7]),
+        (png::ColorType::GrayscaleAlpha, vec![0, 255], [2, 6]),
+        (png::ColorType::Rgba, vec![0, 0, 0, 255], [2, 6]),
+    ] {
+        for length in lengths {
+            let mut parts = chunks(&encode(color, png::BitDepth::Eight, &pixel));
+            parts.insert(1, (*b"tRNS", vec![0; length]));
+            rejected(&assemble(&parts), "tRNS incompatible with colour type");
+        }
+    }
+}
+
+#[test]
+fn png_requires_pixel_chunk_order_and_unique_metadata() {
+    let parts = chunks(&indexed(0));
+    let [ihdr, plte, trns, idat, iend] = parts.as_slice() else {
+        panic!("unexpected fixture chunks");
+    };
+    let text = (*b"tEXt", b"key\0value".to_vec());
+    for (case, order) in [
+        ("IHDR first", vec![&text, ihdr, plte, trns, idat, iend]),
+        ("duplicate IHDR", vec![ihdr, ihdr, plte, trns, idat, iend]),
+        ("PLTE before tRNS", vec![ihdr, trns, plte, idat, iend]),
+        ("PLTE before IDAT", vec![ihdr, idat, plte, trns, iend]),
+        ("tRNS before IDAT", vec![ihdr, plte, idat, trns, iend]),
+        ("duplicate PLTE", vec![ihdr, plte, plte, idat, iend]),
+        ("duplicate tRNS", vec![ihdr, plte, trns, trns, idat, iend]),
+        (
+            "IDAT consecutive",
+            vec![ihdr, plte, idat, &text, idat, iend],
+        ),
+        ("IDAT required", vec![ihdr, plte, iend]),
+        ("IEND last", vec![ihdr, plte, idat, iend, &text]),
+        ("IEND required", vec![ihdr, plte, idat]),
+    ] {
+        rejected(
+            &assemble(&order.into_iter().cloned().collect::<Vec<_>>()),
+            case,
+        );
+    }
+    let mut split = parts;
+    let rest = split[3].1.split_off(2);
+    split.insert(4, (*b"IDAT", rest));
+    assert!(load(&assemble(&split)).is_ok());
+}
+
+#[test]
+fn png_rejects_bad_crc_on_each_retained_chunk_including_trns() {
+    let png = indexed(0);
+    for range in png_ranges(&png) {
+        let mut bad = png.clone();
+        bad[range.end - 1] ^= 1;
+        rejected(&bad, "retained chunk with damaged CRC");
+    }
+}
+
+#[test]
+fn missing_indexed_palette_entry_decodes_as_opaque_black() {
+    let mut parts = chunks(&indexed(1));
+    parts[1].1.truncate(3);
+    let asset = load(&assemble(&parts)).unwrap();
+    let handle = asset.materials()[0].normal.unwrap().texture;
+    let crate::SceneTexture::Texels { bytes, .. } = &asset.textures()[handle.raw() as usize] else {
+        panic!("expected decoded texels");
+    };
+    assert_eq!(bytes.as_ref(), [0, 0, 0, 255]);
+}
+
+#[test]
+fn png_chunk_mutations_do_not_panic() {
+    const TRIALS: usize = 2_000;
+    let mut rgba_chunks = chunks(&rgba([127, 13, 255, 255]));
+    rgba_chunks.insert(1, (*b"PLTE", vec![0; 6]));
+    for source in [indexed(0), assemble(&rgba_chunks)] {
+        load(&source).unwrap();
+        let ranges = png_ranges(&source);
+        let mut rng = 0x368e_8a3f_u32;
+        for trial in 0..TRIALS {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let range = ranges[(rng >> 8) as usize % ranges.len()].clone();
+            let mut bad = source.clone();
+            match trial % 5 {
+                0 => bad[range.start..range.start + 4]
+                    .copy_from_slice(&(rng >> (rng & 31)).to_be_bytes()),
+                1 => bad[range.start + 4 + (rng as usize & 3)] ^= 1 << (rng >> 2 & 7),
+                2 => bad.truncate(range.start + 1 + rng as usize % (range.len() - 1)),
+                3 => bad[range.end - 1 - (rng as usize & 3)] ^= 1 << (rng >> 2 & 7),
+                _ => {
+                    let mut parts = chunks(&source);
+                    parts
+                        .iter_mut()
+                        .find(|(kind, _)| kind == b"PLTE")
+                        .unwrap()
+                        .1
+                        .pop();
+                    bad = assemble(&parts);
+                }
+            }
+            assert!(
+                catch_unwind(|| load(&bad)).is_ok(),
+                "trial {trial}, chunk {range:?}"
+            );
+        }
+    }
+}

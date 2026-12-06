@@ -107,6 +107,7 @@ pub struct World {
     pub(crate) spatial: Option<crate::spatial::SpatialIndex>,
     pub(crate) staging: Option<crate::edits::Staging>,
     pub(crate) graphics: crate::graphics::GraphicsState,
+    pub(crate) shadow_mesh_bounds: std::collections::BTreeMap<u64, crate::shadows::LocalBounds>,
 }
 
 impl World {
@@ -122,6 +123,7 @@ impl World {
             physics_population: crate::physics2d::population::Population::default(),
             identity: next_world()?,
             lifetime: crate::lifetime::Lifetime::default(),
+            shadow_mesh_bounds: std::collections::BTreeMap::new(),
             lifecycle: crate::lifecycle::Lifecycle::default(),
             objects: Arena::new(settings.max_objects, LimitKind::Objects),
             components: Arena::new(settings.max_components, LimitKind::Components),

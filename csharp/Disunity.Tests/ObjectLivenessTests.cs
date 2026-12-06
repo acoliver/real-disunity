@@ -28,6 +28,7 @@ internal static class ObjectLivenessTests
             Console.WriteLine("PASS: object and component liveness across retirement, reuse and world reload");
 #if DEBUG
             RepeatedChecks();
+            UnrelatedRetirement();
 #endif
         }
         finally { DisunityHost.UnloadWorld(); }
@@ -120,6 +121,28 @@ internal static class ObjectLivenessTests
         DisunityHost.Step(0);
         Console.WriteLine($"Object liveness: {calls} native alive calls for 161 checks in one Update");
         Expect.That(calls is >= 0 and <= 1, $"repeated checks should use at most one native alive call, got {calls}");
+    }
+
+    private static void UnrelatedRetirement()
+    {
+        var survivors = Enumerable.Range(0, 32).Select(_ => new GameObject(new GameObject("survivor").RawHandle)).ToArray();
+        var victim = new GameObject("unrelated");
+        var untrackedVictim = new GameObject(victim.RawHandle);
+        var driver = new GameObject("frame probe").AddComponent<UpdateProbe>();
+        Expect.That(survivors.All(value => value) && untrackedVictim, "prime every wrapper before retirement");
+        Object.Destroy(victim);
+        DisunityHost.Step(0);
+        var calls = 0;
+        driver.Check = () =>
+        {
+            GameObject.OnNativeAliveQuery = () => calls++;
+            try { Expect.That(survivors.All(value => value), "every unrelated wrapper remains live"); }
+            finally { GameObject.OnNativeAliveQuery = null; }
+        };
+        DisunityHost.Step(0);
+        AssertDead(untrackedVictim, "the retired wrapper must see native retirement");
+        Console.WriteLine($"Object liveness: {calls} native alive calls for 32 survivors after one unrelated object retired");
+        Expect.Equal(0, calls, "unrelated retirement must not revalidate the survivors");
     }
 
     private static int CountAliveQueries(GameObject target, CanvasGroup component)

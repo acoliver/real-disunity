@@ -31,7 +31,9 @@ fn load_primitive(primitive: Primitive<'_>, blob: &[u8], space: GltfSpace) -> Re
     let mut data = read_streams(&primitive, blob)?;
     data.generate_flat_normals()?;
     if data.tangents.is_none() && let Some(normal) = primitive.material().normal_texture() {
-        data.generate_tangents(normal.tex_coord(), |uv| uv)?;
+        let transform = super::materials::raw_transform(normal.extension_value("KHR_texture_transform"))?;
+        let uv_set = transform.and_then(|t| t.tex_coord).unwrap_or(normal.tex_coord());
+        data.generate_tangents(uv_set, |uv| transform.map_or(uv, |t| t.transform_uv(uv)))?;
     }
     data.into_primitive(primitive.material().index(), space)
 }

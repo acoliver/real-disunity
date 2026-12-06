@@ -1,6 +1,9 @@
 //! CPU loading for self-contained glTF 2.0 assets.
 
+mod extensions;
 mod geometry;
+mod images;
+mod materials;
 mod nodes;
 #[cfg(test)]
 mod tests;
@@ -10,7 +13,10 @@ use std::path::Path;
 use glam::{Mat4, Vec3};
 use thiserror::Error;
 
-use crate::{SceneMesh, SceneValidationError};
+use crate::{SceneMesh, SceneTexture, SceneValidationError};
+
+pub use extensions::{GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission};
+pub use materials::{GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform};
 
 #[derive(Debug, Error)]
 pub enum GltfError {
@@ -24,6 +30,8 @@ pub enum GltfError {
     Invalid(String),
     #[error("glTF data cannot be represented in the scene: {0}")]
     Scene(#[from] SceneValidationError),
+    #[error("could not decode glTF image {index}: {reason}")]
+    Image { index: usize, reason: String },
     #[error("could not read glTF file: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -71,7 +79,9 @@ pub struct GltfAsset {
     nodes: Vec<GltfNode>,
     worlds: Vec<Mat4>,
     meshes: Vec<GltfMesh>,
-    pub texture_count: usize,
+    materials: Vec<GltfMaterial>,
+    default_material: Option<GltfMaterial>,
+    textures: Vec<SceneTexture>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,7 +119,14 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let (nodes, worlds) = nodes::load(&document, options.space)?;
     let meshes = document.meshes().map(|mesh| geometry::load(mesh, blob, options.space))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(GltfAsset { nodes, worlds, meshes, texture_count: document.textures().len() })
+    let mut textures = images::Textures::new(blob);
+    let materials = document.materials().map(|material| materials::load(&document, material, &mut textures))
+        .collect::<Result<_, _>>()?;
+    let default_material = document.meshes().flat_map(|mesh| mesh.primitives())
+        .map(|primitive| primitive.material()).find(|material| material.index().is_none())
+        .map(|material| materials::load(&document, material, &mut textures)).transpose()?;
+    textures.finish_unused(&document)?;
+    Ok(GltfAsset { nodes, worlds, meshes, materials, default_material, textures: textures.table })
 }
 
 fn validate_document(document: gltf::Document) -> Result<gltf::Document, GltfError> {
@@ -181,6 +198,21 @@ impl GltfAsset {
         &self.meshes
     }
 
+    pub fn materials(&self) -> &[GltfMaterial] {
+        &self.materials
+    }
+
+    pub fn textures(&self) -> &[SceneTexture] {
+        &self.textures
+    }
+
+    pub fn material(&self, index: Option<usize>) -> Option<&GltfMaterial> {
+        match index {
+            Some(index) => self.materials.get(index),
+            None => self.default_material.as_ref(),
+        }
+    }
+
     pub fn node_named(&self, name: &str) -> Option<(usize, &GltfNode)> {
         self.nodes.iter().enumerate().find(|(_, node)| node.name.as_deref() == Some(name))
     }
@@ -193,10 +225,10 @@ impl GltfAsset {
         self.worlds.get(node_index).copied()
     }
 
-    pub fn instances(&self) -> impl Iterator<Item = (Mat4, &GltfPrimitive, Option<usize>)> {
+    pub fn instances(&self) -> impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> {
         self.nodes.iter().zip(self.worlds.iter().copied()).flat_map(move |(node, world)| {
             node.mesh.into_iter().flat_map(move |index| {
-                self.meshes[index].primitives.iter().map(move |primitive| (world, primitive, primitive.material))
+                self.meshes[index].primitives.iter().map(move |primitive| (world, primitive, self.material(primitive.material).expect("primitive has a validated material")))
             })
         })
     }

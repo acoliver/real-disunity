@@ -127,7 +127,102 @@ fn rejects_node_cycles_and_multiple_parents() {
 #[test]
 fn generates_tangents_for_the_normal_texture_uv_set() {
     let extra = serde_json::json!({"materials":[{"normalTexture":{"index":0,"texCoord":1}}],"textures":[{"source":0}],"images":[{"mimeType":"image/png","bufferView":6}]});
-    let asset = load_glb(&quad(5123, extra, &[0, 0, 0, 0]), GltfOptions::default()).unwrap();
+    let asset = load_glb(&quad(5123, extra, &png_fixture()), GltfOptions::default()).unwrap();
     let vertices = asset.meshes()[0].primitives[0].mesh.lods()[0].vertices();
     assert!(vertices.iter().all(|v| v.tangent_micro == Some([1_000_000, 0, 0, 1_000_000])));
+}
+
+fn png_fixture() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().unwrap().write_image_data(&[
+        0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+    ]).unwrap();
+    bytes
+}
+
+#[test]
+fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
+    use crate::{SceneTexture, TextureColorSpace};
+    let extra = serde_json::json!({
+        "images":[{"mimeType":"image/png","bufferView":6},{"mimeType":"image/png","bufferView":6}],
+        "textures":[{"source":0},{"source":1}],
+        "materials":[
+            {"name":"Example","alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true,
+             "normalTexture":{"index":0,"scale":0.75}, "occlusionTexture":{"index":1,"strength":0.5},
+             "emissiveTexture":{"index":1}, "emissiveFactor":[0.5,0.25,1.0],
+             "pbrMetallicRoughness":{"baseColorTexture":{"index":0},"baseColorFactor":[0.5,0.25,1.0,0.75],
+                 "metallicRoughnessTexture":{"index":1},"metallicFactor":0.5,"roughnessFactor":0.25}},
+            {"alphaMode":"BLEND"}, {}
+        ]
+    });
+    let asset = load_glb(&quad(5123, extra, &png_fixture()), GltfOptions::default()).unwrap();
+    let (_, primitive, mat) = asset.instances().next().unwrap();
+    assert_eq!(primitive.material, Some(0));
+    assert_eq!(mat.name.as_deref(), Some("Example"));
+    assert_eq!(mat.alpha_mode, GltfAlphaMode::Mask { cutoff: 0.25 });
+    assert_eq!(asset.materials()[1].alpha_mode, GltfAlphaMode::Blend);
+    assert!(mat.double_sided);
+    let scene = mat.scene_material.unwrap();
+    assert_eq!(scene.roughness_micro(), 250_000);
+    assert_eq!(scene.metalness_micro(), 500_000);
+    assert_eq!(scene.normal_scale_micro(), 750_000);
+    assert_eq!(scene.alpha_factor_micro(), 750_000);
+    assert_eq!(scene.features().unwrap().tint.channels(), [500_000,250_000,1_000_000]);
+    assert_eq!(mat.occlusion_strength, 0.5);
+    assert_eq!(mat.emissive_factor, [0.5,0.25,1.0]);
+    assert_eq!(mat.base_color.unwrap().texture, mat.emissive.unwrap().texture);
+    assert_eq!(mat.normal.unwrap().texture, mat.metallic_roughness.unwrap().texture);
+    assert_eq!(asset.textures().len(), 3); // sRGB, linear, and opaque white for the untextured material
+    for (handle, expected_space, mip_color) in [(scene.albedo(), TextureColorSpace::Srgb, 188), (scene.normal().unwrap(), TextureColorSpace::Linear, 128)] {
+        let SceneTexture::Texels { bytes, width, height, mips, color_space, .. } = &asset.textures()[handle.raw() as usize] else { panic!("expected decoded texels") };
+        assert_eq!((*width,*height,*mips,*color_space), (2,2,2,expected_space));
+        assert_eq!(&bytes[16..], [mip_color,mip_color,mip_color,255]);
+    }
+}
+
+#[test]
+fn material_extensions_keep_values_and_texture_coordinate_override() {
+    let extra = serde_json::json!({
+        "extensionsUsed":["KHR_texture_transform","KHR_materials_clearcoat","KHR_materials_sheen","KHR_materials_specular","KHR_materials_transmission","KHR_materials_ior","KHR_materials_emissive_strength"],
+        "extensionsRequired":["KHR_texture_transform","KHR_materials_clearcoat"],
+        "images":[{"mimeType":"image/png","bufferView":6}],"textures":[{"source":0}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.25,0.5],"rotation":0.0,"scale":[2.0,3.0],"texCoord":1}}}},
+            "extensions":{
+                "KHR_materials_clearcoat":{"clearcoatFactor":0.75,"clearcoatRoughnessFactor":0.25,"clearcoatTexture":{"index":0}},
+                "KHR_materials_sheen":{"sheenColorFactor":[0.25,0.5,0.75],"sheenRoughnessFactor":0.5},
+                "KHR_materials_specular":{"specularFactor":0.5,"specularColorFactor":[0.5,0.75,1.0]},
+                "KHR_materials_transmission":{"transmissionFactor":0.75},
+                "KHR_materials_ior":{"ior":1.25},"KHR_materials_emissive_strength":{"emissiveStrength":3.0}
+            }}]
+    });
+    let asset = load_glb(&quad(5125, extra, &png_fixture()), GltfOptions::default()).unwrap();
+    let material = &asset.materials()[0];
+    let binding = material.base_color.unwrap();
+    assert_eq!(binding.effective_tex_coord(), 1);
+    let transform = binding.transform.unwrap();
+    assert_eq!(transform.transform_uv(glam::Vec2::new(0.5,0.5)), glam::Vec2::new(1.25,2.0));
+    let extensions = &material.extensions;
+    let coat = extensions.clearcoat.as_ref().unwrap();
+    assert_eq!((coat.factor, coat.roughness), (0.75,0.25));
+    assert!(coat.texture.is_some());
+    assert_eq!(extensions.sheen.as_ref().unwrap().color, [0.25,0.5,0.75]);
+    assert_eq!(extensions.specular.as_ref().unwrap().factor, 0.5);
+    assert_eq!(extensions.transmission.as_ref().unwrap().factor, 0.75);
+    assert_eq!(extensions.ior, Some(1.25));
+    assert_eq!(extensions.emissive_strength, Some(3.0));
+}
+
+#[test]
+fn rejects_embedded_ktx2_and_bad_png() {
+    for mime in ["image/ktx2", "image/png"] {
+        let extra = serde_json::json!({"images":[{"mimeType":mime,"bufferView":6}],"textures":[{"source":0}],"materials":[{}]});
+        let error = load_glb(&quad(5123, extra, &[0,0,0,0]), GltfOptions::default()).unwrap_err();
+        if mime == "image/ktx2" {
+            assert!(matches!(error, GltfError::Unsupported(name) if name.contains("KTX2")));
+        } else {
+            assert!(matches!(error, GltfError::Image { index: 0, .. }));
+        }
+    }
 }

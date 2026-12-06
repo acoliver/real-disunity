@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 loaded += 1;
                 primitives += file_primitives;
                 vertices += file_vertices;
-                println!("{}: primitives={file_primitives} vertices={file_vertices} textures={} elapsed_ms={}", path.display(), asset.texture_count, start.elapsed().as_millis());
+                println!("{}: primitives={file_primitives} vertices={file_vertices} textures={} elapsed_ms={}", path.display(), asset.textures().len(), start.elapsed().as_millis());
             }
             Err(error) => {
                 failures += 1;

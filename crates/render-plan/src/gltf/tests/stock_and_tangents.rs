@@ -236,7 +236,7 @@ fn legal_stock_range_mismatches_only_fail_conversion() {
 fn zero_effective_emission_does_not_bind_or_constrain_uvs() {
     for (factor, strength) in [([0, 0, 0], 1), ([1, 1, 1], 0)] {
         let bytes = textured(
-            json!({"emissiveFactor":factor,"emissiveTexture":{"index":0,"texCoord":1},
+            &json!({"emissiveFactor":factor,"emissiveTexture":{"index":0,"texCoord":1},
             "pbrMetallicRoughness":{"baseColorTexture":{"index":0}},
             "extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":strength}}}),
         );

@@ -254,7 +254,7 @@ impl Conversion<'_> {
         if !(0.0..=max).contains(&value) {
             return Err(self.error(
                 slot,
-                format!("value {value} is outside stock range 0..={max}"),
+                &format!("value {value} is outside stock range 0..={max}"),
             ));
         }
         Ok((value * 1_000_000.0)

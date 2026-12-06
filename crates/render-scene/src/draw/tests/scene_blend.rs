@@ -94,7 +94,7 @@ fn fixture(surfaces: &[Surface], lit: bool) -> RenderScene {
         zenith: black,
         horizon: black,
     };
-    parts.sun.direction = SceneDirection::new([-300_000, -600_000, 1_000_000]).unwrap();
+    parts.sun.direction = SceneDirection::new([480_000, -640_000, 600_000]).unwrap();
     parts.sun.irradiance_micro = if lit { 2_000_000 } else { 0 };
     let ambient = if lit { 350_000 } else { 0 };
     parts.ambient = SceneAmbient {

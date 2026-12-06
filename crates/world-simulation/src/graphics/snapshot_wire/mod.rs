@@ -2,13 +2,8 @@
 //!
 //! The engine image takes the snapshot from its world and [`encode`]s it; the host [`decode`]s it
 //! and has the same values, floats included bit for bit. The bytes start with a four byte marker,
-//! the version of the encoding and the length of the body, so a reader can refuse input of a
-//! version it does not know before it reads anything else. The body holds the snapshot's fields
-//! in the order the encoding lists them: the frame's work first, so a reader that only needs the
-//! work list stops after it.
-//!
-//! A decoder refuses truncated or corrupt input with a named [`WireError`]; it never panics and
-//! never allocates more than the input it was given can fill.
+//! the framing version and the length of the body. A tagged, length-delimited section owns each
+//! payload and its version. The reader indexes bounded payload slices before decoding them.
 mod array_parts;
 mod codec;
 mod command_parts;
@@ -21,34 +16,17 @@ mod raster_parts;
 mod readback_parts;
 mod renderer_list_parts;
 mod scene_parts;
+mod sections;
 
 use super::{GraphicsSnapshot, OffscreenWork};
 use codec::{Reader, Wire, Writer};
 
-/// The version of the encoding this module reads and writes.
-///
-/// Version 16 added the property block of each material slot to a renderer
-/// (`RendererView::slot_blocks`). Version 17 added texture slot kind 5, a texture the world
-/// holds as null (main's null-slots census). Version 18 added the renderers of each camera render
-/// and culling record: `renderer_sets` and `record_sets` of the snapshot. Version 19 added
-/// `skinned_not_drawn`, the count of skinned renderers the sets leave out. Version 20 added work kind 23,
-/// a mesh draw of a batch of instances. Version 21 moved `work` to the front of the body.
-/// Version 23 added each renderer's rendering-layer mask.
-/// Version 24 tagged renderer geometry and added the unsupported canvas clip count.
-/// Version 25 added the batch renderer layer and renderer-list handles.
-/// Version 26 carries the world origin of the sorting canvas with each leaf.
-/// Version 27 includes per-vertex normals in canvas geometry.
-/// Version 28 adds batch split masks and flags.
-/// Version 30 also carries explicit depth/stencil formats and indexed geometry for canvas and
-/// sprite renderers, using mesh tag 1 for gamma-encoded colours and tag 2 for linear colours.
-/// Both tags carry the component, sort origin, tint and indexed geometry. Work tag 24 is unused.
-pub const WIRE_VERSION: u32 = 30;
+/// Version of the packed frame envelope. Payload versions belong to each section.
+pub const WIRE_VERSION: u32 = 31;
 /// Most bytes the body of a snapshot holds.
 pub const MAX_SNAPSHOT_BYTES: u32 = 1 << 31;
 
 const MARKER: [u8; 4] = *b"DGSN";
-const LENGTH_AT: usize = 8;
-const HEADER_BYTES: usize = 12;
 
 /// Why a snapshot could not be encoded or decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -59,6 +37,24 @@ pub enum WireError {
     BadMarker,
     #[error("the snapshot has version {0}, which this reader does not know")]
     UnknownVersion(u32),
+    #[error("missing snapshot section {tag:?}")]
+    MissingSection { tag: [u8; 4] },
+    #[error("unsupported snapshot section {tag:?} version {found}; expected {supported}")]
+    UnsupportedSectionVersion {
+        tag: [u8; 4],
+        found: u16,
+        supported: u16,
+    },
+    #[error("duplicate snapshot section {tag:?}")]
+    DuplicateSection { tag: [u8; 4] },
+    #[error("unsupported required snapshot section {tag:?}")]
+    UnsupportedRequiredSection { tag: [u8; 4] },
+    #[error("invalid row {row} in snapshot section {tag:?}")]
+    InvalidSectionRow { tag: [u8; 4], row: u32 },
+    #[error("column {tag:?} does not match its table row count")]
+    ColumnCountMismatch { tag: [u8; 4] },
+    #[error("work record {work} cannot refer to renderer set {set}")]
+    InvalidRecordSet { work: u32, set: u32 },
     #[error("a length or count is over its limit")]
     TooLong,
     #[error("the value {0} names no variant")]
@@ -89,21 +85,9 @@ pub enum WireError {
 pub fn encode(snapshot: &GraphicsSnapshot) -> Result<Vec<u8>, WireError> {
     let mut out = Writer::new();
     out.raw(&MARKER);
-    out.raw(&WIRE_VERSION.to_le_bytes());
-    out.raw(&[0; 4]);
-    snapshot.write(&mut out)?;
-    let mut bytes = out.into_bytes();
-    let length = bytes
-        .len()
-        .checked_sub(HEADER_BYTES)
-        .and_then(|length| u32::try_from(length).ok())
-        .filter(|length| *length <= MAX_SNAPSHOT_BYTES)
-        .ok_or(WireError::TooLong)?;
-    bytes
-        .get_mut(LENGTH_AT..HEADER_BYTES)
-        .ok_or(WireError::Truncated)?
-        .copy_from_slice(&length.to_le_bytes());
-    Ok(bytes)
+    WIRE_VERSION.write(&mut out)?;
+    out.length_prefixed(MAX_SNAPSHOT_BYTES, |out| sections::write(snapshot, out))?;
+    Ok(out.into_bytes())
 }
 
 /// Decodes a snapshot that [`encode`] wrote.
@@ -113,34 +97,12 @@ pub fn encode(snapshot: &GraphicsSnapshot) -> Result<Vec<u8>, WireError> {
 /// writes, has a renderer set that names a renderer the snapshot does not list, or has bytes after
 /// the snapshot.
 pub fn decode(bytes: &[u8]) -> Result<GraphicsSnapshot, WireError> {
-    let mut input = Reader::new(bytes);
-    if input.take(MARKER.len())? != MARKER {
-        return Err(WireError::BadMarker);
-    }
-    let version = u32::read(&mut input)?;
-    if version != WIRE_VERSION {
-        return Err(WireError::UnknownVersion(version));
-    }
-    let length = u32::read(&mut input)?;
-    if length > MAX_SNAPSHOT_BYTES {
-        return Err(WireError::TooLong);
-    }
-    let length = usize::try_from(length).map_err(|_| WireError::TooLong)?;
-    match input.remaining().cmp(&length) {
-        std::cmp::Ordering::Less => return Err(WireError::Truncated),
-        std::cmp::Ordering::Greater => return Err(WireError::TrailingBytes),
-        std::cmp::Ordering::Equal => {}
-    }
-    let snapshot = GraphicsSnapshot::read(&mut input)?;
-    if input.remaining() != 0 {
-        return Err(WireError::TrailingBytes);
-    }
+    let frame = frame::Frame::parse(bytes, WIRE_VERSION)?;
+    let snapshot = sections::read(frame)?;
     check_renderer_sets(&snapshot)?;
     Ok(snapshot)
 }
 
-/// Refuses a set that names a renderer past the end of the snapshot's list, which a reader would
-/// index.
 fn check_renderer_sets(snapshot: &GraphicsSnapshot) -> Result<(), WireError> {
     let listed = snapshot.renderers.len();
     let outside = snapshot
@@ -148,14 +110,25 @@ fn check_renderer_sets(snapshot: &GraphicsSnapshot) -> Result<(), WireError> {
         .iter()
         .flatten()
         .find(|&&index| !usize::try_from(index).is_ok_and(|at| at < listed));
-    match outside {
-        Some(&index) => Err(WireError::RendererOutOfRange(index)),
-        None => Ok(()),
+    if let Some(&index) = outside {
+        return Err(WireError::RendererOutOfRange(index));
     }
+    for (&work, &set) in &snapshot.record_sets {
+        let record = usize::try_from(work)
+            .ok()
+            .and_then(|at| snapshot.work.get(at));
+        if !matches!(
+            record,
+            Some(OffscreenWork::CameraRender { .. } | OffscreenWork::Cull { .. })
+        ) || !usize::try_from(set).is_ok_and(|at| at < snapshot.renderer_sets.len())
+        {
+            return Err(WireError::InvalidRecordSet { work, set });
+        }
+    }
+    Ok(())
 }
 
-/// Encodes one record of offscreen work in the encoding the snapshot holds it in, without the
-/// header. A host that takes records one by one reads the variants with variable-length parts
+/// Encodes one standalone offscreen-work record, without a snapshot header or sections. A host that takes records one by one reads the variants with variable-length parts
 /// from these bytes.
 ///
 /// # Errors
@@ -179,3 +152,7 @@ pub fn decode_work(bytes: &[u8]) -> Result<OffscreenWork, WireError> {
     }
     Ok(work)
 }
+
+mod frame;
+#[cfg(test)]
+mod frame_tests;

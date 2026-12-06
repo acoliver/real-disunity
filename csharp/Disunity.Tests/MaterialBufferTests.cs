@@ -45,24 +45,12 @@ internal static unsafe class MaterialBufferTests
         foreach (var material in materials) buffer.DrawMesh(mesh, Matrix4x4.identity, material);
         Graphics.ExecuteCommandBuffer(buffer);
         buffer.Release();
-        var world = DisunityHost.WorldHandle;
-        uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, null, 0, &length));
-        var bytes = new byte[length];
-        fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, pointer, length, &length));
-        return bytes;
+        return CommandWireReader.Snapshot(DisunityHost.WorldHandle);
     }
 
-    private static int Count(byte[] haystack, byte[] needle)
-    {
-        var count = 0;
-        for (var at = 0; at + needle.Length <= haystack.Length; at++)
-            if (haystack.AsSpan(at, needle.Length).SequenceEqual(needle)) count++;
-        return count;
-    }
+    private static int Count(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "CBUF", needle);
 
-    private static int Count(byte[] haystack, string name) => Count(haystack, Encoding.UTF8.GetBytes(name));
+    private static int Count(byte[] frame, string name) => CommandWireReader.Count(frame, "MATL", Encoding.UTF8.GetBytes(name));
 
     private static void ABufferSetBeforeTheWorldMaterialExistsReachesTheWorld()
     {

@@ -3,9 +3,7 @@ use super::WireError;
 use super::codec::{Reader, Wire, Writer, wire_struct};
 use super::command_parts::{read_command, write_command};
 use crate::ComponentHandle;
-use crate::graphics::{
-    CameraBuffers, CameraView, GraphicsSnapshot, OffscreenWork, RenderTextureId, RendererView,
-};
+use crate::graphics::{CameraBuffers, CameraView, OffscreenWork, RenderTextureId};
 use crate::handles::Identity;
 use crate::presentation::{Camera, CameraClear, CameraFlags, Projection};
 
@@ -27,7 +25,10 @@ impl Wire for ComponentHandle {
 
 impl Wire for CameraBuffers {
     fn write(&self, out: &mut Writer) -> Result<(), WireError> {
-        self.colors().to_vec().write(out)?;
+        out.count(self.colors().len(), super::codec::MAX_ITEMS)?;
+        for color in self.colors() {
+            color.write(out)?;
+        }
         self.depth().write(out)
     }
 
@@ -107,20 +108,6 @@ wire_struct!(CameraView {
     world_matrix,
     target_buffers
 });
-wire_struct!(RendererView {
-    local_to_world,
-    mesh,
-    layer,
-    rendering_layer_mask,
-    shadow_casting_mode,
-    materials,
-    render_queue,
-    sorting_layer,
-    sorting_order,
-    property_block,
-    slot_blocks
-});
-
 const WORK_CAMERA_RENDER: u8 = 0;
 const WORK_BLIT: u8 = 1;
 const WORK_COPY_TEXTURE: u8 = 2;
@@ -183,26 +170,30 @@ impl Wire for OffscreenWork {
     }
 
     fn read(input: &mut Reader<'_>) -> Result<Self, WireError> {
-        match u8::read(input)? {
-            WORK_CAMERA_RENDER => Ok(Self::CameraRender {
-                camera: Wire::read(input)?,
-                target: Wire::read(input)?,
-            }),
-            WORK_BLIT => Ok(Self::Blit {
-                source: Wire::read(input)?,
-                target: Wire::read(input)?,
-                material: Wire::read(input)?,
-                pass: Wire::read(input)?,
-            }),
-            WORK_COPY_TEXTURE => read_copy(input),
-            WORK_DISPATCH => Ok(Self::Dispatch {
-                shader: Wire::read(input)?,
-                kernel: Wire::read(input)?,
-                groups: Wire::read(input)?,
-                bindings: Wire::read(input)?,
-            }),
-            other => read_command(other, input),
-        }
+        read_kind(u8::read(input)?, input)
+    }
+}
+
+pub(super) fn read_kind(kind: u8, input: &mut Reader<'_>) -> Result<OffscreenWork, WireError> {
+    match kind {
+        WORK_CAMERA_RENDER => Ok(OffscreenWork::CameraRender {
+            camera: Wire::read(input)?,
+            target: Wire::read(input)?,
+        }),
+        WORK_BLIT => Ok(OffscreenWork::Blit {
+            source: Wire::read(input)?,
+            target: Wire::read(input)?,
+            material: Wire::read(input)?,
+            pass: Wire::read(input)?,
+        }),
+        WORK_COPY_TEXTURE => read_copy(input),
+        WORK_DISPATCH => Ok(OffscreenWork::Dispatch {
+            shader: Wire::read(input)?,
+            kernel: Wire::read(input)?,
+            groups: Wire::read(input)?,
+            bindings: Wire::read(input)?,
+        }),
+        other => read_command(other, input),
     }
 }
 
@@ -220,21 +211,3 @@ fn read_copy(input: &mut Reader<'_>) -> Result<OffscreenWork, WireError> {
         target_mip,
     })
 }
-
-wire_struct!(GraphicsSnapshot {
-    work,
-    shaders,
-    materials,
-    render_textures,
-    global,
-    environment,
-    cameras,
-    lights,
-    renderers,
-    renderer_sets,
-    record_sets,
-    skinned_not_drawn,
-    canvas_unsupported_clips,
-    compute_shaders,
-    compute_buffers
-});

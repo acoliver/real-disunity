@@ -246,7 +246,7 @@ fn gpu_fixed_capture_exposure_ignores_metered_scene() {
     }
 }
 #[test]
-fn gpu_bloom_spreads_energy_and_excludes_nonfinite_fireflies() {
+fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     let (device, queue) = crate::gpu_tests::gpu();
     let settings = HdrPostSettings {
         bloom: Some(Bloom {
@@ -301,7 +301,14 @@ fn gpu_bloom_spreads_energy_and_excludes_nonfinite_fireflies() {
     .unwrap()
     .read(&device, &crate::test_authority(&queue), bloom)
     .unwrap();
-    assert!(raw.chunks_exact(8).all(|p| p[..6] == [0; 6]));
+    let overflow_energy: f64 = raw
+        .chunks_exact(8)
+        .map(|p| crate::tone_map_gpu_tests::half(&p[..2]))
+        .sum();
+    assert!(
+        (overflow_energy - 65_504.0).abs() < 65_504.0 * 5.0 / 1024.0,
+        "{overflow_energy}"
+    );
 }
 /// The tone stage stores the FXAA input as `Rgba16Float`, so a flat region differs from the
 /// unfiltered 8-bit output only by that store. Vulkan lets the float conversion round either
@@ -401,8 +408,10 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
         );
         step(&device, &queue, &c, 0, &body, true);
         let bins = buffer(&device, &queue, &c.configured[0].resources.buffers[0]);
-        assert_eq!(&bins[..4], &63_u32.to_le_bytes());
-        assert!(bins[4..].iter().all(|&byte| byte == 0));
+        let overflow = u32::from(bits == 0x7f80_0000);
+        assert_eq!(&bins[..4], &(63 - overflow).to_le_bytes());
+        assert!(bins[4..255 * 4].iter().all(|&byte| byte == 0));
+        assert_eq!(&bins[255 * 4..256 * 4], &overflow.to_le_bytes());
         let history = buffer(&device, &queue, c.factory().exposure_buffer(0).unwrap());
         assert!(f32::from_le_bytes(history[..4].try_into().unwrap()).is_finite());
         let bloom = c.configured[0].resources.textures.last().unwrap();
@@ -410,7 +419,16 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
             .unwrap()
             .read(&device, &crate::test_authority(&queue), bloom)
             .unwrap();
-        assert!(raw.chunks_exact(8).all(|p| p[..6] == [0; 6]));
+        let values: Vec<_> = raw
+            .chunks_exact(8)
+            .map(|p| crate::tone_map_gpu_tests::half(&p[..2]))
+            .collect();
+        assert!(
+            values
+                .iter()
+                .all(|value| value.is_finite() && *value >= 0.0)
+        );
+        assert_eq!(values.iter().any(|&value| value > 0.0), overflow == 1);
     }
 }
 

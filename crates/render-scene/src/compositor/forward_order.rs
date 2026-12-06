@@ -23,8 +23,8 @@ use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
 /// 10. visible contour IDs, then the opaque colour and depth snapshots
 /// 11. the game's passes after the opaque snapshots
 /// 12. water, then the water mask
-/// With stock mesh blends, the reflection snapshot, pyramid, trace, mips and resolve
-/// run here, before alpha.
+///     With stock mesh blends, the reflection snapshot, pyramid, trace, mips and resolve
+///     run here, before alpha.
 /// 13. transparent alpha
 /// 14. the post-water depth
 /// 15. the game's passes after the transparent passes

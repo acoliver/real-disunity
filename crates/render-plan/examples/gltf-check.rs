@@ -15,8 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let start = Instant::now();
         match fs::read(&path).and_then(|bytes| load_glb(&bytes, GltfOptions::default()).map_err(std::io::Error::other)) {
             Ok(asset) => {
-                let file_primitives: usize = asset.meshes.iter().map(|mesh| mesh.primitives.len()).sum();
-                let file_vertices: usize = asset.meshes.iter().flat_map(|mesh| &mesh.primitives).map(|primitive| primitive.positions.len()).sum();
+                let file_primitives: usize = asset.meshes().iter().map(|mesh| mesh.primitives.len()).sum();
+                let file_vertices: usize = asset.meshes().iter().flat_map(|mesh| &mesh.primitives).map(|primitive| primitive.positions.len()).sum();
                 loaded += 1;
                 primitives += file_primitives;
                 vertices += file_vertices;

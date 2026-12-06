@@ -1,7 +1,7 @@
 //! The mesh renderers a frame shows, for a host that draws 3D objects next to the sprites.
 use std::collections::BTreeMap;
 
-use super::extraction::{selected_camera, view_basis};
+use super::extraction::{ScreenCamera, view_basis};
 use crate::graphics::draw_placement::DrawPlacement;
 use crate::graphics::{
     BASE_COLOR, MAIN_COLOR, MAIN_TEXTURE, MaterialId, ShaderProperties, TextureRef,
@@ -46,7 +46,14 @@ pub struct MeshObject {
 /// where its root bone puts it, and is left out when its skin names no root bone that is in the
 /// world.
 pub fn extract_mesh_objects(world: &World) -> Result<Vec<MeshObject>, WorldError> {
-    let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
+    extract_mesh_objects_in(&ScreenCamera::new(world))
+}
+
+pub(super) fn extract_mesh_objects_in(
+    screen: &ScreenCamera<'_>,
+) -> Result<Vec<MeshObject>, WorldError> {
+    let world = screen.world;
+    let camera = screen.selected()?.map(|selected| selected.camera);
     let basis = view_basis();
     let mut objects = Vec::new();
     let mut placements = DrawPlacement::new();

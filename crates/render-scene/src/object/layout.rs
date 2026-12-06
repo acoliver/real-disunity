@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use worldrunner_render_program::runtime::{VertexBufferSpec, VertexLayoutSpec};
 
 use crate::geometry::{
-    INSTANCE_STRIDE, VERTEX_STRIDE, instance_attributes, previous_instance_attributes,
+    DRAW_INSTANCE_STRIDE, VERTEX_STRIDE, draw_instance_attributes, previous_instance_attributes,
     vertex_attributes,
 };
 use crate::skinning::{
@@ -89,14 +89,14 @@ fn build_layout(previous_transforms: bool, geometry: GeometryLayout) -> VertexLa
     let mut buffers = vec![
         geometry.vertex_buffer(),
         VertexBufferSpec {
-            stride: INSTANCE_STRIDE,
+            stride: DRAW_INSTANCE_STRIDE,
             step: wgpu::VertexStepMode::Instance,
-            attributes: instance_attributes().to_vec(),
+            attributes: draw_instance_attributes().to_vec(),
         },
     ];
     if previous_transforms {
         buffers.push(VertexBufferSpec {
-            stride: INSTANCE_STRIDE,
+            stride: DRAW_INSTANCE_STRIDE,
             step: wgpu::VertexStepMode::Instance,
             attributes: previous_instance_attributes().to_vec(),
         });
@@ -151,14 +151,14 @@ mod tests {
     fn the_static_layout_is_the_one_the_fixed_path_declares() {
         let spec = vertex_layout(false, GeometryLayout::Static);
         let strides: Vec<u64> = spec.buffers().iter().map(|buffer| buffer.stride).collect();
-        assert_eq!(strides, [56, 80]);
+        assert_eq!(strides, [56, 96]);
         let velocity = vertex_layout(true, GeometryLayout::Static);
         let strides: Vec<u64> = velocity
             .buffers()
             .iter()
             .map(|buffer| buffer.stride)
             .collect();
-        assert_eq!(strides, [56, 80, 80]);
+        assert_eq!(strides, [56, 96, 96]);
     }
 
     #[test]
@@ -166,7 +166,12 @@ mod tests {
         let spec = vertex_layout(false, GeometryLayout::Skinned);
         let buffers = spec.buffers();
         assert_eq!(buffers[0].stride, 64);
-        assert!(buffers[0].attributes.iter().any(|a| a.shader_location == 9));
+        assert!(
+            buffers[0]
+                .attributes
+                .iter()
+                .any(|a| a.shader_location == 12)
+        );
         assert_eq!(buffers[2].stride, 16);
         assert_eq!(buffers[2].attributes[0].shader_location, 15);
     }

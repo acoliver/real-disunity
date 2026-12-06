@@ -123,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn the_unlit_entry_point_keeps_its_own_location_nine() {
+    fn the_unlit_entry_point_keeps_its_own_tint_location() {
         let skinned = skinned_source(crate::shader::ENVIRONMENT_WGSL);
         let module = naga::front::wgsl::parse_str(&skinned).expect("parses");
         let locations = |name: &str| -> Vec<u32> {
@@ -140,9 +140,13 @@ mod tests {
         };
         let main = locations("vs_main");
         assert_eq!(main.iter().filter(|&&at| at == 9).count(), 1);
+        assert!(main.contains(&12));
         assert!(main.contains(&15));
+        assert!(!main.contains(&crate::geometry::UNLIT_TINT_LOCATION));
         let unlit = locations("vs_unlit");
         assert_eq!(unlit.iter().filter(|&&at| at == 9).count(), 1);
+        assert!(unlit.contains(&crate::geometry::UNLIT_TINT_LOCATION));
+        assert!(!unlit.contains(&12));
         assert!(!unlit.contains(&15));
     }
 }

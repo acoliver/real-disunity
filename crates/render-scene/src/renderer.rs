@@ -65,7 +65,7 @@ use wgpu::{
     PrimitiveState, PrimitiveTopology, RenderPipeline, RenderPipelineDescriptor, VertexState,
 };
 
-use crate::geometry::{INSTANCE_STRIDE, VERTEX_STRIDE};
+use crate::geometry::{DRAW_INSTANCE_STRIDE, VERTEX_STRIDE};
 #[cfg(test)]
 use crate::pipeline::PipelineKey;
 #[cfg(test)]
@@ -359,7 +359,7 @@ pub(crate) fn vertex_buffers<'a>(
             attributes: vertices,
         }),
         Some(VertexBufferLayout {
-            array_stride: INSTANCE_STRIDE,
+            array_stride: DRAW_INSTANCE_STRIDE,
             step_mode: VertexStepMode::Instance,
             attributes: instances,
         }),

@@ -37,8 +37,13 @@ Use `SceneAlphaMode::Blend(SceneBlend::new(kind))` for translucent 3D meshes.
 The renderer combines texture alpha with the material's alpha factor and blends in linear scene colour.
 `Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
 `Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
+Fog attenuates additive light without adding fog colour per layer.
+The fixed-function blend sum can overflow the half-float scene target.
+The HDR post stages saturate positive overflow at the first read before filtering, metering or temporal accumulation.
 
-The stock alpha pass draws after opaque and masked meshes, their snapshots, and water.
+The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.
+Reflections use depth captured before mesh alpha; the post-water depth available to later consumers includes opt-in mesh depth writes.
+Blends use material ambient occlusion and compute shadow receiver gradients at their own surface.
 Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.
 Intersecting meshes and triangles within one mesh are not sorted individually.
 Blends test against the scene depth, do not enter the depth/normal prepass, and default to no forward depth write and no casting shadows.

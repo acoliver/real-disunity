@@ -7,10 +7,9 @@ fn finite(v: f32) -> bool {
     return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
 }
 fn clean(v: vec4<f32>) -> vec4<f32> {
+    let rgb = hdr_input_rgb(v.rgb);
     return vec4<f32>(
-        select(0.0, max(v.x, 0.0), finite(v.x)),
-        select(0.0, max(v.y, 0.0), finite(v.y)),
-        select(0.0, max(v.z, 0.0), finite(v.z)),
+        rgb,
         select(0.0, max(v.w, 0.0), finite(v.w)),
     );
 }

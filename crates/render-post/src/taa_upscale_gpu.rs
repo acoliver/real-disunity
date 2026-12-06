@@ -189,6 +189,7 @@ fn resolve_stage(
         label: Some("temporal upscale"),
         source: wgpu::ShaderSource::Wgsl(
             concat!(
+                include_str!("hdr_input.wgsl"),
                 include_str!("taa_common.wgsl"),
                 include_str!("taa_upscale.wgsl")
             )

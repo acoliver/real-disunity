@@ -27,7 +27,7 @@ fn finite_positive(v: f32) -> f32 {
 @compute @workgroup_size(8, 8)
 fn histogram(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= textureDimensions(source)) { return; }
-    let c = textureLoad(source, vec2<i32>(id.xy), 0).rgb;
+    let c = hdr_input_rgb(textureLoad(source, vec2<i32>(id.xy), 0).rgb);
     let l = dot(vec3<f32>(finite_positive(c.r), finite_positive(c.g), finite_positive(c.b)), vec3<f32>(0.2126, 0.7152, 0.0722));
     if PERCENTILE_METER {
         var bin = 0u;

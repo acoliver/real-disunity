@@ -1,0 +1,456 @@
+use super::*;
+use crate::compositor::{ColorDepth, FrameRenderer, PrefixScene};
+use crate::offscreen::LinearRgbaImage;
+use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef, ToneMap};
+
+fn render_linear(context: &GpuContext, scene: &RenderScene, samples: u32) -> FrameRenderer {
+    let mut renderer = FrameRenderer::hdr(
+        context,
+        [TARGET; 2],
+        COLOR_FORMAT,
+        samples,
+        ToneMap::Reinhard,
+        scene.effects(),
+    )
+    .unwrap();
+    renderer.set_clear_color(wgpu::Color::TRANSPARENT).unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            ssao: scene.effects().unwrap().ssao().is_some(),
+            ..ScenePipelineOptions::new(SCENE_FORMAT, samples)
+        },
+    )
+    .unwrap();
+    encode_linear(context, scene, &mut renderer, &pipelines);
+    renderer
+}
+
+fn encode_linear(
+    context: &GpuContext,
+    scene: &RenderScene,
+    renderer: &mut FrameRenderer,
+    pipelines: &ScenePipelines,
+) {
+    let view = view(overhead_pose(), TARGET);
+    let mut gpu = upload_scene(context.device(), context.submission(), scene, pipelines).unwrap();
+    let color = AttachmentView::new(
+        ResourceRef::new("scene color"),
+        renderer.targets().scene().texture(),
+    )
+    .unwrap();
+    let depth = AttachmentView::new(
+        ResourceRef::new("scene depth"),
+        renderer.targets().depth().texture(),
+    )
+    .unwrap();
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    renderer
+        .encoding()
+        .encode_scene(
+            context.device(),
+            &mut encoder,
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines,
+            },
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            FrameUniform::new(&view, scene.effects()).unwrap(),
+        )
+        .unwrap();
+    renderer.encode_resolve(&mut encoder);
+    encoder.finish().submit().unwrap();
+}
+
+fn read_center(context: &GpuContext, texture: &wgpu::Texture) -> [f32; 4] {
+    read_linear(context, texture)[(TARGET * TARGET / 2 + TARGET / 2) as usize]
+}
+
+fn read_linear(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 4]> {
+    let bytes = Readback::new(
+        context.device(),
+        FrameConfig::new([TARGET; 2], texture.format(), 1),
+        1_000_000,
+    )
+    .unwrap()
+    .read(context.device(), context.submission(), texture)
+    .unwrap();
+    LinearRgbaImage::from_native(
+        Viewport {
+            width: TARGET,
+            height: TARGET,
+        },
+        texture.format(),
+        &bytes,
+    )
+    .unwrap()
+    .pixels
+}
+
+#[test]
+fn rgba_uses_texture_times_material_alpha_over_a_translucent_destination_in_single_and_multisample_frames()
+ {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let back = Surface {
+        alpha: 250_000,
+        ..blend(BLUE, 0, SceneBlendKind::Straight)
+    };
+    let a = 0.5 * 128.0 / 255.0;
+    for samples in [1, 4] {
+        for kind in [
+            SceneBlendKind::Straight,
+            SceneBlendKind::Premultiplied,
+            SceneBlendKind::Additive,
+        ] {
+            let front = blend([255, 0, 0, 128], 1_000, kind);
+            let renderer = render_linear(&context, &fixture(&[back, front], false), samples);
+            let actual = read_center(&context, renderer.targets().texture());
+            let expected = if kind == SceneBlendKind::Additive {
+                [a, 0.0, 0.25, 0.25]
+            } else {
+                [a, 0.0, 0.25 * (1.0 - a), a + 0.25 * (1.0 - a)]
+            };
+            for (got, want) in actual.into_iter().zip(expected) {
+                assert!(
+                    (got - want).abs() < 0.002,
+                    "{samples}x {kind:?}: {actual:?} != {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn additive_fog_attenuates_light_without_adding_fog_colour_per_layer() {
+    use worldrunner_render_plan::{SceneAtmosphere, SceneFogDensity, SceneHeightFog};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let fog = SceneHeightFog {
+        density_policy: Default::default(),
+        density: SceneFogDensity::new(0.15).unwrap(),
+        falloff_micro_per_meter: 0,
+        base_height_millimeters: 0,
+        start_distance_millimeters: 0,
+        radiance_micro: [0, 1_000_000, 0],
+    };
+    let fogged = |surfaces: &[Surface]| {
+        let base = fixture(surfaces, false);
+        RenderScene::new(SceneParts {
+            resources: base.resources().clone(),
+            geometry: base.geometry().clone(),
+            terrain: None,
+            effects: Some(
+                base.effects()
+                    .unwrap()
+                    .clone()
+                    .with_atmosphere(SceneAtmosphere {
+                        fog: Some(fog),
+                        celestial_composition: Default::default(),
+                        celestial_exposure_micro: None,
+                        background_depth_policy: Default::default(),
+                        scattering: None,
+                        horizon_radiance_micro: [0; 3],
+                        zenith_radiance_micro: [0; 3],
+                        gradient_exponent_micro: 1_000_000,
+                        sun_angular_radius_millidegrees: 0,
+                        discs: Vec::new(),
+                        meshes: Vec::new(),
+                        background_distance_millimeters: 20_000,
+                    })
+                    .unwrap(),
+            ),
+        })
+        .unwrap()
+    };
+    let layer = blend(RED, 1_000, SceneBlendKind::Additive);
+    let read = |scene: &RenderScene| {
+        let renderer = render_linear(&context, scene, 1);
+        read_center(&context, renderer.targets().texture())
+    };
+    let baseline = read(&fogged(&[opaque([0, 0, 0, 255], 0)]));
+    let fogged_layers = read(&fogged(&[opaque([0, 0, 0, 255], 0), layer, layer]));
+    let unfogged = read(&fixture(&[layer, layer], false));
+    let red = fogged_layers[0] - baseline[0];
+    assert!(
+        red > 0.01 && red < unfogged[0] - 0.01,
+        "{fogged_layers:?} {baseline:?} {unfogged:?}"
+    );
+    assert!(
+        (fogged_layers[1] - baseline[1]).abs() < 0.002,
+        "{fogged_layers:?} {baseline:?}"
+    );
+}
+
+#[test]
+fn skinned_blend_renders_alongside_a_velocity_pipeline() {
+    use crate::draw::tests::skinning::{ribbon, skeleton};
+    use worldrunner_render_plan::{SceneSkinPose, SkinPoseHandle};
+    use worldrunner_render_post::{AntiAliasing, MsaaSamples, PostResolve};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let base = fixture(
+        &[opaque(BLUE, 0), blend(RED, 1000, SceneBlendKind::Straight)],
+        false,
+    );
+    let blend = SceneObject::new(
+        *base.geometry().objects()[1].transform(),
+        MeshHandle::from_raw(1),
+        MaterialHandle::from_raw(1),
+    )
+    .with_skin_pose(SkinPoseHandle::from_raw(0));
+    let scene = RenderScene::new(SceneParts {
+        resources: base.resources().clone(),
+        geometry: SceneGeometry::new_with_skinning_resources(
+            vec![quad(), ribbon()],
+            vec![base.geometry().objects()[0], blend],
+            vec![skeleton(2)],
+            vec![SceneSkinPose::rest_pose(2).unwrap()],
+        )
+        .unwrap(),
+        terrain: None,
+        effects: base.effects().cloned(),
+    })
+    .unwrap();
+    let mut renderer = FrameRenderer::hdr_antialiased(
+        &context,
+        [TARGET; 2],
+        COLOR_FORMAT,
+        AntiAliasing::new(MsaaSamples::X1, PostResolve::taa(0.9)),
+        ToneMap::Reinhard,
+        scene.effects(),
+    )
+    .unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(SCENE_FORMAT, 1)
+        },
+    )
+    .unwrap();
+    encode_linear(&context, &scene, &mut renderer, &pipelines);
+    let pixels = read_linear(&context, renderer.targets().texture());
+    assert!(pixels.iter().any(|p| p[0] > 0.4 && p[2] > 0.4));
+}
+
+#[test]
+fn noncasting_pane_does_not_change_caster_fit_or_retain_a_caster_edit() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    for cast_shadows in [false, true] {
+        let pane = Surface {
+            mode: SceneAlphaMode::Blend(SceneBlend {
+                cast_shadows,
+                ..SceneBlend::new(SceneBlendKind::Straight)
+            }),
+            ..blend(RED, -1000, SceneBlendKind::Straight)
+        };
+        let scene = fixture(&[pane], false);
+        let mut gpu =
+            upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+        let mut fit = glam::Mat4::IDENTITY;
+        gpu.caster_matrices(std::slice::from_mut(&mut fit));
+        assert_eq!(fit != glam::Mat4::IDENTITY, cast_shadows);
+        let handle = gpu.instance_handles().next().unwrap();
+        let seen = gpu.caster_sequence();
+        gpu.set_instance_transform(
+            handle,
+            SceneTransform::from_uniform_scale([0, 0, -500], MICRO),
+        )
+        .unwrap();
+        assert_eq!(gpu.caster_sequence() != seen, cast_shadows);
+    }
+}
+
+#[test]
+fn opted_in_pane_writes_depth_without_entering_the_prepass() {
+    use worldrunner_render_plan::SceneSsr;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let depth = |depth_write| {
+        let pane = Surface {
+            mode: SceneAlphaMode::Blend(SceneBlend {
+                depth_write,
+                ..SceneBlend::new(SceneBlendKind::Straight)
+            }),
+            ..blend(RED, 1000, SceneBlendKind::Straight)
+        };
+        let base = fixture(&[opaque(BLUE, 0), pane], false);
+        let scene = with_effects(
+            &base,
+            base.effects()
+                .unwrap()
+                .clone()
+                .with_ssr(SceneSsr {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+        let renderer = render_linear(&context, &scene, 1);
+        let result = renderer.post_water_depth().unwrap();
+        let bytes = Readback::new(
+            context.device(),
+            FrameConfig::new([TARGET; 2], result.texture().format(), 1),
+            1_000_000,
+        )
+        .unwrap()
+        .read(context.device(), context.submission(), result.texture())
+        .unwrap();
+        let offset = ((TARGET * TARGET / 2 + TARGET / 2) * 4) as usize;
+        f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    };
+    let without = depth(false);
+    let with = depth(true);
+    assert!(
+        with.is_finite() && with > 0.0 && with < without - 0.5,
+        "{with} vs {without}"
+    );
+}
+
+fn with_effects(base: &RenderScene, effects: SceneEffects) -> RenderScene {
+    RenderScene::new(SceneParts {
+        resources: base.resources().clone(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: Some(effects),
+    })
+    .unwrap()
+}
+
+#[test]
+fn pane_ambient_light_does_not_use_the_wall_occlusion() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = |ao: bool, pane: bool| {
+        let wall = Surface {
+            scale: 4_000_000,
+            ..opaque(WHITE, 0)
+        };
+        let crest = Surface {
+            mesh: 2,
+            ..opaque(WHITE, 0)
+        };
+        let front = Surface {
+            alpha: 1_000_000,
+            scale: 3_000_000,
+            ..blend(WHITE, 1400, SceneBlendKind::Straight)
+        };
+        let mut surfaces = vec![wall, crest];
+        if pane {
+            surfaces.push(front);
+        }
+        let base = fixture(&surfaces, true);
+        let mut effects = effect_parts();
+        effects.sun.irradiance_micro = 0;
+        effects.ssao = ao.then(|| crate::draw::tests::ssao::settings(4_000_000));
+        with_effects(&base, SceneEffects::new(effects).unwrap())
+    };
+    let render = |ao, pane| {
+        let renderer = render_linear(&context, &scene(ao, pane), 1);
+        read_linear(&context, renderer.targets().texture())
+    };
+    let bare = render(false, false);
+    let shaded = render(true, false);
+    let pane = render(false, true);
+    let pane_with_ao = render(true, true);
+    let mut count = 0;
+    for (((bare, shaded), pane), with_ao) in bare.iter().zip(&shaded).zip(&pane).zip(&pane_with_ao)
+    {
+        if bare[0] - shaded[0] > 0.03 && pane[0] > 0.9 {
+            count += 1;
+            assert!(
+                (pane[0] - with_ao[0]).abs() < 0.002,
+                "{pane:?} vs {with_ao:?}"
+            );
+        }
+    }
+    assert!(
+        count > 10,
+        "fixture did not place the pane over the occlusion"
+    );
+}
+
+#[test]
+fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
+    use worldrunner_render_plan::{
+        SceneBloom, SceneHdrPost, SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts,
+        SceneLocalLights, SceneTint,
+    };
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let layer = Surface {
+        alpha: 1_000_000,
+        ..blend(RED, 1000, SceneBlendKind::Additive)
+    };
+    let lamp = SceneLocalLight::new(SceneLocalLightParts {
+        position_millimeters: [0, -10, 1010],
+        range_millimeters: 2000,
+        decay_micro: 2_000_000,
+        color: SceneTint::new([1_000_000, 0, 0]).unwrap(),
+        specular_scale_micro: 0,
+        layer_mask: u32::MAX,
+        kind: SceneLocalLightKind::Point,
+        intensity_micro: 20_000_000,
+    })
+    .unwrap();
+    let read = |layers: &[Surface]| {
+        let base = fixture(layers, true);
+        let effects = base
+            .effects()
+            .unwrap()
+            .clone()
+            .with_hdr_post(SceneHdrPost {
+                tone_map: None,
+                grading: None,
+                adaptive_exposure: None,
+                bloom: Some(SceneBloom {
+                    threshold_micro: 1_000_000,
+                    soft_knee_micro: 0,
+                    intensity_micro: 1_000_000,
+                    levels: 4,
+                    recipe: None,
+                }),
+                fxaa_subpixel_micro: None,
+                fxaa_quality: None,
+            })
+            .unwrap();
+        let scene = with_effects(&base, effects)
+            .with_local_lights(SceneLocalLights::new(vec![lamp; 256]).unwrap())
+            .unwrap();
+        let renderer = render_linear(&context, &scene, 1);
+        let raw = read_linear(&context, renderer.targets().texture());
+        let mut target = crate::offscreen::OffscreenTarget::new(
+            context.device(),
+            Viewport {
+                width: TARGET,
+                height: TARGET,
+            },
+        )
+        .unwrap();
+        let mut encoder = context.submission().begin(context.device()).unwrap();
+        renderer
+            .encode_output(&mut encoder, target.color_view())
+            .unwrap();
+        target.encode_readback(&mut encoder).unwrap();
+        let submission = encoder.finish().submit().unwrap();
+        (raw, target.read_encoded(&context, submission).unwrap())
+    };
+    let (once, _) = read(&[layer]);
+    let (twice, output) = read(&[layer, layer]);
+    assert!(once.iter().any(|p| p[0] == 65_504.0));
+    assert!(twice.iter().any(|p| p[0].is_infinite()));
+    assert!(
+        twice
+            .iter()
+            .zip(output.pixels.chunks_exact(4))
+            .any(|(raw, display)| { raw[0] == 0.0 && display[0] > 30 }),
+        "overflowing light did not survive the bloom prefilter"
+    );
+}

@@ -40,7 +40,7 @@ fn linear(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
 }
 @fragment fn prefilter(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let incoming = load(source, vec2<i32>(pixel.xy));
-    let rgb = vec3<f32>(clean(incoming.r), clean(incoming.g), clean(incoming.b));
+    let rgb = hdr_input_rgb(incoming.rgb);
     let brightness = max(rgb.r, max(rgb.g, rgb.b));
     let radius = THRESHOLD * KNEE;
     var extracted = max(brightness - THRESHOLD, 0.0);
@@ -102,7 +102,7 @@ fn mapped(r: f32, e: f32) -> f32 {
         var v = vec3<f32>(0.0);
         if LINEAR_SCALE != 0.0 {
             var exposed = vec3<f32>(0.0);
-            if e != 0.0 { exposed = vec3<f32>(positive_hdr(c.r),positive_hdr(c.g),positive_hdr(c.b)) * e; }
+            if e != 0.0 { exposed = hdr_input_rgb(c.rgb) * e; }
             v = (exposed + bloom) * LINEAR_SCALE;
         }
         var result = hill_display(v);

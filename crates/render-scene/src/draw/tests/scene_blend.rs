@@ -1,3 +1,5 @@
+mod regressions;
+
 use super::*;
 use crate::offscreen::{RgbaImage, capture_scene};
 use worldrunner_render_plan::{SceneBlend, SceneBlendKind, TexelFormat};
@@ -282,7 +284,21 @@ fn capture_glass() {
         &view(pose, 640),
     )
     .unwrap();
-    assert_ne!(pixel(&image, 320, 320), [0; 3]);
+    let without = capture_scene(&context, &fixture(&[red_box], true), &view(pose, 640)).unwrap();
+    let box_through_glass = image
+        .pixels
+        .chunks_exact(4)
+        .zip(without.pixels.chunks_exact(4))
+        .filter(|(glass, bare)| {
+            bare[0] > bare[2].saturating_add(25)
+                && glass[0] > 20
+                && glass[2] > bare[2].saturating_add(20)
+        })
+        .count();
+    assert!(
+        box_through_glass > 1_000,
+        "only {box_through_glass} box pixels show glass"
+    );
     if let Some(path) = std::env::var_os("RD_BLEND_CAPTURE") {
         let output = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
         let mut encoder = png::Encoder::new(output, image.viewport.width, image.viewport.height);

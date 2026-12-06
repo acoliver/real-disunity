@@ -119,7 +119,7 @@ impl<'a> GaussianPyramid<'a> {
             } else {
                 None
             },
-            filtered: filtered || (index == 0 && tone),
+            filtered: false,
             constants: &constants,
         });
     }

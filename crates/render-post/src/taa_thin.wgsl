@@ -24,7 +24,7 @@ const AGREEMENT: f32 = 0.25;
 @group(0) @binding(1) var candidates: texture_storage_2d<rg32float, write>;
 
 fn luma(p: vec2<i32>) -> f32 {
-    let c = textureLoad(color, p, 0).rgb;
+    let c = hdr_input_rgb(textureLoad(color, p, 0).rgb);
     let raw = dot(select(vec3<f32>(0.0), max(c, vec3<f32>(0.0)), c == c), vec3<f32>(0.2126, 0.7152, 0.0722));
     let y = min(raw, 65504.0);
     return y / (1.0 + y);

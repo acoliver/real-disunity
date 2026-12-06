@@ -32,7 +32,7 @@ fn clean(v: f32) -> f32 {
     return v;
 }
 fn load(p: vec2<i32>) -> vec3<f32> {
-    return textureLoad(source, clamp(p, vec2<i32>(0), vec2<i32>(textureDimensions(source)) - 1), 0).rgb;
+    return hdr_input_rgb(textureLoad(source, clamp(p, vec2<i32>(0), vec2<i32>(textureDimensions(source)) - 1), 0).rgb);
 }
 fn soft_bright(c: vec3<f32>) -> vec3<f32> {
     let v = vec3<f32>(clean(c.r), clean(c.g), clean(c.b));
@@ -76,15 +76,20 @@ fn blur(uv: vec2<f32>, direction: vec2<f32>) -> vec3<f32> {
     return vec4<f32>(value, 1.0);
 }
 
+fn finite_linear(uv: vec2<f32>) -> vec3<f32> {
+    let p = uv * vec2<f32>(textureDimensions(source)) - 0.5;
+    let q = vec2<i32>(floor(p));
+    let f = fract(p);
+    return mix(mix(load(q), load(q + vec2<i32>(1, 0)), f.x),
+        mix(load(q + vec2<i32>(0, 1)), load(q + vec2<i32>(1)), f.x), f.y);
+}
 fn quarter_average(p: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(source));
-    let reduced_size = ceil(size * 0.5);
-    let uv = p / reduced_size;
+    let uv = p / ceil(size * 0.5);
     let d = vec2<f32>(0.25) / size;
-    return (textureSampleLevel(source, linear_sampler, uv + d, 0.0).rgb
-        + textureSampleLevel(source, linear_sampler, uv - d, 0.0).rgb
-        + textureSampleLevel(source, linear_sampler, uv + vec2<f32>(d.x,-d.y), 0.0).rgb
-        + textureSampleLevel(source, linear_sampler, uv + vec2<f32>(-d.x,d.y), 0.0).rgb) * 0.25;
+    return (finite_linear(uv + d) + finite_linear(uv - d)
+        + finite_linear(uv + vec2<f32>(d.x, -d.y))
+        + finite_linear(uv + vec2<f32>(-d.x, d.y))) * 0.25;
 }
 fn curve(x: f32) -> f32 {
     if REINHARD { return x / (1.0 + x); }

@@ -374,7 +374,13 @@ impl HdrPost {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("luminance histogram and adaptation"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("exposure.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("hdr_input.wgsl"),
+                    include_str!("exposure.wgsl")
+                )
+                .into(),
+            ),
         });
         let mut constants = exposure_constants(a).to_vec();
         constants.extend(crate::exposure_policy::constants(a));

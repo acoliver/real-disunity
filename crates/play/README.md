@@ -26,9 +26,14 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
+- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. FRAME+1 must be within `--frames` when specified.
+- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts require a windowed run; they are rejected with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
 
-Keyboard input from the window works the same way as scheduled keys.
+With `--key`, `--click` or `--wheel`, the script supplies all game input. Desktop
+keyboard, pointer and focus events do not affect the game during that run. An
+interactive run without those flags takes input from the window and cancels held
+input on focus loss. Both use the same world input queue.
 Pong's left paddle uses W and S, and Breakout's paddle uses A and D.
 
 The engine library is found through `DISUNITY_FFI_LIBRARY` or beside the `play` executable, where `cargo build -p worldrunner-disunity-ffi` puts it.
@@ -637,6 +642,7 @@ text, clipping and unchanged-frame UI update counts without opening a window.
 It checks every pixel of the first and fourth window captures and that the update with the script's clears numbered the screen.
 A separate managed readback fixture checks that the first update after a resize flushes into the new screen allocation before any viewer submission.
 `offscreen/tests/reclaim/pending_completion.rs` holds completion bookkeeping after GPU execution and checks that an evicted texture remains charged until completion is recorded, then releases exactly its bytes and admits the next upload.
+`offscreen/adapter/reclaim_targets_test.rs` checks that render textures held by global, material, and per-draw properties stay named while an unreferenced texture does not.
 Viewer and compositor tests cover row order, UI ordering, dropped writers and resize.
 `screen_run_tests.rs` runs the fixtures through `play_player_windowless`.
 The first fixture checks every pixel of frames 0 and 2.

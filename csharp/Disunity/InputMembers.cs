@@ -22,8 +22,8 @@ public struct Touch
 }
 
 /// <summary>
-/// Buttons, the mouse, touches and text composition. The host delivers keys only, so the mouse is present but idle (position
-/// zero, no buttons, no scroll) and no touch screen exists. Buttons read the keys of the registered input axes.
+/// Buttons, the mouse, touches and text composition. Keyboard and mouse state come from the native callback-phase
+/// projection. The desktop host reports no touch screen.
 /// </summary>
 public static partial class Input
 {
@@ -63,17 +63,33 @@ public static partial class Input
     public static bool anyKeyDown => AllKeys.Any(GetKeyDown);
 
     public static bool mousePresent => true;
-    public static Vector3 mousePosition => Vector3.zero;
-    public static Vector2 mouseScrollDelta => Vector2.zero;
+    public static Vector3 mousePosition
+    {
+        get
+        {
+            var pointer = DisunityHost.Pointer(0);
+            return (pointer.State & 8) == 0
+                ? Vector3.zero
+                : new Vector3((float)pointer.X, Screen.height - (float)pointer.Y, 0);
+        }
+    }
+    public static Vector2 mouseScrollDelta
+    {
+        get
+        {
+            var pointer = DisunityHost.Pointer(0);
+            return new Vector2((float)pointer.WheelX, (float)pointer.WheelY);
+        }
+    }
 
     private static void CheckButton(int button)
     {
-        if (button < 0) throw new ArgumentOutOfRangeException(nameof(button), "A mouse button is 0 or more");
+        if (button is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(button), "Supported mouse buttons are 0, 1 and 2");
     }
 
-    public static bool GetMouseButton(int button) { CheckButton(button); return false; }
-    public static bool GetMouseButtonDown(int button) { CheckButton(button); return false; }
-    public static bool GetMouseButtonUp(int button) { CheckButton(button); return false; }
+    public static bool GetMouseButton(int button) { CheckButton(button); return (DisunityHost.Pointer((uint)button).State & 1) != 0; }
+    public static bool GetMouseButtonDown(int button) { CheckButton(button); return (DisunityHost.Pointer((uint)button).State & 2) != 0; }
+    public static bool GetMouseButtonUp(int button) { CheckButton(button); return (DisunityHost.Pointer((uint)button).State & 4) != 0; }
 
     public static bool touchSupported => false;
     public static int touchCount => 0;

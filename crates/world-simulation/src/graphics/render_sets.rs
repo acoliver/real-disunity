@@ -18,8 +18,6 @@
 
 use std::collections::BTreeMap;
 
-use glam::Mat4;
-
 use super::OffscreenWork;
 #[cfg(feature = "ui")]
 use crate::ui::{
@@ -28,7 +26,6 @@ use crate::ui::{
 };
 use crate::{
     ComponentDesc, ComponentHandle, MeshFilter, MeshRenderer, ObjectHandle, RendererKind, World,
-    WorldError,
 };
 
 /// What a component contributes to a renderer being drawable. A component that contributes
@@ -306,28 +303,6 @@ impl World {
             RendererKind::Skinned => renderer.own_mesh(),
             RendererKind::Particle => None,
         }
-    }
-
-    /// The matrix that places the mesh of `renderer` on `object`. A mesh renderer's mesh is in its
-    /// own object's space. A skinned renderer is drawn in its bind pose, where every bone's matrix
-    /// times its bind pose is the matrix the mesh was bound at, so the root bone's matrix times the
-    /// root bone's bind pose places it. `None` when the skin names no root bone or the root bone is
-    /// gone: the skin then does not say where the mesh goes, and the renderer is left out.
-    ///
-    /// # Errors
-    /// Fails when the world cannot describe the object of a mesh renderer.
-    pub(crate) fn renderer_placement(
-        &self,
-        object: ObjectHandle,
-        renderer: &MeshRenderer,
-    ) -> Result<Option<Mat4>, WorldError> {
-        if renderer.kind != RendererKind::Skinned {
-            return self.presented_matrix(object).map(Some);
-        }
-        Ok(renderer.skin.root.and_then(|root| {
-            let bone = self.presented_matrix(root.bone).ok()?;
-            Some(bone * Mat4::from_cols_array(&root.bind_pose))
-        }))
     }
 
     /// The drawn mesh of the object's mesh filter, when it has one with a mesh.

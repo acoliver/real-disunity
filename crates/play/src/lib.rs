@@ -73,6 +73,7 @@ pub use retained_driver::{
     play_player_windowless_terminal,
 };
 pub use target_read::TargetRead;
+pub use window_script::ScheduledPointer;
 pub use worldrunner_original_games::Game;
 
 use std::path::PathBuf;

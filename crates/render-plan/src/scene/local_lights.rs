@@ -183,9 +183,18 @@ impl RenderScene {
         mut self,
         lights: SceneLocalLights,
     ) -> Result<Self, SceneValidationError> {
+        self.set_local_lights(lights)?;
+        Ok(self)
+    }
+
+    /// Replaces only the light set, leaving all scene tables and placements untouched.
+    pub fn set_local_lights(
+        &mut self,
+        lights: SceneLocalLights,
+    ) -> Result<(), SceneValidationError> {
         Self::validate_local_lights(&lights, self.effects().is_some())?;
         self.local_lights = lights;
-        Ok(self)
+        Ok(())
     }
 
     pub(super) fn validate_local_lights(

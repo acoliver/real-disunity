@@ -103,6 +103,8 @@ impl ImageInput<'_> {
     }
 
     fn jpeg_frame(&self, marker: u8, segment: &[u8]) -> Result<JpegFrame, GltfError> {
+        // jpeg-decoder 0.3.2 computes noninterleaved MCU row offsets in u16.
+        const MAX_DIMENSION: u32 = 65_528;
         let Some((&[precision, h0, h1, w0, w1, components], descriptors)) =
             segment.split_first_chunk::<6>()
         else {
@@ -128,8 +130,6 @@ impl ImageInput<'_> {
         if width == 0 || height == 0 {
             return Err(self.error("empty JPEG dimensions"));
         }
-        // jpeg-decoder 0.3.2 computes noninterleaved MCU row offsets in u16.
-        const MAX_DIMENSION: u32 = 65_528;
         if width > MAX_DIMENSION || height > MAX_DIMENSION {
             return Err(self.error(&format!("JPEG dimensions must not exceed {MAX_DIMENSION}")));
         }

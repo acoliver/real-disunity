@@ -43,7 +43,7 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
     if !scan.bytes.is_empty() {
         return Err(syntax());
     }
-    // A document can write scenes before nodes. Neither pass needs to allocate the lists.
+    // Scenes can precede nodes, so check the largest lists after counting the node table.
     check_limit("scene roots", scan.scene_roots, scan.nodes)?;
     check_limit("node children", scan.children, scan.nodes)
 }

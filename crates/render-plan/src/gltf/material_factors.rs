@@ -1,3 +1,4 @@
+use num_traits::ToPrimitive;
 use serde_json::Value;
 
 use super::{GltfError, shapes};
@@ -88,7 +89,7 @@ fn nonnegative(n: f64) -> bool {
 fn number(value: &Value, valid: impl Fn(f64) -> bool) -> bool {
     value
         .as_f64()
-        .is_some_and(|n| (n as f32).is_finite() && valid(n))
+        .is_some_and(|n| valid(n) && n.to_f32().is_some_and(f32::is_finite))
 }
 
 fn scalar(

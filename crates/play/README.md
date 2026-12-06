@@ -62,6 +62,7 @@ Each step prints a `[player]` line, along with what the plan or the loader leave
 A built player also logs `[startup] <stage> <ms> ms` wall-clock durations measured with monotonic clocks.
 In a window `pre_first_update` spans from CLI entry to the first update; `first_dispatch` covers that update's scheduler and managed callbacks, excluding the render call.
 Substages are inclusive where nested: import reads and decodes are part of planning, managed load stages are part of `run_slice`, and player shader totals cover work before the first update.
+Player scripts reuse field names from their decoded layouts during planning, including in arrays of records. Resource plans and their sidecar JSON keep the same format.
 Once the scene and resource plans exist, each distinct plan difference that concerns a shader (a material that names no shader, a material whose shader reference did not resolve, or a shader that did not plan) is printed as a `[player] shader:` line, up to 40, followed by a count of the rest.
 These are the causes of the materials that load with the fallback `Hidden/InternalErrorShader`.
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).

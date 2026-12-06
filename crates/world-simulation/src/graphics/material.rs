@@ -124,6 +124,7 @@ impl World {
             generation: 1,
         };
         let id = MaterialId(self.graphics.materials.insert(material)?);
+        self.graphics.material_membership += 1;
         self.note_mesh_material_change();
         Ok(id)
     }
@@ -242,6 +243,7 @@ impl World {
             .remove(id.0)
             .map(drop)
             .ok_or(WorldError::Graphics(GraphicsError::StaleMaterial))?;
+        self.graphics.material_membership += 1;
         self.clear_active_pass_of(id);
         self.note_mesh_material_change();
         Ok(())

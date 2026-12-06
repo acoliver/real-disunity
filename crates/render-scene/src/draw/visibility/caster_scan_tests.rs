@@ -61,7 +61,7 @@ fn scanned(
     receivers: &[Mat4],
     scratch: &mut FitScratch,
 ) -> Vec<Mat4> {
-    let mut scan = CasterScan::new(instances, meshes, scratch);
+    let mut scan = CasterScan::new(instances, meshes, scratch, &|_| true);
     receivers
         .iter()
         .map(|&receiver| scan.matrix(terrain, receiver))

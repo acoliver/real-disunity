@@ -211,8 +211,13 @@ impl SceneGpu {
         let terrain = self.terrain.as_ref().map(|terrain| terrain.bounds);
         let mut fits = self.caster_fits.fits.borrow_mut();
         let mut scratch = self.caster_fits.scratch.borrow_mut();
-        let mut scan =
-            super::visibility::CasterScan::new(&self.instances, &self.mesh_selection, &mut scratch);
+        let eligible = |material| self.objects.casts_shadow(material);
+        let mut scan = super::visibility::CasterScan::new(
+            &self.instances,
+            &self.mesh_selection,
+            &mut scratch,
+            &eligible,
+        );
         for receiver in receivers {
             let key = (edits, receiver.to_cols_array().map(f32::to_bits));
             if let Some((_, fit)) = fits.iter().find(|(cached, _)| *cached == key) {

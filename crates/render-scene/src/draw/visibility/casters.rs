@@ -20,6 +20,7 @@ pub(in crate::draw) fn caster_placement(
     instances: &Instances,
     meshes: &[MeshSelection],
     handle: InstanceHandle,
+    eligible: &dyn Fn(usize) -> bool,
 ) -> Option<super::super::caster_edits::CasterBounds> {
     let (key, slot) = instances.location(handle).ok()?;
     let (object, visible) = instances.batches[&key].get(slot);
@@ -27,7 +28,11 @@ pub(in crate::draw) fn caster_placement(
         return None;
     }
     let mesh = &meshes[key.1];
-    let shape = BatchShape::new(mesh, instances, key.2);
+    let materials = caster_materials(mesh, key.2, eligible);
+    if materials.is_empty() {
+        return None;
+    }
+    let shape = BatchShape::with_materials(mesh, instances, materials);
     let mut boxes = vec![[Vec3::ZERO; 2]; shape.reliefs().len()];
     shape.fill(mesh, instances, &object, &mut boxes);
     Some(super::super::caster_edits::CasterBounds {
@@ -50,6 +55,29 @@ struct Root {
     bounds: Bounds,
 }
 
+fn caster_materials(
+    mesh: &MeshSelection,
+    base: usize,
+    eligible: &dyn Fn(usize) -> bool,
+) -> Vec<usize> {
+    let mut result = Vec::new();
+    for slots in &mesh.material_slots {
+        match slots {
+            None if eligible(base) => result.push(base),
+            Some(slots) => result.extend(
+                slots
+                    .iter()
+                    .map(|slot| slot.material().raw() as usize)
+                    .filter(|&m| eligible(m)),
+            ),
+            None => (),
+        }
+    }
+    result.sort_unstable();
+    result.dedup();
+    result
+}
+
 /// Every batch's casters, borrowed once to fit any number of receivers, as the cascades of a
 /// frame do. Placements and bounds do not change while the scan is held, which keeps the
 /// batch bounds borrowed.
@@ -57,6 +85,7 @@ pub(in crate::draw) struct CasterScan<'a> {
     instances: &'a Instances,
     meshes: &'a [MeshSelection],
     scratch: &'a mut FitScratch,
+    eligible: &'a dyn Fn(usize) -> bool,
     /// Made by the first fit, so a scan that fits nothing refreshes and borrows nothing.
     batches: Option<Batches<'a>>,
 }
@@ -72,11 +101,13 @@ impl<'a> CasterScan<'a> {
         instances: &'a Instances,
         meshes: &'a [MeshSelection],
         scratch: &'a mut FitScratch,
+        eligible: &'a dyn Fn(usize) -> bool,
     ) -> Self {
         Self {
             instances,
             meshes,
             scratch,
+            eligible,
             batches: None,
         }
     }
@@ -85,16 +116,30 @@ impl<'a> CasterScan<'a> {
     /// XY coverage and its far end stay fixed. Casters beyond the original near
     /// plane must also fit the depth projection, not merely survive CPU culling.
     pub(in crate::draw) fn matrix(&mut self, terrain: Option<Bounds>, receiver: Mat4) -> Mat4 {
-        let (instances, meshes) = (self.instances, self.meshes);
+        let (instances, meshes, eligible) = (self.instances, self.meshes, self.eligible);
         let FitScratch { heap, roots } = &mut *self.scratch;
         let batches = self.batches.get_or_insert_with(|| {
             placement::refresh_all(instances, meshes);
             let casters: Vec<_> = instances
                 .batches
-                .values()
-                .map(|batch| Casters {
-                    placements: batch.slots(),
-                    bounds: batch.bounds.borrow(),
+                .iter()
+                .filter_map(|(key, batch)| {
+                    let mesh = &meshes[key.1];
+                    let materials = caster_materials(mesh, key.2, eligible);
+                    if materials.is_empty() {
+                        return None;
+                    }
+                    let mixed =
+                        placement::drawn_materials(mesh, key.2).any(|material| !eligible(material));
+                    Some(Casters {
+                        placements: batch.slots(),
+                        bounds: batch.bounds.borrow(),
+                        filtered: mixed.then(|| FilteredBounds {
+                            mesh,
+                            instances,
+                            shape: BatchShape::with_materials(mesh, instances, materials),
+                        }),
+                    })
                 })
                 .collect();
             let all = collect_roots(&casters, roots);
@@ -137,6 +182,22 @@ fn collect_roots(casters: &[Casters<'_>], roots: &mut Vec<Root>) -> Option<Bound
 struct Casters<'a> {
     placements: &'a [Option<(SceneObject, bool)>],
     bounds: Ref<'a, SlotBounds>,
+    filtered: Option<FilteredBounds<'a>>,
+}
+
+struct FilteredBounds<'a> {
+    mesh: &'a MeshSelection,
+    instances: &'a Instances,
+    shape: BatchShape,
+}
+
+impl FilteredBounds<'_> {
+    fn placement(&self, object: &SceneObject) -> Bounds {
+        let mut boxes = vec![[Vec3::ZERO; 2]; self.shape.reliefs().len()];
+        self.shape
+            .fill(self.mesh, self.instances, object, &mut boxes);
+        placement::placement(&boxes, self.shape.reliefs(), 0.0)
+    }
 }
 
 impl Casters<'_> {
@@ -144,10 +205,11 @@ impl Casters<'_> {
     fn near(&self, slot: usize, receiver: Mat4) -> Option<f32> {
         let (object, visible) = self.placements[slot]?;
         (visible && object.casts_shadow()).then(|| {
-            caster_near(
-                placement::placement(self.bounds.boxes(slot), self.bounds.reliefs(), 0.0),
-                receiver,
-            )
+            let bounds = self.filtered.as_ref().map_or_else(
+                || placement::placement(self.bounds.boxes(slot), self.bounds.reliefs(), 0.0),
+                |filtered| filtered.placement(&object),
+            );
+            caster_near(bounds, receiver)
         })
     }
 }
@@ -317,6 +379,7 @@ mod tests {
             .map(|&(placements, bounds)| Casters {
                 placements,
                 bounds: bounds.borrow(),
+                filtered: None,
             })
             .collect()
     }

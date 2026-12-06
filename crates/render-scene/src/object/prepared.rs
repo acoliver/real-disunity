@@ -236,9 +236,16 @@ impl PreparedObjects {
         }
     }
 
+    pub(crate) fn casts_shadow(&self, material: usize) -> bool {
+        self.blend(material).is_none_or(|blend| blend.cast_shadows)
+    }
+
     pub(crate) fn accepts(&self, context: &Context, material: usize) -> bool {
-        self.blend(material)
-            .is_none_or(|blend| context.is_caster() && blend.cast_shadows)
+        if context.is_caster() {
+            self.casts_shadow(material)
+        } else {
+            self.blend(material).is_none()
+        }
     }
 
     /// The prepared pipeline of the pair, made on first use and found in a map afterwards.

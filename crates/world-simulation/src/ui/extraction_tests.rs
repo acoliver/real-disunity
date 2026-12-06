@@ -545,3 +545,16 @@ fn extraction_timing() {
         start.elapsed().as_secs_f64() * 1e6
     });
 }
+
+#[test]
+fn pending_canvas_replacement_preserves_published_slot_rank() {
+    let mut f = fixture();
+    equal(&mut f, SIZE);
+    f.world.destroy_component(f.canvases[0]).unwrap();
+    equal(&mut f, SIZE);
+    let replacement = canvas(&mut f.world, f.roots[0]);
+    f.canvases.push(replacement);
+    equal(&mut f, SIZE);
+    f.world.remove_component(f.canvases[0]).unwrap();
+    equal(&mut f, SIZE);
+}

@@ -36,10 +36,9 @@ fn raw(p: vec2<i32>) -> vec3<f32> {
     return textureLoad(source, clamp(p, vec2<i32>(0), vec2<i32>(textureDimensions(source)) - 1), 0).rgb;
 }
 fn load(p: vec2<i32>) -> vec3<f32> {
-    return hdr_input_rgb(raw(p));
-}
-fn stored(value: vec3<f32>) -> vec4<f32> {
-    return vec4<f32>(hdr_input_rgb(value), 1.0);
+    let value = raw(p);
+    if SCENE_INPUT { return hdr_input_rgb(value); }
+    return value;
 }
 fn soft_bright(c: vec3<f32>) -> vec3<f32> {
     let v = vec3<f32>(clean(c.r), clean(c.g), clean(c.b));
@@ -72,7 +71,7 @@ fn blur(uv: vec2<f32>, direction: vec2<f32>) -> vec3<f32> {
 @fragment fn gaussian_horizontal(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     var value = blur(p.xy / vec2<f32>(textureDimensions(source)), vec2<f32>(1.0,0.0));
     if HORIZONTAL_TINT { value *= vec3<f32>(TINT_R,TINT_G,TINT_B); }
-    return stored(value);
+    return vec4<f32>(value, 1.0);
 }
 @fragment fn gaussian_vertical(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = p.xy / vec2<f32>(textureDimensions(source));
@@ -80,7 +79,7 @@ fn blur(uv: vec2<f32>, direction: vec2<f32>) -> vec3<f32> {
     if !HORIZONTAL_TINT { value *= vec3<f32>(TINT_R,TINT_G,TINT_B); }
     value *= WEIGHT;
     if FOLD { value += textureSampleLevel(lower, linear_sampler, uv, 0.0).rgb; }
-    return stored(value);
+    return vec4<f32>(value, 1.0);
 }
 
 fn overflow_taps(a: f32, b: f32, c: f32, d: f32) -> bool {
@@ -126,14 +125,14 @@ fn tone_bright(c: vec3<f32>) -> vec3<f32> {
     return v * s / max(max(v.r,max(v.g,v.b)), EPSILON);
 }
 @fragment fn gaussian_filtered_bright(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    return stored(soft_bright(quarter_average(p.xy)));
+    return vec4<f32>(soft_bright(quarter_average(p.xy)), 1.0);
 }
 @fragment fn gaussian_filtered_downsample(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    return stored(quarter_average(p.xy));
+    return vec4<f32>(quarter_average(p.xy), 1.0);
 }
 @fragment fn gaussian_tone_bright(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    if QUARTER { return stored(tone_bright(quarter_average(p.xy))); }
+    if QUARTER { return vec4<f32>(tone_bright(quarter_average(p.xy)), 1.0); }
     let q = vec2<i32>(p.xy) * 2;
-    return stored((tone_bright(load(q)) + tone_bright(load(q+vec2<i32>(1,0)))
-        + tone_bright(load(q+vec2<i32>(0,1))) + tone_bright(load(q+vec2<i32>(1)))) * 0.25);
+    return vec4<f32>((tone_bright(load(q)) + tone_bright(load(q+vec2<i32>(1,0)))
+        + tone_bright(load(q+vec2<i32>(0,1))) + tone_bright(load(q+vec2<i32>(1)))) * 0.25, 1.0);
 }

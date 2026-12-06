@@ -107,7 +107,7 @@ impl<'a> GaussianPyramid<'a> {
             (true, false, false) => "gaussian_bright",
             (false, false, _) => "gaussian_downsample",
         };
-        if filtered && index == 0 {
+        if index == 0 {
             constants.push(("SCENE_INPUT", 1.0));
         }
         self.pass(Pass {

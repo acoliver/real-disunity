@@ -290,45 +290,58 @@ fn gpu_disabled_gaussian_kernel_preserves_other_effects_output() {
 }
 
 #[test]
-fn gpu_gaussian_folded_weight_and_tint_saturate_half_float_stores() {
+fn gpu_gaussian_caps_scene_taps_before_reduction() {
     let (device, queue) = crate::gpu_tests::gpu();
-    let mut policy = settings(4, 3);
+    for reduction in [
+        crate::BloomReduction::QuarterTexelAfterAverage,
+        crate::BloomReduction::BoxPerTexel,
+    ] {
+        let mut policy = settings(4, 3);
+        policy.bloom.as_mut().unwrap().policies.reduction = reduction;
+        let c = chain(&device, &policy, [17, 13]);
+        let render = |hot| {
+            let body = format!(
+                "let v = select(0.0, {hot}, u32(p.x)==8u && u32(p.y)==6u); return vec4<f32>(v,v,v,1.0);"
+            );
+            let out = step(&device, &queue, &c, 0, &body, false);
+            let bloom: Vec<_> = c.configured[0]
+                .resources
+                .textures
+                .iter()
+                .map(|texture| pixels(&device, &queue, texture))
+                .collect();
+            (pixels(&device, &queue, &out), bloom)
+        };
+        let capped = render("65504.0");
+        assert_ne!(capped, render("0.0"));
+        assert_eq!(capped, render("80000.0"));
+        assert_eq!(capped, render("bitcast<f32>(0x7f800000u)"));
+    }
+}
+
+#[test]
+fn gpu_gaussian_weight_preserves_main_half_float_overflow() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let mut policy = settings(0, 1);
     let BloomKernel::SeparablePyramid(ref mut levels) = policy.bloom_kernel else {
         unreachable!()
     };
-    for level in levels {
-        level.tint = [2.0; 3];
-        level.weight = 2.0;
-    }
-    policy.bloom.as_mut().unwrap().intensity = 0.00001;
-    let chain = chain(&device, &policy, [17, 13]);
-    for (body, center) in [
-        ("return vec4<f32>(65504.0,65504.0,65504.0,1.0);", 65_504.0),
-        (
-            "let v = select(65504.0, 0.0, u32(p.x)==8u && u32(p.y)==6u); return vec4<f32>(v,v,v,1.0);",
-            0.0,
-        ),
-    ] {
-        let out = step(&device, &queue, &chain, 0, body, false);
-        let textures = &chain.configured[0].resources.textures;
-        assert_eq!(textures.len(), 6);
-        for texture in textures {
-            for channel in pixels(&device, &queue, texture).chunks_exact(2) {
-                assert!(crate::tone_map_gpu_tests::half(channel).is_finite());
-            }
-        }
-        let code = crate::fxaa_tolerance_tests::encoded_steps(
-            (center + 0.65504) / (1.0 + center + 0.65504),
-            true,
-        );
-        let image = pixels(&device, &queue, &out);
-        for &actual in &image[(6 * 17 + 8) * 4..(6 * 17 + 8) * 4 + 3] {
-            crate::fxaa_tolerance_tests::assert_code_within(
-                actual,
-                code,
-                0.0,
-                "finite folded bloom",
-            );
-        }
+    levels[0].weight = 2.0;
+    let c = chain(&device, &policy, [17, 13]);
+    step(
+        &device,
+        &queue,
+        &c,
+        0,
+        "return vec4<f32>(40000.0,20000.0,0.0,1.0);",
+        false,
+    );
+    let level = &c.configured[0].resources.textures[0];
+    for pixel in pixels(&device, &queue, level).chunks_exact(8) {
+        let actual: Vec<_> = pixel
+            .chunks_exact(2)
+            .map(crate::tone_map_gpu_tests::half)
+            .collect();
+        assert_eq!(actual, [f32::INFINITY, 40_000.0, 0.0, 1.0]);
     }
 }

@@ -11,6 +11,14 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Creates a material of a live shader and writes its id.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_material_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_material_create(ulong world, ulong shader, ulong* output);
+        /// <summary>
         ///  Removes a material. Renderer slots that name it read as having none.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_material_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

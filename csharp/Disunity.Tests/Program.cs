@@ -129,6 +129,7 @@ CheckImport("disunity_shared_material_read", u64, u64, u64.MakePointerType());
 CheckImport("disunity_shared_material_write", u64, u64, u64);
 CheckImport("disunity_font_register", u64, bytes, u32, u64.MakePointerType());
 CheckImport("disunity_ui_camera_canvas_pose", u64, u64, u32, u32, AbiType("DisunityTransform").MakePointerType());
+CheckImport("disunity_ui_camera_rect_matrix", u64, u64, u32, u32, AbiType("DisunityMatrix").MakePointerType());
 CheckImport("disunity_ui_create", u64, u64, u32, u64, u64.MakePointerType());
 CheckImport("disunity_rect_write", u64, u64, AbiType("DisunityRect").MakePointerType());
 CheckImport("disunity_rect_read", u64, u64, AbiType("DisunityRect").MakePointerType());

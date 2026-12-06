@@ -4,6 +4,7 @@ use crate::{
     callbacks::mutate,
     object_api::DisunityTransform,
     physics::{component, create},
+    presentation::DisunityMatrix,
 };
 use glam::{UVec2, Vec2};
 use worldrunner_world_simulation::{
@@ -427,6 +428,30 @@ pub unsafe extern "C" fn disunity_ui_camera_canvas_pose(
             .native
             .ui_camera_canvas_pose(UVec2::new(width, height), s.object(object)?)?;
         let value = pose.map_or_else(DisunityTransform::default, DisunityTransform::from);
+        unsafe { *output = value };
+        Ok(())
+    })
+}
+
+/// Reads the layout matrix for a rectangle on an active camera canvas. A zero matrix means absent.
+/// # Safety
+/// Output is writable for one matrix record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_camera_rect_matrix(
+    world: u64,
+    object: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityMatrix,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let matrix = s
+            .native
+            .ui_camera_rect_matrix(UVec2::new(width, height), s.object(object)?)?;
+        let value = matrix.map_or_else(DisunityMatrix::default, |m| m.to_cols_array().into());
         unsafe { *output = value };
         Ok(())
     })

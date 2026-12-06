@@ -8,7 +8,7 @@ internal static class CanvasRaycastInputTests
     public static void Run()
     {
         var failures = new List<Exception>();
-        foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasPlane, UngroupedHitSorting })
+        foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, UngroupedHitSorting })
         {
             DisunityHost.LoadWorld();
             try { test(); Console.WriteLine($"PASS: canvas raycast input {test.Method.Name}"); }
@@ -69,6 +69,26 @@ internal static class CanvasRaycastInputTests
         Expect.That(nested.worldCamera == replacement, "nested canvas follows camera reassignment");
         nested.transform.SetParent(null, false);
         Expect.That(nested.renderMode == RenderMode.WorldSpace && nested.worldCamera == null, "detaching exposes the child's own settings");
+    }
+
+    private static void CameraCanvasGraphicScale()
+    {
+        DisunityHost.SetViewport(800, 600);
+        var root = RectUnder();
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        DisunityHost.RenderThroughCamera(canvas, UiCamera(), 30);
+        var nested = RectUnder(root);
+        nested.gameObject.AddComponent<Canvas>();
+        var graphic = RectUnder(nested);
+        graphic.localScale = new Vector3(2, 3, 1);
+        graphic.sizeDelta = new Vector2(80, 40);
+        graphic.gameObject.AddComponent<CanvasRenderer>();
+        var scale = graphic.lossyScale.y;
+        var size = graphic.rect.size;
+        Canvas.ForceUpdateCanvases();
+        Expect.Equal(size, graphic.rect.size, "projecting the camera canvas preserves the graphic's local rectangle");
+        Expect.Near(3, scale, "the graphic starts with its authored scale");
+        Expect.Near(scale, graphic.lossyScale.y, "canvas rendering must not rewrite the scale used by graphics rebuilding their meshes");
     }
 
     private static void CameraCanvasPlane()

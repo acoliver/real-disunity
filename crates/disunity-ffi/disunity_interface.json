@@ -1311,6 +1311,11 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_ui_camera_rect_matrix",
+      "since": "7.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_ui_create",
       "since": "2.0.0",
       "rets": "DisunityResult"

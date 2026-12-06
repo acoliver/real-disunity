@@ -227,6 +227,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_ui_camera_canvas_pose", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_ui_camera_canvas_pose(ulong world, ulong @object, uint width, uint height, DisunityTransform* output);
         /// <summary>
+        ///  Reads the layout matrix for a rectangle on an active camera canvas. A zero matrix means absent.
+        ///  # Safety
+        ///  Output is writable for one matrix record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_ui_camera_rect_matrix", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_ui_camera_rect_matrix(ulong world, ulong @object, uint width, uint height, DisunityMatrix* output);
+        /// <summary>
         ///  # Safety
         ///  `output` is writable for one transform record.
         /// </summary>
@@ -737,13 +744,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shader_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shader_destroy(ulong world, ulong shader);
-        /// <summary>
-        ///  Creates a material of a live shader and writes its id.
-        ///
-        ///  # Safety
-        ///  `output` is writable for one id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_create(ulong world, ulong shader, ulong* output);
     }
 }

@@ -262,6 +262,7 @@ fn disunity_transform_set_position(world: u64, object: u64, x: f32, y: f32, z: f
 fn disunity_transform_set_rotation_y(world: u64, object: u64, radians: f32) -> DisunityResult
 fn disunity_transform_write(world: u64, object: u64, value: *const DisunityTransform) -> DisunityResult
 fn disunity_ui_camera_canvas_pose(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityTransform) -> DisunityResult
+fn disunity_ui_camera_rect_matrix(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityMatrix) -> DisunityResult
 fn disunity_ui_create(world: u64, object: u64, kind: u32, font: u64, output: *mut u64) -> DisunityResult
 fn disunity_ui_rect(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityRect) -> DisunityResult
 fn disunity_world_advance(world: u64, numerator: u64, denominator: u64, output: *mut DisunityAdvance) -> DisunityResult

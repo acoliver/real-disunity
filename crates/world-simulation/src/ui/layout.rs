@@ -158,6 +158,30 @@ impl World {
         viewport: UVec2,
         object: ObjectHandle,
     ) -> Result<Option<RectExtent>, WorldError> {
+        Ok(self.resolve_ui_rect(viewport, object)?.map(|r| RectExtent {
+            size: r.placement.size,
+            pivot: r.placement.pivot,
+        }))
+    }
+
+    /// The drawn camera plane transform of a rectangle, independent of its script-visible pose.
+    pub fn ui_camera_rect_matrix(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<Mat4>, WorldError> {
+        Ok(self.resolve_ui_rect(viewport, object)?.and_then(|r| {
+            let (_, canvas) = r.canvas?;
+            (r.visible && matches!(canvas.mode, CanvasMode::ScreenSpaceCamera { .. }))
+                .then_some(r.placement.matrix)
+        }))
+    }
+
+    fn resolve_ui_rect(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<Resolved>, WorldError> {
         check_viewport(viewport)?;
         // A rectangle depends only on its ancestors, so resolving that chain answers the query
         // without laying out every rectangle of the world.
@@ -171,10 +195,7 @@ impl World {
         for &node in &chain {
             parent = Some(self.resolve_ui_node(node, parent, &rects, &canvases, viewport)?);
         }
-        Ok(parent.map(|r| RectExtent {
-            size: r.placement.size,
-            pivot: r.placement.pivot,
-        }))
+        Ok(parent)
     }
 
     /// The object and its ancestors, root first.

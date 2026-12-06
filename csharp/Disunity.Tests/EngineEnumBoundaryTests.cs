@@ -3,6 +3,7 @@ using UnityEngine;
 
 internal static class EngineEnumBoundaryTests
 {
+    [ManagedTest("EngineEnumBoundaryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 73)]
     public static void Run()
     {
         TextureStorageIds();

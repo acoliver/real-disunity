@@ -67,6 +67,8 @@ internal static class ScriptExecutionOrderTests
         private void Update() => Shader.SetGlobalVector(Fog, Vector4.zero);
     }
 
+    [ManagedTest("ScriptExecutionOrderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 13)]
+
     public static void Run()
     {
         AttributeOrderDecidesTheSequence();

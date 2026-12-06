@@ -5,6 +5,7 @@ using UnityEngine;
 /// <summary>The 3D physics components: AddComponent is refused, and free-standing instances hold Unity's defaults.</summary>
 internal static class Physics3DComponentTests
 {
+    [ManagedTest("Physics3DComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 168)]
     public static void Run()
     {
         AddComponentIsRefused();

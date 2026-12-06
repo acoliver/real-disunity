@@ -9,6 +9,7 @@ using UnityEngine;
 /// </summary>
 internal static class TextLayoutTests
 {
+    [ManagedTest("TextLayoutTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 202)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

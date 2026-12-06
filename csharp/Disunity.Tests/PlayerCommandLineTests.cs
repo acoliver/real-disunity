@@ -7,6 +7,8 @@ internal static class PlayerCommandLineTests
     /// <summary>An absolute directory on any platform, with forward slashes as the player's paths use.</summary>
     private static readonly string Root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "games")).Replace('\\', '/');
 
+    [ManagedTest("PlayerCommandLineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 46)]
+
     public static void Run()
     {
         ExecutablePathFollowsPlatformAndDataDirectory();

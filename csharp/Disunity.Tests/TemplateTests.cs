@@ -20,6 +20,8 @@ internal static class TemplateTests
         private void Awake() => Log.Add($"awake {gameObject.name}");
     }
 
+    [ManagedTest("TemplateTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 9)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -41,6 +41,8 @@ internal static class ManagedReferenceTests
     private static string Value(Type type, string fields) =>
         "{\"$managed\": {\"class\": \"" + type.FullName!.Replace('+', '/') + "\", \"assembly\": \"" + type.Assembly.GetName().Name + "\", \"fields\": " + fields + "}}";
 
+    [ManagedTest("ManagedReferenceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 101)]
+
     public static void Run()
     {
         PlanHarness.Asset[] assets =

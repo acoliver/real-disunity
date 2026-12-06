@@ -7,6 +7,8 @@ internal static class TransformMemberTests
 {
     private static readonly Vector3 Position = new(1, 2, 3);
 
+    [ManagedTest("TransformMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 152)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

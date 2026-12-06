@@ -11,6 +11,8 @@ internal static class RectDimensionCloneTests
         private void OnRectTransformDimensionsChange() => Sizes.Add(((RectTransform)transform).rect.size);
     }
 
+    [ManagedTest("RectDimensionCloneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 21)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -16,6 +16,8 @@ internal static class RectDimensionDeliveryTests
         private void OnRectTransformDimensionsChange() => throw new InvalidOperationException("the handler failed");
     }
 
+    [ManagedTest("RectDimensionDeliveryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 22)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

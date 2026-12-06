@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>A canvas switched to ScreenSpaceCamera before it has a camera draws as an overlay until it gets one.</summary>
 internal static class CanvasCameraModeTests
 {
+    [ManagedTest("CanvasCameraModeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 30)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

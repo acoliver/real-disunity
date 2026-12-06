@@ -93,6 +93,8 @@ internal static unsafe class BatchCullingTests
         public void Dispose() => rendererGroup.Dispose();
     }
 
+    [ManagedTest("BatchCullingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 107)]
+
     public static void Run()
     {
         RunsAGameStyleCullingCallback();

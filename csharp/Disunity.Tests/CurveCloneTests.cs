@@ -15,6 +15,8 @@ internal static class CurveCloneTests
         public AnimationCurve[] steps = [new(new Keyframe(0, 5))];
     }
 
+    [ManagedTest("CurveCloneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 258)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

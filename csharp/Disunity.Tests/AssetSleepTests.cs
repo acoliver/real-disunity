@@ -12,6 +12,7 @@ internal static class AssetSleepTests
         private void OnDestroy() => Calls.Add("destroy");
         private void Update() => throw new Exception("assets do not receive frame messages");
     }
+    [ManagedTest("AssetSleepTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 51)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

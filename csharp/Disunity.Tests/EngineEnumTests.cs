@@ -11,6 +11,7 @@ using UnityEngine.TextCore.LowLevel;
 /// </summary>
 internal static class EngineEnumTests
 {
+    [ManagedTest("EngineEnumTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 72)]
     public static void Run()
     {
         Require((int)TextureFormat.RGBA32 == 4 && (int)TextureFormat.ARGB32 == 5, "TextureFormat");

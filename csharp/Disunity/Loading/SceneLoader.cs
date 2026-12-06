@@ -1,3 +1,4 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Text.Json;
 using UnityEngine;
 
@@ -23,6 +24,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
 
     public LoadedScene Load()
     {
+        var start = Stopwatch.GetTimestamp();
         var scene = DisunityHost.BeginConstruction();
         var templates = DisunityHost.BeginConstruction();
         try
@@ -34,11 +36,14 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             CreateObjects(scene, templates);
             CreateComponents();
             ApplyEnvironmentValues();
+            start = StartupPhase("scene_construct", start);
             BindFields();
+            start = StartupPhase("scene_bind", start);
             ActivateAssets();
             var unregistered = InputAxes.Register(plan.GetProperty("axes"));
             ApplyLayerNames();
             scene.Activate();
+            StartupPhase("scene_activate", start);
             return new LoadedScene(templates, objects, textures, unregistered, differences, templateObjects);
         }
         catch (Exception failure)
@@ -49,6 +54,12 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             var cause = Cause(failure);
             throw new SceneLoadException($"{plan.Str("scene")}: {Describe(cause)}", cause);
         }
+    }
+
+    private long StartupPhase(string stage, long start)
+    {
+        if (options.Startup) HostingStartup.Report(stage, start);
+        return Stopwatch.GetTimestamp();
     }
 
     /// <summary>Builds a plan of template objects only: a player's prefab. Nothing is activated, so the

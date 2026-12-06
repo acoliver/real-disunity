@@ -6,6 +6,8 @@ internal static class Physics3DQueryTests
 {
     private static readonly BindingFlags Public = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
+    [ManagedTest("Physics3DQueryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 169)]
+
     public static void Run()
     {
         EveryQueryGivesTheEmptyWorldAnswer();

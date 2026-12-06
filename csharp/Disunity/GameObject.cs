@@ -15,6 +15,9 @@ namespace UnityEngine;
 /// </summary>
 public sealed class GameObject : Object, IDisposable
 {
+    internal PresentationCache<ulong> ParentObservation;
+    internal PresentationCache<uint> FlagsObservation;
+    internal PresentationCache<DisunityTransform> LocalObservation;
     private nint _retirementStripe;
     private readonly ulong _handle;
     private ulong _aliveAtEpoch;
@@ -327,11 +330,7 @@ public partial class Transform : Component, System.Collections.IEnumerable
     {
         get
         {
-            ulong handle;
-#if DEBUG
-            OnNativeParentQuery?.Invoke();
-#endif
-            DisunityHost.ThrowIfError(NativeBindings.disunity_transform_get_parent(DisunityHost.WorldHandle, gameObject.NativeHandle, &handle));
+            var handle = DisunityHost.ParentHandle(gameObject);
             return handle == 0 ? null : DisunityHost.ResolveObject(handle).transform;
         }
         set => SetParent(value);

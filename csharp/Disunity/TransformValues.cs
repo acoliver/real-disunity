@@ -12,8 +12,15 @@ public partial class Transform
 
     private unsafe DisunityTransform ReadLocal(Transform? ancestor)
     {
-        DisunityTransform value;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
+        var owner = gameObject;
+        var objectHandle = owner.NativeHandle;
+        var stamp = PresentationReadCache.Current(PresentationRevisionMask.Transform);
+        if (!owner.LocalObservation.TryRead(stamp, out var value))
+        {
+            PresentationReadInstrumentation.Record(PresentationReadKind.Transform);
+            DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, objectHandle, &value));
+            owner.LocalObservation.Store(stamp, value);
+        }
         if (this is RectTransform rect && rect.LayoutPosition(ancestor) is { } xy) (value.x, value.y) = (xy.x, xy.y);
         return value;
     }

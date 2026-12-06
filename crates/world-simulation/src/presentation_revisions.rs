@@ -1,0 +1,612 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::{ComponentDesc, World};
+
+const CHANGE_LOG_LIMIT: usize = 4096;
+
+/// The presentation dependency category affected by an object mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PresentationKind {
+    Hierarchy = 0,
+    Activity = 1,
+    Enabled = 2,
+    Rect = 3,
+    Transform = 4,
+    Render = 5,
+}
+
+/// A set of categories requested from the change ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationKinds(u8);
+
+impl PresentationKinds {
+    pub const ALL: Self = Self((1 << 6) - 1);
+    pub const RENDER: Self = Self(1 << PresentationKind::Render as u8);
+    pub(crate) const TRANSFORM_AND_RENDER: Self =
+        Self(Self::RENDER.0 | (1 << PresentationKind::Transform as u8));
+
+    pub const fn from_kind(kind: PresentationKind) -> Self {
+        Self(1 << kind as u8)
+    }
+
+    fn includes(self, kind: PresentationKind) -> bool {
+        self.0 & (1 << kind as u8) != 0
+    }
+}
+
+/// A consumer-owned position in the world change ledger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentationCursor(pub u64);
+
+/// A changed object or a tombstone for an object that was destroyed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationChange {
+    pub revision: u64,
+    pub object: crate::ObjectHandle,
+    pub kind: PresentationKind,
+    pub deleted: bool,
+}
+
+/// Incremental changes, or a signal that the consumer must rebuild its cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresentationChanges {
+    Changes {
+        cursor: PresentationCursor,
+        changes: Vec<PresentationChange>,
+    },
+    FullResync {
+        cursor: PresentationCursor,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoggedChange {
+    pub(crate) change: PresentationChange,
+}
+
+pub(crate) type PendingPresentationEvent = (crate::ObjectHandle, PresentationKind, bool);
+pub(crate) type PresentationChangeLog = std::collections::VecDeque<LoggedChange>;
+
+impl World {
+    /// Returns changes newer than `cursor`; consumers commit the returned cursor only on success.
+    pub fn changes_since(
+        &self,
+        cursor: PresentationCursor,
+        kinds: PresentationKinds,
+    ) -> PresentationChanges {
+        let current = PresentationCursor(self.next_presentation_change);
+        if cursor.0 > current.0
+            || self
+                .presentation_change_log
+                .front()
+                .is_some_and(|entry| cursor.0.saturating_add(1) < entry.change.revision)
+        {
+            return PresentationChanges::FullResync { cursor: current };
+        }
+        let start = self
+            .presentation_change_log
+            .partition_point(|entry| entry.change.revision <= cursor.0);
+        PresentationChanges::Changes {
+            cursor: current,
+            changes: self
+                .presentation_change_log
+                .range(start..)
+                .map(|entry| entry.change)
+                .filter(|change| kinds.includes(change.kind))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn note_presentation_event(
+        &mut self,
+        object: crate::ObjectHandle,
+        kind: PresentationKind,
+        deleted: bool,
+    ) {
+        if self.staging.is_some() {
+            self.pending_presentation_events
+                .push((object, kind, deleted));
+        } else {
+            self.publish_presentation_event(object, kind, deleted);
+        }
+    }
+
+    pub(crate) fn publish_staged_presentation_events(&mut self) {
+        let events = std::mem::take(&mut self.pending_presentation_events);
+        for (object, kind, deleted) in events {
+            self.publish_presentation_event(object, kind, deleted);
+        }
+    }
+
+    fn publish_presentation_event(
+        &mut self,
+        object: crate::ObjectHandle,
+        kind: PresentationKind,
+        deleted: bool,
+    ) {
+        self.next_presentation_change = self
+            .next_presentation_change
+            .checked_add(1)
+            .expect("presentation change revision overflow");
+        self.presentation_change_log.push_back(LoggedChange {
+            change: PresentationChange {
+                revision: self.next_presentation_change,
+                object,
+                kind,
+                deleted,
+            },
+        });
+        if self.presentation_change_log.len() > CHANGE_LOG_LIMIT {
+            self.presentation_change_log.pop_front();
+        }
+    }
+}
+
+pub(crate) const HIERARCHY: usize = 0;
+pub(crate) const ACTIVITY: usize = 1;
+pub(crate) const ENABLED: usize = 2;
+pub(crate) const RECT: usize = 3;
+pub(crate) const TRANSFORM: usize = 4;
+const REVISION_KINDS: usize = 5;
+
+pub(crate) fn component_changes(
+    before: Option<&ComponentDesc>,
+    after: Option<&ComponentDesc>,
+) -> u8 {
+    use ComponentDesc as C;
+    let mut changes = 0;
+    if let Some(desc) = before.or(after) {
+        match desc {
+            C::Transform(_) if before != after => changes |= 1 << TRANSFORM,
+            #[cfg(feature = "ui")]
+            C::RectTransform(_) | C::Canvas(_) if before != after => changes |= 1 << RECT,
+            C::Camera(_) if before != after => changes |= 1 << RECT,
+            _ => {}
+        }
+    }
+    if before.and_then(enabled) != after.and_then(enabled) {
+        changes |= 1 << ENABLED;
+    }
+    if (before.is_some_and(render_component) || after.is_some_and(render_component))
+        && before != after
+    {
+        changes |= 1 << 5;
+    }
+    changes
+}
+
+fn render_component(desc: &ComponentDesc) -> bool {
+    #[cfg(feature = "ui")]
+    if matches!(
+        desc,
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+    ) {
+        return true;
+    }
+    matches!(
+        desc,
+        ComponentDesc::MeshRenderer(_)
+            | ComponentDesc::MeshFilter(_)
+            | ComponentDesc::Renderer { .. }
+            | ComponentDesc::MeshInstance(_)
+            | ComponentDesc::Sprite(_)
+    )
+}
+
+pub(crate) fn layout_presence(desc: &ComponentDesc) -> u8 {
+    match desc {
+        #[cfg(feature = "ui")]
+        ComponentDesc::RectTransform(_) | ComponentDesc::Canvas(_) => 1 << RECT,
+        ComponentDesc::Camera(_) => 1 << RECT,
+        _ => 0,
+    }
+}
+
+pub(crate) fn pending_presence(desc: &ComponentDesc) -> u8 {
+    layout_presence(desc) | pending_render_presence(desc)
+}
+
+pub(crate) fn pending_render_presence(desc: &ComponentDesc) -> u8 {
+    // Sprite and canvas views omit pending leaves. A pending canvas group can also change tint.
+    #[cfg(feature = "ui")]
+    if matches!(
+        desc,
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+    ) {
+        return 1 << PresentationKind::Render as u8;
+    }
+    u8::from(matches!(desc, ComponentDesc::Sprite(_))) << PresentationKind::Render as u8
+}
+
+fn enabled(desc: &ComponentDesc) -> Option<bool> {
+    use ComponentDesc as C;
+    Some(match desc {
+        C::AudioListener { enabled }
+        | C::GUILayer { enabled }
+        | C::FlareLayer { enabled }
+        | C::Animator { enabled }
+        | C::Skybox { enabled } => *enabled,
+        C::Script { .. } => true, // Presence changes; the live flag is stored in Lifecycle.
+        C::Camera(value) => value.enabled,
+        C::Light(value) => value.enabled,
+        C::GlobalLight2d(value) => value.enabled,
+        C::Sprite(value) => value.enabled,
+        C::Tilemap(value) => value.enabled,
+        C::MeshRenderer(value) => value.switches.enabled,
+        C::SortingGroup(value) => value.enabled,
+        #[cfg(feature = "ui")]
+        C::Canvas(value) => value.enabled,
+        #[cfg(feature = "ui")]
+        C::CanvasGroup(value) => value.enabled,
+        #[cfg(feature = "ui")]
+        C::Text(value) => value.enabled,
+        _ => return None,
+    })
+}
+
+impl World {
+    pub(crate) fn note_presentation_components(
+        &mut self,
+        object: crate::ObjectHandle,
+        changes: u8,
+        deleted: bool,
+    ) {
+        for index in ENABLED..=5 {
+            if changes & (1 << index) == 0 {
+                continue;
+            }
+            if index < REVISION_KINDS {
+                self.note_presentation_change(index);
+            }
+            let kind = match index {
+                ENABLED => PresentationKind::Enabled,
+                RECT => PresentationKind::Rect,
+                TRANSFORM => PresentationKind::Transform,
+                5 => PresentationKind::Render,
+                _ => continue,
+            };
+            self.note_presentation_event(object, kind, deleted);
+        }
+    }
+}
+
+/// Host-owned counters invalidating cached world presentation by mutation category.
+pub struct PresentationRevisions([AtomicU64; REVISION_KINDS]);
+
+impl PresentationRevisions {
+    pub const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; REVISION_KINDS])
+    }
+
+    /// Counters are ordered Hierarchy, Activity, Enabled, `RectTransform`, Transform.
+    pub fn counters(&self) -> &[AtomicU64; REVISION_KINDS] {
+        &self.0
+    }
+
+    pub(crate) fn publish(&self, index: usize) {
+        self.0[index]
+            .fetch_update(Ordering::Release, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .expect("presentation revision overflow");
+    }
+
+    /// Invalidates every observed category after a host resets its world cache.
+    pub fn invalidate_all(&self) {
+        for index in 0..REVISION_KINDS {
+            self.publish(index);
+        }
+    }
+}
+
+impl Default for PresentationRevisions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ComponentDesc, LocalTransform, ObjectDesc, ParentSpace, World, WorldSettings};
+    use glam::Vec3;
+
+    fn observed(world: &mut World) -> &'static PresentationRevisions {
+        let counters = Box::leak(Box::new(PresentationRevisions::new()));
+        world.observe_presentation_revisions(counters);
+        counters
+    }
+
+    fn values(counters: &PresentationRevisions) -> [u64; REVISION_KINDS] {
+        counters
+            .counters()
+            .each_ref()
+            .map(|counter| counter.load(Ordering::Acquire))
+    }
+
+    fn world() -> World {
+        World::new(WorldSettings::default()).unwrap()
+    }
+
+    #[test]
+    fn attaching_observer_invalidates_every_cached_category() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        assert_eq!(values(counters), [1; REVISION_KINDS]);
+    }
+
+    #[test]
+    fn hierarchy_and_activity_changes_are_separated_and_noops_are_silent() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let parent = world.create_object(ObjectDesc::default()).unwrap();
+        let child = world.create_object(ObjectDesc::default()).unwrap();
+        assert_eq!(values(counters), [3, 1, 1, 1, 3]);
+
+        world
+            .set_parent(child, Some(parent), ParentSpace::KeepLocal)
+            .unwrap();
+        assert_eq!(values(counters), [4, 1, 1, 1, 3]);
+        world
+            .set_parent(child, Some(parent), ParentSpace::KeepLocal)
+            .unwrap();
+        assert_eq!(values(counters), [4, 1, 1, 1, 3]);
+
+        world.set_active(parent, false).unwrap();
+        assert_eq!(values(counters), [4, 2, 1, 1, 3]);
+        world.set_active(parent, false).unwrap();
+        assert_eq!(values(counters), [4, 2, 1, 1, 3]);
+    }
+
+    #[test]
+    fn component_add_remove_and_retirement_publish_category_changes() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let sprite = world
+            .add_component(
+                object,
+                ComponentDesc::Sprite(crate::presentation::SpriteRenderer::default()),
+            )
+            .unwrap();
+        assert_eq!(values(counters), [2, 1, 2, 1, 2]);
+        let disabled = crate::presentation::SpriteRenderer {
+            enabled: false,
+            ..crate::presentation::SpriteRenderer::default()
+        };
+        world
+            .set_component(sprite, ComponentDesc::Sprite(disabled))
+            .unwrap();
+        assert_eq!(values(counters), [2, 1, 3, 1, 2]);
+        world.remove_component(sprite).unwrap();
+        assert_eq!(values(counters), [2, 1, 4, 1, 2]);
+    }
+
+    #[test]
+    fn transform_mutations_publish_once_and_equal_values_are_silent() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let moved = LocalTransform {
+            translation: Vec3::X,
+            ..LocalTransform::default()
+        };
+        world.set_local_transform(object, moved).unwrap();
+        assert_eq!(values(counters), [2, 1, 1, 1, 3]);
+        world.set_local_transform(object, moved).unwrap();
+        assert_eq!(values(counters), [2, 1, 1, 1, 3]);
+    }
+
+    #[test]
+    fn script_enabled_changes_publish_enabled_revision_only() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let script = world
+            .add_component(
+                object,
+                ComponentDesc::Script {
+                    assembly: "Game".into(),
+                    type_name: "Actor".into(),
+                },
+            )
+            .unwrap();
+        world.set_script_enabled(script, true).unwrap();
+        assert_eq!(values(counters), [2, 1, 2, 1, 2]);
+        world.set_script_enabled(script, false).unwrap();
+        assert_eq!(values(counters), [2, 1, 3, 1, 2]);
+        world.set_script_enabled(script, false).unwrap();
+        assert_eq!(values(counters), [2, 1, 3, 1, 2]);
+    }
+
+    #[test]
+    fn successful_edit_batch_publishes_after_commit() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let before = values(counters);
+        world
+            .apply_edits(&[crate::ObjectEdit::Translation(object, Vec3::Z)])
+            .unwrap();
+        let mut expected = before;
+        expected[4] += 1;
+        assert_eq!(values(counters), expected);
+    }
+
+    #[test]
+    fn failed_transaction_rollback_does_not_publish_staged_revisions() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let before = values(counters);
+        world.stage_for_test();
+        world
+            .set_local_transform(
+                object,
+                LocalTransform {
+                    translation: Vec3::Y,
+                    ..LocalTransform::default()
+                },
+            )
+            .unwrap();
+        world.roll_back_for_test();
+        assert_eq!(values(counters), before);
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn rect_transform_edits_publish_rect_revision() {
+        let mut world = world();
+        let counters = observed(&mut world);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let desc = ComponentDesc::RectTransform(crate::ui::RectTransform::default());
+        let rect = world.add_component(object, desc).unwrap();
+        let updated = crate::ui::RectTransform {
+            anchored_position: glam::Vec2::X,
+            ..Default::default()
+        };
+        world
+            .set_component(rect, ComponentDesc::RectTransform(updated))
+            .unwrap();
+        assert_eq!(values(counters), [2, 1, 1, 3, 2]);
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn marking_an_owner_pending_invalidates_layout_for_an_already_pending_rect() {
+        let mut world = world();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let rect = world
+            .add_component(
+                object,
+                ComponentDesc::RectTransform(crate::ui::RectTransform::default()),
+            )
+            .unwrap();
+        let viewport = glam::UVec2::new(640, 480);
+        world.destroy_component(rect).unwrap();
+        assert!(world.ui_extent(viewport, object).unwrap().is_none());
+        let before = world.presentation_revisions();
+        world
+            .destroy(object, crate::DestroyWhen::EndOfFrame)
+            .unwrap();
+        assert!(world.ui_extent(viewport, object).unwrap().is_some());
+        assert_eq!(world.presentation_revisions()[RECT], before[RECT] + 1);
+    }
+
+    #[test]
+    fn cursor_reports_render_transform_hierarchy_and_activity_changes() {
+        let mut world = world();
+        let mut cursor = PresentationCursor::default();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let mesh = world
+            .add_component(
+                object,
+                ComponentDesc::MeshFilter(crate::MeshFilter {
+                    mesh: 1,
+                    drawn_mesh: 2,
+                }),
+            )
+            .unwrap();
+        world
+            .set_component(
+                mesh,
+                ComponentDesc::MeshFilter(crate::MeshFilter {
+                    mesh: 3,
+                    drawn_mesh: 4,
+                }),
+            )
+            .unwrap();
+        world.set_layer(object, 2).unwrap();
+        world.set_active(object, false).unwrap();
+
+        let PresentationChanges::Changes {
+            cursor: next,
+            changes,
+        } = world.changes_since(cursor, PresentationKinds::ALL)
+        else {
+            panic!("new cursor unexpectedly requires a full resync");
+        };
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Render)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Transform)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Hierarchy)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Activity)
+        );
+        assert_eq!(
+            world.changes_since(cursor, PresentationKinds::ALL),
+            PresentationChanges::Changes {
+                cursor: next,
+                changes: changes.clone()
+            }
+        );
+        cursor = next;
+        world.remove_component(mesh).unwrap();
+        let PresentationChanges::Changes {
+            cursor: next,
+            changes,
+        } = world.changes_since(cursor, PresentationKinds::RENDER)
+        else {
+            panic!("component removal unexpectedly requires a full resync");
+        };
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.deleted && change.kind == PresentationKind::Render)
+        );
+        assert!(next.0 > cursor.0);
+        world.destroy_object(object).unwrap();
+        let changes = world.changes_since(next, PresentationKinds::ALL);
+        assert!(
+            matches!(changes, PresentationChanges::Changes { changes, .. }
+            if changes.iter().any(|change| change.deleted && change.object == object))
+        );
+    }
+
+    #[test]
+    fn cursor_ignores_rolled_back_changes_and_resyncs_when_history_is_bounded() {
+        let mut world = world();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let cursor = PresentationCursor(world.next_presentation_change);
+        world.stage_for_test();
+        world
+            .set_local_transform(
+                object,
+                LocalTransform {
+                    translation: Vec3::X,
+                    ..LocalTransform::default()
+                },
+            )
+            .unwrap();
+        world.roll_back_for_test();
+        assert_eq!(
+            world.changes_since(cursor, PresentationKinds::ALL),
+            PresentationChanges::Changes {
+                cursor,
+                changes: Vec::new()
+            }
+        );
+
+        for index in 0..=CHANGE_LOG_LIMIT + 1 {
+            world.set_layer(object, u8::from(index % 2 != 0)).unwrap();
+        }
+        assert!(matches!(
+            world.changes_since(cursor, PresentationKinds::ALL),
+            PresentationChanges::FullResync { .. }
+        ));
+    }
+}

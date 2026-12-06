@@ -19,6 +19,8 @@ internal static class PendingCloneTests
         public Failing() { if (Fail) throw new InvalidOperationException("pending clone failure"); }
     }
 
+    [ManagedTest("PendingCloneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 58)]
+
     public static void Run()
     {
         PendingParent();

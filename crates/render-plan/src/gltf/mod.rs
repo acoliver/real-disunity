@@ -7,15 +7,17 @@ mod images;
 mod limits;
 mod materials;
 mod nodes;
+mod stock;
+mod tangents;
 #[cfg(test)]
 mod tests;
 
-use std::{fs::File, io::Read, path::Path};
+use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 use glam::{Mat4, Vec3};
 use thiserror::Error;
 
-use crate::{SceneMesh, SceneTexture, SceneValidationError};
+use crate::{SceneMesh, SceneTexture, SceneValidationError, TextureHandle};
 
 pub use extensions::{
     GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission,
@@ -27,6 +29,8 @@ pub use limits::{
 pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
 };
+
+pub use stock::StockConversionError;
 
 #[derive(Debug, Error)]
 pub enum GltfError {
@@ -92,12 +96,28 @@ pub struct GltfOptions {
 
 #[derive(Clone, Debug)]
 pub struct GltfAsset {
+    space: GltfSpace,
+    white_texture: Option<TextureHandle>,
     nodes: Vec<GltfNode>,
     worlds: Vec<Mat4>,
     meshes: Vec<GltfMesh>,
     materials: Vec<GltfMaterial>,
     default_material: Option<GltfMaterial>,
     textures: Vec<SceneTexture>,
+}
+
+/// Owned asset tables. `worlds` is indexed by node, and texture handles index `textures`.
+#[derive(Debug)]
+pub struct GltfAssetParts {
+    pub space: GltfSpace,
+    pub nodes: Vec<GltfNode>,
+    pub worlds: Vec<Mat4>,
+    pub meshes: Vec<GltfMesh>,
+    pub materials: Vec<GltfMaterial>,
+    pub default_material: Option<GltfMaterial>,
+    /// Opaque white albedo for stock materials without a base colour texture.
+    pub white_texture: Option<TextureHandle>,
+    pub textures: Vec<SceneTexture>,
 }
 
 #[derive(Clone, Debug)]
@@ -120,7 +140,9 @@ pub struct GltfPrimitive {
     pub mesh: SceneMesh,
     /// Full-precision positions in the selected coordinate space.
     pub positions: Box<[[f32; 3]]>,
+    pub uv0: Option<Box<[[f32; 2]]>>,
     pub uv1: Option<Box<[[f32; 2]]>>,
+    extra_uvs: BTreeMap<u32, Box<[[f32; 2]]>>,
     pub colors: Option<Box<[[f32; 4]]>>,
     pub material: Option<usize>,
     /// Minimum and maximum positions in the selected coordinate space.
@@ -133,13 +155,8 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let document = validate_document(root)?;
     validate_buffers(&document, blob)?;
     let (nodes, worlds) = nodes::load(&document, options.space)?;
-    let mut budget = limits::GeometryBudget::new(options.limits);
-    let meshes = document
-        .meshes()
-        .map(|mesh| geometry::load(&mesh, blob, options.space, &mut budget))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut textures = images::Textures::new(blob, options.limits.max_texture_bytes);
-    let materials = document
+    let materials: Vec<_> = document
         .materials()
         .map(|material| materials::load(&document, &material, &mut textures))
         .collect::<Result<_, _>>()?;
@@ -150,8 +167,30 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .find(|material| material.index().is_none())
         .map(|material| materials::load(&document, &material, &mut textures))
         .transpose()?;
+    let mut budget = limits::GeometryBudget::new(options.limits);
+    let meshes = document
+        .meshes()
+        .map(|mesh| {
+            geometry::load(
+                &mesh,
+                blob,
+                options.space,
+                &mut budget,
+                &materials,
+                default_material.as_ref(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     textures.finish_unused(&document)?;
+    let white_texture = materials
+        .iter()
+        .chain(&default_material)
+        .any(|material| material.base_color.is_none())
+        .then(|| textures.white())
+        .transpose()?;
     Ok(GltfAsset {
+        space: options.space,
+        white_texture,
         nodes,
         worlds,
         meshes,
@@ -257,13 +296,13 @@ fn validate_accessor(accessor: &gltf::Accessor<'_>) -> Result<(), GltfError> {
     };
     let absolute_offset = view.offset().checked_add(accessor.offset());
     let alignment = if matrix_order == 0 { component } else { 4 };
-    if accessor.offset() % component != 0
-        || absolute_offset.is_none_or(|offset| offset % alignment != 0)
+    if !accessor.offset().is_multiple_of(component)
+        || absolute_offset.is_none_or(|offset| !offset.is_multiple_of(alignment))
     {
         return Err(GltfError::invalid("invalid accessor alignment"));
     }
     let stride = view.stride().unwrap_or(element_size);
-    if stride < element_size || stride % alignment != 0 {
+    if stride < element_size || !stride.is_multiple_of(alignment) {
         return Err(GltfError::invalid("invalid accessor stride"));
     }
     let end = accessor
@@ -299,7 +338,45 @@ pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<Glt
     load_glb(&bytes, options)
 }
 
+fn select_uv<'a, T: AsRef<[[f32; 2]]>>(
+    set: u32,
+    uv0: Option<&'a T>,
+    uv1: Option<&'a T>,
+    extra_uvs: &'a BTreeMap<u32, T>,
+) -> Option<&'a [[f32; 2]]> {
+    match set {
+        0 => uv0,
+        1 => uv1,
+        n => extra_uvs.get(&n),
+    }
+    .map(AsRef::as_ref)
+}
+
+impl GltfPrimitive {
+    /// Full-precision source UVs. Sets above one are retained if a material references them.
+    pub fn uv_set(&self, set: u32) -> Option<&[[f32; 2]]> {
+        select_uv(set, self.uv0.as_ref(), self.uv1.as_ref(), &self.extra_uvs)
+    }
+}
+
 impl GltfAsset {
+    pub fn space(&self) -> GltfSpace {
+        self.space
+    }
+
+    pub fn into_parts(self) -> GltfAssetParts {
+        GltfAssetParts {
+            space: self.space,
+            nodes: self.nodes,
+            worlds: self.worlds,
+            meshes: self.meshes,
+            materials: self.materials,
+            default_material: self.default_material,
+            white_texture: self.white_texture,
+            textures: self.textures,
+        }
+    }
+
     pub fn nodes(&self) -> &[GltfNode] {
         &self.nodes
     }

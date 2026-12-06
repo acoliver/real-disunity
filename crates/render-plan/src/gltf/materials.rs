@@ -4,14 +4,10 @@ use gltf::{
     material::AlphaMode,
     texture::{Info, MagFilter, MinFilter, Texture, WrappingMode},
 };
-use num_traits::ToPrimitive;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{
-    SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
-    SceneMaterialParts, SceneNormalEncoding, SceneNormalY, SceneTint, TextureHandle,
-};
+use crate::TextureHandle;
 
 use super::{
     GltfError,
@@ -80,8 +76,6 @@ impl GltfTextureBinding {
 #[derive(Clone, Debug)]
 pub struct GltfMaterial {
     pub name: Option<String>,
-    /// Stock scene mapping; `None` for blend, which the stock mesh renderer cannot draw.
-    pub scene_material: Option<SceneMaterial>,
     pub base_color_factor: [f32; 4],
     pub base_color: Option<GltfTextureBinding>,
     pub metallic_factor: f32,
@@ -106,9 +100,8 @@ pub(super) fn load(
     let pbr = material.pbr_metallic_roughness();
     let normal = material.normal_texture();
     let occlusion = material.occlusion_texture();
-    let mut result = GltfMaterial {
+    Ok(GltfMaterial {
         name: material.name().map(str::to_owned),
-        scene_material: None,
         base_color_factor: pbr.base_color_factor(),
         base_color: bind_info(pbr.base_color_texture(), textures, true)?,
         metallic_factor: pbr.metallic_factor(),
@@ -153,73 +146,29 @@ pub(super) fn load(
         },
         double_sided: material.double_sided(),
         extensions: extensions::load(document, material, textures)?,
-    };
-    result.scene_material = result.stock_material(textures)?;
-    Ok(result)
+    })
 }
 
 impl GltfMaterial {
-    fn stock_material(
+    pub(super) fn core_bindings(
         &self,
-        textures: &mut Textures<'_>,
-    ) -> Result<Option<SceneMaterial>, GltfError> {
-        let alpha_mode = match self.alpha_mode {
-            GltfAlphaMode::Opaque => SceneAlphaMode::Opaque,
-            GltfAlphaMode::Mask { cutoff } => SceneAlphaMode::Mask {
-                cutoff_micro: unit(cutoff, "alpha cutoff")?,
-            },
-            GltfAlphaMode::Blend => return Ok(None),
-        };
-        let albedo = match self.base_color {
-            Some(v) => v.texture,
-            None => textures.white()?,
-        };
-        let [r, g, b, a] = self.base_color_factor;
-        let tint = SceneTint::new([
-            unit(r, "base color")?,
-            unit(g, "base color")?,
-            unit(b, "base color")?,
-        ])?;
-        let material = SceneMaterial::new(SceneMaterialParts {
-            albedo,
-            normal: self.normal.map(|v| v.texture),
-            roughness_metallic: self.metallic_roughness.map(|v| v.texture),
-            ambient_occlusion: self.occlusion.map(|v| v.texture),
-            self_illumination: self.emissive.map(|v| v.texture),
-            roughness_micro: unit(self.roughness_factor, "roughness")?,
-            metalness_micro: unit(self.metallic_factor, "metallic")?,
-            alpha_mode,
-            double_sided: self.double_sided,
-        })?
-        .with_normal_encoding(SceneNormalEncoding::Rgb, SceneNormalY::Up)
-        .with_normal_scale(scalar(self.normal_scale, 4.0, "normal scale")?)?
-        .with_alpha_factor(unit(a, "alpha factor")?)?
-        .with_features(SceneMaterialFeatures {
-            tint,
-            ambient_occlusion: SceneAmbientOcclusion::new(
-                unit(self.occlusion_strength, "occlusion strength")?,
-                false,
-            )?,
-            wind: None,
-            layer: None,
-            translucency: None,
-        })?;
-        Ok(Some(material))
+        emissive: Option<GltfTextureBinding>,
+    ) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
+        [
+            ("baseColorTexture", self.base_color),
+            ("metallicRoughnessTexture", self.metallic_roughness),
+            ("normalTexture", self.normal),
+            ("occlusionTexture", self.occlusion),
+            ("emissiveTexture", emissive),
+        ]
+        .into_iter()
+        .filter_map(|(slot, binding)| Some((slot, binding?)))
     }
-}
 
-fn scalar(value: f32, max: f32, field: &str) -> Result<u32, GltfError> {
-    if !(0.0..=max).contains(&value) {
-        return Err(GltfError::Invalid(format!("{field} is outside 0..={max}")));
+    pub(super) fn bindings(&self) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
+        self.core_bindings(self.emissive)
+            .chain(self.extensions.bindings())
     }
-    Ok((value * 1_000_000.0)
-        .round()
-        .to_u32()
-        .expect("validated material scalar fits u32"))
-}
-
-fn unit(value: f32, field: &str) -> Result<u32, GltfError> {
-    scalar(value, 1.0, field)
 }
 
 pub(super) fn raw_transform(

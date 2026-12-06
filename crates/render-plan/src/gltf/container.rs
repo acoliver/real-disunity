@@ -27,7 +27,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Root, &[u8]), GltfError> {
     if kind != JSON {
         return Err(GltfError::invalid("first GLB chunk is not JSON"));
     }
-    let mut blob = &[][..];
+    let mut blob: &[u8] = &[];
     if !chunks.is_empty() {
         let (kind, data) = chunk(&mut chunks)?;
         match kind {
@@ -50,7 +50,7 @@ fn chunk<'a>(chunks: &mut &'a [u8]) -> Result<([u8; 4], &'a [u8]), GltfError> {
         return Err(GltfError::invalid("truncated GLB chunk header"));
     };
     let length = word(&header[..4]) as usize;
-    if length % 4 != 0 || length > rest.len() {
+    if !length.is_multiple_of(4) || length > rest.len() {
         return Err(GltfError::invalid("invalid GLB chunk length"));
     }
     let (data, next) = rest.split_at(length);

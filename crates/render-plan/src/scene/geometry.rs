@@ -349,6 +349,14 @@ impl SceneMesh {
         &self.lods
     }
 
+    #[cfg(feature = "gltf")]
+    pub(crate) fn texcoords_mut(&mut self) -> impl Iterator<Item = &mut [i64; 2]> {
+        self.lods
+            .iter_mut()
+            .flat_map(|lod| &mut lod.vertices)
+            .map(|vertex| &mut vertex.texcoord_micro)
+    }
+
     /// Validates chain presence, contiguity, and every level.
     ///
     /// # Errors

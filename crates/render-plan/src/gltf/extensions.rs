@@ -49,6 +49,36 @@ pub struct GltfSheen {
     pub roughness_texture: Option<GltfTextureBinding>,
 }
 
+impl GltfMaterialExtensions {
+    pub(super) fn bindings(&self) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
+        let spec = self.specular.as_ref();
+        let transmission = self.transmission.as_ref();
+        let coat = self.clearcoat.as_ref();
+        let sheen = self.sheen.as_ref();
+        [
+            ("specularTexture", spec.and_then(|s| s.texture)),
+            ("specularColorTexture", spec.and_then(|s| s.color_texture)),
+            ("transmissionTexture", transmission.and_then(|t| t.texture)),
+            ("clearcoatTexture", coat.and_then(|c| c.texture)),
+            (
+                "clearcoatRoughnessTexture",
+                coat.and_then(|c| c.roughness_texture),
+            ),
+            (
+                "clearcoatNormalTexture",
+                coat.and_then(|c| c.normal_texture),
+            ),
+            ("sheenColorTexture", sheen.and_then(|s| s.color_texture)),
+            (
+                "sheenRoughnessTexture",
+                sheen.and_then(|s| s.roughness_texture),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(slot, binding)| Some((slot, binding?)))
+    }
+}
+
 pub(super) fn load(
     document: &Document,
     material: &Material<'_>,

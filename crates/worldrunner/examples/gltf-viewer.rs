@@ -2,9 +2,7 @@
 use std::{collections::HashMap, env, fs::File, io::BufWriter, path::Path};
 
 use worldrunner::glam::{DVec3, Mat4};
-use worldrunner::gltf::{
-    GltfAsset, GltfMaterial, GltfOptions, GltfPrimitive, GltfSpace, load_glb_path,
-};
+use worldrunner::gltf::{GltfAsset, GltfAssetParts, GltfOptions, GltfSpace, load_glb_path};
 use worldrunner::scene::{
     camera::{CameraLens, CameraPose, CameraState, ViewConvention, Viewport, resolve},
     gpu::{
@@ -21,6 +19,7 @@ use worldrunner::scene::{
 };
 
 type Error = Box<dyn std::error::Error>;
+type PrimitiveHandles = (MeshHandle, MaterialHandle);
 const SIZE: Viewport = Viewport {
     width: 960,
     height: 720,
@@ -45,7 +44,7 @@ fn main() -> Result<(), Error> {
             ..GltfOptions::default()
         },
     )?;
-    let (scene, view) = prepare(&asset)?;
+    let (scene, view) = prepare(asset)?;
     let context = pollster::block_on(GpuContext::request(&DeviceRequest::default()))?;
     eprintln!("Adapter: {:?}", context.adapter().get_info());
     let capture = capture_scene(&context, &scene, &view)?;
@@ -63,56 +62,88 @@ fn main() -> Result<(), Error> {
 struct Placement {
     meshes: Vec<SceneMesh>,
     materials: Vec<SceneMaterial>,
-    objects: Vec<SceneObject>,
-    mesh_indices: HashMap<*const GltfPrimitive, MeshHandle>,
     material_indices: HashMap<Option<usize>, MaterialHandle>,
 }
 
 impl Placement {
-    fn append(
+    fn convert_meshes(
         &mut self,
-        world: Mat4,
-        primitive: &GltfPrimitive,
-        material: &GltfMaterial,
-    ) -> Result<(), Error> {
-        let mesh = *self
-            .mesh_indices
-            .entry(std::ptr::from_ref(primitive))
-            .or_insert_with(|| {
-                let handle = MeshHandle::from_raw(
-                    u32::try_from(self.meshes.len()).expect("mesh indices fit u32"),
-                );
-                self.meshes.push(primitive.mesh.clone());
-                handle
-            });
-        let mapped = material
-            .scene_material
-            .ok_or_else(|| format!("stock scene cannot draw blend material {:?}", material.name))?;
-        let material = *self
-            .material_indices
-            .entry(primitive.material)
-            .or_insert_with(|| {
-                let handle = MaterialHandle::from_raw(
-                    u32::try_from(self.materials.len()).expect("material indices fit u32"),
-                );
-                self.materials.push(mapped);
-                handle
-            });
-        self.objects.push(SceneObject::new(
-            SceneTransform::from_matrix(world, 1.0)?,
-            mesh,
-            material,
-        ));
-        Ok(())
+        asset: &mut GltfAssetParts,
+    ) -> Result<Vec<Vec<PrimitiveHandles>>, Error> {
+        let mut used = vec![false; asset.meshes.len()];
+        for index in asset.nodes.iter().filter_map(|node| node.mesh) {
+            used[index] = true;
+        }
+        let mut handles = Vec::with_capacity(asset.meshes.len());
+        for (mesh, used) in std::mem::take(&mut asset.meshes).into_iter().zip(used) {
+            let mut primitives = Vec::new();
+            if used {
+                for primitive in mesh.primitives {
+                    let index = primitive.material;
+                    let material = match index {
+                        Some(i) => &asset.materials[i],
+                        None => asset
+                            .default_material
+                            .as_ref()
+                            .expect("primitive has a material"),
+                    };
+                    let (mesh, material) = primitive.into_stock(material, asset.white_texture)?;
+                    let mesh_handle = MeshHandle::from_raw(u32::try_from(self.meshes.len())?);
+                    self.meshes.push(mesh);
+                    primitives.push((mesh_handle, self.material_handle(index, material)?));
+                }
+            }
+            handles.push(primitives);
+        }
+        Ok(handles)
+    }
+
+    fn material_handle(
+        &mut self,
+        index: Option<usize>,
+        material: SceneMaterial,
+    ) -> Result<MaterialHandle, Error> {
+        use std::collections::hash_map::Entry;
+        Ok(match self.material_indices.entry(index) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let handle = MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
+                self.materials.push(material);
+                *entry.insert(handle)
+            }
+        })
     }
 }
 
-fn prepare(asset: &GltfAsset) -> Result<(RenderScene, SceneView), Error> {
+fn prepare(asset: GltfAsset) -> Result<(RenderScene, SceneView), Error> {
+    let view = frame_asset(&asset)?;
+    let mut parts = asset.into_parts();
     let mut placement = Placement::default();
+    let handles = placement.convert_meshes(&mut parts)?;
+    let mut objects = Vec::new();
+    for (node, world) in parts.nodes.into_iter().zip(parts.worlds) {
+        if let Some(index) = node.mesh {
+            let transform = SceneTransform::from_matrix(world, 1.0)?;
+            objects.extend(
+                handles[index]
+                    .iter()
+                    .map(|&(mesh, material)| SceneObject::new(transform, mesh, material)),
+            );
+        }
+    }
+    let scene = RenderScene::new(SceneParts {
+        resources: SceneResources::new(parts.textures, placement.materials)?,
+        geometry: SceneGeometry::new(placement.meshes, objects)?,
+        terrain: None,
+        effects: Some(lighting()?),
+    })?;
+    Ok((scene, view))
+}
+
+fn frame_asset(asset: &GltfAsset) -> Result<SceneView, Error> {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
-    for (world, primitive, material) in asset.instances() {
-        placement.append(world, primitive, material)?;
+    for (world, primitive, _) in asset.instances() {
         let world = world.as_dmat4();
         for &point in &primitive.positions {
             let point = world.transform_point3(DVec3::from_array(point.map(f64::from))) * 0.001;
@@ -120,17 +151,10 @@ fn prepare(asset: &GltfAsset) -> Result<(RenderScene, SceneView), Error> {
             hi = hi.max(point);
         }
     }
-    if placement.objects.is_empty() {
-        return Err("GLB has no mesh instances".into());
+    if !lo.is_finite() || !hi.is_finite() {
+        return Err("GLB has no mesh instances with finite bounds".into());
     }
-    let view = frame(lo, hi)?;
-    let scene = RenderScene::new(SceneParts {
-        resources: SceneResources::new(asset.textures().to_vec(), placement.materials)?,
-        geometry: SceneGeometry::new(placement.meshes, placement.objects)?,
-        terrain: None,
-        effects: Some(lighting()?),
-    })?;
-    Ok((scene, view))
+    frame(lo, hi)
 }
 
 fn frame(lo: DVec3, hi: DVec3) -> Result<SceneView, Error> {

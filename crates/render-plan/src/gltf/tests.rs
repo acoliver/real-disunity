@@ -3,6 +3,7 @@ use num_traits::ToPrimitive;
 use super::*;
 
 mod hardening;
+mod stock_and_tangents;
 
 fn triangle_glb() -> Vec<u8> {
     let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -255,7 +256,15 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
     assert_eq!(mat.alpha_mode, GltfAlphaMode::Mask { cutoff: 0.25 });
     assert_eq!(asset.materials()[1].alpha_mode, GltfAlphaMode::Blend);
     assert!(mat.double_sided);
-    let scene = mat.scene_material.unwrap();
+    let (_, scene) = primitive
+        .clone()
+        .into_stock(mat, asset.white_texture)
+        .unwrap();
+    let blend = primitive
+        .clone()
+        .into_stock(&asset.materials()[1], asset.white_texture)
+        .unwrap_err();
+    assert_eq!(blend.slot, "alphaMode");
     assert_eq!(scene.roughness_micro(), 250_000);
     assert_eq!(scene.metalness_micro(), 500_000);
     assert_eq!(scene.normal_scale_micro(), 750_000);

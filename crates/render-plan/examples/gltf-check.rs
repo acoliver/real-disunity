@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     paths.sort();
     let start = Instant::now();
     let mut loaded = 0;
+    let mut stock_failed = 0;
     let mut totals = Counts::default();
     for path in &paths {
         let file_start = Instant::now();
@@ -53,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 totals.vertices += vertices;
                 totals.textures += textures;
                 loaded += 1;
+                stock_failed += usize::from(report_stock(&asset, &name.to_string()));
                 println!(
                     "{name}: primitives={primitives} vertices={vertices} textures={textures} elapsed_ms={}",
                     file_start.elapsed().as_millis()
@@ -69,13 +71,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         textures,
     } = totals;
     println!(
-        "total: files={files} loaded={loaded} failed={failed} primitives={primitives} vertices={vertices} textures={textures} elapsed_ms={}",
+        "total: files={files} loaded={loaded} failed={failed} stock_failed={stock_failed} primitives={primitives} vertices={vertices} textures={textures} elapsed_ms={}",
         start.elapsed().as_millis()
     );
     if files == 0 || failed != 0 {
         return Err(format!("loaded {loaded} of {files} GLB files").into());
     }
     Ok(())
+}
+
+fn report_stock(asset: &GltfAsset, name: &str) -> bool {
+    let mut reported = std::collections::HashSet::new();
+    for primitive in asset.meshes().iter().flat_map(|mesh| &mesh.primitives) {
+        if let Err(error) = asset.validate_stock(primitive) {
+            let message = error.to_string();
+            if reported.insert(message.clone()) {
+                eprintln!("{name}: STOCK {message}");
+            }
+        }
+    }
+    !reported.is_empty()
 }
 
 fn collect_glbs(directory: &Path, paths: &mut Vec<PathBuf>) -> std::io::Result<()> {

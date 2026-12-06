@@ -213,7 +213,10 @@ impl Footprint {
                 / (self.end - self.start)
                     .to_f32()
                     .expect("footprint fits f32");
-            (texel as usize, weight)
+            (
+                usize::try_from(texel).expect("texel index within source width"),
+                weight,
+            )
         })
     }
 }

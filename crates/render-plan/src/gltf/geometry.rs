@@ -1,20 +1,34 @@
-use glam::{Vec2, Vec3};
+use std::collections::{BTreeMap, BTreeSet};
+
+use glam::Vec3;
 use gltf::mesh::{Mode, Primitive, Semantic};
 use num_traits::ToPrimitive;
 
 use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
-use super::{GltfError, GltfMesh, GltfPrimitive, GltfSpace, limits::GeometryBudget};
+use super::{
+    GltfError, GltfMaterial, GltfMesh, GltfPrimitive, GltfSpace, GltfTextureBinding,
+    limits::GeometryBudget, select_uv, tangents,
+};
 
 pub(super) fn load(
     mesh: &gltf::Mesh<'_>,
     blob: &[u8],
     space: GltfSpace,
     budget: &mut GeometryBudget,
+    materials: &[GltfMaterial],
+    default_material: Option<&GltfMaterial>,
 ) -> Result<GltfMesh, GltfError> {
     let primitives = mesh
         .primitives()
-        .map(|primitive| load_primitive(&primitive, blob, space, budget))
+        .map(|primitive| {
+            let material = primitive
+                .material()
+                .index()
+                .map_or(default_material, |index| materials.get(index))
+                .expect("primitive material was resolved before geometry");
+            load_primitive(&primitive, blob, space, budget, material)
+        })
         .collect::<Result<_, _>>()?;
     Ok(GltfMesh {
         name: mesh.name().map(str::to_owned),
@@ -27,6 +41,7 @@ struct Streams {
     normals: Option<Vec<Vec3>>,
     uv0: Option<Vec<[f32; 2]>>,
     uv1: Option<Vec<[f32; 2]>>,
+    extra_uvs: BTreeMap<u32, Vec<[f32; 2]>>,
     colors: Option<Vec<[f32; 4]>>,
     tangents: Option<Vec<[f32; 4]>>,
     indices: Vec<u32>,
@@ -37,6 +52,7 @@ fn load_primitive(
     blob: &[u8],
     space: GltfSpace,
     budget: &mut GeometryBudget,
+    material: &GltfMaterial,
 ) -> Result<GltfPrimitive, GltfError> {
     if primitive.mode() != Mode::Triangles {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
@@ -44,25 +60,42 @@ fn load_primitive(
     if primitive.morph_targets().len() != 0 {
         return Err(GltfError::unsupported("morph targets"));
     }
-    let mut data = read_streams(primitive, blob, budget)?;
+    let extra_uvs = validate_material_uvs(primitive, material)?;
+    let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
     data.generate_flat_normals(budget)?;
     if data.tangents.is_none()
-        && let Some(normal) = primitive.material().normal_texture()
+        && let Some(normal) = material.normal
     {
-        let transform =
-            super::materials::raw_transform(normal.extension_value("KHR_texture_transform"))?;
-        let uv_set = transform
-            .and_then(|t| t.tex_coord)
-            .unwrap_or(normal.tex_coord());
-        data.generate_tangents(uv_set, |uv| transform.map_or(uv, |t| t.transform_uv(uv)))?;
+        data.generate_tangents(normal, budget)?;
     }
     data.into_primitive(primitive.material().index(), space)
+}
+
+fn validate_material_uvs(
+    primitive: &Primitive<'_>,
+    material: &GltfMaterial,
+) -> Result<BTreeSet<u32>, GltfError> {
+    let mut extra_uvs = BTreeSet::new();
+    for (slot, binding) in material.bindings() {
+        let set = binding.effective_tex_coord();
+        if primitive.get(&Semantic::TexCoords(set)).is_none() {
+            return Err(GltfError::Invalid(format!(
+                "material {:?} slot {slot} references missing TEXCOORD_{set}",
+                material.name
+            )));
+        }
+        if set > 1 {
+            extra_uvs.insert(set);
+        }
+    }
+    Ok(extra_uvs)
 }
 
 fn read_streams(
     primitive: &Primitive<'_>,
     blob: &[u8],
     budget: &mut GeometryBudget,
+    extra_uvs: BTreeSet<u32>,
 ) -> Result<Streams, GltfError> {
     let count = validate_streams(primitive)?;
     budget.vertices.charge(count)?;
@@ -84,6 +117,17 @@ fn read_streams(
             .map(|n| n.map(Vec3::from_array).collect()),
         uv0: reader.read_tex_coords(0).map(|uv| uv.into_f32().collect()),
         uv1: reader.read_tex_coords(1).map(|uv| uv.into_f32().collect()),
+        extra_uvs: extra_uvs
+            .into_iter()
+            .map(|set| {
+                let coords = reader
+                    .read_tex_coords(set)
+                    .expect("referenced UV accessor validated before read")
+                    .into_f32()
+                    .collect();
+                (set, coords)
+            })
+            .collect(),
         colors: reader
             .read_colors(0)
             .map(|color| color.into_rgba_f32().collect()),
@@ -103,7 +147,7 @@ fn validate_streams(primitive: &Primitive<'_>) -> Result<usize, GltfError> {
             .view()
             .and_then(|v| v.stride())
             .unwrap_or(accessor.size());
-        if accessor.offset() % 4 != 0 || stride % 4 != 0 {
+        if !accessor.offset().is_multiple_of(4) || !stride.is_multiple_of(4) {
             return Err(GltfError::invalid("invalid vertex alignment or stride"));
         }
         let ty = accessor.data_type();
@@ -170,7 +214,7 @@ fn read_indices(
             .collect(),
     };
     if indices.is_empty()
-        || indices.len() % 3 != 0
+        || !indices.len().is_multiple_of(3)
         || indices.iter().any(|&index| index as usize >= vertex_count)
     {
         return Err(GltfError::invalid(
@@ -191,6 +235,7 @@ impl Streams {
                 .uv0
                 .iter()
                 .chain(&self.uv1)
+                .chain(self.extra_uvs.values())
                 .flatten()
                 .flatten()
                 .any(|v| !v.is_finite())
@@ -226,6 +271,9 @@ impl Streams {
         self.uv0 = self.uv0.as_ref().map(|v| reindex(v, &self.indices));
         self.uv1 = self.uv1.as_ref().map(|v| reindex(v, &self.indices));
         self.colors = self.colors.as_ref().map(|v| reindex(v, &self.indices));
+        for uv in self.extra_uvs.values_mut() {
+            *uv = reindex(uv, &self.indices);
+        }
         self.tangents = None;
         self.indices = (0..u32::try_from(self.positions.len())
             .map_err(|_| GltfError::invalid("too many triangle corners"))?)
@@ -241,60 +289,42 @@ impl Streams {
 
     fn generate_tangents(
         &mut self,
-        uv_set: u32,
-        transform: impl Fn(Vec2) -> Vec2,
+        normal: GltfTextureBinding,
+        budget: &mut GeometryBudget,
     ) -> Result<(), GltfError> {
-        let uv = match uv_set {
-            0 => &self.uv0,
-            1 => &self.uv1,
-            _ => {
-                return Err(GltfError::unsupported(
-                    "normal texture uses a UV set above TEXCOORD_1",
-                ));
-            }
-        }
-        .as_ref()
-        .ok_or(GltfError::Missing("normal texture coordinates"))?;
-        let mut basis = vec![[Vec3::ZERO; 2]; self.positions.len()];
-        for tri in self.indices.chunks_exact(3) {
-            let corners = [tri[0], tri[1], tri[2]].map(|i| i as usize);
-            let [origin, second, third] = corners.map(|i| self.positions[i]);
-            let [uv_origin, uv_second, uv_third] =
-                corners.map(|i| transform(Vec2::from_array(uv[i])));
-            let duv1 = uv_second - uv_origin;
-            let duv2 = uv_third - uv_origin;
-            let det = duv1.perp_dot(duv2);
-            if det == 0.0 {
-                continue;
-            }
-            let edge1 = second - origin;
-            let edge2 = third - origin;
-            let tangent = (edge1 * duv2.y - edge2 * duv1.y) / det;
-            let bitangent = (edge2 * duv1.x - edge1 * duv2.x) / det;
-            for corner in corners {
-                basis[corner][0] += tangent;
-                basis[corner][1] += bitangent;
-            }
-        }
+        let uv = select_uv(
+            normal.effective_tex_coord(),
+            self.uv0.as_ref(),
+            self.uv1.as_ref(),
+            &self.extra_uvs,
+        )
+        .expect("material UVs validated before read");
         let normals = self
             .normals
-            .as_ref()
+            .as_mut()
             .expect("normals prepared before tangents");
-        self.tangents = Some(
-            normals
-                .iter()
-                .zip(basis)
-                .map(|(&normal, [t, b])| {
-                    let n = normal.try_normalize().unwrap_or(Vec3::Z);
-                    // UV-degenerate triangles have no directional derivative.
-                    let t = (t - n * n.dot(t))
-                        .try_normalize()
-                        .unwrap_or_else(|| n.any_orthonormal_vector());
-                    let sign = if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 };
-                    t.extend(sign).to_array()
-                })
-                .collect(),
-        );
+        let frames = tangents::generate(
+            &self.positions,
+            normals,
+            uv,
+            &mut self.indices,
+            |uv| normal.transform.map_or(uv, |t| t.transform_uv(uv)),
+            &mut budget.vertices,
+        )?;
+        extend_stream(&mut self.positions, &frames.splits);
+        extend_stream(normals, &frames.splits);
+        for stream in self
+            .uv0
+            .iter_mut()
+            .chain(&mut self.uv1)
+            .chain(self.extra_uvs.values_mut())
+        {
+            extend_stream(stream, &frames.splits);
+        }
+        if let Some(colors) = &mut self.colors {
+            extend_stream(colors, &frames.splits);
+        }
+        self.tangents = Some(frames.frames);
         Ok(())
     }
 
@@ -349,7 +379,13 @@ impl Streams {
             mesh: SceneMesh::new(vec![lod])?,
             positions,
             material,
+            uv0: self.uv0.map(Vec::into_boxed_slice),
             uv1: self.uv1.map(Vec::into_boxed_slice),
+            extra_uvs: self
+                .extra_uvs
+                .into_iter()
+                .map(|(set, uv)| (set, uv.into_boxed_slice()))
+                .collect(),
             colors: self.colors.map(Vec::into_boxed_slice),
             bounds: (min.to_array(), max.to_array()),
         })
@@ -360,7 +396,17 @@ fn reindex<T: Copy>(values: &[T], indices: &[u32]) -> Vec<T> {
     indices.iter().map(|&i| values[i as usize]).collect()
 }
 
-fn quantize<const N: usize>(values: [f32; N], scale: f64) -> Result<[i64; N], GltfError> {
+fn extend_stream<T: Copy>(values: &mut Vec<T>, source_indices: &[usize]) {
+    values.reserve_exact(source_indices.len());
+    for &index in source_indices {
+        values.push(values[index]);
+    }
+}
+
+pub(super) fn quantize<const N: usize>(
+    values: [f32; N],
+    scale: f64,
+) -> Result<[i64; N], GltfError> {
     let mut result = [0; N];
     for (dst, src) in result.iter_mut().zip(values) {
         *dst = (f64::from(src) * scale)

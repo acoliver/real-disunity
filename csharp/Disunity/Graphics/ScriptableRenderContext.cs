@@ -80,9 +80,8 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     {
         ArgumentNullException.ThrowIfNull(camera);
         if (stereoSetup) throw new NotSupportedException("ScriptableRenderContext.SetupCameraProperties: stereo setup is not supported, the engine has no stereo rendering");
-        var (view, projection, target, buffers) = camera.SetupValues();
-        var handle = camera.Handle;
-        lock (Pending) Pending.Add(() => WorldGraphics.RecordSetupCamera(handle, view, projection, target, buffers));
+        var setup = WorldGraphics.CaptureCameraSetup(camera, bindTargets: true);
+        lock (Pending) Pending.Add(setup);
     }
     /// <summary>Checks that the camera is not null. Culling already considers built world-space CanvasRenderer geometry.</summary>
     public static void EmitGeometryForCamera(Camera camera) => ArgumentNullException.ThrowIfNull(camera);

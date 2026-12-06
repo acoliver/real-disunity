@@ -172,7 +172,7 @@ fn disunity_offscreen_set_global_texture(world: u64, name: *const u8, length: u3
 fn disunity_offscreen_set_render_target(world: u64, colors: *const DisunityTargetRef, color_count: u32, depth: *const DisunityTargetRef, mip: u32, face: i32, slice: i32) -> DisunityResult
 fn disunity_offscreen_set_view_projection(world: u64, view: *const f32, projection: *const f32) -> DisunityResult
 fn disunity_offscreen_set_viewport(world: u64, x: f32, y: f32, width: f32, height: f32) -> DisunityResult
-fn disunity_offscreen_setup_camera(world: u64, camera: u64, matrices: *const f32, target: *const DisunityTargetRef, buffer_colors: *const u64, buffer_count: u32, buffer_depth: u64) -> DisunityResult
+fn disunity_offscreen_setup_camera(world: u64, camera: u64, matrices: *const f32, target: *const DisunityTargetRef, buffers: *const u64, bind_targets: u32) -> DisunityResult
 fn disunity_physics_create(world: u64, object: u64, kind: u32, output: *mut u64) -> DisunityResult
 fn disunity_physics_material_create(world: u64, output: *mut u64) -> DisunityResult
 fn disunity_physics_material_read(world: u64, handle: u64, output: *mut DisunityPhysicsMaterial2d) -> DisunityResult

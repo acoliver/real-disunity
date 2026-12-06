@@ -307,7 +307,7 @@ CheckImport("disunity_shader_global_matrix_array_write", u64, bytes, u32, f32.Ma
 CheckImport("disunity_offscreen_allocate_temporary", u64, typeof(int), renderTextureRecord);
 CheckImport("disunity_offscreen_release_temporary", u64, typeof(int));
 CheckImport("disunity_offscreen_cull", u64, u64, u64, u32, f32.MakePointerType(), u32, u32);
-CheckImport("disunity_offscreen_setup_camera", u64, u64, f32.MakePointerType(), targetRef, u64.MakePointerType(), u32, u64);
+CheckImport("disunity_offscreen_setup_camera", u64, u64, f32.MakePointerType(), targetRef, u64.MakePointerType(), u32);
 CheckImport("disunity_offscreen_set_view_projection", u64, f32.MakePointerType(), f32.MakePointerType());
 CheckImport("disunity_offscreen_set_viewport", u64, f32, f32, f32, f32);
 CheckImport("disunity_offscreen_enable_scissor", u64, f32, f32, f32, f32);

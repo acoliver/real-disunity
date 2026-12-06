@@ -39,14 +39,13 @@ use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
 use worldrunner_world_simulation::graphics::RendererView;
-use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh, TargetRef};
+use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
 use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
-use super::builtins::ProjectionTarget;
 use super::builtins::view_layer;
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
@@ -259,19 +258,12 @@ impl<'a> Mapper<'a> {
         match &self.script.camera {
             Some(setup) if !fills_target(setup.viewport) => Err(Skip::PartialViewport),
             Some(setup) => {
-                let destination = if setup.buffers.is_some()
-                    || matches!(setup.target, TargetRef::Render(_) | TargetRef::Temporary(_))
-                {
-                    ProjectionTarget::Texture
-                } else {
-                    ProjectionTarget::Screen
-                };
                 let values = view_layer(
                     &setup.view,
                     &setup.projection,
                     self.target_size(),
                     setup.half_height,
-                    destination,
+                    setup.destination,
                 );
                 Ok((values, setup.view.inverse().w_axis.truncate()))
             }

@@ -229,6 +229,7 @@ fn render(world: &mut World, output: TargetRef, inverse_projection: Mat4) -> Ren
             projection: lens().to_cols_array(),
             target: output,
             buffers: None,
+            bind_targets: true,
         },
     );
     bind(world, TargetRef::Render(grab), Some(depth));

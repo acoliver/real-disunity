@@ -194,19 +194,16 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_cull", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_cull(ulong world, ulong id, ulong camera, uint culling_mask, float* planes, uint plane_count, uint options);
         /// <summary>
-        ///  Records that draws from here use the view and projection of `camera` (`matrices` holds the view
-        ///  and then the projection, 16 floats each, column-major) and go to `target`. With `buffer_count`
-        ///  above 0 the camera's target is the camera target and its buffers are the color buffers of the
-        ///  `buffer_count` render textures at `buffer_colors` (in output order) and the depth buffer of
-        ///  `buffer_depth` (0 for none), as the camera had them when the script made the call; `target` is
-        ///  then the camera target.
-        ///
+        ///  Records the camera's view and projection (16 column-major floats each) and its destination.
+        ///  `bind_targets` is 1 to also bind the camera's attachments, or 0 to preserve them.
+        ///  `buffers` is null for none, or contains the nonzero color count, depth ID (zero for none),
+        ///  and color IDs in output order. When supplying buffers, use the camera target kind.
         ///  # Safety
-        ///  `matrices` is readable for 32 floats; `target` is readable for one record; `buffer_colors` is
-        ///  readable for `buffer_count` ids, or null when the count is zero.
+        ///  `matrices` is readable for 32 floats; `target` for one record. A non-null `buffers` is
+        ///  readable for the count, and for the depth and color IDs if the count is in 1..=MAX_COLOR_TARGETS.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_setup_camera", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_offscreen_setup_camera(ulong world, ulong camera, float* matrices, DisunityTargetRef* target, ulong* buffer_colors, uint buffer_count, ulong buffer_depth);
+        internal static extern DisunityResult disunity_offscreen_setup_camera(ulong world, ulong camera, float* matrices, DisunityTargetRef* target, ulong* buffers, uint bind_targets);
         /// <summary>
         ///  Records the view and projection that the draws after it use: 16 floats each, column-major,
         ///  as a camera setup carries them. It names no camera and leaves the bound targets as they are.

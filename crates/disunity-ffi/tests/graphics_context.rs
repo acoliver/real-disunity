@@ -85,9 +85,7 @@ unsafe fn setup(
     let matrices = joined
         .as_ref()
         .map_or(std::ptr::null(), |both| both.as_ptr());
-    unsafe {
-        disunity_offscreen_setup_camera(world, camera, matrices, target, std::ptr::null(), 0, 0)
-    }
+    unsafe { disunity_offscreen_setup_camera(world, camera, matrices, target, std::ptr::null(), 1) }
 }
 
 #[test]
@@ -137,6 +135,7 @@ fn a_camera_setup_is_forwarded_with_its_matrices_and_target() {
         taken[1],
         OffscreenWork::SetupCamera {
             target: TargetRef::CameraTarget,
+            bind_targets: true,
             ..
         }
     ));

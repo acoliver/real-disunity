@@ -3,7 +3,7 @@ use super::super::codec::MAX_ITEMS;
 use super::super::scene_parts::read_kind;
 use super::{GraphicsSnapshot, OffscreenWork, Reader, Section, SnapshotWrite, Sections, Tag, Wire, WireError, Writer};
 
-pub(super) const SECTION: Section = Section::core(*b"WORK", 2, write, read);
+pub(super) const SECTION: Section = Section::core(*b"WORK", 3, write, read);
 const REFERENCE: u8 = u8::MAX;
 const INLINE_TABLE_OPCODE: [u8; 3] = [13, 14, 23];
 

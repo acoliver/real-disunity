@@ -1,4 +1,49 @@
+use gltf::json;
+
 use super::GltfError;
+
+/// Hard ceiling for encoded JSON, including padding: 64 MiB.
+pub const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
+/// Hard ceiling for the JSON tree and typed records: one million counted items.
+pub const MAX_JSON_ITEMS: usize = 1_000_000;
+
+// Leave room for allocator growth on 32-bit targets, even for the largest typed record.
+const JSON_RECORD_BYTES: usize = 512;
+const _: () = assert!(MAX_JSON_ITEMS * JSON_RECORD_BYTES < (i32::MAX as usize) / 4);
+const _: () = assert!(MAX_JSON_BYTES < (i32::MAX as usize) / 4);
+
+macro_rules! check_json_record_sizes {
+    ($($record:ty),+ $(,)?) => {
+        $(const _: () = assert!(size_of::<$record>() <= JSON_RECORD_BYTES);)+
+    };
+}
+
+check_json_record_sizes!(
+    serde_json::Value,
+    json::Root,
+    json::Accessor,
+    json::Animation,
+    json::animation::Channel,
+    json::animation::Sampler,
+    json::Buffer,
+    json::buffer::View,
+    json::Camera,
+    json::Image,
+    json::Material,
+    json::Mesh,
+    json::mesh::Primitive,
+    json::mesh::MorphTarget,
+    json::Node,
+    json::Scene,
+    json::Skin,
+    json::Texture,
+    json::texture::Sampler,
+);
+
+pub(super) fn check_json_ceilings(limits: GltfLimits) -> Result<(), GltfError> {
+    check_limit("JSON bytes", limits.max_json_bytes, MAX_JSON_BYTES)?;
+    check_limit("JSON items", limits.max_json_items, MAX_JSON_ITEMS)
+}
 
 /// Default maximum encoded GLB size: 256 MiB.
 pub const DEFAULT_MAX_INPUT_BYTES: usize = 256 * 1024 * 1024;
@@ -17,11 +62,11 @@ pub struct GltfLimits {
     pub max_texture_bytes: usize,
     /// Estimated peak decoder scratch for one image, separate from the mip chains (256 MiB).
     pub max_image_scratch_bytes: usize,
-    /// Encoded JSON chunk, including padding (32 MiB).
+    /// Encoded JSON chunk, including padding (32 MiB by default, at most [`MAX_JSON_BYTES`]).
     pub max_json_bytes: usize,
     /// Nested JSON containers including the root (64, at most 127).
     pub max_json_depth: usize,
-    /// Total JSON values plus array entries and object members (4,000,000).
+    /// Total JSON values plus array entries and object members (at most [`MAX_JSON_ITEMS`], the default).
     pub max_json_items: usize,
     /// Top-level node records (100,000).
     pub max_nodes: usize,
@@ -63,7 +108,7 @@ impl Default for GltfLimits {
             max_image_scratch_bytes: 256 * 1024 * 1024,
             max_json_bytes: 32 * 1024 * 1024,
             max_json_depth: 64,
-            max_json_items: 4_000_000,
+            max_json_items: MAX_JSON_ITEMS,
             max_nodes: 100_000,
             max_meshes: 50_000,
             max_primitives: 100_000,

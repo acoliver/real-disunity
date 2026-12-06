@@ -181,6 +181,7 @@ impl ImageInput<'_> {
             height,
             depth,
             color,
+            interlaced: interlace == 1,
         })
     }
 }
@@ -199,6 +200,7 @@ pub(super) struct PngHeader {
     pub height: u32,
     pub(super) depth: png::BitDepth,
     pub(super) color: png::ColorType,
+    pub(super) interlaced: bool,
 }
 
 impl PngHeader {

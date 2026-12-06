@@ -148,6 +148,9 @@ impl<'a> Scan<'a> {
         }
         loop {
             let key = self.string()?;
+            if reserved_key(key) {
+                return Err(GltfError::invalid("reserved JSON object key prefix"));
+            }
             if !self.take(b':') {
                 return Err(syntax());
             }
@@ -245,28 +248,41 @@ impl<'a> Scan<'a> {
     }
 }
 
+const RESERVED_KEY_PREFIX: &[u8] = b"$serde_json::private::";
+
+fn reserved_key(key: &[u8]) -> bool {
+    let mut key = &key[1..key.len() - 1];
+    // serde_json's Value visitor gives private tokens special meaning, including reparsing JSON.
+    RESERVED_KEY_PREFIX
+        .iter()
+        .all(|&expected| next_ascii_key_byte(&mut key) == Some(expected))
+}
+
 fn field_name<'a>(key: &'a [u8], ascii: &'a mut [u8]) -> Option<&'a [u8]> {
-    let mut key = key.strip_prefix(b"\"")?.strip_suffix(b"\"")?;
+    let mut key = &key[1..key.len() - 1];
     if !key.contains(&b'\\') {
         return Some(key);
     }
-    // Only ASCII identifiers affect the preflight. Their only possible escapes are \u00XX.
     for (index, byte) in ascii.iter_mut().enumerate() {
         if key.is_empty() {
             return ascii.get(..index);
         }
-        if let Some(escaped) = key.strip_prefix(b"\\u00") {
-            let (hex, tail) = escaped.split_first_chunk::<2>()?;
-            if !hex.iter().all(u8::is_ascii_hexdigit) {
-                return None;
-            }
-            *byte = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
-            key = tail;
-        } else {
-            let (head, tail) = key.split_first()?;
-            *byte = *head;
-            key = tail;
-        }
+        *byte = next_ascii_key_byte(&mut key)?;
     }
     key.is_empty().then_some(ascii)
+}
+
+fn next_ascii_key_byte(key: &mut &[u8]) -> Option<u8> {
+    let (&head, tail) = key.split_first()?;
+    if head != b'\\' {
+        *key = tail;
+        return Some(head);
+    }
+    // None of the short JSON escapes decode to a byte in the identifiers we check.
+    let (hex, tail) = tail.strip_prefix(b"u00")?.split_first_chunk::<2>()?;
+    if !hex.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    *key = tail;
+    u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
 }

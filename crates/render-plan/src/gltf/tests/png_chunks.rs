@@ -208,3 +208,89 @@ fn png_chunk_mutations_do_not_panic() {
         }
     }
 }
+
+// A single uncompressed zlib block keeps the tiny test streams independent of the inflater.
+fn stored_zlib(scanlines: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(scanlines.len()).unwrap();
+    let mut stream = vec![0x78, 0x01, 0x01];
+    stream.extend(length.to_le_bytes());
+    stream.extend((!length).to_le_bytes());
+    stream.extend(scanlines);
+    let (a, b) = scanlines.iter().fold((1_u32, 0_u32), |(a, b), &byte| {
+        let a = (a + u32::from(byte)) % 65_521;
+        (a, (b + a) % 65_521)
+    });
+    stream.extend((b << 16 | a).to_be_bytes());
+    stream
+}
+
+#[test]
+fn png_checks_zlib_end_and_exact_scanline_length_independently_of_chunk_crc() {
+    let clean = stored_zlib(&[0, 1, 2, 3, 255]);
+    let mut parts = chunks(&rgba([1, 2, 3, 255]));
+    parts[1].1 = clean.clone();
+    load(&assemble(&parts)).unwrap();
+    let mut wrong_checksum = clean.clone();
+    *wrong_checksum.last_mut().unwrap() ^= 1;
+    for (case, data) in [
+        (
+            "incomplete PNG zlib stream",
+            clean[..clean.len() - 4].to_vec(),
+        ),
+        ("invalid PNG zlib Adler-32", wrong_checksum),
+        ("too few PNG scanline bytes", stored_zlib(&[0, 1, 2, 3])),
+        (
+            "too many PNG scanline bytes",
+            stored_zlib(&[0, 1, 2, 3, 255, 0]),
+        ),
+        (
+            "bytes after PNG zlib stream",
+            [clean.as_slice(), &[0]].concat(),
+        ),
+    ] {
+        let mut parts = parts.clone();
+        parts[1].1 = data;
+        assert!(
+            matches!(load(&assemble(&parts)), Err(GltfError::Image { index: 0, reason }) if reason == case),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn png_accepts_packed_adam7_rows_with_empty_passes_and_split_trailer() {
+    let mut parts = chunks(&indexed(0));
+    parts[0].1[..4].copy_from_slice(&3_u32.to_be_bytes());
+    parts[0].1[4..8].copy_from_slice(&2_u32.to_be_bytes());
+    parts[0].1[12] = 1;
+    // Passes 1, 4, 6 and 7 each have one packed row, including the filter byte.
+    let stream = stored_zlib(&[0; 8]);
+    parts.splice(3..4, stream.iter().map(|&byte| (*b"IDAT", vec![byte])));
+    load(&assemble(&parts)).unwrap();
+}
+
+#[test]
+fn png_checks_transparency_sample_values_against_the_bit_depth() {
+    for (color, depth, pixels, valid, invalid) in [
+        (
+            png::ColorType::Grayscale,
+            png::BitDepth::One,
+            vec![0],
+            vec![0, 1],
+            vec![0, 2],
+        ),
+        (
+            png::ColorType::Rgb,
+            png::BitDepth::Eight,
+            vec![0; 3],
+            vec![0, 255, 0, 0, 0, 0],
+            vec![0, 0, 1, 0, 0, 0],
+        ),
+    ] {
+        let mut parts = chunks(&encode(color, depth, &pixels));
+        parts.insert(1, (*b"tRNS", valid));
+        load(&assemble(&parts)).unwrap();
+        parts[1].1 = invalid;
+        rejected(&assemble(&parts), "tRNS sample above IHDR bit depth");
+    }
+}

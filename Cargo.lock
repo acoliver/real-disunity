@@ -5091,6 +5091,7 @@ dependencies = [
  "glam",
  "gltf",
  "jpeg-decoder",
+ "miniz_oxide 0.8.9",
  "num-traits",
  "png",
  "serde",

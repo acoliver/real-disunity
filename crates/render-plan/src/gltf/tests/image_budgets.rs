@@ -92,3 +92,41 @@ fn jpeg_rejects_either_dimension_beyond_decoder_row_bound() {
         ));
     }
 }
+
+#[test]
+fn jpeg_decoder_fills_unwritten_scan_blocks_after_early_end_marker() {
+    let jpeg = include_bytes!("../test-gray.jpg");
+    let marker = |kind| {
+        jpeg.windows(2)
+            .position(|pair| pair == [0xff, kind])
+            .unwrap()
+    };
+    let sof = marker(0xc0);
+    let sos = marker(0xda);
+    let scan = sos
+        + 2
+        + usize::from(u16::from_be_bytes(
+            jpeg[sos + 2..sos + 4].try_into().unwrap(),
+        ));
+    let mut truncated = jpeg[..scan].to_vec();
+    truncated[sof + 7..sof + 9].copy_from_slice(&16_u16.to_be_bytes());
+    truncated.extend([0xff, 0xd9]);
+
+    let asset = load_glb(
+        &textured_quad("image/jpeg", &truncated),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let texture = asset.materials()[0].normal.unwrap().texture.raw() as usize;
+    let crate::SceneTexture::Texels {
+        width,
+        height,
+        bytes,
+        ..
+    } = &asset.textures()[texture]
+    else {
+        panic!("expected decoded texels");
+    };
+    assert_eq!((*width, *height), (16, 2));
+    assert_eq!(&bytes[..16 * 2 * 4], [128, 128, 128, 255].repeat(16 * 2));
+}

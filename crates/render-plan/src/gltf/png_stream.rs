@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Read, Seek, SeekFrom};
 
 use png::ColorType;
 
-use super::{GltfError, image_headers::PngHeader, images::ImageInput};
+use super::{GltfError, image_headers::PngHeader, images::ImageInput, png_inflate::Scanlines};
 
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -29,6 +29,10 @@ impl<'a> Chunk<'a> {
 
     fn payload_len(&self) -> usize {
         self.encoded.len() - 12
+    }
+
+    fn payload(&self) -> &[u8] {
+        &self.encoded[8..self.encoded.len() - 4]
     }
 
     fn valid_crc(&self) -> bool {
@@ -84,6 +88,7 @@ fn validate_chunks(
 ) -> Result<usize, GltfError> {
     let mut length = SIGNATURE.len();
     let mut phase = Phase::Header;
+    let mut scanlines = Scanlines::new(header).map_err(|reason| input.error(reason))?;
     loop {
         let chunk =
             Chunk::split(bytes).ok_or_else(|| input.error("truncated or oversized PNG chunk"))?;
@@ -99,11 +104,17 @@ fn validate_chunks(
                 && chunk.payload_len() == 0
                 && aligned_tail
             {
+                scanlines.finish().map_err(|reason| input.error(reason))?;
                 return Ok(length);
             }
             return Err(input.error("invalid PNG end chunk or missing IDAT"));
         }
         phase = advance(phase, &chunk, header).map_err(|reason| input.error(reason))?;
+        if &chunk.kind == b"IDAT" {
+            scanlines
+                .idat(chunk.payload())
+                .map_err(|reason| input.error(reason))?;
+        }
         bytes = chunk.tail;
     }
 }
@@ -134,11 +145,11 @@ fn advance(phase: Phase, chunk: &Chunk<'_>, header: &PngHeader) -> Result<Phase,
                 trns: false,
             },
             b"tRNS",
-        ) if valid_trns(header.color, palette, len) => Ok(BeforeData {
+        ) if valid_trns(header, palette, chunk.payload()) => Ok(BeforeData {
             palette,
             trns: true,
         }),
-        (_, b"tRNS") => Err("invalid PNG tRNS length, colour type or order"),
+        (_, b"tRNS") => Err("invalid PNG tRNS samples, length, colour type or order"),
         (BeforeData { palette: None, .. }, b"IDAT") if header.color == ColorType::Indexed => {
             Err("indexed PNG requires PLTE before IDAT")
         }
@@ -165,11 +176,18 @@ fn palette_size(header: &PngHeader, bytes: usize) -> Result<usize, &'static str>
     Ok(entries)
 }
 
-fn valid_trns(color: ColorType, palette: Option<usize>, bytes: usize) -> bool {
-    match color {
-        ColorType::Grayscale => bytes == 2,
-        ColorType::Rgb => bytes == 6,
-        ColorType::Indexed => palette.is_some_and(|entries| (1..=entries).contains(&bytes)),
+fn valid_trns(header: &PngHeader, palette: Option<usize>, payload: &[u8]) -> bool {
+    let valid_samples = || {
+        payload
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|&sample| u32::from(u16::from_be_bytes(sample)) < (1 << header.depth as u8))
+    };
+    match header.color {
+        ColorType::Grayscale => payload.len() == 2 && valid_samples(),
+        ColorType::Rgb => payload.len() == 6 && valid_samples(),
+        ColorType::Indexed => palette.is_some_and(|entries| (1..=entries).contains(&payload.len())),
         ColorType::GrayscaleAlpha | ColorType::Rgba => false,
     }
 }

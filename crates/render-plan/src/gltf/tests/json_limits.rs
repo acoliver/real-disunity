@@ -77,3 +77,47 @@ fn budget_rejects_reservations_over_the_limit_even_with_spare_capacity() {
         })
     ));
 }
+
+#[test]
+fn reserved_json_keys_are_rejected_at_every_object_depth() {
+    for json in [
+        br#"{"asset":{"version":"2.0","$serde_json::private::RawValue":null}}"#.as_slice(),
+        br#"{"asset":{"version":"2.0","\u0024serde_json::private::RawValue":null}}"#,
+        br#"{"asset":{"version":"2.0"},"extras":{"nested":[{"$serde_json::private::RawValue":null}]}}"#,
+        br#"{"$serde_json::private::RawValue":null,"asset":{"version":"2.0"}}"#,
+        br#"{"asset":{"version":"2.0"},"$serde_json::private::Number":null}"#,
+    ] {
+        assert!(matches!(
+            load_glb(&glb(json, &[]), GltfOptions::default()),
+            Err(GltfError::Invalid(reason)) if reason.contains("reserved JSON object key")
+        ), "{json:?}");
+    }
+    let json = br#"{"asset":{"version":"2.0"},"extras":{"text":"$serde_json::private::RawValue"}}"#;
+    load_glb(&glb(json, &[]), GltfOptions::default()).unwrap();
+}
+
+#[test]
+fn loader_rejects_json_limits_above_the_hard_ceilings() {
+    let bytes = triangle_glb();
+    for (limits, label) in [
+        (
+            GltfLimits {
+                max_json_bytes: usize::MAX,
+                ..GltfLimits::default()
+            },
+            "JSON bytes",
+        ),
+        (
+            GltfLimits {
+                max_json_items: usize::MAX,
+                ..GltfLimits::default()
+            },
+            "JSON items",
+        ),
+    ] {
+        assert!(matches!(
+            load_glb(&bytes, GltfOptions { limits, ..GltfOptions::default() }),
+            Err(GltfError::Limit { resource, limit }) if resource == label && limit < usize::MAX
+        ));
+    }
+}

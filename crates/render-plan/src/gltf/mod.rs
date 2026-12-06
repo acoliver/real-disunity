@@ -11,6 +11,7 @@ mod material_factors;
 mod materials;
 mod metadata;
 mod nodes;
+mod png_inflate;
 mod png_stream;
 mod shapes;
 mod stock;
@@ -33,7 +34,7 @@ pub use extensions::{
 };
 pub use limits::{
     DEFAULT_MAX_INDICES, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_TEXTURE_BYTES, DEFAULT_MAX_VERTICES,
-    GltfLimits,
+    GltfLimits, MAX_JSON_BYTES, MAX_JSON_ITEMS,
 };
 pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
@@ -179,6 +180,7 @@ pub struct GltfPrimitive {
 }
 
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
+    limits::check_json_ceilings(options.limits)?;
     check_input_size(bytes.len() as u64, options.limits)?;
     let (json, blob) = container::parse(bytes)?;
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
@@ -368,6 +370,7 @@ fn check_input_size(length: u64, limits: GltfLimits) -> Result<(), GltfError> {
 }
 
 pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<GltfAsset, GltfError> {
+    limits::check_json_ceilings(options.limits)?;
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
     check_input_size(length, options.limits)?;

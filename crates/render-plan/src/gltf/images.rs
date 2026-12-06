@@ -335,10 +335,12 @@ impl ImageInput<'_> {
     fn decode_png(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {
         let header = self.png_header()?;
         let (width, height) = (header.width, header.height);
-        let stream = PixelPng::new(self, &header)?;
         let decoder_limit = header.decoder_limit(scratch_limit)?;
         let size = charge_texture(budget, width, height)?;
-        let mut decoder = png::Decoder::new(stream);
+        let stream = PixelPng::new(self, &header)?;
+        let mut options = png::DecodeOptions::default();
+        options.set_ignore_adler32(false);
+        let mut decoder = png::Decoder::new_with_options(stream, options);
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         decoder.set_limits(png::Limits {
             bytes: decoder_limit,

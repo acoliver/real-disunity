@@ -113,6 +113,8 @@ CheckImport("disunity_coroutine_stop", u64, u64);
 CheckImport("disunity_coroutine_cancelled", u64, u64.MakePointerType());
 CheckImport("disunity_input_push", u64, u64, u64, u32, u32, f32);
 CheckImport("disunity_input_read", u64, u32, u32, u32.MakePointerType(), f32.MakePointerType());
+CheckImport("disunity_input_pointer_push", u64, u64, u64, u32, u32, typeof(double), typeof(double));
+CheckImport("disunity_input_pointer_read", u64, u32, u32, typeof(double).MakePointerType(), u32.MakePointerType(), typeof(double).MakePointerType());
 CheckImport("disunity_physics_create", u64, u64, u32, u64.MakePointerType());
 CheckImport("disunity_body_write", u64, u64, AbiType("DisunityBody2d").MakePointerType());
 CheckImport("disunity_body_read", u64, u64, AbiType("DisunityBody2d").MakePointerType());
@@ -375,6 +377,11 @@ CheckLayout(worldTime, 40, ("unscaled_delta", typeof(double), 0), ("unscaled_tim
     ("time_scale", typeof(double), 24), ("maximum_delta", typeof(double), 32));
 CheckLayout(buffer, 16, ("handle", u64, 0), ("length", u32, 8));
 Console.WriteLine($"PASS: all {checkedImports.Count} native import signatures and generated ABI layout expectations");
+if (args is ["compression-reads"])
+{
+    CompressionReadTests.Run();
+    return;
+}
 if (args is ["screen-identity"])
 {
     DisunityHost.ConfigurePlayer(PlayerEnvironment.Default);
@@ -467,6 +474,7 @@ ComponentDestroyTests.Run();
 PlayerAssemblyTests.Run();
 PlayerApiReportTests.Run();
 NativeCallbackTests.Run();
+CompressionReadTests.Run();
 JobRegistrationTests.Run();
 PlayerNativePluginTests.Run();
 PlayerNativePluginTests.RunImport();

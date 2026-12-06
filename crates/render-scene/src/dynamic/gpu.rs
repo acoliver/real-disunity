@@ -346,7 +346,7 @@ impl DynamicGpu {
         let count =
             u64::try_from(quads.len()).map_err(|_| DynamicError::DeviceLimit("quad count"))?;
         if count > u64::from(u32::MAX)
-            || count.saturating_mul(crate::geometry::INSTANCE_STRIDE)
+            || count.saturating_mul(crate::geometry::DRAW_INSTANCE_STRIDE)
                 > device.limits().max_buffer_size
         {
             return Err(DynamicError::DeviceLimit("instance buffer size"));

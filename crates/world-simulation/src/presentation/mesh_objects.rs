@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 
 use super::extraction::{selected_camera, view_basis};
+use crate::graphics::draw_placement::DrawPlacement;
 use crate::graphics::{
     BASE_COLOR, MAIN_COLOR, MAIN_TEXTURE, MaterialId, ShaderProperties, TextureRef,
 };
@@ -48,6 +49,7 @@ pub fn extract_mesh_objects(world: &World) -> Result<Vec<MeshObject>, WorldError
     let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
     let basis = view_basis();
     let mut objects = Vec::new();
+    let mut placements = DrawPlacement::new();
     for component in world.published_components() {
         let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
             continue;
@@ -59,7 +61,7 @@ pub fn extract_mesh_objects(world: &World) -> Result<Vec<MeshObject>, WorldError
         else {
             continue;
         };
-        let Some(placement) = world.renderer_placement(component.object, renderer)? else {
+        let Some(placement) = placements.mesh(world, component.object, renderer)? else {
             continue;
         };
         let layer = world.object(component.object)?.layer;

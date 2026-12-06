@@ -172,10 +172,18 @@ fn default_direction_keeps_uniform_storage_instance_and_render_bytes() {
         crate::pipeline::MaterialUniform::from_material(&material).to_bytes(),
         crate::pipeline::MaterialUniform::from_material(&explicit).to_bytes()
     );
-    assert_eq!(
-        crate::geometry::pack_object(base.geometry().objects()[0]).len(),
-        80
-    );
+    let object = base.geometry().objects()[0];
+    let packed = crate::geometry::pack_object(object);
+    let expected: Vec<_> = glam::Mat4::IDENTITY
+        .to_cols_array()
+        .into_iter()
+        .chain([1.0; 4])
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let (transform_and_tint, wind_and_padding) = packed.split_at(80);
+    assert_eq!(transform_and_tint, expected);
+    assert_eq!(wind_and_padding, [0; 16]);
+    assert_eq!(crate::geometry::pack_instance(object.transform()), expected);
     let mut storage = Vec::new();
     super::super::fade::append(&base, &mut storage);
     assert!(storage.is_empty());

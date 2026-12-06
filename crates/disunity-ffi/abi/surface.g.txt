@@ -112,6 +112,8 @@ fn disunity_graphics_snapshot(world: u64, buffer: *mut u8, capacity: u32, length
 fn disunity_input_axis_id(world: u64, bytes: *const u8, length: u32, output: *mut u32) -> DisunityResult
 fn disunity_input_axis_read(world: u64, phase: u32, bytes: *const u8, length: u32, raw: u32, output: *mut f32) -> DisunityResult
 fn disunity_input_axis_register(world: u64, id: u32, bytes: *const u8, length: u32, config: *const DisunityInputAxis) -> DisunityResult
+fn disunity_input_pointer_push(world: u64, num: u64, den: u64, kind: u32, code: u32, x: f64, y: f64) -> DisunityResult
+fn disunity_input_pointer_read(world: u64, phase: u32, button: u32, position: *mut f64, state: *mut u32, wheel: *mut f64) -> DisunityResult
 fn disunity_input_push(world: u64, num: u64, den: u64, kind: u32, code: u32, value: f32) -> DisunityResult
 fn disunity_input_read(world: u64, phase: u32, code: u32, keys: *mut u32, axis: *mut f32) -> DisunityResult
 fn disunity_light2d_color(world: u64, handle: u64, r: f32, g: f32, b: f32, a: f32) -> DisunityResult

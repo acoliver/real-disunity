@@ -201,10 +201,10 @@ impl FrameSceneMeshes {
         })
     }
 
-    /// Whether `other` is the same snapshot: the same table, so anything built from one draws
-    /// the buffers the other would. An append or a mesh replacement makes a new snapshot.
+    /// Whether `other` lends the same meshes, palette buffer and pose offsets.
+    /// A palette content update in the same buffer does not invalidate bindings.
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.0, &other.0) && self.1 == other.1 && Rc::ptr_eq(&self.2, &other.2)
     }
 }
 

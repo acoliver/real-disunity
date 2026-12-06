@@ -277,6 +277,14 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_rotation_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_rotation_write(ulong world, ulong @object, float x, float y, float z, float w);
         /// <summary>
+        ///  Returns the address of the image's destruction epoch. Callers may only read it,
+        ///  with an atomic acquire load, while the library remains loaded.
+        ///  # Safety
+        ///  `output` must be writable for one pointer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_destruction_epoch_address", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_destruction_epoch_address(ulong** output);
+        /// <summary>
         ///  # Safety
         ///  `alive` is writable for one lifetime flag. Stale objects return false.
         /// </summary>
@@ -730,18 +738,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shader_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shader_destroy(ulong world, ulong shader);
-        /// <summary>
-        ///  Creates a material of a live shader and writes its id.
-        ///
-        ///  # Safety
-        ///  `output` is writable for one id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_create(ulong world, ulong shader, ulong* output);
-        /// <summary>
-        ///  Removes a material. Renderer slots that name it read as having none.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_destroy(ulong world, ulong material);
     }
 }

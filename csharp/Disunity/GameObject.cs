@@ -15,7 +15,9 @@ namespace UnityEngine;
 /// </summary>
 public sealed class GameObject : Object, IDisposable
 {
+    private static unsafe ulong* _destructionEpoch;
     private readonly ulong _handle;
+    private ulong _aliveAtEpoch;
     private bool _destroyed;
     private readonly ulong _world = DisunityHost.WorldHandle;
 
@@ -72,15 +74,34 @@ public sealed class GameObject : Object, IDisposable
     public bool CompareTag(string value) => tag == value;
     public static GameObject? FindGameObjectWithTag(string tag) => DisunityHost.ActiveObjects().FirstOrDefault(value => value.tag == tag);
 
+    internal static unsafe void InitializeLiveness()
+    {
+        ulong* epoch;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_destruction_epoch_address(&epoch));
+        _destructionEpoch = epoch;
+    }
+
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeAliveQuery;
+#endif
+
     internal unsafe bool IsDestroyed
     {
         get
         {
             if (_destroyed) return true;
             if (_world != DisunityHost.WorldHandle) return _destroyed = true;
+            // Sample before querying so a concurrent retirement cannot tag an old answer with a new epoch.
+            var epoch = Volatile.Read(ref *_destructionEpoch);
+            if (epoch == Volatile.Read(ref _aliveAtEpoch)) return false;
             uint alive;
+#if DEBUG
+            OnNativeAliveQuery?.Invoke();
+#endif
             DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &alive));
-            return _destroyed = alive == 0;
+            if (alive == 0) return _destroyed = true;
+            Volatile.Write(ref _aliveAtEpoch, epoch);
+            return false;
         }
     }
 

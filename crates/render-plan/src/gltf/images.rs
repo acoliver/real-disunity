@@ -288,7 +288,7 @@ fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize,
             .checked_mul(h)
             .and_then(|n| n.checked_mul(4))
             .and_then(|n| n.checked_add(total))
-            .filter(|&n| n <= isize::MAX as usize)
+            .filter(|&n| isize::try_from(n).is_ok())
             .ok_or_else(|| budget.error())?;
         if w == 1 && h == 1 {
             budget.charge(total)?;

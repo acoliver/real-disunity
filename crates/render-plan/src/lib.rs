@@ -4,6 +4,8 @@
 //! and terrain without a renderer or GPU dependency. This crate provides no
 //! dataset routes, defaults, path-based lookup or content sniffing.
 
+#[cfg(feature = "gltf")]
+pub mod gltf;
 pub mod picking;
 pub use picking::ObjectId;
 pub use picking::PickHit;

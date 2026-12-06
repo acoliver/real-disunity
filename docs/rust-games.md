@@ -263,6 +263,21 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
+## Loading glTF
+
+Enable the `gltf` facade feature to access the CPU-side glTF reader through `worldrunner::scene::gltf`. The returned asset keeps mesh and node tables. `GltfSpace::Authored` retains right-handed Y-up metre coordinates; `GltfSpace::EngineScene` converts positions to Z-up millimetres and preserves triangle winding.
+
+```rust
+use worldrunner::scene::gltf::{GltfOptions, GltfSpace, load_glb_path};
+
+let asset = load_glb_path("assets/prop.glb", GltfOptions { space: GltfSpace::EngineScene })?;
+for (world_transform, primitive, material) in asset.instances() {
+    // Submit each primitive with its node placement and material index.
+}
+```
+
+Unsupported compression, skins and animations return a named `GltfError::Unsupported` rather than being ignored. The `worldrunner-render-plan` crate remains GPU-free; the loader feature does not add a renderer dependency.
+
 ## Next steps
 
 - [Rendering features](rendering.md) describes the 2D and 3D renderer options.

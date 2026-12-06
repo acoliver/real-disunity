@@ -46,6 +46,7 @@ assets = [
 ]
 gfx = ["dep:worldrunner-camera", "dep:worldrunner-render-scene"]
 scene-viewer = ["scene", "dep:worldrunner-scene-viewer"]
+gltf = ["scene", "worldrunner-render-plan/gltf"]
 scene = [
     "dep:worldrunner-camera",
     "dep:worldrunner-render-plan",

@@ -92,6 +92,9 @@ pub mod scene {
     pub use worldrunner_render_plan as plan;
     pub use worldrunner_render_post as post;
     pub use worldrunner_render_scene as gpu;
+    /// Native glTF 2.0 content loader.
+    #[cfg(feature = "gltf")]
+    pub use worldrunner_render_plan::gltf;
     /// Optional desktop host (engine layer L3).
     #[cfg(feature = "scene-viewer")]
     pub use worldrunner_scene_viewer as viewer;

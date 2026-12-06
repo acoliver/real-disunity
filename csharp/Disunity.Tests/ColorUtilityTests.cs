@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>ColorUtility parses HTML color text and writes it back.</summary>
 internal static class ColorUtilityTests
 {
+    [ManagedTest("ColorUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 210)]
     public static void Run()
     {
         ParsesHex();

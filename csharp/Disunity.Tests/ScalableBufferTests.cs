@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>ScalableBufferManager stores the scale factors it is given and starts at one.</summary>
 internal static class ScalableBufferTests
 {
+    [ManagedTest("ScalableBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 216)]
     public static void Run()
     {
         Expect.That(ScalableBufferManager.widthScaleFactor == 1f && ScalableBufferManager.heightScaleFactor == 1f, "the factors start at one");

@@ -23,6 +23,8 @@ internal static class StopCoroutineTests
         }
     }
 
+    [ManagedTest("StopCoroutineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 95)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

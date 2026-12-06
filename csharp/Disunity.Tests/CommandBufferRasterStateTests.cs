@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// recorded in order and reaches the world when the buffer runs.</summary>
 internal static class CommandBufferRasterStateTests
 {
+    [ManagedTest("CommandBufferRasterStateTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 227)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

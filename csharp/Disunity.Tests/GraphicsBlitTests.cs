@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// <summary>Graphics.Blit validates its material and pass, then records the blit; WorldGraphicsTests covers what is recorded.</summary>
 internal static class GraphicsBlitTests
 {
+    [ManagedTest("GraphicsBlitTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 239)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

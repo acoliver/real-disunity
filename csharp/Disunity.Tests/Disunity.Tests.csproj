@@ -16,4 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="../UnityConsumer/UnityConsumer.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="managed-test-order.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

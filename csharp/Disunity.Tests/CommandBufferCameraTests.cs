@@ -8,6 +8,7 @@ using static GraphicsTestSupport;
 /// and the indexed DrawProcedural members name themselves and record nothing, through a real world and the public execution paths.</summary>
 internal static class CommandBufferCameraTests
 {
+    [ManagedTest("CommandBufferCameraTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 145)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

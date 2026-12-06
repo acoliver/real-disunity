@@ -6,6 +6,7 @@ using static GraphicsTestSupport;
 /// <summary>RenderTextureDescriptor, RenderTexture, temporary textures, format mapping and RenderTargetIdentifier.</summary>
 internal static class RenderTextureTests
 {
+    [ManagedTest("RenderTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 159)]
     public static void Run()
     {
         Descriptors();

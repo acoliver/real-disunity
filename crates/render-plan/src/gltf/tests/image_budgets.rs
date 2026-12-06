@@ -1,0 +1,80 @@
+use super::{hardening::textured_quad, *};
+
+#[test]
+fn png_accepts_zero_alignment_padding_after_iend() {
+    let png = png_fixture();
+    let clean = load_glb(&textured_quad("image/png", &png), GltfOptions::default()).unwrap();
+    for tail in [&[0][..], &[0, 0, 0]] {
+        let encoded = [png.as_slice(), tail].concat();
+        let asset = load_glb(
+            &textured_quad("image/png", &encoded),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(asset.textures(), clean.textures());
+    }
+    for tail in [&[1][..], &[0, 0, 0, 0]] {
+        let encoded = [png.as_slice(), tail].concat();
+        assert!(matches!(
+            load_glb(
+                &textured_quad("image/png", &encoded),
+                GltfOptions::default()
+            ),
+            Err(GltfError::Image { index: 0, .. })
+        ));
+    }
+}
+
+#[test]
+fn png_exif_does_not_count_against_pixel_scratch() {
+    let mut png = png_fixture();
+    let mut exif = vec![0; 2 * 1024 * 1024];
+    exif[..8].copy_from_slice(b"II\x2a\0\x08\0\0\0");
+    let mut encoded = Vec::new();
+    let mut writer = png::Encoder::new(&mut encoded, 2, 2)
+        .write_header()
+        .unwrap();
+    writer.write_chunk(png::chunk::eXIf, &exif).unwrap();
+    writer.write_image_data(&[0; 4]).unwrap();
+    writer.finish().unwrap();
+    let end = 33 + 12 + exif.len();
+    png.splice(33..33, encoded[33..end].iter().copied());
+    let options = GltfOptions {
+        limits: GltfLimits {
+            max_image_scratch_bytes: 528 * 1024,
+            ..GltfLimits::default()
+        },
+        ..GltfOptions::default()
+    };
+    let clean = load_glb(&textured_quad("image/png", &png_fixture()), options).unwrap();
+    let with_exif = load_glb(&textured_quad("image/png", &png), options).unwrap();
+    assert_eq!(with_exif.textures(), clean.textures());
+}
+
+#[test]
+fn wide_single_mcu_row_jpeg_has_a_checked_scratch_boundary() {
+    let jpeg = include_bytes!("../test-wide.jpg");
+    // 8192x8 grayscale: output, padded samples, two live i16 rows, and a whole queued row.
+    let bound = 8 * 8192 * 8 + 4 * jpeg.len() + 128 * 1024 + 128;
+    let bytes = textured_quad("image/jpeg", jpeg);
+    let load = |max_image_scratch_bytes| {
+        load_glb(
+            &bytes,
+            GltfOptions {
+                limits: GltfLimits {
+                    max_image_scratch_bytes,
+                    ..GltfLimits::default()
+                },
+                ..GltfOptions::default()
+            },
+        )
+    };
+    assert!(matches!(
+        load(bound - 1),
+        Err(GltfError::Limit {
+            resource: "image scratch bytes",
+            ..
+        })
+    ));
+    assert!(load(bound + 1).is_ok());
+}

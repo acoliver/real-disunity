@@ -45,6 +45,7 @@ pub(super) fn load(
     })
 }
 
+#[derive(Clone, Copy)]
 struct PrimitiveInfo {
     material: Option<usize>,
     context: PrimitiveContext,

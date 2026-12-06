@@ -3,6 +3,7 @@ use num_traits::ToPrimitive;
 use super::*;
 
 mod hardening;
+mod image_budgets;
 mod stock_and_tangents;
 
 fn triangle_glb() -> Vec<u8> {

@@ -221,7 +221,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
                 &mut budget,
                 &materials,
                 default_material.as_ref(),
-                geometry::PrimitiveContext { required, options },
+                geometry::PrimitiveContext { options, required },
             )
         }),
     )?;

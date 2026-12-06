@@ -36,8 +36,10 @@ impl JpegFrame {
             let upsample = if self.components == 1 {
                 0
             } else {
-                w.checked_mul(self.sampling[0])?
-                    .checked_mul(self.components)?
+                // Cargo feature unification can enable one concurrent upsampling task per row.
+                output
+                    .checked_mul(self.sampling[0])?
+                    .checked_add(h.checked_mul(self.components)?.checked_mul(32)?)?
             };
             // Encoded segment copies and the retained ICC segment list also occupy scratch.
             output

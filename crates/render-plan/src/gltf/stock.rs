@@ -336,7 +336,7 @@ impl Conversion<'_> {
                 vertex.tangent_micro = tangent;
             }
             if let Some(regenerated) = regenerated {
-                mesh = regenerated.apply(mesh).map_err(|e| self.error(slot, &e))?;
+                mesh = regenerated.apply(&mesh).map_err(|e| self.error(slot, &e))?;
             }
         }
         Ok((mesh, prep.material))

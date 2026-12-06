@@ -86,7 +86,8 @@ impl Regenerated {
             primitive.positions.len(),
             primitive.positions.iter().copied().map(Vec3::from_array),
         )?;
-        let index_budget = Budget::new("indices", primitive.index_limit);
+        let mut index_budget = Budget::new("indices", primitive.index_limit);
+        index_budget.charge(lod.indices().len())?;
         let mut indices =
             index_budget.collect(lod.indices().len(), lod.indices().iter().copied())?;
         let frames = tangents::generate(
@@ -105,7 +106,7 @@ impl Regenerated {
         })
     }
 
-    pub(super) fn apply(self, mesh: SceneMesh) -> Result<SceneMesh, GltfError> {
+    pub(super) fn apply(self, mesh: &SceneMesh) -> Result<SceneMesh, GltfError> {
         let [lod] = mesh.lods() else {
             return Err(GltfError::invalid(
                 "glTF tangent regeneration requires a single LOD",

@@ -18,6 +18,7 @@ fn rejects_invalid_core_material_factors() {
             "roughnessFactor",
         ),
         (r#"{"emissiveFactor":[0,-0.1,1]}"#, "emissiveFactor"),
+        (r#"{"emissiveFactor":[3,0,1]}"#, "emissiveFactor"),
         (r#"{"emissiveFactor":[0,1e40,1]}"#, "emissiveFactor"),
         (r#"{"alphaCutoff":-1}"#, "alphaCutoff"),
         (
@@ -100,7 +101,7 @@ fn assert_factor_rejected(material: &str, field: &str) {
 #[test]
 fn accepts_valid_factors_outside_the_unit_interval() {
     let material = serde_json::json!({
-        "emissiveFactor":[3,0,1],"alphaMode":"MASK","alphaCutoff":2,
+        "emissiveFactor":[1,0,0.5],"alphaMode":"MASK","alphaCutoff":2,
         "normalTexture":{"index":0,"scale":-1},
         "extensions":{
             "KHR_materials_emissive_strength":{"emissiveStrength":2},
@@ -120,7 +121,11 @@ fn accepts_valid_factors_outside_the_unit_interval() {
     assert!((raw.normal_scale + 1.0).abs() < f32::EPSILON);
     assert_eq!(
         raw.emissive_factor.map(f32::to_bits),
-        [3.0_f32, 0.0, 1.0].map(f32::to_bits)
+        [1.0_f32, 0.0, 0.5].map(f32::to_bits)
+    );
+    assert_eq!(
+        raw.effective_emissive().map(f32::to_bits),
+        [2.0_f32, 0.0, 1.0].map(f32::to_bits)
     );
     assert_eq!(
         raw.extensions.ior.map(f32::to_bits),

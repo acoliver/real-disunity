@@ -8,7 +8,7 @@ pub(super) fn validate(material: &Value) -> Result<(), GltfError> {
     vector(pbr, "baseColorFactor", 4, unit)?;
     scalar(pbr, "metallicFactor", "metallicFactor", unit)?;
     scalar(pbr, "roughnessFactor", "roughnessFactor", unit)?;
-    vector(material, "emissiveFactor", 3, nonnegative)?;
+    vector(material, "emissiveFactor", 3, unit)?;
     scalar(material, "alphaCutoff", "alphaCutoff", nonnegative)?;
     scalar(
         &material["normalTexture"],

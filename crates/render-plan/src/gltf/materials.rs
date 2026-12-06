@@ -76,6 +76,8 @@ impl GltfTextureBinding {
     }
 }
 
+/// Typed subset of glTF material data. Unknown optional material extensions are
+/// listed by name in `extensions.unrecognized`; their payloads are not retained.
 #[derive(Clone, Debug)]
 pub struct GltfMaterial {
     pub name: Option<String>,

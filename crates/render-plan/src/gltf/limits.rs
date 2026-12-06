@@ -60,7 +60,8 @@ pub const DEFAULT_MAX_INDICES: usize = 12_000_000;
 pub struct GltfLimits {
     pub max_input_bytes: usize,
     pub max_texture_bytes: usize,
-    /// Estimated peak decoder scratch for one image, separate from the mip chains (256 MiB).
+    /// Estimated peak decoder buffers for one image, separate from the mip chains (256 MiB).
+    /// This does not account for JPEG decoder worker thread stacks.
     pub max_image_scratch_bytes: usize,
     /// Encoded JSON chunk, including padding (32 MiB by default, at most [`MAX_JSON_BYTES`]).
     pub max_json_bytes: usize,

@@ -160,15 +160,51 @@ fn png_rejects_bad_crc_on_each_retained_chunk_including_trns() {
 }
 
 #[test]
-fn missing_indexed_palette_entry_decodes_as_opaque_black() {
-    let mut parts = chunks(&indexed(1));
+fn png_rejects_missing_indexed_palette_entries() {
+    for (depth, packed) in [
+        (png::BitDepth::One, 0x80),
+        (png::BitDepth::Two, 0x40),
+        (png::BitDepth::Four, 0x10),
+        (png::BitDepth::Eight, 0x01),
+    ] {
+        let mut parts = chunks(&encode(png::ColorType::Indexed, depth, &[packed]));
+        parts[1].1.truncate(3);
+        assert_missing_palette_entry(&parts);
+    }
+}
+
+fn assert_missing_palette_entry(parts: &[Chunk]) {
+    assert!(matches!(
+        load(&assemble(parts)),
+        Err(GltfError::Image { index: 0, reason }) if reason.contains("palette index")
+    ));
+}
+
+#[test]
+fn png_checks_only_actual_indices_after_unfiltering_adam7_rows() {
+    let mut parts = chunks(&indexed(0));
+    parts[0].1[..4].copy_from_slice(&9_u32.to_be_bytes());
+    parts[0].1[4..8].copy_from_slice(&2_u32.to_be_bytes());
+    parts[0].1[12] = 1;
     parts[1].1.truncate(3);
-    let asset = load(&assemble(&parts)).unwrap();
-    let handle = asset.materials()[0].normal.unwrap().texture;
-    let crate::SceneTexture::Texels { bytes, .. } = &asset.textures()[handle.raw() as usize] else {
-        panic!("expected decoded texels");
-    };
-    assert_eq!(bytes.as_ref(), [0, 0, 0, 255]);
+    // Passes 1, 2, 4, 6 and 7: each row has one data byte except the last, which has two.
+    // Pass 1 also has a row with two bits. Its unused padding names missing entries.
+    let mut rows = [0, 0x3f, 0, 0, 0, 0, 0, 0, 1, 0, 0x7f];
+    parts[3].1 = stored_zlib(&rows);
+    load(&assemble(&parts)).unwrap();
+    rows[10] = 0x80;
+    parts[3].1 = stored_zlib(&rows);
+    assert_missing_palette_entry(&parts);
+}
+
+#[test]
+fn png_checks_indices_after_reversing_the_scanline_filter() {
+    let mut parts = chunks(&encode(png::ColorType::Indexed, png::BitDepth::Eight, &[0]));
+    parts[0].1[..4].copy_from_slice(&2_u32.to_be_bytes());
+    parts[3].1 = stored_zlib(&[1, 1, 255]);
+    load(&assemble(&parts)).unwrap();
+    parts[3].1 = stored_zlib(&[1, 1, 1]);
+    assert_missing_palette_entry(&parts);
 }
 
 #[test]

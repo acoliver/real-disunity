@@ -1,0 +1,72 @@
+use serde_json::json;
+
+use super::{hardening::edit_glb, *};
+
+#[test]
+fn zero_area_face_without_authored_normals_names_the_triangle() {
+    let with_normals = edit_glb(&quad(5123, json!({}), &[]), |_, bin| {
+        bin[154..156].copy_from_slice(&2_u16.to_le_bytes());
+    });
+    load_glb(&with_normals, GltfOptions::default()).unwrap();
+    let without_normals = edit_glb(&with_normals, |doc, _| {
+        let mut mesh = doc["meshes"][0].clone();
+        let mut primitive = mesh["primitives"][0].clone();
+        primitive["attributes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("NORMAL");
+        mesh["primitives"].as_array_mut().unwrap().push(primitive);
+        doc["meshes"].as_array_mut().unwrap().push(mesh);
+    });
+    assert!(matches!(
+        load_glb(&without_normals, GltfOptions::default()),
+        Err(GltfError::DegenerateTriangle {
+            mesh: 1,
+            primitive: 1,
+            triangle: 1
+        })
+    ));
+}
+
+#[test]
+fn node_matrix_is_mutually_exclusive_with_each_trs_field() {
+    for (field, value) in [
+        ("translation", json!([0, 0, 0])),
+        ("rotation", json!([0, 0, 0, 1])),
+        ("scale", json!([1, 1, 1])),
+    ] {
+        let source = edit_glb(&triangle_glb(), |doc, _| {
+            doc["nodes"][0]["matrix"] = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        });
+        load_glb(&source, GltfOptions::default()).unwrap();
+        let mixed = edit_glb(&source, |doc, _| doc["nodes"][0][field] = value);
+        assert!(
+            matches!(
+                load_glb(&mixed, GltfOptions::default()),
+                Err(GltfError::Invalid(reason)) if reason.contains("node 0") && reason.contains("matrix") && reason.contains(field)
+            ),
+            "matrix with {field}"
+        );
+    }
+}
+
+#[test]
+fn node_rotation_quaternion_requires_unit_length_with_roundoff_tolerance() {
+    for rotation in [
+        json!([0, 0, 0, 0]),
+        json!([0, 0, 0, 1.0002]),
+        json!([0.5, 0.5, 0.5, 0.4]),
+    ] {
+        let source = edit_glb(&triangle_glb(), |doc, _| {
+            doc["nodes"][0]["rotation"] = rotation
+        });
+        assert!(matches!(
+            load_glb(&source, GltfOptions::default()),
+            Err(GltfError::Invalid(reason)) if reason.contains("node 0") && reason.contains("rotation")
+        ));
+    }
+    let source = edit_glb(&triangle_glb(), |doc, _| {
+        doc["nodes"][0]["rotation"] = json!([0, 0, 0.7071068, 0.7071068]);
+    });
+    load_glb(&source, GltfOptions::default()).unwrap();
+}

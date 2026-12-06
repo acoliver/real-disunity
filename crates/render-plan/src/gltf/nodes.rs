@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
+use serde_json::Value;
 
 use super::{GltfError, GltfLimits, GltfNode, GltfScene, GltfSpace, limits::Budget};
 
@@ -9,6 +10,37 @@ pub(super) struct NodeTables {
     pub worlds: Vec<Mat4>,
     pub order: Vec<usize>,
     pub root_ranges: Vec<Range<usize>>,
+}
+
+pub(super) fn validate_transform(index: usize, node: &Value) -> Result<(), GltfError> {
+    if node.get("matrix").is_some() {
+        for field in ["translation", "rotation", "scale"] {
+            if node.get(field).is_some() {
+                return Err(GltfError::Invalid(format!(
+                    "node {index} cannot specify both matrix and {field}"
+                )));
+            }
+        }
+    }
+    if let Some(rotation) = node.get("rotation") {
+        const ROTATION_LENGTH_TOLERANCE: f64 = 1e-4;
+        let length = rotation.as_array().and_then(|lanes| {
+            if lanes.len() != 4 {
+                return None;
+            }
+            let squared = lanes.iter().try_fold(0.0, |sum, lane| {
+                let n = lane.as_f64()?;
+                Some(n.mul_add(n, sum))
+            })?;
+            Some(squared.sqrt())
+        });
+        if !length.is_some_and(|n| (n - 1.0).abs() <= ROTATION_LENGTH_TOLERANCE) {
+            return Err(GltfError::Invalid(format!(
+                "node {index} rotation must be a unit quaternion within {ROTATION_LENGTH_TOLERANCE} of length one"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn load(

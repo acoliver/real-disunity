@@ -1,19 +1,19 @@
 use serde_json::Value;
 
-use super::{GltfError, GltfLimits, json_scan};
+use super::{GltfError, GltfLimits, json_scan, nodes};
 
 pub(super) fn validate(doc: &Value, limits: GltfLimits) -> Result<(), GltfError> {
     record(doc, "root")?;
     record(&doc["asset"], "asset")?;
     for (name, _) in json_scan::tables(limits) {
-        for item in table(doc, name)? {
-            validate_entry(name, item)?;
+        for (index, item) in table(doc, name)?.iter().enumerate() {
+            validate_entry(name, index, item)?;
         }
     }
     Ok(())
 }
 
-fn validate_entry(name: &str, item: &Value) -> Result<(), GltfError> {
+fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfError> {
     match name {
         "accessors" => {
             numeric(item, "componentType", &[5120, 5121, 5122, 5123, 5125, 5126])?;
@@ -32,6 +32,7 @@ fn validate_entry(name: &str, item: &Value) -> Result<(), GltfError> {
         }
         "meshes" => primitives(item)?,
         "materials" => material(item)?,
+        "nodes" => nodes::validate_transform(index, item)?,
         "cameras" => {
             child(item, "orthographic")?;
             child(item, "perspective")?;

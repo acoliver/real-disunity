@@ -341,7 +341,9 @@ impl ImageInput<'_> {
         let mut options = png::DecodeOptions::default();
         options.set_ignore_adler32(false);
         let mut decoder = png::Decoder::new_with_options(stream, options);
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        if header.color != png::ColorType::Indexed {
+            decoder.set_transformations(png::Transformations::normalize_to_color8());
+        }
         decoder.set_limits(png::Limits {
             bytes: decoder_limit,
         });
@@ -359,30 +361,61 @@ impl ImageInput<'_> {
         reader
             .finish()
             .map_err(|e| self.png_error(e, scratch_limit))?;
-        if (frame.width, frame.height, frame.bit_depth) != (width, height, png::BitDepth::Eight) {
+        if (frame.width, frame.height) != (width, height) {
             return Err(self.error("PNG output does not match its header"));
         }
-        let channels = match frame.color_type {
-            png::ColorType::Indexed => {
-                return Err(self.error("PNG decoder did not expand the palette"));
+        let bytes = if frame.color_type == png::ColorType::Indexed {
+            self.expand_palette(reader.info(), &frame, &output, size, budget)?
+        } else {
+            if frame.bit_depth != png::BitDepth::Eight {
+                return Err(self.error("PNG decoder did not produce eight-bit colour"));
             }
-            color => color.samples(),
+            let channels = frame.color_type.samples();
+            let length = image_len(width, height, channels)
+                .filter(|&n| n <= output.len())
+                .ok_or_else(|| self.error("PNG output byte count does not match its dimensions"))?;
+            rgba_bytes(&output[..length], channels, size, budget)?
         };
-        let length = image_len(width, height, channels)
-            .filter(|&n| n <= output.len())
-            .ok_or_else(|| self.error("PNG output byte count does not match its dimensions"))?;
         Ok(Rgba {
             width,
             height,
-            bytes: rgba_bytes(
-                output
-                    .get(..length)
-                    .ok_or_else(|| self.error("truncated PNG output"))?,
-                channels,
-                size,
-                budget,
-            )?,
+            bytes,
         })
+    }
+
+    fn expand_palette(
+        &self,
+        info: &png::Info<'_>,
+        frame: &png::OutputInfo,
+        pixels: &[u8],
+        chain_size: usize,
+        budget: &Budget,
+    ) -> Result<Vec<u8>, GltfError> {
+        let palette = info
+            .palette
+            .as_deref()
+            .ok_or_else(|| self.error("missing PNG palette"))?;
+        let (entries, _) = palette.as_chunks::<3>();
+        let alpha = info.trns.as_deref().unwrap_or(&[]);
+        let mut rgba = budget.capacity(chain_size)?;
+        let depth = frame.bit_depth as usize;
+        let mask = u8::MAX >> (8 - depth);
+        // The decoder unfilters and deinterlaces before this pass. Each packed row
+        // ends at the image width; padding is not a palette index.
+        for row in pixels[..frame.buffer_size()].chunks_exact(frame.line_size) {
+            for x in 0..frame.width as usize {
+                let bit = x * depth;
+                let index = usize::from((row[bit / 8] >> (8 - depth - bit % 8)) & mask);
+                let &[r, g, b] = entries.get(index).ok_or_else(|| {
+                    self.error(&format!(
+                        "PNG palette index {index} exceeds {} entries",
+                        entries.len()
+                    ))
+                })?;
+                rgba.extend([r, g, b, alpha.get(index).copied().unwrap_or(255)]);
+            }
+        }
+        Ok(rgba)
     }
 
     fn png_error(&self, error: png::DecodingError, limit: usize) -> GltfError {

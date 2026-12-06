@@ -76,7 +76,7 @@ fn load_primitive(
     let extra_uvs = validate_material_uvs(primitive, material)?;
     let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
-    data.generate_flat_normals(budget)?;
+    data.generate_flat_normals(budget, mesh, primitive.index())?;
     let authored_tangents = data.tangents.is_some();
     let normal = material.tangent_binding();
     let tangent_uv = normal.map_or(0, |binding| binding.tex_coord);
@@ -329,7 +329,12 @@ impl Streams {
         Ok(())
     }
 
-    fn generate_flat_normals(&mut self, budget: &mut GeometryBudget) -> Result<(), GltfError> {
+    fn generate_flat_normals(
+        &mut self,
+        budget: &mut GeometryBudget,
+        mesh: usize,
+        primitive: usize,
+    ) -> Result<(), GltfError> {
         if self.normals.is_some() {
             return Ok(());
         }
@@ -339,6 +344,20 @@ impl Streams {
         budget.vertices.release(original.saturating_sub(corners));
         let vertices = &budget.vertices;
         self.positions = reindex(&self.positions, &self.indices, vertices)?;
+        let mut normals = vertices.capacity(corners)?;
+        for (triangle, points) in self.positions.as_chunks::<3>().0.iter().enumerate() {
+            let [a, b, c] = points.map(Vec3::as_dvec3);
+            let normal =
+                (b - a)
+                    .cross(c - a)
+                    .try_normalize()
+                    .ok_or(GltfError::DegenerateTriangle {
+                        mesh,
+                        primitive,
+                        triangle,
+                    })?;
+            normals.extend([normal.as_vec3(); 3]);
+        }
         self.uv0 = self
             .uv0
             .as_ref()
@@ -359,16 +378,7 @@ impl Streams {
         }
         self.tangents = None;
         self.indices = generated_indices(corners, &budget.indices)?;
-        self.normals = Some(vertices.collect(
-            corners,
-            self.positions.as_chunks::<3>().0.iter().flat_map(|p| {
-                let [a, b, c] = p.map(Vec3::as_dvec3);
-                [(b - a)
-                    .cross(c - a)
-                    .try_normalize()
-                    .map_or(Vec3::ZERO, glam::DVec3::as_vec3); 3]
-            }),
-        )?);
+        self.normals = Some(normals);
         Ok(())
     }
 

@@ -270,19 +270,21 @@ The JSON preflight counts each value, array entry and object member, including i
 JSON limits above 64 MiB or 500,000 items return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
 These ceilings bound allocation sizes; running out of memory within the configured limits is outside the loader guarantee.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
-The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget.
+The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
 Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and CRCs. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
-Indexed pixels outside the supplied palette decode as opaque black.
+Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
-Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
+Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
 - `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.
   Both spaces store the packed `SceneMesh` positions in whole millimetres in the selected axis basis.
+  A node can specify a matrix or TRS fields. The authored rotation quaternion must have length one within an absolute tolerance of `1e-4`.
   Transforms are affine; input last-row roundoff within `1e-6` is snapped to `(0, 0, 0, 1)`.
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
   Authored normals and tangents must form usable directions after quantization. A zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
+  If a primitive omits `NORMAL`, flat normal generation rejects zero-area faces with the mesh, primitive and triangle indices.
   Generated tangents average compatible corners by geometric triangle area and keep separate frames at handedness and tangent-direction seams.
   For a normal-mapped primitive, strict stock conversion rejects non-quarter-turn rotations, non-uniform scale and UV set changes that would replace authored tangents. Lossy conversion regenerates the frames and reports `StockLoss::RegeneratedTangents`.
   Quarter turns and uniform scales or reflections keep the authored frame with the corresponding axis and handedness adjustment.

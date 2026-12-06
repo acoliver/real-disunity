@@ -67,6 +67,14 @@ pub enum GltfError {
         vertex: usize,
         attribute: &'static str,
     },
+    #[error(
+        "glTF mesh {mesh} primitive {primitive} triangle {triangle} cannot generate a normal for a zero-area face"
+    )]
+    DegenerateTriangle {
+        mesh: usize,
+        primitive: usize,
+        triangle: usize,
+    },
     #[error("glTF data cannot be represented in the scene: {0}")]
     Scene(#[from] SceneValidationError),
     #[error("could not decode glTF image {index}: {reason}")]

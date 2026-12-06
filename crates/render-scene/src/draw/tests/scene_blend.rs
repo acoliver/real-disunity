@@ -2,6 +2,7 @@ mod caster_invalidation;
 mod fitted_shadows;
 mod regressions;
 mod ssr_schedule;
+mod taa_readback;
 
 use super::*;
 use crate::offscreen::{RgbaImage, capture_scene};

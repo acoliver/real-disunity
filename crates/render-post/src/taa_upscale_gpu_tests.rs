@@ -193,11 +193,24 @@ impl StageFactory for Stage1 {
 /// Runs the stage on lavapipe and reads the history it wrote: the default parity is even, so the
 /// first one, which is also what the stages after the pass read.
 fn run(case: &Case) -> Vec<[f64; 4]> {
+    run_with_scene_format(case, taa_upscale_gpu::FORMAT)
+}
+
+fn run_with_scene_format(case: &Case, format: wgpu::TextureFormat) -> Vec<[f64; 4]> {
     let (device, queue) = crate::gpu_tests::gpu();
     let render = case.color.size.map(|v| u32::try_from(v).unwrap());
     let output = case.output();
-    let color = sampled(&device, "color", render, taa_upscale_gpu::FORMAT);
-    write_texture(&queue, &color, &bytes16(&case.color.pixels), 8);
+    let color = sampled(&device, "color", render, format);
+    if format == wgpu::TextureFormat::Rgba32Float {
+        write_texture(
+            &queue,
+            &color,
+            &crate::taa_hdr_test_input::bytes32(&case.color),
+            16,
+        );
+    } else {
+        write_texture(&queue, &color, &bytes16(&case.color.pixels), 8);
+    }
     let motion = sampled(&device, "motion", render, VELOCITY_FORMAT);
     let field: Vec<u8> = case
         .motion
@@ -417,5 +430,18 @@ fn motion_moves_the_history_lookup_and_fast_motion_or_leaving_the_image_drops_it
     assert_eq!(
         assert_matches_reference(&case, "history outside the image"),
         spatial_out
+    );
+}
+
+#[test]
+fn upscale_caps_only_positive_scene_overflow_before_reconstruction() {
+    use crate::taa_hdr_test_input::{capped, scene};
+    let mut case = Case::new(&capped(R), &flat(O, 0.25));
+    case.valid = false;
+    let expected = assert_matches_reference(&case, "main Lanczos formula on capped scene");
+    case.color = scene(R);
+    assert_eq!(
+        run_with_scene_format(&case, wgpu::TextureFormat::Rgba32Float),
+        expected
     );
 }

@@ -45,6 +45,7 @@ Gaussian bloom uses half-float intermediates, which can still overflow with larg
 
 The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.
 Reflections use depth captured before mesh alpha; the post-water depth available to later consumers includes opt-in mesh depth writes.
+TAA and temporal upscaling use the final device depth for motion selection, while the velocity target contains opaque motion. A depth-writing pane can therefore supply the depth next to the motion of an object behind it. The SSR-only pre-alpha snapshot is resolved linear depth and does not preserve the device depth or MSAA sample identity that temporal motion selection needs.
 Blends use material ambient occlusion and compute shadow receiver gradients at their own surface.
 The shadow fit uses whole-mesh bounds, so a non-casting blended slot can widen the fit of a mesh with other shadow-casting slots.
 Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.

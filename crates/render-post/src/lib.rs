@@ -133,6 +133,8 @@ mod taa_gpu_test_support;
 #[cfg(test)]
 mod taa_gpu_tests;
 #[cfg(test)]
+mod taa_hdr_test_input;
+#[cfg(test)]
 mod taa_history_reference;
 mod taa_mask_gpu;
 #[cfg(test)]

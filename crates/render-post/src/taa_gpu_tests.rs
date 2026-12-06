@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod depth_tests;
+mod hdr_tests;
 mod velocity_tests;
 
 const BOUND: f64 = 1e-3;
@@ -408,6 +409,11 @@ fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
 
 fn assert_matches_reference(case: &Case, context: &str) -> Vec<[f64; 4]> {
     let (actual, _) = run(case);
+    assert_native_reference(&actual, case, context);
+    actual
+}
+
+fn assert_native_reference(actual: &[[f64; 4]], case: &Case, context: &str) {
     let expected = case.expected();
     assert_eq!(actual.len(), expected.len(), "{context}");
     for (index, (a, e)) in actual.iter().zip(&expected).enumerate() {
@@ -426,7 +432,6 @@ fn assert_matches_reference(case: &Case, context: &str) -> Vec<[f64; 4]> {
             e[3]
         );
     }
-    actual
 }
 
 fn gray(v: f32) -> [f32; 4] {

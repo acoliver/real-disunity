@@ -43,6 +43,20 @@ pub(super) fn encode_retained(
     pipelines: &ScenePipelines,
     gpu: &mut crate::draw::SceneGpu,
 ) {
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    encode_retained_frame(context, &mut encoder, scene, renderer, pipelines, gpu);
+    renderer.encode_resolve(&mut encoder);
+    encoder.finish().submit().unwrap();
+}
+
+pub(super) fn encode_retained_frame(
+    context: &GpuContext,
+    encoder: &mut wgpu::CommandEncoder,
+    scene: &RenderScene,
+    renderer: &mut FrameRenderer,
+    pipelines: &ScenePipelines,
+    gpu: &mut crate::draw::SceneGpu,
+) {
     let view = view(overhead_pose(), TARGET);
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),
@@ -54,12 +68,11 @@ pub(super) fn encode_retained(
         renderer.targets().depth().texture(),
     )
     .unwrap();
-    let mut encoder = context.submission().begin(context.device()).unwrap();
     renderer
         .encoding()
         .encode_scene(
             context.device(),
-            &mut encoder,
+            encoder,
             PrefixScene { gpu, pipelines },
             ColorDepth {
                 color: &color,
@@ -68,8 +81,6 @@ pub(super) fn encode_retained(
             FrameUniform::new(&view, scene.effects()).unwrap(),
         )
         .unwrap();
-    renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
 }
 
 pub(super) fn read_center(context: &GpuContext, texture: &wgpu::Texture) -> [f32; 4] {
@@ -377,7 +388,7 @@ fn opted_in_pane_writes_depth_without_entering_the_prepass() {
     );
 }
 
-fn with_effects(base: &RenderScene, effects: SceneEffects) -> RenderScene {
+pub(super) fn with_effects(base: &RenderScene, effects: SceneEffects) -> RenderScene {
     RenderScene::new(SceneParts {
         resources: base.resources().clone(),
         geometry: base.geometry().clone(),

@@ -3,6 +3,7 @@ use crate::{
     World, WorldError,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestroyWhen {
@@ -17,9 +18,24 @@ pub(crate) struct Lifetime {
     pub components: BTreeSet<ComponentHandle>,
     /// How many objects the world has removed, ever.
     pub removed: u64,
+    destruction_epoch: Option<&'static AtomicU64>,
+}
+
+impl Lifetime {
+    fn publish_retirement(&self) {
+        if let Some(epoch) = self.destruction_epoch {
+            epoch.fetch_add(1, Ordering::Release);
+        }
+    }
 }
 
 impl World {
+    /// Adds this world's object and component retirements to a host-owned epoch.
+    /// Scheduling destruction does not change the epoch until storage is actually removed.
+    pub fn observe_destruction(&mut self, epoch: &'static AtomicU64) {
+        self.lifetime.destruction_epoch = Some(epoch);
+    }
+
     /// How many objects this world has removed since it was made. An object handle that was
     /// live stays live until this count changes, so a caller that keeps handles can skip
     /// checking them while it holds still.
@@ -192,8 +208,9 @@ impl World {
         }
         if let Some(stored) = self.components.get(component.0) {
             self.physics_population.note_retired(&stored.desc);
+            self.components.remove(component.0);
+            self.lifetime.publish_retirement();
         }
-        self.components.remove(component.0);
     }
 
     /// Handles of every stored component owned by `nodes`, in slot order.
@@ -221,6 +238,7 @@ impl World {
         self.relink_child(object, parent, None);
         self.objects.remove(object.0);
         self.lifetime.removed += 1;
+        self.lifetime.publish_retirement();
     }
 
     /// Removes `root` and everything below it. Children are read only from live objects, and a
@@ -285,7 +303,10 @@ mod tests {
         let current = scripted(&mut world);
         assert_eq!(current.0.0.slot, stale.0.0.slot);
         assert_eq!(current.1.0.slot, stale.1.0.slot);
-        assert_ne!(current.0, stale.0);
+        assert_ne!(current.0.0.generation, stale.0.0.generation);
+        assert_ne!(current.1.0.generation, stale.1.0.generation);
+        assert!(!world.object_alive(stale.0));
+        assert!(world.component(stale.1).is_err());
         Reuse {
             world,
             stale,

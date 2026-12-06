@@ -531,6 +531,7 @@ impl ProgramRuntime {
             return Ok(pipeline.clone());
         }
         let modules = self.program_modules(request.program)?;
+        let started = std::time::Instant::now();
         let pipeline = self.guarded(|| {
             with_pipeline_descriptor(
                 request,
@@ -539,7 +540,7 @@ impl ProgramRuntime {
                 |descriptor| self.device.create_render_pipeline(descriptor),
             )
         })?;
-        self.counters.pipeline_built();
+        self.counters.pipeline_built(started.elapsed());
         self.render_pipelines.insert(key, pipeline.clone());
         Ok(pipeline)
     }

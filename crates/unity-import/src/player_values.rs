@@ -3,9 +3,9 @@
 //! values and serializable classes as objects of their fields, and references as plan
 //! entries.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt::Display};
 
-use serde_json::{Map, Value as Json, json};
+use serde_json::{Map, Value as Json};
 use worldrunner_unity_serialized::{
     object::PPtr,
     script_data::{REFERENCES, Value},
@@ -47,7 +47,7 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
     }
 
     /// The fields as a JSON object; `place` names the owner in differences.
-    pub(crate) fn fields(&mut self, place: &str, fields: &[(String, Value)]) -> Json {
+    pub(crate) fn fields(&mut self, place: &dyn Display, fields: &[(String, Value)]) -> Json {
         let mut out = Map::new();
         if let Some((_, Value::Array(entries))) = fields.iter().find(|(name, _)| name == REFERENCES)
         {
@@ -55,14 +55,14 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
         }
         for (name, value) in fields {
             if name != REFERENCES {
-                let json = self.value(&format!("{place}.{name}"), value);
+                let json = self.value(&format_args!("{place}.{name}"), value);
                 out.insert(name.clone(), json);
             }
         }
         Json::Object(out)
     }
 
-    fn value(&mut self, path: &str, value: &Value) -> Json {
+    fn value(&mut self, path: &dyn Display, value: &Value) -> Json {
         match value {
             Value::Bool(flag) => Json::String(if *flag { "1" } else { "0" }.to_owned()),
             Value::Int(number) => Json::String(number.to_string()),
@@ -73,7 +73,7 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
                 items
                     .iter()
                     .enumerate()
-                    .map(|(i, item)| self.value(&format!("{path}[{i}]"), item))
+                    .map(|(i, item)| self.value(&format_args!("{path}[{i}]"), item))
                     .collect(),
             ),
             Value::Struct(fields) => self.fields(path, fields),
@@ -82,7 +82,7 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
         }
     }
 
-    fn managed(&mut self, path: &str, id: i64) -> Json {
+    fn managed(&mut self, path: &dyn Display, id: i64) -> Json {
         if id == NULL_REFERENCE {
             return Json::Null;
         }
@@ -101,12 +101,19 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
         self.active.push(id);
         let fields = self.fields(path, &value.data);
         self.active.pop();
-        let managed = json!({"class": value.class, "assembly": value.assembly, "fields": fields});
+        let managed = Map::from_iter([
+            ("class".to_owned(), Json::String(value.class.clone())),
+            ("assembly".to_owned(), Json::String(value.assembly.clone())),
+            ("fields".to_owned(), fields),
+        ]);
         self.registry.insert(id, value);
-        json!({"$managed": managed})
+        Json::Object(Map::from_iter([(
+            "$managed".to_owned(),
+            Json::Object(managed),
+        )]))
     }
 
-    fn reference(&mut self, path: &str, pptr: PPtr) -> Json {
+    fn reference(&mut self, path: &dyn Display, pptr: PPtr) -> Json {
         if pptr.is_null() {
             return Json::Null;
         }
@@ -178,6 +185,7 @@ fn registered(entry: &Value) -> Option<(i64, Registered)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn entry(id: i64, class: &str, data: Vec<(String, Value)>) -> Value {
         Value::Struct(vec![
@@ -194,7 +202,7 @@ mod tests {
 
     fn write(fields: &[(String, Value)]) -> (Json, Vec<String>) {
         let mut differences = Vec::new();
-        let json = FieldWriter::new(|_| Ok(Json::Null), &mut differences).fields("Owner", fields);
+        let json = FieldWriter::new(|_| Ok(Json::Null), &mut differences).fields(&"Owner", fields);
         (json, differences)
     }
 
@@ -203,6 +211,50 @@ mod tests {
             ("items".to_owned(), Value::Array(list)),
             (REFERENCES.to_owned(), Value::Array(registry)),
         ]
+    }
+
+    #[test]
+    fn large_fields_only_format_paths_for_diagnostics() {
+        use std::{cell::Cell, fmt};
+
+        struct CountedOwner<'a>(&'a Cell<usize>);
+        impl fmt::Display for CountedOwner<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.set(self.0.get() + 1);
+                f.write_str("Owner")
+            }
+        }
+
+        let calls = Cell::new(0);
+        let owner = CountedOwner(&calls);
+        let missing = PPtr {
+            file_id: 0,
+            path_id: 9,
+        };
+        let numbers = vec![Value::Int(4); 512];
+        let fields = vec![
+            ("numbers".to_owned(), Value::Array(numbers)),
+            (
+                "nested".to_owned(),
+                Value::Array(vec![Value::Struct(vec![(
+                    "asset".to_owned(),
+                    Value::Object(missing),
+                )])]),
+            ),
+        ];
+        let mut differences = Vec::new();
+        let plan = FieldWriter::new(|_| Err("missing asset".to_owned()), &mut differences)
+            .fields(&owner, &fields);
+        assert_eq!(
+            plan,
+            json!({"numbers": vec!["4"; 512], "nested": [{"asset": null}]})
+        );
+        assert_eq!(differences, ["Owner.nested[0].asset: missing asset"]);
+        assert_eq!(
+            calls.get(),
+            1,
+            "only the missing asset needs a diagnostic path"
+        );
     }
 
     #[test]

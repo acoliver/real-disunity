@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 
@@ -29,6 +30,7 @@ public sealed class PlayerAssemblies
     private readonly PlayerNativePlugins? _native;
     private readonly string? _hostLibraries;
     private readonly CallbackCache? _callbacks;
+    internal TimeSpan CallbackResolutionTime { get; private set; }
     private readonly Dictionary<string, Assembly> _facades = new(StringComparer.Ordinal);
     // Resolution can run on any thread that first touches a type; the lock makes each
     // facade build once. Game assemblies need no lock: the context loads each name once.
@@ -98,9 +100,17 @@ public sealed class PlayerAssemblies
         if (!_game.Contains(simple)) return ResolveHostLibrary(context, name);
         if (!File.Exists(path))
             throw new FileNotFoundException($"the player lists {simple} but its Managed directory has no {simple}.dll", path);
-        var assembly = Load(context, _callbacks?.Resolve(simple, path) ?? path);
+        var assembly = Load(context, ResolveCallbackImage(simple, path));
         _native?.Register(assembly);
         return assembly;
+    }
+
+    private string ResolveCallbackImage(string name, string path)
+    {
+        if (_callbacks is null) return path;
+        var start = Stopwatch.GetTimestamp();
+        try { return _callbacks.Resolve(name, path); }
+        finally { CallbackResolutionTime += Stopwatch.GetElapsedTime(start); }
     }
 
     /// <summary>Loads a game image from its file, or from a copy without the 32-bit requirement (see <see cref="PlayerImages"/>).</summary>

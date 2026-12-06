@@ -59,6 +59,9 @@ Each `--arg VALUE` (repeatable; each value is one argument, in order) is part of
 The executable path is the engine's choice: the data directory's parent joined with the data directory's name without its `_Data` suffix, plus `.exe` for a Windows player.
 The run logs it as `command line: ...`.
 Each step prints a `[player]` line, along with what the plan or the loader leaves out, so the last line before an error is the step that failed, and the error names the hook, component or frame.
+A built player also logs `[startup] <stage> <ms> ms` wall-clock durations measured with monotonic clocks.
+In a window `pre_first_update` spans from CLI entry to the first update; `first_dispatch` covers that update's scheduler and managed callbacks, excluding the render call.
+Substages are inclusive where nested: import reads and decodes are part of planning, managed load stages are part of `run_slice`, and player shader totals cover work before the first update.
 Once the scene and resource plans exist, each distinct plan difference that concerns a shader (a material that names no shader, a material whose shader reference did not resolve, or a shader that did not plan) is printed as a `[player] shader:` line, up to 40, followed by a count of the rest.
 These are the causes of the materials that load with the fallback `Hidden/InternalErrorShader`.
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).

@@ -211,6 +211,7 @@ impl ProgramRuntime {
         }
         let module = self.shader_module(&program.stage)?;
         let constants = program.stage.constants();
+        let started = std::time::Instant::now();
         let pipeline = self.guarded(|| {
             self.device
                 .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -225,7 +226,7 @@ impl ProgramRuntime {
                     cache: None,
                 })
         })?;
-        self.counters.pipeline_built();
+        self.counters.pipeline_built(started.elapsed());
         self.compute_pipelines.insert(key, pipeline.clone());
         Ok(pipeline)
     }

@@ -283,6 +283,7 @@ impl Finish<'_> {
         }
         let modules = self.runtime.program_modules(program)?;
         let device = self.runtime.device();
+        let started = std::time::Instant::now();
         let pipeline = self.runtime.guarded(|| {
             let layouts: Vec<_> = bindings.iter().map(|group| Some(group.layout())).collect();
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -293,7 +294,7 @@ impl Finish<'_> {
                 device.create_render_pipeline(descriptor)
             })
         })?;
-        self.runtime.counters.pipeline_built();
+        self.runtime.counters.pipeline_built(started.elapsed());
         self.pipelines
             .insert(key, CachedPipeline::Fullscreen(pipeline.clone()));
         Ok(pipeline)

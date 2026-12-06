@@ -287,7 +287,7 @@ fn compatible_tangent_corners_contribute_independently_of_triangle_order() {
 }
 
 #[test]
-fn stock_rejects_required_extensions_only_where_used() {
+fn stock_rejects_active_extensions_whether_required_or_optional() {
     let source = textured(&json!({"extensions":{"KHR_materials_ior":{"ior":1.25}}}));
     let required = edit_glb(&source, |doc, _| {
         doc["extensionsUsed"] = json!(["KHR_materials_ior"]);
@@ -307,10 +307,12 @@ fn stock_rejects_required_extensions_only_where_used() {
         "KHR_materials_ior"
     );
     let optional = load_glb(&source, GltfOptions::default()).unwrap();
-    assert!(
+    assert_eq!(
         optional
             .validate_stock(&optional.meshes()[0].primitives[0])
-            .is_ok()
+            .unwrap_err()
+            .slot,
+        "KHR_materials_ior"
     );
 }
 
@@ -566,4 +568,138 @@ fn active_emissive_texture_is_always_reported_as_a_stock_loss() {
             }]
         );
     }
+}
+
+#[test]
+fn stock_occlusion_at_zero_ignores_the_binding_and_its_uv_mapping() {
+    let asset = load_glb(
+        &textured(&json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}},
+            "occlusionTexture":{"index":0,"texCoord":1,"strength":0.0}
+        })),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    assert!(asset.materials()[0].occlusion.is_some());
+    let (_, stock) = asset.stock_primitive(0, 0).unwrap();
+    assert_eq!(stock.ambient_occlusion(), None);
+}
+
+#[test]
+fn stock_occlusion_at_one_passes_through() {
+    let asset = load_glb(
+        &textured(&json!({"occlusionTexture":{"index":0,"strength":1.0}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let (_, stock) = asset.stock_primitive(0, 0).unwrap();
+    assert_eq!(
+        stock.ambient_occlusion(),
+        asset.materials()[0].occlusion.map(|b| b.texture)
+    );
+    assert_eq!(
+        stock.features().unwrap().ambient_occlusion,
+        crate::SceneAmbientOcclusion::UNOCCLUDED
+    );
+}
+
+#[test]
+fn intermediate_occlusion_strength_is_only_supported_lossily() {
+    let asset = load_glb(
+        &textured(&json!({"occlusionTexture":{"index":0,"strength":0.25}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        asset.stock_primitive(0, 0).unwrap_err().slot,
+        "occlusionTexture.strength"
+    );
+    let (_, p, m) = asset.instances().next().unwrap();
+    let (_, stock, losses) = p
+        .clone()
+        .into_stock_with_losses(m, asset.white_texture)
+        .unwrap();
+    assert_eq!(
+        losses,
+        [StockLoss::OcclusionStrength {
+            slot: "occlusionTexture.strength"
+        }]
+    );
+    assert_eq!(stock.ambient_occlusion(), m.occlusion.map(|b| b.texture));
+    assert_eq!(
+        stock.features().unwrap().ambient_occlusion,
+        crate::SceneAmbientOcclusion::UNOCCLUDED
+    );
+}
+
+#[test]
+fn stock_accepts_extensions_with_no_shading_effect() {
+    let source = textured(&json!({"extensions":{
+        "KHR_materials_clearcoat":{"clearcoatRoughnessFactor":0.5,"clearcoatTexture":{"index":0}},
+        "KHR_materials_emissive_strength":{"emissiveStrength":2.0},
+        "KHR_materials_ior":{"ior":1.5},
+        "KHR_materials_sheen":{"sheenRoughnessFactor":0.5,"sheenColorTexture":{"index":0}},
+        "KHR_materials_specular":{},
+        "KHR_materials_transmission":{"transmissionTexture":{"index":0}}
+    }}));
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    asset.stock_primitive(0, 0).unwrap();
+    let (_, p, m) = asset.instances().next().unwrap();
+    let (_, _, losses) = p
+        .clone()
+        .into_stock_with_losses(m, asset.white_texture)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn authored_frame_validation_uses_quantized_vertex_directions() {
+    let base = quad(5123, json!({}), &[]);
+    let bad_normal = edit_glb(&base, |_, bin| {
+        bin[68..72].copy_from_slice(&0.000_000_4_f32.to_le_bytes());
+    });
+    for (bytes, vertex, reason) in [
+        (bad_normal, 1, "NORMAL"),
+        (with_tangents(&base, [0.0, 0.0, 0.0, 1.0]), 0, "TANGENT"),
+        (
+            with_tangents(&base, [0.000_000_4, 0.0, 1.0, 1.0]),
+            0,
+            "TANGENT",
+        ),
+    ] {
+        for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+            let options = GltfOptions {
+                space,
+                ..GltfOptions::default()
+            };
+            assert!(
+                matches!(load_glb(&bytes, options), Err(GltfError::InvalidVertexFrame {
+                mesh: 0, primitive: 0, vertex: actual, attribute,
+            }) if actual == vertex && attribute == reason)
+            );
+        }
+    }
+}
+
+#[test]
+fn unrecognized_optional_material_extensions_are_reported_separately() {
+    let bytes = textured(&json!({"extensions":{"VENDOR_alpha":{},"VENDOR_beta":{}}}));
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let error = asset.validate_stock(primitive).unwrap_err();
+    assert!(error.reason.contains("VENDOR_alpha"));
+    let (_, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap();
+    let names: Vec<_> = losses
+        .iter()
+        .map(|loss| {
+            let StockLoss::UnrecognizedExtension { index } = *loss else {
+                panic!("unexpected loss {loss:?}");
+            };
+            material.extensions.unrecognized[index].as_str()
+        })
+        .collect();
+    assert_eq!(names, ["VENDOR_alpha", "VENDOR_beta"]);
 }

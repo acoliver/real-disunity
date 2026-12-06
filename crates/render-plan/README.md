@@ -282,6 +282,7 @@ Authored material factors must be finite as `f32` and in range for their fields,
   Both spaces store the packed `SceneMesh` positions in whole millimetres in the selected axis basis.
   Transforms are affine; input last-row roundoff within `1e-6` is snapped to `(0, 0, 0, 1)`.
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
+  Authored normals and tangents must form usable directions after quantization. A zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   Generated tangents average compatible corners by geometric triangle area and keep separate frames at handedness and tangent-direction seams.
   Stock conversion regenerates authored frames for non-quarter-turn rotations, non-uniform scale and UV set changes.
   Quarter turns and uniform scales or reflections keep the authored frame with the corresponding axis and handedness adjustment.
@@ -289,9 +290,10 @@ Authored material factors must be finite as `f32` and in range for their fields,
   The material's texture handles still index the asset's texture table. When combining different assets, rebase those handles to the combined table.
   To move the mesh, use `into_parts` and `parts.take_stock_primitive(mesh_index, primitive_index)`.
   `GltfPrimitive::into_stock` uses a caller-supplied material override.
-- `required_extensions()` returns the file's required extension list. Strict stock conversion and `validate_stock` reject a material that uses a required extension whose shading stock cannot represent.
-  Strict conversion also rejects non-white vertex colours, mismatched active samplers, untextured nonzero emission non-grey emission and any active emissive texture.
-  `GltfPrimitive::into_stock_with_losses` permits those losses and reports each omitted feature and slot as `StockLoss`, including omitted optional extensions.
+- `required_extensions()` returns the file's required extension list. Strict stock conversion and `validate_stock` reject any active material extension whose shading stock cannot represent, including optional extensions. A supported extension with no shading effect does not count as a loss. Unrecognized material extension names are reported conservatively because stock cannot determine their effects.
+  Strict conversion also rejects non-white vertex colours, mismatched active samplers, nonzero emission without a texture, non-grey emission, any active emissive texture, and intermediate occlusion strength.
+  An occlusion strength of zero omits the binding. A strength of one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
+  `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`.
   Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
   `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Stock sampling uses repeat, linear magnification and trilinear minification.

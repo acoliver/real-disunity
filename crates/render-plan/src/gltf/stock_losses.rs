@@ -1,21 +1,45 @@
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
-use super::{GltfMaterial, GltfPrimitive, GltfSampler, GltfTextureBinding};
+use super::{GltfMaterial, GltfPrimitive, GltfSampler};
 
-/// A feature omitted by lossy stock conversion. The slot is a glTF field or semantic.
+/// A feature omitted or approximated by lossy stock conversion. The slot is a glTF field or semantic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StockLoss {
-    VertexColors { slot: &'static str },
-    Sampler { slot: &'static str },
-    UntexturedEmission { slot: &'static str },
-    TexturedEmission { slot: &'static str },
-    ColoredEmission { slot: &'static str },
-    Extension { slot: &'static str },
+    VertexColors {
+        slot: &'static str,
+    },
+    Sampler {
+        slot: &'static str,
+    },
+    UntexturedEmission {
+        slot: &'static str,
+    },
+    TexturedEmission {
+        slot: &'static str,
+    },
+    ColoredEmission {
+        slot: &'static str,
+    },
+    OcclusionStrength {
+        slot: &'static str,
+    },
+    Extension {
+        slot: &'static str,
+    },
+    /// Index into the material's `extensions.unrecognized` table.
+    UnrecognizedExtension {
+        index: usize,
+    },
 }
 
 impl std::fmt::Display for StockLoss {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.slot(), self.reason())
+        match self {
+            Self::UnrecognizedExtension { index } => {
+                write!(f, "{}[{index}]: {}", self.slot(), self.reason())
+            }
+            _ => write!(f, "{}: {}", self.slot(), self.reason()),
+        }
     }
 }
 
@@ -31,7 +55,10 @@ impl StockLoss {
                 "stock emission modulates albedo with one texture channel"
             }
             Self::ColoredEmission { .. } => "non-grey emissive factor",
-            Self::Extension { .. } => "extension has no stock shading",
+            Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
+            Self::Extension { .. } | Self::UnrecognizedExtension { .. } => {
+                "extension has no stock shading"
+            }
         }
     }
 
@@ -42,7 +69,9 @@ impl StockLoss {
             | Self::UntexturedEmission { slot }
             | Self::TexturedEmission { slot }
             | Self::ColoredEmission { slot }
+            | Self::OcclusionStrength { slot }
             | Self::Extension { slot } => slot,
+            Self::UnrecognizedExtension { .. } => "extensions",
         }
     }
 }
@@ -50,18 +79,23 @@ impl StockLoss {
 pub(super) fn core_losses<'a>(
     raw: &'a GltfMaterial,
     primitive: &GltfPrimitive,
-    emissive: Option<GltfTextureBinding>,
 ) -> impl Iterator<Item = StockLoss> + 'a {
     let colors = primitive.colors.as_ref().is_some_and(|colors| {
         colors
             .iter()
             .any(|rgba| rgba.map(f32::to_bits) != [1.0_f32.to_bits(); 4])
     });
+    let emissive = raw.active_emissive();
     let factor = raw.effective_emissive();
     let active = factor.iter().any(|&c| c > 0.0);
     let [r, g, b] = factor;
     let non_grey = r.to_bits() != g.to_bits() || g.to_bits() != b.to_bits();
     [
+        (raw.active_occlusion().is_some() && raw.occlusion_strength < 1.0).then_some(
+            StockLoss::OcclusionStrength {
+                slot: "occlusionTexture.strength",
+            },
+        ),
         colors.then_some(StockLoss::VertexColors { slot: "COLOR_0" }),
         (active && emissive.is_none()).then_some(StockLoss::UntexturedEmission {
             slot: "emissiveFactor",
@@ -75,7 +109,7 @@ pub(super) fn core_losses<'a>(
     ]
     .into_iter()
     .flatten()
-    .chain(raw.core_bindings(emissive).filter_map(|(slot, binding)| {
+    .chain(raw.stock_bindings().filter_map(|(slot, binding)| {
         (!stock_sampler(binding.sampler)).then_some(StockLoss::Sampler { slot })
     }))
 }
@@ -85,4 +119,48 @@ fn stock_sampler(s: GltfSampler) -> bool {
         && s.wrap_t == WrappingMode::Repeat
         && matches!(s.mag_filter, None | Some(MagFilter::Linear))
         && matches!(s.min_filter, None | Some(MinFilter::LinearMipmapLinear))
+}
+
+pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = StockLoss> + '_ {
+    let ext = &raw.extensions;
+    let nonunit = |factor: f32| factor.to_bits() != 1.0_f32.to_bits();
+    [
+        (
+            "KHR_materials_clearcoat",
+            ext.clearcoat.as_ref().is_some_and(|c| c.factor > 0.0),
+        ),
+        // Zero effective emission is represented by omitting emission entirely.
+        (
+            "KHR_materials_emissive_strength",
+            ext.emissive_strength.is_some_and(nonunit)
+                && raw.effective_emissive().iter().any(|&c| c > 0.0),
+        ),
+        (
+            "KHR_materials_ior",
+            ext.ior
+                .is_some_and(|ior| ior.to_bits() != 1.5_f32.to_bits()),
+        ),
+        (
+            "KHR_materials_sheen",
+            ext.sheen
+                .as_ref()
+                .is_some_and(|s| s.color.iter().any(|&c| c > 0.0)),
+        ),
+        (
+            "KHR_materials_specular",
+            ext.specular.as_ref().is_some_and(|s| {
+                nonunit(s.factor)
+                    || s.color.into_iter().any(nonunit)
+                    || s.texture.is_some()
+                    || s.color_texture.is_some()
+            }),
+        ),
+        (
+            "KHR_materials_transmission",
+            ext.transmission.as_ref().is_some_and(|t| t.factor > 0.0),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(slot, active)| active.then_some(StockLoss::Extension { slot }))
+    .chain((0..ext.unrecognized.len()).map(|index| StockLoss::UnrecognizedExtension { index }))
 }

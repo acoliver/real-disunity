@@ -8,16 +8,10 @@ use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
     GltfError, GltfMaterial, GltfMesh, GltfOptions, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    GltfTextureTransform, RequiredExtensions,
+    GltfTextureTransform,
     limits::{Budget, GeometryBudget},
     select_uv, tangents,
 };
-
-#[derive(Clone, Copy)]
-pub(super) struct PrimitiveContext {
-    pub options: GltfOptions,
-    pub required: RequiredExtensions,
-}
 
 pub(super) fn load(
     mesh: &gltf::Mesh<'_>,
@@ -25,7 +19,7 @@ pub(super) fn load(
     budget: &mut GeometryBudget,
     materials: &[GltfMaterial],
     default_material: Option<&GltfMaterial>,
-    context: PrimitiveContext,
+    options: GltfOptions,
 ) -> Result<GltfMesh, GltfError> {
     let allocation = budget.primitives;
     let primitives = allocation.try_collect(
@@ -36,7 +30,7 @@ pub(super) fn load(
                 .index()
                 .map_or(default_material, |index| materials.get(index))
                 .ok_or_else(|| GltfError::invalid("missing primitive material"))?;
-            load_primitive(&primitive, blob, budget, material, context)
+            load_primitive(&primitive, blob, budget, material, options, mesh.index())
         }),
     )?;
     Ok(GltfMesh {
@@ -48,7 +42,7 @@ pub(super) fn load(
 #[derive(Clone, Copy)]
 struct PrimitiveInfo {
     material: Option<usize>,
-    context: PrimitiveContext,
+    options: GltfOptions,
     authored_tangents: bool,
     tangent_uv: u32,
     generated_mapping: Option<super::stock::Mapping>,
@@ -70,7 +64,8 @@ fn load_primitive(
     blob: &[u8],
     budget: &mut GeometryBudget,
     material: &GltfMaterial,
-    context: PrimitiveContext,
+    options: GltfOptions,
+    mesh: usize,
 ) -> Result<GltfPrimitive, GltfError> {
     if primitive.mode() != Mode::Triangles {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
@@ -80,6 +75,7 @@ fn load_primitive(
     }
     let extra_uvs = validate_material_uvs(primitive, material)?;
     let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
+    data.validate_authored_frames(options.space, mesh, primitive.index())?;
     data.generate_flat_normals(budget)?;
     let authored_tangents = data.tangents.is_some();
     let normal = material.tangent_binding();
@@ -93,7 +89,7 @@ fn load_primitive(
     data.into_primitive(
         PrimitiveInfo {
             material: primitive.material().index(),
-            context,
+            options,
             authored_tangents,
             tangent_uv,
             generated_mapping,
@@ -300,6 +296,39 @@ impl Streams {
         Ok(())
     }
 
+    fn validate_authored_frames(
+        &self,
+        space: GltfSpace,
+        mesh: usize,
+        primitive: usize,
+    ) -> Result<(), GltfError> {
+        let Some(normals) = &self.normals else {
+            // Tangents without an authored normal are ignored when generating flat normals.
+            return Ok(());
+        };
+        for (vertex, &normal) in normals.iter().enumerate() {
+            let error = |attribute| GltfError::InvalidVertexFrame {
+                mesh,
+                primitive,
+                vertex,
+                attribute,
+            };
+            let normal = quantize(space.direction(normal).to_array(), 1_000_000.0)
+                .map_err(|_| error("NORMAL"))?;
+            if normal == [0; 3] {
+                return Err(error("NORMAL"));
+            }
+            if let Some(tangents) = &self.tangents {
+                let tangent = quantized_tangent(space, *stream_element(tangents, vertex)?)
+                    .map_err(|_| error("TANGENT"))?;
+                if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
+                    return Err(error("TANGENT"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn generate_flat_normals(&mut self, budget: &mut GeometryBudget) -> Result<(), GltfError> {
         if self.normals.is_some() {
             return Ok(());
@@ -390,7 +419,7 @@ impl Streams {
         info: PrimitiveInfo,
         budget: &Budget,
     ) -> Result<GltfPrimitive, GltfError> {
-        let space = info.context.options.space;
+        let space = info.options.space;
         let normals = self.normals.ok_or(GltfError::Missing("normals"))?;
         let positions = budget
             .collect(
@@ -415,13 +444,7 @@ impl Streams {
             let tangent = self
                 .tangents
                 .as_ref()
-                .map(|ts| {
-                    let &[x, y, z, w] = stream_element(ts, index)?;
-                    quantize(
-                        space.direction(Vec3::new(x, y, z)).extend(w).to_array(),
-                        1_000_000.0,
-                    )
-                })
+                .map(|ts| quantized_tangent(space, *stream_element(ts, index)?))
                 .transpose()?;
             vertices.push(SceneVertex {
                 position_millimeters: quantize(position, position_scale)?,
@@ -452,13 +475,19 @@ impl Streams {
             colors: self.colors.map(Vec::into_boxed_slice),
             bounds: (min.to_array(), max.to_array()),
             authored_tangents: info.authored_tangents,
-            required_extensions: info.context.required,
-            vertex_limit: info.context.options.limits.max_vertices,
-            index_limit: info.context.options.limits.max_indices,
+            vertex_limit: info.options.limits.max_vertices,
+            index_limit: info.options.limits.max_indices,
             tangent_uv: info.tangent_uv,
             generated_mapping: info.generated_mapping,
         })
     }
+}
+
+fn quantized_tangent(space: GltfSpace, [x, y, z, w]: [f32; 4]) -> Result<[i64; 4], GltfError> {
+    quantize(
+        space.direction(Vec3::new(x, y, z)).extend(w).to_array(),
+        1_000_000.0,
+    )
 }
 
 fn generated_indices(count: usize, budget: &Budget) -> Result<Vec<u32>, GltfError> {

@@ -14,7 +14,7 @@ use super::{
     geometry::quantize,
     select_uv,
     stock_frames::{FramePlan, Regenerated},
-    stock_losses::core_losses,
+    stock_losses::{core_losses, extension_losses},
 };
 
 #[derive(Debug, Error)]
@@ -194,7 +194,7 @@ impl GltfPrimitive {
         self.bake(&conversion, &prep, regenerated)
     }
 
-    /// Converts with visible losses. The last result contains the slots that were omitted.
+    /// Converts with visible losses. The last result contains the slots that were omitted or approximated.
     /// Use `into_stock_with_losses` to distinguish kinds of loss in the same slot.
     pub fn into_stock_lossy(
         self,
@@ -209,7 +209,7 @@ impl GltfPrimitive {
         ))
     }
 
-    /// Converts with a caller-supplied material and reports each omitted feature and its glTF slot.
+    /// Converts with a caller-supplied material and reports each omitted or approximated feature and its glTF slot.
     /// Blend, incompatible UV mappings and invalid geometry remain errors.
     pub fn into_stock_with_losses(
         self,
@@ -221,10 +221,8 @@ impl GltfPrimitive {
             raw: material,
         };
         let prep = conversion.prepare(&self, white_texture)?;
-        let losses = conversion
-            .dropped_extensions()
-            .map(|slot| StockLoss::Extension { slot })
-            .chain(core_losses(material, &self, material.active_emissive()))
+        let losses = extension_losses(material)
+            .chain(core_losses(material, &self))
             .collect();
         let regenerated = conversion.regeneration(&self, &prep)?;
         let (mesh, material) = self.bake(&conversion, &prep, regenerated)?;
@@ -259,42 +257,27 @@ impl Conversion<'_> {
         }
     }
 
-    fn dropped_extensions(&self) -> impl Iterator<Item = &'static str> {
-        let extensions = &self.raw.extensions;
-        [
-            ("KHR_materials_clearcoat", extensions.clearcoat.is_some()),
-            (
-                "KHR_materials_emissive_strength",
-                extensions.emissive_strength.is_some(),
-            ),
-            ("KHR_materials_ior", extensions.ior.is_some()),
-            ("KHR_materials_sheen", extensions.sheen.is_some()),
-            ("KHR_materials_specular", extensions.specular.is_some()),
-            (
-                "KHR_materials_transmission",
-                extensions.transmission.is_some(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(name, present)| present.then_some(name))
-    }
-
     fn prepare_strict(
         &self,
         primitive: &GltfPrimitive,
         white_texture: Option<TextureHandle>,
     ) -> Result<Prepared, StockConversionError> {
-        if let Some(name) = self
-            .dropped_extensions()
-            .find(|name| primitive.required_extensions.contains(name))
-        {
-            return Err(self.error(name, "required extension has no stock shading"));
+        if let Some(loss) = extension_losses(self.raw).next() {
+            return Err(self.loss_error(loss));
         }
         let prep = self.prepare(primitive, white_texture)?;
-        if let Some(loss) = core_losses(self.raw, primitive, self.raw.active_emissive()).next() {
-            return Err(self.error(loss.slot(), loss.reason()));
+        if let Some(loss) = core_losses(self.raw, primitive).next() {
+            return Err(self.loss_error(loss));
         }
         Ok(prep)
+    }
+
+    fn loss_error(&self, loss: StockLoss) -> StockConversionError {
+        if let StockLoss::UnrecognizedExtension { index } = loss {
+            let name = &self.raw.extensions.unrecognized[index];
+            return self.error(loss.slot(), &format!("{name}: {}", loss.reason()));
+        }
+        self.error(loss.slot(), loss.reason())
     }
 
     fn regeneration(
@@ -369,7 +352,7 @@ impl Conversion<'_> {
     ) -> Result<Prepared, StockConversionError> {
         let emissive = self.raw.active_emissive();
         let material = self.material(white_texture, emissive)?;
-        let mut bindings = self.raw.core_bindings(emissive);
+        let mut bindings = self.raw.stock_bindings();
         let Some((slot, first)) = bindings.next() else {
             return Ok(Prepared {
                 material,
@@ -455,7 +438,7 @@ impl Conversion<'_> {
             albedo,
             normal: raw.normal.map(|v| v.texture),
             roughness_metallic: raw.metallic_roughness.map(|v| v.texture),
-            ambient_occlusion: raw.occlusion.map(|v| v.texture),
+            ambient_occlusion: raw.active_occlusion().map(|v| v.texture),
             self_illumination: emissive.map(|v| v.texture),
             roughness_micro: self.scalar(raw.roughness_factor, 1.0, "roughnessFactor")?,
             metalness_micro: self.scalar(raw.metallic_factor, 1.0, "metallicFactor")?,
@@ -468,14 +451,12 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(self.scalar(a, 1.0, "baseColorFactor")?)
         .map_err(|e| self.error("baseColorFactor", &e))?;
-        let ambient_occlusion = SceneAmbientOcclusion::new(
-            self.scalar(raw.occlusion_strength, 1.0, "occlusionTexture.strength")?,
-            false,
-        )
-        .map_err(|e| self.error("occlusionTexture.strength", &e))?;
+        if !(0.0..=1.0).contains(&raw.occlusion_strength) {
+            return Err(self.error("occlusionTexture.strength", "strength is outside 0..=1"));
+        }
         mat.with_features(SceneMaterialFeatures {
             tint,
-            ambient_occlusion,
+            ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,
             wind: None,
             layer: None,
             translucency: None,

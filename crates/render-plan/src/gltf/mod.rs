@@ -40,7 +40,6 @@ pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
 };
 
-use extensions::RequiredExtensions;
 pub use stock::StockConversionError;
 pub use stock_losses::StockLoss;
 
@@ -59,6 +58,15 @@ pub enum GltfError {
     Missing(&'static str),
     #[error("glTF data is invalid: {0}")]
     Invalid(String),
+    #[error(
+        "glTF mesh {mesh} primitive {primitive} vertex {vertex} has an invalid {attribute} frame direction"
+    )]
+    InvalidVertexFrame {
+        mesh: usize,
+        primitive: usize,
+        vertex: usize,
+        attribute: &'static str,
+    },
     #[error("glTF data cannot be represented in the scene: {0}")]
     Scene(#[from] SceneValidationError),
     #[error("could not decode glTF image {index}: {reason}")]
@@ -172,7 +180,6 @@ pub struct GltfPrimitive {
     /// Minimum and maximum positions in the selected coordinate space.
     pub bounds: ([f32; 3], [f32; 3]),
     authored_tangents: bool,
-    required_extensions: RequiredExtensions,
     vertex_limit: usize,
     index_limit: usize,
     tangent_uv: u32,
@@ -190,7 +197,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     metadata::preflight(&json)?;
     let root =
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
-    let required = RequiredExtensions::new(&root.extensions_required)?;
+    extensions::validate_required(&root.extensions_required)?;
     let document = validate_document(root, options.limits)?;
     validate_buffers(&document, blob)?;
     let node_tables = nodes::load(&document, options.space, options.limits)?;
@@ -224,7 +231,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
                 &mut budget,
                 &materials,
                 default_material.as_ref(),
-                geometry::PrimitiveContext { options, required },
+                options,
             )
         }),
     )?;

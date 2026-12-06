@@ -15,6 +15,8 @@ pub struct GltfMaterialExtensions {
     pub transmission: Option<GltfTransmission>,
     pub clearcoat: Option<GltfClearcoat>,
     pub sheen: Option<GltfSheen>,
+    /// Names of additional material extensions whose shading effect stock cannot evaluate.
+    pub unrecognized: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -113,6 +115,18 @@ pub(super) fn load(
         transmission,
         clearcoat: coat.map(|c| c.resolve(document, textures)).transpose()?,
         sheen: sheen.map(|s| s.resolve(document, textures)).transpose()?,
+        unrecognized: material
+            .extensions()
+            .into_iter()
+            .flat_map(|extensions| extensions.keys())
+            .filter(|name| {
+                !matches!(
+                    name.as_str(),
+                    "KHR_materials_clearcoat" | "KHR_materials_sheen"
+                )
+            })
+            .cloned()
+            .collect(),
     })
 }
 
@@ -234,13 +248,11 @@ impl RawSheen {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct RequiredExtensions(u8);
-
-impl RequiredExtensions {
-    fn bit(name: &str) -> Option<u8> {
-        Some(
-            1 << match name {
+pub(super) fn validate_required(names: &[String]) -> Result<(), GltfError> {
+    let mut bits = 0;
+    for name in names {
+        let bit = 1
+            << match name.as_str() {
                 "KHR_texture_transform" => 0,
                 "KHR_materials_clearcoat" => 1,
                 "KHR_materials_sheen" => 2,
@@ -248,26 +260,14 @@ impl RequiredExtensions {
                 "KHR_materials_specular" => 4,
                 "KHR_materials_ior" => 5,
                 "KHR_materials_transmission" => 6,
-                _ => return None,
-            },
-        )
-    }
-
-    pub(super) fn new(names: &[String]) -> Result<Self, GltfError> {
-        let mut bits = 0;
-        for name in names {
-            let bit = Self::bit(name).ok_or_else(|| GltfError::unsupported(name))?;
-            if bits & bit != 0 {
-                return Err(GltfError::Invalid(format!(
-                    "duplicate extensionsRequired name {name}"
-                )));
-            }
-            bits |= bit;
+                _ => return Err(GltfError::unsupported(name)),
+            };
+        if bits & bit != 0 {
+            return Err(GltfError::Invalid(format!(
+                "duplicate extensionsRequired name {name}"
+            )));
         }
-        Ok(Self(bits))
+        bits |= bit;
     }
-
-    pub(super) fn contains(self, name: &str) -> bool {
-        Self::bit(name).is_some_and(|bit| self.0 & bit != 0)
-    }
+    Ok(())
 }

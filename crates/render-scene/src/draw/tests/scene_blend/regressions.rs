@@ -192,7 +192,6 @@ fn additive_fog_attenuates_light_without_adding_fog_colour_per_layer() {
 fn skinned_blend_renders_alongside_a_velocity_pipeline() {
     use crate::draw::tests::skinning::{ribbon, skeleton};
     use worldrunner_render_plan::{SceneSkinPose, SkinPoseHandle};
-    use worldrunner_render_post::{AntiAliasing, MsaaSamples, PostResolve};
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let base = fixture(
@@ -215,14 +214,20 @@ fn skinned_blend_renders_alongside_a_velocity_pipeline() {
         )
         .unwrap(),
         terrain: None,
-        effects: base.effects().cloned(),
+        effects: Some(
+            SceneEffects::new(SceneEffectsParts {
+                anti_alias: SceneAntiAlias::taa(900_000),
+                ..effect_parts()
+            })
+            .unwrap(),
+        ),
     })
     .unwrap();
-    let mut renderer = FrameRenderer::hdr_antialiased(
+    let mut renderer = FrameRenderer::hdr(
         &context,
         [TARGET; 2],
         COLOR_FORMAT,
-        AntiAliasing::new(MsaaSamples::X1, PostResolve::taa(0.9)),
+        1,
         ToneMap::Reinhard,
         scene.effects(),
     )
@@ -235,6 +240,7 @@ fn skinned_blend_renders_alongside_a_velocity_pipeline() {
         },
     )
     .unwrap();
+    assert!(renderer.targets().velocity().is_some());
     encode_linear(&context, &scene, &mut renderer, &pipelines);
     let pixels = read_linear(&context, renderer.targets().texture());
     assert!(pixels.iter().any(|p| p[0] > 0.4 && p[2] > 0.4));
@@ -338,12 +344,12 @@ fn pane_ambient_light_does_not_use_the_wall_occlusion() {
         };
         let crest = Surface {
             mesh: 2,
-            ..opaque(WHITE, 0)
+            ..opaque(WHITE, 300)
         };
         let front = Surface {
             alpha: 1_000_000,
             scale: 3_000_000,
-            ..blend(WHITE, 1400, SceneBlendKind::Straight)
+            ..blend(BLUE, 1400, SceneBlendKind::Straight)
         };
         let mut surfaces = vec![wall, crest];
         if pane {
@@ -356,7 +362,7 @@ fn pane_ambient_light_does_not_use_the_wall_occlusion() {
             sky_irradiance_micro: 1_000_000,
             ground_irradiance_micro: 1_000_000,
         };
-        effects.ssao = ao.then(|| crate::draw::tests::ssao::settings(4_000_000));
+        effects.ssao = ao.then(|| crate::draw::tests::ssao::settings(2_000_000));
         with_effects(&base, SceneEffects::new(effects).unwrap())
     };
     let render = |ao, pane| {
@@ -370,14 +376,15 @@ fn pane_ambient_light_does_not_use_the_wall_occlusion() {
     let mut count = 0;
     for (((bare, shaded), pane), with_ao) in bare.iter().zip(&shaded).zip(&pane).zip(&pane_with_ao)
     {
-        if bare[0] - shaded[0] > 0.03 && pane[0] > 0.9 {
+        if bare[0] - shaded[0] > 0.03 && pane[2] > 0.9 && pane[0] < 0.002 {
             count += 1;
             assert!(
-                (pane[0] - with_ao[0]).abs() < 0.002,
+                (pane[2] - with_ao[2]).abs() < 0.002,
                 "{pane:?} vs {with_ao:?}"
             );
         }
     }
+    println!("pane samples over measurably occluded opaque geometry: {count}");
     assert!(
         count > 10,
         "fixture did not place the pane over the occlusion"
@@ -451,16 +458,49 @@ fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
     };
     let (once, _) = read(&[layer]);
     let (twice, output) = read(&[layer, layer]);
-    assert!(
-        once.iter()
-            .any(|p| p[0].to_bits() == 65_504.0_f32.to_bits())
-    );
-    assert!(twice.iter().any(|p| p[0].is_infinite()));
+    assert_additive_sum(&once, &twice);
     assert!(
         twice
             .iter()
             .zip(output.pixels.chunks_exact(4))
             .any(|(raw, display)| { raw[0] == 0.0 && display[0] > 30 }),
         "overflowing light did not survive the bloom prefilter"
+    );
+}
+
+fn assert_additive_sum(once: &[[f32; 4]], twice: &[[f32; 4]]) {
+    const HALF_MAX: f32 = 65_504.0;
+    let peak = |pixels: &[[f32; 4]]| pixels.iter().map(|p| p[0]).max_by(f32::total_cmp).unwrap();
+    let infinite = twice.iter().filter(|p| p[0] == f32::INFINITY).count();
+    let saturated = twice
+        .iter()
+        .filter(|p| p[0].to_bits() == HALF_MAX.to_bits())
+        .count();
+    println!(
+        "stored additive red: one layer peak={}; two layer peak={}, saturated={saturated}, +inf={infinite}",
+        peak(once),
+        peak(twice)
+    );
+    assert_eq!(peak(once).to_bits(), HALF_MAX.to_bits());
+    let mut doubled = 0;
+    for (single, pair) in once.iter().zip(twice) {
+        let sum = 2.0 * single[0];
+        // Two half-float stores may each round by one float16 step.
+        let expected = sum.min(HALF_MAX);
+        let tolerance = expected.max(2.0_f32.powi(-14)) * (2.0 / 1024.0);
+        if sum > HALF_MAX && pair[0] == f32::INFINITY {
+            continue;
+        }
+        assert!(
+            (pair[0] - expected).abs() <= tolerance,
+            "{single:?} + {single:?} -> {pair:?}"
+        );
+        if (1.0..HALF_MAX).contains(&sum) {
+            doubled += 1;
+        }
+    }
+    assert!(
+        doubled > 10,
+        "fixture did not measure both layers below saturation"
     );
 }

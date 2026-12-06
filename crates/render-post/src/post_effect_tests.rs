@@ -21,9 +21,21 @@ pub(super) fn chain(
     settings: &HdrPostSettings,
     size: [u32; 2],
 ) -> PostChain<ToneMapOutput> {
+    chain_with_config(
+        device,
+        settings,
+        FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
+    )
+}
+
+fn chain_with_config(
+    device: &wgpu::Device,
+    settings: &HdrPostSettings,
+    config: FrameConfig,
+) -> PostChain<ToneMapOutput> {
     PostChain::new(
         device,
-        FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
+        config,
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
@@ -59,7 +71,7 @@ pub(super) fn paint(
             module: &module,
             vertex_entry: "vs",
             fragment_entry: "fs",
-            format: wgpu::TextureFormat::Rgba16Float,
+            format: target.texture().format(),
             constants: &[],
         },
     );
@@ -430,6 +442,94 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
         );
         assert_eq!(values.iter().any(|&value| value > 0.0), overflow == 1);
     }
+}
+
+#[test]
+fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let config = FrameConfig::new([9, 7], wgpu::TextureFormat::Rgba32Float, 1);
+    let half_max = crate::bloom_policy::HALF_MAX;
+    let a = AdaptiveExposure {
+        log_range: [-12.0, 18.0],
+        ..adaptive()
+    };
+    let c = chain_with_config(
+        &device,
+        &HdrPostSettings {
+            adaptive: Some(a),
+            bloom: Some(Bloom {
+                policies: crate::BloomPolicies::default(),
+                threshold: 0.0,
+                knee: 0.5,
+                intensity: 1.0,
+                levels: 3,
+            }),
+            ..HdrPostSettings::default()
+        },
+        config,
+    );
+    let center = 3 * 9 + 4;
+    let mut reference = None;
+    for radiance in [half_max, 2.0 * half_max, f32::INFINITY] {
+        // The 32-bit target can hold both excess finite radiance and infinity without blending.
+        let body = format!(
+            "let v=select(0.0,bitcast<f32>({}u),u32(p.x)==4u && u32(p.y)==3u);return vec4<f32>(v,v,v,1.0);",
+            radiance.to_bits()
+        );
+        let display = step(&device, &queue, &c, 0, &body, true);
+        let scene = pixels(&device, &queue, c.targets().texture());
+        assert_eq!(
+            &scene[center * 16..center * 16 + 4],
+            &radiance.to_le_bytes()
+        );
+        assert_saturated_meter(&device, &queue, &c, a.log_range);
+        let bloom = pixels(
+            &device,
+            &queue,
+            c.configured[0].resources.textures.last().unwrap(),
+        );
+        assert!(
+            bloom
+                .chunks_exact(2)
+                .all(|word| crate::tone_map_gpu_tests::half(word).is_finite())
+        );
+        let display = pixels(&device, &queue, &display);
+        assert_eq!(&display[center * 4..center * 4 + 4], &[255; 4]);
+        assert!(
+            display
+                .chunks_exact(4)
+                .enumerate()
+                .any(|(i, p)| i != center && p[0] > 30)
+        );
+        if let Some((ref expected_bloom, ref expected_display)) = reference {
+            assert_eq!(&bloom, expected_bloom, "bloom at {radiance}");
+            assert_eq!(
+                &display, expected_display,
+                "tone mapped output at {radiance}"
+            );
+        } else {
+            reference = Some((bloom, display));
+        }
+    }
+}
+
+fn assert_saturated_meter(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    c: &PostChain<ToneMapOutput>,
+    log_range: [f32; 2],
+) {
+    let bins = buffer(device, queue, &c.configured[0].resources.buffers[0]);
+    let mut expected = [0_u32; 256];
+    expected[0] = 62;
+    expected[histogram_bin(crate::bloom_policy::HALF_MAX, log_range)] = 1;
+    assert!(
+        bins.chunks_exact(4)
+            .zip(expected)
+            .all(|(actual, expected)| actual == expected.to_le_bytes())
+    );
+    let history = buffer(device, queue, c.factory().exposure_buffer(0).unwrap());
+    assert!(f32::from_le_bytes(history[..4].try_into().unwrap()).is_finite());
 }
 
 #[test]

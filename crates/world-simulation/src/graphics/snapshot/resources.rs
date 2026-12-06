@@ -136,7 +136,10 @@ fn read_buffers(world: &World, names: &BTreeSet<ComputeBufferId>) -> Buffers {
         .collect()
 }
 
-fn buffer_key(world: &World, names: &BTreeSet<ComputeBufferId>) -> Generations<ComputeBufferId> {
+fn buffer_key(
+    world: &World,
+    names: &BTreeSet<ComputeBufferId>,
+) -> Vec<(ComputeBufferId, Option<u64>)> {
     names
         .iter()
         .map(|&id| {
@@ -149,21 +152,20 @@ fn buffer_key(world: &World, names: &BTreeSet<ComputeBufferId>) -> Generations<C
 }
 
 type Buffers = BTreeMap<ComputeBufferId, WorldComputeBuffer>;
-type Generations<Id> = Vec<(Id, Option<u64>)>;
 
 #[derive(Clone, PartialEq)]
 struct ComputeKey {
-    shaders: Generations<ComputeShaderId>,
-    buffers: Generations<ComputeBufferId>,
+    shaders: Vec<(ComputeShaderId, Option<u64>)>,
+    buffers: Vec<(ComputeBufferId, Option<u64>)>,
 }
 
 #[derive(Clone)]
 pub(super) struct ResourceSections {
-    material_key: Generations<MaterialId>,
+    material_key: Vec<(MaterialId, Option<u64>)>,
     shader_revision: u64,
     selected: Materials,
     bound_buffers: BTreeSet<ComputeBufferId>,
-    buffer_key: Generations<ComputeBufferId>,
+    buffer_key: Vec<(ComputeBufferId, Option<u64>)>,
     buffers: Buffers,
     compute_key: Option<ComputeKey>,
     compute: Compute,
@@ -228,7 +230,7 @@ impl ResourceSections {
         let names: BTreeSet<_> = material_names(&frame.work)
             .chain(renderer_names.iter().copied())
             .collect();
-        let key: Generations<MaterialId> = names
+        let key: Vec<(MaterialId, Option<u64>)> = names
             .iter()
             .map(|&id| {
                 (

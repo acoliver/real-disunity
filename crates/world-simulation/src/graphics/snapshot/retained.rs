@@ -101,11 +101,10 @@ struct SceneSection<K, V> {
 }
 
 type Cameras = BTreeMap<ComponentHandle, CameraView>;
-type CameraBuffersByHandle = BTreeMap<ComponentHandle, Option<CameraBuffers>>;
 
 #[derive(Clone, PartialEq)]
 struct CameraKey {
-    handles: CameraBuffersByHandle,
+    handles: BTreeMap<ComponentHandle, Option<CameraBuffers>>,
     layout: [u64; 2],
 }
 

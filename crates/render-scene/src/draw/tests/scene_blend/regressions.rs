@@ -36,7 +36,7 @@ fn encode_linear(
     encode_retained(context, scene, renderer, pipelines, &mut gpu);
 }
 
-fn encode_retained(
+pub(super) fn encode_retained(
     context: &GpuContext,
     scene: &RenderScene,
     renderer: &mut FrameRenderer,

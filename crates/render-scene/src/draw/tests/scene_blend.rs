@@ -1,5 +1,6 @@
 mod fitted_shadows;
 mod regressions;
+mod ssr_schedule;
 
 use super::*;
 use crate::offscreen::{RgbaImage, capture_scene};

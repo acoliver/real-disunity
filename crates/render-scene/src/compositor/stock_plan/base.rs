@@ -108,3 +108,9 @@ pub(super) fn declare_blends(
     passes.push(pass);
     declaration.passes.push(feature);
 }
+
+pub(super) fn has_stock_mesh_alpha(passes: &[PassDeclaration]) -> bool {
+    passes
+        .iter()
+        .any(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
+}

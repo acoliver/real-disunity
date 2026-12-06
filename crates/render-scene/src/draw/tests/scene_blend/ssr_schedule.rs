@@ -1,0 +1,171 @@
+use super::*;
+use crate::compositor::{FrameInput, FrameRenderer, PassPlan, attachment};
+use crate::scene_metadata::EXECUTED_PASSES;
+use worldrunner_render_plan::SceneSsr;
+use worldrunner_render_post::{
+    AttachmentLoad, AttachmentView, BorrowedFeature, DrawContext, FeatureDeclaration,
+    PassDeclaration, PassSlot, PreparedFeature, ResourceRef, ToneMap,
+};
+
+fn ssr_scene(surfaces: &[Surface]) -> RenderScene {
+    let base = fixture(surfaces, false);
+    RenderScene::new(SceneParts {
+        resources: base.resources().clone(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: Some(
+            base.effects()
+                .unwrap()
+                .clone()
+                .with_ssr(SceneSsr {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .unwrap(),
+        ),
+    })
+    .unwrap()
+}
+
+fn renderer(context: &GpuContext, scene: &RenderScene) -> FrameRenderer {
+    FrameRenderer::hdr(
+        context,
+        [TARGET; 2],
+        COLOR_FORMAT,
+        1,
+        ToneMap::Reinhard,
+        scene.effects(),
+    )
+    .unwrap()
+}
+
+struct CallerAlpha;
+impl PreparedFeature for CallerAlpha {
+    fn prepare(
+        &mut self,
+        _: &mut worldrunner_render_post::PrepareContext<'_>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        Ok(())
+    }
+    fn draw(&self, context: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
+        crate::scene_metadata::record_pass(context.slot);
+    }
+}
+
+#[test]
+fn ssr_blend_caller_alpha_keeps_main_final_depth_and_late_resolve() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = ssr_scene(&[opaque(BLUE, 0)]);
+    let mut renderer = renderer(&context, &scene);
+    let color_id = ResourceRef::new("scene color");
+    let depth_id = ResourceRef::new("scene depth");
+    let color = AttachmentView::new(color_id, renderer.targets().scene().texture()).unwrap();
+    let depth = AttachmentView::new(depth_id, renderer.targets().depth().texture()).unwrap();
+    let mut opaque = PassDeclaration::new(PassSlot::Opaque);
+    opaque.color = Some(renderer.color_attachment(color_id, &color));
+    opaque.depth = Some(attachment(depth_id, &depth, true));
+    let mut alpha = PassDeclaration::new(PassSlot::TransparentAlpha);
+    let mut alpha_color = opaque.color.clone().unwrap();
+    alpha_color.load = AttachmentLoad::Load;
+    alpha.color = Some(alpha_color);
+    let mut declaration = FeatureDeclaration::new(alpha.slot);
+    declaration.passes[0].color_format = Some(color.texture().format());
+    let mut features = [BorrowedFeature {
+        declaration,
+        prepared: &mut CallerAlpha,
+    }];
+    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    renderer
+        .encode_frame(
+            context.device(),
+            &mut encoder,
+            PassPlan {
+                passes: &[opaque, alpha],
+                views: &[color, depth],
+            },
+            None,
+            &mut features,
+            FrameInput {
+                uniform: FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects())
+                    .unwrap(),
+                shadow: None,
+            },
+        )
+        .unwrap();
+    encoder.finish().submit().unwrap();
+    assert_eq!(
+        resolves_and_alpha(),
+        [
+            PassSlot::TransparentAlpha,
+            PassSlot::ScreenSpaceAfterTransparent
+        ]
+    );
+    assert!(renderer.post_water_depth().is_some());
+    assert!(
+        renderer.snapshots.as_ref().unwrap()[0]
+            .before_alpha
+            .is_none()
+    );
+}
+
+fn resolves_and_alpha() -> Vec<PassSlot> {
+    EXECUTED_PASSES.with_borrow_mut(|passes| {
+        std::mem::take(passes)
+            .into_iter()
+            .filter(|slot| {
+                matches!(
+                    slot,
+                    PassSlot::ReflectionResolve
+                        | PassSlot::ScreenSpaceAfterTransparent
+                        | PassSlot::TransparentAlpha
+                )
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn ssr_blend_removing_last_and_adding_first_switches_schedule_without_rebuilding_pipelines() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = ssr_scene(&[opaque(BLUE, 0), blend(RED, 1_000, SceneBlendKind::Straight)]);
+    let mut renderer = renderer(&context, &scene);
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    let pane = gpu
+        .instance_handles()
+        .find(|&handle| gpu.instance(handle).unwrap().0.material() == MaterialHandle::from_raw(1))
+        .unwrap();
+    let object = gpu.instance(pane).unwrap().0;
+    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
+    let mut render = |gpu: &mut SceneGpu| {
+        super::regressions::encode_retained(&context, &scene, &mut renderer, &pipelines, gpu);
+        let stats = renderer
+            .ssao
+            .as_ref()
+            .unwrap()
+            .geometry
+            .forward
+            .as_ref()
+            .unwrap()
+            .0
+            .object_runtime_stats();
+        let ssr = renderer.ssr.as_ref().unwrap().test_resolve_pipeline();
+        (resolves_and_alpha(), (stats.pipelines_built, ssr))
+    };
+    let (early, builds) = render(&mut gpu);
+    assert_eq!(
+        early,
+        [PassSlot::ReflectionResolve, PassSlot::TransparentAlpha]
+    );
+    gpu.remove_instance(pane).unwrap();
+    assert_eq!(
+        render(&mut gpu),
+        (vec![PassSlot::ScreenSpaceAfterTransparent], builds.clone())
+    );
+    gpu.add_instance(object, true).unwrap();
+    assert_eq!(render(&mut gpu), (early, builds));
+}

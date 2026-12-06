@@ -288,12 +288,18 @@ impl Ssr {
             .1 = group;
         Ok(replacement)
     }
+    #[cfg(test)]
+    pub(crate) fn test_resolve_pipeline(&self) -> wgpu::RenderPipeline {
+        self.resolve.clone()
+    }
+
     pub fn feature<'a>(
         &'a self,
         frame: &FrameUniform,
         plan: PassPlan<'_>,
         config: FrameConfig,
         mut water: Option<water::Inputs>,
+        before_alpha: bool,
     ) -> Result<ReflectionFeature<'a>, FrameError> {
         let PassPlan { passes, views } = plan;
         let color = crate::water::planning::opaque_source(passes, views, config, false)?.clone();
@@ -306,9 +312,7 @@ impl Ssr {
             water,
             frame: *frame,
             color,
-            before_alpha: passes
-                .iter()
-                .any(|pass| pass.slot == PassSlot::TransparentAlpha),
+            before_alpha,
             groups: Vec::new(),
         })
     }
@@ -594,6 +598,8 @@ impl PreparedFeature for ReflectionFeature<'_> {
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
     ) {
+        #[cfg(test)]
+        crate::scene_metadata::record_pass(context.slot);
         let (pipeline, index) = match context.slot {
             PassSlot::ReflectionTrace => (
                 if self.water.is_some() {

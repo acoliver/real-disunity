@@ -317,6 +317,7 @@ fn derive<'s>(
                 },
                 environment.config,
                 water,
+                super::base::has_stock_mesh_alpha(authored.passes),
             )
         })
         .transpose()?;
@@ -458,6 +459,7 @@ fn executors<'s>(
                     },
                     environment.config,
                     water,
+                    super::base::has_stock_mesh_alpha(&schedule.passes),
                 )
             })
             .transpose()?,

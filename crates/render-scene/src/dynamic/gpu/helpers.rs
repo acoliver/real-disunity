@@ -12,33 +12,42 @@ pub(crate) struct OverlayPipelines<'a> {
     pub ordinary: &'a wgpu::RenderPipeline,
     pub depth: Option<&'a wgpu::RenderPipeline>,
     pub stream: Option<&'a wgpu::RenderPipeline>,
+    pub blur: Option<(&'a wgpu::RenderPipeline, &'a wgpu::BindGroup)>,
 }
 
 impl DynamicGpu {
-    pub(crate) fn overlay_batches(
-        &self,
-    ) -> impl Iterator<Item = (Range<usize>, Option<UiBlur>)> + '_ {
-        self.draws
-            .chunk_by(|a, b| {
-                matches!(
-                    (a.back_buffer, b.back_buffer),
-                    (None, None) | (Some(_), Some(UiDrawKind::BackBufferSlice))
-                )
-            })
-            .scan(0, |start, batch| {
-                let range = *start..*start + batch.len();
-                *start = range.end;
-                let filter = match batch[0].back_buffer {
-                    None => None,
-                    Some(UiDrawKind::BackBuffer(filter)) => Some(filter),
-                    _ => unreachable!("validated back-buffer sequence"),
-                };
-                Some((range, filter))
-            })
+    pub(crate) fn overlay_filters(&self) -> impl Iterator<Item = UiBlur> + '_ {
+        self.draws.iter().filter_map(|draw| match draw.back_buffer {
+            Some(UiDrawKind::BackBuffer(filter)) => Some(filter),
+            _ => None,
+        })
     }
 
-    pub(crate) fn overlay_range(&self) -> Range<usize> {
-        0..self.draws.len()
+    /// A pass ends at the next blur that needs a new capture. Ordinary draws can follow a
+    /// blur in the same pass, and a fully clipped draw cannot invalidate its capture.
+    pub(crate) fn overlay_passes(
+        &self,
+        viewport: [u32; 2],
+    ) -> impl Iterator<Item = (Range<usize>, Option<UiBlur>)> + '_ {
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            let mut end = start;
+            let mut filter = None;
+            let mut has_draws = false;
+            while let Some(draw) = self.draws.get(end) {
+                if let Some(UiDrawKind::BackBuffer(next)) = draw.back_buffer {
+                    if has_draws || filter.is_some_and(|current| current != next) {
+                        break;
+                    }
+                    filter = Some(next);
+                }
+                has_draws = has_draws || super::scissor_rect(draw.clip_rect, viewport).is_some();
+                end += 1;
+            }
+            let range = start..end;
+            start = end;
+            (!range.is_empty()).then_some((range, filter))
+        })
     }
 
     /// Records visible draws in painter order, including depth-tested annotations and streams.
@@ -94,7 +103,12 @@ fn record_overlay_item(
     let effective_scissor = set_scissor(pass, draw.clip_rect, viewport)?;
     #[cfg(not(all(feature = "test-support", any(test, target_os = "linux"))))]
     set_scissor(pass, draw.clip_rect, viewport)?;
-    let selected_pipeline = if draw.stream_slot.is_some() {
+    let blur = draw
+        .back_buffer
+        .map(|_| pipelines.blur.expect("prepared blur capture"));
+    let selected_pipeline = if let Some((pipeline, _)) = blur {
+        pipeline
+    } else if draw.stream_slot.is_some() {
         pipelines.stream.expect("prepared stream pipeline")
     } else if draw.depth_test {
         pipelines
@@ -107,6 +121,9 @@ fn record_overlay_item(
     if let Some(slot) = draw.stream_slot {
         pass.set_bind_group(3, &stream_slots[slot].group, &[]);
     } else {
+        if let Some((_, group)) = blur {
+            pass.set_bind_group(3, group, &[]);
+        }
         let material = draw
             .material
             .as_ref()

@@ -61,11 +61,10 @@ pub(super) fn extract_mesh_objects_in(
         let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
             continue;
         };
-        let shown = renderer.shows() && renderer.shadow_casting_mode != SHADOWS_ONLY;
-        let Some(mesh) = world
-            .renderer_mesh(component.object, renderer)
-            .filter(|_| shown)
-        else {
+        if !renderer.shows() || renderer.shadow_casting_mode == SHADOWS_ONLY {
+            continue;
+        }
+        let Some(mesh) = world.renderer_mesh(component.object, renderer) else {
             continue;
         };
         let Some(placement) = placements.mesh(world, component.object, renderer)? else {

@@ -17,6 +17,23 @@ pub struct DisunityTransform {
     pub sz: f32,
 }
 
+impl From<worldrunner_world_simulation::LocalTransform> for DisunityTransform {
+    fn from(v: worldrunner_world_simulation::LocalTransform) -> Self {
+        Self {
+            x: v.translation.x,
+            y: v.translation.y,
+            z: v.translation.z,
+            qx: v.rotation.x,
+            qy: v.rotation.y,
+            qz: v.rotation.z,
+            qw: v.rotation.w,
+            sx: v.scale.x,
+            sy: v.scale.y,
+            sz: v.scale.z,
+        }
+    }
+}
+
 /// # Safety
 /// `output` is writable for one transform record.
 #[unsafe(no_mangle)]
@@ -33,20 +50,7 @@ pub unsafe extern "C" fn disunity_transform_read(
             .native
             .local_transform(s.object(object)?)
             .map_err(crate::errors::AbiError::from)?;
-        unsafe {
-            *output = DisunityTransform {
-                x: v.translation.x,
-                y: v.translation.y,
-                z: v.translation.z,
-                qx: v.rotation.x,
-                qy: v.rotation.y,
-                qz: v.rotation.z,
-                qw: v.rotation.w,
-                sx: v.scale.x,
-                sy: v.scale.y,
-                sz: v.scale.z,
-            }
-        };
+        unsafe { *output = v.into() };
         Ok(())
     })
 }

@@ -220,6 +220,27 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_ui_rect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_ui_rect(ulong world, ulong @object, uint width, uint height, DisunityRect* output);
         /// <summary>
+        ///  Reads the draw rank of the canvas's root. Inactive canvases have rank -1.
+        ///  # Safety
+        ///  Output is writable for one integer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_canvas_render_order", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_canvas_render_order(ulong world, ulong handle, int* output);
+        /// <summary>
+        ///  Reads the native layout pose of a root camera canvas. Zero scale means no camera plane.
+        ///  # Safety
+        ///  Output is writable for one transform record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_ui_camera_canvas_pose", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_ui_camera_canvas_pose(ulong world, ulong @object, uint width, uint height, DisunityTransform* output);
+        /// <summary>
+        ///  Reads the layout matrix for a rectangle on an active camera canvas. A zero matrix means absent.
+        ///  # Safety
+        ///  Output is writable for one matrix record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_ui_camera_rect_matrix", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_ui_camera_rect_matrix(ulong world, ulong @object, uint width, uint height, DisunityMatrix* output);
+        /// <summary>
         ///  # Safety
         ///  `output` is writable for one transform record.
         /// </summary>
@@ -718,28 +739,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shader_source_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shader_source_write(ulong world, ulong shader, byte* file, uint length, long path_id);
-        /// <summary>
-        ///  Reads a shader. With null `text` only `info` is filled in, to size the text; otherwise the
-        ///  capacity in `info` must hold the name and then the file, which are written to `text`.
-        ///
-        ///  # Safety
-        ///  `info` is readable and writable for one record; `text` is writable for the capacity `info`
-        ///  states, or null.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_shader_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_shader_read(ulong world, ulong shader, DisunityShaderInfo* info, byte* text);
-        /// <summary>
-        ///  Removes a shader. Materials that name it keep the stale id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_shader_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_shader_destroy(ulong world, ulong shader);
-        /// <summary>
-        ///  Creates a material of a live shader and writes its id.
-        ///
-        ///  # Safety
-        ///  `output` is writable for one id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_create(ulong world, ulong shader, ulong* output);
     }
 }

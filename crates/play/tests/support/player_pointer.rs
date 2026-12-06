@@ -24,6 +24,7 @@ pub fn run(root: &Path) {
         .arg(format!("40:{}", down.display()))
         .arg("--capture")
         .arg(format!("58:{}", after.display()))
+        .args(["--move", "37", "85", "699"])
         .args(["--click", "40", "1079", "12", "--click", "55", "85", "699"])
         .output()
         .unwrap();
@@ -39,7 +40,7 @@ pub fn run(root: &Path) {
     let expected: Vec<_> = (0..61)
         .map(|frame| {
             let (x, y) = match frame {
-                0..40 => (0, 0),
+                0..37 => (0, 0),
                 40..55 => (1079, 708),
                 _ => (85, 21),
             };
@@ -52,7 +53,7 @@ pub fn run(root: &Path) {
         })
         .collect();
     assert_eq!(observations, expected, "{stderr}\n{stdout}");
-    for frame in [40, 41, 55, 56] {
+    for frame in [37, 40, 41, 55, 56] {
         println!("[player-pointer] {}", observations[frame]);
     }
 }

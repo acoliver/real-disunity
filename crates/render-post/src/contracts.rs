@@ -12,6 +12,8 @@ mod async_readback;
 mod bindings;
 mod samplers;
 pub use samplers::{CheckedSampler, SamplerBinding};
+#[cfg(test)]
+mod binding_cost_tests;
 mod buffer_bindings;
 mod buffer_scopes;
 mod buffers;

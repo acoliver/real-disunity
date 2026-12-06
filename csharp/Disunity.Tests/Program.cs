@@ -28,6 +28,14 @@ if (args is ["graphics-snapshot-sections"])
     return;
 }
 
+if (args is [var perfLibrary, "rect-dimension-queue" or "rect-matrix"])
+{
+    DisunityHost.ConfigureNativeLibrary(perfLibrary);
+    if (args[1] == "rect-dimension-queue") RectDimensionQueueTests.Run();
+    else RectMatrixReadTests.Run();
+    return;
+}
+
 var assembly = typeof(DisunityHost).Assembly;
 Type AbiType(string name) => assembly.GetType($"Disunity.Native.{name}", throwOnError: true)!;
 var bindings = AbiType("NativeBindings");
@@ -146,6 +154,8 @@ CheckImport("disunity_physics_material_write", u64, u64, AbiType("DisunityPhysic
 CheckImport("disunity_shared_material_read", u64, u64, u64.MakePointerType());
 CheckImport("disunity_shared_material_write", u64, u64, u64);
 CheckImport("disunity_font_register", u64, bytes, u32, u64.MakePointerType());
+CheckImport("disunity_ui_camera_canvas_pose", u64, u64, u32, u32, AbiType("DisunityTransform").MakePointerType());
+CheckImport("disunity_ui_camera_rect_matrix", u64, u64, u32, u32, AbiType("DisunityMatrix").MakePointerType());
 CheckImport("disunity_ui_create", u64, u64, u32, u64, u64.MakePointerType());
 CheckImport("disunity_rect_write", u64, u64, AbiType("DisunityRect").MakePointerType());
 CheckImport("disunity_rect_read", u64, u64, AbiType("DisunityRect").MakePointerType());
@@ -165,6 +175,7 @@ CheckImport("disunity_tilemap_set_tile_shape", u64, u64, u32, f32.MakePointerTyp
 CheckImport("disunity_tilemap_set_cells", u64, u64, AbiType("DisunityTileCell").MakePointerType(), u32);
 CheckImport("disunity_tilemap_lighting_write", u64, u64, u32);
 CheckImport("disunity_tilemap_lighting_read", u64, u64, u32.MakePointerType());
+CheckImport("disunity_canvas_render_order", u64, u64, typeof(int).MakePointerType());
 CheckImport("disunity_canvas_read", u64, u64, AbiType("DisunityCanvas").MakePointerType());
 CheckImport("disunity_text_write", u64, u64, f32, bytes, u32);
 CheckImport("disunity_text_read", u64, u64, bytes, u32, u32.MakePointerType(), f32.MakePointerType());
@@ -224,6 +235,7 @@ CheckImport("disunity_sorting_group_write", u64, u64, AbiType("DisunitySortingGr
 CheckImport("disunity_mesh_filter_create", u64, u64, u64.MakePointerType());
 CheckImport("disunity_mesh_filter_read", u64, u64, u64.MakePointerType());
 CheckImport("disunity_mesh_filter_write", u64, u64, u64);
+CheckImport("disunity_canvas_renderer_depths", u64, u64, typeof(int).MakePointerType(), typeof(int).MakePointerType());
 CheckImport("disunity_canvas_renderer_inherited_alpha", u64, u64, f32.MakePointerType());
 CheckImport("disunity_camera_matrix_read", u64, u64, u32, f32.MakePointerType(), u32.MakePointerType());
 CheckImport("disunity_camera_matrix_write", u64, u64, u32, f32.MakePointerType());
@@ -414,6 +426,12 @@ if (args is ["player-scene-sprites", var nativeLibrary])
     PlayerSceneSpriteTests.Run();
     return;
 }
+if (args is [var library, "canvas-raycast-inputs"])
+{
+    DisunityHost.ConfigureNativeLibrary(library);
+    CanvasRaycastInputTests.Run();
+    return;
+}
 if (args.Length != 1 && args is not [_, "brg-split-visibility" or "camera-registry" or "render-object-roster"])
     throw new ArgumentException("explicit native library path required");
 DisunityHost.ConfigureNativeLibrary(args[0]);
@@ -459,6 +477,8 @@ RectTransformMemberTests.Run();
 RectDimensionMessageTests.Run();
 RectDimensionCloneTests.Run();
 RectDimensionDeliveryTests.Run();
+RectDimensionQueueTests.Run();
+RectMatrixReadTests.Run();
 HierarchyMessageTests.Run();
 RectLayoutPositionTests.Run();
 DestroyedRectTests.Run();
@@ -623,6 +643,7 @@ CanvasGroupTests.Run();
 BehaviourTypeTests.Run();
 AdaptivePerformanceTests.Run();
 CanvasRendererTests.Run();
+CanvasRaycastInputTests.Run();
 CanvasRendererGraphicsTests.Run();
 SpriteMaterialTests.Run();
 SpriteDrawModeTests.Run();

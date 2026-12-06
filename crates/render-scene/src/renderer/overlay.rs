@@ -89,12 +89,12 @@ fn build_overlay(
         immediate_size: 0,
     });
     let vertices = crate::geometry::vertex_attributes();
-    let instances = crate::geometry::instance_attributes();
+    let instances = crate::geometry::draw_instance_attributes();
     let buffers = super::vertex_buffers(&vertices, &instances);
     let tint = [wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
-        shader_location: 9,
+        shader_location: crate::geometry::UNLIT_TINT_LOCATION,
     }];
     let buffers = super::unlit::alpha_buffers(&buffers, &tint);
     let corners = [wgpu::VertexAttribute {

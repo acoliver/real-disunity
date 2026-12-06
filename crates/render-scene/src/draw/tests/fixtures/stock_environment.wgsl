@@ -143,7 +143,7 @@ fn vs_main(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
 }
 
 struct InstanceTint {
-    @location(9) tint: vec4<f32>,
+    @location(13) tint: vec4<f32>,
 }
 
 @vertex

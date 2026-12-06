@@ -73,6 +73,7 @@ struct InstanceInput {
     @location(5) model_column_2: vec4<f32>,
     @location(6) model_column_3: vec4<f32>,
     @location(10) tint: vec4<f32>,
+    @location(9) foliage_shape: vec3<f32>,
 }
 
 // Draw the authored geometry unturned. Crossed quads land here too: they earn
@@ -286,7 +287,7 @@ fn material_vertex_pass(vertex: VertexInput, instance: InstanceInput, relief: bo
 }
 
 struct InstanceTint {
-    @location(9) tint: vec4<f32>,
+    @location(13) tint: vec4<f32>,
 }
 
 @vertex

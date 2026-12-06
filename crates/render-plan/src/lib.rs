@@ -139,7 +139,6 @@ pub use scene::SceneFadeDirection;
 pub use scene::SceneFadeQuantization;
 pub use scene::SceneFadeReference;
 pub use scene::SceneFoldSampling;
-pub use scene::SceneFoliageWind;
 pub use scene::SceneImpostor;
 pub use scene::SceneImpostorChannels;
 pub use scene::SceneImpostorLayout;
@@ -157,6 +156,7 @@ pub use scene::SceneWindArc;
 pub use scene::SceneWindBand;
 pub use scene::SceneWindPhase;
 pub use scene::threshold_texels;
+pub use scene::{SceneFoliageWind, SceneFoliageWindShape};
 
 pub use scene::SceneWaterEnvironment;
 pub use scene::SceneWaterFlowCoordinates;

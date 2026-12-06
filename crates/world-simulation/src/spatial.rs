@@ -9,7 +9,8 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashMap;
 
 use glam::{Mat4, Vec3};
 
@@ -65,12 +66,12 @@ impl Shape {
 pub(crate) struct SpatialIndex {
     cell_size: f32,
     cells: HashMap<Cell, Vec<Entry>>,
-    placed: HashMap<ObjectHandle, (Cell, usize)>,
-    parents: HashMap<ObjectHandle, ObjectHandle>,
-    children: HashMap<ObjectHandle, HashSet<ObjectHandle>>,
+    placed: FxHashMap<ObjectHandle, (Cell, usize)>,
+    parents: FxHashMap<ObjectHandle, ObjectHandle>,
+    children: FxHashMap<ObjectHandle, FxHashSet<ObjectHandle>>,
     /// Objects whose indexed position may differ from the grid. None of them is in the grid.
     /// An object here implies its descendants are here too.
-    dirty: HashSet<ObjectHandle>,
+    dirty: FxHashSet<ObjectHandle>,
 }
 
 impl SpatialIndex {
@@ -78,10 +79,10 @@ impl SpatialIndex {
         Self {
             cell_size,
             cells: HashMap::new(),
-            placed: HashMap::new(),
-            parents: HashMap::new(),
-            children: HashMap::new(),
-            dirty: HashSet::new(),
+            placed: FxHashMap::default(),
+            parents: FxHashMap::default(),
+            children: FxHashMap::default(),
+            dirty: FxHashSet::default(),
         }
     }
 

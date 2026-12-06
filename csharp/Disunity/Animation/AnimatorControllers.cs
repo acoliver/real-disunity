@@ -5,14 +5,56 @@ namespace UnityEngine;
 public class RuntimeAnimatorController : Object
 {
     public virtual AnimationClip[] animationClips => [];
-    internal virtual AnimatorControllerParameter[] ParameterDefinitions => [];
+    internal virtual ParameterTable Parameters => ParameterTable.Empty;
 }
 
 /// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.</summary>
 internal sealed class PlannedAnimatorController(AnimationClip[] clips, AnimatorControllerParameter[] definitions) : RuntimeAnimatorController
 {
     public override AnimationClip[] animationClips => (AnimationClip[])clips.Clone();
-    internal override AnimatorControllerParameter[] ParameterDefinitions => definitions;
+    internal override ParameterTable Parameters { get; } = new(definitions);
+}
+
+internal sealed class ParameterTable
+{
+    internal static readonly ParameterTable Empty = new([]);
+
+    private readonly AnimatorControllerParameter[] _definitions;
+    private readonly Dictionary<int, int> _byHash;
+    private readonly Dictionary<string, int> _byName;
+    private readonly Dictionary<(int FirstSlot, AnimatorControllerParameterType Type, bool ByName), int>? _otherTypes;
+
+    internal ParameterTable(AnimatorControllerParameter[] definitions)
+    {
+        _definitions = definitions;
+        _byHash = new(definitions.Length);
+        _byName = new(definitions.Length, StringComparer.Ordinal);
+        for (int slot = 0; slot < definitions.Length; slot++)
+        {
+            var definition = definitions[slot];
+            int firstHash = _byHash.TryAdd(definition.nameHash, slot) ? slot : _byHash[definition.nameHash];
+            int firstName = _byName.TryAdd(definition.name, slot) ? slot : _byName[definition.name];
+            // The first slot of each type wins, even if a different type has the same name or hash.
+            if (definition.type != definitions[firstHash].type)
+                (_otherTypes ??= new()).TryAdd((firstHash, definition.type, false), slot);
+            if (definition.type != definitions[firstName].type)
+                (_otherTypes ??= new()).TryAdd((firstName, definition.type, true), slot);
+        }
+    }
+
+    internal ReadOnlySpan<AnimatorControllerParameter> Definitions => _definitions;
+
+    internal int FindSlot<TKey>(TKey key, AnimatorControllerParameterType type)
+    {
+        int first = key switch
+        {
+            int hash => _byHash.GetValueOrDefault(hash, -1),
+            string name => _byName.GetValueOrDefault(name, -1),
+            _ => -1,
+        };
+        if (first < 0 || _definitions[first].type == type) return first;
+        return _otherTypes?.GetValueOrDefault((first, type, key is string), -1) ?? -1;
+    }
 }
 
 /// <summary>An original clip and the clip that replaces it, as the older <c>clips</c> property reports them.</summary>
@@ -85,7 +127,7 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
         foreach (var pair in overrides) this[pair.Key] = pair.Value;
     }
 
-    internal override AnimatorControllerParameter[] ParameterDefinitions => runtimeAnimatorController?.ParameterDefinitions ?? [];
+    internal override ParameterTable Parameters => runtimeAnimatorController?.Parameters ?? ParameterTable.Empty;
 
     private AnimationClip[] Originals() => runtimeAnimatorController?.animationClips ?? [];
     private AnimationClip? Replacement(AnimationClip original) => _overrides.GetValueOrDefault(original);

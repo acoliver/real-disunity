@@ -812,7 +812,8 @@ Each batch draw carries its split visibility mask and flags along with its layer
   `AddComponent<Animator>` attaches an animator whose `enabled` flag lives in the world and whose other settings and `runtimeAnimatorController` are managed state, kept by `Instantiate`.
   Layer, state, current clip and transition queries return empty or default values, and state commands such as `Play` are ignored with a warning while `logWarnings` is set.
   `parameters` and `GetParameter` return copies of the controller's parameter definitions, in controller order.
-  Each animator initializes its own Float, Int, Bool and Trigger values from the controller's defaults when the controller changes.
+  Each animator initializes its own Float, Int, Bool and Trigger values from the controller's defaults when the controller or its override base changes.
+  Animators using the same controller definitions share an index for parameter names and hashes.
   Getters and setters for Float, Int and Bool and the trigger set and reset commands accept names or signed hash IDs. A missing or mismatched parameter is ignored and logs a warning while `logWarnings` is set. The damped `SetFloat` overloads remain unsupported.
   `StringToHash` and the plain settings (`speed`, `cullingMode`, `updateMode`, `applyRootMotion` and the like) work.
   `Update`, `Rebind`, `StartPlayback`, `StartRecording`, `MatchTarget`, the IK members (`SetIKPosition`, `SetLookAtWeight` and the rest) and `SetBoneLocalRotation` throw `NotSupportedException`.

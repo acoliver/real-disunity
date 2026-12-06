@@ -7,7 +7,7 @@ namespace UnityEngine;
 public partial class Animator
 {
     private RuntimeAnimatorController? _controller;
-    private AnimatorControllerParameter[] _definitions = [];
+    private ParameterTable _parameterTable = ParameterTable.Empty;
     // One slot per definition: integers directly, floats by bit representation, bools and triggers as 0 or 1.
     private int[] _parameterValues = [];
 
@@ -18,13 +18,22 @@ public partial class Animator
         {
             if (ReferenceEquals(_controller, value)) return;
             _controller = value;
-            ResetParameters(value?.ParameterDefinitions ?? []);
+            ResetParameters(value?.Parameters ?? ParameterTable.Empty);
         }
     }
 
-    public int parameterCount => Definitions.Length;
-    public AnimatorControllerParameter[] parameters => Definitions.Select(p => p.Copy()).ToArray();
-    public AnimatorControllerParameter GetParameter(int index) => Definitions[index].Copy();
+    public int parameterCount => CurrentParameterTable.Definitions.Length;
+    public AnimatorControllerParameter[] parameters
+    {
+        get
+        {
+            var definitions = CurrentParameterTable.Definitions;
+            var copies = new AnimatorControllerParameter[definitions.Length];
+            for (int i = 0; i < copies.Length; i++) copies[i] = definitions[i].Copy();
+            return copies;
+        }
+    }
+    public AnimatorControllerParameter GetParameter(int index) => CurrentParameterTable.Definitions[index].Copy();
 
     public float GetFloat(string name) => BitConverter.Int32BitsToSingle(ReadParameter(name, Float));
     public float GetFloat(int id) => BitConverter.Int32BitsToSingle(ReadParameter(id, Float));
@@ -44,20 +53,24 @@ public partial class Animator
     public void ResetTrigger(string name) => WriteParameter(name, Trigger, 0);
     public void ResetTrigger(int id) => WriteParameter(id, Trigger, 0);
 
-    private AnimatorControllerParameter[] Definitions
+    internal ParameterTable CurrentParameterTable
     {
         get
         {
-            // An override can change its base after being assigned to the Animator.
-            var definitions = _controller?.ParameterDefinitions ?? [];
-            if (!ReferenceEquals(_definitions, definitions)) ResetParameters(definitions);
-            return _definitions;
+            // Only an override can change its parameter table without a controller assignment.
+            if (_controller is AnimatorOverrideController controller)
+            {
+                var table = controller.Parameters;
+                if (!ReferenceEquals(_parameterTable, table)) ResetParameters(table);
+            }
+            return _parameterTable;
         }
     }
 
-    private void ResetParameters(AnimatorControllerParameter[] definitions)
+    private void ResetParameters(ParameterTable table)
     {
-        _definitions = definitions;
+        _parameterTable = table;
+        var definitions = table.Definitions;
         _parameterValues = definitions.Length == 0 ? [] : new int[definitions.Length];
         for (int i = 0; i < definitions.Length; i++)
         {
@@ -85,18 +98,8 @@ public partial class Animator
 
     private int FindParameter<TKey>(TKey key, AnimatorControllerParameterType type, string command)
     {
-        var definitions = Definitions;
-        for (int i = 0; i < definitions.Length; i++)
-        {
-            var parameter = definitions[i];
-            bool matches = key switch
-            {
-                int id => id == parameter.nameHash,
-                string name => name == parameter.name,
-                _ => false,
-            };
-            if (matches && parameter.type == type) return i;
-        }
+        int index = CurrentParameterTable.FindSlot(key, type);
+        if (index >= 0) return index;
         if (logWarnings) Debug.LogWarning($"Animator.{command}({key}) was ignored: no parameter of type {type} matches", this);
         return -1;
     }

@@ -156,7 +156,8 @@ internal static class PlayerAnimatorTests
     {
         var failures = new List<Exception>();
         foreach (Action test in new Action[] { ListsParameterCopies, ParameterValuesRoundTrip, AnimatorsHaveIndependentDefaults,
-                     TriggerCommandsAreAccepted, InvalidParameterCommandsWarn, ControllerChangesResetValues, OverridesExposeBaseParameters })
+                     TriggerCommandsAreAccepted, InvalidParameterCommandsWarn, ControllerChangesResetValues, OverridesExposeBaseParameters,
+                     AnimatorsReuseTheirControllersParameterTable, LargeParameterTableRoundTrips, DuplicateKeysKeepFirstMatchingType })
         {
             try { test(); Console.WriteLine($"PASS: {test.Method.Name}"); }
             catch (Exception error) { failures.Add(new InvalidOperationException(test.Method.Name, error)); }
@@ -278,5 +279,78 @@ internal static class PlayerAnimatorTests
         Expect.Equal(-7, animator.GetInteger("Stride"), "the base default is used through the override");
         animator.SetInteger("Stride", 42);
         Expect.Equal(42, animator.GetInteger("Stride"), "override uses the animator's current values");
+    }
+
+    private static void AnimatorsReuseTheirControllersParameterTable()
+    {
+        var direct = WithController();
+        var first = WithController("controllers/nets");
+        var second = WithController("controllers/nets");
+        var table = direct.CurrentParameterTable;
+        Expect.That(table is not null, "the planned controller supplies an indexed parameter table");
+        Expect.That(ReferenceEquals(table, first.CurrentParameterTable) && ReferenceEquals(table, second.CurrentParameterTable),
+            "the direct and both overridden animators use the same table");
+        first.SetInteger("Stride", 42);
+        Expect.Equal(42, first.GetInteger(Animator.StringToHash("Stride")), "shared index still selects the animator's own value");
+        Expect.Equal(-7, second.GetInteger("Stride"), "the other animator's value stays independent");
+        Expect.That(ReferenceEquals(table, first.CurrentParameterTable), "reads and writes reuse the same table");
+
+        var replacement = WithController("controllers/gappy");
+        ((AnimatorOverrideController)first.runtimeAnimatorController!).runtimeAnimatorController = replacement.runtimeAnimatorController;
+        Expect.Equal(21, first.GetInteger("Stride"), "a base change resets live values on the next lookup");
+        Expect.That(ReferenceEquals(replacement.CurrentParameterTable, first.CurrentParameterTable)
+            && !ReferenceEquals(table, first.CurrentParameterTable), "a base change adopts the replacement's table");
+        Expect.That(ReferenceEquals(table, direct.CurrentParameterTable), "the old base retains its own table");
+    }
+
+    private static void LargeParameterTableRoundTrips()
+    {
+        var definitions = Enumerable.Range(0, 200)
+            .Select(i => new AnimatorControllerParameter($"Parameter{i}", 1000 + i, AnimatorControllerParameterType.Int) { defaultInt = i })
+            .ToArray();
+        var animator = new Animator { runtimeAnimatorController = new PlannedAnimatorController([], definitions) };
+        Expect.Equal(200, animator.parameterCount, "all slots are present");
+        foreach (var definition in definitions)
+        {
+            Expect.Equal(definition.defaultInt, animator.GetInteger(definition.nameHash), $"authored default for {definition.name}");
+            animator.SetInteger(definition.name, 200 + definition.defaultInt);
+        }
+        foreach (var definition in definitions)
+        {
+            Expect.Equal(200 + definition.defaultInt, animator.GetInteger(definition.nameHash), $"write by name for {definition.name}");
+            animator.SetInteger(definition.nameHash, 400 + definition.defaultInt);
+        }
+        foreach (var definition in definitions)
+            Expect.Equal(400 + definition.defaultInt, animator.GetInteger(definition.name), $"write by hash for {definition.name}");
+
+        var warnings = AnimationTests.Warnings(() =>
+        {
+            animator.SetFloat(1199, 1.5f);
+            Expect.Equal(0f, animator.GetFloat("Parameter199"), "wrong type reads zero on the last slot");
+            Expect.Equal(0, animator.GetInteger("parameter199"), "names use ordinal case-sensitive matching");
+            Expect.Equal(0, animator.GetInteger(null!), "a null name is a missing key");
+        });
+        Expect.Sequence(new[] { "Animator.SetFloat(1199) was ignored: no parameter of type Float matches",
+            "Animator.GetFloat(Parameter199) was ignored: no parameter of type Float matches",
+            "Animator.GetInteger(parameter199) was ignored: no parameter of type Int matches",
+            "Animator.GetInteger() was ignored: no parameter of type Int matches" }, warnings, "invalid lookup warnings");
+        Expect.Equal(599, animator.GetInteger(1199), "mismatched write leaves the last slot unchanged");
+    }
+
+    private static void DuplicateKeysKeepFirstMatchingType()
+    {
+        var animator = new Animator
+        {
+            runtimeAnimatorController = new PlannedAnimatorController([], [
+                new("Speed", 7, AnimatorControllerParameterType.Int) { defaultInt = 11 },
+                new("Speed", 7, AnimatorControllerParameterType.Int) { defaultInt = 22 },
+                new("Speed", 8, AnimatorControllerParameterType.Float) { defaultFloat = 0.5f },
+                new("Rate", 7, AnimatorControllerParameterType.Float) { defaultFloat = 0.75f },
+            ]),
+        };
+        Expect.Equal(11, animator.GetInteger("Speed"), "duplicate names select the first matching slot");
+        Expect.Equal(11, animator.GetInteger(7), "duplicate hashes select the first matching slot");
+        Expect.Equal(0.5f, animator.GetFloat("Speed"), "name lookup skips earlier slots of the wrong type");
+        Expect.Equal(0.75f, animator.GetFloat(7), "hash lookup skips earlier slots of the wrong type");
     }
 }

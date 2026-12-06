@@ -28,11 +28,15 @@ pub(in crate::draw) fn caster_placement(
         return None;
     }
     let mesh = &meshes[key.1];
-    let materials = caster_materials(mesh, key.2, eligible);
-    if materials.is_empty() {
-        return None;
-    }
-    let shape = BatchShape::with_materials(mesh, instances, materials);
+    let shape = if placement::drawn_materials(mesh, key.2).all(eligible) {
+        BatchShape::new(mesh, instances, key.2)
+    } else {
+        let materials = caster_materials(mesh, key.2, eligible);
+        if materials.is_empty() {
+            return None;
+        }
+        BatchShape::with_materials(mesh, instances, materials)
+    };
     let mut boxes = vec![[Vec3::ZERO; 2]; shape.reliefs().len()];
     shape.fill(mesh, instances, &object, &mut boxes);
     Some(super::super::caster_edits::CasterBounds {

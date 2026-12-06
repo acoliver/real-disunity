@@ -46,7 +46,9 @@ Gaussian bloom uses half-float intermediates, which can still overflow with larg
 The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.
 Reflections use depth captured before mesh alpha; the post-water depth available to later consumers includes opt-in mesh depth writes.
 Blends use material ambient occlusion and compute shadow receiver gradients at their own surface.
+The shadow fit uses whole-mesh bounds, so a non-casting blended slot can widen the fit of a mesh with other shadow-casting slots.
 Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.
+Skinned blended meshes sort by their bind-pose bounds.
 Intersecting meshes and triangles within one mesh are not sorted individually.
 Blends test against the scene depth, do not enter the depth/normal prepass, and default to no forward depth write and no casting shadows.
 Set `SceneBlend::depth_write` or `SceneBlend::cast_shadows` to opt in; shadow casting uses solid geometric coverage and also requires an object that casts shadows.

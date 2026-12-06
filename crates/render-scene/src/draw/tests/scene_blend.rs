@@ -1,3 +1,4 @@
+mod caster_invalidation;
 mod fitted_shadows;
 mod regressions;
 mod ssr_schedule;

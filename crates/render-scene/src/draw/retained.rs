@@ -200,15 +200,11 @@ impl SceneGpu {
         self.validate_relief_placement(object)?;
         let before = self.caster_bounds(handle);
         self.instances.set_object(handle, object)?;
-        if old != object {
+        if old.lod_distance_scale_millionths() != object.lod_distance_scale_millionths() {
+            self.casters.global();
+        } else if old != object {
             let after = self.caster_bounds(handle);
-            if (before.is_some() || after.is_some())
-                && old.lod_distance_scale_millionths() != object.lod_distance_scale_millionths()
-            {
-                self.casters.global();
-            } else {
-                self.record_caster_change(before, after);
-            }
+            self.record_caster_change(before, after);
         }
         Ok(())
     }

@@ -98,10 +98,7 @@ impl TextureTable {
             size: source.size,
             layers: dimension.layers(),
             dimension,
-            mips: match dimension {
-                RenderDimension::D2 => 1,
-                _ => source.mips,
-            },
+            mips: source.mips,
             format,
             depth_format: None,
             storage: false,
@@ -282,7 +279,13 @@ fn upload_source(
 ) -> Result<(TextureHandle, RenderDimension), OffscreenError> {
     Ok(match source.dimension {
         SourceDimension::D2 => (
-            runtime.create_texture_2d("offscreen source", source.size, format, &source.bytes)?,
+            runtime.create_texture_2d_mips(
+                "offscreen source",
+                source.size,
+                source.mips,
+                format,
+                &source.bytes,
+            )?,
             RenderDimension::D2,
         ),
         SourceDimension::D3(depth) => (

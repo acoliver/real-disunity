@@ -639,7 +639,7 @@ impl OffscreenFrame {
 /// The shape of an uploaded source texture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SourceDimension {
-    /// A plain 2D texture: `bytes` is its one level.
+    /// A plain 2D texture: `bytes` holds its levels from the base level down.
     #[default]
     D2,
     /// A cube of six square faces, sampled through a cube view. `size` is one face, which must be
@@ -669,7 +669,7 @@ pub struct SourceTexture {
     /// The mip levels of the texture. For a [`SourceDimension::D2Array`] or a
     /// [`SourceDimension::Cube`], `bytes` has each layer's or face's whole chain, base level
     /// first, one layer or face after the other. For a [`SourceDimension::D3`] it has the chain
-    /// of levels, each with its slices. A [`SourceDimension::D2`] has one level.
+    /// of levels, each with its slices. A [`SourceDimension::D2`] holds a single chain.
     pub mips: u32,
     pub bytes: Vec<u8>,
     /// The state the texture is read with unless a property overrides it.

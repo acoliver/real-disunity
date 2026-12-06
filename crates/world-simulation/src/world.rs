@@ -454,9 +454,10 @@ impl World {
     /// the world instead of copied. A frame reads every component several times; this keeps
     /// that from copying the whole world each time.
     pub fn published_components(&self) -> impl Iterator<Item = &ComponentSnapshot> + '_ {
+        let has_unpublished = self.lifecycle.unpublished.has_objects();
         self.components
             .iter(self.identity)
             .map(|(_, value)| value)
-            .filter(|value| !self.is_unpublished(value.object))
+            .filter(move |value| !has_unpublished || !self.is_unpublished(value.object))
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{AllocationKey, CheckedView, ContractError, ResourceLifetime, Semantic, TextureRange};
@@ -22,15 +23,69 @@ pub(super) struct Allocation {
     pub lease: Option<worldrunner_render_gpu::submission::FrameLease>,
 }
 
+/// Keys include the generation, and the slot is unchanged by replacement.
+#[derive(Clone, Default)]
+pub(super) struct AllocationIndex(HashMap<AllocationKey, usize>);
+
+impl AllocationIndex {
+    pub(super) fn slot(&self, key: AllocationKey) -> Result<usize, ContractError> {
+        #[cfg(test)]
+        super::registry_tests::probe();
+        self.0
+            .get(&key)
+            .copied()
+            .ok_or(ContractError::StaleAllocation(key))
+    }
+
+    fn insert(&mut self, key: AllocationKey, slot: usize) {
+        let previous = self.0.insert(key, slot);
+        debug_assert!(previous.is_none());
+    }
+
+    pub(super) fn replace(&mut self, old: AllocationKey, new: AllocationKey, slot: usize) {
+        let previous = self.0.remove(&old);
+        debug_assert_eq!(previous, Some(slot));
+        self.insert(new, slot);
+    }
+
+    #[cfg(test)]
+    fn assert_matches(&self, keys: impl ExactSizeIterator<Item = AllocationKey>) {
+        debug_assert_eq!(self.0.len(), keys.len());
+        for (slot, key) in keys.enumerate() {
+            debug_assert_eq!(self.0.get(&key), Some(&slot));
+        }
+    }
+}
+
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
 #[derive(Clone, Default)]
 pub struct ResourceRegistry {
     pub(super) allocations: Vec<Allocation>,
+    texture_index: AllocationIndex,
     pub(super) buffers: Vec<super::buffers::BufferAllocation>,
+    pub(super) buffer_index: AllocationIndex,
     pub(super) retired_buffers: Vec<(AllocationKey, wgpu::Buffer)>,
     retired: Vec<(AllocationKey, wgpu::Texture)>,
 }
 impl ResourceRegistry {
+    fn push_texture(&mut self, entry: Allocation) {
+        self.texture_index.insert(entry.key, self.allocations.len());
+        self.allocations.push(entry);
+    }
+
+    pub(super) fn push_buffer(&mut self, entry: super::buffers::BufferAllocation) {
+        self.buffer_index.insert(entry.key, self.buffers.len());
+        self.buffers.push(entry);
+    }
+
+    #[cfg(test)]
+    pub(super) fn assert_allocation_indices(&self) {
+        self.texture_index
+            .assert_matches(self.allocations.iter().map(|entry| entry.key));
+        self.buffer_index
+            .assert_matches(self.buffers.iter().map(|entry| entry.key));
+    }
+
     pub(super) fn import_stock(
         &mut self,
         texture: &wgpu::Texture,
@@ -68,7 +123,7 @@ impl ResourceRegistry {
                     return Err(ContractError::Identity(entry.key));
                 }
             } else {
-                self.allocations.push(entry.clone());
+                self.push_texture(entry.clone());
             }
         }
         for entry in &native.buffers {
@@ -84,7 +139,7 @@ impl ResourceRegistry {
                     return Err(ContractError::Identity(entry.key));
                 }
             } else {
-                self.buffers.push(entry.clone());
+                self.push_buffer(entry.clone());
             }
         }
         self.retired.extend(native.retired.iter().cloned());
@@ -123,7 +178,7 @@ impl ResourceRegistry {
             return Ok(existing.key);
         }
         let key = next_key();
-        self.allocations.push(Allocation {
+        self.push_texture(Allocation {
             key,
             texture: texture.clone(),
             lifetime,
@@ -161,11 +216,8 @@ impl ResourceRegistry {
             initial,
             &[],
         )?;
-        self.allocations
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .unwrap()
-            .lease = Some(lease.clone());
+        let slot = self.texture_index.slot(key)?;
+        self.allocations[slot].lease = Some(lease.clone());
         Ok(key)
     }
     /// New backing storage has no declared initialized contents. Read-only imports
@@ -175,10 +227,11 @@ impl ResourceRegistry {
         key: AllocationKey,
         texture: &wgpu::Texture,
     ) -> Result<AllocationKey, ContractError> {
-        if self.allocation(key)?.lease.is_some() {
+        let entry = self.allocation(key)?;
+        if entry.lease.is_some() {
             return Err(ContractError::Identity(key));
         }
-        if self.allocation(key)?.lifetime == ResourceLifetime::ImportedReadOnly {
+        if entry.lifetime == ResourceLifetime::ImportedReadOnly {
             return Err(ContractError::ReadOnlyReplacement(key));
         }
         if self
@@ -189,11 +242,8 @@ impl ResourceRegistry {
         {
             return Err(ContractError::Identity(key));
         }
-        let entry = self
-            .allocations
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .unwrap();
+        let slot = self.texture_index.slot(key)?;
+        let entry = &mut self.allocations[slot];
         entry.key.generation = key
             .generation
             .checked_add(1)
@@ -202,14 +252,11 @@ impl ResourceRegistry {
         entry.texture = texture.clone();
         entry.initial = None;
         entry.view_formats.clear();
+        self.texture_index.replace(key, entry.key, slot);
         Ok(entry.key)
     }
     pub(super) fn allocation(&self, key: AllocationKey) -> Result<&Allocation, ContractError> {
-        let entry = self
-            .allocations
-            .iter()
-            .find(|entry| entry.key == key)
-            .ok_or(ContractError::StaleAllocation(key))?;
+        let entry = &self.allocations[self.texture_index.slot(key)?];
         if let Some(lease) = &entry.lease {
             lease.check().map_err(ContractError::Lease)?;
         }

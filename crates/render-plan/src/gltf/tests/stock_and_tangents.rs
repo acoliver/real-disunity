@@ -475,7 +475,13 @@ fn strict_stock_refuses_each_visible_loss_and_lossy_names_its_slot() {
             .clone()
             .into_stock_with_losses(mat, asset.white_texture)
             .unwrap();
-        assert_eq!(losses, [expected]);
+        let mut expected_losses = vec![expected];
+        if matches!(expected, StockLoss::ColoredEmission { .. }) {
+            expected_losses.push(StockLoss::TexturedEmission {
+                slot: "emissiveTexture",
+            });
+        }
+        assert_eq!(losses, expected_losses);
         assert!(p.clone().into_stock_lossy(mat, asset.white_texture).is_ok());
     }
 }
@@ -516,4 +522,48 @@ fn duplicate_required_extensions_are_invalid() {
     assert!(
         matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Invalid(message)) if message.contains("duplicate"))
     );
+}
+
+#[test]
+fn active_emissive_texture_is_always_reported_as_a_stock_loss() {
+    for (factor, texel, base) in [
+        ([0.5, 0.5, 0.5], [255, 255, 255, 255], [1.0; 4]),
+        ([1.0; 3], [255, 0, 0, 255], [1.0; 4]),
+        ([1.0; 3], [255, 255, 255, 255], [0.5, 0.25, 1.0, 1.0]),
+    ] {
+        let material = json!({"emissiveFactor":factor,"emissiveTexture":{"index":0},
+            "pbrMetallicRoughness":{"baseColorFactor":base}});
+        let png = super::png_chunks::rgba(texel);
+        let bytes = quad(
+            5123,
+            json!({"images":[{"mimeType":"image/png","bufferView":6}],
+            "textures":[{"source":0}],"materials":[material]}),
+            &png,
+        );
+        let bytes = edit_glb(&bytes, |_, bin| bin[128..144].fill(255));
+        let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+        let (_, p, raw) = asset.instances().next().unwrap();
+        assert_eq!(asset.validate_stock(p).unwrap_err().slot, "emissiveTexture");
+        assert_eq!(
+            asset.stock_primitive(0, 0).unwrap_err().slot,
+            "emissiveTexture"
+        );
+        assert_eq!(
+            p.clone()
+                .into_stock(raw, asset.white_texture)
+                .unwrap_err()
+                .slot,
+            "emissiveTexture"
+        );
+        let (_, _, losses) = p
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(
+            losses,
+            [StockLoss::TexturedEmission {
+                slot: "emissiveTexture"
+            }]
+        );
+    }
 }

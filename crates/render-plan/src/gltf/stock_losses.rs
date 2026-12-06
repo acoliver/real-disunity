@@ -8,6 +8,7 @@ pub enum StockLoss {
     VertexColors { slot: &'static str },
     Sampler { slot: &'static str },
     UntexturedEmission { slot: &'static str },
+    TexturedEmission { slot: &'static str },
     ColoredEmission { slot: &'static str },
     Extension { slot: &'static str },
 }
@@ -26,6 +27,9 @@ impl StockLoss {
                 "sampler differs from repeat with trilinear minification and linear magnification"
             }
             Self::UntexturedEmission { .. } => "nonzero emission without an emissive texture",
+            Self::TexturedEmission { .. } => {
+                "stock emission modulates albedo with one texture channel"
+            }
             Self::ColoredEmission { .. } => "non-grey emissive factor",
             Self::Extension { .. } => "extension has no stock shading",
         }
@@ -36,6 +40,7 @@ impl StockLoss {
             Self::VertexColors { slot }
             | Self::Sampler { slot }
             | Self::UntexturedEmission { slot }
+            | Self::TexturedEmission { slot }
             | Self::ColoredEmission { slot }
             | Self::Extension { slot } => slot,
         }
@@ -63,6 +68,9 @@ pub(super) fn core_losses<'a>(
         }),
         (active && non_grey).then_some(StockLoss::ColoredEmission {
             slot: "emissiveFactor",
+        }),
+        emissive.is_some().then_some(StockLoss::TexturedEmission {
+            slot: "emissiveTexture",
         }),
     ]
     .into_iter()

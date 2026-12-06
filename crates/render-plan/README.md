@@ -270,9 +270,9 @@ The JSON preflight counts each value, array entry and object member, including i
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget.
 The loader validates PNG pixel chunk order, palette and transparency metadata, and CRCs before passing those chunks to the decoder.
-Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
 Indexed pixels outside the supplied palette decode as opaque black.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
+Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
 - `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.
@@ -287,8 +287,9 @@ Embedded images support still PNG and 8-bit one- or three-component Huffman DCT 
   To move the mesh, use `into_parts` and `parts.take_stock_primitive(mesh_index, primitive_index)`.
   `GltfPrimitive::into_stock` uses a caller-supplied material override.
 - `required_extensions()` returns the file's required extension list. Strict stock conversion and `validate_stock` reject a material that uses a required extension whose shading stock cannot represent.
-  Strict conversion also rejects non-white vertex colours, mismatched active samplers, untextured nonzero emission and non-grey emission.
+  Strict conversion also rejects non-white vertex colours, mismatched active samplers, untextured nonzero emission non-grey emission and any active emissive texture.
   `GltfPrimitive::into_stock_with_losses` permits those losses and reports each omitted feature and slot as `StockLoss`, including omitted optional extensions.
+  Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
   `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Stock sampling uses repeat, linear magnification and trilinear minification.
   Both conversions still reject incompatible core features, including blend and incompatible UV mappings across active stock slots.

@@ -264,7 +264,18 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
         .clone()
         .into_stock_with_losses(mat, asset.white_texture)
         .unwrap();
-    assert_eq!(losses.len(), 2);
+    assert_eq!(
+        losses,
+        [
+            StockLoss::VertexColors { slot: "COLOR_0" },
+            StockLoss::ColoredEmission {
+                slot: "emissiveFactor"
+            },
+            StockLoss::TexturedEmission {
+                slot: "emissiveTexture"
+            },
+        ]
+    );
     let blend = primitive
         .clone()
         .into_stock(&asset.materials()[1], asset.white_texture)

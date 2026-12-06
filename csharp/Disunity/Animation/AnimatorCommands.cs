@@ -1,31 +1,15 @@
 namespace UnityEngine;
 
-/// <summary>An Animator's parameters, state commands and the members that need playback. See <see cref="Animator"/>.</summary>
+/// <summary>An Animator's state commands and members that need playback. See <see cref="Animator"/>.</summary>
 public partial class Animator
 {
-    public float GetFloat(string name) => Ignored($"GetFloat({name})", 0f);
-    public float GetFloat(int id) => Ignored($"GetFloat({id})", 0f);
-    public bool GetBool(string name) => Ignored($"GetBool({name})", false);
-    public bool GetBool(int id) => Ignored($"GetBool({id})", false);
-    public int GetInteger(string name) => Ignored($"GetInteger({name})", 0);
-    public int GetInteger(int id) => Ignored($"GetInteger({id})", 0);
     public Vector3 GetVector(string name) => Ignored($"GetVector({name})", Vector3.zero);
     public Vector3 GetVector(int id) => Ignored($"GetVector({id})", Vector3.zero);
     public Quaternion GetQuaternion(string name) => Ignored($"GetQuaternion({name})", Quaternion.identity);
     public Quaternion GetQuaternion(int id) => Ignored($"GetQuaternion({id})", Quaternion.identity);
 
-    public void SetFloat(string name, float value) => Ignored($"SetFloat({name})");
     public void SetFloat(string name, float value, float dampTime, float deltaTime) => Ignored($"SetFloat({name})");
-    public void SetFloat(int id, float value) => Ignored($"SetFloat({id})");
     public void SetFloat(int id, float value, float dampTime, float deltaTime) => Ignored($"SetFloat({id})");
-    public void SetBool(string name, bool value) => Ignored($"SetBool({name})");
-    public void SetBool(int id, bool value) => Ignored($"SetBool({id})");
-    public void SetInteger(string name, int value) => Ignored($"SetInteger({name})");
-    public void SetInteger(int id, int value) => Ignored($"SetInteger({id})");
-    public void SetTrigger(string name) => Ignored($"SetTrigger({name})");
-    public void SetTrigger(int id) => Ignored($"SetTrigger({id})");
-    public void ResetTrigger(string name) => Ignored($"ResetTrigger({name})");
-    public void ResetTrigger(int id) => Ignored($"ResetTrigger({id})");
     public void SetVector(string name, Vector3 value) => Ignored($"SetVector({name})");
     public void SetVector(int id, Vector3 value) => Ignored($"SetVector({id})");
     public void SetQuaternion(string name, Quaternion value) => Ignored($"SetQuaternion({name})");

@@ -3,7 +3,7 @@
 //!
 //! An animator plans with its settings and the asset index of its controller, which is an
 //! `AnimatorController` or an `AnimatorOverrideController`. A controller plans with the clips
-//! it lists and an override controller with its base controller and the clip pairs it replaces;
+//! and parameters it lists, and an override controller with its base controller and clip replacements;
 //! a clip plans as its name only, since the engine plays no animation yet. Each distinct
 //! controller and clip plans once, whoever references it. An avatar is not an asset of the plan:
 //! a skinned renderer with no bones takes its skeleton from the avatar of its animator while the
@@ -14,7 +14,7 @@ use serde::Serialize;
 use worldrunner_unity_serialized::{
     ClassId,
     animator::{AnimationClip, Animator, AnimatorOverrideController},
-    animator_controller::AnimatorController,
+    animator_controller::{AnimatorController, ControllerParameter, ParameterDefault},
     object::PPtr,
 };
 
@@ -30,6 +30,40 @@ use crate::{
 pub struct PlanClipOverride {
     pub original: Option<usize>,
     pub replacement: Option<usize>,
+}
+
+/// A planned controller parameter with its typed default.
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanAnimatorParameter {
+    pub name: String,
+    pub name_hash: i32,
+    #[serde(flatten)]
+    pub default: PlanParameterDefault,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "type", content = "default")]
+pub enum PlanParameterDefault {
+    Float(f32),
+    Int(i32),
+    Bool(bool),
+    Trigger(bool),
+}
+
+impl From<ControllerParameter> for PlanAnimatorParameter {
+    fn from(parameter: ControllerParameter) -> Self {
+        let default = match parameter.default {
+            ParameterDefault::Float(value) => PlanParameterDefault::Float(value),
+            ParameterDefault::Int(value) => PlanParameterDefault::Int(value),
+            ParameterDefault::Bool(value) => PlanParameterDefault::Bool(value),
+            ParameterDefault::Trigger(value) => PlanParameterDefault::Trigger(value),
+        };
+        Self {
+            name: parameter.name,
+            name_hash: parameter.name_hash,
+            default,
+        }
+    }
 }
 
 /// The plan animator for a decoded one. `resolve` gives the asset index of its controller; a
@@ -96,6 +130,7 @@ pub(crate) fn plan_animation_asset(
         return Ok(ResourceAsset::AnimatorController {
             name: controller.name,
             clips,
+            parameters: controller.parameters.into_iter().map(Into::into).collect(),
         });
     }
     let controller: AnimatorOverrideController =

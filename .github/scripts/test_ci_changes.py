@@ -425,5 +425,175 @@ class Outputs(unittest.TestCase):
             self.assertIn("scope: full", summary.read_text())
 
 
+SCRIPT = Path(__file__).with_name("ci_changes.py")
+
+
+class CommitTreeDocs(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="ci-docs-tree-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "ci@example.invalid")
+        self.git("config", "user.name", "ci")
+        self.git("config", "commit.gpgsign", "false")
+        self.write("README.md", "# Readme\n")
+        self.write("docs/source.md", "# Source\n")
+        self.write("docs/target.md", "# Good\n")
+        self.commit("base")
+        self.base = self.rev()
+
+    def git(self, *args):
+        result = subprocess.run(
+            ["git", *args], cwd=self.root, capture_output=True, text=True, check=True,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+        )
+        return result.stdout.strip()
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def rev(self):
+        return self.git("rev-parse", "HEAD")
+
+    def run_check(self, head=None):
+        result = subprocess.run(
+            ["python3", str(SCRIPT), "check-docs", "--base", self.base,
+             "--head", head or self.rev(), "--root", str(self.root)],
+            cwd=self.root, capture_output=True, text=True,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    def test_working_tree_anchor_drift_does_not_override_committed_destination(self):
+        self.write("docs/source.md", "[good](target.md#good)\n")
+        self.commit("add valid link")
+        self.write("docs/target.md", "# Renamed\n")
+        code, output = self.run_check()
+        self.assertEqual((code, output), (0, "documentation links resolve\n"))
+
+    def test_working_tree_repair_does_not_override_committed_broken_anchor(self):
+        self.write("docs/target.md", "# Wrong\n")
+        self.write("docs/source.md", "[bad](target.md#good)\n")
+        self.commit("add broken link")
+        self.write("docs/target.md", "# Good\n")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("no heading or anchor #good in docs/target.md", output)
+
+    def test_working_tree_source_drift_does_not_override_committed_changed_source(self):
+        self.write("docs/source.md", "[bad](missing.md)\n")
+        self.commit("add broken source")
+        self.write("docs/source.md", "# working tree repaired\n")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("missing target docs/missing.md", output)
+
+    def test_untracked_destination_does_not_satisfy_committed_link(self):
+        self.write("docs/source.md", "[missing](untracked.md)\n")
+        self.commit("link to absent target")
+        self.write("docs/untracked.md", "# Untracked\n")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("missing target docs/untracked.md", output)
+
+    def test_directory_target_and_committed_symlink_anchor_resolve(self):
+        self.write("docs/linked.md", "# Anchor\n")
+        (self.root / "docs/alias.md").symlink_to("linked.md")
+        self.write("docs/source.md", "[directory](.) [symlink](alias.md#anchor)\n")
+        self.commit("add directory and symlink links")
+        code, output = self.run_check()
+        self.assertEqual((code, output), (0, "documentation links resolve\n"))
+
+    def test_symlink_payload_resolves_components_in_path_order(self):
+        self.write("actual/page.md", "# Real Anchor\n")
+        self.write("actual/deep/keep.txt", "directory\n")
+        self.write("left/page.md", "# Lexical Anchor\n")
+        (self.root / "left/right").symlink_to("../actual/deep")
+        (self.root / "alias.md").symlink_to("left/right/../page.md")
+        self.write("source.md", "[real](alias.md#real-anchor)\n")
+        self.commit("add ordered symlink traversal")
+        code, output = self.run_check()
+        self.assertEqual((code, output), (0, "documentation links resolve\n"))
+
+    def test_symlink_payload_does_not_accept_lexically_collapsed_anchor(self):
+        self.write("actual/page.md", "# Real Anchor\n")
+        self.write("actual/deep/keep.txt", "directory\n")
+        self.write("left/page.md", "# Lexical Anchor\n")
+        (self.root / "left/right").symlink_to("../actual/deep")
+        (self.root / "alias.md").symlink_to("left/right/../page.md")
+        self.write("source.md", "[wrong](alias.md#lexical-anchor)\n")
+        self.commit("add ordered symlink traversal")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("no heading or anchor #lexical-anchor in alias.md", output)
+
+    def test_symlink_payload_parent_does_not_hide_missing_component(self):
+        self.write("actual/page.md", "# Anchor\n")
+        (self.root / "alias.dat").symlink_to("missing/../actual/page.md")
+        self.write("source.md", "[missing component](alias.dat)\n")
+        self.commit("add symlink with missing component")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("missing target alias.dat", output)
+
+    def test_symlink_payload_parent_does_not_hide_regular_file(self):
+        self.write("blocker", "not a directory\n")
+        self.write("actual/page.md", "# Anchor\n")
+        (self.root / "alias.dat").symlink_to("blocker/../actual/page.md")
+        self.write("source.md", "[file component](alias.dat)\n")
+        self.commit("add symlink with regular-file component")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("missing target alias.dat", output)
+
+    def test_symlink_escape_is_not_read_from_outside_the_commit(self):
+        (self.root / "docs/alias.dat").symlink_to("../../outside.dat")
+        self.write("docs/source.md", "[symlink](alias.dat)\n")
+        self.commit("add escaping symlink")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+
+    def test_missing_commit_evidence_fails_with_diagnostic(self):
+        code, output = self.run_check("not-a-commit")
+        self.assertNotEqual(code, 0)
+        self.assertIn("check-docs", output)
+
+
+    def test_root_and_nested_directory_links_resolve(self):
+        self.write(
+            "directory-links.md",
+            "[repo root](.) [docs directory](docs/) "
+            "[nested directory](dev-docs/simulation/)\n",
+        )
+        self.write("dev-docs/simulation/page.md", "# Page\n")
+        self.commit("add root and nested directory links")
+        code, output = self.run_check()
+        self.assertEqual((code, output), (0, "documentation links resolve\n"))
+
+    def test_path_under_tracked_directory_symlink_resolves(self):
+        self.write("docs/linked/page.md", "# Anchor\n")
+        (self.root / "docs/alias").symlink_to("linked", target_is_directory=True)
+        self.write("docs/source.md", "[through directory symlink](alias/page.md#anchor)\n")
+        self.commit("add link through tracked directory symlink")
+        code, output = self.run_check()
+        self.assertEqual((code, output), (0, "documentation links resolve\n"))
+
+    def test_symlink_payload_allows_repeated_directory_symlink_traversal(self):
+        self.write("actual/page.md", "# Anchor\n")
+        (self.root / "linked").symlink_to("actual", target_is_directory=True)
+        (self.root / "alias.md").symlink_to("linked/../linked/page.md")
+        self.write("source.md", "[repeated](alias.md#anchor)\n")
+        self.commit("add repeated directory symlink traversal")
+        code, output = self.run_check()
+        self.assertEqual((code, output), (0, "documentation links resolve\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

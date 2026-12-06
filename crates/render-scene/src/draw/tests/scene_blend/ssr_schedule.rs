@@ -1,5 +1,7 @@
 use super::*;
-use crate::compositor::{FrameInput, FrameRenderer, PassPlan, attachment};
+use crate::compositor::{
+    ColorDepth, FrameInput, FrameRenderer, PassPlan, PrefixScene, prepare_stock_scene,
+};
 use crate::scene_metadata::EXECUTED_PASSES;
 use worldrunner_render_plan::SceneSsr;
 use worldrunner_render_post::{
@@ -62,34 +64,65 @@ fn ssr_blend_caller_alpha_keeps_main_final_depth_and_late_resolve() {
     let depth_id = ResourceRef::new("scene depth");
     let color = AttachmentView::new(color_id, renderer.targets().scene().texture()).unwrap();
     let depth = AttachmentView::new(depth_id, renderer.targets().depth().texture()).unwrap();
-    let mut opaque = PassDeclaration::new(PassSlot::Opaque);
-    opaque.color = Some(renderer.color_attachment(color_id, &color));
-    opaque.depth = Some(attachment(depth_id, &depth, true));
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    let mut stock = prepare_stock_scene(
+        &mut renderer,
+        context.device(),
+        &mut encoder,
+        PrefixScene {
+            gpu: &gpu,
+            pipelines: &pipelines,
+        },
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
+    )
+    .unwrap();
+    let plan = stock.plan();
+    let (mut passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let mut alpha = PassDeclaration::new(PassSlot::TransparentAlpha);
-    let mut alpha_color = opaque.color.clone().unwrap();
+    let mut alpha_color = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::Opaque)
+        .unwrap()
+        .color
+        .clone()
+        .unwrap();
     alpha_color.load = AttachmentLoad::Load;
     alpha.color = Some(alpha_color);
     let mut declaration = FeatureDeclaration::new(alpha.slot);
     declaration.passes[0].color_format = Some(color.texture().format());
-    let mut features = [BorrowedFeature {
-        declaration,
-        prepared: &mut CallerAlpha,
-    }];
-    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
-    let mut encoder = context.submission().begin(context.device()).unwrap();
+    passes.push(alpha);
+    let (stock_declaration, uniform) = (stock.declaration(), stock.frame());
+    let offscreen = stock.take_offscreen_operations();
+    let mut features = [
+        BorrowedFeature {
+            declaration: stock_declaration,
+            prepared: &mut stock,
+        },
+        BorrowedFeature {
+            declaration,
+            prepared: &mut CallerAlpha,
+        },
+    ];
     renderer
         .encode_frame(
             context.device(),
             &mut encoder,
             PassPlan {
-                passes: &[opaque, alpha],
-                views: &[color, depth],
+                passes: &passes,
+                views: &views,
             },
-            None,
+            offscreen.as_ref(),
             &mut features,
             FrameInput {
-                uniform: FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects())
-                    .unwrap(),
+                uniform,
                 shadow: None,
             },
         )

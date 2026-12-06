@@ -2,10 +2,8 @@ use super::regressions::{encode_retained_frame, with_effects};
 use super::*;
 use crate::compositor::FrameRenderer;
 use crate::offscreen::OffscreenTarget;
-use worldrunner_render_plan::SceneSsr;
-use worldrunner_render_post::{
-    AntiAliasing, FrameConfig, MsaaSamples, PostResolve, Readback, ToneMap,
-};
+use worldrunner_render_plan::{SceneAntiAlias, SceneSsr};
+use worldrunner_render_post::{FrameConfig, Readback, ToneMap};
 
 fn pane_scene(depth_write: bool) -> RenderScene {
     let pane = Surface {
@@ -16,7 +14,14 @@ fn pane_scene(depth_write: bool) -> RenderScene {
         scale: 2_500_000,
         ..blend(RED, 1_000, SceneBlendKind::Straight)
     };
-    let base = fixture(&[opaque(BLUE, 0), pane], false);
+    let base = fixture_with_effects(
+        &[opaque(BLUE, 0), pane],
+        false,
+        SceneEffectsParts {
+            anti_alias: SceneAntiAlias::taa(900_000),
+            ..effect_parts()
+        },
+    );
     let effects = base
         .effects()
         .unwrap()
@@ -44,11 +49,11 @@ fn depth_at_center(context: &GpuContext, texture: &wgpu::Texture) -> f32 {
 
 fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 2]>) {
     let scene = pane_scene(depth_write);
-    let mut renderer = FrameRenderer::hdr_antialiased(
+    let mut renderer = FrameRenderer::hdr(
         context,
         [TARGET; 2],
         COLOR_FORMAT,
-        AntiAliasing::new(MsaaSamples::X1, PostResolve::taa(0.9)),
+        1,
         ToneMap::Reinhard,
         scene.effects(),
     )

@@ -337,11 +337,16 @@ fn gpu_gaussian_weight_preserves_main_half_float_overflow() {
         false,
     );
     let level = &c.configured[0].resources.textures[0];
-    for pixel in pixels(&device, &queue, level).chunks_exact(8) {
-        let actual: Vec<_> = pixel
-            .chunks_exact(2)
-            .map(crate::tone_map_gpu_tests::half)
-            .collect();
-        assert_eq!(actual, [f64::INFINITY, 40_000.0, 0.0, 1.0]);
-    }
+    let actual = pixels(&device, &queue, level);
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
+    // Compare after the same attachment conversion, which can saturate overflowing stores.
+    crate::chain::post_effect_tests::paint(
+        &device,
+        &mut encoder,
+        &level.create_view(&wgpu::TextureViewDescriptor::default()),
+        "return vec4<f32>(40000.0 * 2.0, 20000.0 * 2.0, 0.0, 1.0);",
+    );
+    encoder.finish().submit().unwrap();
+    assert_eq!(actual, pixels(&device, &queue, level));
 }

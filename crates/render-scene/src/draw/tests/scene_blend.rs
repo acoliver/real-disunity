@@ -90,7 +90,14 @@ fn blend(color: [u8; 4], z: i64, kind: SceneBlendKind) -> Surface {
 }
 
 fn fixture(surfaces: &[Surface], lit: bool) -> RenderScene {
-    let mut parts = effect_parts();
+    fixture_with_effects(surfaces, lit, effect_parts())
+}
+
+fn fixture_with_effects(
+    surfaces: &[Surface],
+    lit: bool,
+    mut parts: SceneEffectsParts,
+) -> RenderScene {
     let black = SceneColor {
         red: 0,
         green: 0,

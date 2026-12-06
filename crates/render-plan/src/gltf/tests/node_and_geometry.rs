@@ -58,7 +58,7 @@ fn node_rotation_quaternion_requires_unit_length_with_roundoff_tolerance() {
         json!([0.5, 0.5, 0.5, 0.4]),
     ] {
         let source = edit_glb(&triangle_glb(), |doc, _| {
-            doc["nodes"][0]["rotation"] = rotation
+            doc["nodes"][0]["rotation"] = rotation;
         });
         assert!(matches!(
             load_glb(&source, GltfOptions::default()),
@@ -66,7 +66,8 @@ fn node_rotation_quaternion_requires_unit_length_with_roundoff_tolerance() {
         ));
     }
     let source = edit_glb(&triangle_glb(), |doc, _| {
-        doc["nodes"][0]["rotation"] = json!([0, 0, 0.7071068, 0.7071068]);
+        let lane = std::f64::consts::FRAC_1_SQRT_2 * 1.000_05;
+        doc["nodes"][0]["rotation"] = json!([0, 0, lane, lane]);
     });
     load_glb(&source, GltfOptions::default()).unwrap();
 }

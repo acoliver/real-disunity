@@ -3,7 +3,7 @@
 //! A mesh stores only the attribute channels it has: the built-in primitives have no colour, and
 //! many meshes of the Old World player have none either. A pass that reads such a channel is not
 //! left out; the input reads one constant at every vertex instead, from a small shared buffer
-//! bound with a stride of zero.
+//! bound with a stride of zero. An input absent from the compiled vertex stage gets no binding.
 //!
 //! The rule:
 //! - Only the optional attribute channels are defaulted: normal (1), tangent (2), colour (3) and
@@ -60,6 +60,10 @@ pub(super) struct Declared {
 pub(super) struct DeclaredInputs(HashMap<u32, Option<Declared>>);
 
 impl DeclaredInputs {
+    pub(super) fn contains(&self, location: u32) -> bool {
+        self.0.contains_key(&location)
+    }
+
     /// How many vertex inputs the stage declares, by location.
     pub(super) fn count(&self) -> usize {
         self.0.len()
@@ -79,14 +83,7 @@ pub(super) fn default_for(channel: i8, location: u32, inputs: &DeclaredInputs) -
     if !OPTIONAL.contains(&channel) {
         return None;
     }
-    // A location the stage does not declare is not read, so any format will do.
-    let declared = match inputs.0.get(&location) {
-        Some(declared) => (*declared)?,
-        None => Declared {
-            format: wgpu::VertexFormat::Float32x4,
-            float: true,
-        },
-    };
+    let declared = (*inputs.0.get(&location)?)?;
     let fill = match (channel == COLOUR, declared.float) {
         (true, true) => Fill::Ones,
         (true, false) => return None,

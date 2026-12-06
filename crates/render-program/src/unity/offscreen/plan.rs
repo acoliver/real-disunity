@@ -487,6 +487,9 @@ impl Services<'_> {
                 mesh,
                 reason: format!("the shader input {target} is negative"),
             })?;
+            if !entry.inputs.contains(location) {
+                continue;
+            }
             let missing = OffscreenError::MissingChannel {
                 mesh,
                 channel: source,

@@ -7,13 +7,23 @@
 //! colours. The test does not establish that interpolated texels agree.
 
 use worldrunner_disunity_runtime::{MeshChannels, PlayerTexture, TextureSampler};
+use worldrunner_render_program::ids::TextureId;
+use worldrunner_render_program::unity::shader::ProgramShader;
+use worldrunner_render_program::unity::synthetic::shaders::{
+    BLIT, blit_parameters, no_cull, variant,
+};
+use worldrunner_render_program::unity::synthetic::{
+    PassSpec, SyntheticShader, shader as synthetic_shader,
+};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, TargetRef, TextureRef,
+    GraphicsSnapshot, OffscreenWork, ShaderSource, TargetRef, TextureRef,
 };
 
 use super::super::adapter::{OffscreenAdapter, Settling, build};
-use super::super::assets::{AssetError, Assets};
+use super::super::assets::{AssetError, Assets, texture_of};
+use super::super::defaults::{ShaderFill, declared};
 use super::super::frame::Settings;
+use super::super::shaders::{LoadedShader, ShaderLoadError, ShaderSupply};
 use super::gpu::{Rig, SIDE, Synthetic, shader, vector};
 use super::support::{render_texture, world};
 
@@ -98,15 +108,19 @@ fn rig(blocks: bool) -> Rig {
         light_modes: vec!["Alpha".to_owned()],
         ..Settings::default()
     };
-    rig.adapter = OffscreenAdapter::with_supply(Synthetic, settings).with_block_sources(blocks);
+    rig.adapter = OffscreenAdapter::with_supply(BlitShaders, settings).with_block_sources(blocks);
     rig
 }
 
 /// The target's texels after a plain blit of the stored texture.
 fn blitted(rig: &mut Rig, stored: &PlayerTexture) -> Vec<u8> {
+    blitted_with(rig, stored, "blit")
+}
+
+fn blitted_with(rig: &mut Rig, stored: &PlayerTexture, pass: &str) -> Vec<u8> {
     let mut world = world();
     let target = render_texture(&mut world, [SIDE, SIDE]);
-    let blit = shader(&mut world, "blit");
+    let blit = shader(&mut world, pass);
     let material = world.create_material(blit).unwrap();
     vector(&mut world, material, "_Tint", [1.0; 4]);
     world
@@ -222,4 +236,224 @@ fn a_texture_uploaded_as_blocks_takes_a_quarter_to_an_eighth_of_the_rgba8_storag
         let block = bytes.len().min(16) as u64;
         assert_eq!(held.1 - held.0, 64 - block, "{name}: {held:?}");
     }
+}
+
+struct BlitShaders;
+
+impl ShaderSupply for BlitShaders {
+    fn load(&mut self, source: &ShaderSource) -> Result<LoadedShader, ShaderLoadError> {
+        if source.file != "authored_lod" {
+            return Synthetic.load(source);
+        }
+        let shader = lod_pass();
+        let texture_defaults = declared(&shader.shader);
+        let program = ProgramShader::new(shader.shader, shader.chunks).unwrap();
+        Ok(LoadedShader {
+            passes: program.pass_count(),
+            program,
+            queue: 2000,
+            texture_defaults,
+            declared_defaults: Vec::new(),
+            fill: ShaderFill::default(),
+        })
+    }
+}
+
+/// A blit that compares the base level on the left with authored mip 2 on the right.
+fn lod_pass() -> SyntheticShader {
+    let wgsl = super::player_stage::player_stage(BLIT).replace(
+        "textureSample(main_tex, main_sampler, in.uv) * material.tint",
+        "textureSampleLevel(main_tex, main_sampler, in.uv, select(0.0, 2.0, in.uv.x >= 0.5)) * material.tint",
+    );
+    no_cull(synthetic_shader(
+        &[],
+        &[PassSpec {
+            tags: Vec::new(),
+            variants: vec![variant(&[], &wgsl, "fs_main", blit_parameters("_MainTex"))],
+        }],
+    ))
+}
+
+fn mipped(format: u32, linear: bool, bytes: &[u8]) -> PlayerTexture {
+    PlayerTexture {
+        mips: 3,
+        ..stored(format, linear, bytes)
+    }
+}
+
+fn gpu_texture(rig: &mut Rig, stored: &PlayerTexture, blocks: bool) -> wgpu::Texture {
+    let id = TextureId(TEXTURE);
+    let source = texture_of(id, stored, None, blocks).unwrap();
+    rig.state.set_texture(&mut rig.runtime, &source).unwrap();
+    let handle = rig.state.texture_handle(id).unwrap();
+    rig.runtime.gpu_texture(handle).unwrap()
+}
+
+#[test]
+fn authored_2d_mips_upload_with_their_linear_or_srgb_format() {
+    use wgpu::TextureFormat as Format;
+    let mut rig = Rig::new();
+    for (format, len, linear, srgb) in [
+        (4, 84, Format::Rgba8Unorm, Format::Rgba8UnormSrgb),
+        (10, 24, Format::Bc1RgbaUnorm, Format::Bc1RgbaUnormSrgb),
+        (12, 48, Format::Bc3RgbaUnorm, Format::Bc3RgbaUnormSrgb),
+        (25, 48, Format::Bc7RgbaUnorm, Format::Bc7RgbaUnormSrgb),
+    ] {
+        for (is_linear, expected) in [(true, linear), (false, srgb)] {
+            let texture = gpu_texture(&mut rig, &mipped(format, is_linear, &vec![0; len]), true);
+            assert_eq!(
+                (texture.mip_level_count(), texture.format()),
+                (3, expected),
+                "format {format}"
+            );
+        }
+    }
+    for (format, len, expected) in [(24, 48, Format::Bc6hRgbUfloat), (26, 24, Format::Bc4RUnorm)] {
+        let texture = gpu_texture(&mut rig, &mipped(format, true, &vec![0; len]), true);
+        assert_eq!(
+            (texture.mip_level_count(), texture.format()),
+            (3, expected),
+            "format {format}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_lod_samples_the_authored_2d_mip_instead_of_the_base() {
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let rgba = [red.repeat(16), green.repeat(4), blue.to_vec()].concat();
+    let bc1 = [0xF800_u16, 0x07E0, 0x001F]
+        .into_iter()
+        .flat_map(|color| colour_block(color, color))
+        .collect::<Vec<_>>();
+    let expected = [red.repeat(2), blue.repeat(2)].concat();
+    for (blocks, stored) in [
+        (true, mipped(4, false, &rgba)),
+        (true, mipped(10, false, &bc1)),
+        (false, mipped(10, false, &bc1)),
+    ] {
+        let pixels = blitted_with(&mut rig(blocks), &stored, "authored_lod");
+        assert_eq!(
+            &pixels[..expected.len()],
+            &expected,
+            "format {}, blocks {blocks}",
+            stored.format
+        );
+    }
+}
+
+#[test]
+fn a_bc6h_texture_keeps_its_authored_mip_chain_as_unsigned_float_blocks() {
+    // 8x4 texels are two 16-byte blocks; the stored bytes go on with the one block of the next level.
+    let bytes: Vec<u8> = (0..48).collect();
+    let mut stored = stored(24, true, &bytes);
+    (stored.width, stored.height, stored.mips) = (8, 4, 2);
+    let made = texture_of(TextureId(3), &stored, None, false).unwrap();
+    assert_eq!((made.size, made.graphics_format), ([8, 4], 106));
+    assert_eq!(made.mips, 2);
+    assert_eq!(made.bytes, bytes);
+    stored.mips = 0;
+    let base_only = texture_of(TextureId(3), &stored, None, false).unwrap();
+    assert_eq!(base_only.mips, 1);
+    assert_eq!(base_only.bytes, bytes[..32]);
+    assert!(made.sampler.is_none());
+}
+
+#[test]
+fn a_bc6h_texture_cut_short_of_its_base_level_is_an_error() {
+    let mut stored = stored(24, true, &[0; 31]);
+    (stored.width, stored.height) = (8, 4);
+    let error = texture_of(TextureId(3), &stored, None, false).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            crate::textures::PlayerTextureError::Short {
+                needed: 32,
+                actual: 31,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+/// A stored block texture of `width` by `height` texels with `bytes`.
+fn blocks_of(
+    format: u32,
+    linear: bool,
+    (width, height): (u32, u32),
+    bytes: &[u8],
+) -> PlayerTexture {
+    PlayerTexture {
+        width,
+        height,
+        ..stored(format, linear, bytes)
+    }
+}
+
+#[test]
+fn dxt1_dxt5_bc4_and_bc7_keep_their_blocks_in_the_colour_space_they_are_stored_in() {
+    // This record declares one level; surplus bytes do not make another level.
+    let cases = [
+        (10, 8, [(false, 96), (true, 97)]),
+        (12, 16, [(false, 100), (true, 101)]),
+        (25, 16, [(false, 108), (true, 109)]),
+        // BC4 has no sRGB form: a data texture goes up as blocks, a colour one is decoded.
+        (26, 8, [(false, 4), (true, 102)]),
+    ];
+    for (format, block, spaces) in cases {
+        for (linear, code) in spaces {
+            let bytes: Vec<u8> = (0..u8::try_from(block * 2).unwrap()).collect();
+            let stored = blocks_of(format, linear, (4, 4), &bytes);
+            let made = texture_of(TextureId(1), &stored, None, true).unwrap();
+            assert_eq!(
+                (made.size, made.graphics_format),
+                ([4, 4], code),
+                "format {format} linear {linear}"
+            );
+            if code == 4 {
+                assert_eq!(made.bytes.len(), 4 * 4 * 4, "format {format} decoded");
+            } else {
+                assert_eq!(made.bytes, bytes[..block], "format {format}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_texture_is_decoded_when_blocks_are_not_wanted_or_its_sides_are_not_whole_blocks() {
+    let bytes = [0; 16 * 4];
+    let stored = blocks_of(12, false, (4, 4), &bytes);
+    let decoded = texture_of(TextureId(1), &stored, None, false).unwrap();
+    assert_eq!(
+        (decoded.graphics_format, decoded.bytes.len()),
+        (4, 4 * 4 * 4)
+    );
+    // A 6x4 texture has two blocks across but is not a multiple of four wide.
+    let stored = blocks_of(12, false, (6, 4), &bytes);
+    let decoded = texture_of(TextureId(1), &stored, None, true).unwrap();
+    assert_eq!(
+        (decoded.graphics_format, decoded.bytes.len()),
+        (4, 6 * 4 * 4)
+    );
+}
+
+#[test]
+fn a_block_texture_cut_short_of_its_base_level_is_an_error_by_its_name() {
+    let stored = blocks_of(25, false, (8, 4), &[0; 31]);
+    let error = texture_of(TextureId(1), &stored, None, true).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            crate::textures::PlayerTextureError::Short {
+                format: "BC7",
+                needed: 32,
+                actual: 31,
+                ..
+            }
+        ),
+        "{error}"
+    );
 }

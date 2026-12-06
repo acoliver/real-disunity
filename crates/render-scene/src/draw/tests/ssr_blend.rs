@@ -56,8 +56,20 @@ pub(super) fn check_blended_reflections() {
     let context = context();
     let bare = make_scene(None, true);
     let covered = make_scene(Some((1_000_000, false)), true);
+    let maps = environment(&context);
     let render_r = |source: &RenderScene| {
-        let frame = render(&context, source, 1);
+        let consumers = if source
+            .effects()
+            .unwrap()
+            .ssr()
+            .is_some_and(|ssr| ssr.enabled)
+        {
+            SceneEnvironmentConsumers::Both
+        } else {
+            SceneEnvironmentConsumers::Water
+        };
+        let frame =
+            render_selected_environment(&context, source, 1, &maps, &frame(source), consumers);
         channel(&context, frame.targets().texture(), 0, 0)
     };
     let bare = render_r(&bare);

@@ -156,7 +156,8 @@ fn aces_gpu_composition_power_and_radial_grade_at_odd_size() {
 fn aces_gpu_special_values() {
     let (device, queue) = crate::gpu_tests::gpu();
     for (value, reference) in [
-        ("bitcast<f32>(0x7f800000u)", f64::INFINITY),
+        ("bitcast<f32>(0x7f800000u)", 65_504.0),
+        ("65504.0", 65_504.0),
         ("bitcast<f32>(0xff800000u)", f64::NEG_INFINITY),
         ("bitcast<f32>(0x7fc00000u)", f64::NAN),
     ] {

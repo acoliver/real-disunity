@@ -8,6 +8,7 @@ mod json_limits;
 mod material_factors;
 mod png_chunks;
 mod stock_and_tangents;
+mod stock_material_contracts;
 
 fn triangle_glb() -> Vec<u8> {
     let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];

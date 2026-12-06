@@ -35,7 +35,13 @@ internal static class ShadowCasterCacheTests
         InFreshWorld(ARendererAddedInsideTheFrameIsSeen);
         Console.WriteLine("PASS: a renderer added, and one destroyed, since the last gather changes the next gather");
         InFreshWorld(EachRenderedFrameGathersOnceAcrossItsCulls);
-        Console.WriteLine("PASS: the end of a rendered frame drops the gathered casters");
+        Console.WriteLine("PASS: nested renders in one world frame reuse the gathered casters");
+        InFreshWorld(TerrainCellCameraChangesReuseTheGather);
+        Console.WriteLine("PASS: terrain-cell camera changes reuse the frame's shadow gather");
+        InFreshWorld(GatherPinsCasterRecordsAndOrder);
+        Console.WriteLine("PASS: shadow gathering preserves eligible caster bounds, modes, layers and order");
+        InFreshWorld(WorldChangesInvalidateTheSharedGather);
+        Console.WriteLine("PASS: transform and renderer changes invalidate the shared shadow gather");
     }
 
     private static void InFreshWorld(Action test)
@@ -134,10 +140,86 @@ internal static class ShadowCasterCacheTests
         NewSun();
         NewCube(new Vector3(0f, 0f, 10f));
         GraphicsSettings.defaultRenderPipeline = new CullTwiceAsset();
-        DisunityHost.Step(0.016f);
         var before = ShadowCasterCache.Gathers;
+        DisunityHost.Step(0.016f);
         DisunityHost.RenderFrame();
         DisunityHost.RenderFrame();
-        Expect.Equal(2, ShadowCasterCache.Gathers - before, "gathers for two renders of one world frame, each with two culls");
+        Expect.Equal(1, ShadowCasterCache.Gathers - before, "gathers for nested renders in one world frame");
+    }
+
+    private static void TerrainCellCameraChangesReuseTheGather()
+    {
+        var camera = NewCamera();
+        NewSun();
+        var cube = NewCube(new Vector3(0f, 0f, 10f));
+        var unrelated = DisunityHost.CreateGameObject();
+        var before = ShadowCasterCache.Gathers;
+        camera.targetTexture = new RenderTexture(16, 16, 0);
+        GraphicsSettings.defaultRenderPipeline = new CullTwiceAsset();
+        DisunityHost.Step(0.016f);
+        camera.Render();
+        var firstRenderGathers = ShadowCasterCache.Gathers;
+
+        camera.transform.localPosition = new Vector3(12f, 8f, -4f);
+        camera.Render();
+        Expect.Equal(firstRenderGathers, ShadowCasterCache.Gathers, "camera movement does not invalidate the caster gather");
+
+        camera.orthographicSize = 32f;
+        camera.cullingMask = 1 << 6;
+        camera.gameObject.layer = 6;
+        unrelated.SetActive(false);
+        unrelated.layer = 4;
+        camera.Render();
+
+        Expect.Equal(1, ShadowCasterCache.Gathers - before, "gathers after terrain-cell camera changes");
+        cube.layer = 9;
+        Expect.Equal(9u, ShadowCasterCache.Get()[0].layer, "a caster layer change appears in the next gather");
+        cube.SetActive(false);
+        Expect.Equal(0, ShadowCasterCache.Get().Length, "an inactive caster disappears in the next gather");
+    }
+
+    private static void GatherPinsCasterRecordsAndOrder()
+    {
+        var first = NewCube(new Vector3(2f, 0f, 10f));
+        var second = NewCube(new Vector3(-3f, 1f, 20f));
+        second.layer = 6;
+        second.GetComponent<MeshRenderer>()!.shadowCastingMode = ShadowCastingMode.TwoSided;
+        var disabled = NewCube(new Vector3(0f, 0f, 30f));
+        disabled.GetComponent<MeshRenderer>()!.enabled = false;
+        var noShadows = NewCube(new Vector3(0f, 0f, 40f));
+        noShadows.GetComponent<MeshRenderer>()!.shadowCastingMode = ShadowCastingMode.Off;
+        var destroyed = NewCube(new Vector3(0f, 0f, 50f));
+        UnityEngine.Object.DestroyImmediate(destroyed);
+
+        var casters = ShadowCasterCache.Get();
+        Expect.Equal(3, casters.Length, "renderers with meshes, including shadow-off modes");
+        ExpectCaster(casters[0], first.GetComponent<MeshRenderer>()!, ShadowCastingMode.On, 0);
+        ExpectCaster(casters[1], second.GetComponent<MeshRenderer>()!, ShadowCastingMode.TwoSided, 6);
+        ExpectCaster(casters[2], noShadows.GetComponent<MeshRenderer>()!, ShadowCastingMode.Off, 0);
+    }
+
+    private static void ExpectCaster(Disunity.Native.DisunityShadowCaster caster, Renderer renderer, ShadowCastingMode mode, uint layer)
+    {
+        var bounds = renderer.bounds;
+        Expect.That(caster.min_x == bounds.min.x && caster.min_y == bounds.min.y && caster.min_z == bounds.min.z
+            && caster.max_x == bounds.max.x && caster.max_y == bounds.max.y && caster.max_z == bounds.max.z,
+            $"caster bounds match {bounds}");
+        Expect.That(caster.casting_mode == (uint)mode && caster.layer == layer, "caster mode and layer");
+    }
+
+    private static void WorldChangesInvalidateTheSharedGather()
+    {
+        var cube = NewCube(new Vector3(0f, 0f, 10f));
+        var renderer = cube.GetComponent<MeshRenderer>()!;
+        var initial = ShadowCasterCache.Get();
+        var gatherCount = ShadowCasterCache.Gathers;
+        Expect.That(ReferenceEquals(initial, ShadowCasterCache.Get()), "an unchanged world reuses the gathered array");
+        Expect.Equal(gatherCount, ShadowCasterCache.Gathers, "repeated gather count");
+
+        cube.transform.position = new Vector3(4f, 0f, 10f);
+        var moved = ShadowCasterCache.Get();
+        Expect.That(moved[0].min_x > initial[0].min_x + 3f, "a moved transform appears in the next gather");
+        renderer.enabled = false;
+        Expect.Equal(0, ShadowCasterCache.Get().Length, "a disabled renderer disappears from the next gather");
     }
 }

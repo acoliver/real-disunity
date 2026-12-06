@@ -37,6 +37,7 @@ impl World {
         previous: Option<ObjectHandle>,
         parent: Option<ObjectHandle>,
     ) {
+        #[cfg(feature = "ui")]
         self.ui_canvas_orders.clear();
         if let Some(old) = previous.and_then(|old| self.objects.get_mut(old.0)) {
             old.children.remove(&object);

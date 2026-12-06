@@ -121,7 +121,9 @@ pub use fade_coverage::{
     SceneFadeCoverage, SceneFadeDirection, SceneFadeQuantization, SceneFadeReference,
     threshold_texels,
 };
-pub use foliage_wind::{SceneFoliageWind, SceneWindArc, SceneWindBand, SceneWindPhase};
+pub use foliage_wind::{
+    SceneFoliageWind, SceneFoliageWindShape, SceneWindArc, SceneWindBand, SceneWindPhase,
+};
 pub use impostor::{
     SceneAtlasSampling, SceneFadeBand, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
 };

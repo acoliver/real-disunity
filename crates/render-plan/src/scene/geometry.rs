@@ -464,9 +464,22 @@ pub struct SceneObject {
     mesh: MeshHandle,
     material: MaterialHandle,
     skin_pose: Option<SkinPoseHandle>,
+    foliage_wind_shape: Option<super::SceneFoliageWindShape>,
 }
 
 impl SceneObject {
+    /// Overrides bend lengths and strength on foliage wind materials only. The material still
+    /// selects the wind mode and supplies its axis, hinge, bands and phase.
+    #[must_use]
+    pub const fn with_foliage_wind_shape(mut self, shape: super::SceneFoliageWindShape) -> Self {
+        self.foliage_wind_shape = Some(shape);
+        self
+    }
+
+    pub const fn foliage_wind_shape(&self) -> Option<super::SceneFoliageWindShape> {
+        self.foliage_wind_shape
+    }
+
     /// Visible opaque contour membership. Zero disables participation.
     #[must_use]
     pub const fn with_contour_id(mut self, id: u8) -> Self {
@@ -582,6 +595,7 @@ impl SceneObject {
             transform,
             mesh,
             skin_pose: None,
+            foliage_wind_shape: None,
             material,
         }
     }

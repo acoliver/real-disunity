@@ -19,7 +19,7 @@ pub(crate) fn depth_pipelines(
         immediate_size: 0,
     });
     let vertices = vertex_attributes();
-    let instances = instance_attributes();
+    let instances = draw_instance_attributes();
     let buffers = crate::renderer::vertex_buffers(&vertices, &instances);
     // Relief is deliberately flat in directional maps, so its pipelines are identical.
     let objects: [_; 8] = std::array::from_fn(|index| {

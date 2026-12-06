@@ -124,7 +124,7 @@ fn a_pose_change_alone_makes_a_skinned_slot_pending_and_a_commit_settles_it() {
     assert_eq!(batch.pending_ranges(), vec![0..1]);
     batch.commit(&batch.pending_ranges());
     assert!(batch.pending_ranges().is_empty());
-    // The 80-byte placement is unchanged; only the descriptor names another pose.
+    // The packed placement is unchanged; only the descriptor names another pose.
     batch.set_skin(slot, [4, 4, 2, 0]);
     assert_eq!(batch.pending_ranges(), vec![0..1]);
     batch.commit(&batch.pending_ranges());

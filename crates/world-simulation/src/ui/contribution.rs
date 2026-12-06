@@ -77,7 +77,7 @@ pub fn extract_ui_layout(
     fonts: &FontBook,
     layout: UiLayout,
 ) -> Result<UiRenderPlan, WorldError> {
-    let roots = super::graphics::root_canvases(world)?;
+    let clip_context = clip::ClipContext::new(world)?;
     let mut texts = Vec::new();
     let mut underlines = Vec::new();
     let mut budget = FrameBudget::default();
@@ -91,7 +91,7 @@ pub fn extract_ui_layout(
             continue;
         }
         let Some(rect) = layout.rect(component.object) else {
-            validate_missing_text_layout(world, component.object, &roots)?;
+            validate_missing_text_layout(world, component.object, clip_context.roots())?;
             continue;
         };
         let canvas = super::text_geometry::canvas(world, rect.canvas);
@@ -111,7 +111,7 @@ pub fn extract_ui_layout(
         )?;
         let mut color = run.color;
         color[3] *= effective_alpha(world, &groups, component.object)?;
-        let clip = clip::text_clip(clip::screen_clip(world, &layout, rect, &roots), rect);
+        let clip = clip::text_clip(clip::screen_clip(&layout, rect, &clip_context), rect);
         underlines.extend(underline::contributions(
             rect,
             &text,
@@ -125,7 +125,7 @@ pub fn extract_ui_layout(
         texts.push(text);
     }
     texts.sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
-    let mut graphics = graphics(world, &layout, &roots)?;
+    let mut graphics = graphics(world, &layout, &clip_context)?;
     graphics.extend(underlines);
     graphics.sort_by_key(|c| {
         (
@@ -228,7 +228,7 @@ impl FrameBudget {
 fn graphics(
     world: &World,
     layout: &UiLayout,
-    roots: &std::collections::BTreeMap<ObjectHandle, ObjectHandle>,
+    clip_context: &clip::ClipContext,
 ) -> Result<Vec<UiGraphicContribution>, WorldError> {
     let mut graphics = crate::ui::extract_graphics(world, layout)?
         .into_iter()
@@ -239,7 +239,7 @@ fn graphics(
             Ok(UiGraphicContribution {
                 link: None,
                 hierarchy_order: rect.draw_order().2,
-                clip_rect: clip::screen_clip(world, layout, rect, roots),
+                clip_rect: clip::screen_clip(layout, rect, clip_context),
                 graphic,
             })
         })
@@ -255,10 +255,9 @@ fn graphics(
 }
 
 pub(super) fn field_clip(
-    world: &World,
     layout: &UiLayout,
     rect: &RectLayout,
-) -> Result<[u32; 4], WorldError> {
-    let roots = super::graphics::root_canvases(world)?;
-    Ok(clip::screen_clip(world, layout, rect, &roots))
+    context: &clip::ClipContext,
+) -> [u32; 4] {
+    clip::screen_clip(layout, rect, context)
 }

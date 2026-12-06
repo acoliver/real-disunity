@@ -1,27 +1,40 @@
 //! The layout of `AnimatorController` assets.
 //!
-//! A controller stores its layers, state machines, transitions, blend trees and parameter
-//! values before the lists the engine reads here: its name and the clips it plays. The decoder
-//! steps over those structures without keeping them, so that it finds where the lists start and
-//! still consumes the object exactly; a layout it does not know fails with a truncation or a
-//! trailing-bytes error instead of misreading the clips. The structures were read from Old
-//! World's 17 controllers, which all decode to their last byte.
-//!
-//! The lists are, in order: the layers, the state machines, the parameter values and the seven
-//! default value arrays (positions, rotations, scales, floats, integers, booleans, then one
-//! more array that is empty in every Old World controller and fails to decode when it is not),
-//! the table of names, the clips, and the state machine behaviours.
+//! The controller's value records name a parameter by hash, type and index into a typed
+//! default array. Its string table resolves those hashes along with other names, such as layers.
+//! State machines and other playback data are stepped over without keeping them. The layout
+//! follows serialized player objects, which can omit type trees.
+
+use std::collections::BTreeMap;
 
 use crate::{
     ClassId, SerializedError,
     object::{Layout, ObjectReader, PPtr},
 };
 
-/// What the engine keeps of a controller: its name and the clips it lists, in order.
+/// The name, ordered clip references and ordered parameters of a controller.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimatorController {
     pub name: String,
     pub clips: Vec<PPtr>,
+    pub parameters: Vec<ControllerParameter>,
+}
+
+/// A parameter and its stored name hash, interpreted as a signed 32-bit ID.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControllerParameter {
+    pub name: String,
+    pub name_hash: i32,
+    pub default: ParameterDefault,
+}
+
+/// A parameter type and its authored default. Booleans and triggers share a default array.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParameterDefault {
+    Float(f32),
+    Int(i32),
+    Bool(bool),
+    Trigger(bool),
 }
 
 /// Steps over an array of fixed-size entries.
@@ -88,25 +101,97 @@ fn state_machine(r: &mut ObjectReader<'_>) -> Result<(), SerializedError> {
     r.bytes::<8>().map(drop)
 }
 
-fn values(r: &mut ObjectReader<'_>) -> Result<(), SerializedError> {
-    skip::<12>(r, "value")?;
-    skip::<12>(r, "default position")?;
-    skip::<16>(r, "default rotation")?;
-    skip::<12>(r, "default scale")?;
-    skip::<4>(r, "default float")?;
-    skip::<4>(r, "default integer")?;
-    skip::<1>(r, "default boolean")?;
-    let offset = r.position();
-    let count = r.i32()?;
-    if count == 0 {
-        return Ok(());
+struct Value {
+    hash: i32,
+    kind: i32,
+    index: u32,
+}
+
+struct Defaults {
+    floats: Vec<f32>,
+    ints: Vec<i32>,
+    bools: Vec<bool>,
+}
+
+impl Defaults {
+    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+        skip::<12>(r, "default position")?;
+        skip::<16>(r, "default rotation")?;
+        skip::<12>(r, "default scale")?;
+        let floats = r.array("default float", 4, ObjectReader::f32)?;
+        let ints = r.array("default integer", 4, ObjectReader::i32)?;
+        let bools = r.array("default boolean", 1, ObjectReader::bool)?;
+        let offset = r.position();
+        let count = r.i32()?;
+        if count != 0 {
+            return Err(SerializedError::InvalidCount {
+                what: "reserved array entry",
+                count,
+                offset,
+                remaining: r.remaining(),
+            });
+        }
+        Ok(Self {
+            floats,
+            ints,
+            bools,
+        })
     }
-    Err(SerializedError::InvalidCount {
-        what: "reserved array entry",
-        count,
-        offset,
-        remaining: r.remaining(),
-    })
+
+    fn of(&self, value: &Value) -> Result<ParameterDefault, SerializedError> {
+        let index = value.index as usize;
+        match value.kind {
+            1 => self.floats.get(index).copied().map(ParameterDefault::Float),
+            3 => self.ints.get(index).copied().map(ParameterDefault::Int),
+            4 => self.bools.get(index).copied().map(ParameterDefault::Bool),
+            9 => self
+                .bools
+                .get(index)
+                .copied()
+                .map(ParameterDefault::Trigger),
+            kind => {
+                return Err(SerializedError::InvalidEnum {
+                    what: "animator parameter type",
+                    value: kind,
+                });
+            }
+        }
+        .ok_or(SerializedError::InvalidAnimatorParameterDefault {
+            name_hash: value.hash,
+            index: value.index,
+        })
+    }
+}
+
+fn parameters(r: &mut ObjectReader<'_>) -> Result<Vec<ControllerParameter>, SerializedError> {
+    let values = r.array("parameter value", 12, |r| {
+        Ok(Value {
+            hash: r.i32()?,
+            kind: r.i32()?,
+            index: r.u32()?,
+        })
+    })?;
+    let defaults = Defaults::read(r)?;
+    let names: BTreeMap<_, _> = r
+        .array("name table entry", 8, |r| Ok((r.i32()?, r.string()?)))?
+        .into_iter()
+        .collect();
+    values
+        .into_iter()
+        .map(|value| {
+            let name =
+                names
+                    .get(&value.hash)
+                    .ok_or(SerializedError::MissingAnimatorParameterName {
+                        name_hash: value.hash,
+                    })?;
+            Ok(ControllerParameter {
+                name: name.clone(),
+                name_hash: value.hash,
+                default: defaults.of(&value)?,
+            })
+        })
+        .collect()
 }
 
 impl Layout for AnimatorController {
@@ -117,11 +202,7 @@ impl Layout for AnimatorController {
         r.bytes::<4>()?;
         r.array("layer", 4, layer)?;
         r.array("state machine", 4, state_machine)?;
-        values(r)?;
-        r.array("name table entry", 8, |r| {
-            r.bytes::<4>()?;
-            r.string().map(drop)
-        })?;
+        let parameters = parameters(r)?;
         let clips = r.pptrs("clip")?;
         r.array("state machine behaviour range", 16, |r| {
             r.bytes::<16>().map(drop)
@@ -130,6 +211,10 @@ impl Layout for AnimatorController {
         r.pptrs("state machine behaviour")?;
         r.bool()?;
         r.align()?;
-        Ok(Self { name, clips })
+        Ok(Self {
+            name,
+            clips,
+            parameters,
+        })
     }
 }

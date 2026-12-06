@@ -6,7 +6,7 @@ use decode::decode_one;
 use worldrunner_unity_serialized::{
     ClassId, SerializedError,
     animator::{AnimationClip, Animator, AnimatorOverrideController, ClipOverride},
-    animator_controller::AnimatorController,
+    animator_controller::{AnimatorController, ParameterDefault},
     object::PPtr,
     write::ObjectWriter,
 };
@@ -279,19 +279,7 @@ fn controller_bytes(big_endian: bool, parts: &Parts) -> Vec<u8> {
     }
     w.i32(1);
     machine(&mut w);
-    w.i32(1).u32(1_414_469_382).u32(9).u32(0);
-    w.i32(1).floats(&[1.0, 2.0, 3.0]);
-    w.i32(0).i32(0);
-    w.i32(1).f32(0.5);
-    w.i32(0);
-    w.i32(3).bytes(&[1, 0, 1]).align();
-    w.i32(parts.reserved_count);
-    w.i32(2);
-    w.u32(2_105_523_844)
-        .string("GravityWeight")
-        .unwrap()
-        .align();
-    w.u32(756_556_552).string("Base Layer").unwrap().align();
+    parameter_values(&mut w, parts.reserved_count);
     w.i32(i32::try_from(parts.clips.len()).unwrap());
     for &clip in &parts.clips {
         w.pptr(clip);
@@ -301,6 +289,69 @@ fn controller_bytes(big_endian: bool, parts: &Parts) -> Vec<u8> {
     w.i32(1).pptr(ptr(0, 44_043));
     w.u8(0).align();
     w.finish()
+}
+
+const STRIDE: i32 = -1_913_438_663;
+const ALERT: i32 = -700_683_835;
+const PACE: i32 = -799_744_998;
+const BLINK: i32 = -201_737_511;
+
+fn parameter_values(w: &mut ObjectWriter, reserved_count: i32) {
+    w.i32(4);
+    w.i32(STRIDE).i32(3).u32(1);
+    w.i32(ALERT).i32(4).u32(1);
+    w.i32(PACE).i32(1).u32(0);
+    w.i32(BLINK).i32(9).u32(0);
+    w.i32(1).floats(&[1.0, 2.0, 3.0]);
+    w.i32(0).i32(0);
+    w.i32(1).f32(0.625);
+    w.i32(2).i32(120).i32(-7);
+    w.i32(3).bytes(&[0, 1, 0]).align();
+    w.i32(reserved_count);
+    w.i32(5);
+    for (hash, name) in [
+        (BLINK, "Blink"),
+        (PACE, "Pace"),
+        (ALERT, "Alert"),
+        (STRIDE, "Stride"),
+        (756_556_552, "Base Layer"),
+    ] {
+        w.i32(hash).string(name).unwrap().align();
+    }
+}
+
+fn crc32(name: &str) -> i32 {
+    let mut crc = u32::MAX;
+    for byte in name.bytes() {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 * (crc & 1));
+        }
+    }
+    i32::from_ne_bytes((!crc).to_ne_bytes())
+}
+
+#[test]
+fn decodes_controller_parameters_and_their_typed_defaults() {
+    let expected = [
+        ("Stride", STRIDE, ParameterDefault::Int(-7)),
+        ("Alert", ALERT, ParameterDefault::Bool(true)),
+        ("Pace", PACE, ParameterDefault::Float(0.625)),
+        ("Blink", BLINK, ParameterDefault::Trigger(false)),
+    ];
+    for big_endian in [false, true] {
+        let bytes = controller_bytes(big_endian, &parts());
+        let decoded =
+            decode_one::<AnimatorController>(ClassId::ANIMATOR_CONTROLLER, bytes, big_endian)
+                .unwrap();
+        assert_eq!(decoded.parameters.len(), expected.len());
+        for (parameter, (name, hash, default)) in decoded.parameters.iter().zip(expected) {
+            assert_eq!(parameter.name, name);
+            assert_eq!(parameter.name_hash, hash);
+            assert_eq!(parameter.name_hash, crc32(&parameter.name));
+            assert_eq!(parameter.default, default);
+        }
+    }
 }
 
 fn parts() -> Parts {

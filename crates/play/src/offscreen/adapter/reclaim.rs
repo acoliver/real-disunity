@@ -15,7 +15,7 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, RenderTextureId, RendererView, ShaderProperties, TextureRef,
+    GraphicsSnapshot, RendererView, ShaderProperties, TextureRef,
 };
 
 use super::super::frame::{Reclaimed, Report};
@@ -76,33 +76,30 @@ enum Holding {
 /// The render textures the snapshot names, and the temporary ones its commands allocate.
 pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> {
     let mut named = temporary_ids(&snapshot.work);
-    let held_by_property = |id: RenderTextureId| {
-        let holds = |properties: &ShaderProperties| {
-            properties
-                .textures
-                .iter()
-                .any(|(_, slot)| slot.texture == TextureRef::Render(id))
-        };
-        snapshot
-            .materials
-            .values()
-            .any(|material| holds(&material.properties))
-            || snapshot
-                .renderers
-                .iter()
-                .flat_map(RendererView::blocks)
-                .any(holds)
-            || snapshot
-                .global
-                .iter()
-                .any(|global| holds(&global.properties))
+    let mut property_targets = BTreeSet::new();
+    let mut collect_targets = |properties: &ShaderProperties| {
+        property_targets.extend(properties.textures.iter().filter_map(
+            |(_, slot)| match slot.texture {
+                TextureRef::Render(id) => Some(id),
+                _ => None,
+            },
+        ));
     };
+    for material in snapshot.materials.values() {
+        collect_targets(&material.properties);
+    }
+    for block in snapshot.renderers.iter().flat_map(RendererView::blocks) {
+        collect_targets(block);
+    }
+    if let Some(global) = &snapshot.global {
+        collect_targets(&global.properties);
+    }
     for &id in snapshot.render_textures.keys() {
         let by_record = snapshot
             .work
             .iter()
             .any(|work| work.names_render_texture(id));
-        if by_record || held_by_property(id) {
+        if by_record || property_targets.contains(&id) {
             named.insert(ids::render_texture(id));
         }
     }

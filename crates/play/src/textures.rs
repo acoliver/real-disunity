@@ -260,6 +260,18 @@ pub fn player_rgba8(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureErr
     level_rgba8(texture.format, 0, base)
 }
 
+/// All stored mip levels as RGBA8, with bottom-first rows and raw alpha, as authored shaders read them.
+pub(crate) fn player_rgba8_mips(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureError> {
+    if texture.mips <= 1 {
+        return player_rgba8(texture);
+    }
+    let mut bytes = Vec::new();
+    for level in levels(texture)? {
+        bytes.extend(level_rgba8(texture.format, 0, level)?);
+    }
+    Ok(bytes)
+}
+
 /// The RGBA8 texels of one level of a texture of engine `TextureFormat` `format`, rows bottom first.
 fn level_rgba8(format: u32, spread: u32, level: Level<'_>) -> Result<Vec<u8>, PlayerTextureError> {
     match format {

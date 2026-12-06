@@ -34,6 +34,8 @@ enum Fragment {
     Ambient,
 }
 
+pub mod keywords;
+
 const PLAIN: &str = "
 struct VOut { @builtin(position) position: vec4<f32> }
 @vertex fn vs_main(@location(0) position: vec3<f32>) -> VOut {

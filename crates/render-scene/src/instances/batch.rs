@@ -56,7 +56,7 @@ impl InstanceBatch {
 
     /// Stores the skin descriptor of `position` and marks the slot for upload.
     ///
-    /// A pose change leaves the 80-byte placement unchanged, so the slot is dirty through its
+    /// A pose change leaves the packed placement unchanged, so the slot is dirty through its
     /// descriptor alone.
     pub fn set_skin(&mut self, position: usize, descriptor: [u32; 4]) {
         let stream = self

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::{
-    player_animators::PlanClipOverride,
+    player_animators::{PlanAnimatorParameter, PlanClipOverride},
     player_compute::PlanKernel,
     player_materials::PlanMaterial,
     player_meshes::PlanMesh,
@@ -154,11 +154,12 @@ pub enum ResourceAsset {
     UnplannedRenderTexture { error: String },
     /// An animation clip, by name only: the engine plays no animation yet.
     AnimationClip { name: String },
-    /// An animator controller and the clips it lists, as asset indexes (null where the plan
-    /// cannot hold a clip).
+    /// An animator controller, its parameters and the clips it lists, as asset indexes
+    /// (null where the plan cannot hold a clip).
     AnimatorController {
         name: String,
         clips: Vec<Option<usize>>,
+        parameters: Vec<PlanAnimatorParameter>,
     },
     /// A controller that replaces some clips of its base controller (see
     /// [`crate::player_animators`]).

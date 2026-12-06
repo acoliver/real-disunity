@@ -17,6 +17,7 @@ mod commands;
 mod compute;
 mod context;
 mod draw_batch;
+pub(crate) mod draw_placement;
 pub mod environment;
 mod material;
 mod material_versions;

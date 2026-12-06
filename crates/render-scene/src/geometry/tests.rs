@@ -121,17 +121,19 @@ fn the_declared_stride_matches_the_bytes_actually_written() {
 
 #[test]
 fn instance_attributes_tile_the_declared_instance_stride() {
-    let attributes = instance_attributes();
-    assert_eq!(attributes.len(), 5, "model matrix and instance tint");
-    for (slot, attribute) in attributes.iter().take(4).enumerate() {
+    let attributes = super::draw_instance_attributes();
+    assert_eq!(attributes.len(), 6, "model matrix, tint and foliage shape");
+    for (slot, attribute) in attributes.iter().take(5).enumerate() {
         assert_eq!(attribute.offset, slot as u64 * 16);
     }
-    // A stride that outran its attributes would leave the tail unread, so the
-    // last attribute must finish exactly where one instance ends.
-    let last = attributes[4];
-    assert_eq!(last.shader_location, 10);
-    assert_eq!(last.offset, 64);
-    assert_eq!(last.offset + last.format.size(), INSTANCE_STRIDE);
+    assert_eq!(attributes[4].shader_location, 10);
+    let foliage = attributes[5];
+    assert_eq!(foliage.shader_location, 9);
+    assert_eq!(foliage.offset, 80);
+    assert_eq!(
+        foliage.offset + foliage.format.size() + 4,
+        super::DRAW_INSTANCE_STRIDE
+    );
 }
 
 #[test]
@@ -413,4 +415,11 @@ fn absent_tangents_preserve_the_stock_vertex_prefix_and_zero_the_new_attribute()
     for vertex in packed.chunks_exact(super::VERTEX_BYTES) {
         assert_eq!(&vertex[40..56], &[0; 16]);
     }
+}
+
+#[test]
+fn standalone_model_records_keep_their_public_layout() {
+    assert_eq!(INSTANCE_STRIDE, 80);
+    assert_eq!(pack_instance(&SceneTransform::IDENTITY).len(), 80);
+    assert_eq!(instance_attributes().len(), 5);
 }

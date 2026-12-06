@@ -4,7 +4,10 @@ Every frame the stock renderer draws goes through one executor and one submissio
 
 ## Layouts
 
-The packed vertex stride is 40 bytes and the instance stride is 80 bytes. Use `geometry::VERTEX_STRIDE`, `geometry::INSTANCE_STRIDE` and the engine packing helpers rather than hand-written layouts. The material uniform is 112 bytes. Scene coordinates are Z-up metres on the GPU, converted from integer millimetres at the CPU boundary.
+Use `geometry::VERTEX_STRIDE` and the engine packing helpers rather than hand-written layouts.
+`geometry::INSTANCE_STRIDE` describes the 80-byte standalone transform and tint record returned by `geometry::pack_instance`.
+Stock scene draws use a [96-byte instance record](scene-materials.md#rendering-support).
+Scene coordinates are Z-up metres on the GPU, converted from integer millimetres at the CPU boundary.
 
 Shadow `extent_millimeters` values are light-space coverage-box extents. Camera far-split cascades are a separate policy, constructed with `SceneShadowCascades::camera_splits(distances_millimeters, blend_band_micro)`. Distances must increase, exceed the camera near plane and not exceed its far plane.
 

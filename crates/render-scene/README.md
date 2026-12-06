@@ -1471,7 +1471,7 @@ period zero is steady and ignores power. These quantities are authored in
 millionths. Fill and blend descriptions are retained CPU state; no contour
 colour composite is applied.
 
-`SceneGpu::set_instance_object` changes membership without changing the 80-byte
+`SceneGpu::set_instance_object` changes membership without changing the stock
 GPU instance layout. `set_contours` replaces the table atomically and rejects
 removing any referenced ID. A sparse index tracks membership on edits, removals
 and slot reuse. Extraction from object templates preserves IDs.

@@ -86,6 +86,39 @@ pub struct SceneFoliageWind {
     strength_micro: u32,
     origin_millimeters: [i32; 3],
 }
+/// World-space bend extents and force multiplier for one placed foliage object.
+/// When assigned to an object, these replace the matching values of its foliage materials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneFoliageWindShape {
+    extents_millimeters: [u32; 2],
+    strength_micro: u32,
+}
+
+impl SceneFoliageWindShape {
+    pub fn new(
+        extents_millimeters: [u32; 2],
+        strength_micro: u32,
+    ) -> Result<Self, SceneValidationError> {
+        if extents_millimeters.contains(&0) {
+            return Err(SceneValidationError::ExtentNotPositive {
+                part: "foliage extent",
+            });
+        }
+        bounded("wind strength", strength_micro, 1 << f32::MANTISSA_DIGITS)?;
+        Ok(Self {
+            extents_millimeters,
+            strength_micro,
+        })
+    }
+
+    pub const fn extents_millimeters(self) -> [u32; 2] {
+        self.extents_millimeters
+    }
+    pub const fn strength_micro(self) -> u32 {
+        self.strength_micro
+    }
+}
+
 impl SceneFoliageWind {
     pub fn new(
         axis: SceneDirection,

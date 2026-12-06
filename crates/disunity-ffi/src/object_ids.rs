@@ -1,13 +1,15 @@
 //! The ABI identities of a session's objects, findable by identity and by native object.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+
+use rustc_hash::FxHashMap;
 use worldrunner_world_simulation::ObjectHandle;
 
 /// Maps encoded ABI identities to native objects and back, so neither direction scans the session.
 #[derive(Debug, Default)]
 pub(crate) struct ObjectIds {
     by_id: BTreeMap<u64, ObjectHandle>,
-    by_object: HashMap<ObjectHandle, u64>,
+    by_object: FxHashMap<ObjectHandle, u64>,
     /// The world's removed object count when the identities were last checked.
     checked_at: u64,
 }

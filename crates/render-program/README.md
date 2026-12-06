@@ -758,13 +758,15 @@ The walk is the one `unity-import`'s `player_variants` does (this crate does not
   No match is `ResolveError::NoPass`, never another pass.
   `OffscreenOperations` reports what the camera draws did: `camera_draws()` lists each camera render with the draws it recorded and the ones left out for want of a pass, `unmatched_passes()` counts the left-out draws by the tag values the shader's passes have against the ones selected, and `partial_mip_reads_by_pass()` counts the reads that bound only the levels written with the base level by texture property, levels and drawing pass.
 - **Keywords.** The material's keywords and the enabled global keywords are mapped to the shader's keyword indices by name.
-  `unity::variant::select_variant` then matches them exactly among the variants of the Vulkan platform.
+  The pass matches the resulting keyword set exactly against its Vulkan variants.
   A keyword the shader does not list cannot change a variant and is ignored.
   The keywords a pass's variants differ by are the ones those variants use (`declared_player_keywords`); the vertex program's keyword state mask is not consulted, because in the Unity 6 player it names stereo keywords that no variant uses, and declaring it would select the variant with no keywords for every draw of such a pass.
   A pass whose variants all take one keyword of an exclusive group, such as the terrain passes' `_MAIN_LIGHT_SHADOWS` and `_MAIN_LIGHT_SHADOWS_CASCADE`, has no variant for a draw that enables neither; that draw takes the group's first (lowest-indexed) keyword, which is the keyword of the last variant in each such list of 128 or more variants in the Old World player.
   No match is `ResolveError::NoVariant`.
   `tests/program/variant_state_mask.rs` covers a mask that names keywords the variants do not use and `tests/program/variant_required_group.rs` covers the required groups.
-- **Cache.** A prepared variant is cached by the content of its record (the SPIR-V, the entry points and the parameters), so two shaders or passes with the same variant share one program.
+- **Cache.** The first resolve of a pass indexes its Vulkan variant records by keyword set and computes its required groups.
+  If the variant and parameter lists cannot be paired, the pass keeps the parse error and reports it with the keywords of each resolve.
+  A prepared variant is cached by the content of its record (the SPIR-V, the entry points and the parameters), so two shaders or passes with the same variant share one program.
   Render pipelines are cached by program, state, target signature, vertex layout and bind group layouts.
 
 ### Property layers and samplers

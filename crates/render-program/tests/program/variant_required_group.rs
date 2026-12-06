@@ -177,3 +177,56 @@ fn each_required_group_is_completed_on_its_own() {
     assert_ne!(defaults, fog);
     assert_ne!(cascade, fog);
 }
+
+#[test]
+fn repeated_resolves_select_the_same_blob_for_equivalent_keyword_sets() {
+    let mut shader = program_shader(two_groups());
+    let cases: &[(&[&str], u32)] = &[
+        (&[FOG_EXP, CASCADE], 0),
+        (&[CASCADE, FOG_EXP, CASCADE], 0),
+        (&[FOG_EXP], 2),
+        (&[CASCADE], 4),
+        (&[STEREO, "UNKNOWN"], 6),
+        (&[], 6),
+    ];
+    for _ in 0..2 {
+        for &(keywords, expected) in cases {
+            assert_eq!(
+                blob(&mut shader, keywords).unwrap(),
+                expected,
+                "{keywords:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_variant_pairs_report_the_keywords_of_each_resolve() {
+    let mut synthetic = shader(
+        &KEYWORDS,
+        &[PassSpec {
+            tags: Vec::new(),
+            variants: two_groups(),
+        }],
+    );
+    synthetic.shader.parsed.sub_shaders[0].passes[0]
+        .programs
+        .vertex
+        .parameter_blob_indices
+        .clear();
+    let mut shader = ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap();
+    for keywords in [&[FOG_EXP][..], &[CASCADE, STEREO][..], &[FOG_EXP][..]] {
+        let error = blob(&mut shader, keywords).unwrap_err();
+        let ResolveError::NoVariant {
+            pass,
+            keywords: reported,
+            reason,
+        } = error
+        else {
+            panic!("unexpected resolve error: {error}");
+        };
+        assert_eq!(pass, 0);
+        assert_eq!(reported, keywords);
+        assert!(reason.contains("the parameter lists do not match the variant lists"));
+    }
+}

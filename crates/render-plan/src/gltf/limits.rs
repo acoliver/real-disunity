@@ -125,10 +125,6 @@ impl Budget {
         self.used -= amount;
     }
 
-    pub(super) fn limit(&self) -> usize {
-        self.limit
-    }
-
     pub(super) fn remaining(&self) -> usize {
         self.limit - self.used
     }

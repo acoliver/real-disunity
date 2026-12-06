@@ -337,7 +337,7 @@ impl ImageInput<'_> {
         let (width, height) = (header.width, header.height);
         let decoder_limit = header.decoder_limit(scratch_limit)?;
         let size = charge_texture(budget, width, height)?;
-        let mut decoder = png::Decoder::new(std::io::BufReader::new(PixelPng::new(self)?));
+        let mut decoder = png::Decoder::new(PixelPng::new(self)?);
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         decoder.set_limits(png::Limits {
             bytes: decoder_limit,

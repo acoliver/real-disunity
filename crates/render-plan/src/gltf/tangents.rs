@@ -159,14 +159,14 @@ pub(super) fn generate(
                 .ok_or_else(invalid_index)
         };
         let origin = point(a)?;
-        let e = [point(b)? - origin, point(c)? - origin];
+        let edges = [point(b)? - origin, point(c)? - origin];
         let origin_uv = tex(a)?;
-        let d = [
+        let uv_edges = [
             linear * (tex(b)? - origin_uv),
             linear * (tex(c)? - origin_uv),
         ];
-        let (tangent, bitangent) = derivatives(e, d);
-        let area = e[0].cross(e[1]).length();
+        let (tangent, bitangent) = derivatives(edges, uv_edges);
+        let area = edges[0].cross(edges[1]).length();
         for index in tri {
             let normal = *normals.get(*index as usize).ok_or_else(invalid_index)?;
             *index = groups.vertex(

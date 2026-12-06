@@ -185,7 +185,8 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
     shapes::validate(&json, options.limits)?;
     metadata::preflight(&json)?;
-    let root = serde_json::from_value(json).map_err(gltf::Error::Deserialize)?;
+    let root =
+        serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
     let required = RequiredExtensions::new(&root.extensions_required)?;
     let document = validate_document(root, options.limits)?;
     validate_buffers(&document, blob)?;

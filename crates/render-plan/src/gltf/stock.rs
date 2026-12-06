@@ -26,7 +26,7 @@ pub struct StockConversionError {
     pub reason: String,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Mapping {
     pub(super) set: u32,
     pub(super) transform: GltfTextureTransform,

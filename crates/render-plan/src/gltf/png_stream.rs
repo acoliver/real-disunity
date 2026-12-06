@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read, Seek, SeekFrom};
 
 use super::{GltfError, images::ImageInput};
 
@@ -32,6 +32,9 @@ impl<'a> Chunk<'a> {
 
 /// Streams the rewritten PNG without allocating a second copy of its encoded pixels.
 pub(super) struct PixelPng<'a> {
+    source: &'a [u8],
+    position: usize,
+    length: usize,
     current: &'a [u8],
     remaining: &'a [u8],
 }
@@ -42,20 +45,27 @@ impl<'a> PixelPng<'a> {
             .bytes
             .strip_prefix(SIGNATURE)
             .ok_or_else(|| input.error("missing PNG signature"))?;
-        validate_chunks(bytes, input)?;
+        let length = validate_chunks(bytes, input)?;
         Ok(Self {
+            source: bytes,
+            position: 0,
+            length,
             current: SIGNATURE,
             remaining: bytes,
         })
     }
 }
 
-fn validate_chunks(mut bytes: &[u8], input: &ImageInput<'_>) -> Result<(), GltfError> {
+fn validate_chunks(mut bytes: &[u8], input: &ImageInput<'_>) -> Result<usize, GltfError> {
+    let mut length = SIGNATURE.len();
     let mut idat = false;
     let mut after_idat = false;
     loop {
         let chunk =
             Chunk::split(bytes).ok_or_else(|| input.error("truncated or oversized PNG chunk"))?;
+        if chunk.retained() {
+            length += chunk.encoded.len();
+        }
         let payload = chunk.encoded.len() - 12;
         match &chunk.kind {
             b"acTL" | b"fcTL" | b"fdAT" => return Err(input.error("animated PNG is unsupported")),
@@ -64,7 +74,7 @@ fn validate_chunks(mut bytes: &[u8], input: &ImageInput<'_>) -> Result<(), GltfE
             }
             b"IDAT" if after_idat => return Err(input.error("nonconsecutive PNG IDAT chunks")),
             b"IDAT" => idat = true,
-            b"IEND" if payload == 0 && chunk.tail.is_empty() => return Ok(()),
+            b"IEND" if payload == 0 && chunk.tail.is_empty() => return Ok(length),
             b"IEND" => return Err(input.error("invalid PNG end chunk")),
             _ if !chunk.retained() && !chunk.kind.first().is_some_and(u8::is_ascii_lowercase) => {
                 return Err(input.error("unrecognized critical PNG chunk"));
@@ -77,6 +87,14 @@ fn validate_chunks(mut bytes: &[u8], input: &ImageInput<'_>) -> Result<(), GltfE
 
 impl Read for PixelPng<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.fill_buf()?.read(buffer)?;
+        self.consume(read);
+        Ok(read)
+    }
+}
+
+impl BufRead for PixelPng<'_> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
         while self.current.is_empty() && !self.remaining.is_empty() {
             let chunk = Chunk::split(self.remaining).ok_or(io::ErrorKind::InvalidData)?;
             self.remaining = chunk.tail;
@@ -84,6 +102,44 @@ impl Read for PixelPng<'_> {
                 self.current = chunk.encoded;
             }
         }
-        self.current.read(buffer)
+        Ok(self.current)
     }
+
+    fn consume(&mut self, amount: usize) {
+        let consumed = amount.min(self.current.len());
+        self.position += consumed;
+        self.current = self
+            .current
+            .get(consumed..)
+            .expect("consumed a bounded count");
+    }
+}
+
+impl Seek for PixelPng<'_> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let target = match from {
+            SeekFrom::Start(n) => usize::try_from(n).ok(),
+            SeekFrom::Current(n) => offset(self.position, n),
+            SeekFrom::End(n) => offset(self.length, n),
+        }
+        .filter(|&target| target <= self.length)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+        if target < self.position {
+            self.position = 0;
+            self.current = SIGNATURE;
+            self.remaining = self.source;
+        }
+        while self.position < target {
+            let available = self.fill_buf()?.len();
+            if available == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.consume(available.min(target - self.position));
+        }
+        Ok(self.position as u64)
+    }
+}
+
+fn offset(base: usize, delta: i64) -> Option<usize> {
+    usize::try_from((base as u64).checked_add_signed(delta)?).ok()
 }

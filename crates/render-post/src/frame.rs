@@ -54,6 +54,10 @@ pub enum PassSlot {
     TransparentWater,
     /// Producers of the temporal mask that must follow the water pass's depth.
     TransparentWaterMask,
+    /// Reflection receiver depth captured after water and before stock mesh blending.
+    BeforeAlphaDepth,
+    /// Stock reflection composition before mesh blending.
+    ReflectionResolve,
     TransparentAlpha,
     AfterWaterDepth,
     ReflectionDepthPyramid(u32),

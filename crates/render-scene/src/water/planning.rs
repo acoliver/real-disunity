@@ -1,6 +1,6 @@
 use super::snapshots::{
-    COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH, POST_WATER_DEVICE_DEPTH, SnapshotFeature,
-    Snapshots,
+    BEFORE_ALPHA_DEPTH, COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH,
+    POST_WATER_DEVICE_DEPTH, SnapshotFeature, Snapshots,
 };
 use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
 use crate::frame::FrameUniform;
@@ -31,6 +31,7 @@ pub(crate) struct SnapshotRequest {
     pub color: bool,
     pub depth: bool,
     pub final_depth: bool,
+    pub before_alpha: bool,
     /// The device depth copies, which only a game reads.
     pub device: DeviceCopies,
 }
@@ -91,7 +92,12 @@ pub(crate) fn opaque_source<'a>(
 
 impl SnapshotRequest {
     pub(crate) const fn any(self) -> bool {
-        self.color || self.depth || self.final_depth || self.device.opaque || self.device.post_water
+        self.color
+            || self.depth
+            || self.final_depth
+            || self.before_alpha
+            || self.device.opaque
+            || self.device.post_water
     }
 }
 
@@ -106,7 +112,11 @@ pub(crate) fn snapshot_request(reads: &[ResourceRef], water: bool) -> SnapshotRe
     SnapshotRequest {
         color: reads_named(COLOR),
         depth: reads_named(LINEAR_DEPTH) || device.opaque,
-        final_depth: water || reads_named(POST_WATER_DEPTH) || device.post_water,
+        final_depth: water
+            || reads_named(POST_WATER_DEPTH)
+            || device.post_water
+            || reads_named(BEFORE_ALPHA_DEPTH),
+        before_alpha: reads_named(BEFORE_ALPHA_DEPTH),
         device,
     }
 }
@@ -125,7 +135,7 @@ fn sources(
         .color
         .then(|| opaque_source(passes, views, config, false).cloned())
         .transpose()?;
-    let depth = (request.depth || request.final_depth)
+    let depth = (request.depth || request.final_depth || request.before_alpha)
         .then(|| opaque_source(passes, views, config, true).cloned())
         .transpose()?;
     Ok((color, depth))
@@ -153,7 +163,14 @@ fn executor(
             request.device.post_water,
         );
     }
-    let snapshot = &snapshots[slot];
+    let snapshot = &mut snapshots[slot];
+    if request.before_alpha && snapshot.before_alpha.is_none() {
+        snapshot.before_alpha = Some(crate::ssao::passes::texture(
+            device,
+            config.size,
+            wgpu::TextureFormat::R32Float,
+        ));
+    }
     SnapshotFeature {
         snapshots: snapshot.clone(),
         frame: *uniform,

@@ -342,3 +342,60 @@ fn gpu_forced_relief_card_reject_removes_the_cards() {
         "forced reject must remove the cards' colour"
     );
 }
+
+#[test]
+fn scene_blend_depth_write_with_paired_relief_rejection() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let base = fixture();
+    let mut textures = base.resources().textures().to_vec();
+    let mut materials = base.resources().materials().to_vec();
+    let mut meshes = base.geometry().meshes().to_vec();
+    let mut objects = base.geometry().objects().to_vec();
+    let texture = TextureHandle::from_raw(u32::try_from(textures.len()).unwrap());
+    let material = MaterialHandle::from_raw(u32::try_from(materials.len()).unwrap());
+    let mesh = MeshHandle::from_raw(u32::try_from(meshes.len()).unwrap());
+    textures.push(white_texture());
+    materials.push(
+        SceneMaterial::new(SceneMaterialParts {
+            albedo: texture,
+            normal: None,
+            roughness_metallic: None,
+            ambient_occlusion: None,
+            self_illumination: Some(texture),
+            roughness_micro: 800_000,
+            metalness_micro: 0,
+            alpha_mode: SceneAlphaMode::Blend(worldrunner_render_plan::SceneBlend {
+                depth_write: true,
+                ..worldrunner_render_plan::SceneBlend::new(
+                    worldrunner_render_plan::SceneBlendKind::Straight,
+                )
+            }),
+            double_sided: true,
+        })
+        .unwrap()
+        .with_alpha_factor(500_000)
+        .unwrap(),
+    );
+    meshes.push(quad());
+    objects.push(SceneObject::new(
+        SceneTransform::from_uniform_scale([OFFSET[0], OFFSET[1], 1200], 2_000_000),
+        mesh,
+        material,
+    ));
+    let source = RenderScene::new(SceneParts {
+        resources: SceneResources::new(textures, materials).unwrap(),
+        geometry: SceneGeometry::new(meshes, objects).unwrap(),
+        terrain: base.terrain().cloned(),
+        effects: base.effects().cloned(),
+    })
+    .unwrap()
+    .with_decals(base.decals().to_vec())
+    .unwrap();
+    let mut pose = receiver_pose();
+    pose.eye_millimeters[1] = OFFSET[1] - 8_000;
+    let reference = Some(ReceiverReference::ForcedCardReject);
+    let bare = frame_at_pose_motion(&context, &base, reference, 0.0, pose, false);
+    let blended = frame_at_pose_motion(&context, &source, reference, 0.0, pose, false);
+    assert!(differing_bytes(&bare, &blended)[0] > 100);
+}

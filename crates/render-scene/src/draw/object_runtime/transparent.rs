@@ -25,7 +25,7 @@ impl SceneGpu {
         frame: &FrameUniform,
     ) -> Result<(), FrameError> {
         let selected = self.selected_pipelines(pipelines, frame);
-        let context = selected.object_context();
+        let context = selected.alpha_context();
         for &(index, material, geometry) in self.drawn_pairs().iter() {
             if let Some(blend) = self.objects.blend(material) {
                 let variant = context.blend(blend.kind, blend.depth_write);
@@ -47,8 +47,8 @@ impl SceneGpu {
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sorted = std::mem::take(&mut scratch.blended_ranges);
         self.sort_blends(&view.selection.ranges, &view.frame, &mut sorted);
-        let mut sink =
-            PreparedSink::new(pass, &self.objects, selected.object_context(), &mut scratch);
+        let context = selected.alpha_context();
+        let mut sink = PreparedSink::new(pass, &self.objects, &context, &mut scratch);
         sink.recorder.transparent = true;
         let mut drawn = ObjectDraws::new(ObjectRecording::Ranged);
         for (_, range) in &sorted {

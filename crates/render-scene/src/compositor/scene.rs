@@ -75,17 +75,16 @@ impl PreparedFeature for SceneFeature<'_> {
             return;
         }
         if context.slot == PassSlot::TransparentAlpha {
-            let pipelines = if let Some(screen) = &self.screen {
-                if let Some((forward, group)) = &screen.forward {
-                    pass.set_bind_group(3, group, &[]);
+            let pipelines = self
+                .screen
+                .as_ref()
+                .and_then(|screen| screen.forward.as_ref())
+                .map_or(self.pipelines.as_ref(), |(forward, group)| {
+                    if forward.alpha_uses_environment() {
+                        pass.set_bind_group(3, group, &[]);
+                    }
                     forward
-                } else {
-                    pass.set_bind_group(3, &screen.ambient, &[]);
-                    &self.pipelines
-                }
-            } else {
-                &self.pipelines
-            };
+                });
             self.gpu.draw_blends(pass, pipelines);
             return;
         }

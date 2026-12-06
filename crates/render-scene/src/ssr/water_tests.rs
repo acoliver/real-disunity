@@ -156,6 +156,7 @@ fn water_resolve(context: &GpuContext, samples: u32, confidence: f32, partial: b
     let inputs = water::Inputs::new(&water, 0);
     let depth = raw_depth::texture(context, config, "3.0");
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: Some(inputs),
         ssr: &ssr,
         frame: frame(),
@@ -317,6 +318,7 @@ pub(crate) fn replay_water_factor(
         crate::ssao::passes::texture(context.device(), [32, 32], wgpu::TextureFormat::Rgba16Float);
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         ssr,
         water: None,
         frame: *frame,

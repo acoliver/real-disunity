@@ -252,6 +252,7 @@ fn draw_trace(
 ) -> Vec<u8> {
     let output = AttachmentView::new(ResourceRef::new("scene color"), opaque).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr,
         frame: *frame,

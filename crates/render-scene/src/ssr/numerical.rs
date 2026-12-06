@@ -55,6 +55,7 @@ pub(super) fn resolve_capture_prepared(
     }
     let color = AttachmentView::new(ResourceRef::new("scene color"), &target).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr: &ssr,
         frame: frame(),

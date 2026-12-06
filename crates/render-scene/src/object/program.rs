@@ -344,9 +344,6 @@ impl Context {
                 let mut description = self.0.description.clone();
                 description.entry = Entry::Blend(kind, depth_write);
                 description.colors.truncate(1);
-                if description.depth != DepthMode::Independent {
-                    description.depth = DepthMode::Shared;
-                }
                 Self::new(description, &self.0.family)
             })
             .clone()
@@ -526,6 +523,10 @@ impl Context {
         let mut constants = description.constants.clone();
         constants.extend(key.fragment_constants(description.samples));
         if let Entry::Blend(kind, _) = description.entry {
+            constants.push((
+                "SCENE_ADDITIVE_BLEND",
+                f64::from(kind == SceneBlendKind::Additive),
+            ));
             constants.push((
                 "SCENE_PREMULTIPLY_BLEND",
                 f64::from(kind == SceneBlendKind::Premultiplied),

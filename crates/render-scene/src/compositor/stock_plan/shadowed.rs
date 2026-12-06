@@ -130,7 +130,13 @@ impl ShadowSchedule {
             debug_assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Reuse);
             self.card_reject_depth();
         }
-        super::base::declare_blends(gpu, &mut self.passes, &mut self.declaration);
+        let shadow_layers: Vec<_> = self
+            .views
+            .iter()
+            .map(AttachmentView::resource)
+            .filter(|resource| resource.name == "shadow depth")
+            .collect();
+        super::base::declare_blends(gpu, &mut self.passes, &mut self.declaration, shadow_layers);
         self.celestial(gpu, device, size);
         Ok(())
     }

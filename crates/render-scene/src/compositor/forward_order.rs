@@ -23,6 +23,8 @@ use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
 /// 10. visible contour IDs, then the opaque colour and depth snapshots
 /// 11. the game's passes after the opaque snapshots
 /// 12. water, then the water mask
+/// With stock mesh blends, the reflection snapshot, pyramid, trace, mips and resolve
+/// run here, before alpha.
 /// 13. transparent alpha
 /// 14. the post-water depth
 /// 15. the game's passes after the transparent passes
@@ -53,6 +55,8 @@ pub(crate) const fn forward_position(slot: PassSlot) -> (u8, u32) {
         PassSlot::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
         PassSlot::TransparentWater => (13, 0),
         PassSlot::TransparentWaterMask => (14, 0),
+        PassSlot::BeforeAlphaDepth => (14, 1),
+        PassSlot::ReflectionResolve => (14, 5),
         PassSlot::TransparentAlpha => (15, 0),
         PassSlot::AfterWaterDepth => (16, 0),
         PassSlot::Game(GamePlace::AfterTransparent) => (17, 0),
@@ -67,7 +71,21 @@ pub(crate) const fn forward_position(slot: PassSlot) -> (u8, u32) {
 /// Puts the collected passes of one forward frame into execution order. Entries of the same
 /// role keep their occurrence order.
 pub(super) fn forward_order(passes: &mut [PassDeclaration]) {
-    passes.sort_by_key(|pass| (forward_position(pass.slot), pass.occurrence));
+    let pre_alpha = passes
+        .iter()
+        .any(|pass| pass.slot == PassSlot::ReflectionResolve);
+    passes.sort_by_key(|pass| {
+        let position = match (pre_alpha, pass.slot) {
+            (true, PassSlot::ReflectionDepthPyramid(level)) => (14, 2, level),
+            (true, PassSlot::ReflectionTrace) => (14, 3, 0),
+            (true, PassSlot::ReflectionMip(level)) => (14, 4, level),
+            _ => {
+                let (stage, layer) = forward_position(pass.slot);
+                (stage, layer, 0)
+            }
+        };
+        (position, pass.occurrence)
+    });
 }
 
 #[cfg(test)]
@@ -182,6 +200,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn reflection_depth_and_composition_precede_alpha_but_game_depth_follows_it() {
+        use PassSlot::*;
+        let expected = [
+            TransparentWater,
+            BeforeAlphaDepth,
+            ReflectionDepthPyramid(0),
+            ReflectionTrace,
+            ReflectionMip(1),
+            ReflectionResolve,
+            TransparentAlpha,
+            AfterWaterDepth,
+            Game(GamePlace::AfterTransparent),
+            ScreenSpaceAfterTransparent,
+        ];
+        let mut reversed = expected;
+        reversed.reverse();
+        assert_eq!(ordered(&reversed), expected);
     }
 
     #[test]

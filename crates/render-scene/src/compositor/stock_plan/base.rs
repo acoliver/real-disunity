@@ -60,7 +60,7 @@ pub(crate) fn unshadowed(
     ];
     crate::compositor::declare_velocity(&mut opaque, &mut views, velocity)?;
     let mut passes = vec![opaque];
-    declare_blends(gpu, &mut passes, &mut declaration);
+    declare_blends(gpu, &mut passes, &mut declaration, []);
     gpu.plan_celestial(
         device,
         color.size(),
@@ -79,6 +79,7 @@ pub(super) fn declare_blends(
     gpu: &crate::draw::SceneGpu,
     passes: &mut Vec<PassDeclaration>,
     declaration: &mut FeatureDeclaration,
+    reads: impl IntoIterator<Item = worldrunner_render_post::ResourceRef>,
 ) {
     let Some(depth_write) = gpu.blend_depth_write() else {
         return;
@@ -95,16 +96,13 @@ pub(super) fn declare_blends(
     depth.store = wgpu::StoreOp::Store;
     depth.read_only = !depth_write;
     let mut pass = PassDeclaration::new(PassSlot::TransparentAlpha);
+    let mut feature = worldrunner_render_post::FeaturePass::new(pass.slot);
+    feature.color_format = Some(color.format);
+    feature.depth_format = Some(depth.format);
+    feature.samples = color.samples;
+    feature.reads.extend(reads);
     pass.color = Some(color);
     pass.depth = Some(depth);
     passes.push(pass);
-    let mut feature = declaration
-        .passes
-        .iter()
-        .find(|feature| feature.slot == PassSlot::Opaque)
-        .expect("opaque feature")
-        .clone();
-    feature.slot = PassSlot::TransparentAlpha;
-    feature.additional_color_formats.clear();
     declaration.passes.push(feature);
 }

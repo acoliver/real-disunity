@@ -244,6 +244,7 @@ fn encode_trace(
     opaque: &wgpu::Texture,
 ) {
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: Some(water::Inputs::new(water, 0)),
         ssr,
         frame: frame(),

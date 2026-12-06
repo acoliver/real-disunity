@@ -61,6 +61,7 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         }
         PassSlot::ContourIds
         | PassSlot::ReflectionTrace
+        | PassSlot::ReflectionResolve
         | PassSlot::ScreenSpaceAfterTransparent => {
             matches!(earlier, PassSlot::Opaque)
         }

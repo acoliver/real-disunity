@@ -22,6 +22,15 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
             [1, 1],
             6,
         );
+        if settings.ssr.is_some_and(|ssr| ssr.enabled) {
+            set.texture(
+                "reflection depth before mesh alpha",
+                [w, h, 1],
+                wgpu::TextureFormat::R32Float,
+                [1, 1],
+                3,
+            );
+        }
         if game.device_depth {
             set.texture(
                 "snapshot device depths",

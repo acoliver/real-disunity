@@ -104,6 +104,7 @@ fn probe(
     }
     let color = AttachmentView::new(ResourceRef::new("scene color"), &ssr.material).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         ssr: &ssr,
         water: None,
         frame,

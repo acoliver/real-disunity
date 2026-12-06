@@ -227,6 +227,7 @@ fn setup(context: &GpuContext, config: FrameConfig) -> (Ssr, wgpu::Texture) {
         view_formats: &[],
     });
     let feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr: &ssr,
         frame: frame(),

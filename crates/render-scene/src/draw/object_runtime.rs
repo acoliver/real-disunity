@@ -25,9 +25,7 @@ mod test_hooks;
 use std::rc::Rc;
 
 use wgpu::{Buffer, RenderPipeline};
-use worldrunner_render_program::runtime::{
-    BorrowedGeometry, PassCommands, PreparedPipeline, VertexLayoutSpec,
-};
+use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
@@ -236,7 +234,6 @@ struct Recorder<'a, P: ?Sized> {
     pass: Elided<'a, P>,
     objects: &'a PreparedObjects,
     context: &'a Context,
-    layouts: [&'static VertexLayoutSpec; 2],
     transparent: bool,
     state: BoundState,
     current: Option<Rc<PreparedPipeline>>,
@@ -265,12 +262,6 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 },
                 objects,
                 context,
-                layouts: [GeometryLayout::Static, GeometryLayout::Skinned].map(|geometry| {
-                    vertex_layout(
-                        context.previous_transforms() && !geometry.is_skinned(),
-                        geometry,
-                    )
-                }),
                 state: BoundState::default(),
                 transparent: false,
                 current: None,
@@ -381,6 +372,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         }
         let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
         let skinned = draw.geometry.is_skinned();
+        let previous = self.context.previous_transforms() && !skinned;
         let stream = if skinned {
             // A compacted view names its instances once for groups of both layouts, and a
             // static group before this one never set the skin slot.
@@ -391,7 +383,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
                     .as_ref()
                     .expect("a skinned level has a skin stream"),
             )
-        } else if self.context.previous_transforms() {
+        } else if previous {
             Some(
                 instances
                     .previous
@@ -415,7 +407,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         pipeline
             .draw_borrowed(
                 &mut self.pass,
-                self.layouts[usize::from(skinned)],
+                vertex_layout(previous, draw.geometry),
                 buffers,
                 indices,
                 draw.instances,

@@ -88,7 +88,9 @@ pub(crate) use resources::SHADOW_UNIFORM_BYTES;
 #[cfg(test)]
 pub(crate) use resources::depth_source as caster_source;
 #[cfg(test)]
-pub(crate) use resources::{depth_source, receiver_sources};
+pub(crate) use resources::{
+    SHADOWED_WGSL, depth_source, layout as local_receiver_layout, receiver_sources,
+};
 
 mod settings;
 mod terrain_caster;

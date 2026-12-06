@@ -257,6 +257,7 @@ impl ShadowFrameResources<'_> {
             terrain_caster: self.terrain_caster,
             depth_frames: self.depth_frames,
             shadow_groups: &groups,
+            alpha_shadow: &map.group,
             cascades: shadow.cascades,
             refresh: shadow.refresh,
             frame: scene.frame,
@@ -350,6 +351,7 @@ struct ShadowFeature<'a> {
     terrain_caster: &'a terrain_caster::TerrainCaster,
     depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
     shadow_groups: &'a crate::scene_metadata::receiver::SetTwo,
+    alpha_shadow: &'a wgpu::BindGroup,
     cascades: cascades::CascadeViews,
     refresh: [bool; 4],
     frame: FrameUniform,
@@ -420,7 +422,15 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                 self.draw_casters(pass, index);
             }
             worldrunner_render_post::PassSlot::TransparentAlpha => {
-                self.bind_receivers(pass);
+                pass.set_bind_group(2, self.alpha_shadow, &[]);
+                if self.pipelines.alpha_uses_environment() {
+                    let (_, group) = self
+                        .screen
+                        .as_ref()
+                        .and_then(|screen| screen.forward.as_ref())
+                        .expect("reflection environment");
+                    pass.set_bind_group(3, group, &[]);
+                }
                 self.gpu.draw_blends(pass, self.pipelines);
             }
             _ => self.draw_color(pass),

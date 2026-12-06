@@ -1,5 +1,5 @@
 use super::{
-    CONTEXT, CanvasOrders, Dependencies, DrawKey, GROUPS, LAYOUT, Partition, RANK, ROWS, Reverse,
+    CONTEXT, CanvasOrders, ClickKey, Dependencies, GROUPS, LAYOUT, Partition, RANK, ROWS, Reverse,
     TOPOLOGY, raw_order,
 };
 use crate::graphics::{MaterialId, ShaderId};
@@ -213,10 +213,7 @@ fn add<K: Copy + Ord>(index: &mut Reverse<K>, keys: &BTreeSet<K>, root: ObjectHa
     }
 }
 
-pub(super) fn click_keys(
-    world: &World,
-    root: ObjectHandle,
-) -> Result<Vec<Result<Option<DrawKey>, WorldError>>, WorldError> {
+pub(super) fn click_keys(world: &World, root: ObjectHandle) -> Result<Vec<ClickKey>, WorldError> {
     if !world.ui_has_canvas(root) {
         return Ok(vec![]);
     }
@@ -228,8 +225,18 @@ pub(super) fn click_keys(
     };
     let mut keys = Vec::new();
     for node in nodes {
-        if world.ui_has_canvas(node) && !world.is_unpublished(node) {
-            keys.push(world.root_canvas_draw_key(node));
+        if world.is_unpublished(node) {
+            continue;
+        }
+        // The old rank scan contributes once per published slot, even while a replacement
+        // coexists with a retiring Canvas on the same object.
+        for &handle in &world.live_object(node)?.components {
+            if matches!(world.component(handle)?.desc, ComponentDesc::Canvas(_)) {
+                keys.push(ClickKey {
+                    handle,
+                    key: world.root_canvas_draw_key(node),
+                });
+            }
         }
     }
     Ok(keys)

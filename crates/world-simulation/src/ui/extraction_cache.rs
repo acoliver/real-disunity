@@ -46,13 +46,19 @@ pub(crate) struct CanvasOrders {
 type Reverse<K> = BTreeMap<K, BTreeSet<ObjectHandle>>;
 type DrawKey = (i32, i32, Vec<ObjectHandle>);
 
+#[derive(Clone)]
+struct ClickKey {
+    handle: ComponentHandle,
+    key: Result<Option<DrawKey>, WorldError>,
+}
+
 #[derive(Clone, Default)]
 struct Partition {
     /// Empty while a click-only or newly discovered partition is waiting for extraction.
     path: Vec<ObjectHandle>,
     nodes: Vec<ObjectHandle>,
     preorder: BTreeMap<ObjectHandle, i32>,
-    keys: Vec<Result<Option<DrawKey>, WorldError>>,
+    keys: Vec<ClickKey>,
     dependencies: Dependencies,
     clips: Option<ClipContext>,
     groups: BTreeMap<ObjectHandle, CanvasGroup>,
@@ -172,25 +178,27 @@ impl CanvasOrders {
         };
         self.discover(world)?;
         let mut rank = 0i32;
+        let mut first_error = None;
         for (&root, partition) in &mut self.partitions {
             let flags = self.dirty.entry(root).or_default();
             if *flags & RANK != 0 || partition.path.is_empty() {
                 partition.keys = inputs::click_keys(world, root)?;
                 *flags &= !RANK;
             }
-            for other in &partition.keys {
-                if other
-                    .as_ref()
-                    .map_err(Clone::clone)?
-                    .as_ref()
-                    .is_some_and(|other| *other < key)
-                {
-                    rank = rank.checked_add(1).ok_or(super::UiError::HierarchyLimit)?;
+            for ClickKey { handle, key: other } in &partition.keys {
+                match other {
+                    Ok(Some(other)) if *other < key => {
+                        rank = rank.checked_add(1).ok_or(super::UiError::HierarchyLimit)?;
+                    }
+                    Err(error) if first_error.as_ref().is_none_or(|(slot, _)| handle < slot) => {
+                        first_error = Some((*handle, error.clone()));
+                    }
+                    _ => {}
                 }
             }
         }
         self.dirty.retain(|_, flags| *flags != 0);
-        Ok(rank)
+        first_error.map_or(Ok(rank), |(_, error)| Err(error))
     }
 
     fn mark(&mut self, root: ObjectHandle, flags: u8) {

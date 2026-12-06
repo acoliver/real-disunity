@@ -8,7 +8,7 @@ internal static class CanvasRaycastInputTests
     public static void Run()
     {
         var failures = new List<Exception>();
-        foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, UngroupedHitSorting })
+        foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, UngroupedHitSorting })
         {
             DisunityHost.LoadWorld();
             try { test(); Console.WriteLine($"PASS: canvas raycast input {test.Method.Name}"); }
@@ -107,6 +107,32 @@ internal static class CanvasRaycastInputTests
         Expect.That(RectTransformUtility.RectangleContainsScreenPoint(button, new Vector2(100, 50), camera), "camera ray hits the rectangle where canvas layout draws it");
         Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(button, new Vector2(160, 50), camera), "camera ray outside drawn rectangle misses");
         Expect.Near(20, button.position.z, "the transform places the raycast result on the drawn plane");
+    }
+
+    private static void CanvasRenderOrder()
+    {
+        var member = typeof(Canvas).GetProperty("renderOrder");
+        Expect.That(member?.PropertyType == typeof(int) && !member.CanWrite, "Canvas exposes a read-only integer renderOrder");
+        int Order(Canvas canvas) => (int)member!.GetValue(canvas)!;
+
+        var back = RectUnder().gameObject.AddComponent<Canvas>();
+        var front = RectUnder().gameObject.AddComponent<Canvas>();
+        back.renderMode = front.renderMode = RenderMode.ScreenSpaceOverlay;
+        back.sortingOrder = -10;
+        front.sortingOrder = 20;
+        var frontGraphic = RectUnder(front.transform).gameObject.AddComponent<CanvasRenderer>();
+        var nested = RectUnder(front.transform).gameObject.AddComponent<Canvas>();
+        var nestedGraphic = RectUnder(nested.transform).gameObject.AddComponent<CanvasRenderer>();
+        Expect.That(Order(back) >= 0 && Order(back) < Order(front), "overlapping roots follow sortingOrder from back to front");
+        Expect.Equal(Order(front), Order(nested), "depth orders graphics within the same root rank");
+        Expect.That(frontGraphic.absoluteDepth < nestedGraphic.absoluteDepth, "nested graphic draws after the earlier sibling");
+        back.sortingOrder = 21;
+        Expect.That(Order(front) < Order(back), "rank follows live changes to sortingOrder");
+        back.sortingOrder = front.sortingOrder;
+        Expect.That(Order(back) < Order(front), "equal sorting keys follow hierarchy order");
+        front.enabled = false;
+        Expect.Equal(-1, Order(front), "disabled roots do not have a draw order");
+        Expect.Equal(-1, Order(nested), "a disabled root does not draw its nested canvas");
     }
 
     private static void UngroupedHitSorting()

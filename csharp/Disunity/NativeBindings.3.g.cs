@@ -11,6 +11,21 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Reads a shader. With null `text` only `info` is filled in, to size the text; otherwise the
+        ///  capacity in `info` must hold the name and then the file, which are written to `text`.
+        ///
+        ///  # Safety
+        ///  `info` is readable and writable for one record; `text` is writable for the capacity `info`
+        ///  states, or null.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_read(ulong world, ulong shader, DisunityShaderInfo* info, byte* text);
+        /// <summary>
+        ///  Removes a shader. Materials that name it keep the stale id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_destroy(ulong world, ulong shader);
+        /// <summary>
         ///  Creates a material of a live shader and writes its id.
         ///
         ///  # Safety

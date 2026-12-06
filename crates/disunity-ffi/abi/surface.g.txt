@@ -38,6 +38,7 @@ fn disunity_canvas_group_write(world: u64, handle: u64, value: *const DisunityCa
 fn disunity_canvas_pixel_perfect_read(world: u64, handle: u64, output: *mut u32) -> DisunityResult
 fn disunity_canvas_pixel_perfect_write(world: u64, handle: u64, value: u32) -> DisunityResult
 fn disunity_canvas_read(world: u64, handle: u64, output: *mut DisunityCanvas) -> DisunityResult
+fn disunity_canvas_render_order(world: u64, handle: u64, output: *mut i32) -> DisunityResult
 fn disunity_canvas_renderer_create(world: u64, object: u64, output: *mut u64) -> DisunityResult
 fn disunity_canvas_renderer_depths(world: u64, handle: u64, absolute: *mut i32, relative: *mut i32) -> DisunityResult
 fn disunity_canvas_renderer_geometry_read(world: u64, handle: u64, info: *mut DisunityUiGraphicInfo, vertices: *mut DisunityUiVertex, capacity: u32) -> DisunityResult

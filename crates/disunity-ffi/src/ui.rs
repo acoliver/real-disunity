@@ -409,6 +409,25 @@ pub unsafe extern "C" fn disunity_ui_rect(
     })
 }
 
+/// Reads the draw rank of the canvas's root. Inactive canvases have rank -1.
+/// # Safety
+/// Output is writable for one integer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_canvas_render_order(
+    world: u64,
+    handle: u64,
+    output: *mut i32,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let rank = s.native.canvas_render_order(component(s, handle)?)?;
+        unsafe { *output = rank };
+        Ok(())
+    })
+}
+
 /// Reads the native layout pose of a root camera canvas. Zero scale means no camera plane.
 /// # Safety
 /// Output is writable for one transform record.

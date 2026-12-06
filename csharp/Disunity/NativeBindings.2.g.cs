@@ -220,6 +220,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_ui_rect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_ui_rect(ulong world, ulong @object, uint width, uint height, DisunityRect* output);
         /// <summary>
+        ///  Reads the draw rank of the canvas's root. Inactive canvases have rank -1.
+        ///  # Safety
+        ///  Output is writable for one integer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_canvas_render_order", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_canvas_render_order(ulong world, ulong handle, int* output);
+        /// <summary>
         ///  Reads the native layout pose of a root camera canvas. Zero scale means no camera plane.
         ///  # Safety
         ///  Output is writable for one transform record.
@@ -729,20 +736,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shader_source_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shader_source_write(ulong world, ulong shader, byte* file, uint length, long path_id);
-        /// <summary>
-        ///  Reads a shader. With null `text` only `info` is filled in, to size the text; otherwise the
-        ///  capacity in `info` must hold the name and then the file, which are written to `text`.
-        ///
-        ///  # Safety
-        ///  `info` is readable and writable for one record; `text` is writable for the capacity `info`
-        ///  states, or null.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_shader_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_shader_read(ulong world, ulong shader, DisunityShaderInfo* info, byte* text);
-        /// <summary>
-        ///  Removes a shader. Materials that name it keep the stale id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_shader_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_shader_destroy(ulong world, ulong shader);
     }
 }

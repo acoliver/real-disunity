@@ -16,6 +16,14 @@ Instantiation, reparenting and activation changes return world-local mutation ID
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
 
+## Spatial queries
+
+`enable_spatial_index(cell_size)` indexes the world positions of live, active, published objects in a uniform grid.
+Choose a cell size near the typical query radius, in world units.
+Small box and radius queries visit only intersecting grid cells and collect matching handles directly into the returned vector, sorted by ascending handle.
+A query also checks objects waiting for placement, so moves and removals are reflected before `refresh_spatial_index`.
+When the query bounds span more cells than the grid contains, it scans the occupied cells instead.
+
 ## Short-clip audio
 
 The caller-owned `audio::AudioMixer` holds typed clip and voice identities,
@@ -203,6 +211,12 @@ The limits: a renderer's pose, materials and property block are read when the sn
 A script that edits a renderer's material between two camera renders of one frame sees the later value in both.
 
 ## Graphics: the global shader state and the offscreen work list
+
+A camera cull or target-texture render captures world-space canvas leaves alongside mesh renderers. The leaf's layer, activity, enabled canvas chain, renderer cull state, inherited alpha, and nonempty triangle indices determine membership. The outermost canvas supplies the effective mode. At snapshot time the world reads the surviving geometry and anchor-resolved transform, along with tint, material, sorting and the leaf-local clip when supported. The same renderer view is shared across its captured sets. Graphics snapshots carry asset mesh IDs or indexed canvas geometry inline, including vertex normals and the sorting canvas’s world origin for each leaf.
+
+Non-skinned mesh renderers and sprites under a world-space canvas also use its anchor-resolved hierarchy for placement. They keep their own eligibility, material, and sorting settings.
+
+`CanvasRenderer.graphic_texture` serves stock presentation; `authored_texture` holds only the explicit image or render texture for the authored route. The ABI validates and writes the two refs together. The snapshot adds an explicit authored texture to the renderer property block under `_MainTex`, sharing the existing block with `_ClipRect` when both are set. Without an explicit texture, the block has no `_MainTex` entry and the live material is unchanged.
 
 The world keeps one global shader state (`global_shader_state`) and one list of offscreen work for each frame. A direct write (`set_global_property`, `set_global_keyword`) changes the state at once, so reads see it. A host replays the frame's work in order, so a draw would see only the last value of a global that a script changed between two records. The world therefore keeps the names written directly since the previous record. When any record is appended (`record_offscreen`, a readback or renderer list request, or a command), the world first appends an `OffscreenWork::SetGlobal` for each noted value and an `OffscreenWork::SetGlobalKeyword` for each noted keyword, holding the state's value at that point; several writes to one name between two records give one record with the last value. A name set as two kinds, such as a float and a vector, is two values. A record refused for any reason leaves the noted names for the next one. `take_offscreen` appends the names written after the last record in the same way, so every write of a take is a record, and it returns, with the work and the material copies, the global state the records replay from: the state as it was before the take's first write, which the world copies when that write happens (`None` when the take wrote nothing and the state itself is the start; `GraphicsSnapshot::global` holds whichever applies). A draw before the first write of a name in the take therefore reads what the previous take left, and a draw before a trailing write reads the value it was recorded with. A take with no record has nothing to order its writes with: it drops them and the next take starts from the state that holds them, and a new frame (`begin_frame`) drops the work nobody took and the copy with it. The managed engine sets the globals of an executed command buffer with these direct writes, so they outlive the buffer and the take that ran it. The one global the ABI records instead of writing is a texture set to a temporary render texture, which has no identity beyond its take (`disunity_offscreen_set_global_texture`); that `OffscreenWork::SetGlobal` is not folded into the state and is gone when the work is taken.
 

@@ -30,6 +30,7 @@ fn texture(world: &mut World) -> RenderTextureId {
             height: 32,
             format: 8,
             depth_bits: 24,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: 2,
@@ -188,8 +189,8 @@ fn snapshot_of(records: &[OffscreenWork], world: &mut World) -> GraphicsSnapshot
 }
 
 #[test]
-fn the_wire_version_is_twenty_three_and_every_context_record_round_trips() {
-    assert_eq!(WIRE_VERSION, 23);
+fn the_wire_version_is_thirty_one_and_every_context_record_round_trips() {
+    assert_eq!(WIRE_VERSION, 31);
     let mut world = world();
     let camera = camera(&mut world);
     let id = texture(&mut world);

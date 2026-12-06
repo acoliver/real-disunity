@@ -257,7 +257,6 @@ impl World {
             | ComponentDesc::MeshRenderer(_)
             | ComponentDesc::MeshFilter(_)
             | ComponentDesc::Tilemap(_)
-            | ComponentDesc::Camera(_)
             | ComponentDesc::Light(_)
             | ComponentDesc::GlobalLight2d(_)
             | ComponentDesc::UniversalAdditionalCameraData(_)
@@ -276,7 +275,8 @@ impl World {
             | ComponentDesc::Text(_) => self.owns_unretired(owner, desc),
             ComponentDesc::Renderer { .. } => owner.renderer.is_some(),
             ComponentDesc::MeshInstance(_) => owner.mesh_instance.is_some(),
-            ComponentDesc::ShadowCaster2d
+            ComponentDesc::Camera(_)
+            | ComponentDesc::ShadowCaster2d
             | ComponentDesc::Script { .. }
             | ComponentDesc::Collider2d(_) => false,
             ComponentDesc::Body2d(_) => self.owns_unretired(owner, desc),
@@ -303,6 +303,7 @@ impl World {
         self.live_object(object)?;
         desc.validate()?;
         self.validate_physics_material(&desc)?;
+        self.validate_sprite_material(&desc, None)?;
         desc.register_presentation()?;
         let duplicate = self.duplicate_component(object, &desc)?;
         if duplicate {
@@ -366,6 +367,7 @@ impl World {
         let old = self.component(handle)?;
         desc.validate()?;
         self.validate_physics_material(&desc)?;
+        self.validate_sprite_material(&desc, Some(&old.desc))?;
         desc.register_presentation()?;
         if std::mem::discriminant(&old.desc) != std::mem::discriminant(&desc) {
             return Err(WorldError::InvalidComponent(ComponentError::KindMismatch));

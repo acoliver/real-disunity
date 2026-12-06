@@ -13,6 +13,7 @@ fn shaped(size: [u32; 2], dimension: u32, volume_depth: u32) -> WorldRenderTextu
         height: size[1],
         format: 48,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension,

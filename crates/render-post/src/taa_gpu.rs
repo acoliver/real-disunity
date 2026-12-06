@@ -48,7 +48,8 @@ pub fn history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 pub fn depth_output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
     format_texture(
         device,
-        ("taa depth output", DEPTH_FORMAT),
+        "taa depth output",
+        DEPTH_FORMAT,
         size,
         wgpu::TextureUsages::empty(),
     )
@@ -59,7 +60,8 @@ pub fn depth_output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 pub fn depth_history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
     format_texture(
         device,
-        ("taa depth history", DEPTH_FORMAT),
+        "taa depth history",
+        DEPTH_FORMAT,
         size,
         wgpu::TextureUsages::COPY_DST,
     )
@@ -71,12 +73,13 @@ fn texture(
     size: [u32; 2],
     extra: wgpu::TextureUsages,
 ) -> wgpu::Texture {
-    format_texture(device, (label, FORMAT), size, extra)
+    format_texture(device, label, FORMAT, size, extra)
 }
 
 fn format_texture(
     device: &wgpu::Device,
-    (label, format): (&str, wgpu::TextureFormat),
+    label: &str,
+    format: wgpu::TextureFormat,
     size: [u32; 2],
     extra: wgpu::TextureUsages,
 ) -> wgpu::Texture {
@@ -266,28 +269,12 @@ fn pipeline(
     fragment: &str,
     constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(fragment),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(fragment),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants,
-                ..Default::default()
-            },
-            targets: &[Some(FORMAT.into()), Some(DEPTH_FORMAT.into())],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+    crate::fullscreen_pipeline::build(
+        device,
+        module,
+        fragment,
+        fragment,
+        constants,
+        &[Some(FORMAT.into()), Some(DEPTH_FORMAT.into())],
+    )
 }

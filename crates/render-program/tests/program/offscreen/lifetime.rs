@@ -104,7 +104,7 @@ fn a_cancelled_frame_leaves_the_target_the_counters_and_the_arena_as_they_were()
     let authority = rig.gpu.authority.clone();
     let mut encoder = authority.begin(&rig.gpu.device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
-    admitted.encode(None, &mut encoder).unwrap();
+    admitted.encode_authored(&mut encoder).unwrap();
     // The frame holds the arena while it is being recorded.
     assert_eq!(
         rig.arena.retire().unwrap_err(),
@@ -247,4 +247,28 @@ fn the_staging_a_read_of_a_render_texture_needs_is_its_rows_padded_to_the_copy_a
     // Eight texels of 4 bytes is 32 bytes a row, which the copy pads to 256, for eight rows.
     assert_eq!(rig.state.read_bytes(TARGET), Some(256 * 8));
     assert_eq!(rig.state.read_bytes(TextureId(99)), None);
+}
+
+#[test]
+fn a_foreign_authority_cannot_admit_an_offscreen_packet() {
+    let mut rig = Rig::new();
+    let frame = fixture(&mut rig, 1 << 1);
+    let before = settle(&mut rig, &frame);
+    let serial = rig.gpu.authority.submitted_serial();
+    let foreign = crate::common::Gpu::new();
+    let encoder = foreign.authority.begin(&foreign.device).unwrap();
+    let Err(error) = rig.build(&frame).unwrap().admit(&encoder) else {
+        panic!("a foreign authority cannot admit the packet");
+    };
+    assert!(
+        matches!(
+            error,
+            OffscreenError::Program(ProgramError::Lease(LeaseError::ForeignAuthority))
+        ),
+        "{error}"
+    );
+    encoder.finish().cancel();
+    assert_eq!(foreign.authority.submitted_serial(), 0);
+    assert_eq!(rig.gpu.authority.submitted_serial(), serial);
+    assert_eq!(settle(&mut rig, &frame), before);
 }

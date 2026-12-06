@@ -14,7 +14,11 @@ fn scene(game: Game) -> Scene {
         Game::Breakout => "Assets/Scenes/SampleScene.unity",
         Game::Pong => "Assets/Scenes/Main.unity",
     };
-    import_scene(&Project::open(&root).unwrap(), Path::new(path)).unwrap()
+    import_scene(
+        &Project::open(&root, worldrunner_unity_import::Limits::default()).unwrap(),
+        Path::new(path),
+    )
+    .unwrap()
 }
 
 /// Reads `object` through its view, returning a short description of what it holds.
@@ -114,7 +118,9 @@ fn camera_bodies_and_colliders_carry_the_authored_values() {
 #[test]
 fn input_axes_keep_file_order_and_unity_button_names() {
     let pong = checkout(Game::Pong).unwrap();
-    let axes = input_axes(&Project::open(&pong).unwrap()).unwrap();
+    let axes =
+        input_axes(&Project::open(&pong, worldrunner_unity_import::Limits::default()).unwrap())
+            .unwrap();
     assert_eq!(axes.len(), 19);
     let horizontal = &axes[0];
     let expected = InputAxis {

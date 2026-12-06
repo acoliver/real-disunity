@@ -75,7 +75,7 @@ fn submit_and_read_element(
     let mut recording = authority.begin(&device).unwrap();
     fixture
         .gpu
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     fixture.encode(&mut recording).unwrap();
     recording.finish().submit().unwrap();
     element.bytes(&device)
@@ -91,7 +91,7 @@ fn encode_poison(fixture: &mut Fixture, player: &mut Player) -> RecordingFrame {
     let mut recording = authority.begin(fixture.context.device()).unwrap();
     fixture
         .gpu
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     fixture.encode(&mut recording).unwrap();
     recording
 }

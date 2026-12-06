@@ -13,6 +13,7 @@ crate-type = ["rlib", "cdylib"]
 worldrunner-camera = { path = "../camera" }
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }
 glam.workspace = true
+rustc-hash.workspace = true
 
 [build-dependencies]
 csbindgen = "1.9.8"

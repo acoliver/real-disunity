@@ -124,7 +124,10 @@ fn source_geometry(water: bool, missing: bool, narrow: bool, scale: u32) -> Rend
     let mut placement = identity();
     if water {
         placement.position_millimeters = [if missing { 20000 } else { 0 }, 2000, 100];
-        placement.scale_millionths = if narrow { 1_000_000 } else { 3_000_000 };
+        placement = SceneTransform::from_uniform_scale(
+            placement.position_millimeters,
+            if narrow { 1_000_000 } else { 3_000_000 },
+        );
     }
     RenderScene::new(SceneParts {
         resources: SceneResources::new(
@@ -519,6 +522,7 @@ fn texel_center_frame(source: &RenderScene) -> FrameUniform {
             near_meters: 0.1,
             far_meters: 10.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: 32,
             height: 32,

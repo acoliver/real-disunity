@@ -53,7 +53,7 @@ fn project() -> tempfile::TempDir {
 #[test]
 fn catalog_maps_guids_to_assets_importers_and_folders() {
     let root = project();
-    let project = Project::open(root.path()).unwrap();
+    let project = Project::open(root.path(), worldrunner_unity_import::Limits::default()).unwrap();
     assert_eq!(project.editor_version(), "2017.1.0f3");
     let scene = project.asset(SCENE_GUID.parse().unwrap()).unwrap();
     assert_eq!(scene.path, Path::new("Assets/Scenes/Main.unity"));
@@ -77,7 +77,7 @@ fn catalog_maps_guids_to_assets_importers_and_folders() {
 #[test]
 fn reads_stay_inside_the_project() {
     let root = project();
-    let project = Project::open(root.path()).unwrap();
+    let project = Project::open(root.path(), worldrunner_unity_import::Limits::default()).unwrap();
     for path in ["../outside.unity", "/etc/passwd", "Assets/../../x"] {
         assert!(matches!(
             project.read_documents(Path::new(path)),
@@ -100,11 +100,11 @@ fn symbolic_links_are_rejected() {
     )
     .unwrap();
     assert!(matches!(
-        Project::open(root.path()),
+        Project::open(root.path(), worldrunner_unity_import::Limits::default()),
         Err(ImportError::Symlink(_))
     ));
     fs::remove_file(root.path().join("Assets/Linked")).unwrap();
-    let project = Project::open(root.path()).unwrap();
+    let project = Project::open(root.path(), worldrunner_unity_import::Limits::default()).unwrap();
     std::os::unix::fs::symlink("/etc/hostname", root.path().join("Assets/host.unity")).unwrap();
     assert!(matches!(
         project.read_documents(Path::new("Assets/host.unity")),
@@ -116,12 +116,12 @@ fn symbolic_links_are_rejected() {
 fn invalid_projects_and_metas_are_rejected_with_their_path() {
     let empty = tempfile::tempdir().unwrap();
     assert!(matches!(
-        Project::open(empty.path()),
+        Project::open(empty.path(), worldrunner_unity_import::Limits::default()),
         Err(ImportError::NotProject(_, "Assets"))
     ));
     fs::create_dir(empty.path().join("Assets")).unwrap();
     assert!(matches!(
-        Project::open(empty.path()),
+        Project::open(empty.path(), worldrunner_unity_import::Limits::default()),
         Err(ImportError::NotProject(_, "ProjectVersion.txt"))
     ));
     let root = project();
@@ -135,7 +135,7 @@ fn invalid_projects_and_metas_are_rejected_with_their_path() {
         "Assets/Copy.unity.meta",
         &format!("guid: {SCENE_GUID}\n"),
     );
-    match Project::open(root.path()).unwrap_err() {
+    match Project::open(root.path(), worldrunner_unity_import::Limits::default()).unwrap_err() {
         ImportError::DuplicateGuid { first, second, .. } => {
             assert_eq!(first, Path::new("Assets/Copy.unity"));
             assert_eq!(second, Path::new("Assets/Scenes/Main.unity"));
@@ -143,14 +143,16 @@ fn invalid_projects_and_metas_are_rejected_with_their_path() {
         other => panic!("{other}"),
     }
     write(root.path(), "Assets/Copy.unity.meta", "guid: not-a-guid\n");
-    let message = Project::open(root.path()).unwrap_err().to_string();
+    let message = Project::open(root.path(), worldrunner_unity_import::Limits::default())
+        .unwrap_err()
+        .to_string();
     assert!(
         message.contains("Copy.unity.meta") && message.contains("not-a-guid"),
         "{message}"
     );
     write(root.path(), "Assets/Copy.unity.meta", "guid: [\n");
     assert!(matches!(
-        Project::open(root.path()),
+        Project::open(root.path(), worldrunner_unity_import::Limits::default()),
         Err(ImportError::Yaml { .. })
     ));
 }

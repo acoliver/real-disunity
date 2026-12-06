@@ -3,8 +3,8 @@
 use glam::{UVec2, Vec2, Vec3};
 use worldrunner_world_simulation::ui::*;
 use worldrunner_world_simulation::{
-    ComponentDesc, DestroyWhen, LocalTransform, ObjectDesc, ObjectHandle, ParentSpace, World,
-    WorldError, WorldSettings,
+    ComponentDesc, ComponentHandle, DestroyWhen, LocalTransform, ObjectDesc, ObjectHandle,
+    ParentSpace, World, WorldError, WorldSettings, presentation::Camera,
 };
 
 fn world() -> World {
@@ -57,7 +57,15 @@ fn a_rectangle_under_no_canvas_has_its_own_size() {
         },
     );
     let child = rect(&mut w, Some(alone), stretched(5.));
-    assert!(w.ui_layout(viewport()).unwrap().rect(alone).is_none());
+    assert!(
+        w.ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default()
+        )
+        .unwrap()
+        .rect(alone)
+        .is_none()
+    );
     let extent = w.ui_extent(viewport(), alone).unwrap().unwrap();
     assert_eq!(extent.size, Vec2::new(30., 20.));
     assert_eq!(extent.pivot, Vec2::new(0.25, 1.));
@@ -71,7 +79,15 @@ fn an_inactive_rectangle_keeps_its_size() {
     let root = screen_canvas(&mut w, None);
     let panel = rect(&mut w, Some(root), stretched(100.));
     w.set_active(panel, false).unwrap();
-    assert!(w.ui_layout(viewport()).unwrap().rect(panel).is_none());
+    assert!(
+        w.ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default()
+        )
+        .unwrap()
+        .rect(panel)
+        .is_none()
+    );
     let extent = w.ui_extent(viewport(), panel).unwrap().unwrap();
     assert_eq!(extent.size, Vec2::new(600., 400.));
 }
@@ -98,11 +114,16 @@ fn a_canvas_inside_a_canvas_is_laid_out_as_a_rectangle() {
     )
     .unwrap();
     let label = rect(&mut w, Some(nested), stretched(10.));
-    let out = w.ui_layout(viewport()).unwrap();
+    let out = w
+        .ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     let n = out.rect(nested).unwrap();
     assert_eq!(n.size, Vec2::new(700., 500.));
     assert_eq!(n.canvas, nested);
-    assert_eq!(n.sorting_order, 4);
+    assert_eq!(n.sorting_order, 0);
     let screen = n.screen_corners.unwrap();
     assert!(screen[0].abs_diff_eq(Vec2::new(50., 50.), 0.001));
     assert!(screen[2].abs_diff_eq(Vec2::new(750., 550.), 0.001));
@@ -125,7 +146,10 @@ fn a_world_canvas_inside_a_screen_canvas_is_drawn_on_the_screen() {
     )
     .unwrap();
     let n = w
-        .ui_layout(viewport())
+        .ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
         .unwrap()
         .rect(nested)
         .cloned()
@@ -148,7 +172,12 @@ fn a_screen_canvas_under_a_plain_object_fills_the_screen() {
         })
         .unwrap();
     let root = screen_canvas(&mut w, Some(holder));
-    let out = w.ui_layout(viewport()).unwrap();
+    let out = w
+        .ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     let r = out.rect(root).unwrap();
     assert_eq!(r.size, Vec2::new(800., 600.));
     let screen = r.screen_corners.unwrap();
@@ -209,7 +238,7 @@ fn anchored(min: Vec2, max: Vec2, delta: Vec2, pivot: Vec2) -> RectTransform {
     }
 }
 
-fn camera_canvas(w: &mut World, camera: ObjectHandle) -> ObjectHandle {
+fn camera_canvas(w: &mut World, camera: ComponentHandle) -> ObjectHandle {
     let root = rect(w, None, RectTransform::default());
     w.add_component(
         root,
@@ -260,13 +289,21 @@ fn each_extent_matches_the_full_layout() {
         ),
     );
     let camera = w.create_object(ObjectDesc::default()).unwrap();
+    let camera = w
+        .add_component(camera, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
     let other = camera_canvas(&mut w, camera);
     let item = rect(
         &mut w,
         Some(other),
         anchored(Vec2::splat(0.25), Vec2::splat(0.75), Vec2::ZERO, Vec2::ONE),
     );
-    let layout = w.ui_layout(viewport()).unwrap();
+    let layout = w
+        .ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     for object in [root, panel, nested, label, other, item] {
         let drawn = layout.rect(object).unwrap();
         let extent = w.ui_extent(viewport(), object).unwrap().unwrap();
@@ -285,9 +322,18 @@ fn an_extent_through_a_camera_inside_a_canvas_fails_like_the_layout() {
     let camera = w.create_object(ObjectDesc::default()).unwrap();
     w.set_parent(camera, Some(holder), ParentSpace::KeepLocal)
         .unwrap();
+    let camera = w
+        .add_component(camera, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
     let root = camera_canvas(&mut w, camera);
     let item = rect(&mut w, Some(root), stretched(1.));
-    assert!(w.ui_layout(viewport()).is_err());
+    assert!(
+        w.ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default()
+        )
+        .is_err()
+    );
     assert!(w.ui_extent(viewport(), item).is_err());
 }
 
@@ -354,7 +400,23 @@ fn an_object_awaiting_destruction_is_not_drawn() {
     let mut w = world();
     let root = screen_canvas(&mut w, None);
     let child = rect(&mut w, Some(root), stretched(10.));
-    assert!(w.ui_layout(viewport()).unwrap().rect(child).is_some());
+    assert!(
+        w.ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default()
+        )
+        .unwrap()
+        .rect(child)
+        .is_some()
+    );
     w.destroy(root, DestroyWhen::EndOfFrame).unwrap();
-    assert!(w.ui_layout(viewport()).unwrap().rect(child).is_none());
+    assert!(
+        w.ui_layout(
+            viewport(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default()
+        )
+        .unwrap()
+        .rect(child)
+        .is_none()
+    );
 }

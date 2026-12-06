@@ -60,6 +60,7 @@ fn render_texture_of(world: &mut World, format: u32, srgb: bool) -> RenderTextur
             height: SIDE,
             format,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb,
             dimension: 2,

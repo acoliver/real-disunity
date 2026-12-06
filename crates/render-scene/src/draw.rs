@@ -55,6 +55,7 @@ pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
 pub(crate) use lent_meshes::LentMesh;
 mod descriptors;
+pub use descriptors::validate_object_placement;
 mod dynamic;
 mod lent_meshes;
 mod lod_material;
@@ -63,6 +64,7 @@ use mesh_arena::GpuMesh;
 use mesh_arena::MeshArena;
 mod object_runtime;
 pub(crate) mod overlay;
+pub use overlay::OverlayInstallError;
 mod pages;
 pub(crate) mod pass_statistics;
 mod programs;
@@ -361,6 +363,8 @@ pub struct SceneGpu {
     /// Whether a game feature draws the terrain surface; set by the renderer each frame.
     terrain_surface_replaced: Cell<bool>,
     pub(crate) overlay: Option<std::rc::Rc<overlay::OverlayGpu>>,
+    // Scene replacements can share buffers until one of the two scenes is dropped.
+    overlay_lineage: std::rc::Rc<RefCell<crate::dynamic::StreamResidency>>,
     dynamic: crate::dynamic::DynamicGpu,
     player: programs::PlayerWork,
     unlit: crate::dynamic::UnlitRuntime,
@@ -490,6 +494,7 @@ impl SceneGpu {
             terrain,
             terrain_surface_replaced: Cell::new(false),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
+            overlay_lineage: overlay::lineage(device, authority, previous),
             dynamic: crate::dynamic::DynamicGpu::default(),
             player: programs::PlayerWork::default(),
             unlit: crate::dynamic::UnlitRuntime::default(),
@@ -719,48 +724,6 @@ mod test_hooks;
 pub(crate) use test_hooks::StreamingPreparation;
 #[cfg(test)]
 pub(crate) mod tests;
-
-fn validate_profile(scene: &RenderScene, pipelines: &ScenePipelines) -> Result<(), DrawError> {
-    if let Some(effects) = scene.effects() {
-        crate::frame::validate_stock_effects(effects)?;
-        if matches!(
-            effects.sky(),
-            worldrunner_render_plan::SceneSky::DomeTexture { .. }
-        ) && effects.atmosphere().is_none()
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect(
-                "dome sky requires atmosphere",
-            )
-            .into());
-        }
-        if crate::post::requested(effects)
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect(
-                "post-processing requires HDR",
-            )
-            .into());
-        }
-        if effects.atmosphere().is_some()
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect("sky requires HDR").into());
-        }
-        if effects.ssr().is_some_and(|settings| settings.enabled)
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect("SSR requires HDR").into());
-        }
-        if effects.water().is_some() && pipelines.color_format != wgpu::TextureFormat::Rgba16Float {
-            return Err(crate::frame::FrameError::UnsupportedEffect("water requires HDR").into());
-        }
-        if effects.ssao().is_some() && !pipelines.ssao {
-            return Err(crate::frame::FrameError::UnsupportedEffect("SSAO").into());
-        }
-    }
-
-    Ok(())
-}
 
 fn water_bodies(scene: &RenderScene) -> Vec<worldrunner_render_plan::SceneWaterBody> {
     scene

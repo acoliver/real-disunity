@@ -1,12 +1,11 @@
 //! The synthetic scene the composition tests draw: one lit quad under screen-space metadata.
 use worldrunner_render_plan::{
-    MaterialHandle, MeshHandle, ROTATION_MICRO_SCALE, RenderScene, SceneAlphaMode, SceneAmbient,
-    SceneAntiAlias, SceneCamera, SceneColor, SceneColorGrading, SceneDirection, SceneEffects,
-    SceneEffectsParts, SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod,
-    SceneObject, SceneParts, SceneResources, SceneRotation, SceneShadowCascades, SceneSky,
-    SceneSsao, SceneSsaoDepthFootprint, SceneSsaoFilter, SceneSsaoKernel, SceneSsaoReceiver,
-    SceneSun, SceneTexture, SceneTransform, SceneVertex, TexelFormat, TextureColorSpace,
-    TextureHandle,
+    MaterialHandle, MeshHandle, RenderScene, SceneAlphaMode, SceneAmbient, SceneAntiAlias,
+    SceneCamera, SceneColor, SceneColorGrading, SceneDirection, SceneEffects, SceneEffectsParts,
+    SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject,
+    SceneParts, SceneResources, SceneShadowCascades, SceneSky, SceneSsao, SceneSsaoDepthFootprint,
+    SceneSsaoFilter, SceneSsaoKernel, SceneSsaoReceiver, SceneSun, SceneTexture, SceneTransform,
+    SceneVertex, TexelFormat, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 
@@ -123,16 +122,7 @@ fn scene_with(effects: SceneEffects) -> RenderScene {
     })
     .unwrap();
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0, 0, 0],
-            rotation: SceneRotation {
-                x: 0,
-                y: 0,
-                z: 0,
-                w: ROTATION_MICRO_SCALE,
-            },
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );

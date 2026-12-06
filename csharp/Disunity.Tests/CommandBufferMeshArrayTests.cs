@@ -237,22 +237,10 @@ internal static unsafe class CommandBufferMeshArrayTests
     {
         CommandWireReader.Take();
         CommandWireReader.AppendMarker();
-        var world = DisunityHost.WorldHandle;
-        uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, null, 0, &length));
-        var bytes = new byte[length];
-        fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, pointer, length, &length));
-        return bytes;
+        return CommandWireReader.Snapshot(DisunityHost.WorldHandle);
     }
 
-    private static int Count(byte[] haystack, byte[] needle)
-    {
-        var count = 0;
-        for (var at = 0; at + needle.Length <= haystack.Length; at++)
-            if (haystack.AsSpan(at, needle.Length).SequenceEqual(needle)) count++;
-        return count;
-    }
+    private static int Count(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "GLOB", needle);
 
     /// <summary>The world's initial global state holds each static array once, and the arrays the buffer set last under its two
     /// names: the buffer's arrays are global state as soon as it has run, in the managed store and in the world.</summary>

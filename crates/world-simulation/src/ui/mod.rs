@@ -14,7 +14,7 @@ mod faces;
 mod faces_render;
 mod font_data;
 mod fonts;
-mod geometry;
+use crate::ui_geometry as geometry;
 mod graphics;
 mod group;
 mod interaction;
@@ -25,6 +25,7 @@ mod material;
 mod positioning;
 pub mod presentation;
 mod scroll;
+pub(crate) mod world_graphics;
 pub use interaction::{
     UiAccessAction, UiAccessRequest, UiAnnouncement, UiNodeId, UiRole, UiSemanticNode,
     UiSemanticTree, UiSemanticUpdate, UiSemanticValue, UiSemantics, UiStyle,
@@ -39,6 +40,8 @@ mod sdf;
 mod text;
 mod text_metrics;
 pub use text_metrics::TextMeasurement;
+mod stream_image;
+pub use stream_image::{UiStreamFrame, UiStreamFrameKey, UiStreamImageId};
 pub mod draw_list;
 pub use draw_list::*;
 mod text_cache;
@@ -62,7 +65,7 @@ impl Default for GlyphRaster {
 pub use text_field::{TextFieldStyle, TextReject, UiTextField};
 mod texture;
 mod wrap;
-use crate::{ObjectHandle, WorldError};
+use crate::{ComponentHandle, WorldError};
 pub use atlas::GlyphAtlas;
 pub use faces::{FaceBook, FaceId, FaceInfo, FaceLimits, GlyphMetrics, GlyphPair, MAX_POINT_SIZE};
 pub use faces_render::{GlyphJob, GlyphRect, RenderMode};
@@ -135,7 +138,7 @@ impl RectTransform {
 pub enum CanvasMode {
     ScreenSpaceOverlay,
     ScreenSpaceCamera {
-        camera: ObjectHandle,
+        camera: ComponentHandle,
         orthographic_size: f32,
         plane_distance: f32,
     },
@@ -193,7 +196,7 @@ pub struct Canvas {
     /// glyph starts on a whole screen pixel. World-space canvases ignore it, as Unity's do.
     pub pixel_perfect: bool,
     /// Unity's `Canvas.overrideSorting`: a nested canvas sorts by its own layer and order
-    /// instead of its parent's. The engine stores it; sorting does not read it yet.
+    /// instead of inheriting its parent's effective sorting pair in authored renderer lists.
     pub override_sorting: bool,
     /// Unity's `Canvas.targetDisplay`, stored and not used: the engine has one display.
     pub target_display: u32,

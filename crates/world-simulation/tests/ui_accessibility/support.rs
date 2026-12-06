@@ -39,5 +39,5 @@ pub fn fixture() -> (World, UiRouter, ObjectHandle, ObjectHandle) {
     (w, r, root, button)
 }
 pub fn layout(w: &World, r: &UiRouter) -> UiLayout {
-    w.ui_layout_with(UVec2::new(400, 300), &r.layout).unwrap()
+    w.ui_layout(UVec2::new(400, 300), &r.layout).unwrap()
 }

@@ -1,8 +1,8 @@
 use super::retained_tests::source;
 use super::startup::{reduce_backend_census, resolve_retained};
 use crate::{
-    AdapterClass, AdapterIdentity, AdapterMemory, DisplayInfo, InitialContent, PresentationCadence,
-    RetainedHost, ViewerError, ViewerOptions,
+    AdapterClass, AdapterIdentity, AdapterMemory, DisplayInfo, PresentationCadence, RetainedHost,
+    SceneContent, ViewerError, ViewerOptions,
 };
 use std::sync::{Arc, Mutex};
 use wgpu::{Backend, Backends};
@@ -43,7 +43,9 @@ fn supply(
             display: context.display,
             census: context.presentable_backends.map(<[_]>::to_vec),
         });
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: source(),
             settings: None,
         })

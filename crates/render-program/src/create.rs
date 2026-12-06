@@ -153,12 +153,28 @@ impl ProgramRuntime {
         format: wgpu::TextureFormat,
         bytes: &[u8],
     ) -> Result<TextureHandle, ProgramError> {
-        self.create_source_texture(
-            label,
-            SourceShape::flat(TextureKind::D2, size, 1),
-            format,
-            bytes,
-        )
+        self.create_texture_2d_mips(label, size, 1, format, bytes)
+    }
+
+    /// Uploads tightly packed rows or rows of blocks in mip order, base level first.
+    /// # Errors
+    /// Fails for an invalid mip count or when the data or device cannot upload the texture,
+    /// under the same requirements as [`Self::create_texture_2d`] for each level.
+    pub fn create_texture_2d_mips(
+        &mut self,
+        label: &str,
+        size: [u32; 2],
+        mips: u32,
+        format: wgpu::TextureFormat,
+        bytes: &[u8],
+    ) -> Result<TextureHandle, ProgramError> {
+        let shape = SourceShape {
+            kind: TextureKind::D2,
+            size,
+            faces: 1,
+            mips,
+        };
+        self.create_source_texture(label, shape, format, bytes)
     }
 
     /// Uploads a cube of six `edge` by `edge` faces, each with `mips` levels, sampled through a
@@ -657,18 +673,6 @@ struct SourceShape {
     size: [u32; 2],
     faces: u32,
     mips: u32,
-}
-
-impl SourceShape {
-    /// A texture whose faces have the base level alone.
-    fn flat(kind: TextureKind, size: [u32; 2], faces: u32) -> Self {
-        Self {
-            kind,
-            size,
-            faces,
-            mips: 1,
-        }
-    }
 }
 
 /// The bytes of one face's levels, base level first, each tightly packed in blocks of `block`

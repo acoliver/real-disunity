@@ -139,6 +139,7 @@ fn a_source_the_device_cannot_filter_stays_a_named_error() {
     let depth = RenderTextureSpec {
         graphics_format: 0,
         depth_bits: 16,
+        depth_stencil_format: 0,
         ..texture(5, [4, 4])
     };
     let mut frame = copy_into(srgb_target([4, 4]));

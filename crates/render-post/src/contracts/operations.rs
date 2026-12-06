@@ -1,5 +1,5 @@
 #[cfg(feature = "test-support")]
-mod native_trace;
+pub(crate) mod native_trace;
 #[cfg(feature = "test-support")]
 pub use native_trace::{
     NativeDrawCommand, NativeOperationKind, NativeOperationRow, NativeTextureBufferCopy,
@@ -194,7 +194,7 @@ pub enum TypedWork {
     },
     Compute {
         pipeline: wgpu::ComputePipeline,
-        bindings: Vec<CheckedBindings>,
+        bindings: Vec<(u32, CheckedBindings)>,
         workgroups: [u32; 3],
     },
     CopyBuffer {
@@ -248,7 +248,7 @@ impl TypedOperation {
             work,
         }
     }
-    pub(super) fn raster(&self) -> Option<&RasterPass> {
+    pub(crate) fn raster(&self) -> Option<&RasterPass> {
         match &self.work {
             TypedWork::Raster(pass)
             | TypedWork::Draws { pass, .. }
@@ -258,7 +258,9 @@ impl TypedOperation {
     }
     pub(super) fn bindings(&self) -> Vec<&CheckedBindings> {
         let mut result: Vec<_> = match &self.work {
-            TypedWork::Compute { bindings, .. } => bindings.iter().collect(),
+            TypedWork::Compute { bindings, .. } => {
+                bindings.iter().map(|(_, group)| group).collect()
+            }
             _ => self
                 .raster()
                 .map_or_else(Vec::new, |pass| pass.bindings.iter().collect()),
@@ -274,7 +276,8 @@ pub struct CompiledOperations {
     pub(super) operations: Vec<TypedOperation>,
     pub(super) labels: Vec<String>,
     pub(super) accesses: Vec<(Vec<ResourceUse>, Vec<BufferUse>)>,
-    pub(super) staging: Vec<Option<wgpu::Buffer>>,
+    pub(super) device: wgpu::Device,
+    pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
 }
 impl CompiledOperations {
     /// Restricted adapter entry point. Raw raster callbacks must use the legacy entry point.
@@ -305,6 +308,21 @@ impl CompiledOperations {
     /// The immutable typed work, in encode order.
     pub fn operations(&self) -> &[TypedOperation] {
         &self.operations
+    }
+
+    fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
+        self.staging
+            .get_or_init(|| stage_uploads(&self.device, &self.operations))
+    }
+
+    /// Stage the packet once for either authored or standalone recording.
+    pub(super) fn staged_uploads(
+        &self,
+    ) -> impl Iterator<Item = (*const TypedOperation, &wgpu::Buffer)> {
+        self.operations
+            .iter()
+            .zip(self.upload_buffers())
+            .filter_map(|(op, staging)| Some((std::ptr::from_ref(op), staging.as_ref()?)))
     }
 
     /// Validated accesses for one typed operation. Detached later reads have no operation index.
@@ -359,6 +377,7 @@ impl CompiledOperations {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
         })?;
+        let staging = self.upload_buffers();
         for (index, operation) in self.operations.iter().enumerate() {
             #[cfg(feature = "test-support")]
             native_trace::before_operation(index);
@@ -371,9 +390,10 @@ impl CompiledOperations {
                 .and_then(|trace| trace.begin_emission(encoder));
             operation.encode(
                 encoder,
-                self.staging[index].as_ref(),
+                staging[index].as_ref(),
                 stamp.as_ref(),
                 &self.labels[index],
+                None,
                 &mut draw,
             );
             #[cfg(feature = "test-support")]
@@ -386,7 +406,7 @@ impl CompiledOperations {
                     native_trace::refusal();
                     continue;
                 };
-                let Some(staging) = self.staging.get(index) else {
+                let Some(staging) = staging.get(index) else {
                     native_trace::refusal();
                     continue;
                 };
@@ -416,13 +436,17 @@ impl TypedOperation {
         staging: Option<&wgpu::Buffer>,
         stamp: Option<&crate::timing::Stamp>,
         label: &str,
+        context: Option<&crate::DrawContext>,
         draw: &mut impl FnMut(RasterId, &mut wgpu::RenderPass<'_>),
     ) {
+        let _ = context;
         match &self.work {
             TypedWork::Draws { pass, draws } => {
                 pass.encode_named(encoder, stamp, label, |render| {
                     for draw in draws {
                         draw.encode_witnessed(render);
+                        #[cfg(feature = "test-support")]
+                        crate::entry_observation::draw(pass, context);
                     }
                 });
             }
@@ -468,14 +492,33 @@ impl TypedOperation {
                 pipeline,
                 bindings,
                 workgroups,
-            } => encode_compute(encoder, stamp, label, (pipeline, bindings), *workgroups),
+            } => encode_compute(encoder, stamp, label, pipeline, bindings, *workgroups),
             _ => {
                 timestamp_boundary(encoder, stamp, label, true);
                 self.encode_transfer(encoder, staging);
                 timestamp_boundary(encoder, stamp, label, false);
             }
         }
+        #[cfg(feature = "test-support")]
+        self.observe_work(context);
     }
+
+    #[cfg(feature = "test-support")]
+    fn observe_work(&self, context: Option<&crate::DrawContext>) {
+        use crate::entry_observation::{self, Recording, WorkKind};
+        let kind = match self.work {
+            TypedWork::Compute { .. } => WorkKind::Dispatch,
+            TypedWork::ReadbackTexture { .. } => WorkKind::TextureReadback,
+            TypedWork::ReadbackBuffer { .. } => WorkKind::BufferReadback,
+            _ => return,
+        };
+        entry_observation::record(Recording::Work {
+            kind,
+            workload: self.id,
+            entry: context.map(|context| context.entry),
+        });
+    }
+
     fn encode_transfer(&self, encoder: &mut wgpu::CommandEncoder, staging: Option<&wgpu::Buffer>) {
         match &self.work {
             TypedWork::CopyBuffer {
@@ -533,6 +576,90 @@ impl TypedOperation {
         }
     }
 }
+pub(super) struct ProgramEntry {
+    staging: Option<wgpu::Buffer>,
+    accesses: super::operation_validation::Accesses,
+}
+
+impl ProgramEntry {
+    #[cfg(test)]
+    pub(super) fn upload_staging(&self) -> Option<&wgpu::Buffer> {
+        self.staging.as_ref()
+    }
+
+    pub(super) fn new(
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        accesses: super::operation_validation::Accesses,
+        staged: Option<&wgpu::Buffer>,
+    ) -> Self {
+        Self {
+            staging: staged.cloned().or_else(|| stage_upload(device, operation)),
+            accesses,
+        }
+    }
+
+    pub(super) fn texture_writes(&self) -> impl Iterator<Item = &ResourceUse> {
+        self.accesses
+            .0
+            .iter()
+            .filter(|usage| usage.access != super::AccessMode::Read)
+    }
+
+    pub(super) fn validate_writes(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), ContractError> {
+        for usage in &self.accesses.0 {
+            usage.view.retain_lease(encoder)?;
+        }
+        let textures = self.texture_writes().map(|usage| usage.view.allocation());
+        let buffers = self
+            .accesses
+            .1
+            .iter()
+            .filter(|usage| usage.access != super::AccessMode::Read)
+            .map(|usage| usage.view.allocation());
+        super::capture::validate_writes(
+            encoder,
+            textures.chain(buffers).map(super::capture::write_key),
+        )
+    }
+
+    pub(super) fn encode(
+        &self,
+        operation: &TypedOperation,
+        context: &crate::DrawContext,
+        encoder: &mut wgpu::CommandEncoder,
+        stamp: Option<&crate::timing::Stamp>,
+        #[cfg(feature = "test-support")] trace: Option<&mut native_trace::ProgramTrace<'_>>,
+    ) {
+        let label = crate::PassId::Geometry(context.entry).encoder_label();
+        #[cfg(feature = "test-support")]
+        crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
+        #[cfg(feature = "test-support")]
+        let emission = trace.as_ref().and_then(|trace| trace.before(encoder));
+        operation.encode(
+            encoder,
+            self.staging.as_ref(),
+            stamp,
+            label.as_ref(),
+            Some(context),
+            &mut |_, _| unreachable!("validated typed work"),
+        );
+        #[cfg(feature = "test-support")]
+        if let Some(trace) = trace {
+            trace.after(
+                operation,
+                &self.accesses,
+                self.staging.as_ref(),
+                emission,
+                encoder,
+            );
+        }
+    }
+}
+
 fn timestamp_boundary(
     encoder: &mut wgpu::CommandEncoder,
     stamp: Option<&crate::timing::Stamp>,
@@ -555,23 +682,27 @@ fn timestamp_boundary(
         });
     }
 }
-pub(super) fn stage_uploads(
+fn stage_uploads(
     device: &wgpu::Device,
     operations: &[TypedOperation],
 ) -> Vec<Option<wgpu::Buffer>> {
     operations
         .iter()
-        .map(|op| match &op.work {
-            TypedWork::Upload { bytes, .. } => Some(device.create_buffer_init(
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("ordered upload staging"),
-                    contents: bytes,
-                    usage: wgpu::BufferUsages::COPY_SRC,
-                },
-            )),
-            _ => None,
-        })
+        .map(|operation| stage_upload(device, operation))
         .collect()
+}
+
+fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {
+    let TypedWork::Upload { bytes, .. } = &operation.work else {
+        return None;
+    };
+    Some(
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ordered upload staging"),
+            contents: bytes,
+            usage: wgpu::BufferUsages::COPY_SRC,
+        }),
+    )
 }
 
 /// Records one compute dispatch under `label`, binding each checked group in order.
@@ -579,7 +710,8 @@ fn encode_compute(
     encoder: &mut wgpu::CommandEncoder,
     stamp: Option<&crate::timing::Stamp>,
     label: &str,
-    (pipeline, bindings): (&wgpu::ComputePipeline, &[CheckedBindings]),
+    pipeline: &wgpu::ComputePipeline,
+    bindings: &[(u32, CheckedBindings)],
     workgroups: [u32; 3],
 ) {
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -587,12 +719,8 @@ fn encode_compute(
         timestamp_writes: stamp.map(crate::timing::Stamp::compute),
     });
     pass.set_pipeline(pipeline);
-    for (index, binding) in bindings.iter().enumerate() {
-        pass.set_bind_group(
-            u32::try_from(index).expect("validated bind group count"),
-            binding.group(),
-            binding.dynamic_offsets(),
-        );
+    for (index, binding) in bindings {
+        pass.set_bind_group(*index, binding.group(), binding.dynamic_offsets());
     }
     pass.dispatch_workgroups(workgroups[0], workgroups[1], workgroups[2]);
 }

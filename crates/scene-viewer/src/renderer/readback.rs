@@ -8,6 +8,11 @@ pub(super) const CAPTURE_READBACK_REQUEST_BYTES: u64 = 256 * 1024 * 1024;
 pub(super) struct Capture {
     readback: worldrunner_render_post::Readback,
     mapping: Option<AsyncReadback>,
+    #[cfg(feature = "test-support")]
+    recorded: Option<(
+        worldrunner_render_gpu::submission::Publications,
+        std::rc::Rc<std::cell::Cell<u64>>,
+    )>,
     viewport: Viewport,
     format: wgpu::TextureFormat,
 }
@@ -35,6 +40,8 @@ impl Capture {
                 CAPTURE_READBACK_REQUEST_BYTES,
             )?,
             mapping: None,
+            #[cfg(feature = "test-support")]
+            recorded: None,
             viewport,
             format,
         })
@@ -74,7 +81,36 @@ impl Capture {
         source: &wgpu::Texture,
     ) -> Result<(), ViewerError> {
         self.readback.encode(encoder, source)?;
+        #[cfg(feature = "test-support")]
+        self.record_composed_copy(encoder);
         Ok(())
+    }
+    #[cfg(feature = "test-support")]
+    fn record_composed_copy(&mut self, encoder: &wgpu::CommandEncoder) {
+        use std::{cell::Cell, rc::Rc};
+        use worldrunner_render_gpu::submission::Publications;
+        self.recorded = None;
+        if crate::entry_observation::observing()
+            && let Ok(mut frame) = Publications::for_encoder(encoder)
+        {
+            let serial = Rc::new(Cell::new(0));
+            let (authority, stamp) = (frame.authority().clone(), serial.clone());
+            frame.stage(move || stamp.set(authority.submitted_serial()));
+            self.recorded = Some((frame, serial));
+        }
+    }
+    #[cfg(feature = "test-support")]
+    pub(super) fn observe_delivery(
+        &self,
+        ticket: &worldrunner_render_gpu::flight::CompletionTicket,
+    ) {
+        if let Some((frame, serial)) = &self.recorded {
+            crate::entry_observation::composed_capture(crate::entry_observation::ComposedCapture {
+                frame: frame.clone(),
+                serial: serial.get(),
+                ticket: ticket.clone(),
+            });
+        }
     }
     pub(super) fn try_read(&mut self) -> Result<Option<RgbaImage>, ViewerError> {
         let Some(mut pixels) = self

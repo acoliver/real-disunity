@@ -6,7 +6,9 @@
 //! positions, with a direct evaluation of the few objects waiting for a refresh, so answers are
 //! exact at all times. A refresh re-places only those waiting objects.
 
-use std::cmp::Ordering;
+#[cfg(test)]
+mod tests;
+
 use std::collections::{HashMap, HashSet};
 
 use glam::{Mat4, Vec3};
@@ -165,34 +167,39 @@ impl SpatialIndex {
         }
     }
 
-    /// Entries of every cell the shape's bounds touch, or of all cells when that range spans
-    /// more cells than exist. The flag is true when every cell was scanned.
-    fn candidates(&self, shape: Shape) -> (Vec<Entry>, bool) {
+    /// Visits entries in the cells touched by the shape's bounds. Returns true if the range
+    /// was broader than the occupied grid and we scanned all its entries instead.
+    fn visit_candidates(&self, shape: Shape, mut visit: impl FnMut(&Entry)) -> bool {
         let (low, high) = shape.bounds();
         let low = low.map(|v| self.axis(v));
         let high = high.map(|v| self.axis(v));
         let span: f64 = (0..3).map(|i| high[i] - low[i] + 1.0).product();
         let occupied = u32::try_from(self.cells.len()).map_or(f64::MAX, f64::from);
-        if span.partial_cmp(&occupied).is_none_or(Ordering::is_gt) {
-            return (self.cells.values().flatten().copied().collect(), true);
+        if span > occupied {
+            self.cells.values().flatten().for_each(visit);
+            return true;
         }
-        let mut found = Vec::new();
-        let mut x = low[0];
-        while x <= high[0] {
-            let mut y = low[1];
-            while y <= high[1] {
-                let mut z = low[2];
-                while z <= high[2] {
+        for x in cell_axis(low[0], high[0]) {
+            for y in cell_axis(low[1], high[1]) {
+                for z in cell_axis(low[2], high[2]) {
                     let key = [x, y, z].map(f64::to_bits);
-                    found.extend(self.cells.get(&key).into_iter().flatten().copied());
-                    z += 1.0;
+                    self.cells
+                        .get(&key)
+                        .into_iter()
+                        .flatten()
+                        .for_each(&mut visit);
                 }
-                y += 1.0;
             }
-            x += 1.0;
         }
-        (found, false)
+        false
     }
+}
+
+fn cell_axis(low: f64, high: f64) -> impl Iterator<Item = f64> {
+    std::iter::successors(Some(low), move |&cell| {
+        // Large finite coordinates can be more than one representable step apart.
+        (cell < high).then(|| (cell + 1.0).max(cell.next_up()))
+    })
 }
 
 fn require_finite(values: &[Vec3]) -> Result<(), WorldError> {
@@ -294,24 +301,43 @@ impl World {
         position.is_finite().then_some(position)
     }
 
-    fn matches(&self, shape: Shape) -> Result<(Vec<Entry>, bool), WorldError> {
+    fn visit_matches(
+        &self,
+        shape: Shape,
+        mut visit: impl FnMut(ObjectHandle, Vec3),
+    ) -> Result<bool, WorldError> {
         let index = self
             .spatial
             .as_ref()
             .ok_or(WorldError::SpatialIndexDisabled)?;
-        let (mut found, scanned_all) = index.candidates(shape);
-        found.retain(|entry| shape.contains(entry.position));
+        if matches!(shape, Shape::Box { min, max } if min.cmpgt(max).any()) {
+            return Ok(false);
+        }
+        let scanned_all = index.visit_candidates(shape, |entry| {
+            #[cfg(test)]
+            tests::count_examined(1);
+            if shape.contains(entry.position) {
+                visit(entry.handle, entry.position);
+            }
+        });
+        // Dirty objects have been removed from their grid cells, so no match is visited twice.
         for &object in &index.dirty {
+            #[cfg(test)]
+            tests::count_examined(1);
             if let Some(position) = self.indexed_position(object)
                 && shape.contains(position)
             {
-                found.push(Entry {
-                    handle: object,
-                    position,
-                });
+                visit(object, position);
             }
         }
-        Ok((found, scanned_all))
+        Ok(scanned_all)
+    }
+
+    fn matching_handles(&self, shape: Shape) -> Result<Vec<ObjectHandle>, WorldError> {
+        let mut found = Vec::new();
+        self.visit_matches(shape, |handle, _| found.push(handle))?;
+        found.sort_unstable();
+        Ok(found)
     }
 
     /// Objects whose world position is within `radius` of `center`, in ascending handle order.
@@ -333,9 +359,7 @@ impl World {
         if !radius.is_finite() || radius < 0.0 {
             return Err(WorldError::InvalidSpatialArgument);
         }
-        Ok(sorted_handles(
-            self.matches(Shape::Sphere { center, radius })?.0,
-        ))
+        self.matching_handles(Shape::Sphere { center, radius })
     }
 
     /// Objects whose world position lies in the box from `min` to `max`, in ascending handle
@@ -346,7 +370,7 @@ impl World {
     /// and with [`WorldError::InvalidSpatialArgument`] for a non-finite corner.
     pub fn objects_in_box(&self, min: Vec3, max: Vec3) -> Result<Vec<ObjectHandle>, WorldError> {
         require_finite(&[min, max])?;
-        Ok(sorted_handles(self.matches(Shape::Box { min, max })?.0))
+        self.matching_handles(Shape::Box { min, max })
     }
 
     /// The object nearest to `center` among those within `max_radius` (inclusive, tested as in
@@ -373,12 +397,18 @@ impl World {
         // than the best match inside the current radius would be inside it too.
         let mut radius = first.min(max_radius);
         loop {
-            let (found, scanned_all) = self.matches(Shape::Sphere { center, radius })?;
-            let best = found
-                .into_iter()
-                .filter(|entry| filter(entry.handle))
-                .map(|entry| ((entry.position - center).length_squared(), entry.handle))
-                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let mut best: Option<(f32, ObjectHandle)> = None;
+            let scanned_all =
+                self.visit_matches(Shape::Sphere { center, radius }, |handle, p| {
+                    if filter(handle) {
+                        let distance = (p - center).length_squared();
+                        if best.is_none_or(|(d, h)| {
+                            distance.total_cmp(&d).then(handle.cmp(&h)).is_lt()
+                        }) {
+                            best = Some((distance, handle));
+                        }
+                    }
+                })?;
             if best.is_some() || radius >= max_radius {
                 return Ok(best.map(|(_, handle)| handle));
             }
@@ -389,9 +419,4 @@ impl World {
             };
         }
     }
-}
-
-fn sorted_handles(mut entries: Vec<Entry>) -> Vec<ObjectHandle> {
-    entries.sort_by_key(|entry| entry.handle);
-    entries.into_iter().map(|entry| entry.handle).collect()
 }

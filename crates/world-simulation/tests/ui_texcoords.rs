@@ -58,6 +58,7 @@ fn mesh() -> Arc<UiGeometry> {
         .zip(mesh_extras())
         .map(|(&(x, y, u, v), extra_uv)| UiVertex {
             position: [x, y, 0.],
+            normal: [0.; 3],
             uv: [u, v],
             color: [1.; 4],
             extra_uv,

@@ -290,6 +290,7 @@ fn view() -> SceneView {
             near_meters: 0.1,
             far_meters: 100.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: SIZE,
             height: SIZE,
@@ -784,6 +785,7 @@ fn an_untextured_batch_draws_and_an_empty_contribution_draws_nothing() {
 
 mod clipping;
 pub(crate) mod shadow_fixture;
+pub(crate) mod shadow_receivers;
 mod world;
 
 #[test]

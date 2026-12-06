@@ -2,9 +2,11 @@
 //! into it in a pass with no color attachment, and its depth is copied and sampled.
 
 use worldrunner_render_post::contracts::TypedWork;
-use worldrunner_render_program::ids::{MaterialId, RendererId, TextureId};
+use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, TextureId};
 use worldrunner_render_program::unity::offscreen::OffscreenError;
-use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::frame::{
+    OffscreenFrame, Record, RenderTextureSpec,
+};
 
 use super::camera::fixture;
 use super::formats::{blit_frame, blit_setup};
@@ -132,6 +134,15 @@ fn a_depth_only_render_texture_of_24_bits_is_drawn_and_sampled_by_a_later_blit()
 }
 
 #[test]
+fn a_separate_depth_stencil_texture_can_be_sampled_by_a_later_blit() {
+    let mut rig = Rig::new();
+    let mut frame = depth_frame(&mut rig, LEFT_ONLY, 24);
+    frame.render_textures[0].graphics_format = 92;
+    let image = sample_depth(&mut frame, &mut rig, TARGET);
+    assert_sampled_depth(&image);
+}
+
+#[test]
 fn a_depth_copy_between_depth_only_render_textures_carries_the_depth() {
     let mut rig = Rig::new();
     let mut frame = depth_frame(&mut rig, LEFT_ONLY, 24);
@@ -221,4 +232,75 @@ fn a_color_texture_with_a_camera_that_has_both_still_writes_its_color() {
         layer(&[("_Tint", [1.0, 0.0, 0.0, 1.0])]);
     let image = rig.run(&frame, &[(TARGET, 0, 0)]).unwrap().remove(0);
     assert_eq!(pixel(&image, 8, (0, 0)), [255, 0, 0, 255]);
+}
+
+#[test]
+fn stencil_camera_depth_is_sampled_as_a_float_texture() {
+    let mut rig = Rig::with_stencil_formats();
+    for format in [92, 94] {
+        let mut frame = depth_frame(&mut rig, LEFT_ONLY, 32);
+        frame.render_textures[0].depth_stencil_format = format;
+        assert_sampled_depth(&sample_depth(&mut frame, &mut rig, TARGET));
+    }
+}
+
+#[test]
+fn stencil_camera_depth_copies_into_d32_and_survives_a_later_depth_test() {
+    let mut rig = Rig::with_stencil_formats();
+    for format in [92, 94] {
+        let mut frame = depth_frame(&mut rig, LEFT_ONLY, 32);
+        frame.render_textures[0].depth_stencil_format = format;
+        frame.render_textures.push(d32_copy_target());
+        frame.records.push(Record::CopyTexture {
+            source: TARGET,
+            source_element: 0,
+            source_mip: 0,
+            target: COPY,
+            target_element: 0,
+            target_mip: 0,
+        });
+        draw_farther_into_copy(&mut frame);
+        assert_sampled_depth(&sample_depth(&mut frame, &mut rig, COPY));
+    }
+}
+
+fn draw_farther_into_copy(frame: &mut OffscreenFrame) {
+    // The first camera writes 0.5. A later draw at 0.25 must fail its reversed depth test.
+    let mut later = frame.cameras[&super::camera::CAMERA].clone();
+    let mut renderer = frame.renderers[&RendererId(1)].clone();
+    renderer.mesh = NEAR_QUAD;
+    let renderer_id = RendererId(3);
+    frame.renderers.insert(renderer_id, renderer);
+    later.clear_depth = false;
+    later.renderers = std::sync::Arc::new([renderer_id].into());
+    let camera = CameraId(2);
+    frame.cameras.insert(camera, later);
+    frame.records.push(Record::CameraRender {
+        camera,
+        target: COPY,
+    });
+}
+
+#[test]
+fn a_plain_blit_copies_stencil_camera_depth_into_d32() {
+    let mut rig = Rig::with_stencil_formats();
+    for format in [92, 94] {
+        let mut frame = depth_frame(&mut rig, LEFT_ONLY, 32);
+        frame.render_textures[0].depth_stencil_format = format;
+        frame.render_textures.push(d32_copy_target());
+        frame.records.push(Record::Blit {
+            source: TARGET,
+            target: COPY,
+            material: None,
+            pass: 0,
+        });
+        assert_sampled_depth(&sample_depth(&mut frame, &mut rig, COPY));
+    }
+}
+
+fn d32_copy_target() -> RenderTextureSpec {
+    let mut target = texture(COPY.0, [8, 8]);
+    target.graphics_format = NO_COLOR;
+    target.depth_bits = 32;
+    target
 }

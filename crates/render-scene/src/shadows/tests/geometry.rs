@@ -1,13 +1,9 @@
 use super::*;
 use crate::CameraPose;
 
-fn placed(position: [i64; 3], rotation: SceneRotation, scale: u64) -> SceneObject {
+fn placed(position: [i64; 3], rotation: SceneRotation, scale: i64) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: position,
-            rotation,
-            scale_millionths: scale,
-        },
+        SceneTransform::from_rotation_scale(position, rotation, scale).unwrap(),
         MeshHandle::from_raw(1),
         MaterialHandle::from_raw(1),
     )

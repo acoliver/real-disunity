@@ -51,7 +51,7 @@ async fn own<'a>(
         Option<&[wgpu::Backend]>,
     ) -> Result<Resolved<'a>, ViewerError>,
 ) -> Result<SurfaceContext<'a>, ViewerError> {
-    let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display));
+    let descriptor = crate::start::window_instance_descriptor(display);
     let backends = descriptor.backends;
     let instance = wgpu::Instance::new(descriptor);
     let surface = instance.create_surface(window.clone())?;
@@ -104,16 +104,27 @@ async fn adopt<'a>(
     let census = backend_census(&instance, backends, &surface, adapter.get_info().backend).await?;
     let capabilities = surface.get_capabilities(adapter);
     let resolved = resolve(adapter, [size.width, size.height], Some(&census))?;
-    let missing = required_features(&resolved.scene).difference(context.device().features());
+    let policy = surface_policy(&capabilities, [size.width, size.height], &resolved.startup)?;
+    Ok((instance, surface, context, policy, resolved))
+}
+
+pub(super) fn validate_scene_device(
+    context: &GpuContext,
+    scene: &worldrunner_render_plan::RenderScene,
+    shadows: Option<worldrunner_render_scene::shadows::DirectionalShadowSettings>,
+) -> Result<(), ViewerError> {
+    let missing = required_features(scene).difference(context.device().features());
     if !missing.is_empty() {
         return Err(DeviceError::MissingFeatures {
-            adapter: adapter.get_info().name,
+            adapter: context.adapter().get_info().name,
             missing,
         }
         .into());
     }
-    let policy = surface_policy(&capabilities, [size.width, size.height], &resolved.startup)?;
-    Ok((instance, surface, context, policy, resolved))
+    if let Some(shadows) = shadows {
+        shadows.validate(&context.device().limits())?;
+    }
+    Ok(())
 }
 
 async fn backend_census(

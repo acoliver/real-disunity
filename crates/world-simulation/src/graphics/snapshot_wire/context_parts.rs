@@ -40,7 +40,11 @@ wire_struct!(DrawBatch {
     size,
     metadata,
     visible,
-    pass_tags
+    pass_tags,
+    layer,
+    list,
+    split_visibility_mask,
+    flags
 });
 
 /// The most planes a decoder accepts for one culling result.

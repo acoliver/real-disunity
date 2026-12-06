@@ -16,7 +16,8 @@ use worldrunner_render_post::contracts::{
     CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse, TypedOperation,
 };
 use worldrunner_render_post::{
-    FrameError, FrameOperations, OperationsOutput, ResourceRef, TimingState,
+    AuthoredEntry, PassEntry, PassSlot, ProgramImports, ProgramSegment, ResourceRef,
+    encode_program_segment,
 };
 
 use crate::budget::Reservation;
@@ -32,7 +33,7 @@ pub(crate) use terminal::TerminalCheck;
 
 /// A checked export and the precise texture it names in the frame plan.
 pub(crate) struct Export {
-    pub(crate) output: OperationsOutput,
+    pub(crate) resource: ResourceRef,
     pub(crate) texture: wgpu::Texture,
 }
 
@@ -91,7 +92,7 @@ impl PendingOffscreen {
     pub fn exports_texture(&self, resource: ResourceRef, texture: &wgpu::Texture) -> bool {
         self.exports
             .iter()
-            .any(|export| export.output.resource == resource && export.texture == *texture)
+            .any(|export| export.resource == resource && export.texture == *texture)
     }
 
     /// Whether no pending export names this resource, regardless of version or subresource.
@@ -101,16 +102,7 @@ impl PendingOffscreen {
     pub fn has_no_export_named(&self, name: &str) -> bool {
         self.exports
             .iter()
-            .all(|export| export.output.resource.name != name)
-    }
-
-    /// Drops the named export when the frame plan does not host it. The work still runs and
-    /// writes its textures. Returns whether the export was present.
-    pub fn withdraw_export(&mut self, resource: ResourceRef) -> bool {
-        let before = self.exports.len();
-        self.exports
-            .retain(|export| export.output.resource != resource);
-        self.exports.len() != before
+            .all(|export| export.resource.name != name)
     }
 
     /// Checks the operations and later reads, then retains the arena and storage on `encoder`'s
@@ -141,16 +133,13 @@ impl PendingOffscreen {
         #[cfg(feature = "unity")]
         let producer = self.producer;
         let admitted = AdmittedOffscreen {
+            device: self.device,
             compiled,
             ordinary_indices,
             registry: self.registry,
+            reads: self.reads,
             lease: self.lease,
             pins: Pins::new(&self.authority, self.shares),
-            exports: self
-                .exports
-                .into_iter()
-                .map(|export| export.output)
-                .collect(),
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -174,12 +163,14 @@ impl PendingOffscreen {
 /// Operations the contract accepted, held by a frame's retained arena. Only the code that
 /// builds a frame's operations makes one.
 pub struct AdmittedOffscreen {
+    device: wgpu::Device,
     compiled: CompiledOperations,
     ordinary_indices: Option<Vec<usize>>,
     registry: ResourceRegistry,
+    reads: Vec<ResourceUse>,
     lease: FrameLease,
     pins: Pins,
-    exports: Vec<OperationsOutput>,
+
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
     #[cfg(feature = "test-support")]
@@ -195,7 +186,31 @@ impl std::fmt::Debug for AdmittedOffscreen {
 }
 
 impl AdmittedOffscreen {
-    /// The identity of each operation, in order, as the frame's timing names them.
+    /// Ordered authored contributions. The original `RasterId` remains in each payload for
+    /// producer diagnostics; its execution identity is the authored entry's occurrence.
+    pub fn entries(&self) -> impl Iterator<Item = AuthoredEntry<'_>> {
+        self.compiled
+            .operations()
+            .iter()
+            .enumerate()
+            .map(|(index, operation)| AuthoredEntry::Program {
+                entry: PassEntry::nth(
+                    PassSlot::GameProgram,
+                    u32::try_from(index).expect("bounded operations"),
+                ),
+                operation,
+            })
+    }
+
+    pub fn imports(&self) -> ProgramImports<'_> {
+        ProgramImports {
+            registry: &self.registry,
+            final_reads: &self.reads,
+            original_packet: Some(&self.compiled),
+        }
+    }
+
+    /// The identity of each operation in producer order.
     pub fn ids(&self) -> impl Iterator<Item = RasterId> + '_ {
         self.compiled.ids()
     }
@@ -224,41 +239,26 @@ impl AdmittedOffscreen {
         self.pins.retain(encoder)
     }
 
-    /// Encodes every operation, in order, into `encoder`. With the frame's `TimingState` each
-    /// operation is a timed pass of the frame.
-    ///
-    /// # Errors
-    /// Fails with the contract's error when a resource was replaced or the arena retired since
-    /// admission.
-    pub fn encode(
+    /// Records this admitted packet through the shared authored-entry compiler and loop.
+    pub fn encode_authored(
         &self,
-        timing: Option<&TimingState>,
         encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<(), ContractError> {
-        match timing {
-            Some(timing) => timing.encode_checked(&self.compiled, &self.registry, encoder),
-            None => self.compiled.encode_checked(&self.registry, encoder, None),
-        }
-    }
-}
-
-/// A frame plan positions the admitted operations among its passes and the executor encodes them
-/// there with the frame's timer.
-///
-/// The outputs are the textures the host exported before admission. Nothing else the operations
-/// write is reported, so a frame that exports nothing leaves its operations unreadable to the
-/// scene's passes.
-impl FrameOperations for AdmittedOffscreen {
-    fn produces(&self) -> &[OperationsOutput] {
-        &self.exports
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let entries: Vec<_> = self.entries().collect();
+        let segment = ProgramSegment::new(&entries, self.imports())?;
+        encode_program_segment(&self.device, encoder, segment)
     }
 
-    fn encode_operations(
+    /// Records and finishes this packet on its active recording, discarding it on any GPU
+    /// validation error before the caller can enqueue it.
+    pub fn prepare_authored(
         &self,
-        timing: Option<&TimingState>,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> Result<(), FrameError> {
-        self.encode(timing, encoder).map_err(FrameError::from)
+        mut frame: worldrunner_render_gpu::submission::RecordingFrame,
+    ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ProgramError> {
+        crate::runtime::guarded(&self.device, || {
+            self.encode_authored(&mut frame)?;
+            Ok(frame.finish())
+        })?
     }
 }
 

@@ -9,8 +9,8 @@ use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingI
 
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{
-    Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, ProducerDiagnostic, Settling,
-    UiFrame,
+    Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork, ProducerDiagnostic,
+    Settling, UiBatch, UiFrame,
 };
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
@@ -115,8 +115,7 @@ impl PlayerGpu {
     /// the window. Operations the viewer replaces before it renders never run, and the viewer
     /// counts only a screen it submitted a write to.
     ///
-    /// `ui` is the work that draws the runs of UI draws a game's shader draws. It runs after the
-    /// frame's own work, into the layer atlas ([`Self::ui_layers`]), in the same operations.
+    /// `ui` is the work that draws the runs of UI draws a game's shader draws. It runs at the camera UI draw positions and the non-camera tail, into the layer atlas ([`Self::ui_layers`]), in the same operations.
     ///
     /// # Errors
     /// As [`Self::frame`].
@@ -136,15 +135,16 @@ impl PlayerGpu {
         ui: Option<&UiFrame>,
         capture: Capture<'_>,
     ) -> Result<Option<BuiltOperations>, PlayError> {
+        let prior_ui = self.flushed_ui.take();
         let mut snapshot = host.graphics_snapshot()?;
         let host_work_count = snapshot.work.len();
         if let Some(ui) = ui {
-            ui.join(&mut snapshot);
+            ui.register(&mut snapshot);
         }
-        self.ui_atlas.set(ui.map(UiFrame::atlas_size));
+        self.ui_atlas.set(None);
         self.begin(delivery);
         let reads = self.reads_due(delivery);
-        if snapshot.work.is_empty() {
+        if snapshot.work.is_empty() && ui.is_none() && !prior_ui.has_draws() {
             let mut report = self.report.borrow_mut();
             refuse(&reads, "the frame has no offscreen work").add_to(&mut report);
             // A flush earlier in the update may have drawn into the screen.
@@ -159,11 +159,16 @@ impl PlayerGpu {
         let ui_assets = ui.map(|ui| ui.assets(host_assets));
         let assets: &dyn Assets = ui_assets.as_ref().map_or(host_assets, |assets| assets);
         let settling = delivery.settling();
+        let work = FrameWork {
+            snapshot: &snapshot,
+            ui,
+            batch: UiBatch::Final(&prior_ui),
+        };
         let built = match capture {
             Capture::None => self
                 .offscreen
                 .borrow_mut()
-                .frame(&snapshot, assets, settling, &reads)
+                .frame(work, assets, settling, &reads)
                 .map(|(operations, report)| FrameBuild {
                     built: operations.map(|operations| BuiltOperations {
                         operations,
@@ -173,13 +178,16 @@ impl PlayerGpu {
                 })
                 .map_err(Refusal::from),
             Capture::Terminal(request) => self.offscreen.borrow_mut().frame_with_terminal(
-                &snapshot,
+                work,
                 assets,
                 settling,
                 request,
                 host_work_count,
             ),
         };
+        if built.is_ok() {
+            self.ui_atlas.set(ui.map(UiFrame::atlas_size));
+        }
         report.keep_traces(self.offscreen.borrow_mut().take_traces());
         let handed = self.process_build(
             &mut report,
@@ -319,17 +327,17 @@ impl PlayerGpu {
         (reads, labels): Reads<'_>,
     ) -> Result<Finished, String> {
         let taps = operations.take_taps();
-        let mut frame = self
+        let frame = self
             .authority
             .begin(&self.device)
             .map_err(|error| error.to_string())?;
         let admitted = operations
             .admit(&frame)
             .map_err(|error| error.to_string())?;
-        admitted
-            .encode(None, &mut frame)
+        let prepared = admitted
+            .prepare_authored(frame)
             .map_err(|error| error.to_string())?;
-        let submission = frame.finish().submit().map_err(|error| error.to_string())?;
+        let submission = prepared.submit().map_err(|error| error.to_string())?;
         self.offscreen.borrow_mut().frame_submitted();
         self.device
             .poll(wgpu::PollType::Wait {

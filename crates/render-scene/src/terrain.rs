@@ -10,15 +10,12 @@ pub(crate) mod program;
 pub mod streaming;
 use glam::{DVec3, Vec3};
 use thiserror::Error;
-use worldrunner_render_plan::{SceneRotation, SceneTerrain, SceneTransform, TerrainLodPolicy};
+use worldrunner_render_plan::{SceneTerrain, SceneTransform, TerrainLodPolicy};
 
 use crate::geometry::{VERTEX_BYTES, millimeters_to_meters, push_f32, push_vec3};
 
 /// Fixed world-space tiling extent used by the terrain material shader.
 pub const TERRAIN_METERS_PER_TILE: f32 = 10.0;
-
-/// Millionths of scale that leave a placement's geometry at its authored size.
-const UNIT_SCALE_MILLIONTHS: u64 = 1_000_000;
 
 /// Indices one quad contributes: two triangles of three corners each.
 const INDICES_PER_QUAD: usize = 6;
@@ -39,11 +36,7 @@ const QUAD_TRIANGLE_CORNERS: [usize; INDICES_PER_QUAD] = [0, 1, 2, 0, 2, 3];
 /// exists at all because the instanced vertex buffer is not optional: the
 /// pipelines read a model matrix per instance, and terrain supplies the
 /// identity rather than earning a second vertex layout.
-pub const TERRAIN_PLACEMENT: SceneTransform = SceneTransform {
-    position_millimeters: [0, 0, 0],
-    rotation: SceneRotation::IDENTITY,
-    scale_millionths: UNIT_SCALE_MILLIONTHS,
-};
+pub const TERRAIN_PLACEMENT: SceneTransform = SceneTransform::IDENTITY;
 
 /// One governed terrain could not be turned into drawable meshes.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]

@@ -18,10 +18,16 @@ mod buffers;
 mod declared_texture;
 mod operation_validation;
 mod operations;
+#[cfg(feature = "test-support")]
+pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;
 mod registry;
+mod texture_hazards;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod texture_validation_test_support;
 mod transfers;
 mod validation;
 
@@ -31,7 +37,7 @@ pub use async_readback::AsyncReadback;
 #[cfg(feature = "test-support")]
 pub use async_readback::paired_map::{MapFault, PairedMaps};
 pub use bindings::{CheckedBindings, TextureBinding, TextureBindingKind};
-pub use buffer_bindings::{BufferBinding, BufferBindingKind};
+pub use buffer_bindings::{BufferBinding, BufferBindingKind, ReflectedBindings};
 pub use buffers::{BufferUse, BufferUseKind, BufferView};
 pub use fullscreen::{FullscreenVertices, VertexStream};
 pub use operations::{CompiledOperations, TypedOperation, TypedWork};

@@ -29,6 +29,7 @@ pub fn render_texture(world: &mut World, size: [u32; 2]) -> RenderTextureId {
             height: size[1],
             format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: 2,
@@ -187,7 +188,15 @@ pub fn available(snapshot: &GraphicsSnapshot, passes: usize, textures: &[u64]) -
                 )
             })
             .collect(),
-        meshes: snapshot.renderers.iter().map(|r| r.mesh).collect(),
+        generated_meshes: BTreeMap::new(),
+        meshes: snapshot
+            .renderers
+            .iter()
+            .filter_map(|r| match r.mesh {
+                worldrunner_world_simulation::graphics::RendererMesh::Asset(id) => Some(id),
+                worldrunner_world_simulation::graphics::RendererMesh::Generated { .. } => None,
+            })
+            .collect(),
         textures: textures.iter().copied().collect::<BTreeSet<_>>(),
         refused_textures: BTreeMap::new(),
         default_textures: DefaultTexture::ALL.into_iter().collect(),

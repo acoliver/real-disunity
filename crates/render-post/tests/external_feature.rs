@@ -153,10 +153,9 @@ fn encode_geometry(
             device,
             encoder,
             &FramePlan {
-                passes: &[declaration.clone()],
+                entries: worldrunner_render_post::FrameEntries::Declared(&[declaration.clone()]),
                 views: &views,
                 requested: &[],
-                operations: &[],
             },
             &mut []
         ),
@@ -173,10 +172,9 @@ fn encode_geometry(
             device,
             encoder,
             &FramePlan {
-                passes: &[declaration],
+                entries: worldrunner_render_post::FrameEntries::Declared(&[declaration]),
                 views: &views,
                 requested: &[],
-                operations: &[],
             },
             &mut [BorrowedFeature {
                 declaration: FeatureDeclaration::new(PassSlot::Opaque),
@@ -218,10 +216,9 @@ fn assert_view_contracts(
             device,
             encoder,
             &FramePlan {
-                passes: &[pass.clone()],
+                entries: worldrunner_render_post::FrameEntries::Declared(&[pass.clone()]),
                 views: &views,
                 requested: &[],
-                operations: &[],
             },
             &mut []
         ),
@@ -232,10 +229,9 @@ fn assert_view_contracts(
             device,
             encoder,
             &FramePlan {
-                passes: &[pass],
+                entries: worldrunner_render_post::FrameEntries::Declared(&[pass]),
                 views: &views[..1],
                 requested: &["SSAO"],
-                operations: &[],
             },
             &mut []
         ),

@@ -3,17 +3,19 @@
 use std::collections::HashMap;
 
 use worldrunner_render_post::contracts::{
-    ResourceUse, SamplerBinding, Semantic, TextureBinding, TextureBindingKind, UseKind,
+    CheckedView, ResourceUse, SamplerBinding, Semantic, TextureBinding, TextureBindingKind, UseKind,
 };
 
 use crate::layers::TextureInput;
 use crate::layout::Slot;
+use crate::sampler::SamplerState;
 use crate::unity::shader::PassSelector;
 
 use super::error::OffscreenError;
 use super::plan::{DrawPlan, DrawSpec, ProgramEntry, Services};
 use super::sampling::{self, Sampled};
 use super::slot_dimension;
+use super::tracker::Imported;
 
 /// The reason a draw reads the frame's grey for a slot no layer sets and the shader does not
 /// declare, when no layer says why the slot has no texture.
@@ -152,18 +154,26 @@ impl Services<'_> {
         let (imported, own) = self.import(input.texture)?;
         let stored = self.textures.get(input.texture)?.dimension;
         slot_dimension::refuse(name, input.texture, stored, view_dimension)?;
-        // A depth slot is read through a comparison sampler, which takes the depth aspect alone:
-        // the depth of a depth-only render texture, whose format has no stencil. A colour texture,
-        // and the depth buffer under one, have none to give.
-        let depth_only =
-            imported.format.has_depth_aspect() && !imported.format.has_stencil_aspect();
-        if sample_type == wgpu::TextureSampleType::Depth && !depth_only {
-            return Err(OffscreenError::UnsupportedBinding {
-                set: slot.set,
-                binding: slot.binding,
-                what: "a depth texture slot over a texture with no depth-only storage",
-            });
-        }
+        require_sampled_depth(slot, sample_type, imported.format)?;
+        self.bind_texture_view(spec, entry, slot, plan, (name, input, imported, own))
+    }
+
+    fn bind_texture_view(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        entry: &ProgramEntry,
+        slot: &Slot,
+        plan: &mut DrawPlan,
+        (name, input, imported, own): (&str, TextureInput, Imported, Option<SamplerState>),
+    ) -> Result<Sampled, OffscreenError> {
+        let wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension,
+            ..
+        } = slot.ty
+        else {
+            unreachable!("only sampled texture slots are bound here");
+        };
         let versions = self.tracker.sampled_levels(input.texture, imported)?;
         let mips = u32::try_from(versions.len()).unwrap_or(u32::MAX);
         if mips < imported.mips {
@@ -180,6 +190,31 @@ impl Services<'_> {
             features,
             input.sampler.or(own),
         );
+        self.sampled_reads(plan, (imported, view_dimension), &versions, &view)?;
+        plan.textures.push((
+            slot.set,
+            TextureBinding {
+                binding: slot.binding,
+                visibility: slot.visibility,
+                view,
+                samples: 1,
+                semantic: Semantic::Unspecified,
+                kind: TextureBindingKind::Sampled(sample_type),
+            },
+        ));
+        Ok(Sampled {
+            state,
+            unfiltered: sample_type == wgpu::TextureSampleType::Float { filterable: false },
+        })
+    }
+
+    fn sampled_reads(
+        &self,
+        plan: &mut DrawPlan,
+        (imported, view_dimension): (Imported, wgpu::TextureViewDimension),
+        versions: &[u32],
+        view: &CheckedView,
+    ) -> Result<(), OffscreenError> {
         // One read per run of levels written at the same point; a single run is the view itself.
         let mut start = 0;
         while start < versions.len() {
@@ -199,21 +234,7 @@ impl Services<'_> {
                 .push(ResourceUse::read(used, UseKind::Sampled));
             start = end;
         }
-        plan.textures.push((
-            slot.set,
-            TextureBinding {
-                binding: slot.binding,
-                visibility: slot.visibility,
-                view,
-                samples: 1,
-                semantic: Semantic::Unspecified,
-                kind: TextureBindingKind::Sampled(sample_type),
-            },
-        ));
-        Ok(Sampled {
-            state,
-            unfiltered: sample_type == wgpu::TextureSampleType::Float { filterable: false },
-        })
+        Ok(())
     }
 
     /// Counts a read of `texture` (property, levels bound, levels it has) by the pass that made it.
@@ -260,12 +281,13 @@ impl Services<'_> {
         (states, any_unfiltered): (&HashMap<(u32, u32), Sampled>, bool),
         plan: &mut DrawPlan,
     ) {
+        let at = (slot.set, slot.binding);
+        let name = entry.sampler_names.get(&at).map(String::as_str);
+        let paired = states.get(&at);
         if kind == wgpu::SamplerBindingType::Comparison {
             // The runtime cannot create a comparison sampler for a program, so the draw lends
             // one: the shadow-map read of the texture the sampler is paired with.
-            let at = (slot.set, slot.binding);
-            let name = entry.comparison_names.get(&at).map(String::as_str);
-            let state = sampling::comparison_state(name, states.get(&at));
+            let state = sampling::comparison_state(name, paired);
             plan.samplers.push((
                 slot.set,
                 SamplerBinding {
@@ -276,8 +298,7 @@ impl Services<'_> {
             ));
             return;
         }
-        let state =
-            sampling::sampler_state(kind, states.get(&(slot.set, slot.binding)), any_unfiltered);
+        let state = sampling::sampler_state(kind, name, paired, any_unfiltered);
         plan.samplers.push((
             slot.set,
             SamplerBinding {
@@ -287,4 +308,19 @@ impl Services<'_> {
             },
         ));
     }
+}
+
+fn require_sampled_depth(
+    slot: &Slot,
+    sample_type: wgpu::TextureSampleType,
+    format: wgpu::TextureFormat,
+) -> Result<(), OffscreenError> {
+    if sample_type == wgpu::TextureSampleType::Depth && !format.has_depth_aspect() {
+        return Err(OffscreenError::UnsupportedBinding {
+            set: slot.set,
+            binding: slot.binding,
+            what: "a depth texture slot over a texture with no sampled depth aspect",
+        });
+    }
+    Ok(())
 }

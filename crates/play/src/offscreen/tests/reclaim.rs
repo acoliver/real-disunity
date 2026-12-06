@@ -112,8 +112,12 @@ impl Room {
         let adapted = self.adapter.adapt(
             snapshot,
             &self.textures,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         let reclaimed = self.adapter.make_room(
@@ -149,8 +153,12 @@ impl Room {
             .adapt(
                 snapshot,
                 &self.textures,
-                (&mut self.state, &mut self.runtime),
-                (false, &std::collections::BTreeMap::new()),
+                &mut super::super::adapter::Gpu {
+                    state: &mut self.state,
+                    runtime: &mut self.runtime,
+                },
+                false,
+                &std::collections::BTreeMap::new(),
                 Settling::Wait,
             )
             .report
@@ -162,8 +170,12 @@ impl Room {
         self.adapter.adapt(
             snapshot,
             &self.textures,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Poll,
         )
     }
@@ -177,7 +189,7 @@ impl Room {
             .unwrap();
         let mut frame = self.device.1.begin(&self.device.0).unwrap();
         let admitted = operations.admit(&frame).unwrap();
-        admitted.encode(None, &mut frame).unwrap();
+        admitted.encode_authored(&mut frame).unwrap();
         frame.finish().submit().unwrap();
     }
 
@@ -390,7 +402,7 @@ fn the_least_recently_named_texture_goes_first() {
 #[test]
 fn the_render_textures_of_a_frame_take_the_room_of_what_no_snapshot_names() {
     render_textures_take_the_room_of_what_no_snapshot_names(|host, snapshot| {
-        host.frame(snapshot, &Textures::default(), Settling::Wait, &[])
+        host.frame(snapshot.into(), &Textures::default(), Settling::Wait, &[])
             .unwrap()
             .1
     });
@@ -399,7 +411,7 @@ fn the_render_textures_of_a_frame_take_the_room_of_what_no_snapshot_names() {
 #[test]
 fn the_render_textures_of_a_viewer_frame_take_the_room_of_what_no_snapshot_names() {
     render_textures_take_the_room_of_what_no_snapshot_names(|host, snapshot| {
-        host.frame(snapshot, &Textures::default(), Settling::Poll, &[])
+        host.frame(snapshot.into(), &Textures::default(), Settling::Poll, &[])
             .unwrap()
             .1
     });
@@ -688,8 +700,12 @@ fn evicting_meshes_releases_their_metadata_and_later_draws_reload_them() {
         let adapted = room.adapter.adapt(
             &drawing,
             &Meshes,
-            (&mut room.state, &mut room.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut room.state,
+                runtime: &mut room.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         assert!(

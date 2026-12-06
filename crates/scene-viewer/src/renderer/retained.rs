@@ -1,6 +1,6 @@
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 use super::paired_recipe_waiting;
-use super::{HostDispatch, Renderer, Resident};
+use super::{FrameOutput, HostDispatch, Renderer, Resident};
 use crate::{ObjectId, RetainedHost, RetainedUpdate, SceneObjectEdit, ViewerError};
 use std::collections::BTreeMap;
 use worldrunner_render_gpu::flight::CompletionTicket;
@@ -18,11 +18,14 @@ pub(super) fn finish_admitted_frame(
     view: &SceneView,
     retained_capture: Option<(u64, super::capture::Products)>,
     ticket: CompletionTicket,
+    output: FrameOutput,
 ) -> Result<(), ViewerError> {
     if let Some(host) = host {
         renderer.submitted_camera_history(host);
         let temporal_history_reset = renderer.temporal_history_reset();
-        host.present_pick(view.resolved_view());
+        if matches!(output, FrameOutput::Presented) {
+            host.present_pick(view.resolved_view());
+        }
         let statistics = renderer.scene_statistics();
         let frame = renderer.streaming.captures.next_frame();
         renderer.streaming.captures.submitted(
@@ -84,7 +87,8 @@ impl Objects {
                 RetainedUpdate::Ui(_) | RetainedUpdate::World(_) => {
                     unreachable!("UI and world updates publish through readiness")
                 }
-                RetainedUpdate::Resources { .. }
+                RetainedUpdate::ReplaceScene(_)
+                | RetainedUpdate::Resources { .. }
                 | RetainedUpdate::AppendResources(_)
                 | RetainedUpdate::ReplaceTexture { .. }
                 | RetainedUpdate::ReplaceMesh { .. }
@@ -148,7 +152,7 @@ impl Renderer {
         host.readiness.camera_history.submitted();
     }
 
-    #[cfg(all(test, feature = "test-support"))]
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn paired_next_frame(&self) -> u64 {
         self.streaming.captures.next_frame()
     }
@@ -206,6 +210,9 @@ impl Renderer {
         self.streaming
             .collect(self.context.submission().completed_serial());
         self.streaming.captures.collect(host)?;
+        self.resident
+            .scene_mut()
+            .collect_ui_streams(self.context.submission());
         Ok(self.streaming.captures.is_pending())
     }
 
@@ -221,7 +228,10 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn render_retained(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
+    pub fn render_retained(
+        &mut self,
+        host: &mut RetainedHost,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
         self.render_retained_inner(host, HostDispatch::ordinary())
     }
 
@@ -230,7 +240,7 @@ impl Renderer {
         &mut self,
         host: &mut RetainedHost,
         dispatch: HostDispatch<'_>,
-    ) -> Result<bool, ViewerError> {
+    ) -> Result<Option<FrameOutput>, ViewerError> {
         self.render_retained_inner(host, dispatch)
     }
 
@@ -238,7 +248,7 @@ impl Renderer {
         &mut self,
         host: &mut RetainedHost,
         dispatch: HostDispatch<'_>,
-    ) -> Result<bool, ViewerError> {
+    ) -> Result<Option<FrameOutput>, ViewerError> {
         self.poll()?;
         self.collect_retained(host)?;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -249,7 +259,7 @@ impl Renderer {
         }
         // Publication and offscreen preflight precede both capture routes.
         if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
-            return Ok(false);
+            return Ok(None);
         }
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if matches!(dispatch, HostDispatch::Guarded(_))
@@ -268,12 +278,12 @@ impl Renderer {
             ));
         }
         if self.render_recipe(host)?.is_some() {
-            return Ok(false);
+            return Ok(None);
         }
         if !host.has_view_extent() {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(self.render_admitted(host, dispatch)?.is_some())
+        self.render_admitted(host, dispatch)
     }
 }
 
@@ -327,7 +337,9 @@ pub(super) fn preflight_preparation(
     front: &crate::retained::readiness::Preparation,
 ) -> Result<(), ViewerError> {
     let effects = match &front.update {
-        crate::RetainedUpdate::Settings(effects) => Some(effects.as_ref()),
+        crate::retained::readiness::QueuedUpdate::Edit(crate::RetainedUpdate::Settings(
+            effects,
+        )) => Some(effects.as_ref()),
         _ => front.pick_scene.as_ref().and_then(|scene| scene.effects()),
     };
     if let Some(effects) = effects {
@@ -376,17 +388,69 @@ pub(super) fn apply_ui(
     presentation: &mut super::Presentation,
     overlay: &std::sync::Arc<worldrunner_render_scene::simulation::UiOverlay>,
     targets: &[worldrunner_render_scene::simulation::UiTarget],
-) -> Result<(), ViewerError> {
+) -> Result<UiPublication, ViewerError> {
     let mut settings = presentation.scheduler.configuration().clone();
-    if settings.ui_depth != overlay.needs_depth() {
+    let depth_changed = settings.ui_depth != overlay.needs_depth();
+    if depth_changed {
         settings.ui_depth = overlay.needs_depth();
-        presentation.scheduler.reconfigure(context, settings)?;
-        presentation.refresh_targets();
     }
-    resident
-        .scene_mut()
-        .set_ui_overlay(context.device(), context.submission(), overlay, targets)
-        .map_err(|error| ViewerError::Gpu(error.to_string()))
+    let result: Result<
+        (),
+        worldrunner_render_scene::draw::OverlayInstallError<
+            worldrunner_render_gpu::configuration::ConfigurationError<
+                worldrunner_render_post::PostError,
+            >,
+        >,
+    > = if depth_changed && overlay.has_streams() {
+        resident.scene_mut().set_ui_overlay_guarded(
+            context.device(),
+            context.submission(),
+            overlay,
+            targets,
+            |guard| {
+                presentation
+                    .scheduler
+                    .reconfigure_guarded(context, settings, guard)?;
+                presentation.refresh_targets();
+                Ok(())
+            },
+        )
+    } else {
+        if depth_changed {
+            presentation.scheduler.reconfigure(context, settings)?;
+            presentation.refresh_targets();
+        }
+        return match resident.scene_mut().set_ui_overlay(
+            context.device(),
+            context.submission(),
+            overlay,
+            targets,
+        ) {
+            Ok(()) => Ok(UiPublication::Applied),
+            Err(worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy) => {
+                Ok(UiPublication::Deferred)
+            }
+            Err(error) => Err(ViewerError::Gpu(error.to_string())),
+        };
+    };
+    match result {
+        Ok(()) => Ok(UiPublication::Applied),
+        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(
+            worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy,
+        )) => Ok(UiPublication::Deferred),
+        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(error)) => {
+            Err(ViewerError::Gpu(error.to_string()))
+        }
+        Err(worldrunner_render_scene::draw::OverlayInstallError::BeforeCommit(error)) => {
+            Err(ViewerError::Gpu(error.to_string()))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UiPublication {
+    Applied,
+    Deferred,
 }
 
 pub(super) fn apply_world(

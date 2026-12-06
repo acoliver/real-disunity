@@ -70,6 +70,54 @@ fn native_pointer_translation_preserves_delivery_order_and_units() {
     );
 }
 
+#[test]
+fn native_touch_uses_one_primary_pointer_and_cancels_on_focus_loss() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut consumer = Consumer(events.clone());
+    let host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
+    let mut session = Session::new(host, &mut consumer);
+    let touch = |id, phase, x, y| {
+        WindowEvent::Touch(winit::event::Touch {
+            device_id: DeviceId::dummy(),
+            id,
+            phase,
+            location: PhysicalPosition::new(x, y),
+            force: None,
+        })
+    };
+    for event in [
+        touch(3, TouchPhase::Started, 10., 20.),
+        touch(4, TouchPhase::Started, 90., 80.),
+        touch(4, TouchPhase::Ended, 90., 80.),
+        touch(3, TouchPhase::Moved, 11., 21.),
+        WindowEvent::Focused(false),
+        touch(3, TouchPhase::Ended, 12., 22.),
+        WindowEvent::Focused(true),
+        touch(5, TouchPhase::Started, 30., 40.),
+        touch(5, TouchPhase::Ended, 31., 41.),
+    ] {
+        session.event(&event, None);
+    }
+    let button = |pressed| RetainedInput::Button {
+        button: MouseButton::Left,
+        pressed,
+    };
+    let expected = [
+        RetainedInput::PointerMoved([10., 20.]),
+        button(true),
+        RetainedInput::PointerMoved([11., 21.]),
+        RetainedInput::PointerCancelled,
+        button(false),
+        RetainedInput::Focused(false),
+        RetainedInput::Focused(true),
+        RetainedInput::PointerMoved([30., 40.]),
+        button(true),
+        RetainedInput::PointerMoved([31., 41.]),
+        button(false),
+    ];
+    assert_eq!(*events.borrow(), expected.map(RetainedEvent::Input));
+}
+
 fn pointer_sequence(session: &mut Session<'_>) {
     let device_id = DeviceId::dummy();
     for event in [

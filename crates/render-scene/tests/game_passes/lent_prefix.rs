@@ -9,8 +9,8 @@ use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::Arc;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -108,7 +108,7 @@ impl FrameFeature for Prefix {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !passes
             .iter()

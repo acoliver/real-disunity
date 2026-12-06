@@ -49,7 +49,8 @@ pub struct LightingFrame {
     pub direction_semantics: DirectionSemantics,
 }
 
-pub fn exposure_from_stops(stops: f32) -> f32 {
+#[cfg(test)]
+pub(crate) fn exposure_from_stops(stops: f32) -> f32 {
     stops.exp2()
 }
 
@@ -106,7 +107,8 @@ pub mod reflections;
 mod reflections_tests;
 
 /// Converts GGX alpha to perceptual roughness when explicitly requested.
-pub fn remap_roughness(value: f32, linear_alpha: bool) -> f32 {
+#[cfg(test)]
+pub(crate) fn remap_roughness(value: f32, linear_alpha: bool) -> f32 {
     assert!((0.0..=1.0).contains(&value));
     if linear_alpha { value.sqrt() } else { value }
 }

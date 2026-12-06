@@ -50,7 +50,15 @@ fn fixture() -> (World, UiRouter, ObjectHandle, ObjectHandle) {
 }
 fn send(w: &World, router: &mut UiRouter, event: PointerEvent) -> UiResponse {
     router
-        .pointer(w, &w.ui_layout(UVec2::new(800, 600)).unwrap(), event)
+        .pointer(
+            w,
+            &w.ui_layout(
+                UVec2::new(800, 600),
+                &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+            )
+            .unwrap(),
+            event,
+        )
         .unwrap()
 }
 fn at(x: f64, y: f64) -> PointerEvent {
@@ -140,7 +148,12 @@ fn hierarchy_order_places_descendants_before_later_siblings() {
     let child = rect(&mut w, Some(first), 0.);
     r.controls.insert(later, UiControl::button());
     r.controls.insert(child, UiControl::button());
-    let layout = w.ui_layout(UVec2::new(800, 600)).unwrap();
+    let layout = w
+        .ui_layout(
+            UVec2::new(800, 600),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     assert!(
         layout.rect(first).unwrap().hierarchy_order < layout.rect(child).unwrap().hierarchy_order
     );
@@ -250,7 +263,12 @@ fn keyboard_traversal_shift_tab_and_repeat_activation() {
     let (mut w, mut r, root, first) = fixture();
     let second = rect(&mut w, Some(root), 200.);
     r.controls.insert(second, UiControl::button());
-    let layout = w.ui_layout(UVec2::new(800, 600)).unwrap();
+    let layout = w
+        .ui_layout(
+            UVec2::new(800, 600),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     r.key(&w, &layout, UiKey::Tab, true, false).unwrap();
     assert_eq!(r.focused(), Some(first));
     r.key(&w, &layout, UiKey::Tab, false, false).unwrap();
@@ -305,7 +323,12 @@ fn order_within_layer_and_capture_invalidation() {
     assert!(send(&w, &mut r, button(false)).actions.is_empty());
     r.modals.insert(root);
     r.controls.get_mut(&back).unwrap().enabled = false;
-    let layout = w.ui_layout(UVec2::new(800, 600)).unwrap();
+    let layout = w
+        .ui_layout(
+            UVec2::new(800, 600),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     assert!(
         r.key(&w, &layout, UiKey::Tab, true, false)
             .unwrap()
@@ -360,7 +383,12 @@ fn ignored_parent_flags_and_keyboard_focus_respect_modal() {
     ignore_parent_groups(&mut w, modal);
     r.controls.insert(modal, UiControl::choice(root, 1));
     r.modals.insert(modal);
-    let layout = w.ui_layout(UVec2::new(800, 600)).unwrap();
+    let layout = w
+        .ui_layout(
+            UVec2::new(800, 600),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     assert!(
         r.key(&w, &layout, UiKey::Enter, true, false)
             .unwrap()

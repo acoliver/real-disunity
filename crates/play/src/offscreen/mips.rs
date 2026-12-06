@@ -62,6 +62,7 @@ fn reads_of(record: &Record) -> Reads {
     match record {
         Record::Clear { .. } | Record::GenerateMips { .. } | Record::Globals(_) => Reads::Nothing,
         Record::CopyTexture { source, .. }
+        | Record::CopyTextureRegion { source, .. }
         | Record::Blit {
             source,
             material: None,
@@ -88,6 +89,9 @@ fn writes_of(record: &Record) -> Vec<TextureId> {
     match record {
         Record::CameraRender { target, .. } | Record::Blit { target, .. } => vec![*target],
         Record::CopyTexture {
+            target, target_mip, ..
+        }
+        | Record::CopyTextureRegion {
             target, target_mip, ..
         } => (*target_mip == 0).then_some(*target).into_iter().collect(),
         Record::Clear { target, .. } => base(target),

@@ -501,6 +501,61 @@ impl Drop for NativeTraceScope {
     }
 }
 
+/// Observes individually dispatched program entries against their admitted producer roster.
+pub(crate) struct ProgramTrace<'a> {
+    packet: &'a CompiledOperations,
+    invocation: InvocationGuard,
+    index: usize,
+}
+
+impl<'a> ProgramTrace<'a> {
+    pub(crate) fn begin(
+        packet: &'a CompiledOperations,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Option<Self> {
+        checked_delegation();
+        Some(Self {
+            packet,
+            invocation: begin(packet, encoder)?,
+            index: 0,
+        })
+    }
+
+    pub(super) fn before(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Option<Result<IncompleteEmission, RecorderError>> {
+        before_operation(self.index);
+        self.invocation.begin_emission(encoder)
+    }
+
+    pub(super) fn after(
+        &mut self,
+        operation: &TypedOperation,
+        (textures, buffers): &super::super::operation_validation::Accesses,
+        staging: Option<&wgpu::Buffer>,
+        emission: Option<Result<IncompleteEmission, RecorderError>>,
+        encoder: &wgpu::CommandEncoder,
+    ) {
+        let emission_token = self.invocation.commit_emission(emission, encoder);
+        self.invocation.append(&Append {
+            packet: self.packet,
+            operation,
+            index: self.index,
+            textures,
+            buffers,
+            staging,
+            emission_token,
+            encoder,
+        });
+        self.index += 1;
+    }
+
+    pub(crate) fn finish(self) {
+        self.invocation.finish();
+    }
+}
+
 pub(super) struct InvocationGuard {
     capture: Rc<RefCell<Capture>>,
     id: lifecycle::Invocation,

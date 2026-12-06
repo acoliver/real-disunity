@@ -145,7 +145,8 @@ impl Gpu {
             });
             bind(&mut pass);
             for draw in draws {
-                draw.record(&mut pass);
+                worldrunner_render_program::record::ProgramPass::new(&mut pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
         frame.finish().submit().unwrap()

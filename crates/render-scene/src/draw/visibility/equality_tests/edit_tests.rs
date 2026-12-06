@@ -90,15 +90,16 @@ fn objects() -> Vec<SceneObject> {
             let east = rng.millimeters(6_000, 90_000);
             let side = u32::try_from(east * 4 / 5).unwrap();
             let (z, w) = TURNS[rng.index(TURNS.len())];
-            let transform = SceneTransform {
-                position_millimeters: [
+            let transform = SceneTransform::from_rotation_scale(
+                [
                     east,
                     rng.millimeters(-east * 2 / 5, side),
                     rng.millimeters(0, 2_000),
                 ],
-                rotation: SceneRotation { x: 0, y: 0, z, w },
-                scale_millionths: 600_000 + u64::from(rng.below(1_200_000)),
-            };
+                SceneRotation { x: 0, y: 0, z, w },
+                600_000 + i64::from(rng.below(1_200_000)),
+            )
+            .unwrap();
             let slotted = rng.chance(50);
             let material = if slotted {
                 rng.below(2) * 4
@@ -180,20 +181,23 @@ fn turning_or_scaling_warm_placements_about_their_origins_selects_like_a_fresh_s
     for (index, (&handle, object)) in handles.iter().zip(&mut objects).enumerate() {
         let mut transform = *object.transform();
         if index % 4 != 1 {
-            let turned = loop {
-                let (z, w) = TURNS[rng.index(TURNS.len())];
-                if (z, w) != (transform.rotation.z, transform.rotation.w) {
-                    break SceneRotation { x: 0, y: 0, z, w };
-                }
-            };
-            transform.rotation = turned;
+            let (z, w) = TURNS[rng.index(TURNS.len())];
+            let turn = SceneTransform::from_rotation_scale(
+                [0; 3],
+                SceneRotation { x: 0, y: 0, z, w },
+                1_000_000,
+            )
+            .unwrap();
+            let composed = turn.model_matrix() * transform.model_matrix();
+            transform.basis_millionths = SceneTransform::from_matrix(composed, 1000.0)
+                .unwrap()
+                .basis_millionths;
         }
         if index % 4 != 0 {
-            transform.scale_millionths = if index % 2 == 0 {
-                transform.scale_millionths * 3 / 2
-            } else {
-                transform.scale_millionths * 2 / 3
-            };
+            let (numerator, denominator) = if index % 2 == 0 { (3, 2) } else { (2, 3) };
+            for value in transform.basis_millionths.iter_mut().flatten() {
+                *value = *value * numerator / denominator;
+            }
         }
         // Every placement keeps its origin, so its distance from the eye, its level and
         // everything measured from its origin stay as they were; only its bounds and the

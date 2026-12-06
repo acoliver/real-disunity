@@ -1,6 +1,6 @@
 use super::*;
 use worldrunner_render_plan::{
-    MaterialHandle, MeshHandle, SceneGeometry, SceneParts, SceneResources, SceneRotation,
+    MaterialHandle, MeshHandle, SceneGeometry, SceneParts, SceneResources,
 };
 
 #[test]
@@ -16,11 +16,7 @@ fn handle_slot_reuse_increments_generation_and_keeps_scene_identity() {
     instances.mesh_count += 1;
     instances.pipelines.push(0);
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );
@@ -49,11 +45,7 @@ fn runtime_instance_edits_cannot_silently_ignore_tint() {
     .unwrap();
     let mut instances = Instances::new(&scene);
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )
@@ -108,10 +100,7 @@ fn assert_rejected_objects_preserve_placement(
         Err(InstanceError::ResourcesChanged)
     ));
     let invalid = SceneObject::new(
-        SceneTransform {
-            scale_millionths: 0,
-            ..*replacement.transform()
-        },
+        SceneTransform::from_uniform_scale(replacement.transform().position_millimeters, 0),
         replacement.mesh(),
         replacement.material(),
     );
@@ -125,11 +114,7 @@ fn assert_rejected_objects_preserve_placement(
 #[test]
 fn a_pose_change_alone_makes_a_skinned_slot_pending_and_a_commit_settles_it() {
     let object = SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     );
@@ -139,7 +124,7 @@ fn a_pose_change_alone_makes_a_skinned_slot_pending_and_a_commit_settles_it() {
     assert_eq!(batch.pending_ranges(), vec![0..1]);
     batch.commit(&batch.pending_ranges());
     assert!(batch.pending_ranges().is_empty());
-    // The 80-byte placement is unchanged; only the descriptor names another pose.
+    // The packed placement is unchanged; only the descriptor names another pose.
     batch.set_skin(slot, [4, 4, 2, 0]);
     assert_eq!(batch.pending_ranges(), vec![0..1]);
     batch.commit(&batch.pending_ranges());

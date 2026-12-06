@@ -46,7 +46,10 @@ pub(crate) fn write_objects(directory: &Path, file: &str, objects: Vec<ObjectDat
     std::fs::write(path, contents.write().unwrap()).unwrap();
 }
 
-fn executable_shader(path_id: i64, synthetic: &synthetic::SyntheticShader) -> ObjectData {
+pub(crate) fn executable_shader(
+    path_id: i64,
+    synthetic: &synthetic::SyntheticShader,
+) -> ObjectData {
     ObjectData {
         path_id,
         type_index: 0,

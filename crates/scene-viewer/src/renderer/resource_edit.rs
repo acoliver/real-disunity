@@ -36,7 +36,7 @@ pub(super) fn publish(
     }
     let reservation = presentation
         .scheduler
-        .reserve(context, edit.allocations())?;
+        .reserve(context, edit.allocations(), None)?;
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {

@@ -40,7 +40,7 @@ impl Rig {
         )
         .expect("configuration");
         let reservation = configuration
-            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(1 << 20))
+            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(1 << 20), None)
             .expect("arena reservation");
         let arena = runtime.open_arena(reservation).expect("arena");
         let state = OffscreenState::new(&runtime);
@@ -132,6 +132,7 @@ fn target(id: TextureId) -> RenderTextureSpec {
         dimension: RenderDimension::D2,
         graphics_format: TARGET_FORMAT,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

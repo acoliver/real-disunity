@@ -1,6 +1,6 @@
-use crate::{RenderScene, RetainedUpdate};
+use crate::RetainedUpdate;
 use std::{collections::BTreeMap, sync::Arc};
-use worldrunner_render_plan::{SceneGeometry, SceneParts, SceneResources};
+use worldrunner_render_plan::{RenderScene, SceneGeometry, SceneParts, SceneResources};
 use worldrunner_render_scene::simulation::{UiOverlay, WorldSceneContribution};
 use worldrunner_world_simulation::{
     ObjectDesc, World, WorldSettings,
@@ -111,6 +111,7 @@ fn is_authored_world_payload(world: &WorldSceneContribution) -> bool {
 fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4]) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -122,6 +123,8 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),

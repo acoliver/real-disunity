@@ -1,4 +1,60 @@
 #[test]
+fn descendants_match_parent_scan_after_hierarchy_changes() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let middle = world.create_object(ObjectDesc::default()).unwrap();
+    let leaf = world.create_object(ObjectDesc::default()).unwrap();
+    let moved = world.create_object(ObjectDesc::default()).unwrap();
+    let other = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(middle, Some(root), ParentSpace::KeepLocal)
+        .unwrap();
+    world
+        .set_parent(leaf, Some(middle), ParentSpace::KeepLocal)
+        .unwrap();
+    world
+        .set_parent(moved, Some(middle), ParentSpace::KeepLocal)
+        .unwrap();
+    world
+        .set_parent(other, Some(root), ParentSpace::KeepLocal)
+        .unwrap();
+    world.destroy_object(moved).unwrap();
+    let stale = moved;
+    let moved = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(moved, Some(other), ParentSpace::KeepLocal)
+        .unwrap();
+    world.destroy(middle, DestroyWhen::EndOfFrame).unwrap();
+
+    let roots = vec![root, middle, other, stale];
+    let mut actual = world.descendants(&roots);
+    let mut expected = descendants_by_parent_scan(&world, &roots);
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+    assert_eq!(world.descendants(&[root]).len(), 4);
+}
+
+fn descendants_by_parent_scan(world: &World, roots: &[ObjectHandle]) -> Vec<ObjectHandle> {
+    let mut children = std::collections::BTreeMap::<ObjectHandle, Vec<ObjectHandle>>::new();
+    for object in world.published_objects() {
+        if let Some(parent) = world.parent(object).unwrap() {
+            children.entry(parent).or_default().push(object);
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    let mut pending = roots.to_vec();
+    while let Some(object) = pending.pop() {
+        for &child in children.get(&object).into_iter().flatten() {
+            if found.insert(child) {
+                pending.push(child);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+#[test]
 fn wrong_world_and_stale_parent_leave_hierarchy_unchanged() {
     let (mut world, parent, child) = setup();
     let (other, foreign, _) = setup();
@@ -58,7 +114,8 @@ fn keep_world_preserves_representable_zero_scale_and_reflections() {
 
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_world_simulation::{
-    LocalTransform, ObjectDesc, ParentSpace, World, WorldError, WorldSettings,
+    DestroyWhen, LocalTransform, ObjectDesc, ObjectHandle, ParentSpace, World, WorldError,
+    WorldSettings,
 };
 
 fn setup() -> (

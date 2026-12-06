@@ -26,10 +26,6 @@ use super::ids;
 use super::lists::{IMAGE_FRONT_FACE, list_pass_selector};
 use super::properties::layer;
 
-/// The layer of a mesh draw's renderer. No layer has this number, so no camera of the frame
-/// culls the renderer in.
-const NO_CAMERA_LAYER: u32 = 32;
-
 /// What a mesh draw makes instances of.
 enum Instanced<'a> {
     /// The sub-mesh repeated `instances` times with `matrix` and the record's own `block`.
@@ -40,6 +36,14 @@ enum Instanced<'a> {
     },
     /// The instances a shader reads from a window of a compute buffer.
     Batch(&'a DrawBatch),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MeshDraw {
+    pub(super) mesh: u64,
+    pub(super) submesh: u32,
+    pub(super) material: WorldMaterialId,
+    pub(super) pass: i32,
 }
 
 /// The renderer a mesh draw makes, and the instances each of its passes draws.
@@ -68,17 +72,17 @@ impl Mapper<'_> {
     /// order.
     pub(super) fn draw_mesh(
         &mut self,
-        (mesh, submesh): (u64, u32),
+        draw: MeshDraw,
         matrix: &[f32; 16],
-        (material, pass): (WorldMaterialId, i32),
-        (block, instances): (Option<&ShaderProperties>, u32),
+        block: Option<&ShaderProperties>,
+        instances: u32,
     ) -> Result<Vec<Record>, Skip> {
         let counted = Instanced::Count {
             matrix,
             block,
             instances,
         };
-        self.mesh_draw((mesh, submesh), (material, pass), &counted)
+        self.mesh_draw(draw.mesh, draw.submesh, draw.material, draw.pass, &counted)
     }
 
     /// The record of mesh `mesh`, its sub-mesh `submesh` drawn as `material` for each instance
@@ -87,12 +91,16 @@ impl Mapper<'_> {
     /// makes no record.
     pub(super) fn draw_mesh_batch(
         &mut self,
-        (mesh, submesh): (u64, u32),
-        (material, pass): (WorldMaterialId, i32),
+        mesh: u64,
+        submesh: u32,
+        material: WorldMaterialId,
+        pass: i32,
         batch: &DrawBatch,
     ) -> Result<Vec<Record>, Skip> {
-        let records =
-            self.mesh_draw((mesh, submesh), (material, pass), &Instanced::Batch(batch))?;
+        if batch.list != 0 && !self.batch_layer_allowed(batch.list, batch.layer)? {
+            return Ok(Vec::new());
+        }
+        let records = self.mesh_draw(mesh, submesh, material, pass, &Instanced::Batch(batch))?;
         if !records.is_empty() {
             self.note_batch(material, batch);
         }
@@ -124,8 +132,10 @@ impl Mapper<'_> {
 
     fn mesh_draw(
         &mut self,
-        (mesh, submesh): (u64, u32),
-        (material, pass): (WorldMaterialId, i32),
+        mesh: u64,
+        submesh: u32,
+        material: WorldMaterialId,
+        pass: i32,
         instanced: &Instanced<'_>,
     ) -> Result<Vec<Record>, Skip> {
         let (target, raster) = self.draw_target()?;
@@ -148,7 +158,10 @@ impl Mapper<'_> {
             Renderer {
                 mesh: ids::mesh(mesh),
                 materials: Vec::new(),
-                layer: NO_CAMERA_LAYER,
+                layer: match instanced {
+                    Instanced::Batch(batch) => batch.layer,
+                    Instanced::Count { .. } => 0,
+                },
                 block: prepared.block,
                 slot_blocks: BTreeMap::new(),
                 per_draw: prepared.per_draw,
@@ -156,6 +169,7 @@ impl Mapper<'_> {
         );
         let slot = usize::try_from(submesh).unwrap_or(usize::MAX);
         Ok(vec![Record::Draws(Arc::new(DrawList {
+            camera_ui: None,
             raster,
             target,
             values,
@@ -235,6 +249,7 @@ impl Mapper<'_> {
     /// the mesh has such a sub-mesh, and the sub-mesh has indices.
     fn check_sub_mesh(&self, mesh: u64, submesh: u32) -> Result<(), Skip> {
         let available = self.available;
+        let mesh = ids::asset_mesh_id(mesh).ok_or(Skip::MeshUnavailable)?;
         if available.empty_meshes.contains(&mesh) {
             return Err(Skip::EmptyMesh);
         }

@@ -234,7 +234,7 @@ impl LayeredGpuSource {
             id("layered material composition"),
             TypedWork::Compute {
                 pipeline,
-                bindings: vec![group],
+                bindings: vec![(0, group)],
                 workgroups: [
                     u32::try_from(positions.len())
                         .expect("position count")

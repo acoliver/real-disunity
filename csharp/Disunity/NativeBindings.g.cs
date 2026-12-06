@@ -268,13 +268,12 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_geometry_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_canvas_renderer_geometry_write(ulong world, ulong handle, DisunityUiVertex* vertices, uint vertex_count, uint* indices, uint index_count);
         /// <summary>
-        ///  Sets the texture the renderer draws with. Kind 0 is a stored image: `identity` is a player
-        ///  texture identity, or 0 for plain colour. Kind 1 is a render texture: `identity` is the id of a
-        ///  render texture the world holds. Any other kind, and a render texture the world does not hold,
-        ///  is rejected and leaves the renderer unchanged.
+        ///  Sets both sampled textures atomically: the screen graphic and the explicit authored override.
+        ///  For either pair, kind 0 names a stored player image, or identity 0 for no texture. Kind 1
+        ///  names a render texture held by the world. An invalid pair leaves both textures unchanged.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_texture_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_canvas_renderer_texture_write(ulong world, ulong handle, ulong identity, uint kind);
+        internal static extern DisunityResult disunity_canvas_renderer_texture_write(ulong world, ulong handle, ulong identity, uint kind, ulong authored_identity, uint authored_kind);
         /// <summary>
         ///  Reports the renderer's texture and mesh sizes and copies the vertices when `capacity` is
         ///  nonzero. A capacity below the vertex count is rejected.

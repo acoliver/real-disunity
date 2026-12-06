@@ -44,7 +44,7 @@ impl Renderer {
     fn arena(&mut self, runtime: &ProgramRuntime) -> ProgramArena {
         let reservation = self
             .configuration
-            .reserve::<()>(&self.limits, ProgramRuntime::arena_allocations(ARENA))
+            .reserve::<()>(&self.limits, ProgramRuntime::arena_allocations(ARENA), None)
             .unwrap();
         runtime.open_arena(reservation).unwrap()
     }
@@ -137,7 +137,11 @@ fn an_arena_is_refused_by_name_on_a_runtime_that_allocated_before_it_and_the_res
     let early = runtime.create_buffer("before the arena", &[0; 16]).unwrap();
     let reservation = renderer
         .configuration
-        .reserve::<()>(&renderer.limits, ProgramRuntime::arena_allocations(ARENA))
+        .reserve::<()>(
+            &renderer.limits,
+            ProgramRuntime::arena_allocations(ARENA),
+            None,
+        )
         .unwrap();
     assert_eq!(renderer.held(), ARENA);
 
@@ -324,7 +328,10 @@ fn a_prepared_draw_that_outlives_its_runtime_keeps_the_renderers_bytes_until_its
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
     prepared.retain(&frame).unwrap();
     let mut pass = surface.open(&mut frame);
-    prepared.record(&mut pass);
+    worldrunner_render_program::record::ProgramPass::new(&mut pass).record(
+        &prepared,
+        &worldrunner_render_program::record::DrawOffsets::NONE,
+    );
     drop(pass);
     drop(prepared);
     assert_eq!(

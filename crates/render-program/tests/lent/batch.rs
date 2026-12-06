@@ -291,7 +291,7 @@ impl PassCommands for Commands {
     fn set_pipeline(&mut self, _: &wgpu::RenderPipeline) {
         self.0.push("pipeline");
     }
-    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup) {
+    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup, _: &[u32]) {
         self.0.push("group");
     }
     fn set_vertex_buffer(&mut self, _: u32, _: &wgpu::Buffer) {
@@ -366,12 +366,18 @@ fn one_pipeline_bind_serves_many_geometries_with_unchanged_pixels() {
     let baseline = render_with(
         &gpu,
         |frame| separate.iter().for_each(|draw| draw.retain(frame).unwrap()),
-        |pass| separate.iter().for_each(|draw| draw.record(pass)),
+        |pass| {
+            let mut recording = worldrunner_render_program::record::ProgramPass::new(pass);
+            for draw in &separate {
+                recording.record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
+            }
+        },
     );
     assert_eq!(image, baseline);
     let mut commands = Commands::default();
     for draw in &separate {
-        draw.record(&mut commands);
+        worldrunner_render_program::record::ProgramPass::new(&mut commands)
+            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
     }
     assert_eq!(commands.0.len(), 6 * count);
 }

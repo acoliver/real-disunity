@@ -3,7 +3,7 @@
 //! and the order they reach the frame in.
 use std::sync::Arc;
 
-use glam::UVec2;
+use glam::{UVec2, Vec2};
 use worldrunner_world_simulation::graphics::{
     MaterialEdit, MaterialId, PropertyValue, RenderTextureId, ShaderSource, WorldRenderTexture,
     WorldSampler, WorldShader,
@@ -24,6 +24,7 @@ const VIEWPORT: [u32; 2] = [800, 600];
 fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
     UiVertex {
         position: [x, y, 0.],
+        normal: [0.; 3],
         uv: [u, v],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),
@@ -100,8 +101,24 @@ fn draw(world: &mut World, object: ObjectHandle, renderer: CanvasRenderer) {
         .unwrap();
 }
 
+fn draw_with_clip(world: &mut World, object: ObjectHandle, clip: Option<[f32; 4]>) {
+    draw(
+        world,
+        object,
+        CanvasRenderer {
+            clip_rect: clip,
+            ..renderer(unit_quad())
+        },
+    );
+}
+
 fn graphics(world: &World) -> Vec<UiGraphic> {
-    let layout = world.ui_layout(UVec2::from(VIEWPORT)).unwrap();
+    let layout = world
+        .ui_layout(
+            UVec2::from(VIEWPORT),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     extract_graphics(world, &layout).unwrap()
 }
 
@@ -143,6 +160,51 @@ fn detached_graphics_keep_layout_draw_order_texture_identity_and_clipping() {
         assert_eq!(draw.texture, Some(UiTexture::Image(1 << 40)));
     }
     assert_eq!(snapshot.draws[1].clip_rect, [392, 292, 16, 16]);
+}
+
+#[test]
+fn screen_clip_results_cover_graphics_on_multiple_canvases_and_scroll_bounds() {
+    use worldrunner_world_simulation::ui::{
+        FontBook, UiLayoutRules, UiLimits, contribution::extract_ui_layout,
+    };
+    let (mut world, root) = canvas_world(CanvasMode::ScreenSpaceOverlay);
+    let nested = element(&mut world, root);
+    world
+        .add_component(
+            nested,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceOverlay,
+                ..Canvas::default()
+            }),
+        )
+        .unwrap();
+    let clipped = element(&mut world, root);
+    let unbounded = element(&mut world, root);
+    let nested_graphic = element(&mut world, nested);
+    draw_with_clip(&mut world, clipped, Some([-10., -10., 20., 20.]));
+    draw_with_clip(&mut world, unbounded, Some([f32::NAN, 0., 10., 10.]));
+    draw_with_clip(&mut world, nested_graphic, Some([10., 20., 30., 40.]));
+    let mut layout = world
+        .ui_layout(UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    layout
+        .rects
+        .iter_mut()
+        .find(|rect| rect.object == clipped)
+        .unwrap()
+        .clip_bounds = Some([Vec2::new(395., 295.), Vec2::new(405., 305.)]);
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui_layout(&world, &fonts, layout).unwrap();
+    let clip = |object| {
+        plan.graphics
+            .iter()
+            .find(|graphic| graphic.graphic.object == object)
+            .unwrap()
+            .clip_rect
+    };
+    assert_eq!(clip(clipped), [395, 295, 10, 10]);
+    assert_eq!(clip(unbounded), [0, 0, 800, 600]);
+    assert_eq!(clip(nested_graphic), [410, 320, 30, 40]);
 }
 
 #[test]
@@ -421,7 +483,10 @@ fn overlay_quads_under_a_perspective_camera_lie_inside_its_view() {
 #[test]
 fn a_nested_canvas_under_a_camera_canvas_draws_at_its_screen_pixels() {
     let mut world = World::new(WorldSettings::default()).unwrap();
-    let camera = world.create_object(ObjectDesc::default()).unwrap();
+    let camera_object = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = world
+        .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
+        .unwrap();
     let root = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
@@ -575,6 +640,7 @@ fn render_texture(world: &mut World) -> RenderTextureId {
             height: 32,
             format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: 2,
@@ -731,3 +797,6 @@ fn a_target_graphic_adds_no_sprite_quad() {
     append_graphics(&mut plan, graphics(&world)).unwrap();
     assert!(plan.quads.is_empty());
 }
+
+#[path = "ui_graphics/canvas_camera.rs"]
+mod canvas_camera;

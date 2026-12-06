@@ -33,6 +33,27 @@ pub struct ObjectHandle(pub(crate) Identity);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ComponentHandle(pub(crate) Identity);
 
+impl ComponentHandle {
+    /// World, slot and generation for lossless transport of a detached identity.
+    #[must_use]
+    pub const fn identity_parts(self) -> (u64, u32, u32) {
+        (self.0.world, self.0.slot, self.0.generation)
+    }
+
+    /// Reconstructs a detached identity. Liveness is checked separately by the owning world.
+    #[must_use]
+    pub const fn from_identity_parts(world: u64, slot: u32, generation: u32) -> Option<Self> {
+        if world == 0 || generation == 0 {
+            return None;
+        }
+        Some(Self(Identity {
+            world,
+            slot,
+            generation,
+        }))
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Slot<T> {
     generation: u32,

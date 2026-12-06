@@ -13,13 +13,19 @@ impl App<'_> {
                 self.proxy.as_ref().expect("running event loop").clone(),
             );
         }
-        window.set_visible(true);
+        #[cfg(target_os = "android")]
+        if let Some(renderer) = &mut self.renderer {
+            renderer.attach_surface(window.clone())?;
+            window.set_visible(true);
+            return Ok(());
+        }
         self.renderer = Some(pollster::block_on(Renderer::from_host(
             event_loop.owned_display_handle(),
-            window,
+            window.clone(),
             self.content.host(),
             self.shared.take(),
         ))?);
+        window.set_visible(true);
         Ok(())
     }
     pub(super) fn accessibility_event(&mut self, event: accesskit_winit::Event) {

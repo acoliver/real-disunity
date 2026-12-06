@@ -1,7 +1,9 @@
 //! The mesh a canvas renderer submits: vertices with a position in the element's local space,
 //! the texture coordinates the game set (four components of the first set and four of the
-//! second) and a colour, plus the triangle indices of the first sub-mesh.
+//! second), a normal and a colour, plus the triangle indices of the first sub-mesh.
 //! Graphics retain paired quads and all remaining triangle-list vertices.
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use crate::UiError;
 
 /// The most vertices one renderer's mesh holds.
@@ -44,6 +46,7 @@ impl UiExtraUv {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiVertex {
     pub position: [f32; 3],
+    pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub color: [f32; 4],
     pub extra_uv: UiExtraUv,
@@ -75,10 +78,17 @@ pub struct GeometryQuads {
 
 /// A validated mesh: every index names a vertex, every number is finite, and the index count is
 /// a whole number of triangles.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct UiGeometry {
     vertices: Vec<UiVertex>,
     indices: Vec<u32>,
+    fingerprint: u64,
+}
+
+impl PartialEq for UiGeometry {
+    fn eq(&self, other: &Self) -> bool {
+        self.vertices == other.vertices && self.indices == other.indices
+    }
 }
 
 impl UiGeometry {
@@ -90,6 +100,7 @@ impl UiGeometry {
             vertex
                 .position
                 .iter()
+                .chain(&vertex.normal)
                 .chain(&vertex.uv)
                 .chain(&vertex.extra_uv.to_array())
                 .all(|value| value.is_finite())
@@ -105,7 +116,17 @@ impl UiGeometry {
         {
             return Err(UiError::InvalidCanvasRenderer);
         }
-        Ok(Self { vertices, indices })
+        let fingerprint = content_fingerprint(&vertices, &indices);
+        Ok(Self {
+            vertices,
+            indices,
+            fingerprint,
+        })
+    }
+
+    /// Cached identity of the complete vertex and index payload, independent of placement.
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint
     }
 
     #[must_use]
@@ -179,6 +200,20 @@ impl UiGeometry {
             extra_uv: corners.map(|vertex| vertex.extra_uv),
         })
     }
+}
+
+fn content_fingerprint(vertices: &[UiVertex], indices: &[u32]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    vertices.len().hash(&mut hash);
+    for vertex in vertices {
+        vertex.position.map(f32::to_bits).hash(&mut hash);
+        vertex.normal.map(f32::to_bits).hash(&mut hash);
+        vertex.uv.map(f32::to_bits).hash(&mut hash);
+        vertex.extra_uv.to_array().map(f32::to_bits).hash(&mut hash);
+        vertex.color.map(f32::to_bits).hash(&mut hash);
+    }
+    indices.hash(&mut hash);
+    hash.finish()
 }
 
 /// The four vertices of the quad two triangles make, in order around it, or `None` when the

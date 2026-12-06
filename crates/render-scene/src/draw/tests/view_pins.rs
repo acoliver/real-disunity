@@ -114,11 +114,7 @@ fn gpu_moving_still_edited_and_returning_views_select_and_compact_as_pinned() {
         frame(&mut rig, classes, 6_000, [0.0, 3.0]),
     ];
     let handle = rig.handles()[0];
-    let away = SceneTransform {
-        position_millimeters: [-7_000, -12_000, 0],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    };
+    let away = SceneTransform::from_uniform_scale([-7_000, -12_000, 0], 1_000_000);
     rig.gpu.set_instance_transform(handle, away).unwrap();
     lines.push(frame(&mut rig, classes, 6_000, [0.0, 3.0]));
     lines.push(frame(&mut rig, classes, 6_000, [0.0, 3.0]));

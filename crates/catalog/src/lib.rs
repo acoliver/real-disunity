@@ -32,6 +32,11 @@ impl CatalogBuilder {
         Self::default()
     }
 
+    /// Mounts package entries, rejecting repeated complete asset keys atomically.
+    ///
+    /// Package ID errors take precedence over entry validation. Distinct keys may
+    /// appear in any order, including different variants of the same logical asset.
+    /// Key uniqueness is local to this package; other packages may mount the same key.
     pub fn mount(
         &mut self,
         manifest: &PackageManifest,
@@ -41,9 +46,16 @@ impl CatalogBuilder {
         if manifest.package_id.is_empty() {
             return Err(CatalogError::EmptyPackageId);
         }
-        if !self.packages.insert(manifest.package_id.clone()) {
+        if self.packages.contains(&manifest.package_id) {
             return Err(CatalogError::DuplicatePackage(manifest.package_id.clone()));
         }
+        let mut keys = BTreeSet::new();
+        for entry in entries {
+            if !keys.insert(&entry.key) {
+                return Err(CatalogError::DuplicateAssetKey(entry.key.clone()));
+            }
+        }
+        self.packages.insert(manifest.package_id.clone());
         for entry in entries {
             self.candidates
                 .entry(entry.key.logical_id.clone())
@@ -188,6 +200,8 @@ pub enum CatalogError {
     EmptyPackageId,
     #[error("package {0} was mounted more than once")]
     DuplicatePackage(String),
+    #[error("package contains duplicate asset key {0:?}")]
+    DuplicateAssetKey(AssetKey),
     #[error("asset {0} is not present in the catalog")]
     AssetNotFound(LogicalAssetId),
     #[error("asset {0} has no variant compatible with the resolution policy")]
@@ -254,6 +268,99 @@ mod tests {
             platform_profiles: vec!["portable".to_owned()],
             maximum_quality,
         }
+    }
+
+    #[test]
+    fn mount_rejects_duplicate_keys_without_mutating_builder() {
+        let first = entry("test.first", "legacy", QualityTier::Baseline, &[]);
+        let duplicate = entry("test.duplicate", "legacy", QualityTier::Baseline, &[]);
+        let mut different_dependencies = duplicate.clone();
+        different_dependencies.dependencies.push(id("test.first"));
+        let mut builder = CatalogBuilder::new();
+        let package = manifest("package");
+        let error = builder
+            .mount(
+                &package,
+                &[duplicate.clone(), first.clone(), different_dependencies],
+                0,
+            )
+            .expect_err("duplicate complete asset keys must be rejected");
+        assert_eq!(error, CatalogError::DuplicateAssetKey(duplicate.key));
+        builder
+            .mount(&package, &[first], 0)
+            .expect("the package ID must remain available after rejection");
+        let catalog = builder.build();
+        let policy = policy(QualityTier::Baseline);
+        assert_eq!(
+            catalog
+                .resolve(&id("test.first"), &policy)
+                .unwrap()
+                .package_id,
+            "package"
+        );
+        let rejected_id = id("test.duplicate");
+        assert_eq!(
+            catalog.resolve(&rejected_id, &policy),
+            Err(CatalogError::AssetNotFound(rejected_id))
+        );
+    }
+
+    #[test]
+    fn mount_keeps_distinct_unsorted_entries_and_cross_package_resolution() {
+        let mut builder = CatalogBuilder::new();
+        builder
+            .mount(
+                &manifest("base"),
+                &[
+                    entry("test.z", "legacy", QualityTier::Baseline, &[]),
+                    entry("test.asset", "legacy", QualityTier::Baseline, &[]),
+                    entry("test.asset", "upgraded", QualityTier::High, &[]),
+                ],
+                0,
+            )
+            .unwrap();
+        builder
+            .mount(
+                &manifest("patch"),
+                &[entry("test.asset", "legacy", QualityTier::Baseline, &[])],
+                10,
+            )
+            .unwrap();
+        let catalog = builder.build();
+        assert_eq!(
+            catalog
+                .resolve(&id("test.asset"), &policy(QualityTier::Baseline))
+                .unwrap()
+                .package_id,
+            "patch"
+        );
+        assert_eq!(
+            catalog
+                .resolve(&id("test.z"), &policy(QualityTier::Baseline))
+                .unwrap()
+                .package_id,
+            "base"
+        );
+    }
+
+    #[test]
+    fn duplicate_package_id_error_precedes_entry_validation() {
+        let duplicate_entries = [
+            entry("test.asset", "legacy", QualityTier::Baseline, &[]),
+            entry("test.asset", "legacy", QualityTier::Baseline, &[]),
+        ];
+        let mut builder = CatalogBuilder::new();
+        builder
+            .mount(&manifest("package"), &[], 0)
+            .expect("initial mount succeeds");
+        assert_eq!(
+            builder.mount(&manifest("package"), &duplicate_entries, 0),
+            Err(CatalogError::DuplicatePackage("package".to_owned()))
+        );
+        assert_eq!(
+            builder.mount(&manifest(""), &duplicate_entries, 0),
+            Err(CatalogError::EmptyPackageId)
+        );
     }
 
     #[test]

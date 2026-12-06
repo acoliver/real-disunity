@@ -42,7 +42,8 @@ impl ViewMisses {
     fn stage(
         self,
         scene: &mut SceneGpu,
-        (device, encoder): (&wgpu::Device, &mut wgpu::CommandEncoder),
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
         view: &SceneView,
         viewport: [u32; 2],
     ) -> Result<(), ViewerError> {
@@ -122,6 +123,20 @@ pub(super) struct ScreenWork {
     pub(super) misses: ViewMisses,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ScreenScene<'a> {
+    pub(super) context: &'a GpuContext,
+    pub(super) view: &'a SceneView,
+    pub(super) targets: &'a Targets,
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(crate) struct PairedChecks<'a, 'b> {
+    pub(crate) admission: Option<&'a super::paired_preparation::OriginalAdmission<'b>>,
+    pub(crate) route: Option<&'a ScreenRoute<wgpu::Texture>>,
+}
+
 impl Frames {
     /// The screen the host offers for the next frame, or `None` when it offers none.
     pub(super) fn offer(&mut self, screen: Option<&GameScreen>) {
@@ -143,24 +158,6 @@ impl Frames {
             .is_some_and(|(screen, work)| work.exports_texture(GAME_SCREEN, screen))
     }
 
-    /// The operations as the frame hosts them, and whether they write the offered screen. An
-    /// export under [`GAME_SCREEN`] that does not name the offered texture is dropped: the
-    /// frame's plan hosts no view for it, so it would fail validation, or count another texture
-    /// as written.
-    fn screen_writer(
-        &self,
-        operations: Option<PendingOffscreen>,
-    ) -> (Option<PendingOffscreen>, bool) {
-        let writes = self.writes_offered(operations.as_ref());
-        let operations = operations.map(|mut operations| {
-            if !writes {
-                operations.withdraw_export(GAME_SCREEN);
-            }
-            operations
-        });
-        (operations, writes)
-    }
-
     pub(super) fn covers_stock_scene(&self) -> bool {
         self.ledger.has_submitted_screen()
     }
@@ -176,24 +173,29 @@ impl Frames {
     pub(super) fn render(
         &mut self,
         resident: &mut Resident,
-        scene: (&GpuContext, &SceneView, &Targets),
+        scene: ScreenScene<'_>,
         encoder: &mut wgpu::CommandEncoder,
         mut scheduler: FrameEncoding<'_>,
         work: ScreenWork,
-        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: (
-            Option<&super::paired_preparation::OriginalAdmission<'_>>,
-            Option<&ScreenRoute<wgpu::Texture>>,
-        ),
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: PairedChecks<
+            '_,
+            '_,
+        >,
     ) -> Result<(), ViewerError> {
-        let (context, view, targets) = scene;
-        let (operations, writes) = self.screen_writer(work.operations);
+        let ScreenScene {
+            context,
+            view,
+            targets,
+        } = scene;
+        let operations = work.operations;
+        let writes = self.writes_offered(operations.as_ref());
         let show = self.ledger.plan(writes);
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let (paired, route) = paired;
+        let PairedChecks { admission, route } = paired;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if let Some(route) = route {
             route.validate_plan(show.as_ref(), writes, work.misses)?;
-            if paired.is_some()
+            if admission.is_some()
                 && let Some(show) = show.as_ref()
             {
                 reject_guarded_show(show.retained, writes, work.misses)?;
@@ -210,7 +212,8 @@ impl Frames {
             }
             work.misses.stage(
                 resident.scene_mut(),
-                (context.device(), encoder),
+                context.device(),
+                encoder,
                 view,
                 color.size(),
             )?;
@@ -224,10 +227,10 @@ impl Frames {
                 .admit(encoder)
                 .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(paired) = paired {
-                paired.observe(&admitted)?;
+            if let Some(admission) = admission {
+                admission.observe(&admitted)?;
             }
-            resident.scene_mut().admit_offscreen(admitted);
+            resident.scene_mut().offer_program_entries(admitted);
         }
         let Some((show, color)) = composite else {
             return resident.render(context, view, targets, encoder, scheduler);

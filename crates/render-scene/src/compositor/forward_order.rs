@@ -44,7 +44,7 @@ pub(crate) const fn forward_position(slot: PassSlot) -> (u8, u32) {
         PassSlot::SsaoBlurHorizontal => (5, 0),
         PassSlot::SsaoBlur => (6, 0),
         PassSlot::Celestial => (7, 0),
-        PassSlot::Game(GamePlace::BeforeOpaque) => (8, 0),
+        PassSlot::Game(GamePlace::BeforeOpaque) | PassSlot::GameProgram => (8, 0),
         PassSlot::Opaque => (9, 0),
         PassSlot::Game(GamePlace::AfterOpaque) => (10, 0),
         PassSlot::ContourIds => (11, 0),

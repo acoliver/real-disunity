@@ -103,6 +103,8 @@ pub struct RenderTextureSpec {
     pub graphics_format: u32,
     /// 0 for no depth, else 16, 24 or 32.
     pub depth_bits: u8,
+    /// Explicit depth/stencil `GraphicsFormat` code, or zero to use the depth bit count.
+    pub depth_stencil_format: u32,
     pub mips: u32,
     /// Must agree with the format.
     pub srgb: bool,
@@ -149,7 +151,7 @@ pub struct Material {
 
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Renderer {
     pub mesh: MeshId,
     pub materials: Vec<MaterialId>,
@@ -163,6 +165,34 @@ pub struct Renderer {
     /// The values the caller supplies for this renderer's draws, such as its matrices, under
     /// the names its shaders use.
     pub per_draw: PropertyLayer,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static RENDERER_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Renderer {
+    /// Takes the number of renderer clones on this thread since the last call.
+    #[cfg(feature = "test-support")]
+    pub fn take_clone_count() -> usize {
+        RENDERER_CLONES.with(|count| count.replace(0))
+    }
+}
+
+impl Clone for Renderer {
+    fn clone(&self) -> Self {
+        #[cfg(feature = "test-support")]
+        RENDERER_CLONES.with(|count| count.set(count.get() + 1));
+        Self {
+            mesh: self.mesh,
+            materials: self.materials.clone(),
+            layer: self.layer,
+            block: self.block.clone(),
+            slot_blocks: self.slot_blocks.clone(),
+            per_draw: self.per_draw.clone(),
+        }
+    }
 }
 
 /// A camera that draws the frame's renderers into a render texture.
@@ -312,9 +342,20 @@ pub struct DrawRaster {
     pub coverage_alpha: bool,
 }
 
+/// Provenance for visible camera-canvas work, which cannot omit a draw with a missing binding.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraUiDraw {
+    /// The native camera component's world, slot and generation.
+    pub camera: (u64, u32, u32),
+    pub canvas_layer: u8,
+    /// The image the span explicitly supplied as its main texture.
+    pub image: Option<u64>,
+}
+
 /// A list of draws into attachments.
 #[derive(Clone, Debug)]
 pub struct DrawList {
+    pub camera_ui: Option<CameraUiDraw>,
     pub target: Attachments,
     /// The raster state of the whole list.
     pub raster: DrawRaster,
@@ -378,6 +419,17 @@ pub enum Record {
         target_element: u32,
         target_mip: u32,
     },
+    CopyTextureRegion {
+        source: TextureId,
+        source_element: u32,
+        source_mip: u32,
+        source_origin: [u32; 2],
+        target: TextureId,
+        target_element: u32,
+        target_mip: u32,
+        target_origin: [u32; 2],
+        extent: [u32; 2],
+    },
     /// Generates mips 1 to N of a render texture from its mip 0: each level is the 2x2 box
     /// average of the level above it, made by a linear downsample of every layer or cube face on
     /// its own. The texture must be a color render texture of a format the device filters; a 3D
@@ -409,6 +461,7 @@ impl Record {
             Self::CameraRender { .. } => "CameraRender",
             Self::Blit { .. } => "Blit",
             Self::CopyTexture { .. } => "CopyTexture",
+            Self::CopyTextureRegion { .. } => "CopyTextureRegion",
             Self::GenerateMips { .. } => "GenerateMips",
             Self::Clear { .. } => "Clear",
             Self::Draws(_) => "Draws",
@@ -432,7 +485,8 @@ impl Record {
         match self {
             Self::CameraRender { target, .. }
             | Self::Blit { target, .. }
-            | Self::CopyTexture { target, .. } => Some(*target),
+            | Self::CopyTexture { target, .. }
+            | Self::CopyTextureRegion { target, .. } => Some(*target),
             Self::GenerateMips { texture } => Some(*texture),
             Self::Clear { target, .. } => attached(target),
             Self::Draws(list) => attached(&list.target),
@@ -455,6 +509,7 @@ impl Record {
             Self::Procedural(draw) => attached(&draw.target),
             Self::Blit { .. }
             | Self::CopyTexture { .. }
+            | Self::CopyTextureRegion { .. }
             | Self::GenerateMips { .. }
             | Self::Globals(_) => None,
         }
@@ -573,6 +628,7 @@ impl OffscreenFrame {
             Record::Procedural(draw) => draw.passes.len(),
             Record::Blit { .. } => 1,
             Record::CopyTexture { .. }
+            | Record::CopyTextureRegion { .. }
             | Record::GenerateMips { .. }
             | Record::Clear { .. }
             | Record::Globals(_) => 0,
@@ -583,7 +639,7 @@ impl OffscreenFrame {
 /// The shape of an uploaded source texture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SourceDimension {
-    /// A plain 2D texture: `bytes` is its one level.
+    /// A plain 2D texture: `bytes` holds its levels from the base level down.
     #[default]
     D2,
     /// A cube of six square faces, sampled through a cube view. `size` is one face, which must be
@@ -613,7 +669,7 @@ pub struct SourceTexture {
     /// The mip levels of the texture. For a [`SourceDimension::D2Array`] or a
     /// [`SourceDimension::Cube`], `bytes` has each layer's or face's whole chain, base level
     /// first, one layer or face after the other. For a [`SourceDimension::D3`] it has the chain
-    /// of levels, each with its slices. A [`SourceDimension::D2`] has one level.
+    /// of levels, each with its slices. A [`SourceDimension::D2`] holds a single chain.
     pub mips: u32,
     pub bytes: Vec<u8>,
     /// The state the texture is read with unless a property overrides it.

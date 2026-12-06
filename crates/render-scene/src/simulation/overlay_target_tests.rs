@@ -8,12 +8,15 @@ fn target(bits: u64) -> RenderTextureId {
 
 fn draw(texture: UiTexture) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
         corners: [[0., 0., 0.], [8., 0., 0.], [8., 8., 0.], [0., 8., 0.]],
         uv_rect: [0.1, 0.2, 0.6, 0.9],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         corner_colors: None,
         extra_uv: Default::default(),
         distance_field: None,

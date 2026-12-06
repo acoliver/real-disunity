@@ -10,8 +10,6 @@ use glam::{Quat, Vec3};
 use worldrunner_disunity_runtime::{
     MeshChannel, MeshChannels, MeshRange, PlayerTexture, TextureSampler,
 };
-use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Configuration};
-use worldrunner_render_gpu::device::{DeviceRequirements, request_device};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime};
 use worldrunner_render_program::unity::offscreen::{
@@ -42,6 +40,9 @@ use super::super::frame::{Adapted, Settings};
 use super::super::shaders::{LoadedShader, ShaderLoadError, ShaderSupply};
 use super::support::{camera, render_texture, renderer_with, world};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
+
+mod device;
+pub(super) use device::{Gpu, gpu, gpu_with_budget, on_device};
 
 pub(super) const MESH: u64 = (1 << 41) + 1;
 pub(super) const SIDE: u32 = 4;
@@ -263,55 +264,6 @@ impl Assets for BareQuad {
 
 /// A device with its submission authority, a program runtime and the arena the renderer
 /// reserved for it.
-pub(super) struct Gpu {
-    pub(super) device: wgpu::Device,
-    pub(super) authority: SubmissionAuthority,
-    pub(super) runtime: ProgramRuntime,
-    pub(super) arena: ProgramArena,
-}
-
-pub(super) fn gpu() -> Gpu {
-    gpu_with_budget(64 << 20)
-}
-
-/// A device whose runtime may hold `budget` bytes of storage.
-pub(super) fn gpu_with_budget(budget: u64) -> Gpu {
-    let instance = worldrunner_render_gpu::test_support::test_instance();
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .expect("the offscreen tests need a GPU adapter");
-    // Block compression and a 32-bit depth format with stencil where offered, as the player asks
-    // for them.
-    let requirements = DeviceRequirements {
-        optional_features: wgpu::Features::TEXTURE_COMPRESSION_BC
-            | wgpu::Features::DEPTH32FLOAT_STENCIL8,
-        ..DeviceRequirements::default()
-    };
-    let (device, queue, _) = pollster::block_on(request_device(&adapter, &requirements)).unwrap();
-    let authority = SubmissionAuthority::new(queue);
-    let budget = AllocationBudget(budget);
-    let runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
-    let limits = device.limits();
-    let mut renderer = Configuration::new(
-        &authority,
-        (),
-        AllocationSet::default(),
-        &limits,
-        AllocationBudget(1 << 30),
-    )
-    .unwrap();
-    let reservation = renderer
-        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget.0))
-        .unwrap();
-    let arena = runtime.open_arena(reservation).unwrap();
-    Gpu {
-        device,
-        authority,
-        runtime,
-        arena,
-    }
-}
-
 pub(super) struct Rig {
     pub(super) device: wgpu::Device,
     authority: SubmissionAuthority,
@@ -365,8 +317,12 @@ impl Rig {
         let mut adapted = self.adapter.adapt(
             &snapshot,
             assets,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         let mut operations = build(
@@ -390,7 +346,7 @@ impl Rig {
     pub(super) fn run(&self, operations: OffscreenOperations) {
         let mut encoder = self.authority.begin(&self.device).unwrap();
         let admitted = operations.admit(&encoder).unwrap();
-        admitted.encode(None, &mut encoder).unwrap();
+        admitted.encode_authored(&mut encoder).unwrap();
         encoder.finish().submit().unwrap();
     }
 }
@@ -439,6 +395,7 @@ pub(super) fn shaped_target(
             height: SIDE,
             format,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count,
             srgb: false,
             dimension,
@@ -753,8 +710,12 @@ fn a_stored_texture_the_engine_does_not_hold_is_counted_each_frame_and_one_it_do
         let adapted = rig.adapter.adapt(
             &snapshot,
             &HeldTexture,
-            (&mut rig.state, &mut rig.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut rig.state,
+                runtime: &mut rig.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         assert_eq!(adapted.report.failures.get("texture:NotStored"), Some(&1));

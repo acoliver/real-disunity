@@ -38,7 +38,7 @@ fn encode_without_forwarding(
     )
     .unwrap();
     let plan = stock.plan();
-    let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let (declaration, uniform) = (stock.declaration(), stock.frame());
     let omitted = match omission {
         Omission::LeaveInStock => None,
@@ -85,7 +85,7 @@ fn characterize_omission(omission: Omission) {
     let mut recording = authority.begin(&device).unwrap();
     fixture
         .gpu
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     admit_scene_draw(&mut fixture, &mut player, &recording);
     encode_without_forwarding(&mut fixture, &mut recording, omission);
     let output = fixture.output_copy(&mut recording);
@@ -106,7 +106,7 @@ fn characterize_omission(omission: Omission) {
     assert_eq!(
         &omitted_pixel[..3],
         &[0, 0, 0],
-        "omitted work leaves the sampled RGB unwritten"
+        "omitted authored entries leave the sampled RGB unwritten"
     );
     assert_eq!(image.pixel(30, 20), RED, "the stock scene draw still ran");
     assert_eq!(

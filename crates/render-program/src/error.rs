@@ -10,6 +10,10 @@ use crate::variant::VariantError;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProgramError {
+    #[error("dynamic offsets are not supported yet ({offsets} supplied)")]
+    DynamicOffsetsUnsupported { offsets: usize },
+    #[error("authored program segment refused: {0}")]
+    AuthoredFrame(#[from] worldrunner_render_post::FrameError),
     #[error(transparent)]
     Module(#[from] ModuleError),
     #[error(transparent)]

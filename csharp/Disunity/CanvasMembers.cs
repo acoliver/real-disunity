@@ -101,7 +101,7 @@ public sealed partial class Canvas
         get
         {
             var c = Read();
-            return c.mode == (uint)RenderMode.ScreenSpaceCamera ? DisunityHost.ResolveObject(c.camera).GetComponent<Camera>() : _eventCamera;
+            return c.mode == (uint)RenderMode.ScreenSpaceCamera ? DisunityHost.ResolveCanvasCamera(c.camera_component) : _eventCamera;
         }
         set
         {

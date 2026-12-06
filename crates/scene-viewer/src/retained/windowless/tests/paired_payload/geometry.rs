@@ -9,6 +9,7 @@ fn draw(rect: [u32; 4], order: i32, color: [f32; 4]) -> UiDraw {
     let [x, y, w, h] =
         rect.map(|value| f32::from(u16::try_from(value).expect("fixture coordinates fit in u16")));
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -20,6 +21,8 @@ fn draw(rect: [u32; 4], order: i32, color: [f32; 4]) -> UiDraw {
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),
@@ -50,7 +53,7 @@ fn opaque_fixture() -> (UiPresentation, UiLayers) {
     (plan, layers)
 }
 
-pub(super) fn opaque_overlay() -> Arc<UiOverlay> {
+pub(crate) fn opaque_overlay() -> Arc<UiOverlay> {
     let (plan, layers) = opaque_fixture();
     Arc::new(UiOverlay::from_presentation(&plan, &BTreeMap::new(), &layers).unwrap())
 }

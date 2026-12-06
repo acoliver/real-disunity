@@ -296,7 +296,7 @@ fn the_headless_device_takes_the_budget_the_chooser_gives_its_adapter() {
 /// yellow in its first two updates: the one while the scene loads and the first the host advances.
 fn play_screen_fixture(gpu: &PlayerGpu, frames: u64) {
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -361,7 +361,7 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
     let gpu = PlayerGpu::headless(data.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -430,9 +430,9 @@ fn window_player(size: [u32; 2]) -> (SharedGpu, SubmissionAuthority, PlayerGpu, 
 }
 
 /// Boots the screen fixture on `gpu`, as `play_screen_fixture` does, and advances its first update.
-fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
+fn started_screen_fixture(gpu: &PlayerGpu) -> worldrunner_disunity_runtime::DisunityHost {
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -445,7 +445,7 @@ fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
 fn submit_like_the_viewer(gpu: &PlayerGpu, operations: PendingOffscreen) {
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
     let admitted = operations.admit(&frame).unwrap();
-    admitted.encode(None, &mut frame).unwrap();
+    admitted.encode_authored(&mut frame).unwrap();
     frame.finish().submit().unwrap();
 }
 
@@ -621,6 +621,7 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         UiDraw, UiDrawKind, UiMaterial, UiPresentation,
     };
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
@@ -630,6 +631,8 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         corners: [[1., 1., 0.], [5., 1., 0.], [5., 3., 0.], [1., 3., 0.]],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         texture: None,
         material: Some(UiMaterial {
             id: MaterialId::from_bits(0x1_0000_0063),
@@ -736,7 +739,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let gpu = PlayerGpu::headless(data.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -754,7 +757,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let (writer, _) = gpu
         .offscreen
         .borrow_mut()
-        .frame(&snapshot, &host, Settling::Wait, &[])
+        .frame((&snapshot).into(), &host, Settling::Wait, &[])
         .unwrap();
     assert!(writer.is_some());
     let resized = gpu.game_screen().expect("the frame allocated a new screen");

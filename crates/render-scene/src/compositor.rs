@@ -2,6 +2,8 @@
 mod capture;
 mod contours;
 pub(crate) use contours::{ContourEncoding, ContourScene};
+#[cfg(all(test, feature = "test-support"))]
+mod overlay_stream_gpu_tests;
 #[cfg(test)]
 mod overlay_target_gpu_tests;
 #[cfg(test)]
@@ -36,6 +38,9 @@ mod overlay;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 pub use overlay::OverlayOwnerSnapshot;
 mod overlay_depth;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod overlay_geometry;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 #[doc(hidden)]
 pub mod overlay_trace;
@@ -62,7 +67,7 @@ mod water_draws;
 pub use crate::scene_metadata::receiver::ReceiverGradientReservation;
 pub use configuration::ConfiguredFrameRenderer;
 pub use configuration::FrameEncoding;
-pub use configuration::RendererConfiguration;
+pub use configuration::{EnvironmentBindings, RendererConfiguration, SceneFrameConfiguration};
 pub use game::BRDF_TABLE_SAMPLES;
 pub use game::BRDF_TABLE_SIZE;
 pub use game::CascadeSelection;
@@ -534,8 +539,15 @@ impl FrameRenderer {
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
     ) -> Result<(), PostError> {
+        let back_buffer = self.overlay.back_buffer_view();
+        // The paired trace authenticates one overlay pass against the original output.
+        // Blur frames have several passes and are outside that fixture's contract.
         #[cfg(all(feature = "test-support", target_os = "linux"))]
-        let overlay_observation = overlay_trace::Encoding::begin()?;
+        let overlay_observation = if back_buffer.is_none() {
+            overlay_trace::Encoding::begin()?
+        } else {
+            None
+        };
         worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
             .map_err(FrameError::from)?;
         let factory = self.chain.factory();
@@ -552,9 +564,10 @@ impl FrameRenderer {
         })
         .map_err(FrameError::from)?;
         self.encode_resolve(encoder);
-        self.chain.encode(encoder, output);
+        let display = back_buffer.unwrap_or(output);
+        self.chain.encode(encoder, display);
         #[cfg(feature = "test-support")]
-        paired_pre::after_chain(encoder, output)?;
+        paired_pre::after_chain(encoder, display)?;
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         self.overlay
             .encode(encoder, output, overlay_observation.as_ref())?;
@@ -622,20 +635,18 @@ impl FrameRenderer {
     /// Camera-aware composition for stock and external features, including
     /// declaration-requested snapshots. The optional binding in `input` supplies shared shadows.
     ///
-    /// `head` is work that records commands of its own, encoded by the executor immediately
-    /// before the first pass of the ordered frame. A `None` head supplies no work; it does not
-    /// discover operations retained by borrowed features. Forward any
+    /// `program` supplies authored entries ahead of the stock feature passes. Forward any
     /// [`StockSceneFeature::take_offscreen_operations`] result here.
     ///
     /// # Errors
-    /// Validation and preparation errors, or an error returned while recording `head`. Abandon
+    /// Validation and preparation errors, or a refused program entry. Abandon
     /// the frame on failure.
     pub fn encode_frame(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         plan: PassPlan<'_>,
-        head: Option<&dyn worldrunner_render_post::FrameOperations>,
+        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
         features: &mut [BorrowedFeature<'_>],
         input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
@@ -696,10 +707,7 @@ impl FrameRenderer {
         let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
         let views = views.as_slice();
         self.publish_game_snapshots(schedule.request);
-        let head = head.map(|work| worldrunner_render_post::OperationsGroup {
-            before: schedule.first,
-            work,
-        });
+        let authored = offscreen::AuthoredProgram::new(program, &schedule.passes);
         {
             let mut combined = planned.features(features);
             frozen::encode_frozen_plan(
@@ -707,10 +715,9 @@ impl FrameRenderer {
                 device,
                 encoder,
                 &worldrunner_render_post::FramePlan {
-                    passes: &schedule.passes,
+                    entries: authored.order(&schedule.passes),
                     views,
                     requested: &[],
-                    operations: head.as_slice(),
                 },
                 &mut combined,
             )?;
@@ -752,10 +759,9 @@ impl FrameRenderer {
             device,
             encoder,
             &worldrunner_render_post::FramePlan {
-                passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
-                operations: &[],
             },
             features,
         )?;

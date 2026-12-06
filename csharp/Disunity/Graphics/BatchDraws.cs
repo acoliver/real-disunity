@@ -4,9 +4,10 @@ namespace UnityEngine.Rendering;
 
 /// <summary>
 /// One draw command a culling callback wrote, resolved against the group that holds its mesh, material and batch: a run of
-/// visible instance indexes of one batch drawn with one mesh and material, and the filter settings of the draw range it was in.
+/// visible instance indexes of one batch drawn with one mesh and material, and the filter settings, split mask and flags of its draw command.
 /// </summary>
-internal sealed record BatchDraw(Mesh Mesh, Material Material, int Submesh, BatchRendererGroup.Batch Batch, uint[] Visible, BatchFilterSettings Filter);
+internal sealed record BatchDraw(Mesh Mesh, Material Material, int Submesh, BatchRendererGroup.Batch Batch, uint[] Visible, BatchFilterSettings Filter,
+    ushort SplitVisibilityMask, BatchDrawCommandFlags Flags);
 
 /// <summary>
 /// What the live batch renderer groups draw for one view. <see cref="Run"/> asks each group's culling callback, reads the draw
@@ -78,6 +79,6 @@ internal static unsafe class BatchOutputReader
         }
         var visible = new uint[command.visibleCount];
         for (var index = 0; index < visible.Length; index++) visible[index] = (uint)output.visibleInstances[command.visibleOffset + index];
-        return new BatchDraw(mesh, material, command.submeshIndex, batch, visible, filter);
+        return new BatchDraw(mesh, material, command.submeshIndex, batch, visible, filter, command.splitVisibilityMask, command.flags);
     }
 }

@@ -18,6 +18,7 @@ fn texture(mip_count: u32) -> WorldRenderTexture {
         height: 16,
         format: 8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count,
         srgb: false,
         dimension: 2,

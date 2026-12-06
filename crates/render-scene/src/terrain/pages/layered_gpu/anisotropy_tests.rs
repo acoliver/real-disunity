@@ -289,7 +289,7 @@ pub(super) fn replace_pipeline(
         panic!("composition must end with compute");
     };
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        bind_group_layouts: &[Some(bindings[0].layout())],
+        bind_group_layouts: &[Some(bindings[0].1.layout())],
         ..Default::default()
     });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

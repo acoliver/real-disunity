@@ -28,6 +28,7 @@ fn clear() -> OffscreenFrame {
             dimension: RenderDimension::D2,
             graphics_format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: false,
             generation: 0,
@@ -54,7 +55,7 @@ fn clear() -> OffscreenFrame {
 
 fn render_frame(host: &mut RetainedHost, renderer: &mut Renderer) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    while !renderer.render_retained(host).unwrap() {
+    while renderer.render_retained(host).unwrap().is_none() {
         renderer.poll().unwrap();
         assert!(std::time::Instant::now() < deadline, "frame timed out");
         std::thread::yield_now();
@@ -80,6 +81,7 @@ fn runtime_on(
         .reserve::<()>(
             &limits,
             ProgramRuntime::arena_allocations_within(ARENA, &limits),
+            None,
         )
         .unwrap();
     let arena = runtime.open_arena(reservation).unwrap();
@@ -159,7 +161,7 @@ fn offscreen_work_handed_to_the_host_runs_in_the_next_rendered_frame() {
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
 
     let before = authority.submitted_serial();
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     render_frame(&mut host, &mut renderer);
     renderer.drain().unwrap();
     assert!(
@@ -189,7 +191,7 @@ fn queued_fitting_disable_recovers_pending_offscreen_packet_without_readmission(
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     assert!(matches!(
         renderer.render_retained(&mut host),
         Err(crate::ViewerError::UnsupportedScene(
@@ -206,7 +208,7 @@ fn queued_fitting_disable_recovers_pending_offscreen_packet_without_readmission(
     )))
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     assert_eq!(host.ready_generation(), 1);
     assert!(
@@ -232,7 +234,7 @@ fn accumulated_capture_rejects_offscreen_after_queued_fitting_publication() {
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     host.apply(crate::RetainedUpdate::Settings(Box::new(
         crate::renderer::sdsm_tests::fitted_scene()
             .effects()
@@ -281,7 +283,7 @@ fn offscreen_work_refuses_depth_fitted_frame_before_submission() {
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
     let before = authority.submitted_serial();
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
 
     assert!(matches!(
         renderer.render_retained(&mut host),

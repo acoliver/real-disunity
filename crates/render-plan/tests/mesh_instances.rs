@@ -90,7 +90,10 @@ fn two_level_hierarchy_extracts_composed_world_transforms() {
     assert_eq!(p.object, parent);
     let t = p.scene.transform();
     assert_eq!(t.position_millimeters, [1000, 2000, 3000]);
-    assert_eq!(t.scale_millionths, 2_000_000);
+    assert_eq!(
+        t.basis_millionths,
+        [[0, 2_000_000, 0], [-2_000_000, 0, 0], [0, 0, 2_000_000]]
+    );
     assert_eq!((p.scene.mesh().raw(), p.scene.material().raw()), (1, 1));
 
     // The parent's 2x scale and quarter turn carry the child's local +X to world +Y.
@@ -98,10 +101,10 @@ fn two_level_hierarchy_extracts_composed_world_transforms() {
     assert_eq!(c.object, child);
     let t = c.scene.transform();
     assert_eq!(t.position_millimeters, [1000, 4000, 3000]);
-    assert_eq!(t.scale_millionths, 1_000_000);
-    let half_root = 707_107;
-    assert!((t.rotation.z - half_root).abs() <= 1 && (t.rotation.w - half_root).abs() <= 1);
-    assert_eq!((t.rotation.x, t.rotation.y), (0, 0));
+    assert_eq!(
+        t.basis_millionths,
+        [[0, 1_000_000, 0], [-1_000_000, 0, 0], [0, 0, 1_000_000]]
+    );
     assert_eq!((c.scene.mesh().raw(), c.scene.material().raw()), (2, 2));
 }
 
@@ -151,18 +154,6 @@ fn unresolved_ids_and_unrepresentable_transforms_are_errors() {
         MeshExtractError::Unresolved(object)
     );
 
-    let skewed = drawn(
-        &mut w,
-        2,
-        LocalTransform {
-            scale: Vec3::new(1.0, 2.0, 1.0),
-            ..LocalTransform::default()
-        },
-    );
-    assert!(matches!(
-        one(&w, skewed, &table()),
-        Err(MeshExtractError::Transform { object, .. }) if object == skewed
-    ));
     let flat = drawn(
         &mut w,
         3,
@@ -175,4 +166,22 @@ fn unresolved_ids_and_unrepresentable_transforms_are_errors() {
         one(&w, flat, &table()),
         Err(MeshExtractError::Transform { .. })
     ));
+}
+
+#[test]
+fn affine_extraction_preserves_stretch_and_mirror() {
+    for scale in [Vec3::new(2.0, 1.0, 3.0), Vec3::new(-1.0, 1.0, 1.0)] {
+        let mut w = world();
+        let object = drawn(
+            &mut w,
+            1,
+            LocalTransform {
+                scale,
+                ..LocalTransform::default()
+            },
+        );
+        let scene = one(&w, object, &table()).unwrap().unwrap();
+        let model = worldrunner_render_plan::picking::model_matrix(scene.transform());
+        assert!(model.abs_diff_eq(glam::Mat4::from_scale(scale), 1e-6));
+    }
 }

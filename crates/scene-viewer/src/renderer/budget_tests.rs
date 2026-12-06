@@ -30,7 +30,7 @@ fn windowless_custom_budget_survives_resize_settings_and_single_sample_recipe() 
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     renderer.resize([16, 8]).unwrap();
     host.input(crate::RetainedInput::Resized([16, 8]));
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     let generation = renderer.presentation.scheduler.generation();
     let effects = host
@@ -44,7 +44,7 @@ fn windowless_custom_budget_survives_resize_settings_and_single_sample_recipe() 
         });
     host.apply(crate::RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     assert!(renderer.presentation.scheduler.generation() > generation);
     assert_eq!(host.ready_generation(), host.accepted_generation());
@@ -68,7 +68,7 @@ fn assert_single_sample_generation(renderer: &mut Renderer, host: &mut crate::Re
     let id = host
         .request_capture_recipe(host.ready_generation(), recipe)
         .unwrap();
-    assert!(renderer.render_retained(host).unwrap());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     assert_eq!(renderer.presentation.scheduler.generation(), generation);
     renderer.drain().unwrap();
     renderer.collect_retained(host).unwrap();
@@ -102,7 +102,7 @@ fn native_rcas_settings_publish_once_with_an_earlier_frame_in_flight() {
         )
         .unwrap();
     renderer.presentation.refresh_targets();
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     let authority = renderer.context.submission();
     assert!(authority.submitted_serial() > authority.completed_serial());
     let generation = renderer.presentation.scheduler.generation();
@@ -127,7 +127,7 @@ fn native_rcas_settings_publish_once_with_an_earlier_frame_in_flight() {
         .resize(&renderer.context, size, size)
         .unwrap();
     assert_eq!(renderer.presentation.scheduler.generation(), generation + 1);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(renderer.presentation.scheduler.generation(), generation + 1);
     renderer.drain().unwrap();
 }

@@ -14,13 +14,13 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
     .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     for _ in 0..ordinary_prewarm_frames {
-        assert!(renderer.render_retained(&mut host).unwrap());
+        assert!(renderer.render_retained(&mut host).unwrap().is_some());
         renderer.drain().unwrap();
     }
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let id = host
         .request_capture_recipe(
             0,
@@ -37,7 +37,7 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
         .unwrap();
     let before = authority.submitted_serial();
 
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
     assert!(
         host.offscreen.is_none(),
@@ -48,7 +48,7 @@ fn capture_offscreen(ordinary_prewarm_frames: usize) {
     assert!(is_cleared(&image.bytes(&device)));
 
     let after_first = authority.submitted_serial();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), after_first + 1);
     assert!(host.offscreen.is_none(), "the packet is not replayed");
 }
@@ -79,7 +79,7 @@ fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     host.request_capture_recipe(
         0,
         RetainedCaptureRecipe::new(
@@ -114,11 +114,11 @@ fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
         .unwrap()
         .unwrap();
 
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before);
     assert!(std::ptr::eq(packet, host.offscreen.as_ref().unwrap()));
     drop((first, second));
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
     assert!(host.offscreen.is_none());
     renderer.drain().unwrap();

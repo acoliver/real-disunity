@@ -19,10 +19,12 @@ const COMMON_TRANSPARENT: u32 = 1 | 2 | 4 | 16;
 /// layer id `layer` and `order` within it.
 fn sorted_renderer(
     world: &mut World,
-    (number, z): (u64, f32),
+    number: u64,
+    z: f32,
     material: MaterialId,
     queue: i32,
-    (layer, order): (i32, i32),
+    layer: i32,
+    order: i32,
 ) {
     let desc = ObjectDesc {
         local_transform: LocalTransform {
@@ -59,7 +61,15 @@ fn drawn(sorting: u32, renderers: &[(f32, i32, (i32, i32))]) -> Vec<u64> {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
     for (number, (z, queue, sorting_key)) in (0_u64..).zip(renderers) {
-        sorted_renderer(&mut world, (number, *z), lit, *queue, *sorting_key);
+        sorted_renderer(
+            &mut world,
+            number,
+            *z,
+            lit,
+            *queue,
+            sorting_key.0,
+            sorting_key.1,
+        );
     }
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     let mut desc = drawing(&[FORWARD]);

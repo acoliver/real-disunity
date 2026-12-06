@@ -62,7 +62,7 @@ impl UniversalAdditionalCameraData {
 /// # Errors
 /// Fails when the world cannot resolve the presented camera's object.
 pub fn presented_render_shadows(world: &crate::World) -> Result<Option<bool>, WorldError> {
-    let Some((object, _)) =
+    let Some((camera, _)) =
         super::extraction::selected_camera(world, world.published_components())?
     else {
         return Ok(None);
@@ -71,7 +71,7 @@ pub fn presented_render_shadows(world: &crate::World) -> Result<Option<bool>, Wo
         .published_components()
         .find_map(|component| match &component.desc {
             crate::ComponentDesc::UniversalAdditionalCameraData(data)
-                if component.object == object =>
+                if component.object == camera.object =>
             {
                 data.get(RENDER_SHADOWS)
             }

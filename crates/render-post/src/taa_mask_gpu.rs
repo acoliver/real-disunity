@@ -29,27 +29,14 @@ pub fn stage(
         label: Some(STAGE),
         source: wgpu::ShaderSource::Wgsl(include_str!("taa_mask.wgsl").into()),
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(STAGE),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("dilate"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(TEMPORAL_MASK_FORMAT.into())],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
-    });
+    let pipeline = crate::fullscreen_pipeline::build(
+        device,
+        &module,
+        STAGE,
+        "dilate",
+        &[],
+        &[Some(TEMPORAL_MASK_FORMAT.into())],
+    );
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(STAGE),
         layout: &pipeline.get_bind_group_layout(0),

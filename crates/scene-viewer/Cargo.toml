@@ -11,8 +11,10 @@ publish.workspace = true
 # Test constructors without `InstanceFlags::DEBUG` and opt-in render diagnostics.
 test-support = ["worldrunner-render-gpu/test-support", "worldrunner-render-scene/test-support"]
 
-[dependencies]
+[target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
+
+[dependencies]
 accesskit = "=0.24.0"
 accesskit_winit = { version = "=0.32.2", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
 worldrunner-camera = { path = "../camera" }
@@ -33,7 +35,11 @@ winit.workspace = true
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-native-activity"] }
+
 [dev-dependencies]
+worldrunner-texture = { path = "../texture" }
 worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["test-support"] }
 worldrunner-render-scene = { path = "../render-scene", features = ["test-support"] }

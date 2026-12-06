@@ -197,10 +197,9 @@ fn reject_stock_suffix(
             &f.device,
             encoder,
             &crate::FramePlan {
-                passes: &[pass],
+                entries: crate::FrameEntries::Declared(&[pass]),
                 views: &views,
                 requested: &[],
-                operations: &[],
             },
             &mut [],
         )

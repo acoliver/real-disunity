@@ -101,10 +101,9 @@ impl Rig {
             &self.gpu.device,
             &mut encoder,
             &FramePlan {
-                passes,
+                entries: worldrunner_render_post::FrameEntries::Declared(passes),
                 views,
                 requested: &[],
-                operations: &[],
             },
             &mut features,
         );

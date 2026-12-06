@@ -10,7 +10,7 @@ internal static unsafe partial class WorldGraphics
     /// <summary>Records a draw of a batch: the mesh and material, the window of the batch's buffer (the whole buffer when the batch
     /// named no window), the metadata words by property name, the visible instance indexes and the pass tags of the list drawing it.
     /// A draw whose mesh, material, sub-mesh or buffer is gone, or that the world refuses, is left out and noted once.</summary>
-    internal static void RecordDrawBatch(BatchDraw draw, string[] tags)
+    internal static void RecordDrawBatch(BatchDraw draw, string[] tags, ulong list)
     {
         var (mesh, material, batch) = (draw.Mesh, draw.Material, draw.Batch);
         var buffer = GraphicsBuffer.Find(batch.Buffer);
@@ -36,6 +36,10 @@ internal static unsafe partial class WorldGraphics
             names_len = (uint)namesBytes.Length,
             visible_count = (uint)draw.Visible.Length,
             tags_len = (uint)tagsBytes.Length,
+            layer = draw.Filter.layer,
+            list = list,
+            split_visibility_mask = draw.SplitVisibilityMask,
+            flags = (uint)draw.Flags,
         };
         try
         {

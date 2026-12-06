@@ -147,6 +147,12 @@ impl UiDrawList<'_> {
         destination.validate()?;
         let source = image.source(style.source)?;
         check_color(style.color)?;
+        if !(0.0..=1.0).contains(&style.desaturation) {
+            return Err(UiError::InvalidDesaturation);
+        }
+        if !style.gamma.is_finite() || style.gamma <= 0.0 {
+            return Err(UiError::InvalidGamma);
+        }
         let i = style.insets;
         if [i.left, i.top, i.right, i.bottom]
             .into_iter()
@@ -204,6 +210,9 @@ impl UiDrawList<'_> {
                     Some(UiTexture::Image(image.id.0)),
                     UiDrawKind::Graphic,
                 )?);
+                let draw = draws.last_mut().expect("just pushed UI slice");
+                draw.desaturation = style.desaturation;
+                draw.gamma = style.gamma;
             }
         }
         self.commit(draws)

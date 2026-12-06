@@ -532,8 +532,14 @@ Use `RetainedHost::with_initial_content(options, supplier)` when content depends
 that adapter or the physical surface size. The one-shot supplier receives
 `InitialContext { adapter: &AdapterIdentity, surface_extent: [u32; 2], display:
 Option<DisplayInfo>, presentable_backends: Option<&[wgpu::Backend]> }` and returns
-`InitialContent { scene, settings: Option<FrameSettings> }`. `display` is `None` for
+`SceneContent { scene, game, camera, settings }`. `display` is `None` for
 windowless startup and when the platform cannot identify the monitor.
+
+`game` supplies the complete `GameRendering` pass inventory, which can be empty.
+`camera` supplies the pose, lens and view convention as a `SceneStartCamera`.
+`settings: None` keeps the frame profile, shadows and presentation budget in
+`ViewerOptions`. The scene's camera and pass inventory come from the supplier.
+`RetainedHost::new` derives them from `ViewerOptions` and uses the same CPU validation.
 
 Desktop startup supplies `Some` for `presentable_backends` even without monitor
 information. The list contains distinct backends under the effective instance
@@ -579,15 +585,44 @@ reduction or budget fallback is performed. Every prequeued retained settings
 generation is revalidated against the resolved profile before presentation
 allocation, and before device creation on owned paths; incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
-Derived capture-pool capacity uses the resolved sample
-count and then remains fixed for the run. `RetainedHost::options()`
+Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
+
+## Retained scene replacement
+
+`RetainedHost::apply(RetainedUpdate::ReplaceScene(Box<SceneContent>))` validates the
+bundle and queues it in one preparation slot. Read `accepted_generation()` after
+success to identify the request. The scene, camera and pass inventory do not change at
+admission. Earlier edits run first. Only UI edits without scene dependencies can queue
+behind a pending replacement. Other edits and captures of the unresolved replacement
+or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
+
+`RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
+update. `Published` means the renderer and host exchanged the scene together. It does
+not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
+`Cancelled` reports a pending request at shutdown.
+
+The renderer validates the candidate on the running device and plans it for the latest
+admitted physical extent. It waits while the surface is suspended or the old generation
+has unfinished capture samples. Readbacks already submitted can complete after publication.
+The presentation budget covers the overlapping live, staged and retiring allocations.
+A replacement starts with fresh game targets and render history, preserves the published
+UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
+
+## Drawing while the window is occluded
+
+A retained desktop host stops drawing while occluded by default.
+Call `RetainedHost::set_keep_drawing_while_occluded(true)` before running an unattended session to keep driver updates and drawing on the usual cadence.
+A zero-sized or suspended surface still pauses drawing.
+An occluded window draws the same frame into a copyable offscreen color target, skipping native presentation.
+The driver receives `RenderedOffscreen` with ordinary frame statistics in place of `Presented`; the displayed picking snapshot stays unchanged.
+The capture receipt and its readback still follow the regular capture path.
 
 ## Retained frame statistics
 
 `RetainedHost::statistics()` and `RetainedEventHost::statistics()` return the
 latest `RetainedFrameStatistics`. It is absent before the first ordinary
-submission and replaced before each `Presented` callback. A snapshot identifies
+submission and replaced before each `Presented` or `RenderedOffscreen` callback. A snapshot identifies
 its renderer submission frame and published accepted scene generation. Frame IDs
 share the capture/timing sequence; capture-only subframes can leave gaps between
 ordinary snapshots. `presentation_budget_bytes` reports the
@@ -785,7 +820,7 @@ domain transfer, reciprocal and quantization behavior.
 
 `ViewerStart::new` makes the event loop before the window. `ViewerStart::gpu` gives its `SharedGpu`. `SharedGpu::adapter` chooses the adapter once, without a surface and without a device, so a caller can size its requirements to what the adapter offers. `SharedGpu::device(options, requirements)` then makes the one device, for the viewer's needs combined with the caller's, and returns it with its `SubmissionAuthority`; a later call returns the same device. `RetainedHost::run(start, driver)` runs the window on that device and checks that the adapter can present to the window. A start that made no device leaves the viewer to make its own.
 
-`RetainedHost::admit_offscreen(operations)` offers a format-neutral
+`RetainedHost::offer_program_entries(operations)` offers a format-neutral
 `render_program::offscreen::PendingOffscreen` built on the shared device. The
 viewer admits and encodes it on its own recording before the scene passes. An
 ordinary frame, accumulated capture sample, or capture warmup can take the

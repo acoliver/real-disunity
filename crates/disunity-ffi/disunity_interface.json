@@ -541,6 +541,16 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_input_pointer_push",
+      "since": "30.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_input_pointer_read",
+      "since": "30.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_input_push",
       "since": "2.0.0",
       "rets": "DisunityResult"

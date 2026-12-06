@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using Disunity.Hosting;
 
+if (args is ["graphics-snapshot-sections"])
+{
+    GraphicsSnapshotSectionTests.Run();
+    GraphicsSnapshotWorkTests.Run();
+    return;
+}
+
 var assembly = typeof(DisunityHost).Assembly;
 Type AbiType(string name) => assembly.GetType($"Disunity.Native.{name}", throwOnError: true)!;
 var bindings = AbiType("NativeBindings");
@@ -106,6 +113,8 @@ CheckImport("disunity_coroutine_stop", u64, u64);
 CheckImport("disunity_coroutine_cancelled", u64, u64.MakePointerType());
 CheckImport("disunity_input_push", u64, u64, u64, u32, u32, f32);
 CheckImport("disunity_input_read", u64, u32, u32, u32.MakePointerType(), f32.MakePointerType());
+CheckImport("disunity_input_pointer_push", u64, u64, u64, u32, u32, typeof(double), typeof(double));
+CheckImport("disunity_input_pointer_read", u64, u32, u32, typeof(double).MakePointerType(), u32.MakePointerType(), typeof(double).MakePointerType());
 CheckImport("disunity_physics_create", u64, u64, u32, u64.MakePointerType());
 CheckImport("disunity_body_write", u64, u64, AbiType("DisunityBody2d").MakePointerType());
 CheckImport("disunity_body_read", u64, u64, AbiType("DisunityBody2d").MakePointerType());
@@ -210,7 +219,7 @@ CheckImport("disunity_presentation_ui_draw", u64, u32, AbiType("DisunityUiDraw")
 CheckImport("disunity_presentation_ui_coverage", u64, u32, AbiType("DisunityCoverage").MakePointerType(), bytes, u32);
 CheckImport("disunity_texture_store", u64, u64, AbiType("DisunityTextureInfo").MakePointerType(), bytes, u32);
 CheckImport("disunity_canvas_renderer_geometry_write", u64, u64, AbiType("DisunityUiVertex").MakePointerType(), u32, u32.MakePointerType(), u32);
-CheckImport("disunity_canvas_renderer_texture_write", u64, u64, u64, u32);
+CheckImport("disunity_canvas_renderer_texture_write", u64, u64, u64, u32, u64, u32);
 CheckImport("disunity_canvas_renderer_geometry_read", u64, u64, AbiType("DisunityUiGraphicInfo").MakePointerType(), AbiType("DisunityUiVertex").MakePointerType(), u32);
 CheckImport("disunity_texture_read", u64, u64, AbiType("DisunityTextureInfo").MakePointerType(), bytes, u32);
 var meshInfo = AbiType("DisunityMeshInfo").MakePointerType();
@@ -368,14 +377,31 @@ CheckLayout(worldTime, 40, ("unscaled_delta", typeof(double), 0), ("unscaled_tim
     ("time_scale", typeof(double), 24), ("maximum_delta", typeof(double), 32));
 CheckLayout(buffer, 16, ("handle", u64, 0), ("length", u32, 8));
 Console.WriteLine($"PASS: all {checkedImports.Count} native import signatures and generated ABI layout expectations");
+if (args is ["compression-reads"])
+{
+    CompressionReadTests.Run();
+    return;
+}
 if (args is ["screen-identity"])
 {
     DisunityHost.ConfigurePlayer(PlayerEnvironment.Default);
     ScreenTests.Run();
     return;
 }
-if (args.Length != 1) { throw new ArgumentException("explicit native library path required"); }
+if (args is ["player-scene-sprites", var nativeLibrary])
+{
+    DisunityHost.ConfigureNativeLibrary(nativeLibrary);
+    PlayerSceneSpriteTests.Run();
+    return;
+}
+if (args.Length != 1 && args is not [_, "brg-split-visibility"])
+    throw new ArgumentException("explicit native library path required");
 DisunityHost.ConfigureNativeLibrary(args[0]);
+if (args is [_, "brg-split-visibility"])
+{
+    BatchRendererGroupDrawTests.Run();
+    return;
+}
 AbiRevisionTests.RunAgainstNative();
 MathTests.Run();
 MathGeometryTests.Run();
@@ -448,6 +474,7 @@ ComponentDestroyTests.Run();
 PlayerAssemblyTests.Run();
 PlayerApiReportTests.Run();
 NativeCallbackTests.Run();
+CompressionReadTests.Run();
 JobRegistrationTests.Run();
 PlayerNativePluginTests.Run();
 PlayerNativePluginTests.RunImport();

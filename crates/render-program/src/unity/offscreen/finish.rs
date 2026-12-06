@@ -44,6 +44,7 @@ impl Finish<'_> {
                 Step::Camera { id, pass, draws } => self.camera(id, pass, &draws),
                 Step::Blit(blit) => self.blit(blit),
                 Step::Resample(resample) => self.resample(&resample),
+                Step::DepthCopy(copy) => self.depth_copy(*copy),
             })
             .collect()
     }
@@ -242,18 +243,17 @@ impl Finish<'_> {
         let state = blit.plan.state.neutral(wgpu::FrontFace::Ccw);
         self.fullscreen_pipeline(
             &blit.plan.entry.program,
-            (&state, color),
+            (&state, TargetSignature::new(&[color], None, 1)?),
             &blit.vertices.inputs,
             bindings,
         )
     }
 
-    /// The pipeline of a program drawn over a color target of `color` format, with a layout made
-    /// of the bind groups it binds.
-    fn fullscreen_pipeline(
+    /// The pipeline for the attached targets, with a layout made of the bind groups it binds.
+    pub(super) fn fullscreen_pipeline(
         &mut self,
         program: &GraphicsProgram,
-        (state, color): (&RenderState, wgpu::TextureFormat),
+        (state, signature): (&RenderState, TargetSignature),
         vertex_inputs: &[VertexInput],
         bindings: &[CheckedBindings],
     ) -> Result<wgpu::RenderPipeline, OffscreenError> {
@@ -263,7 +263,6 @@ impl Finish<'_> {
             bind_group_layouts: &layouts,
             ..Default::default()
         });
-        let signature = TargetSignature::new(&[color], None, 1)?;
         let layouts = vertex_layouts(vertex_inputs);
         let colors = colors_of(signature, state)?;
         let request = PipelineRequest {
@@ -304,7 +303,9 @@ impl Finish<'_> {
         let bindings = vec![built?];
         let state = RenderState::fullscreen();
         let color = step.color.view.format();
-        let pipeline = self.fullscreen_pipeline(&step.program, (&state, color), &[], &bindings)?;
+        let signature = TargetSignature::new(&[color], None, 1)?;
+        let pipeline =
+            self.fullscreen_pipeline(&step.program, (&state, signature), &[], &bindings)?;
         let pass = RasterPass {
             id: step.id,
             colors: vec![Some(step.color.clone())],

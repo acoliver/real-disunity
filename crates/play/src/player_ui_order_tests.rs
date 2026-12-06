@@ -9,6 +9,7 @@ use worldrunner_world_simulation::ui::presentation::{UiDraw, UiMaterial};
 
 fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
@@ -18,6 +19,8 @@ fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
         corners: [[8., 8., 0.], [24., 8., 0.], [24., 24., 0.], [8., 24., 0.]],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         texture: None,
         material: None,
         sorting_layer: 2,
@@ -84,6 +87,41 @@ fn screen(side: u32, max_texture: u32) -> Screen {
     }
 }
 
+#[test]
+fn fully_clipped_camera_draw_needs_no_image_even_in_a_visible_run() {
+    use worldrunner_world_simulation::{ComponentHandle, ui::presentation::CanvasCamera};
+
+    let material = game_material();
+    let owner = Some(CanvasCamera {
+        camera: ComponentHandle::from_identity_parts(1, 1, 1).unwrap(),
+        layer: 8,
+    });
+    let visible = UiDraw {
+        canvas_camera: owner,
+        material: Some(material),
+        ..draw(7, 1, [0, 0, 32, 32])
+    };
+    let mut clipped = material_draw(material, [40., 8., 16., 16.]);
+    clipped.canvas_camera = owner;
+    clipped.clip_rect = visible.clip_rect;
+    let mut plan = UiPresentation {
+        draws: vec![visible.clone(), clipped],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    let mut ui = PlayerUi::default();
+    ui.prepare(
+        &mut plan,
+        screen(64, 4096),
+        &SpriteTextures::default(),
+        &PlayerTextures::default(),
+        |message| panic!("{message}"),
+    )
+    .expect("the clipped draw does not require a texture");
+    assert_eq!(plan.draws, [visible]);
+    assert!(ui.frame().is_some(), "the visible draw still has an atlas");
+}
+
 /// The updates of `plan` three frames in a row on a square screen of 64 pixels whose device
 /// takes textures up to `max_texture` pixels a side.
 fn update_three_times(
@@ -108,9 +146,11 @@ fn update_three_times(
     for _ in 0..3 {
         let viewport = screen(64, max_texture);
         let mut plan = plan.clone();
-        player.prepare(&mut plan, viewport, &textures, &images, |line| {
-            lines.push(line);
-        });
+        player
+            .prepare(&mut plan, viewport, &textures, &images, |line| {
+                lines.push(line);
+            })
+            .unwrap();
         player.offer_targets(&mut plan, Vec::new(), |line| lines.push(line));
         let update = player.update(plan, viewport, &textures, &images, |line| lines.push(line));
         updates.extend(update.unwrap());
@@ -131,6 +171,50 @@ fn material_draw(material: UiMaterial, rect: [f32; 4]) -> UiDraw {
         ],
         ..draw(7, 2, [0, 0, 64, 64])
     }
+}
+
+#[test]
+fn game_material_scratch_uses_the_current_screen_on_prepare_and_resize() {
+    let material = game_material();
+    let mut plan = UiPresentation {
+        draws: vec![UiDraw {
+            material: Some(material),
+            ..draw(7, 2, [0, 0, 64, 64])
+        }],
+        shaders: BTreeMap::from([(material, "Game/Filters".to_owned())]),
+        ..Default::default()
+    };
+    let mut player = PlayerUi::default();
+    let textures = SpriteTextures::default();
+    let images = PlayerTextures::default();
+    let initial = screen(64, 4096);
+    player
+        .prepare(&mut plan, initial, &textures, &images, |line| {
+            panic!("{line}")
+        })
+        .unwrap();
+    assert_scratch_size(&player, initial.size);
+
+    let resized = screen(128, 4096);
+    player
+        .update(plan, resized, &textures, &images, |line| panic!("{line}"))
+        .unwrap();
+    assert_scratch_size(&player, resized.size);
+}
+
+fn assert_scratch_size(player: &PlayerUi, expected: [u32; 2]) {
+    let mut snapshot = worldrunner_world_simulation::graphics::GraphicsSnapshot::default();
+    player
+        .frame()
+        .expect("game material run")
+        .register(&mut snapshot);
+    snapshot
+        .render_textures
+        .remove(&crate::offscreen::atlas_id())
+        .unwrap();
+    assert_eq!(snapshot.render_textures.len(), 1);
+    let scratch = snapshot.render_textures.values().next().unwrap();
+    assert_eq!([scratch.width, scratch.height], expected);
 }
 
 #[test]

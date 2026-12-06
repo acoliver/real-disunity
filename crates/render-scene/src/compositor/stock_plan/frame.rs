@@ -377,7 +377,6 @@ fn derive<'s>(
     }
     forward_order::forward_order(&mut passes);
     reconcile_loads(&mut passes);
-    let first = passes.first().map(PassDeclaration::entry);
     Ok(Derived {
         schedule: LogicalSchedule {
             passes,
@@ -387,7 +386,6 @@ fn derive<'s>(
             snapshot: snapshot_declaration,
             retained,
             request,
-            first,
         },
         views,
         executors: Executors {

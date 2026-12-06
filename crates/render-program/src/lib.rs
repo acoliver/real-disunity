@@ -37,6 +37,7 @@ mod program;
 pub mod properties;
 mod range;
 mod readback;
+pub mod record;
 mod reflect;
 pub mod registry;
 mod resources;

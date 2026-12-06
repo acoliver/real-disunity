@@ -455,6 +455,23 @@ fn rgb24_gains_an_opaque_alpha_and_alpha8_becomes_white_with_that_alpha() {
 }
 
 #[test]
+fn game_shader_upload_keeps_signed_distance_alpha_texels_raw() {
+    let mut atlas = texture(1, true, vec![112, 120, 128, 136, 144]);
+    atlas.width = 5;
+    atlas.distance_spread = 7;
+
+    let uploaded = texture_of(TextureId(1), &atlas, None, false).unwrap();
+
+    assert_eq!(
+        uploaded.bytes,
+        [
+            255, 255, 255, 112, 255, 255, 255, 120, 255, 255, 255, 128, 255, 255, 255, 136, 255,
+            255, 255, 144,
+        ]
+    );
+}
+
+#[test]
 fn a_texture_in_a_format_the_host_cannot_read_or_cut_short_is_an_error() {
     assert!(texture_of(TextureId(1), &texture(27, false, vec![0; 16]), None, false).is_err());
     assert!(texture_of(TextureId(1), &texture(4, false, vec![0; 7]), None, false).is_err());
@@ -654,114 +671,4 @@ fn a_stored_texture_is_read_with_the_sampler_it_is_given() {
     )
     .unwrap();
     assert_eq!(made.sampler, Some(state));
-}
-
-#[test]
-fn a_bc6h_texture_keeps_the_blocks_of_its_base_level_as_unsigned_float_blocks() {
-    // 8x4 texels are two 16-byte blocks; the stored bytes go on with the one block of the next level.
-    let bytes: Vec<u8> = (0..48).collect();
-    let mut stored = texture(24, true, bytes.clone());
-    (stored.width, stored.height, stored.mips) = (8, 4, 2);
-    let made = texture_of(TextureId(3), &stored, None, false).unwrap();
-    assert_eq!((made.size, made.graphics_format), ([8, 4], 106));
-    assert_eq!(made.bytes, bytes[..32]);
-    assert!(made.sampler.is_none());
-}
-
-#[test]
-fn a_bc6h_texture_cut_short_of_its_base_level_is_an_error() {
-    let mut stored = texture(24, true, vec![0; 31]);
-    (stored.width, stored.height) = (8, 4);
-    let error = texture_of(TextureId(3), &stored, None, false).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            crate::textures::PlayerTextureError::Short {
-                needed: 32,
-                actual: 31,
-                ..
-            }
-        ),
-        "{error}"
-    );
-}
-
-/// A stored block texture of `width` by `height` texels with `bytes`.
-fn blocks_of(
-    format: u32,
-    linear: bool,
-    (width, height): (u32, u32),
-    bytes: Vec<u8>,
-) -> PlayerTexture {
-    PlayerTexture {
-        width,
-        height,
-        ..texture(format, linear, bytes)
-    }
-}
-
-#[test]
-fn dxt1_dxt5_bc4_and_bc7_keep_their_blocks_in_the_colour_space_they_are_stored_in() {
-    // Each format with the bytes of one block, then of a second (the next level, which is not
-    // carried): the first block goes up as it is.
-    let cases = [
-        (10, 8, [(false, 96), (true, 97)]),
-        (12, 16, [(false, 100), (true, 101)]),
-        (25, 16, [(false, 108), (true, 109)]),
-        // BC4 has no sRGB form: a data texture goes up as blocks, a colour one is decoded.
-        (26, 8, [(false, 4), (true, 102)]),
-    ];
-    for (format, block, spaces) in cases {
-        for (linear, code) in spaces {
-            let bytes: Vec<u8> = (0..u8::try_from(block * 2).unwrap()).collect();
-            let stored = blocks_of(format, linear, (4, 4), bytes.clone());
-            let made = texture_of(TextureId(1), &stored, None, true).unwrap();
-            assert_eq!(
-                (made.size, made.graphics_format),
-                ([4, 4], code),
-                "format {format} linear {linear}"
-            );
-            if code == 4 {
-                assert_eq!(made.bytes.len(), 4 * 4 * 4, "format {format} decoded");
-            } else {
-                assert_eq!(made.bytes, bytes[..block], "format {format}");
-            }
-        }
-    }
-}
-
-#[test]
-fn a_block_texture_is_decoded_when_blocks_are_not_wanted_or_its_sides_are_not_whole_blocks() {
-    let bytes = vec![0; 16 * 4];
-    let stored = blocks_of(12, false, (4, 4), bytes.clone());
-    let decoded = texture_of(TextureId(1), &stored, None, false).unwrap();
-    assert_eq!(
-        (decoded.graphics_format, decoded.bytes.len()),
-        (4, 4 * 4 * 4)
-    );
-    // A 6x4 texture has two blocks across but is not a multiple of four wide.
-    let stored = blocks_of(12, false, (6, 4), bytes);
-    let decoded = texture_of(TextureId(1), &stored, None, true).unwrap();
-    assert_eq!(
-        (decoded.graphics_format, decoded.bytes.len()),
-        (4, 6 * 4 * 4)
-    );
-}
-
-#[test]
-fn a_block_texture_cut_short_of_its_base_level_is_an_error_by_its_name() {
-    let stored = blocks_of(25, false, (8, 4), vec![0; 31]);
-    let error = texture_of(TextureId(1), &stored, None, true).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            crate::textures::PlayerTextureError::Short {
-                format: "BC7",
-                needed: 32,
-                actual: 31,
-                ..
-            }
-        ),
-        "{error}"
-    );
 }

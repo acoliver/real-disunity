@@ -5,8 +5,8 @@ use worldrunner_render_plan::simulation::mesh_instances::{
     MeshExtractOptions, MeshResolver, MeshTemplate, ResolvedMesh, extract_mesh_instances,
 };
 use worldrunner_render_plan::{
-    MaterialHandle, MeshHandle, RenderScene, SceneFadeBand, SceneGeometry, SceneParts,
-    SceneRotation, SceneTint, SceneTransform,
+    MaterialHandle, MeshHandle, RenderScene, SceneFadeBand, SceneGeometry, SceneParts, SceneTint,
+    SceneTransform,
 };
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, MaterialId, MeshId, MeshInstance, ObjectDesc, ObjectHandle,
@@ -16,11 +16,7 @@ use worldrunner_world_simulation::{
 use super::*;
 use crate::{RetainedHost, RetainedUpdate};
 
-const IDENTITY: SceneTransform = SceneTransform {
-    position_millimeters: [0; 3],
-    rotation: SceneRotation::IDENTITY,
-    scale_millionths: 1_000_000,
-};
+const IDENTITY: SceneTransform = SceneTransform::IDENTITY;
 
 /// Draws an instance as its primary mesh, one object per LOD, and a card, each with its own
 /// policies. The placeholder transform is deliberately not the identity.

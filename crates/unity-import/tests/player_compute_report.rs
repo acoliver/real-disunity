@@ -1,22 +1,29 @@
 //! The counts `player-compute-report` prints, on a synthetic player whose compute shaders are
 //! written by the layout writer and compiled from WGSL.
 
+#[path = "../../unity-serialized/tests/support/glsl_platform.rs"]
+mod glsl_platform;
 #[path = "../../unity-serialized/tests/support/compute_bytes.rs"]
 mod layout;
 
+#[path = "../../unity-serialized/tests/support/binding_kinds.rs"]
+mod binding_kinds;
+
+use glsl_platform::GLSL;
 use layout::{
-    Binding, BufferLayout, GLSL, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
+    Binding, BufferLayout, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
 };
 use naga::ShaderStage;
 use worldrunner_render_program::unity::synthetic::stage_spirv;
+#[path = "support/player_file.rs"]
+#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
+mod player_file;
+use player_file::{object, write_file};
 use worldrunner_unity_import::{
     player_compute_report::{ComputeReport, compute_report},
     shader_prep::Backend,
 };
-use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
-    write::{FileContents, ObjectData},
-};
+use worldrunner_unity_serialized::ClassId;
 
 /// A kernel that reads a texture and a constant buffer in set 1 and writes a storage buffer.
 /// naga wraps a uniform in a struct of one member at offset 0, so the constant buffer has one
@@ -108,39 +115,14 @@ fn both_platforms() -> Vec<u8> {
 }
 
 fn write_player(dir: &std::path::Path) -> std::path::PathBuf {
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: vec![SerializedType {
-            class_id: ClassId::COMPUTE_SHADER,
-            stripped: false,
-            script_type_index: -1,
-            script_id: None,
-            old_type_hash: [0; 16],
-            type_tree: None,
-            dependencies: Vec::new(),
-            script_class: None,
-        }],
-        objects: [both_platforms(), glsl_only(), vec![1, 2, 3]]
-            .into_iter()
-            .zip(1..)
-            .map(|(data, path_id)| ObjectData {
-                path_id,
-                type_index: 0,
-                data,
-            })
-            .collect(),
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    let path = dir.join("resources.assets");
-    std::fs::write(&path, contents.write().unwrap()).unwrap();
-    path
+    let types = [ClassId::COMPUTE_SHADER];
+    let objects = [both_platforms(), glsl_only(), vec![1, 2, 3]]
+        .into_iter()
+        .zip(1..)
+        .map(|(data, path_id)| object(&types, path_id, ClassId::COMPUTE_SHADER, data))
+        .collect();
+    write_file(dir, "resources.assets", &types, None, objects, &[]);
+    dir.join("resources.assets")
 }
 
 fn assert_tables_agree(report: &ComputeReport, variants: usize) {
@@ -201,21 +183,8 @@ fn counts_the_kernels_variants_modules_and_what_becomes_of_them() {
 #[test]
 fn a_player_without_compute_shaders_reports_zero() {
     let dir = tempfile::tempdir().unwrap();
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: Vec::new(),
-        objects: Vec::new(),
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
     let path = dir.path().join("level0");
-    std::fs::write(&path, contents.write().unwrap()).unwrap();
+    write_file(dir.path(), "level0", &[], None, Vec::new(), &[]);
     let report = compute_report(&[path]).unwrap();
     assert_eq!((report.shaders, report.kernels, report.variants), (0, 0, 0));
 }

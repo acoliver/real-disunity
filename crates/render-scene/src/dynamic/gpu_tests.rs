@@ -1,5 +1,8 @@
 use super::*;
-use crate::compositor::overlay_trace::OverlayGeometryCreation;
+#[cfg(feature = "test-support")]
+use crate::compositor::overlay_geometry::OverlayGeometryCreation;
+use crate::geometry::{pack_model_instance, push_f32};
+use glam::Mat4;
 
 #[test]
 fn corner_colours_split_shared_geometry_groups() {
@@ -24,6 +27,7 @@ fn corner_colours_split_shared_geometry_groups() {
     ));
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn overlay_geometry_creation_projects_original_positions_and_preserves_modulation_uploads() {
     let quad = DynamicQuad {

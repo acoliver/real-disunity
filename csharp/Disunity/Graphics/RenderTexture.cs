@@ -67,8 +67,9 @@ public partial class RenderTexture : Texture
 
     private static RenderTextureDescriptor Describe(int width, int height, int depth, DefaultFormat format)
     {
+        if (format == DefaultFormat.Shadow)
+            return new RenderTextureDescriptor(width, height, RenderTextureFormat.Shadowmap, depth);
         var descriptor = new RenderTextureDescriptor(width, height, GraphicsFormats.DefaultColor(format), depth);
-        if (format == DefaultFormat.Shadow) descriptor.shadowSamplingMode = ShadowSamplingMode.CompareDepths;
         return descriptor;
     }
 
@@ -207,21 +208,33 @@ public partial class RenderTexture : Texture
     /// <summary>The id of <see cref="WorldLink"/>.</summary>
     internal ulong WorldId => WorldLink.Id;
 
-    /// <summary>The world's description: the depth bits are the texture's (0, 16, 24 or 32) and the mip count is that of the chain, at most 15.</summary>
     /// <summary>Whether the dimension has more than one slice, layer or face set: a 3D texture or an array. A 2D texture or
     /// a cube ignores <see cref="volumeDepth"/>.</summary>
     private bool Shaped => dimension is TextureDimension.Tex3D or TextureDimension.Tex2DArray or TextureDimension.CubeArray;
 
+    // A separate depth/stencil target has no color format, so send its actual storage format.
+    private GraphicsFormat StorageFormat => _desc.graphicsFormat == GraphicsFormat.None
+        && _desc.depthStencilFormat is GraphicsFormat.D24_UNorm_S8_UInt or GraphicsFormat.D32_SFloat_S8_UInt
+            ? _desc.depthStencilFormat : _desc.graphicsFormat;
+
     internal DisunityRenderTexture Describe() => new()
     {
-        width = (uint)width, height = (uint)height, format = (uint)(int)_desc.graphicsFormat,
+        width = (uint)width, height = (uint)height, format = (uint)(int)StorageFormat,
         depth_bits = (uint)Math.Max(depth, 0),
-        mip_count = (uint)Math.Clamp(mipmapCount, 1, 15), srgb = sRGB ? 1u : 0u,
+        depth_stencil_format = (uint)DepthAttachmentFormat(),
+        mip_count = (uint)Math.Clamp(mipmapCount, 1, 15), srgb = _desc.graphicsFormat != GraphicsFormat.None && sRGB ? 1u : 0u,
         dimension = (uint)(int)this.dimension, volume_depth = Shaped ? (uint)Math.Max(volumeDepth, 1) : 1u,
         auto_generate_mips = _desc.useMipMap && _desc.autoGenerateMips ? 1u : 0u,
         wrap_u = Sampler.wrap_u, wrap_v = Sampler.wrap_v, wrap_w = Sampler.wrap_w, filter = Sampler.filter,
         aniso_level = Sampler.aniso_level, mip_bias = Sampler.mip_bias,
     };
+
+    private GraphicsFormat DepthAttachmentFormat()
+    {
+        if (_desc.stencilFormat == GraphicsFormat.S8_UInt && !GraphicsFormats.HasStencil(_desc.depthStencilFormat))
+            return GraphicsFormats.DepthStencilFormat(depth, 8);
+        return _desc.depthStencilFormat;
+    }
 
     /// <summary>Sends the description again, with the new sampler, once the world holds a render texture for this one.</summary>
     internal override void SamplerChanged()

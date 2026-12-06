@@ -74,6 +74,7 @@ fn draw_with_color(
 ) -> UiDraw {
     let side = f32::from(u16::try_from(SIDE).unwrap());
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -85,6 +86,8 @@ fn draw_with_color(
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
+        gamma: 1.0,
         corner_colors,
         extra_uv: Default::default(),
         distance_field: None,
@@ -125,18 +128,27 @@ fn shown(
     overlay: &std::sync::Arc<UiOverlay>,
     offers: &[&[UiTarget]],
 ) -> Vec<[u8; 4]> {
+    let mut scene = empty_overlay_scene(context);
+    for targets in offers {
+        scene
+            .set_ui_overlay(context.device(), context.submission(), overlay, targets)
+            .unwrap();
+    }
+    overlay_pixels(context, &scene)
+}
+
+fn empty_overlay_scene(context: &GpuContext) -> SceneGpu {
     let device = context.device();
     let pipelines = ScenePipelines::new(
         device,
         ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
     )
     .unwrap();
-    let mut scene = SceneGpu::empty(device, context.submission(), &pipelines).unwrap();
-    for targets in offers {
-        scene
-            .set_ui_overlay(device, context.submission(), overlay, targets)
-            .unwrap();
-    }
+    SceneGpu::empty(device, context.submission(), &pipelines).unwrap()
+}
+
+fn overlay_pixels(context: &GpuContext, scene: &SceneGpu) -> Vec<[u8; 4]> {
+    let device = context.device();
     let mut renderer = FrameRenderer::hdr(
         context,
         [SIDE, SIDE],
@@ -146,7 +158,7 @@ fn shown(
         None,
     )
     .unwrap();
-    renderer.prepare_scene_inputs(device, &scene);
+    renderer.prepare_scene_inputs(device, scene);
     renderer.overlay.prepare_depth(device, None, &frame());
     let mut target = OffscreenTarget::new(
         device,
@@ -197,6 +209,43 @@ fn frame() -> crate::frame::FrameUniform {
 
 fn at(pixels: &[[u8; 4]], x: u32, y: u32) -> [u8; 4] {
     pixels[(y * SIDE + x) as usize]
+}
+
+#[test]
+fn ui_image_gamma_applies_before_srgb_target_encoding() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let value = 128_u8;
+    let texture = SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: vec![value, value, value, 255].into_boxed_slice(),
+    }
+    .with_sampler(sampler());
+    let textures = BTreeMap::from([(44, texture)]);
+    for (gamma, expected_linear) in [
+        (1.0, f32::from(value) / 255.0),
+        (1.7, (f32::from(value) / 255.0).powf(1.7)),
+    ] {
+        let mut draw = draw(UiTexture::Image(44));
+        draw.gamma = gamma;
+        let pixels = shown(&context, &overlay_draw(draw, &textures), &[&[]]);
+        let encoded = if expected_linear <= 0.003_130_8 {
+            expected_linear * 12.92
+        } else {
+            1.055 * expected_linear.powf(1.0 / 2.4) - 0.055
+        };
+        let expected = encoded * 255.0;
+        let actual = f32::from(at(&pixels, 1, 1)[0]);
+        assert!(
+            (actual - expected).abs() <= 1.0,
+            "gamma {gamma}: expected encoded {expected}, got {:?}",
+            at(&pixels, 1, 1)
+        );
+    }
 }
 
 #[test]
@@ -267,6 +316,32 @@ fn stored(color_space: TextureColorSpace, texel: [u8; 4]) -> BTreeMap<u64, Scene
         }
         .with_sampler(sampler()),
     )])
+}
+
+#[test]
+fn overlay_republish_pixels_match_a_fresh_install() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let image = UiTexture::Image(1 << 40);
+    let first = overlay(image, &stored(TextureColorSpace::Linear, RED));
+    let second = overlay(image, &stored(TextureColorSpace::Linear, BLUE));
+    let mut second = (*second).clone();
+    let corners = second.quads[0].corners.as_mut().unwrap();
+    corners[1][0] = 2.;
+    corners[2][0] = 2.;
+    let second = std::sync::Arc::new(second);
+    let mut scene = empty_overlay_scene(&context);
+    scene
+        .set_ui_overlay(context.device(), context.submission(), &first, &[])
+        .unwrap();
+    assert_eq!(at(&overlay_pixels(&context, &scene), 3, 1), RED);
+    scene
+        .set_ui_overlay(context.device(), context.submission(), &second, &[])
+        .unwrap();
+    let republished = overlay_pixels(&context, &scene);
+    assert_eq!(at(&republished, 0, 1), BLUE);
+    assert_eq!(at(&republished, 3, 1), CLEAR);
+    assert_eq!(republished, shown(&context, &second, &[&[]]));
 }
 
 fn target_matches_stored(format: wgpu::TextureFormat, color_space: TextureColorSpace) {
@@ -369,4 +444,53 @@ fn a_stored_image_shows_its_first_row_at_the_top() {
     );
     assert_eq!(at(&pixels, 1, 0), RED);
     assert_eq!(at(&pixels, 1, SIDE - 1), BLUE);
+}
+
+#[test]
+fn back_buffer_blur_captures_earlier_ui_and_resumes_painter_order() {
+    use glam::{UVec2, Vec2};
+    use worldrunner_world_simulation::ui::presentation::UiLayers;
+    use worldrunner_world_simulation::ui::{
+        FontBook, UiBackBuffer, UiDrawLimits, UiDrawList, UiInsets, UiLimits, UiOrder, UiRect,
+    };
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let mut list = UiDrawList::new(
+        UVec2::splat(SIDE),
+        &fonts,
+        UiOrder::default(),
+        UiDrawLimits::default(),
+    )
+    .unwrap();
+    let full = UiRect {
+        origin: Vec2::ZERO,
+        size: UVec2::splat(SIDE).as_vec2(),
+    };
+    let blur = UiBackBuffer {
+        source: UiRect::new(0., 0., 1., 1.),
+        radius_px: 10.,
+        tint: [0.215_860_5, 1., 1., 1.], // sRGB 128 in linear space
+        scale: Vec2::ONE,
+        insets: UiInsets::default(),
+        desaturation: 0.,
+        gamma: 1.0,
+    };
+    list.solid_rect(full, [1., 0., 0., 1.]).unwrap();
+    list.back_buffer_rect(full, None, blur).unwrap();
+    list.back_buffer_rect(full, None, blur).unwrap();
+    list.solid_rect(UiRect::new(0., 0., 1., 1.), [0., 1., 0., 1.])
+        .unwrap();
+    let overlay = UiOverlay::from_presentation(
+        &list.finish().unwrap(),
+        &BTreeMap::new(),
+        &UiLayers::default(),
+    )
+    .unwrap();
+    let pixels = shown(&context, &std::sync::Arc::new(overlay), &[&[]]);
+    assert_eq!(at(&pixels, 0, 0), [0, 255, 0, 255]);
+    let pixel = at(&pixels, 1, 1);
+    assert!(pixel[0].abs_diff(61) <= 1, "{pixel:?}");
+    assert_eq!(pixel[1..], [0, 0, 255]);
 }

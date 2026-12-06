@@ -1,5 +1,5 @@
 use crate::scene_color::{self, Read, SceneColor};
-use crate::{Bloom, GaussianLevel, StageId, StageSet, StageTarget, color_texture};
+use crate::{Bloom, GaussianLevel, StageId, StageSet, StageTarget};
 use wgpu::util::DeviceExt;
 
 pub(crate) struct GaussianPyramid<'a> {
@@ -73,7 +73,9 @@ impl<'a> GaussianPyramid<'a> {
         {
             let scratch = self.texture([target.texture().width(), target.texture().height()]);
             self.blur_level(
-                (index, levels[index], bloom.policies),
+                index,
+                levels[index],
+                bloom.policies,
                 target,
                 &scratch,
                 lower.as_ref(),
@@ -124,12 +126,13 @@ impl<'a> GaussianPyramid<'a> {
 
     fn blur_level(
         &mut self,
-        config: (usize, GaussianLevel, crate::BloomPolicies),
+        index: usize,
+        level: GaussianLevel,
+        policies: crate::BloomPolicies,
         target: &wgpu::TextureView,
         scratch: &wgpu::TextureView,
         lower: Option<&wgpu::TextureView>,
     ) {
-        let (index, level, policies) = config;
         let weights_for = |extent| {
             policies
                 .kernel
@@ -200,47 +203,23 @@ impl<'a> GaussianPyramid<'a> {
     }
 
     fn texture(&mut self, size: [u32; 2]) -> wgpu::TextureView {
-        let texture = color_texture(
+        self.set.resources.texture_view(
             self.device,
             "Gaussian level",
             size,
             wgpu::TextureFormat::Rgba16Float,
-        );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.set.resources.textures.push(texture);
-        view
-    }
-
-    fn pipeline(&self, p: &Pass<'_>) -> wgpu::RenderPipeline {
-        self.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(p.entry),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some(p.entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: p.constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            })
+        )
     }
 
     fn pass(&mut self, p: Pass<'_>) {
-        let pipeline = self.pipeline(&p);
+        let pipeline = crate::fullscreen_pipeline::build(
+            self.device,
+            &self.module,
+            p.entry,
+            p.entry,
+            p.constants,
+            &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+        );
         let reads = [p.source];
         let groups: Vec<_> = (0..scene_color::variants(&reads))
             .map(|variant| self.bind_group(&p, &pipeline, p.source.view(variant)))
@@ -248,7 +227,8 @@ impl<'a> GaussianPyramid<'a> {
         self.set.stages.push(scene_color::fullscreen_stage(
             StageId::new(p.entry, p.level),
             &pipeline,
-            (&reads, &groups),
+            &reads,
+            &groups,
             StageTarget::Texture(p.target.clone()),
         ));
     }

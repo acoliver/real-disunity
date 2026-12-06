@@ -1,17 +1,23 @@
 //! Native screen pixels are composed over the final display output, never the HDR scene.
-use crate::draw::{SceneGpu, overlay::OverlayGpu, pass_statistics::PassCounter};
+mod back_buffer;
+
+use crate::draw::{DrawCount, SceneGpu, overlay::OverlayGpu, pass_statistics::PassCounter};
+use crate::dynamic::OverlayPipelines;
+use back_buffer::BackBuffer;
+use std::ops::Range;
 use std::rc::Rc;
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
-type EncodeResult = Result<(), worldrunner_render_post::PostError>;
+type EncodeResult<T> = Result<T, worldrunner_render_post::PostError>;
 #[cfg(not(all(feature = "test-support", target_os = "linux")))]
-type EncodeResult = ();
+type EncodeResult<T> = T;
 
 struct Pipelines {
     size: [u32; 2],
     format: wgpu::TextureFormat,
     always: wgpu::RenderPipeline,
     tested: Option<wgpu::RenderPipeline>,
+    stream: Option<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
 }
 
 #[cfg(all(feature = "test-support", target_os = "linux"))]
@@ -42,6 +48,7 @@ pub(super) struct OverlayStage {
     tested_counter: Option<PassCounter>,
     pipeline: Option<Pipelines>,
     depth: Option<wgpu::BindGroup>,
+    back_buffer: Option<BackBuffer>,
 }
 impl super::FrameRenderer {
     pub(crate) fn prepare_scene_inputs(&mut self, device: &wgpu::Device, scene: &SceneGpu) {
@@ -52,6 +59,7 @@ impl super::FrameRenderer {
         self.overlay.counter = Some(scene.pass_counters.ui.clone());
         self.overlay.tested_counter = Some(scene.pass_counters.ui_depth_tested.clone());
         let Some(geometry) = &scene.overlay else {
+            self.overlay.back_buffer = None;
             return;
         };
         let size = self.targets().config().output_extent();
@@ -67,8 +75,24 @@ impl super::FrameRenderer {
                 format,
                 always: build(false),
                 tested: geometry.depth_test.then(|| build(true)),
+                stream: None,
             });
         }
+        let pipelines = self
+            .overlay
+            .pipeline
+            .as_mut()
+            .expect("prepared overlay pipelines");
+        if let Some(layout) = &geometry.stream_layout
+            && pipelines
+                .stream
+                .as_ref()
+                .is_none_or(|(old, _)| old != layout)
+        {
+            let stream = crate::renderer::overlay::build_stream(device, format, size, layout);
+            pipelines.stream = Some((layout.clone(), stream));
+        }
+        self.overlay.prepare_back_buffer(device);
     }
 
     /// Captures the staged fixture roles and owner-selected pass resources before tracing.
@@ -122,6 +146,40 @@ impl OverlayStage {
             )
         });
     }
+    fn prepare_back_buffer(&mut self, device: &wgpu::Device) {
+        let geometry = self.geometry.as_ref().expect("prepared overlay geometry");
+        let pipeline = self.pipeline.as_ref().expect("prepared overlay pipeline");
+        let mut filters = geometry
+            .geometry
+            .overlay_batches()
+            .filter_map(|(_, filter)| filter)
+            .peekable();
+        if filters.peek().is_none() {
+            self.back_buffer = None;
+            return;
+        }
+        if self
+            .back_buffer
+            .as_ref()
+            .is_none_or(|b| b.size != pipeline.size || b.format != pipeline.format)
+        {
+            self.back_buffer = Some(BackBuffer::new(
+                device,
+                pipeline.size,
+                pipeline.format,
+                &geometry.layout,
+            ));
+        }
+        self.back_buffer
+            .as_mut()
+            .expect("prepared back buffer")
+            .prepare(filters);
+    }
+
+    pub(super) fn back_buffer_view(&self) -> Option<&wgpu::TextureView> {
+        self.back_buffer.as_ref().map(|buffer| &buffer.view)
+    }
+
     pub fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -129,46 +187,41 @@ impl OverlayStage {
         #[cfg(all(feature = "test-support", target_os = "linux"))] observation: Option<
             &super::overlay_trace::Encoding,
         >,
-    ) -> EncodeResult {
-        let (mut count, mut tested) = Default::default();
+    ) -> EncodeResult<()> {
+        let (mut count, mut tested) = (DrawCount::default(), DrawCount::default());
         if let Some(geometry) = &self.geometry {
-            let pipelines = self.pipeline.as_ref().expect("prepared overlay pipeline");
-            let descriptor = wgpu::RenderPassDescriptor {
-                label: Some("native UI overlay after tone mapping"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            };
-            let sampled_depth = self.depth.as_ref();
-            #[cfg(all(feature = "test-support", target_os = "linux"))]
-            let witness = if let Some(observation) = observation {
-                Some(observation.pass(encoder, &descriptor, sampled_depth)?)
+            if let Some(buffer) = &self.back_buffer {
+                for (range, filter) in geometry.geometry.overlay_batches() {
+                    let blurred = filter.map(|filter| (buffer, buffer.filter(encoder, filter)));
+                    let counts = self.encode_pass(
+                        encoder,
+                        &buffer.view,
+                        geometry,
+                        range,
+                        blurred,
+                        #[cfg(all(feature = "test-support", target_os = "linux"))]
+                        None,
+                    );
+                    #[cfg(all(feature = "test-support", target_os = "linux"))]
+                    let counts = counts?;
+                    let (calls, depth_calls) = counts;
+                    count.add(calls);
+                    tested.add(depth_calls);
+                }
+                buffer.present(encoder, output);
             } else {
-                None
-            };
-            let mut pass = encoder.begin_render_pass(&descriptor);
-            if let Some(depth) = sampled_depth {
-                pass.set_bind_group(0, depth, &[]);
-            }
-            (count, tested) = geometry.geometry.draw_overlay(
-                &mut pass,
-                &pipelines.always,
-                pipelines.size,
-                pipelines.tested.as_ref(),
+                let counts = self.encode_pass(
+                    encoder,
+                    output,
+                    geometry,
+                    geometry.geometry.overlay_range(),
+                    None,
+                    #[cfg(all(feature = "test-support", target_os = "linux"))]
+                    observation,
+                );
                 #[cfg(all(feature = "test-support", target_os = "linux"))]
-                witness.as_ref(),
-            );
-            drop(pass);
-            #[cfg(all(feature = "test-support", target_os = "linux"))]
-            if let Some(witness) = witness {
-                witness.finish(encoder)?;
+                let counts = counts?;
+                (count, tested) = counts;
             }
         }
         if let Some(counter) = &self.counter {
@@ -179,5 +232,68 @@ impl OverlayStage {
         }
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         return Ok(());
+    }
+
+    fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        geometry: &OverlayGpu,
+        range: Range<usize>,
+        blurred: Option<(&BackBuffer, &wgpu::BindGroup)>,
+        #[cfg(all(feature = "test-support", target_os = "linux"))] observation: Option<
+            &super::overlay_trace::Encoding,
+        >,
+    ) -> EncodeResult<(DrawCount, DrawCount)> {
+        let pipelines = self.pipeline.as_ref().expect("prepared overlay pipeline");
+        let descriptor = wgpu::RenderPassDescriptor {
+            label: Some("native UI overlay after tone mapping"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: output,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        };
+        let sampled_depth = self.depth.as_ref().filter(|_| blurred.is_none());
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        let witness = observation
+            .map(|observation| observation.pass(encoder, &descriptor, sampled_depth))
+            .transpose()?;
+        let mut pass = encoder.begin_render_pass(&descriptor);
+        if let Some(depth) = sampled_depth {
+            pass.set_bind_group(0, depth, &[]);
+        }
+        let pipeline = if let Some((buffer, group)) = blurred {
+            pass.set_bind_group(3, group, &[]);
+            &buffer.composite
+        } else {
+            &pipelines.always
+        };
+        let counts = geometry.geometry.draw_overlay(
+            &mut pass,
+            OverlayPipelines {
+                ordinary: pipeline,
+                depth: pipelines.tested.as_ref(),
+                stream: pipelines.stream.as_ref().map(|(_, pipeline)| pipeline),
+            },
+            pipelines.size,
+            range,
+            #[cfg(all(feature = "test-support", target_os = "linux"))]
+            witness.as_ref(),
+        );
+        drop(pass);
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        if let Some(witness) = witness {
+            witness.finish(encoder)?;
+        }
+        #[cfg(all(feature = "test-support", target_os = "linux"))]
+        return Ok(counts);
+        #[cfg(not(all(feature = "test-support", target_os = "linux")))]
+        counts
     }
 }

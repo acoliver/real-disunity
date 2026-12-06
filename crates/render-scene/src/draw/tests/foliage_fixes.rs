@@ -176,6 +176,7 @@ fn enabled_contact_retains_reduced_samples_with_triangle_source() {
     assert_eq!(gpu.terrain.as_ref().unwrap().resources.planes.size(), 188);
     let smallest = contact_scene(-500, true, false);
     let source = crate::terrain::planes::HeightfieldPlanes::new(smallest.terrain().unwrap());
+    // Four header words, two coordinates per axis, four heights, and one eight-word chunk.
     assert_eq!(source.bytes.len(), 80);
 }
 

@@ -347,7 +347,7 @@ fn sh9_diffuse_produces_the_same_radiance_for_mesh_terrain_and_cards() {
     let scenes = [
         scene(SceneAlphaMode::Opaque, false, 1),
         terrain_scene(1),
-        card_scene(Some(BillboardPolicy::YawLocked), identity().rotation),
+        card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY),
     ];
     for source in scenes {
         let pixels = render_frame(&context, &source, &frame);

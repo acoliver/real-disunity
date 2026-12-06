@@ -3,6 +3,7 @@ mod annotations;
 mod blend_tests;
 mod draw_list;
 mod graphics;
+mod stream_images;
 mod text_field;
 mod text_flow;
 fn geometry_pixel(image: &RgbaImage) -> [u32; 2] {
@@ -80,7 +81,12 @@ pub(super) fn plan(color: [f32; 4]) -> UiRenderPlan {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let object = world.create_object(ObjectDesc::default()).unwrap();
     UiRenderPlan {
-        layout: world.ui_layout([64, 64].into()).unwrap(),
+        layout: world
+            .ui_layout(
+                [64, 64].into(),
+                &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+            )
+            .unwrap(),
         graphics: vec![],
         texts: vec![UiTextContribution {
             object,

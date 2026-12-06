@@ -37,6 +37,7 @@ mod resource_edit;
 mod retained;
 mod shared;
 pub(crate) use shared::Shared;
+mod surface_lifecycle;
 mod target;
 pub(crate) mod timing;
 mod ui_targets;
@@ -56,6 +57,12 @@ use crate::{
     ViewerError,
     presentation::{Extents, Presentation},
 };
+
+#[derive(Clone, Copy)]
+pub(crate) enum FrameOutput {
+    Presented,
+    Offscreen,
+}
 
 pub(super) struct Renderer {
     // Surface is dropped before its instance/window; it also owns an Arc<Window>.
@@ -134,7 +141,7 @@ impl Renderer {
         shared: Option<Shared>,
     ) -> Result<Self, ViewerError> {
         let monitor = crate::window_size::display_info(&window);
-        Self::surface(
+        let renderer = Self::surface(
             display,
             window,
             shared,
@@ -142,7 +149,9 @@ impl Renderer {
                 startup::resolve(host, adapter, surface_extent, monitor, census)
             },
         )
-        .await
+        .await?;
+        host.initial_scene = None;
+        Ok(renderer)
     }
 
     async fn surface<'a>(
@@ -157,6 +166,7 @@ impl Renderer {
     ) -> Result<Self, ViewerError> {
         let (instance, surface, context, policy, resolved) =
             shared::surface_context(display, window.clone(), shared, resolve).await?;
+        shared::validate_scene_device(&context, &resolved.scene, resolved.shadows)?;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
@@ -208,34 +218,6 @@ impl Renderer {
         })
     }
 
-    pub(crate) fn surface_extent(&self) -> [u32; 2] {
-        let target::Execution::Surface(surface) = &self.execution else {
-            panic!("windowed renderer");
-        };
-        let configuration = surface.presenter.configuration();
-        [configuration.width, configuration.height]
-    }
-
-    pub fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
-        let extents = Extents::for_device(size, self.context.device())?;
-        if let Some(extents) = extents {
-            let [width, height] = self
-                .presentation
-                .scheduler
-                .configuration()
-                .frame
-                .output_extent();
-            self.presentation
-                .resize(&self.context, Viewport { width, height }, extents.surface)?;
-        }
-        self.execution.resize(self.context.device(), size)?;
-        self.viewport = extents.map(|extents| extents.surface);
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
-        Ok(())
-    }
-
     pub fn check_errors(&self) -> Result<(), ViewerError> {
         if let Ok(error) = self.errors.try_recv() {
             return Err(ViewerError::Gpu(error));
@@ -263,11 +245,17 @@ impl Renderer {
         &mut self,
         host: &mut crate::RetainedHost,
         dispatch: HostDispatch<'_>,
-    ) -> Result<Option<worldrunner_render_gpu::flight::CompletionTicket>, ViewerError> {
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        use execution::SurfaceOutput;
         if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
-        let Some(ready) = self.acquire_render_frame()? else {
+        let output = match (host.keep_drawing_while_occluded, host.occluded) {
+            (false, _) => SurfaceOutput::Drawable,
+            (true, false) => SurfaceOutput::DrawableOrOffscreen,
+            (true, true) => SurfaceOutput::Offscreen,
+        };
+        let Some(ready) = self.acquire_render_frame(output)? else {
             return Ok(None);
         };
         if host.offscreen.is_none() {
@@ -285,7 +273,12 @@ impl Renderer {
         view: &SceneView,
         mut host: Option<&mut crate::RetainedHost>,
         dispatch: HostDispatch<'_>,
-    ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
+    ) -> Result<FrameOutput, ViewerError> {
+        let frame_output = if self.window.is_some() && ready.frame.surface.is_none() {
+            FrameOutput::Offscreen
+        } else {
+            FrameOutput::Presented
+        };
         let _ = &dispatch;
         if let Some(host) = host.as_deref() {
             self.reject_offscreen_depth_fitting(host)?;
@@ -303,8 +296,10 @@ impl Renderer {
         if let Some(host) = host.as_deref() {
             self.streaming.ui.offer(
                 &self.context,
-                (&mut self.resident, &mut self.presentation),
+                &mut self.resident,
+                &mut self.presentation,
                 &host.ui_targets,
+                host.readiness.overlay.as_ref(),
             )?;
         }
         self.game_screen
@@ -377,8 +372,8 @@ impl Renderer {
             }),
         )?;
         self.game_screen.submitted();
-        retained::finish_admitted_frame(self, host, view, retained_capture, ticket.clone())?;
-        Ok(ticket)
+        retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
+        Ok(frame_output)
     }
 
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
@@ -459,9 +454,12 @@ impl Renderer {
         self.resident.apply_shadow_policy(policy)
     }
 
-    fn acquire_render_frame(&mut self) -> Result<Option<execution::ReadyFrame>, ViewerError> {
+    fn acquire_render_frame(
+        &mut self,
+        output: execution::SurfaceOutput,
+    ) -> Result<Option<execution::ReadyFrame>, ViewerError> {
         self.poll()?;
-        self.execution.acquire(&self.context)
+        self.execution.acquire(&self.context, output)
     }
 
     fn encode_frame(
@@ -506,19 +504,9 @@ impl Renderer {
         let fitted = self.fit_stock_scene(view, retained.as_deref())?;
         let (device, authority) = (self.context.device(), self.context.submission());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-        let paired_preparation::RouteParts {
-            claim,
-            admission,
-            screen_route,
-            owner_layer_slot,
-        } = paired_preparation::route_parts(paired_preparation_request.as_ref());
+        let route = paired_preparation::route_parts(paired_preparation_request.as_ref());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let provisional = std::cell::Cell::new(None);
-        let context = &self.context;
-        let resident = &mut self.resident;
-        let presentation = &mut self.presentation;
-        let game_screen = &mut self.game_screen;
-        let captures = &self.streaming.captures;
         let encode = |encoder: &mut wgpu::CommandEncoder,
                       publications: &mut worldrunner_render_gpu::submission::Publications|
          -> Result<(), ViewerError> {
@@ -526,65 +514,72 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             let mut native_trace = None;
             if !fitted {
-                presentation
+                self.presentation
                     .scheduler
-                    .begin_timing(captures.next_frame())
+                    .begin_timing(self.streaming.captures.next_frame())
                     .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-                let render = |encoder: &mut wgpu::CommandEncoder| {
-                    game_screen.render(
-                        resident,
-                        (context, view, &presentation.targets),
+                let render = |encoder: &mut wgpu::CommandEncoder,
+                              #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+                              admission: Option<
+                    &paired_preparation::OriginalAdmission<'_>,
+                >| {
+                    self.game_screen.render(
+                        &mut self.resident,
+                        game_screen::ScreenScene {
+                            context: &self.context,
+                            view,
+                            targets: &self.presentation.targets,
+                        },
                         encoder,
-                        presentation.scheduler.encoding(),
+                        self.presentation.scheduler.encoding(),
                         work,
                         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                        (admission.as_ref(), screen_route),
+                        game_screen::PairedChecks {
+                            admission,
+                            route: route.screen_route,
+                        },
                     )
                 };
                 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-                if claim.is_some() {
-                    use worldrunner_render_post::contracts::with_original_trace;
-                    let ((), trace) = with_original_trace(
+                {
+                    native_trace = paired_preparation::render_screen(
+                        route.claim,
                         encoder,
                         publications,
                         authority,
-                        admission.is_some(),
+                        route.admission,
                         render,
-                    )
-                    .map_err(paired_preparation::original_trace_error)?;
-                    native_trace =
-                        Some(paired_preparation::OriginalNative::join(trace, admission)?);
-                } else {
-                    render(encoder)?;
+                    )?;
                 }
                 #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
                 render(encoder)?;
             }
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            let owner_snapshot =
-                Self::paired_owner_snapshot(presentation, claim, owner_layer_slot, output);
+            let owner_snapshot = Self::paired_owner_snapshot(
+                &mut self.presentation,
+                route.claim,
+                route.owner_layer_slot,
+                output,
+            );
             let capture = capture::Encoding {
                 device,
-                resident,
-                presentation,
+                resident: &self.resident,
+                presentation: &self.presentation,
             };
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-            if let Some(claim) = claim {
-                let native = native_trace.ok_or_else(|| {
-                    ViewerError::Driver("paired original trace missing before presentation".into())
-                })?;
+            if let Some(claim) = route.claim {
                 let recorded = claim.encode_output(
                     (encoder, publications),
                     output,
                     retained,
-                    native,
+                    native_trace,
                     owner_snapshot,
                     &capture,
                 )?;
                 provisional.set(Some(recorded));
                 return Ok(());
             }
-            presentation.present(encoder, output)?;
+            self.presentation.present(encoder, output)?;
             capture.encode(encoder, output, retained, fitted)
         };
         prepare_encoded_frame(
@@ -785,15 +780,6 @@ impl Resident {
     }
 
     fn from_prepared(
-        context: &GpuContext,
-        prepared: worldrunner_render_scene::draw::PreparedScene,
-        shadows: Option<DirectionalShadowSettings>,
-        profile: crate::FrameProfile,
-    ) -> Result<Self, ViewerError> {
-        Self::from_prepared_reusing(context, prepared, shadows, profile, None)
-    }
-
-    fn from_prepared_reusing(
         context: &GpuContext,
         prepared: worldrunner_render_scene::draw::PreparedScene,
         shadows: Option<DirectionalShadowSettings>,

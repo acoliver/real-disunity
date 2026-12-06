@@ -77,6 +77,7 @@ pub use crate::readback::PendingBufferRead;
 pub use crate::readback::PendingTargetRead;
 pub use crate::readback::TargetImage;
 pub use crate::readback::TextureLevel;
+pub use crate::record::{DrawOffsets, ProgramPass, RecordCounts};
 pub use crate::registry::ProgramDesc;
 pub use crate::registry::ProgramHandle;
 pub use crate::registry::StageDesc;
@@ -111,10 +112,10 @@ pub struct ProgramRuntime {
     pub(crate) ledger: Ledger,
     pub(crate) budget: AllocationBudget,
     /// The one sampler every sampler binding gets: linear filtering, clamped to the edge.
-    pub(crate) sampler: wgpu::Sampler,
+    pub(crate) sampler: worldrunner_render_post::contracts::CheckedSampler,
     /// The sampler of a binding declared non-filtering: nearest texel and mip, clamped to the
     /// edge.
-    pub(crate) non_filtering_sampler: wgpu::Sampler,
+    pub(crate) non_filtering_sampler: worldrunner_render_post::contracts::CheckedSampler,
     modules: HashMap<blake3::Hash, wgpu::ShaderModule>,
     /// Bind group layouts by the slots they were made for, so programs with equal slots at a set
     /// share one. Programs are built through `&self`, hence the lock.
@@ -138,9 +139,14 @@ impl ProgramRuntime {
         authority: SubmissionAuthority,
         budget: AllocationBudget,
     ) -> Self {
-        let sampler = device.create_sampler(&crate::sampler::fixed_descriptor());
-        let non_filtering_sampler =
-            device.create_sampler(&crate::sampler::non_filtering_descriptor());
+        let sampler = worldrunner_render_post::contracts::CheckedSampler::new(
+            &device,
+            &crate::sampler::fixed_descriptor(),
+        );
+        let non_filtering_sampler = worldrunner_render_post::contracts::CheckedSampler::new(
+            &device,
+            &crate::sampler::non_filtering_descriptor(),
+        );
         Self {
             device,
             authority,

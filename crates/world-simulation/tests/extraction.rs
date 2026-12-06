@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec3};
 use worldrunner_world_simulation::presentation::extraction::extract_world;
-use worldrunner_world_simulation::presentation::{Camera, Sprite, SpriteRenderer};
+use worldrunner_world_simulation::presentation::{Camera, Sprite, SpritePlacement, SpriteRenderer};
 use worldrunner_world_simulation::tilemap::{Tile, TileCell, Tilemap};
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
@@ -20,6 +20,7 @@ fn sprites_keep_texture_tint_uv_flip_and_stable_sorting() {
         pivot: [0.5, 0.5],
         pixels_per_unit: 2.,
         texture_size: [8, 8],
+        placement: SpritePlacement::FullRect,
     };
     w.add_component(
         object,
@@ -54,6 +55,7 @@ fn one_tile(transform: Mat4, position: [i32; 2]) -> Tilemap {
         pivot: [0., 0.],
         pixels_per_unit: 1.,
         texture_size: [2, 2],
+        placement: SpritePlacement::FullRect,
     };
     Tilemap {
         tiles: vec![Tile {

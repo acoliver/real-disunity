@@ -31,12 +31,17 @@ fn correction_frame_reaches_forward_and_metadata_on_rotated_planes_and_slopes() 
                     .as_ivec4()
                     .to_array()
                     .map(i64::from);
-                d.transform.rotation = SceneRotation {
-                    x: q[0],
-                    y: q[1],
-                    z: q[2],
-                    w: q[3],
-                };
+                d.transform = worldrunner_render_plan::SceneTransform::from_rotation_scale(
+                    d.transform.position_millimeters,
+                    SceneRotation {
+                        x: q[0],
+                        y: q[1],
+                        z: q[2],
+                        w: q[3],
+                    },
+                    1_000_000,
+                )
+                .unwrap();
                 d.dimensions_millimeters = [4000; 3];
                 d.edge_fade_micro = 0;
                 d.angle_cutoff_micro = 0;

@@ -6,12 +6,15 @@ use worldrunner_world_simulation::ui::presentation::{
 
 fn draw(material: Option<UiMaterial>) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
         corners: [[0.; 3]; 4],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),

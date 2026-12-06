@@ -37,6 +37,7 @@ public sealed class MeshFilter : NativeComponent
         {
             var id = CanvasRenderer.IdOf(value, nameof(value));
             _ = ReadId();
+            value?.PublishShadowBounds();
             // Asking for the identity stores a dirty or unpublished mesh and can be refused, so it comes before the first write.
             var drawn = value?.RendererIdentity ?? 0;
             DisunityHost.ThrowIfError(NativeBindings.disunity_mesh_filter_write(DisunityHost.WorldHandle, Handle, id));

@@ -7,7 +7,7 @@ use crate::{
 use worldrunner_world_simulation::{
     ComponentDesc, ComponentError, WorldError,
     graphics::MaterialId,
-    presentation::{Sprite, SpritePlacement, SpriteRenderer, sprite_corners},
+    presentation::{Sprite, SpritePlacement, SpriteRenderer},
 };
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -179,24 +179,7 @@ pub unsafe extern "C" fn disunity_sprite_bounds(
         let ComponentDesc::Sprite(r) = &component.desc else {
             return Err("component is not a sprite renderer".into());
         };
-        let matrix = s
-            .native
-            .world_matrix(component.object)
-            .map_err(crate::errors::AbiError::from)?;
-        let points = r
-            .sprite
-            .map(|sprite| sprite_corners(sprite, matrix, r.flip_x, r.flip_y))
-            .unwrap_or([matrix.w_axis.truncate().to_array(); 4]);
-        let min = points
-            .into_iter()
-            .map(glam::Vec3::from_array)
-            .reduce(glam::Vec3::min)
-            .expect("four corners");
-        let max = points
-            .into_iter()
-            .map(glam::Vec3::from_array)
-            .reduce(glam::Vec3::max)
-            .expect("four corners");
+        let (min, max) = s.native.sprite_world_box(component.object, r)?;
         // Bounds remain in the same native coordinates as managed transforms.
         unsafe {
             *output = DisunityBounds {

@@ -30,7 +30,7 @@ public partial class Mesh
         _subMeshes.Clear();
         foreach (var subMesh in data.SubMeshes)
             _subMeshes.Add(new SubMesh { Indices = subMesh.Indices, Topology = subMesh.Topology, BaseVertex = subMesh.BaseVertex });
-        _bounds = data.Bounds;
+        SetBounds(data.Bounds);
         _indexFormat = data.IndexFormat;
         Changed();
     }

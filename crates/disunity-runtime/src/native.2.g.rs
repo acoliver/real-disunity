@@ -298,6 +298,7 @@ pub struct DisunityShadowRequest {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityShadowCaster {
+    pub renderer: u64,
     pub min_x: f32,
     pub min_y: f32,
     pub min_z: f32,
@@ -322,6 +323,21 @@ pub struct DisunityShadowResult {
     pub sphere_y: f32,
     pub sphere_z: f32,
     pub sphere_radius: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityShadowSource {
+    pub renderer: u64,
+    pub filter: u64,
+    pub skin_mesh: u64,
+    pub has_skin_bounds: u32,
+    pub sprite_mode: u32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub center_z: f32,
+    pub extent_x: f32,
+    pub extent_y: f32,
+    pub extent_z: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

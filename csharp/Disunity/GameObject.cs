@@ -15,7 +15,7 @@ namespace UnityEngine;
 /// </summary>
 public sealed class GameObject : Object, IDisposable
 {
-    private static unsafe ulong* _destructionEpoch;
+    private nint _retirementStripe;
     private readonly ulong _handle;
     private ulong _aliveAtEpoch;
     private bool _destroyed;
@@ -75,13 +75,6 @@ public sealed class GameObject : Object, IDisposable
     public bool CompareTag(string value) => tag == value;
     public static GameObject? FindGameObjectWithTag(string tag) => DisunityHost.ActiveObjects().FirstOrDefault(value => value.tag == tag);
 
-    internal static unsafe void InitializeLiveness()
-    {
-        ulong* epoch;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_destruction_epoch_address(&epoch));
-        _destructionEpoch = epoch;
-    }
-
 #if DEBUG
     [ThreadStatic] internal static Action? OnNativeAliveQuery;
 #endif
@@ -92,16 +85,17 @@ public sealed class GameObject : Object, IDisposable
         {
             if (_destroyed) return true;
             if (_world != DisunityHost.WorldHandle) return _destroyed = true;
-            // Sample before querying so a concurrent retirement cannot tag an old answer with a new epoch.
-            var epoch = Volatile.Read(ref *_destructionEpoch);
-            if (epoch == Volatile.Read(ref _aliveAtEpoch)) return false;
-            uint alive;
+            var stripe = (ulong*)Volatile.Read(ref _retirementStripe);
+            if (stripe != null && Volatile.Read(ref _aliveAtEpoch) == Volatile.Read(ref *stripe)) return false;
+            ulong* address;
+            ulong epoch;
 #if DEBUG
             OnNativeAliveQuery?.Invoke();
 #endif
-            DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &alive));
-            if (alive == 0) return _destroyed = true;
+            DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &address, &epoch));
+            if (address == null) return _destroyed = true;
             Volatile.Write(ref _aliveAtEpoch, epoch);
+            Volatile.Write(ref _retirementStripe, (nint)address);
             return false;
         }
     }
@@ -121,12 +115,14 @@ public sealed class GameObject : Object, IDisposable
     {
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
-        RectDimensionMessages.MarkChanged();
+        if (value) RectDimensionMessages.MarkSubtree(this);
         UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         DisunityHost.Drain(work);
     }
 
     public void Dispose() => Destroy();
+
+    internal bool IsMarkedDestroyed => _destroyed;
 
     internal void MarkDestroyed() => _destroyed = true;
 
@@ -323,11 +319,18 @@ public partial class Transform : Component, System.Collections.IEnumerable
         return state;
     }
 
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeParentQuery;
+#endif
+
     public unsafe Transform? parent
     {
         get
         {
             ulong handle;
+#if DEBUG
+            OnNativeParentQuery?.Invoke();
+#endif
             DisunityHost.ThrowIfError(NativeBindings.disunity_transform_get_parent(DisunityHost.WorldHandle, gameObject.NativeHandle, &handle));
             return handle == 0 ? null : DisunityHost.ResolveObject(handle).transform;
         }

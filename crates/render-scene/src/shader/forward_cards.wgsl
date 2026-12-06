@@ -105,6 +105,7 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
     );
 
     var colour = lighting.color;
+    colour += scene_local_radiance(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), input.coverage_and_mask.y);
     let record = scene_material_lighting_record();
     if scene_material_scatters() {
         colour += scene_record_scattering(input.world_position, normal, albedo_sample.rgb, record,

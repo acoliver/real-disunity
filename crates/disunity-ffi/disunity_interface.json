@@ -951,6 +951,16 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_shadow_casters",
+      "since": "32.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_shadow_mesh_bounds_write",
+      "since": "32.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_shadow_query",
       "since": "10.0.0",
       "rets": "DisunityResult"
@@ -968,11 +978,6 @@
     {
       "name": "disunity_sorting_group_write",
       "since": "7.0.0",
-      "rets": "DisunityResult"
-    },
-    {
-      "name": "disunity_destruction_epoch_address",
-      "since": "31.0.0",
       "rets": "DisunityResult"
     },
     {

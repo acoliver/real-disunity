@@ -64,6 +64,16 @@ pub fn frame_bind_group_layout(device: &Device) -> BindGroupLayout {
             count: None,
         },
     ];
+    entries.push(BindGroupLayoutEntry {
+        binding: crate::draw::local_lights::BINDING,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(crate::draw::local_lights::BYTES),
+        },
+        count: None,
+    });
     entries.extend(
         crate::draw::decals::extra_bindings(&device.limits())
             .map(|(binding, _)| decal_texture_entry(binding)),

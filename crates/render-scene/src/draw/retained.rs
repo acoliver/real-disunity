@@ -74,6 +74,7 @@ impl SceneGpu {
             ),
         ];
         keys.extend(geometry_keys);
+        keys.extend(self.local_lights.write_keys());
         keys.extend(self.pass_counters.write_keys());
         keys.push(crate::compositor::publication::key(&self.effect_statistics));
         keys.push(crate::compositor::publication::key(
@@ -339,6 +340,8 @@ impl SceneGpu {
             counts.set(count);
             *committed_group.borrow_mut() = (group, slot);
         });
+        self.local_lights
+            .stage(context, slot, self.decals.light_buffer());
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());
         context.upload_buffer(
             self.decals.previous_buffer(),

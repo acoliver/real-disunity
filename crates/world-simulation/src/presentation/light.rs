@@ -1,6 +1,5 @@
-//! A 3D light component's settings. The engine draws no 3D lights yet, so a light is state that
-//! scripts and scene data set and read back; nothing is lit by it. The defaults are the engine's
-//! choices.
+//! A 3D light component's settings. Scripts and scene data can set and read this state.
+//! The stock renderer accepts local lights through the scene plan independently of these components.
 use super::invalid;
 use crate::WorldError;
 

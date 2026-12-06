@@ -8,12 +8,13 @@ fn counts(world: u64) -> (usize, usize) {
 }
 
 fn assert_alive(world: u64, object: u64, expected: u32) {
-    let mut alive = 0;
+    let mut stripe = std::ptr::null();
+    let mut epoch = 0;
     assert_eq!(
-        unsafe { disunity_object_alive(world, object, &mut alive) }.code,
+        unsafe { disunity_object_alive(world, object, &mut stripe, &mut epoch) }.code,
         result_code::OK
     );
-    assert_eq!(alive, expected);
+    assert_eq!(u32::from(!stripe.is_null()), expected);
 }
 
 fn abort_one_object(world: u64) -> u64 {

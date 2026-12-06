@@ -258,6 +258,7 @@ pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u
         bytes[44..48].copy_from_slice(&scale.to_le_bytes());
     }
     tint_instance(&mut bytes, object.tint());
+    bytes[92..96].copy_from_slice(&object.light_layer_mask().to_le_bytes());
     if let Some(shape) = object.foliage_wind_shape() {
         let [axial, radial] = shape.extents_millimeters();
         let wind = foliage_parameters(axial, radial, shape.strength_micro());
@@ -391,7 +392,7 @@ pub(crate) const fn draw_instance_attributes() -> [wgpu::VertexAttribute; 6] {
         t,
         tint,
         wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x3,
+            format: wgpu::VertexFormat::Uint32x4,
             offset: INSTANCE_STRIDE,
             shader_location: 9,
         },

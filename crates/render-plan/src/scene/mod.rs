@@ -196,6 +196,7 @@ pub struct SceneParts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderScene {
     decals: Box<[SceneDecal]>,
+    local_lights: SceneLocalLights,
     resources: SceneResources,
     geometry: SceneGeometry,
     terrain: Option<std::sync::Arc<SceneTerrain>>,
@@ -212,6 +213,7 @@ impl RenderScene {
     pub fn new(parts: SceneParts) -> Result<Self, SceneValidationError> {
         let scene = Self {
             decals: Box::new([]),
+            local_lights: SceneLocalLights::empty(),
             resources: parts.resources,
             geometry: parts.geometry,
             terrain: parts.terrain.map(std::sync::Arc::new),
@@ -235,6 +237,7 @@ impl RenderScene {
         }
         let scene = Self {
             decals: self.decals.clone(),
+            local_lights: self.local_lights.clone(),
             resources: self.resources.clone(),
             geometry: SceneGeometry {
                 meshes: self.geometry.meshes.clone(),
@@ -262,6 +265,7 @@ impl RenderScene {
     ) -> Result<Self, SceneValidationError> {
         let scene = Self {
             decals: self.decals.clone(),
+            local_lights: self.local_lights.clone(),
             resources,
             geometry,
             terrain: self.terrain.clone(),
@@ -358,6 +362,7 @@ impl RenderScene {
     }
 
     fn validate_references(&self) -> Result<(), SceneValidationError> {
+        Self::validate_local_lights(&self.local_lights, self.effects.is_some())?;
         self.validate_decals()?;
         if let Some(effects) = &self.effects {
             effects.validate()?;
@@ -461,3 +466,13 @@ mod wind_field;
 pub use wind_field::{ScenePlanarWindField, SceneStaticWindModifier};
 mod terrain_streaming;
 pub use terrain_streaming::TerrainStreamingPolicy;
+
+mod local_lights;
+#[cfg(test)]
+mod local_lights_tests;
+pub use local_lights::{
+    MAXIMUM_LOCAL_LIGHT_ANGULAR_MICRO, MAXIMUM_LOCAL_LIGHT_DECAY_MICRO,
+    MAXIMUM_LOCAL_LIGHT_INTENSITY_MICRO, MAXIMUM_LOCAL_LIGHT_POSITION_MM,
+    MAXIMUM_LOCAL_LIGHT_RANGE_MM, MAXIMUM_LOCAL_LIGHT_SPECULAR_MICRO, MAXIMUM_LOCAL_LIGHTS,
+    SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts, SceneLocalLights, SceneSpotCone,
+};

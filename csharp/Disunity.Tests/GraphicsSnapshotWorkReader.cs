@@ -3,7 +3,7 @@ using Disunity.Native;
 
 internal static unsafe partial class CommandWireReader
 {
-    private const ushort WorkSectionVersion = 2;
+    private const ushort WorkSectionVersion = 3;
     private const byte SectionReference = byte.MaxValue;
 
     internal static WorkRecord[] Work(ReadOnlyMemory<byte> frame)

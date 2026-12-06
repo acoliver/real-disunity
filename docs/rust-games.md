@@ -264,6 +264,45 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
+### Add or update local lights
+
+Start with a scene that has `SceneEffects` so its materials are lit. Use
+`RenderScene::with_local_lights` at construction and
+`RetainedUpdate::LocalLights` in `RetainedDriver::update`. The update replaces
+the entire set in generation order without re-uploading meshes or materials.
+Pass `SceneLocalLights::empty()` to remove every lamp, or set a lamp's intensity
+to zero to switch it off without removing it from the authored set.
+
+```rust
+use worldrunner::scene::plan::{
+    SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts, SceneLocalLights,
+    SceneTint, SceneValidationError,
+};
+
+fn lamps(intensity_micro: u32) -> Result<SceneLocalLights, SceneValidationError> {
+    let lamp = SceneLocalLight::new(SceneLocalLightParts {
+        kind: SceneLocalLightKind::Point,
+        position_millimeters: [0, 0, 2_000],
+        color: SceneTint::new([1_000_000, 300_000, 150_000])?,
+        intensity_micro,
+        range_millimeters: 5_000,
+        decay_micro: 2_000_000,
+        specular_scale_micro: 1_000_000,
+        layer_mask: 1,
+    })?;
+    SceneLocalLights::new(vec![lamp])
+}
+```
+
+For example, install `scene.with_local_lights(lamps(4_000_000)?)?` at startup
+and apply `viewer.apply(RetainedUpdate::LocalLights(lamps(2_000_000)?))?` to
+fade the lamp to half intensity. To restrict an object's receivers, use
+`object.with_light_layer_mask(mask)`. For a spot, pass
+`SceneLocalLightKind::Spot(SceneSpotCone::new(direction, inner, outer, exponent)?)`.
+The `SceneDirection` points from the lamp into the scene. The angles are
+half-angles in millidegrees with `0 <= inner < outer <= 90_000`, and the
+angular exponent is positive and measured in millionths.
+
 ## Loading glTF
 
 Enable the `gltf` feature to load self-contained GLB assets directly. It does not require a GPU or an import step. Enable `scene` as well to render the loaded data.

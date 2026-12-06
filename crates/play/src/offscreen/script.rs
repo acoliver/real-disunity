@@ -32,6 +32,7 @@ use worldrunner_world_simulation::graphics::WorldRenderTexture;
 use worldrunner_world_simulation::graphics::WorldSampler;
 use worldrunner_world_simulation::graphics::dimension;
 
+use super::builtins::ProjectionTarget;
 use super::frame::Mapper;
 use super::frame::RendererSkip;
 use super::frame::Skip;
@@ -124,7 +125,8 @@ impl Screen {
 /// and the projection (column-major OpenGL matrices, as the world holds them) the draws use, and
 /// the camera's rectangle of its target.
 pub(super) struct CameraSetup {
-    pub(super) target: TargetRef,
+    target: TargetRef,
+    pub(super) destination: ProjectionTarget,
     /// The buffers the camera drew into when the script set it up, which are its target when it
     /// has them.
     pub(super) buffers: Option<CameraBuffers>,
@@ -358,7 +360,14 @@ impl Mapper<'_> {
                 projection,
                 target,
                 buffers,
-            } => self.setup_camera(*camera, view, projection, *target, *buffers)?,
+                bind_targets,
+            } => self.setup_camera(
+                *camera,
+                (view, projection),
+                *target,
+                *buffers,
+                *bind_targets,
+            )?,
             OffscreenWork::CreateRendererList { id, desc } => self.create_list(*id, desc),
             OffscreenWork::SetViewProjection { view, projection } => {
                 self.set_view_projection(view, projection);
@@ -608,29 +617,37 @@ impl Mapper<'_> {
         }])
     }
 
-    /// Sets up the camera. When its target is a texture, or it has buffers, the draws after this go
-    /// to it; buffers that cannot be drawn into together refuse the setup and leave the draws
-    /// with no target.
+    /// Both setup calls supply the camera destination. Only the context setup replaces the
+    /// attachments and the state used to bind `CameraTarget` later.
     fn setup_camera(
         &mut self,
         camera: ComponentHandle,
-        view: &[f32; 16],
-        projection: &[f32; 16],
+        (view, projection): (&[f32; 16], &[f32; 16]),
         target: TargetRef,
         buffers: Option<CameraBuffers>,
+        bind_targets: bool,
     ) -> Result<(), Skip> {
-        // The world copies the cameras that camera renders name, so a camera set up alone may be
-        // absent; it then has the whole target.
-        let held = self.snapshot.cameras.get(&camera);
-        let viewport = held.map_or([0.0, 0.0, 1.0, 1.0], |held| held.settings.viewport);
-        self.script.camera = Some(CameraSetup {
-            target,
-            buffers,
-            view: Mat4::from_cols_array(view),
-            projection: Mat4::from_cols_array(projection),
-            viewport,
-            half_height: held.map(|held| held.settings.half_height),
-        });
+        let destination = if buffers.is_some()
+            || matches!(target, TargetRef::Render(_) | TargetRef::Temporary(_))
+        {
+            ProjectionTarget::Texture
+        } else {
+            ProjectionTarget::Screen
+        };
+        let held = self.snapshot.cameras.get(&camera).map(|held| held.settings);
+        let setup = self.set_view_projection(view, projection);
+        setup.destination = destination;
+        if !bind_targets {
+            return Ok(());
+        }
+        setup.target = target;
+        setup.buffers = buffers;
+        setup.viewport = held.map_or([0.0, 0.0, 1.0, 1.0], |camera| camera.viewport);
+        setup.half_height = held.map(|camera| camera.half_height);
+        self.bind_camera_target(target, buffers.is_some())
+    }
+
+    fn bind_camera_target(&mut self, target: TargetRef, has_buffers: bool) -> Result<(), Skip> {
         self.script.viewport = None;
         self.script.raster.end_scissor();
         // A target that cannot be named leaves nothing bound, so the next clear or draw is refused
@@ -641,7 +658,7 @@ impl Mapper<'_> {
                 self.script.target = None;
                 // A camera of a screen the host lacks or of a texture that is gone has no target
                 // to bind; only buffers that cannot be named refuse the setup.
-                return if buffers.is_none() { Ok(()) } else { Err(skip) };
+                return if has_buffers { Err(skip) } else { Ok(()) };
             }
         };
         if let Err(skip) = self.check_colors(&set.colors, 0) {
@@ -663,27 +680,27 @@ impl Mapper<'_> {
 
     /// Replaces the view and projection of the camera set up, keeping its target and viewport.
     /// Before any setup the matrices go with the camera target and the whole viewport.
-    fn set_view_projection(&mut self, view: &[f32; 16], projection: &[f32; 16]) {
+    fn set_view_projection(
+        &mut self,
+        view: &[f32; 16],
+        projection: &[f32; 16],
+    ) -> &mut CameraSetup {
         let (view, projection) = (
             Mat4::from_cols_array(view),
             Mat4::from_cols_array(projection),
         );
-        match &mut self.script.camera {
-            Some(setup) => {
-                setup.view = view;
-                setup.projection = projection;
-            }
-            none => {
-                *none = Some(CameraSetup {
-                    target: TargetRef::CameraTarget,
-                    buffers: None,
-                    view,
-                    projection,
-                    viewport: [0.0, 0.0, 1.0, 1.0],
-                    half_height: None,
-                });
-            }
-        }
+        let setup = self.script.camera.get_or_insert(CameraSetup {
+            target: TargetRef::CameraTarget,
+            destination: ProjectionTarget::Screen,
+            buffers: None,
+            view,
+            projection,
+            viewport: [0.0, 0.0, 1.0, 1.0],
+            half_height: None,
+        });
+        setup.view = view;
+        setup.projection = projection;
+        setup
     }
 
     /// The specs of the render textures the frame holds (its temporaries and the screen) that

@@ -5,6 +5,7 @@ use super::*;
 mod hardening;
 mod image_budgets;
 mod json_limits;
+mod material_factors;
 mod png_chunks;
 mod stock_and_tangents;
 

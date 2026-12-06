@@ -100,7 +100,7 @@ fn material(value: &Value) -> Result<(), GltfError> {
             child(material_record(value, key), slot)?;
         }
     }
-    Ok(())
+    super::material_factors::validate(value)
 }
 
 fn object(value: &Value, name: &str) -> Result<(), GltfError> {

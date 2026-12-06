@@ -270,6 +270,7 @@ The JSON preflight counts each value, array entry and object member, including i
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget.
 The loader validates PNG pixel chunk order, palette and transparency metadata, and CRCs before passing those chunks to the decoder.
+Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
 Indexed pixels outside the supplied palette decode as opaque black.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
 

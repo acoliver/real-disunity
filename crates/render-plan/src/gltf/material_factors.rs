@@ -1,0 +1,126 @@
+use serde_json::Value;
+
+use super::{GltfError, shapes};
+
+pub(super) fn validate(material: &Value) -> Result<(), GltfError> {
+    let pbr = &material["pbrMetallicRoughness"];
+    vector(pbr, "baseColorFactor", 4, unit)?;
+    scalar(pbr, "metallicFactor", "metallicFactor", unit)?;
+    scalar(pbr, "roughnessFactor", "roughnessFactor", unit)?;
+    vector(material, "emissiveFactor", 3, nonnegative)?;
+    scalar(material, "alphaCutoff", "alphaCutoff", nonnegative)?;
+    scalar(
+        &material["normalTexture"],
+        "scale",
+        "normalTexture.scale",
+        |_| true,
+    )?;
+    scalar(
+        &material["occlusionTexture"],
+        "strength",
+        "occlusionTexture.strength",
+        unit,
+    )?;
+    extensions(&material["extensions"])?;
+    for &(key, slots) in shapes::TEXTURE_SLOTS {
+        for &slot in slots {
+            transform(
+                &shapes::material_record(material, key)[slot]["extensions"]["KHR_texture_transform"],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn extensions(ext: &Value) -> Result<(), GltfError> {
+    scalar(
+        &ext["KHR_materials_emissive_strength"],
+        "emissiveStrength",
+        "emissiveStrength",
+        nonnegative,
+    )?;
+    scalar(&ext["KHR_materials_ior"], "ior", "ior", |n| {
+        n.classify() == std::num::FpCategory::Zero || n >= 1.0
+    })?;
+    let spec = &ext["KHR_materials_specular"];
+    scalar(spec, "specularFactor", "specularFactor", unit)?;
+    vector(spec, "specularColorFactor", 3, nonnegative)?;
+    scalar(
+        &ext["KHR_materials_transmission"],
+        "transmissionFactor",
+        "transmissionFactor",
+        unit,
+    )?;
+    let coat = &ext["KHR_materials_clearcoat"];
+    scalar(coat, "clearcoatFactor", "clearcoatFactor", unit)?;
+    scalar(
+        coat,
+        "clearcoatRoughnessFactor",
+        "clearcoatRoughnessFactor",
+        unit,
+    )?;
+    scalar(
+        &coat["clearcoatNormalTexture"],
+        "scale",
+        "clearcoatNormalTexture.scale",
+        |_| true,
+    )?;
+    let sheen = &ext["KHR_materials_sheen"];
+    vector(sheen, "sheenColorFactor", 3, unit)?;
+    scalar(sheen, "sheenRoughnessFactor", "sheenRoughnessFactor", unit)
+}
+
+fn transform(transform: &Value) -> Result<(), GltfError> {
+    vector(transform, "offset", 2, |_| true)
+        .and_then(|()| vector(transform, "scale", 2, |_| true))
+        .and_then(|()| scalar(transform, "rotation", "rotation", |_| true))
+        .map_err(|error| GltfError::Invalid(format!("KHR_texture_transform: {error}")))
+}
+
+fn unit(n: f64) -> bool {
+    (0.0..=1.0).contains(&n)
+}
+
+fn nonnegative(n: f64) -> bool {
+    n >= 0.0
+}
+
+fn number(value: &Value, valid: impl Fn(f64) -> bool) -> bool {
+    value
+        .as_f64()
+        .is_some_and(|n| (n as f32).is_finite() && valid(n))
+}
+
+fn scalar(
+    record: &Value,
+    field: &str,
+    name: &str,
+    valid: impl Fn(f64) -> bool,
+) -> Result<(), GltfError> {
+    if record.get(field).is_some_and(|value| !number(value, valid)) {
+        return Err(invalid(name));
+    }
+    Ok(())
+}
+
+fn vector(
+    record: &Value,
+    field: &str,
+    len: usize,
+    valid: impl Fn(f64) -> bool,
+) -> Result<(), GltfError> {
+    if let Some(value) = record.get(field)
+        && !value.as_array().is_some_and(|items| {
+            items.len() == len && items.iter().all(|item| number(item, &valid))
+        })
+    {
+        return Err(invalid(field));
+    }
+    Ok(())
+}
+
+fn invalid(field: &str) -> GltfError {
+    GltfError::Invalid(format!(
+        "material factor {field} must be finite as f32 and within its glTF range"
+    ))
+}

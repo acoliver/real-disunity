@@ -7,6 +7,7 @@ mod image_headers;
 mod images;
 mod json_scan;
 mod limits;
+mod material_factors;
 mod materials;
 mod metadata;
 mod nodes;

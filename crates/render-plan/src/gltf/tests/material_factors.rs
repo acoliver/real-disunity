@@ -1,0 +1,138 @@
+use serde_json::Value;
+
+use super::{hardening::edit_glb, *};
+
+#[test]
+fn rejects_invalid_core_material_factors() {
+    for (material, field) in [
+        (
+            r#"{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1.5]}}"#,
+            "baseColorFactor",
+        ),
+        (
+            r#"{"pbrMetallicRoughness":{"metallicFactor":-0.1}}"#,
+            "metallicFactor",
+        ),
+        (
+            r#"{"pbrMetallicRoughness":{"roughnessFactor":1e40}}"#,
+            "roughnessFactor",
+        ),
+        (r#"{"emissiveFactor":[0,-0.1,1]}"#, "emissiveFactor"),
+        (r#"{"emissiveFactor":[0,1e40,1]}"#, "emissiveFactor"),
+        (r#"{"alphaCutoff":-1}"#, "alphaCutoff"),
+        (
+            r#"{"normalTexture":{"index":0,"scale":1e40}}"#,
+            "normalTexture.scale",
+        ),
+        (
+            r#"{"occlusionTexture":{"index":0,"strength":2}}"#,
+            "occlusionTexture.strength",
+        ),
+    ] {
+        assert_factor_rejected(material, field);
+    }
+}
+
+#[test]
+fn rejects_invalid_extension_material_factors() {
+    for (fields, field) in [
+        (
+            r#""KHR_materials_emissive_strength":{"emissiveStrength":-1}"#,
+            "emissiveStrength",
+        ),
+        (r#""KHR_materials_ior":{"ior":0.5}"#, "ior"),
+        (
+            r#""KHR_materials_specular":{"specularFactor":1.1}"#,
+            "specularFactor",
+        ),
+        (
+            r#""KHR_materials_specular":{"specularColorFactor":[1,-0.1,1]}"#,
+            "specularColorFactor",
+        ),
+        (
+            r#""KHR_materials_transmission":{"transmissionFactor":-1}"#,
+            "transmissionFactor",
+        ),
+        (
+            r#""KHR_materials_clearcoat":{"clearcoatFactor":2}"#,
+            "clearcoatFactor",
+        ),
+        (
+            r#""KHR_materials_clearcoat":{"clearcoatRoughnessFactor":-1}"#,
+            "clearcoatRoughnessFactor",
+        ),
+        (
+            r#""KHR_materials_clearcoat":{"clearcoatNormalTexture":{"index":0,"scale":1e40}}"#,
+            "clearcoatNormalTexture.scale",
+        ),
+        (
+            r#""KHR_materials_sheen":{"sheenColorFactor":[0,-1,1]}"#,
+            "sheenColorFactor",
+        ),
+        (
+            r#""KHR_materials_sheen":{"sheenRoughnessFactor":1e40}"#,
+            "sheenRoughnessFactor",
+        ),
+    ] {
+        assert_factor_rejected(&format!(r#"{{"extensions":{{{fields}}}}}"#), field);
+    }
+    assert_factor_rejected(
+        r#"{"normalTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[1e40,0]}}}}"#,
+        "KHR_texture_transform",
+    );
+}
+
+fn assert_factor_rejected(material: &str, field: &str) {
+    let bytes = edit_glb(
+        &hardening::textured_quad("image/png", &png_fixture()),
+        |doc, _| {
+            doc["materials"][0] = serde_json::from_str::<Value>(material).unwrap();
+        },
+    );
+    let result = load_glb(&bytes, GltfOptions::default());
+    assert!(
+        matches!(&result, Err(GltfError::Invalid(reason)) if reason.contains(field)),
+        "expected invalid {field}, got {:?}",
+        result.err()
+    );
+}
+
+#[test]
+fn accepts_valid_factors_outside_the_unit_interval() {
+    let material = serde_json::json!({
+        "emissiveFactor":[3,0,1],"alphaMode":"MASK","alphaCutoff":2,
+        "normalTexture":{"index":0,"scale":-1},
+        "extensions":{
+            "KHR_materials_emissive_strength":{"emissiveStrength":2},
+            "KHR_materials_ior":{"ior":0},
+            "KHR_materials_specular":{"specularColorFactor":[2,1,0]}
+        }
+    });
+    let bytes = edit_glb(
+        &hardening::textured_quad("image/png", &png_fixture()),
+        |doc, _| {
+            doc["materials"][0] = material;
+        },
+    );
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let raw = &asset.materials()[0];
+    assert_eq!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff: 2.0 });
+    assert!((raw.normal_scale + 1.0).abs() < f32::EPSILON);
+    assert_eq!(
+        raw.emissive_factor.map(f32::to_bits),
+        [3.0_f32, 0.0, 1.0].map(f32::to_bits)
+    );
+    assert_eq!(
+        raw.extensions.ior.map(f32::to_bits),
+        Some(0.0_f32.to_bits())
+    );
+    assert_eq!(
+        raw.extensions
+            .specular
+            .as_ref()
+            .unwrap()
+            .color
+            .map(f32::to_bits),
+        [2.0_f32, 1.0, 0.0].map(f32::to_bits)
+    );
+}

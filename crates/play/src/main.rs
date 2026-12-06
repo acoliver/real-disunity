@@ -292,9 +292,8 @@ fn player(
         read_targets: &arguments.reads,
     };
     let prepared = worldrunner_play::startup::measure("prepare_player", || {
-        prepare_player(data, scene, launch)
-    })
-    .map_err(|error| error.to_string())?;
+        prepare_player(data, scene, launch).map_err(|error| error.to_string())
+    })?;
     let dt = arguments
         .fixed_dt
         .unwrap_or(Duration::from_nanos(1_000_000_000 / 60));
@@ -695,7 +694,8 @@ mod tests {
             let arguments = parsed(args).expect("parses");
             let error = super::check_globals(&arguments).unwrap_err();
             assert_eq!(error, "--global applies only to --player", "{args:?}");
-            let error = super::play(parsed(args).expect("parses")).unwrap_err();
+            let error =
+                super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
             assert_eq!(error, "--global applies only to --player", "{args:?}");
         }
         let plain = parsed(&["snake", "--size", "64x64"]).expect("parses");

@@ -108,12 +108,16 @@ pub fn prepare_player(
     report_import(
         "scene",
         &io,
-        boot_span + started.elapsed() - (writes - writes_before),
+        (boot_span + started.elapsed()).saturating_sub(writes.saturating_sub(writes_before)),
     );
     let io = PlanIo::default();
     let started = Instant::now();
     let resources = plan_player_resources_with_io(data, &layouts, &output, &io)?;
-    report_import("resource", &io, started.elapsed() - io.writes());
+    report_import(
+        "resource",
+        &io,
+        started.elapsed().saturating_sub(io.writes()),
+    );
     eprintln!(
         "[player] planned resources: {} entries, {} assets",
         resources.entries.len(),

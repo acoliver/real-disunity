@@ -233,7 +233,7 @@ impl DisunityHost {
         let start = std::time::Instant::now();
         let (bridge, hostfxr) = ManagedBridge::load(config)?;
         bridge.configure(config)?;
-        let boot_times = [hostfxr, start.elapsed() - hostfxr];
+        let boot_times = [hostfxr, start.elapsed().saturating_sub(hostfxr)];
         let file_reads = file_reads_bridge::FileReadBridge::attach(config)?;
 
         Ok(Self {

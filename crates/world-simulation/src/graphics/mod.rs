@@ -220,6 +220,7 @@ impl WorldShader {
 pub(crate) struct GraphicsState {
     shaders: Slab<WorldShader>,
     materials: Slab<WorldMaterial>,
+    mesh_material_epoch: u64,
     default_sprite_material: Option<MaterialId>,
     render_textures: Slab<WorldRenderTexture>,
     compute_shaders: Slab<compute::ComputeShaderEntry>,
@@ -277,6 +278,7 @@ impl GraphicsState {
         Self {
             shaders: Slab::new(MAX_SHADERS),
             materials: Slab::new(MAX_MATERIALS),
+            mesh_material_epoch: 0,
             default_sprite_material: None,
             render_textures: Slab::new(MAX_RENDER_TEXTURES),
             compute_shaders: Slab::new(MAX_COMPUTE_SHADERS),

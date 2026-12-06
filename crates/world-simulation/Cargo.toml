@@ -9,6 +9,8 @@ publish.workspace = true
 
 [features]
 default = []
+# Full extraction oracle for debug test builds that load the native library.
+verify-mesh-extraction = []
 ui = ["dep:ab_glyph", "dep:ttf-parser", "glam/u32"]
 
 [dependencies]

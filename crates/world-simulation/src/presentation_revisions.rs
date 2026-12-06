@@ -82,13 +82,16 @@ impl World {
         {
             return PresentationChanges::FullResync { cursor: current };
         }
+        let start = self
+            .presentation_change_log
+            .partition_point(|entry| entry.change.revision <= cursor.0);
         PresentationChanges::Changes {
             cursor: current,
             changes: self
                 .presentation_change_log
-                .iter()
+                .range(start..)
                 .map(|entry| entry.change)
-                .filter(|change| change.revision > cursor.0 && kinds.includes(change.kind))
+                .filter(|change| kinds.includes(change.kind))
                 .collect(),
         }
     }
@@ -573,7 +576,7 @@ mod tests {
         );
 
         for index in 0..=CHANGE_LOG_LIMIT + 1 {
-            world.set_layer(object, (index % 2) as u8).unwrap();
+            world.set_layer(object, u8::from(index % 2 != 0)).unwrap();
         }
         assert!(matches!(
             world.changes_since(cursor, PresentationKinds::ALL),

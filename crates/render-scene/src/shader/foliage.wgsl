@@ -95,8 +95,9 @@ fn scene_geometry_displacement_at(position: vec3<f32>, vertex_seed: f32, instanc
     let axis = normalize(linear * material.foliage_axis_curve.xyz);
     var settings = material.foliage_extent_strength_phase;
     // An unset instance attribute has zero axial extent. Material extents are positive.
-    if instance.foliage_shape.x > 0.0 {
-        settings = vec4<f32>(instance.foliage_shape, settings.w);
+    let foliage_shape = bitcast<vec3<f32>>(instance.foliage_and_light_mask.xyz);
+    if foliage_shape.x > 0.0 {
+        settings = vec4<f32>(foliage_shape, settings.w);
     }
     var seed = position;
     if settings.w == 1.0 { seed = instance.model_column_3.xyz; }

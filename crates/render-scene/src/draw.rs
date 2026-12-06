@@ -50,6 +50,7 @@ mod compaction;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+pub(crate) mod local_lights;
 pub(crate) use contours::ContourDraw;
 pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
@@ -327,6 +328,7 @@ pub struct SceneGpu {
     pub(crate) water_inputs: Vec<[Option<TextureView>; 3]>,
     frame_buffer: Buffer,
     frame_group: BindGroup,
+    local_lights: local_lights::PackedLights,
     frame_slots: Vec<(Buffer, BindGroup)>,
     /// The committed frame group and the frame slot whose uniform it binds.
     committed_frame_group: std::rc::Rc<RefCell<(BindGroup, usize)>>,
@@ -474,6 +476,7 @@ impl SceneGpu {
             frame_buffer: frame_slots[0].0.clone(),
             frame_group: frame_slots[0].1.clone(),
             frame_slots,
+            local_lights: local_lights::PackedLights::new(prepared.scene.local_lights()),
             objects,
             arena,
             meshes,
@@ -519,6 +522,8 @@ impl SceneGpu {
         self.frame.set(Some(frame));
         *self.committed_frame_group.borrow_mut() = (self.decals.group(), self.decals.slot);
         *self.drawing_frame.borrow_mut() = None;
+        self.local_lights
+            .write(queue, self.decals.slot, self.decals.light_buffer());
         queue.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
         queue.write_buffer(
             self.decals.previous_buffer(),

@@ -6,6 +6,7 @@ mod environment;
 mod errors;
 mod game_screen;
 mod lifecycle;
+mod local_lights;
 mod overlay;
 pub(crate) mod pages;
 mod paired_payload;

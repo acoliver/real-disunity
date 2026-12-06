@@ -40,7 +40,8 @@ sprites draw with. Sprite, tile, camera and UI extraction lives in
   coordinates: `[east, north, elevation]`. The direction type performs no basis
   conversion. JSON directions contain three integers, never a quaternion.
 - `SceneLocalLight` validates an authored point source or spot cone. Position
-  components are within ±1,000,000,000 mm and range is 1 to 1,000,000 mm.
+  components are within ±8,000,000 mm for millimetre resolution in absolute
+  `f32` metres. Range is 1 to 1,000,000 mm.
   Intensity, distance decay and specular scale are nonnegative, with maxima
   of 1000, 4 and 16 respectively (authored in millionths). Linear colour uses
   `SceneTint` (0 to 4 per channel). A spot points away from the emitter. Its

@@ -86,6 +86,25 @@ fn local_lights_validate_quantities() {
 }
 
 #[test]
+fn local_light_positions_stop_at_eight_kilometres_per_axis() {
+    for axis in 0..3 {
+        for sign in [-1, 1] {
+            let mut candidate = parts();
+            candidate.position_millimeters[axis] = sign * 8_000_000;
+            assert!(SceneLocalLight::new(candidate).is_ok());
+            candidate.position_millimeters[axis] += sign;
+            assert!(matches!(
+                SceneLocalLight::new(candidate),
+                Err(SceneValidationError::RangeViolation {
+                    part: "local light position magnitude",
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+#[test]
 fn local_lights_validate_cones_and_set_capacity() {
     let direction = SceneDirection::new([0, 0, -1_000_000]).unwrap();
     for (inner, outer, exponent) in [

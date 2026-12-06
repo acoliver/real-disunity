@@ -8,8 +8,8 @@ pub const MAXIMUM_LOCAL_LIGHT_INTENSITY_MICRO: u32 = 1_000_000_000;
 pub const MAXIMUM_LOCAL_LIGHT_DECAY_MICRO: u32 = 4_000_000;
 pub const MAXIMUM_LOCAL_LIGHT_SPECULAR_MICRO: u32 = 16_000_000;
 pub const MAXIMUM_LOCAL_LIGHT_ANGULAR_MICRO: u32 = 16_000_000;
-/// Absolute maximum of each scene-space position component (1,000 km).
-pub const MAXIMUM_LOCAL_LIGHT_POSITION_MM: u64 = 1_000_000_000;
+/// Eight kilometres per axis keeps absolute `f32` light coordinates spaced below 0.5 mm.
+pub const MAXIMUM_LOCAL_LIGHT_POSITION_MM: u64 = 8_000_000;
 const MAXIMUM_OUTER_ANGLE: u32 = 90_000;
 
 /// Spot emission direction (away from the lamp) and cone half-angles in millidegrees.

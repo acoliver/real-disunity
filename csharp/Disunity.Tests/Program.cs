@@ -3,6 +3,12 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using Disunity.Hosting;
 
+if (args is ["--verify-managed-test-catalog"])
+{
+    ManagedTestCatalogTests.Run();
+    return;
+}
+
 if (args is [var livenessLibrary, "object-liveness"])
 {
     DisunityHost.ConfigureNativeLibrary(livenessLibrary);

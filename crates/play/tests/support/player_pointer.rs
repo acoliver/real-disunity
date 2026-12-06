@@ -24,12 +24,14 @@ pub fn run(root: &Path) {
         .arg(format!("40:{}", down.display()))
         .arg("--capture")
         .arg(format!("58:{}", after.display()))
+        .args(["--move", "37", "85", "699"])
         .args(["--click", "40", "1079", "12", "--click", "55", "85", "699"])
         .output()
         .unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert_startup(&stderr);
     assert!(before.is_file() && down.is_file() && after.is_file());
     let observations: Vec<_> = stdout
         .lines()
@@ -39,7 +41,7 @@ pub fn run(root: &Path) {
     let expected: Vec<_> = (0..61)
         .map(|frame| {
             let (x, y) = match frame {
-                0..40 => (0, 0),
+                0..37 => (0, 0),
                 40..55 => (1079, 708),
                 _ => (85, 21),
             };
@@ -52,9 +54,62 @@ pub fn run(root: &Path) {
         })
         .collect();
     assert_eq!(observations, expected, "{stderr}\n{stdout}");
-    for frame in [40, 41, 55, 56] {
+    for frame in [37, 40, 41, 55, 56] {
         println!("[player-pointer] {}", observations[frame]);
     }
+}
+
+fn assert_startup(log: &str) {
+    let stages = [
+        "layout_build",
+        "layout_run",
+        "scene_read",
+        "scene_decode",
+        "scene_plan",
+        "resource_read",
+        "resource_decode",
+        "resource_plan",
+        "plan_writes",
+        "bridge_build",
+        "prepare_player",
+        "viewer_start",
+        "window_gpu",
+        "hostfxr",
+        "bridge_binding",
+        "boot",
+        "callback_cache",
+        "resource_parse",
+        "resource_build",
+        "scene_construct",
+        "scene_bind",
+        "scene_activate",
+        "scene_load",
+        "run_slice",
+        "initial_export",
+        "viewer_startup",
+        "shader_decode",
+        "shader_modules",
+        "shader_pipelines",
+        "pre_first_update",
+        "first_dispatch",
+    ];
+    let mut lines = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("[startup] "));
+    for stage in stages {
+        let line = lines
+            .next()
+            .unwrap_or_else(|| panic!("missing startup stage {stage}:\n{log}"));
+        let (name, rest) = line.split_once(' ').unwrap();
+        assert_eq!(name, stage, "unexpected startup stage: {line}");
+        let (millis, _) = rest.split_once(" ms").unwrap();
+        let millis: f64 = millis.parse().unwrap();
+        assert!(
+            millis.is_finite() && millis >= 0.0,
+            "invalid startup span: {line}"
+        );
+    }
+    assert_eq!(lines.next(), None, "startup stages must be reported once");
 }
 
 fn stage_player(root: &Path, data: &Path) {

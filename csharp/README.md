@@ -116,6 +116,34 @@ After the native gate passes, that test runs the dependency-free
 `Disunity.Tests` console checks against the compiled managed assembly: generated
 parameter and result types, entry points, native image, calling conventions,
 and record field types, offsets, and sizes. Native
+The managed console discovers `[ManagedTest]` methods in its own assembly. To run
+all registered tests, pass only the native library path:
+
+```text
+dotnet run --project csharp/Disunity.Tests -- <library>
+```
+
+Single-test invocations retain their established argument positions:
+`<library> object-liveness`, `<library> shadow-casters`,
+`<library> brg-split-visibility`, `<library> camera-registry`, and
+`<library> render-object-roster` pass the library first;
+`player-scene-sprites <library>` passes it after the test name. The
+`graphics-snapshot-sections`, `compression-reads`, and `screen-identity` tests
+need no library. `object-liveness`, `shadow-casters`, and
+`graphics-snapshot-sections` return before ABI preflight. The other named forms
+run ABI signature and layout checks, then return after their selected test.
+The bare-library run checks ABI signatures, executes the managed ABI revision
+prelude, checks generated layouts, then runs `RunAgainstNative` and the remaining
+registered tests in their explicit `Order`. The checked-in
+`managed-test-order.json` guards this order and the argument forms.
+
+Add a managed test by placing `[ManagedTest("unique-name", Library = LibraryUse.Before,
+InFullRun = true, Order = n)]` on its static `Run` method in its own source file.
+Choose `LibraryUse.None` for a test that needs no native path, or `LibraryUse.After`
+when its established single-test form puts the path second. Assign the next full-run
+order value; duplicate names fail at discovery. The new test needs no edit to
+`Program.cs`.
+
 and runtime Rust layout tests independently check sizes, alignment, and offsets.
 
 The managed test suite builds `Disunity.IdentifierTests` with warnings as errors
@@ -172,6 +200,11 @@ establish Windows or macOS compatibility.
 are in `Disunity.Hosting`; generated imports are in `Disunity.Native`. There is no
 second managed object API. Object and script wrappers identify native storage.
 Transform reads and Time properties query that storage rather than a managed cache.
+A GameObject reuses its last live answer while the native destruction epoch stays
+unchanged. Component liveness also checks its managed removal state and its owner.
+`Destroy` keeps scene objects and components live through end-of-frame cleanup;
+`DestroyImmediate` marks the affected wrappers dead before returning. Wrappers from
+another world never use a cached live answer.
 
 Native advancement uses `advance` and `resume`. Native state selects Awake, enable/disable, Start, fixed updates and physics,
 dynamic updates, LateUpdate and destruction. The host receives one owned work

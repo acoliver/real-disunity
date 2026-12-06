@@ -1,3 +1,4 @@
+use crate::presentation_revisions::{ACTIVITY, HIERARCHY};
 use crate::{LocalTransform, MutationId, ObjectHandle, World, WorldError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,10 @@ impl World {
         object: ObjectHandle,
         parent: Option<ObjectHandle>,
     ) -> Result<(), WorldError> {
+        let previous_parent = self.parent(object)?;
+        let previous_active = (previous_parent != parent)
+            .then(|| self.active_in_hierarchy(object))
+            .transpose()?;
         let previous = std::mem::replace(
             &mut self
                 .objects
@@ -21,6 +26,22 @@ impl World {
             parent,
         );
         self.relink_child(object, previous, parent);
+        if previous != parent {
+            self.note_presentation_change(HIERARCHY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Hierarchy,
+                false,
+            );
+            if previous_active != Some(self.active_in_hierarchy(object)?) {
+                self.note_presentation_change(ACTIVITY);
+                self.note_presentation_event(
+                    object,
+                    crate::presentation_revisions::PresentationKind::Activity,
+                    false,
+                );
+            }
+        }
         self.note_drawables_changed();
         self.record_change(crate::journal::Change::Parent(object));
         if parent.is_some_and(|parent| self.lifetime.objects.contains(&parent)) {
@@ -37,6 +58,8 @@ impl World {
         previous: Option<ObjectHandle>,
         parent: Option<ObjectHandle>,
     ) {
+        #[cfg(feature = "ui")]
+        self.ui_canvas_orders.clear();
         if let Some(old) = previous.and_then(|old| self.objects.get_mut(old.0)) {
             old.children.remove(&object);
         }
@@ -133,11 +156,20 @@ impl World {
         active: bool,
     ) -> Result<MutationId, WorldError> {
         let nodes = self.subtree(object)?;
+        let changed = self.live_object(object)?.active != active;
         let mutation = self.reserve_mutation()?;
         self.objects
             .get_mut(object.0)
             .expect("validated object")
             .active = active;
+        if changed {
+            self.note_presentation_change(ACTIVITY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Activity,
+                false,
+            );
+        }
         self.note_drawables_changed();
         self.record_change(crate::journal::Change::Properties(object));
         self.spatial_touch(object);

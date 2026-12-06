@@ -10,6 +10,7 @@ using UnityEngine.Rendering;
 /// nobody wrote stays unset, so the host keeps its own defaults for it.</summary>
 internal static unsafe class RenderSettingsEnvironmentTests
 {
+    [ManagedTest("RenderSettingsEnvironmentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 110)]
     public static void Run()
     {
         var directory = Directory.CreateTempSubdirectory("disunity-environment-");

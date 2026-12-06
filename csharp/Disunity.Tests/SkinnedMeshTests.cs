@@ -6,6 +6,7 @@ using UnityEngine;
 /// the blend weight and blend index channels, and build from a player's resource plan.</summary>
 internal static class SkinnedMeshTests
 {
+    [ManagedTest("SkinnedMeshTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 41)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

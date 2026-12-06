@@ -6,6 +6,7 @@ using UnityEngine;
 /// worked out by hand, not read back from the engine.</summary>
 internal static class MathTests
 {
+    [ManagedTest("MathTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 1)]
     public static void Run()
     {
         MemberShapes();

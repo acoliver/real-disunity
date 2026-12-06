@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 /// and sends the record at Submit in order with the commands around it.</summary>
 internal static class SetupCameraTests
 {
+    [ManagedTest("SetupCameraTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 112)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -106,7 +107,7 @@ internal static class SetupCameraTests
         context.Submit();
         var taken = CommandWireReader.TakeOrdered();
         Expect.Equal(3, taken.Length, "three records");
-        Expect.That(taken[0] == "Keyword BEFORE=True" && taken[1].StartsWith("SetupCamera ", StringComparison.Ordinal) && taken[2] == "Keyword AFTER=True", $"in call order: {string.Join(" | ", taken.Select(t => t[..Math.Min(20, t.Length)]))}");
+        Expect.That(taken[0] == "Keyword BEFORE=True" && taken[1].StartsWith("SetupCamera bind=True ", StringComparison.Ordinal) && taken[2] == "Keyword AFTER=True", $"in call order: {string.Join(" | ", taken.Select(t => t[..Math.Min(20, t.Length)]))}");
     }
 
     private static void SetupRefusesWhatItCannotRecord()

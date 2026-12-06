@@ -132,9 +132,9 @@ impl World {
             generation: 1,
             ..texture
         };
-        Ok(RenderTextureId(
-            self.graphics.render_textures.insert(texture)?,
-        ))
+        let id = RenderTextureId(self.graphics.render_textures.insert(texture)?);
+        self.graphics.texture_revision += 1;
+        Ok(id)
     }
 
     /// Replaces a render texture's description and raises its generation by one.
@@ -153,6 +153,7 @@ impl World {
             generation: held.generation + 1,
             ..texture
         };
+        self.graphics.texture_revision += 1;
         Ok(())
     }
 
@@ -173,6 +174,7 @@ impl World {
         {
             self.graphics.retired_textures.insert(id, held);
         }
+        self.graphics.texture_revision += 1;
         Ok(())
     }
 

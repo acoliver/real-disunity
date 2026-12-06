@@ -312,7 +312,7 @@ impl World {
             .components
             .iter()
             .rev()
-            .filter_map(|handle| self.components.get(handle.0))
+            .filter_map(|handle| self.component_store().get(handle.0))
             .find_map(|component| match &component.desc {
                 ComponentDesc::MeshFilter(filter) => filter_draws(filter),
                 _ => None,

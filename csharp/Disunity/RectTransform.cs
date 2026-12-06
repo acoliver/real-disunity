@@ -5,12 +5,17 @@ namespace UnityEngine;
 
 public sealed partial class RectTransform : Transform
 {
+    private PresentationCache<DisunityRect> _layout;
+    private PresentationCache<DisunityRect> _extent;
+
     public RectTransform() { }
     private unsafe DisunityRect Read()
     {
-        DisunityRect value;
+        var stamp = PresentationReadCache.Current(PresentationRevisionMask.RectTransform | PresentationRevisionMask.Hierarchy);
+        if (_layout.TryRead(stamp, out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.Rect);
         DisunityHost.ThrowIfError(NativeBindings.disunity_rect_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        return _layout.Store(stamp, value, Handle);
     }
     /// <summary>Sets the whole layout at once, so no intermediate state has min above max.</summary>
     internal void SetLayout(Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 sizeDelta, Vector2 anchoredPosition)
@@ -25,7 +30,7 @@ public sealed partial class RectTransform : Transform
     private void Write(DisunityRect value)
     {
         WritePosition(value);
-        RectDimensionMessages.MarkChanged();
+        RectDimensionMessages.MarkSubtree(gameObject);
     }
     /// <summary>Stores values that leave the size alone.</summary>
     private unsafe void WritePosition(DisunityRect value) => DisunityHost.ThrowIfError(NativeBindings.disunity_rect_write(DisunityHost.WorldHandle, Handle, &value));
@@ -36,9 +41,9 @@ public sealed partial class RectTransform : Transform
     public Vector2 anchoredPosition { get { var r = Read(); return new(r.position_x, r.position_y); } set { var r = Read(); r.position_x = value.x; r.position_y = value.y; WritePosition(r); } }
     /// <summary>Where the layout puts this rectangle's pivot in its parent's space, or null when its parent is no
     /// rectangle (a root canvas, placed by the screen).</summary>
-    internal Vector2? LayoutPosition()
+    internal Vector2? LayoutPosition(Transform? ancestor)
     {
-        if (transform.parent is not RectTransform parent) return null;
+        if (ancestor is not RectTransform parent) return null;
         var r = Read();
         return new Vector2(r.position_x, r.position_y) + Offset(r, parent);
     }
@@ -67,9 +72,19 @@ public sealed partial class RectTransform : Transform
     {
         get
         {
-            DisunityRect r;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, gameObject.NativeHandle, DisunityHost.ViewportWidth, DisunityHost.ViewportHeight, &r));
-            return new(r.position_x, r.position_y, r.size_x, r.size_y);
+            var objectHandle = gameObject.NativeHandle;
+            var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
+            var context = ((ulong)width << 32) | height;
+            // The native extent query also validates ancestor matrices and camera eligibility.
+            var stamp = PresentationReadCache.Current(PresentationRevisionMask.Hierarchy | PresentationRevisionMask.Activity
+                | PresentationRevisionMask.RectTransform | PresentationRevisionMask.Transform);
+            if (!_extent.TryRead(stamp, out var value, context))
+            {
+                PresentationReadInstrumentation.Record(PresentationReadKind.UiRect);
+                DisunityHost.ThrowIfError(NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, objectHandle, width, height, &value));
+                _extent.Store(stamp, value, context);
+            }
+            return new(value.position_x, value.position_y, value.size_x, value.size_y);
         }
     }
 }

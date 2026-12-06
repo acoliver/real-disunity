@@ -289,6 +289,7 @@ fn pipeline(world: &mut World, drawn: RenderTextureId) {
             projection: lens().to_cols_array(),
             target: TargetRef::Render(drawn),
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::Cull {
             id: 5,

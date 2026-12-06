@@ -1,6 +1,8 @@
 use std::{collections::BTreeMap, sync::Mutex};
 
-use worldrunner_world_simulation::{ObjectDesc, ObjectHandle, World, WorldSettings};
+use worldrunner_world_simulation::{
+    ObjectDesc, ObjectHandle, ObjectRetirements, PresentationRevisions, World, WorldSettings,
+};
 
 use crate::DisunityCommand;
 
@@ -57,6 +59,12 @@ pub(crate) struct Store {
     /// The GPU flush callback a world made from now on starts with.
     pub(crate) default_gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
 }
+
+/// Shared by the worlds in this image. Its address remains valid across world unloads.
+static OBJECT_RETIREMENTS: ObjectRetirements = ObjectRetirements::new();
+
+/// The worlds publish here so foreign readers can keep one address across world unloads.
+pub(crate) static PRESENTATION_REVISIONS: PresentationRevisions = PresentationRevisions::new();
 
 static STORE: Mutex<Store> = Mutex::new(Store {
     worlds: Vec::new(),
@@ -115,6 +123,8 @@ impl Session {
 
 pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
     let mut native = World::new(WorldSettings::default()).map_err(AllocationError::Native)?;
+    native.observe_object_retirements(&OBJECT_RETIREMENTS);
+    native.observe_presentation_revisions(&PRESENTATION_REVISIONS);
     use worldrunner_world_simulation::{AxisBinding, AxisId, KeyCode};
     let binding = |negative: &[u16], positive: &[u16]| AxisBinding {
         negative: negative.iter().copied().map(KeyCode).collect(),
@@ -171,6 +181,8 @@ pub(crate) fn destroy_world(store: &mut Store, handle: u64) -> Result<(), crate:
         .find(|slot| slot.as_ref().is_some_and(|e| e.handle == handle))
         .ok_or("world handle is stale")?;
     *entry = None;
+    OBJECT_RETIREMENTS.invalidate_all();
+    PRESENTATION_REVISIONS.invalidate_all();
     Ok(())
 }
 

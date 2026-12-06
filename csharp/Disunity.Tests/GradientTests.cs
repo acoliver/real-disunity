@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>How a <c>Gradient</c> stores and samples its keys in each mode.</summary>
 internal static class GradientTests
 {
+    [ManagedTest("GradientTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 124)]
     public static void Run()
     {
         ANewGradientIsWhite();

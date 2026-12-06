@@ -655,6 +655,7 @@ namespace Disunity.Native
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityShadowCaster
     {
+        public ulong renderer;
         public float min_x;
         public float min_y;
         public float min_z;
@@ -686,6 +687,25 @@ namespace Disunity.Native
         public float sphere_y;
         public float sphere_z;
         public float sphere_radius;
+    }
+
+    /// <summary>
+    ///  Managed renderer identity and the compatibility state that determines its local bounds.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityShadowSource
+    {
+        public ulong renderer;
+        public ulong filter;
+        public ulong skin_mesh;
+        public uint has_skin_bounds;
+        public uint sprite_mode;
+        public float center_x;
+        public float center_y;
+        public float center_z;
+        public float extent_x;
+        public float extent_y;
+        public float extent_z;
     }
 
 }

@@ -51,8 +51,11 @@ public sealed class SpriteRenderer : Renderer
         sprite.sorting_layer = value.sorting_layer;
         sprite.sorting_order = value.sorting_order;
         Write(sprite);
+        if (ShadowMode != value.shadow_casting_mode) Rendering.ShadowCasterCache.InvalidateSources();
         _other = value;
     }
+
+    internal uint ShadowMode => _other.shadow_casting_mode;
 
     internal override bool HoldsWorldMaterials => false;
 
@@ -97,11 +100,12 @@ public sealed class SpriteRenderer : Renderer
             current.original_width = content.original_width; current.original_height = content.original_height;
             current.trim_x = content.trim_x; current.trim_y = content.trim_y;
             Write(current);
+            Rendering.ShadowCasterCache.Invalidate();
         }
     }
     public Color color { get { var v = Read(); return new(v.r, v.g, v.b, v.a); } set { var v = Read(); v.r = value.r; v.g = value.g; v.b = value.b; v.a = value.a; Write(v); } }
-    public bool flipX { get => Read().flip_x == 1; set { var v = Read(); v.flip_x = value ? 1u : 0u; Write(v); } }
-    public bool flipY { get => Read().flip_y == 1; set { var v = Read(); v.flip_y = value ? 1u : 0u; Write(v); } }
+    public bool flipX { get => Read().flip_x == 1; set { var v = Read(); v.flip_x = value ? 1u : 0u; Write(v); Rendering.ShadowCasterCache.Invalidate(); } }
+    public bool flipY { get => Read().flip_y == 1; set { var v = Read(); v.flip_y = value ? 1u : 0u; Write(v); Rendering.ShadowCasterCache.Invalidate(); } }
     /// <summary>Authored camera lists draw Simple sprites. Stock 2D draws every mode as Simple.</summary>
     public SpriteDrawMode drawMode { get => (SpriteDrawMode)Read().draw_mode; set { var v = Read(); v.draw_mode = (uint)value; Write(v); } }
 

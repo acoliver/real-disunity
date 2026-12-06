@@ -13,6 +13,7 @@ mod assets;
 pub mod audio;
 mod camera_layers;
 mod clock;
+mod component_store;
 mod coroutines;
 pub mod presentation;
 mod scheduled_contacts;
@@ -40,7 +41,12 @@ mod journal;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;
+mod presentation_revisions;
 pub mod shadows;
+pub use presentation_revisions::{
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+    PresentationRevisions,
+};
 mod sorting_group;
 mod spatial;
 pub mod tilemap;
@@ -72,13 +78,15 @@ mod phase_index;
 mod script_messages;
 mod transform;
 mod unpublished;
+#[cfg(test)]
+mod unpublished_iteration_tests;
 mod world;
 pub use clone::Instantiation;
 pub use construction::Construction;
 pub use fields::FieldValue;
 pub use hierarchy::ParentSpace;
 pub use lifecycle::{LifecycleWork, MutationId, ScriptMessage};
-pub use lifetime::DestroyWhen;
+pub use lifetime::{DestroyWhen, ObjectRetirements};
 pub use script_messages::ScriptMessages;
 
 pub use components::{ComponentDesc, LocalTransform};

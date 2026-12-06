@@ -41,7 +41,7 @@ public partial class Mesh : Object
     public Bounds bounds
     {
         get => _bounds;
-        set => _bounds = value;
+        set => SetBounds(value);
     }
 
     public void MarkDynamic()
@@ -89,7 +89,7 @@ public partial class Mesh : Object
             _uvDimensions[channel] = 0;
         }
         ResetSubMeshes();
-        _bounds = default;
+        SetBounds(default);
         Changed();
     }
 

@@ -544,6 +544,7 @@ fn a_camera_setup_binds_its_texture_and_the_camera_target_names_it_after() {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(a),
             buffers: None,
+            bind_targets: true,
         },
     );
     record(&mut world, clear(true, false, false));
@@ -578,6 +579,7 @@ fn the_camera_target_of_a_camera_that_has_no_texture_is_skipped() {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::CameraTarget,
             buffers: None,
+            bind_targets: true,
         },
     );
     record(&mut world, target(&[TargetRef::CameraTarget], None));
@@ -603,6 +605,7 @@ fn the_camera_target_as_a_depth_target_binds_the_camera_texture_depth() {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(a),
             buffers: None,
+            bind_targets: true,
         },
     );
     record(

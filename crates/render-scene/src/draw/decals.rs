@@ -52,6 +52,7 @@ pub(super) struct Decals {
     pub buffers: Vec<wgpu::Buffer>,
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
     previous: Vec<wgpu::Buffer>,
+    local_lights: Vec<wgpu::Buffer>,
     pub slot: usize,
 }
 
@@ -61,6 +62,7 @@ struct FrameBuffers<'a> {
     frame: &'a wgpu::Buffer,
     decals: &'a wgpu::Buffer,
     previous: &'a wgpu::Buffer,
+    local_lights: &'a wgpu::Buffer,
 }
 
 /// Checks only referenced decal materials and borrowed texture descriptors/mip ranges.
@@ -124,10 +126,14 @@ impl Decals {
         let slots = super::resources::allocate_frame_slots(device, queue, layout);
         let buffers: Vec<_> = slots.iter().map(|_| empty_buffer(device)).collect();
         let previous: Vec<_> = slots.iter().map(|_| previous_buffer(device)).collect();
+        let local_lights: Vec<_> = slots
+            .iter()
+            .map(|_| super::local_lights::buffer(device))
+            .collect();
         let palettes = slots
             .iter()
-            .zip(buffers.iter().zip(&previous))
-            .map(|((frame, _), (decals, previous))| Palette {
+            .zip(buffers.iter().zip(&previous).zip(&local_lights))
+            .map(|((frame, _), ((decals, previous), local_lights))| Palette {
                 materials: Vec::new(),
                 group: empty_group_with(
                     device,
@@ -136,6 +142,7 @@ impl Decals {
                         frame,
                         decals,
                         previous,
+                        local_lights,
                     },
                 ),
             })
@@ -152,6 +159,7 @@ impl Decals {
             channels: Default::default(),
             buffers,
             previous,
+            local_lights,
             slot: 0,
         };
         decals.replace(
@@ -212,6 +220,10 @@ impl Decals {
         &self.previous[self.slot]
     }
 
+    pub fn light_buffer(&self) -> &wgpu::Buffer {
+        &self.local_lights[self.slot]
+    }
+
     pub fn group(&self) -> wgpu::BindGroup {
         self.palettes.borrow()[self.slot].group.clone()
     }
@@ -242,6 +254,7 @@ impl Decals {
                     frame: buffer,
                     decals: &self.buffers[self.slot],
                     previous: &self.previous[self.slot],
+                    local_lights: self.light_buffer(),
                 },
                 &arrays.as_ref().expect("palette arrays").views,
                 &self
@@ -456,10 +469,25 @@ fn array_view(texture: &wgpu::Texture) -> wgpu::TextureView {
         ..Default::default()
     })
 }
+#[cfg(test)]
 pub(crate) fn empty_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    empty_group_with_lights(
+        device,
+        layout,
+        frame,
+        &super::local_lights::zero_buffer(device),
+    )
+}
+
+pub(crate) fn empty_group_with_lights(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame: &wgpu::Buffer,
+    zero_lights: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     empty_group_with(
         device,
@@ -468,6 +496,7 @@ pub(crate) fn empty_group(
             frame,
             decals: &empty_buffer(device),
             previous: &previous_buffer(device),
+            local_lights: zero_lights,
         },
     )
 }
@@ -513,6 +542,10 @@ fn group_with(
             resource: buffers.previous.as_entire_binding(),
         },
     ];
+    entries.push(wgpu::BindGroupEntry {
+        binding: super::local_lights::BINDING,
+        resource: buffers.local_lights.as_entire_binding(),
+    });
     let limits = device.limits();
     let bindings = [2, 4, 5]
         .into_iter()

@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>SpriteRenderer.drawMode and size: stored on the component, read back and copied by a clone.</summary>
 internal static class SpriteDrawModeTests
 {
+    [ManagedTest("SpriteDrawModeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 185)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

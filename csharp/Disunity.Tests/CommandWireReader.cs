@@ -159,7 +159,7 @@ internal static partial class CommandWireReader
             7 => $"Keyword {input.Text()}={input.Bool()}",
             8 => $"Allocate {input.I32()} {input.Texture()}",
             9 => $"Release {input.I32()}",
-            11 => $"SetupCamera camera={input.Component()} view={input.Floats(16)} projection={input.Floats(16)} target={input.Target()} buffers={input.Optional(input.Buffers)}",
+            11 => SetupCamera(input),
             10 => $"Cull id={input.U64()} camera={input.Component()} mask={input.U32()} planes=[{string.Join(",", input.List(() => input.Floats(4)))}] options={input.U32()}",
             13 => $"CreateList id={input.U64()} {input.RendererList()}",
             14 => $"DrawList list={input.U64()}",
@@ -174,6 +174,12 @@ internal static partial class CommandWireReader
             var other => throw new InvalidOperationException($"no command has the tag {other}"),
         };
         return text;
+    }
+
+    private static string SetupCamera(Cursor input)
+    {
+        var values = $"camera={input.Component()} view={input.Floats(16)} projection={input.Floats(16)} target={input.Target()} buffers={input.Optional(input.Buffers)}";
+        return $"SetupCamera bind={input.Bool()} {values}";
     }
 
     /// <summary>A mesh draw's instance count, written only when it is not the one instance of a plain draw.</summary>

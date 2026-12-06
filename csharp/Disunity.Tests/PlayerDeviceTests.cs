@@ -8,6 +8,7 @@ using UnityEngine.Experimental.Rendering;
 /// renderer draws into.</summary>
 internal static class PlayerDeviceTests
 {
+    [ManagedTest("PlayerDeviceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 49)]
     public static void Run()
     {
         try

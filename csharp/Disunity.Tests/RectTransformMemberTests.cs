@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>RectTransform offsets, corners, sizing helpers and RectTransformUtility, against hand-computed values.</summary>
 internal static class RectTransformMemberTests
 {
+    [ManagedTest("RectTransformMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 19)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

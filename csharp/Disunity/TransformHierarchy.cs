@@ -13,7 +13,11 @@ public partial class Transform
     private long _changed = Interlocked.Increment(ref _stamps);
     private long _cleared;
 
-    internal void MarkChanged() => _changed = Interlocked.Increment(ref _stamps);
+    internal void MarkChanged()
+    {
+        _changed = Interlocked.Increment(ref _stamps);
+        UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(gameObject);
+    }
 
     /// <summary>
     /// True after a script changes this transform's position, rotation, scale or parent, or any
@@ -54,7 +58,7 @@ public partial class Transform
         }
         if (keep is { } world && parent is RectTransform) position = world;
         MarkChanged();
-        RectDimensionMessages.MarkChanged();
+        if (moved) RectDimensionMessages.MarkSubtree(gameObject);
         if (moved) gameObject.SiblingKey = DisunityHost.NextSiblingKey();
         DisunityHost.Drain(work);
         if (moved) HierarchyMessages.Moved(gameObject, from, parent?.gameObject);

@@ -16,6 +16,8 @@ internal static class PresentationTests
         throw new InvalidOperationException(message);
     }
 
+    [ManagedTest("PresentationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 10)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

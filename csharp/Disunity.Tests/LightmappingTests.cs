@@ -5,6 +5,7 @@ using UnityEngine.Experimental.GlobalIllumination;
 /// <summary>A render pipeline hands the global illumination system a delegate that converts lights; the engine holds it.</summary>
 internal static class LightmappingTests
 {
+    [ManagedTest("LightmappingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 220)]
     public static void Run()
     {
         Lightmapping.ResetDelegate();

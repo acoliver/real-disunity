@@ -29,6 +29,10 @@ mod managed_array_tests;
 pub mod offscreen;
 mod plan_differences;
 mod player;
+#[doc(hidden)]
+pub mod startup;
+#[doc(hidden)]
+pub use retained_driver::play_player_window_from;
 mod player_meshes;
 mod player_textures;
 mod player_ui;

@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use rustc_hash::FxHashMap;
 
-use super::graphics::hierarchy_order;
+use self::order::renderer_hierarchy_order;
 use super::layout::UiPlacement;
 use super::{Canvas, CanvasMode, CanvasRenderer, RectTransform, UiTexture};
 use crate::graphics::{
@@ -25,6 +26,8 @@ pub(crate) fn has_triangles(renderer: &CanvasRenderer) -> bool {
         .is_some_and(|mesh| !mesh.indices().is_empty())
 }
 
+mod order;
+
 #[derive(Clone, Copy)]
 struct Node {
     rect: Option<RectTransform>,
@@ -38,32 +41,34 @@ struct Node {
 /// One ancestry cache per set walk or snapshot take. Membership never resolves placement.
 #[derive(Default)]
 pub(crate) struct WorldGraphics {
-    nodes: BTreeMap<ObjectHandle, Node>,
-    placements: BTreeMap<ObjectHandle, UiPlacement>,
+    nodes: FxHashMap<ObjectHandle, Node>,
+    placements: FxHashMap<ObjectHandle, UiPlacement>,
+    chain: Vec<ObjectHandle>,
 }
 
 impl WorldGraphics {
     fn node(&mut self, world: &World, object: ObjectHandle) -> Result<Node, WorldError> {
-        for (at, parent) in uncached_chain(world, &self.nodes, object)?
-            .into_iter()
-            .rev()
-        {
-            let parent = parent.and_then(|p| self.nodes.get(&p).copied());
-            self.nodes.insert(at, read_node(world, at, parent)?);
+        let mut parent = uncached_chain(world, &self.nodes, &mut self.chain, object)?;
+        for &at in self.chain.iter().rev() {
+            let node = read_node(world, at, parent)?;
+            self.nodes.insert(at, node);
+            parent = Some(node);
         }
-        Ok(self.nodes[&object])
+        Ok(parent.expect("chain contains the requested node"))
     }
 
     fn placement(&mut self, world: &World, object: ObjectHandle) -> Result<Mat4, WorldError> {
-        for (at, parent) in uncached_chain(world, &self.placements, object)?
-            .into_iter()
-            .rev()
-        {
-            let parent = parent.and_then(|p| self.placements.get(&p).copied());
-            let placed = world.ui_placement(at, self.nodes[&at].rect.as_ref(), parent)?;
-            self.placements.insert(at, placed.validate()?);
+        let mut parent = uncached_chain(world, &self.placements, &mut self.chain, object)?;
+        for &at in self.chain.iter().rev() {
+            let placed = world
+                .ui_placement(at, self.nodes[&at].rect.as_ref(), parent)?
+                .validate()?;
+            self.placements.insert(at, placed);
+            parent = Some(placed);
         }
-        Ok(self.placements[&object].matrix)
+        Ok(parent
+            .expect("chain contains the requested placement")
+            .matrix)
     }
 
     /// Use anchored placement for descendants of a world canvas without applying its draw rules.
@@ -95,7 +100,8 @@ impl WorldGraphics {
         mut leaves: Vec<(ObjectHandle, crate::ComponentHandle)>,
     ) -> impl Iterator<Item = crate::ComponentHandle> {
         if leaves.len() > 1 {
-            let order = hierarchy_order(world).unwrap_or_default();
+            let order = renderer_hierarchy_order(world, leaves.iter().map(|&(owner, _)| owner))
+                .unwrap_or_default();
             leaves.sort_by_key(|(owner, _)| order.get(owner).copied().unwrap_or(usize::MAX));
         }
         leaves.into_iter().map(|(_, handle)| handle)
@@ -234,18 +240,23 @@ fn sorting(canvas: Canvas) -> (i32, i32) {
     (canvas.sorting_layer, canvas.sorting_order)
 }
 
-fn uncached_chain<T>(
+/// Collect the missing tail and return the first cached ancestor, if any.
+fn uncached_chain<T: Copy>(
     world: &World,
-    cached: &BTreeMap<ObjectHandle, T>,
+    cached: &FxHashMap<ObjectHandle, T>,
+    chain: &mut Vec<ObjectHandle>,
     object: ObjectHandle,
-) -> Result<Vec<(ObjectHandle, Option<ObjectHandle>)>, WorldError> {
-    let mut chain = Vec::new();
+) -> Result<Option<T>, WorldError> {
+    chain.clear();
     let mut current = Some(object);
-    while let Some(at) = current.filter(|at| !cached.contains_key(at)) {
+    while let Some(at) = current {
+        if let Some(value) = cached.get(&at) {
+            return Ok(Some(*value));
+        }
+        chain.push(at);
         current = world.parent(at)?;
-        chain.push((at, current));
     }
-    Ok(chain)
+    Ok(None)
 }
 
 fn local_clip(relative: Mat4, [x, y, width, height]: [f32; 4]) -> Option<[f32; 4]> {
@@ -271,3 +282,6 @@ fn local_clip(relative: Mat4, [x, y, width, height]: [f32; 4]) -> Option<[f32; 4
         [min.x, min.y, max.x, max.y]
     })
 }
+
+#[cfg(test)]
+mod tests;

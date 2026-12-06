@@ -28,12 +28,38 @@ internal static class PipelineRenderTests
         }
     }
 
+    private sealed class DestinationProbe : RenderPipeline
+    {
+        public RenderTexture Intermediate = null!;
+
+        protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            foreach (var camera in cameras)
+            {
+                using var buffer = new CommandBuffer();
+                buffer.SetupCameraProperties(camera);
+                buffer.SetRenderTarget(Intermediate);
+                camera.targetTexture = null;
+                context.ExecuteCommandBuffer(buffer);
+                context.Submit();
+            }
+        }
+    }
+
+    private sealed class DestinationAsset : RenderPipelineAsset
+    {
+        public readonly DestinationProbe Pipeline = new();
+        protected override RenderPipeline CreatePipeline() => Pipeline;
+    }
+
     private sealed class ProbeAsset : RenderPipelineAsset
     {
         public readonly Probe Pipeline = new();
 
         protected override RenderPipeline CreatePipeline() => Pipeline;
     }
+
+    [ManagedTest("PipelineRenderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 214)]
 
     public static void Run()
     {
@@ -50,6 +76,8 @@ internal static class PipelineRenderTests
             Console.WriteLine("PASS: a step without a pipeline renders nothing and Camera.Render still records a CameraRender");
             CameraRenderGoesThroughThePipeline();
             Console.WriteLine("PASS: Camera.Render with a pipeline calls Render with that camera and records no CameraRender");
+            CameraRenderRecordsTheDestinationBeforeBindingAnIntermediate();
+            Console.WriteLine("PASS: Camera.Render records the setup-time destination apart from the intermediate attachment");
             NestedRenderIsRefused();
             Console.WriteLine("PASS: a camera rendered from inside Render throws InvalidOperationException");
             ThrowingRenderIsReportedOncePerDistinctException();
@@ -195,6 +223,30 @@ internal static class PipelineRenderTests
         Expect.Sequence(new[] { other }, pipeline.Calls[1], "a camera without a target texture renders through it too");
         Remove();
         DestroyCameras(camera, other);
+    }
+
+    private static void CameraRenderRecordsTheDestinationBeforeBindingAnIntermediate()
+    {
+        var camera = NewCamera(0, enabled: false);
+        var destination = new RenderTexture(16, 16, 0);
+        var intermediate = new RenderTexture(8, 8, 0);
+        var asset = ScriptableObject.CreateInstance<DestinationAsset>();
+        asset.Pipeline.Intermediate = intermediate;
+        DisunityHost.SetRenderPipeline(asset, null);
+        DisunityHost.Step(0.016f);
+        CommandWireReader.Take();
+        camera.targetTexture = destination;
+        camera.Render();
+        Expect.That(camera.targetTexture == null, "the pipeline clears targetTexture before executing the buffer");
+        var records = CommandWireReader.Take();
+        Expect.Equal(2, records.Length, "one camera setup and one attachment bind");
+        Expect.That(records[0].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal)
+            && records[0].Contains($"target=Render:{destination.WorldId} ", StringComparison.Ordinal),
+            $"setup carries the recorded destination; got {records[0]}");
+        Expect.Equal($"SetRenderTarget colors=[Render:{intermediate.WorldId}] depth=- mip=0 face=-1 slice=0",
+            records[1], "the intermediate is bound independently");
+        Remove();
+        DestroyCameras(camera);
     }
 
     private static void NestedRenderIsRefused()

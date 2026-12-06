@@ -58,9 +58,12 @@ pub mod physics_materials;
 mod physics_tests;
 pub mod presentation;
 pub mod presentation_lights;
+#[cfg(test)]
+mod presentation_revisions_tests;
 pub mod presentation_ui;
 pub mod scheduling;
 pub mod script_messages;
+pub mod shadow_gather;
 pub mod shadows;
 pub mod sorting_group;
 pub mod sprites;

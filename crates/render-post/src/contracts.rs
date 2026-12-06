@@ -12,6 +12,8 @@ mod async_readback;
 mod bindings;
 mod samplers;
 pub use samplers::{CheckedSampler, SamplerBinding};
+#[cfg(test)]
+mod binding_cost_tests;
 mod buffer_bindings;
 mod buffer_scopes;
 mod buffers;
@@ -22,6 +24,8 @@ mod operations;
 pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;
 mod registry;
+#[cfg(test)]
+mod registry_tests;
 mod texture_hazards;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;

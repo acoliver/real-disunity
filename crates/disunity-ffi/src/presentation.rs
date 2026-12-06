@@ -170,27 +170,22 @@ pub unsafe extern "C" fn disunity_presentation_prepare(
     mutate(world, |s| {
         use worldrunner_world_simulation::{
             presentation::{
-                camera_data::presented_render_shadows,
-                extraction::{append_ui_from, extract_world},
-                light_views::extract_lights,
-                mesh_objects::extract_mesh_objects,
+                extraction::append_ui_from,
+                frame::{PresentationFrame, extract_frame},
             },
-            ui::{append_graphics, contribution::extract_ui, extract_graphics},
+            ui::{append_graphics, presentation::UiPresentation},
         };
 
-        let mut plan =
-            extract_world(&s.native, [width, height]).map_err(crate::errors::AbiError::from)?;
-        let ui = extract_ui(&s.native, &s.fonts, [width, height])
+        let PresentationFrame {
+            mut plan,
+            ui,
+            graphics,
+            mesh_objects,
+            lights,
+            render_shadows,
+        } = extract_frame(&s.native, &s.fonts, [width, height])
             .map_err(crate::errors::AbiError::from)?;
-        let ui_presentation =
-            worldrunner_world_simulation::ui::presentation::UiPresentation::from_plan(&ui);
-        let graphics =
-            extract_graphics(&s.native, &ui.layout).map_err(crate::errors::AbiError::from)?;
-        let mesh_objects =
-            extract_mesh_objects(&s.native).map_err(crate::errors::AbiError::from)?;
-        let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;
-        let render_shadows =
-            presented_render_shadows(&s.native).map_err(crate::errors::AbiError::from)?;
+        let ui_presentation = UiPresentation::from_plan(&ui);
         // Graphics go in first, so the engine's own text of the same sorting key draws over them.
         append_graphics(&mut plan, graphics)
             .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;

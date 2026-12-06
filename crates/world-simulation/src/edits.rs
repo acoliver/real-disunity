@@ -74,6 +74,8 @@ impl World {
         if result.is_ok() {
             self.staging = None;
             self.journal.commit_stage();
+            self.publish_staged_presentation_changes();
+            self.publish_staged_presentation_events();
         } else {
             self.roll_back();
         }
@@ -85,6 +87,8 @@ impl World {
         let Some(staging) = self.staging.take() else {
             return;
         };
+        self.pending_presentation_revisions = [false; 5];
+        self.pending_presentation_events.clear();
         for undo in staging.undo.into_iter().rev() {
             match undo {
                 Undo::Replaced(handle, desc) => self.restore_component(handle, *desc),
@@ -110,48 +114,13 @@ impl World {
         self.roll_back();
     }
 
-    fn restore_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
-        let Some(slot) = self.components.get_mut(handle.0) else {
-            return;
-        };
-        slot.desc = desc;
-        let (owner, kind) = (slot.object, slot.desc.kind());
-        if kind == ComponentKind::Transform {
-            self.spatial_touch(owner);
-        }
-    }
-
-    fn unwind_added_component(&mut self, handle: ComponentHandle) {
-        let Some(component) = self.components.get(handle.0) else {
-            return;
-        };
-        let owner = component.object;
-        if matches!(component.desc, ComponentDesc::Renderer { .. })
-            && let Some(object) = self.objects.get_mut(owner.0)
-        {
-            object.renderer = None;
-        }
-        if matches!(component.desc, ComponentDesc::MeshInstance(_))
-            && let Some(object) = self.objects.get_mut(owner.0)
-        {
-            object.mesh_instance = None;
-        }
-        if let Some(object) = self.objects.get_mut(owner.0) {
-            object.components.retain(|owned| *owned != handle);
-        }
-        self.physics_population.note_retired(&component.desc);
-        self.lifecycle.remove_script(handle);
-        self.lifetime.components.remove(&handle);
-        self.components.unwind_insert(handle.0);
-    }
-
     pub(crate) fn note_component_replaced(
         &mut self,
         handle: ComponentHandle,
         previous: ComponentDesc,
     ) {
         if (self.journal.enabled() || self.spatial.is_some())
-            && let Some(component) = self.components.get(handle.0)
+            && let Some(component) = self.component_store().get(handle.0)
         {
             let object = component.object;
             self.record_change(match previous.kind() {
@@ -181,7 +150,7 @@ impl World {
         if !self.journal.enabled() {
             return;
         }
-        let Some(component) = self.components.get(handle.0) else {
+        let Some(component) = self.component_store().get(handle.0) else {
             return;
         };
         let (object, kind) = (component.object, component.desc.kind());
@@ -252,7 +221,7 @@ impl World {
                 }
             }
         }
-        self.components.check_additional(renderers.len())
+        self.component_store().check_additional(renderers.len())
     }
 }
 

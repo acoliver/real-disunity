@@ -8,6 +8,7 @@ using UnityEngine;
 /// </summary>
 internal static class TextKerningTests
 {
+    [ManagedTest("TextKerningTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 205)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

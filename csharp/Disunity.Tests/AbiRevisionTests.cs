@@ -3,6 +3,7 @@ using Disunity.Native;
 
 internal static class AbiRevisionTests
 {
+    [ManagedTest("abi-revision-managed", Library = LibraryUse.None, Prelude = true)]
     internal static void Run()
     {
         Expect.That(!DisunityHost.IsLoaded, "ABI verification precedes world creation");
@@ -25,6 +26,7 @@ internal static class AbiRevisionTests
     }
 
     /// <summary>The managed revision is the one the native library reports; the native image must be configured.</summary>
+    [ManagedTest("AbiRevisionTests.RunAgainstNative", Library = LibraryUse.Before, InFullRun = true, Order = 0)]
     internal static unsafe void RunAgainstNative()
     {
         DisunityHost.EnsureLoaded();

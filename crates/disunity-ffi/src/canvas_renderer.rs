@@ -253,6 +253,30 @@ pub extern "C" fn disunity_canvas_renderer_material_write(
     })
 }
 
+/// Reads absolute and relative hierarchy depths for UI hit testing.
+/// # Safety
+/// Both outputs are independently writable for one integer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_canvas_renderer_depths(
+    world: u64,
+    handle: u64,
+    absolute: *mut i32,
+    relative: *mut i32,
+) -> DisunityResult {
+    if absolute.is_null() || relative.is_null() || absolute == relative {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let id = component(s, handle)?;
+        let (a, r) = s.native.canvas_renderer_depths(id)?;
+        unsafe {
+            *absolute = a;
+            *relative = r;
+        }
+        Ok(())
+    })
+}
+
 /// Reads the alpha the renderer's element is drawn with: the renderer's alpha times the alpha
 /// of the enabled canvas groups above it.
 /// # Safety

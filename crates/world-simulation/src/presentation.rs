@@ -152,6 +152,8 @@ fn invalid() -> WorldError {
 }
 
 pub mod extraction;
+#[cfg(feature = "ui")]
+pub mod frame;
 /// Owned linear texels: single-channel coverage/distance bytes or prepared RGBA coverage.
 /// Detached UI draws carry the interpretation of their single-channel texture.
 #[derive(Clone, Debug, PartialEq)]

@@ -78,13 +78,15 @@ pub(super) fn write_context(work: &OffscreenWork, out: &mut Writer) -> Result<()
             projection,
             target,
             buffers,
+            bind_targets,
         } => {
             WORK_SETUP_CAMERA.write(out)?;
             camera.write(out)?;
             view.write(out)?;
             projection.write(out)?;
             target.write(out)?;
-            buffers.write(out)
+            buffers.write(out)?;
+            bind_targets.write(out)
         }
         OffscreenWork::SetViewProjection { view, projection } => {
             WORK_SET_VIEW_PROJECTION.write(out)?;
@@ -95,6 +97,12 @@ pub(super) fn write_context(work: &OffscreenWork, out: &mut Writer) -> Result<()
             WORK_SET_VIEWPORT.write(out)?;
             rect.write(out)
         }
+        other => write_draw_context(other, out),
+    }
+}
+
+fn write_draw_context(work: &OffscreenWork, out: &mut Writer) -> Result<(), WireError> {
+    match work {
         OffscreenWork::DrawMesh {
             mesh,
             matrix,
@@ -177,6 +185,7 @@ pub(super) fn read_context(kind: u8, input: &mut Reader<'_>) -> Result<Offscreen
             projection: Wire::read(input)?,
             target: Wire::read(input)?,
             buffers: Wire::read(input)?,
+            bind_targets: Wire::read(input)?,
         }),
         WORK_SET_VIEW_PROJECTION => Ok(OffscreenWork::SetViewProjection {
             view: Wire::read(input)?,
@@ -185,6 +194,12 @@ pub(super) fn read_context(kind: u8, input: &mut Reader<'_>) -> Result<Offscreen
         WORK_SET_VIEWPORT => Ok(OffscreenWork::SetViewport {
             rect: Wire::read(input)?,
         }),
+        other => read_draw_context(other, input),
+    }
+}
+
+fn read_draw_context(kind: u8, input: &mut Reader<'_>) -> Result<OffscreenWork, WireError> {
+    match kind {
         WORK_DRAW_MESH => Ok(OffscreenWork::DrawMesh {
             mesh: Wire::read(input)?,
             matrix: Wire::read(input)?,

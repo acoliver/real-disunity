@@ -8,11 +8,20 @@ public partial class Transform
     /// <summary>The local position, rotation and scale. A rectangle laid out inside another rectangle takes its x and y
     /// from its anchors, pivot and anchored position, as the layout places it, so its local position, matrices and
     /// corners move when the anchored position or the parent's size changes.</summary>
-    private unsafe DisunityTransform ReadLocal()
+    private DisunityTransform ReadLocal() => ReadLocal(this is RectTransform ? parent : null);
+
+    private unsafe DisunityTransform ReadLocal(Transform? ancestor)
     {
-        DisunityTransform value;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
-        if (this is RectTransform rect && rect.LayoutPosition() is { } xy) (value.x, value.y) = (xy.x, xy.y);
+        var owner = gameObject;
+        var objectHandle = owner.NativeHandle;
+        var stamp = PresentationReadCache.Current(PresentationRevisionMask.Transform);
+        if (!owner.LocalObservation.TryRead(stamp, out var value))
+        {
+            PresentationReadInstrumentation.Record(PresentationReadKind.Transform);
+            DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, objectHandle, &value));
+            owner.LocalObservation.Store(stamp, value);
+        }
+        if (this is RectTransform rect && rect.LayoutPosition(ancestor) is { } xy) (value.x, value.y) = (xy.x, xy.y);
         return value;
     }
     /// <summary>Stores the local values. For a rectangle laid out inside another rectangle, a new x or y sets the
@@ -20,7 +29,7 @@ public partial class Transform
     /// so setting only the rotation, scale or z never moves it.</summary>
     private unsafe void WriteLocal(DisunityTransform value)
     {
-        if (this is RectTransform rect && rect.LayoutPosition() is { } placed && (placed.x != value.x || placed.y != value.y))
+        if (this is RectTransform rect && rect.LayoutPosition(parent) is { } placed && (placed.x != value.x || placed.y != value.y))
             rect.PlaceAt(new Vector2(value.x, value.y));
         DisunityHost.ThrowIfError(NativeBindings.disunity_transform_write(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
         MarkChanged();

@@ -4,6 +4,7 @@ using UnityEngine;
 /// removing, smoothing, copying and equality, plus the <c>Keyframe</c> constructors.</summary>
 internal static class CurveEditingTests
 {
+    [ManagedTest("CurveEditingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 123)]
     public static void Run()
     {
         KeyframeConstructorsSetTheirFields();

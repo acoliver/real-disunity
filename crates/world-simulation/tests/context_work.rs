@@ -53,6 +53,7 @@ fn setup(camera: ComponentHandle, target: TargetRef) -> OffscreenWork {
         projection: matrix(0.5),
         target,
         buffers: None,
+        bind_targets: true,
     }
 }
 
@@ -333,6 +334,7 @@ fn camera_setup_keeps_the_bits_of_its_matrices() {
         projection: odd.map(|v| -v),
         target: TargetRef::CameraTarget,
         buffers: None,
+        bind_targets: true,
     };
     let back = decode_work(&encode_work(&record).unwrap()).unwrap();
     let OffscreenWork::SetupCamera {

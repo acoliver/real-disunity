@@ -158,6 +158,30 @@ impl World {
         viewport: UVec2,
         object: ObjectHandle,
     ) -> Result<Option<RectExtent>, WorldError> {
+        Ok(self.resolve_ui_rect(viewport, object)?.map(|r| RectExtent {
+            size: r.placement.size,
+            pivot: r.placement.pivot,
+        }))
+    }
+
+    /// The drawn camera plane transform of a rectangle, independent of its script-visible pose.
+    pub fn ui_camera_rect_matrix(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<Mat4>, WorldError> {
+        Ok(self.resolve_ui_rect(viewport, object)?.and_then(|r| {
+            let (_, canvas) = r.canvas?;
+            (r.visible && matches!(canvas.mode, CanvasMode::ScreenSpaceCamera { .. }))
+                .then_some(r.placement.matrix)
+        }))
+    }
+
+    fn resolve_ui_rect(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<Resolved>, WorldError> {
         check_viewport(viewport)?;
         // A rectangle depends only on its ancestors, so resolving that chain answers the query
         // without laying out every rectangle of the world.
@@ -171,10 +195,7 @@ impl World {
         for &node in &chain {
             parent = Some(self.resolve_ui_node(node, parent, &rects, &canvases, viewport)?);
         }
-        Ok(parent.map(|r| RectExtent {
-            size: r.placement.size,
-            pivot: r.placement.pivot,
-        }))
+        Ok(parent)
     }
 
     /// The object and its ancestors, root first.
@@ -249,7 +270,7 @@ impl World {
         check_viewport(viewport)?;
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
-        for (_, c) in self.components.iter(self.identity) {
+        for (_, c) in self.component_store().iter(self.identity) {
             if self.lifetime.components.contains(&c.handle)
                 || self.lifetime.objects.contains(&c.object)
             {
@@ -457,6 +478,35 @@ impl World {
             pivot,
             matrix,
         })
+    }
+
+    /// The local pose of an enabled root camera canvas on the same plane used by UI layout.
+    pub fn ui_camera_canvas_pose(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<crate::LocalTransform>, WorldError> {
+        check_viewport(viewport)?;
+        let (rects, mut canvases) = self.ui_parts_of(&[object])?;
+        let (Some(rect), Some(canvas)) = (rects.get(&object), canvases.get(&object).copied())
+        else {
+            return Ok(None);
+        };
+        let CanvasMode::ScreenSpaceCamera { camera, .. } = canvas.mode else {
+            return Ok(None);
+        };
+        if !self.camera_canvas_visible(canvas.mode)? {
+            return Ok(None);
+        }
+        self.add_camera_canvases(&mut canvases)?;
+        let scale = canvas.scale.factor(viewport)?;
+        let matrix = self.screen_matrix(canvas.mode, rect.pivot, viewport, scale, &canvases)?;
+        let rotation = self.world_rotation(self.camera_owner(camera)?)?;
+        Ok(Some(self.local_from_world(
+            self.parent(object)?,
+            matrix,
+            rotation,
+        )?))
     }
 
     fn screen_matrix(

@@ -61,6 +61,14 @@ impl World {
         for &object in &live {
             self.spatial_touch(object);
         }
+        for &object in &live {
+            self.note_presentation_change(crate::presentation_revisions::ACTIVITY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Activity,
+                false,
+            );
+        }
         self.note_drawables_changed();
         self.mark_below_unsettled(&live);
         self.refresh_lifecycle(&live, construction.0);
@@ -84,7 +92,7 @@ impl World {
         let started = self.lifecycle.scripts.iter().any(|(script, state)| {
             state.entered != crate::lifecycle::EnteredState::Dormant
                 && self
-                    .components
+                    .component_store()
                     .get(script.0)
                     .is_some_and(|component| nodes.contains(&component.object))
         });

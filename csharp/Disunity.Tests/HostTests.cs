@@ -13,6 +13,8 @@ internal static class HostTests
         private void OnDestroy() => OnDestruction?.Invoke();
     }
 
+    [ManagedTest("HostTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 6)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

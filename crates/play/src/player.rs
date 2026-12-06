@@ -14,9 +14,9 @@ use worldrunner_unity_import::player_identity::player_identity;
 use worldrunner_unity_import::player_identity::player_project_graphics;
 use worldrunner_unity_import::player_identity::player_quality;
 use worldrunner_unity_import::player_identity::player_scene_paths;
-use worldrunner_unity_import::player_plan::plan_player_scene;
-use worldrunner_unity_import::player_resources::plan_player_resources;
+use worldrunner_unity_import::player_resources::plan_player_resources_with_io;
 use worldrunner_unity_import::script_layouts::parse_script_layouts;
+use worldrunner_unity_import::{plan_io::PlanIo, player_plan::plan_player_scene_with_io};
 use worldrunner_unity_serialized::script_data::ScriptLayouts;
 
 use crate::PlayError;
@@ -81,17 +81,43 @@ pub fn prepare_player(
     let output = target(&root).join("play").join("player");
     std::fs::create_dir_all(&output).map_err(|error| PlayError::Io(output.clone(), error))?;
     let layouts = script_layouts(&root, &output, data)?;
-    let plan = plan_player_scene(data, scene, &layouts)?;
+    let io = PlanIo::default();
+    let started = Instant::now();
+    let plan = plan_player_scene_with_io(data, scene, &layouts, &io)?;
+    let boot_span = started.elapsed();
     eprintln!(
-        "[player] planned {scene}: {} objects, {} differences",
+        "[player] planned {scene}: {} objects, {} differences ({:.3} ms)",
         plan.objects.len(),
-        plan.differences.len()
+        plan.differences.len(),
+        boot_span.as_secs_f64() * 1000.0
     );
     let plan_path = output.join("plan.json");
-    let plan_bytes = serde_json::to_vec(&plan).expect("plans serialize");
-    write(&plan_path, &plan_bytes)?;
-    let scenes = plan_build_scenes(data, &layouts, &output, scene, &plan_bytes)?;
-    let resources = plan_player_resources(data, &layouts, &output)?;
+    let mut writes = Duration::ZERO;
+    let plan_bytes = write_plan(&plan_path, &plan, &mut writes)?;
+    let started = Instant::now();
+    let writes_before = writes;
+    let scenes = plan_build_scenes(
+        data,
+        &layouts,
+        &output,
+        scene,
+        &plan_bytes,
+        &io,
+        &mut writes,
+    )?;
+    report_import(
+        "scene",
+        &io,
+        (boot_span + started.elapsed()).saturating_sub(writes.saturating_sub(writes_before)),
+    );
+    let io = PlanIo::default();
+    let started = Instant::now();
+    let resources = plan_player_resources_with_io(data, &layouts, &output, &io)?;
+    report_import(
+        "resource",
+        &io,
+        started.elapsed().saturating_sub(io.writes()),
+    );
     eprintln!(
         "[player] planned resources: {} entries, {} assets",
         resources.entries.len(),
@@ -106,11 +132,9 @@ pub fn prepare_player(
         eprintln!("{line}");
     }
     let resources_path = output.join("resources.json");
-    write(
-        &resources_path,
-        &serde_json::to_vec(&resources).expect("plans serialize"),
-    )?;
+    write_plan(&resources_path, &resources, &mut writes)?;
     let project = player_project_graphics(data)?;
+    let started = Instant::now();
     let request = write_request(
         &output,
         data,
@@ -119,13 +143,32 @@ pub fn prepare_player(
         launch,
         project,
     )?;
+    crate::startup::report("plan_writes", writes + started.elapsed() + io.writes());
     Ok(PreparedPlayer {
-        config: bridge_config(&root, &output)?,
+        config: crate::startup::measure("bridge_build", || bridge_config(&root, &output))?,
         request,
         data: data.to_owned(),
         screen: launch.screen,
         gpu: gpu_launch(launch, project),
     })
+}
+
+fn write_plan(
+    path: &Path,
+    plan: &impl serde::Serialize,
+    writes: &mut Duration,
+) -> Result<Vec<u8>, PlayError> {
+    let started = Instant::now();
+    let bytes = serde_json::to_vec(plan).expect("plans serialize");
+    write(path, &bytes)?;
+    *writes += started.elapsed();
+    Ok(bytes)
+}
+
+fn report_import(stage: &str, io: &PlanIo, elapsed: Duration) {
+    crate::startup::report(&format!("{stage}_read"), io.reads());
+    crate::startup::report(&format!("{stage}_decode"), io.decodes());
+    crate::startup::report(&format!("{stage}_plan"), elapsed);
 }
 
 /// What the run asks of its GPU work: the launch's own settings, and the project's colour space
@@ -143,20 +186,26 @@ fn gpu_launch(launch: PlayerLaunch, project: Option<ProjectGraphics>) -> GpuLaun
 /// Builds the layouts tool, has it write the player's script layouts and reads them.
 fn script_layouts(root: &Path, output: &Path, data: &Path) -> Result<ScriptLayouts, PlayError> {
     let tool = output.join("layouts-tool");
-    dotnet(&[
-        root.join("csharp/Disunity.Layouts/Disunity.Layouts.csproj")
-            .as_os_str(),
-        "-o".as_ref(),
-        tool.as_os_str(),
-    ])?;
+    crate::startup::measure("layout_build", || {
+        dotnet(&[
+            root.join("csharp/Disunity.Layouts/Disunity.Layouts.csproj")
+                .as_os_str(),
+            "-o".as_ref(),
+            tool.as_os_str(),
+        ])
+    })?;
     let layouts_path = output.join("layouts.json");
+    crate::startup::measure("layout_run", || run_layouts(&tool, data, &layouts_path))
+}
+
+fn run_layouts(tool: &Path, data: &Path, layouts_path: &Path) -> Result<ScriptLayouts, PlayError> {
     let summary = run(Command::new(crate::prepare::dotnet_host())
         .arg(tool.join("Disunity.Layouts.dll"))
         .arg(data)
-        .arg(&layouts_path))?;
+        .arg(layouts_path))?;
     eprintln!("[player] script layouts: {}", summary.trim());
-    let json = std::fs::read_to_string(&layouts_path)
-        .map_err(|error| PlayError::Io(layouts_path.clone(), error))?;
+    let json = std::fs::read_to_string(layouts_path)
+        .map_err(|error| PlayError::Io(layouts_path.to_owned(), error))?;
     Ok(parse_script_layouts(&json)?)
 }
 
@@ -193,21 +242,36 @@ fn plan_build_scenes(
     output: &Path,
     requested_scene: &str,
     requested_plan: &[u8],
+    io: &PlanIo,
+    writes: &mut Duration,
 ) -> Result<Vec<serde_json::Value>, PlayError> {
     let paths = player_scene_paths(data)?;
     let mut plans = Vec::with_capacity(paths.len());
+    let mut timings = Vec::with_capacity(paths.len());
     for index in 0..paths.len() {
         let file = format!("level{index}");
         let planned = if file == requested_scene {
             Ok(requested_plan.to_vec())
         } else {
-            plan_player_scene(data, &file, layouts)
-                .map(|plan| serde_json::to_vec(&plan).expect("plans serialize"))
+            let started = Instant::now();
+            let plan = plan_player_scene_with_io(data, &file, layouts, io);
+            timings.push(format!(
+                "{file}={:.3}",
+                started.elapsed().as_secs_f64() * 1000.0
+            ));
+            plan.map(|plan| {
+                let started = Instant::now();
+                let bytes = serde_json::to_vec(&plan).expect("plans serialize");
+                *writes += started.elapsed();
+                bytes
+            })
         };
         plans.push(match planned {
             Ok(bytes) => {
                 let path = output.join(format!("scene-{index}.json"));
+                let started = Instant::now();
                 write(&path, &bytes)?;
+                *writes += started.elapsed();
                 Ok(path)
             }
             Err(error) => {
@@ -216,7 +280,11 @@ fn plan_build_scenes(
             }
         });
     }
-    eprintln!("[player] planned {} build scenes", paths.len());
+    eprintln!(
+        "[player] planned {} build scenes (additional plans in ms: {})",
+        paths.len(),
+        timings.join(" ")
+    );
     Ok(scene_entries(&paths, &plans))
 }
 

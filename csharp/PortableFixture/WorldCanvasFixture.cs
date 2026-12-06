@@ -53,7 +53,8 @@ internal sealed class WorldCanvasFixture : MonoBehaviour
         writer.SetVector("_ClipRect", new Vector4(-1, -1, 1, 1));
         Color32 transparent = new(255, 255, 255, 0);
         writer.mainTexture = Image(transparent);
-        Graphic(rect, WorldLayer, Quad(-0.97f, -0.62f, -0.125f, -0.2f, 2), writer,
+        // Keep the two stencil probes away from the midpoint where the alpha texels meet.
+        Graphic(rect, WorldLayer, Quad(-0.97f, -0.62f, 0, -0.2f, 2), writer,
             Image(new Color32(255, 255, 255, 255), transparent));
     }
 

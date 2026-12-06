@@ -531,6 +531,10 @@ pub struct PlayerGpu {
 }
 
 impl PlayerGpu {
+    pub(crate) fn startup_shader_times(&self) -> [std::time::Duration; 3] {
+        self.offscreen.borrow().startup_shader_times()
+    }
+
     /// Bytes of GPU storage the runtime may hold.
     #[must_use]
     pub fn storage_budget(&self) -> u64 {

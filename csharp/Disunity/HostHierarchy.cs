@@ -12,10 +12,17 @@ public static partial class DisunityHost
 
     internal static unsafe ulong ParentHandle(GameObject value)
     {
-        ulong handle;
-        ThrowIfError(NativeBindings.disunity_transform_get_parent(WorldHandle, value.NativeHandle, &handle));
-        return handle;
+        var objectHandle = value.NativeHandle;
+        var stamp = PresentationReadCache.Current(PresentationRevisionMask.Hierarchy);
+        if (value.ParentObservation.TryRead(stamp, out var handle)) return handle;
+#if DEBUG
+        Transform.OnNativeParentQuery?.Invoke();
+#endif
+        PresentationReadInstrumentation.Record(PresentationReadKind.Parent);
+        ThrowIfError(NativeBindings.disunity_transform_get_parent(WorldHandle, objectHandle, &handle));
+        return value.ParentObservation.Store(stamp, handle);
     }
+
 
     /// <summary>The live objects whose parent is <paramref name="parent"/> (0 for the roots), in sibling order.</summary>
     internal static List<GameObject> ChildrenOf(ulong parent) => parent == 0 ? Roots() : ChildrenBelow(parent);
@@ -30,10 +37,15 @@ public static partial class DisunityHost
     {
         var children = new List<GameObject>();
         if (!TrackedByHandle.TryGetValue(parent, out var owner) || owner.IsDestroyed) return children;
-        foreach (var handle in NativeChildren(parent))
-            if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) children.Add(child);
+        children.AddRange(UnorderedChildren(owner));
         children.Sort((first, second) => first.SiblingKey.CompareTo(second.SiblingKey));
         return children;
+    }
+
+    internal static IEnumerable<GameObject> UnorderedChildren(GameObject owner)
+    {
+        foreach (var handle in NativeChildren(owner.RawHandle))
+            if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) yield return child;
     }
 
     private static unsafe ulong[] NativeChildren(ulong parent)

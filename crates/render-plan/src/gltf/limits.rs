@@ -21,6 +21,8 @@ pub struct GltfLimits {
     pub max_json_bytes: usize,
     /// Nested JSON containers including the root (64, at most 127).
     pub max_json_depth: usize,
+    /// Total JSON values plus array entries and object members (4,000,000).
+    pub max_json_items: usize,
     /// Top-level node records (100,000).
     pub max_nodes: usize,
     /// Top-level mesh records (50,000).
@@ -61,6 +63,7 @@ impl Default for GltfLimits {
             max_image_scratch_bytes: 256 * 1024 * 1024,
             max_json_bytes: 32 * 1024 * 1024,
             max_json_depth: 64,
+            max_json_items: 4_000_000,
             max_nodes: 100_000,
             max_meshes: 50_000,
             max_primitives: 100_000,
@@ -153,7 +156,7 @@ impl GeometryBudget {
     }
 }
 
-pub(super) fn reserve<T>(
+fn reserve<T>(
     buffer: &mut Vec<T>,
     additional: usize,
     resource: &'static str,
@@ -163,6 +166,7 @@ pub(super) fn reserve<T>(
     buffer
         .len()
         .checked_add(additional)
+        .filter(|&len| len <= limit)
         .and_then(|len| len.checked_mul(std::mem::size_of::<T>()))
         .filter(|&bytes| isize::try_from(bytes).is_ok())
         .ok_or_else(error)?;

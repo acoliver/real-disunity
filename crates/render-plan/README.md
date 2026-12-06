@@ -265,7 +265,9 @@ rejects GPU dependencies anywhere in this crate's transitive closure.
 The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers the node, mesh, material and texture tables to the caller.
-`GltfLimits` sets independent ceilings for encoded input, JSON bytes and nesting depth, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
+`GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
+The JSON preflight counts each value, array entry and object member, including ignored extras and extensions.
+Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget.
 The loader validates PNG pixel chunk order, palette and transparency metadata, and CRCs before passing those chunks to the decoder.
 Indexed pixels outside the supplied palette decode as opaque black.

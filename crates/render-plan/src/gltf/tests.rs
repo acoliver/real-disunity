@@ -4,6 +4,8 @@ use super::*;
 
 mod hardening;
 mod image_budgets;
+mod json_limits;
+mod png_chunks;
 mod stock_and_tangents;
 
 fn triangle_glb() -> Vec<u8> {

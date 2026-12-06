@@ -101,7 +101,7 @@ pub(super) fn scenes(
     limits: GltfLimits,
 ) -> Result<Vec<GltfScene>, GltfError> {
     let budget = Budget::new("scenes", limits.max_scenes);
-    let root_budget = Budget::new("scene roots", limits.max_nodes);
+    let root_budget = Budget::new("scene roots", nodes.len());
     let mut seen = root_budget.capacity(nodes.len())?;
     seen.resize(nodes.len(), None);
     let scenes = &document.as_json().scenes;

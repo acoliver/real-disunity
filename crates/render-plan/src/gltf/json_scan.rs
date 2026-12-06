@@ -28,6 +28,11 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
         depth_limit: limits.max_json_depth.min(127),
         tables: tables(limits),
         primitives: Budget::new("primitives", limits.max_primitives),
+        items: Budget::new("JSON items", limits.max_json_items),
+        node_limit: limits.max_nodes,
+        nodes: 0,
+        scene_roots: 0,
+        children: 0,
     };
     scan.whitespace();
     if scan.bytes.first() != Some(&b'{') {
@@ -38,7 +43,9 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
     if !scan.bytes.is_empty() {
         return Err(syntax());
     }
-    Ok(())
+    // A document can write scenes before nodes. Neither pass needs to allocate the lists.
+    check_limit("scene roots", scan.scene_roots, scan.nodes)?;
+    check_limit("node children", scan.children, scan.nodes)
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +54,10 @@ enum Context {
     Table(&'static str, usize),
     Mesh,
     Primitives,
+    Scene,
+    Node,
+    SceneRoots,
+    Children,
     Other,
 }
 
@@ -55,6 +66,11 @@ struct Scan<'a> {
     depth_limit: usize,
     tables: [(&'static str, usize); 13],
     primitives: Budget,
+    items: Budget,
+    node_limit: usize,
+    nodes: usize,
+    scene_roots: usize,
+    children: usize,
 }
 
 fn syntax() -> GltfError {
@@ -95,6 +111,7 @@ impl<'a> Scan<'a> {
 
     fn value(&mut self, context: Context, parent_depth: usize) -> Result<(), GltfError> {
         self.whitespace();
+        self.items.charge(1)?;
         let depth = parent_depth + 1;
         match self.bytes.first() {
             Some(b'{') => {
@@ -134,7 +151,12 @@ impl<'a> Scan<'a> {
             if !self.take(b':') {
                 return Err(syntax());
             }
-            let child = self.field(context, key)?;
+            self.items.charge(1)?;
+            let child = self.field(context, key);
+            if matches!(child, Context::Table("nodes", _)) {
+                // serde_json keeps the last occurrence of a field.
+                self.nodes = 0;
+            }
             self.value(child, depth)?;
             if self.take(b'}') {
                 return Ok(());
@@ -145,35 +167,28 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn field(&self, context: Context, key: &[u8]) -> Result<Context, GltfError> {
-        if !matches!(context, Context::Root | Context::Mesh) {
-            return Ok(Context::Other);
+    fn field(&self, context: Context, key: &[u8]) -> Context {
+        if !matches!(
+            context,
+            Context::Root | Context::Mesh | Context::Scene | Context::Node
+        ) {
+            return Context::Other;
         }
-        // No relevant ASCII key can be longer than this even when fully escaped.
-        if key.len() > 2 + 6 * "bufferViews".len() {
-            return Ok(Context::Other);
-        }
-        let key: std::borrow::Cow<'_, str> = if key.contains(&b'\\') {
-            serde_json::from_slice::<String>(key)
-                .map_err(gltf::Error::Deserialize)?
-                .into()
-        } else {
-            std::str::from_utf8(key.get(1..key.len() - 1).ok_or_else(syntax)?)
-                .map_err(|_| syntax())?
-                .into()
+        let mut ascii = [0; "bufferViews".len()];
+        let Some(key) = field_name(key, &mut ascii) else {
+            return Context::Other;
         };
-        if matches!(context, Context::Mesh) {
-            return Ok(if key == "primitives" {
-                Context::Primitives
-            } else {
-                Context::Other
-            });
+        match (context, key) {
+            (Context::Root, key) => self
+                .tables
+                .iter()
+                .find(|&&(name, _)| name.as_bytes() == key)
+                .map_or(Context::Other, |&(name, limit)| Context::Table(name, limit)),
+            (Context::Mesh, b"primitives") => Context::Primitives,
+            (Context::Scene, b"nodes") => Context::SceneRoots,
+            (Context::Node, b"children") => Context::Children,
+            _ => Context::Other,
         }
-        Ok(self
-            .tables
-            .iter()
-            .find(|&&(name, _)| name == key)
-            .map_or(Context::Other, |&(name, limit)| Context::Table(name, limit)))
     }
 
     fn array(&mut self, context: Context, depth: usize) -> Result<(), GltfError> {
@@ -184,16 +199,8 @@ impl<'a> Scan<'a> {
         let mut count = 0;
         loop {
             count += 1;
-            match context {
-                Context::Table(name, limit) => check_limit(name, count, limit)?,
-                Context::Primitives => self.primitives.charge(1)?,
-                _ => {}
-            }
-            let child = if matches!(context, Context::Table("meshes", _)) {
-                Context::Mesh
-            } else {
-                Context::Other
-            };
+            self.items.charge(1)?;
+            let child = self.array_entry(context, count)?;
             self.value(child, depth)?;
             if self.take(b']') {
                 return Ok(());
@@ -203,4 +210,63 @@ impl<'a> Scan<'a> {
             }
         }
     }
+
+    fn array_entry(&mut self, context: Context, count: usize) -> Result<Context, GltfError> {
+        let child = match context {
+            Context::Table(name, limit) => {
+                check_limit(name, count, limit)?;
+                match name {
+                    "nodes" => {
+                        self.nodes = count;
+                        Context::Node
+                    }
+                    "meshes" => Context::Mesh,
+                    "scenes" => Context::Scene,
+                    _ => Context::Other,
+                }
+            }
+            Context::SceneRoots => {
+                check_limit("scene roots", count, self.node_limit)?;
+                self.scene_roots = self.scene_roots.max(count);
+                Context::Other
+            }
+            Context::Children => {
+                check_limit("node children", count, self.node_limit)?;
+                self.children = self.children.max(count);
+                Context::Other
+            }
+            Context::Primitives => {
+                self.primitives.charge(1)?;
+                Context::Other
+            }
+            _ => Context::Other,
+        };
+        Ok(child)
+    }
+}
+
+fn field_name<'a>(key: &'a [u8], ascii: &'a mut [u8]) -> Option<&'a [u8]> {
+    let mut key = key.strip_prefix(b"\"")?.strip_suffix(b"\"")?;
+    if !key.contains(&b'\\') {
+        return Some(key);
+    }
+    // Only ASCII identifiers affect the preflight. Their only possible escapes are \u00XX.
+    for (index, byte) in ascii.iter_mut().enumerate() {
+        if key.is_empty() {
+            return ascii.get(..index);
+        }
+        if let Some(escaped) = key.strip_prefix(b"\\u00") {
+            let (hex, tail) = escaped.split_first_chunk::<2>()?;
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            *byte = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
+            key = tail;
+        } else {
+            let (head, tail) = key.split_first()?;
+            *byte = *head;
+            key = tail;
+        }
+    }
+    key.is_empty().then_some(ascii)
 }

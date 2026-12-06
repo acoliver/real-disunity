@@ -56,6 +56,7 @@ fn started_with_lighting(
         capture_frames: BTreeSet::new(),
         capture_files: Vec::new(),
         keys: Vec::new(),
+        pointer_events: Vec::new(),
     });
     let (lighting, shadows) = SceneLighting::start(lights, options.camera).unwrap();
     options.shadows = shadows;

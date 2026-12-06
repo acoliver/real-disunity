@@ -7,7 +7,7 @@
 //! renderer that is drawable when the snapshot is taken but was not when a record was made is in no
 //! set, so no record draws it.
 //!
-//! A set holds the mesh and skinned renderers that are enabled, not forced off, have a drawn mesh and
+//! A set holds drawable renderers that
 //! sit on an object active in the hierarchy, on a layer the camera's culling mask admits. Consecutive records
 //! of one mask share a set while nothing that decides drawability changes; `drawable_epoch` counts
 //! those changes.
@@ -18,8 +18,6 @@
 
 use std::collections::BTreeMap;
 
-use glam::Mat4;
-
 use super::OffscreenWork;
 #[cfg(feature = "ui")]
 use crate::ui::{
@@ -28,7 +26,6 @@ use crate::ui::{
 };
 use crate::{
     ComponentDesc, ComponentHandle, MeshFilter, MeshRenderer, ObjectHandle, RendererKind, World,
-    WorldError,
 };
 
 /// What a component contributes to a renderer being drawable. A component that contributes
@@ -39,11 +36,15 @@ pub(crate) enum DrawInput {
     ShownRenderer,
     /// A skinned mesh renderer that is enabled, not forced off and names a drawn mesh.
     ShownSkinned,
+    ShownSprite,
     /// A mesh filter that has a drawn mesh. Which mesh it is does not matter to a set: the mesh
     /// is read when the snapshot is taken.
     MeshedFilter,
     #[cfg(feature = "ui")]
-    Canvas { world_space: bool, enabled: bool },
+    Canvas {
+        world_space: bool,
+        enabled: bool,
+    },
     #[cfg(feature = "ui")]
     CanvasGroup {
         alpha_bits: u32,
@@ -81,6 +82,7 @@ impl ComponentDesc {
                 RendererKind::Skinned => renderer.own_mesh().map(|_| DrawInput::ShownSkinned),
                 RendererKind::Particle => None,
             },
+            Self::Sprite(renderer) if renderer.shows_in_lists() => Some(DrawInput::ShownSprite),
             Self::MeshFilter(filter) => filter_draws(filter).map(|_| DrawInput::MeshedFilter),
             #[cfg(feature = "ui")]
             Self::RectTransform(_) => Some(DrawInput::RectTransform),
@@ -227,7 +229,7 @@ impl World {
         set
     }
 
-    /// The mesh and canvas renderers that draw now on a layer `mask` admits.
+    /// The renderers that draw now on a layer `mask` admits.
     fn drawable_renderers(&self, mask: u32) -> Vec<ComponentHandle> {
         let mut drawn = Vec::new();
         #[cfg(feature = "ui")]
@@ -237,6 +239,13 @@ impl World {
             match &component.desc {
                 ComponentDesc::MeshRenderer(renderer)
                     if self.admits(mask, object) && self.drawn_mesh(object, renderer).is_some() =>
+                {
+                    drawn.push(component.handle);
+                }
+                ComponentDesc::Sprite(renderer)
+                    if renderer.shows_in_lists()
+                        && !self.lifetime.components.contains(&component.handle)
+                        && self.admits(mask, object) =>
                 {
                     drawn.push(component.handle);
                 }
@@ -294,28 +303,6 @@ impl World {
             RendererKind::Skinned => renderer.own_mesh(),
             RendererKind::Particle => None,
         }
-    }
-
-    /// The matrix that places the mesh of `renderer` on `object`. A mesh renderer's mesh is in its
-    /// own object's space. A skinned renderer is drawn in its bind pose, where every bone's matrix
-    /// times its bind pose is the matrix the mesh was bound at, so the root bone's matrix times the
-    /// root bone's bind pose places it. `None` when the skin names no root bone or the root bone is
-    /// gone: the skin then does not say where the mesh goes, and the renderer is left out.
-    ///
-    /// # Errors
-    /// Fails when the world cannot describe the object of a mesh renderer.
-    pub(crate) fn renderer_placement(
-        &self,
-        object: ObjectHandle,
-        renderer: &MeshRenderer,
-    ) -> Result<Option<Mat4>, WorldError> {
-        if renderer.kind != RendererKind::Skinned {
-            return self.presented_matrix(object).map(Some);
-        }
-        Ok(renderer.skin.root.and_then(|root| {
-            let bone = self.presented_matrix(root.bone).ok()?;
-            Some(bone * Mat4::from_cols_array(&root.bind_pose))
-        }))
     }
 
     /// The drawn mesh of the object's mesh filter, when it has one with a mesh.

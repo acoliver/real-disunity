@@ -10,8 +10,9 @@ namespace Disunity.Hosting;
 /// Why an assembly with sites or job registration code could not be rewritten (Cecil needs a type that no assembly in
 /// the search directory defines), or null.
 /// </param>
+/// <param name="CompressionReadSites">How many synchronous stream reads were redirected.</param>
 /// <param name="SelfAccess">Whether the image also names its own assembly in an <c>IgnoresAccessChecksTo</c> attribute (<see cref="Disunity.Hosting.SelfAccess"/>).</param>
-public sealed record CallbackRewrite(byte[]? Image, int Sites, string? Failure = null, bool SelfAccess = false);
+public sealed record CallbackRewrite(byte[]? Image, int Sites, string? Failure = null, bool SelfAccess = false, int CompressionReadSites = 0);
 
 /// <summary>
 /// Rewrites a game assembly so the delegates it makes for static methods marked <c>MonoPInvokeCallback</c> are
@@ -20,7 +21,8 @@ public sealed record CallbackRewrite(byte[]? Image, int Sites, string? Failure =
 /// namespace. A site is <c>ldnull; ldftn M; newobj D::.ctor(object, native int)</c> with a static, marked <c>M</c>
 /// defined in the same assembly; the <c>newobj</c> becomes <c>call NativeCallbacks.Keep&lt;D&gt;(object, native int)</c>,
 /// which takes the same operands and leaves the same delegate on the stack. An assembly that holds job registration
-/// code also gets <see cref="SelfAccess"/>, in the same image.
+/// code also gets <see cref="SelfAccess"/>. Synchronous stream reads are redirected to
+/// <see cref="CompressionReads"/> in the same image.
 /// </summary>
 public static class PlayerCallbackRewriter
 {
@@ -34,12 +36,14 @@ public static class PlayerCallbackRewriter
     /// assembly can need the definition of a type it references, such as the enum type of a parameter default, so
     /// <paramref name="searchDirectory"/> (the directory the assembly came from) is searched for the assemblies that
     /// define them. An assembly whose types cannot be found is left unchanged, with the reason in
-    /// <see cref="CallbackRewrite.Failure"/>.
+    /// <see cref="CallbackRewrite.Failure"/> for callback and self-access edits. A compression read that cannot be
+    /// rewritten throws and identifies the affected caller.
     /// </summary>
     public static CallbackRewrite Rewrite(byte[] image, string? searchDirectory = null)
     {
         using var resolver = new DefaultAssemblyResolver();
         if (searchDirectory is not null) resolver.AddSearchDirectory(searchDirectory);
+        resolver.AddSearchDirectory(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory());
         ModuleDefinition module;
         try
         {
@@ -53,15 +57,22 @@ public static class PlayerCallbackRewriter
         {
             if (!module.Attributes.HasFlag(ModuleAttributes.ILOnly)) return Unchanged;
             var sites = Sites(module).ToList();
+            var reads = CompressionReadRewriter.FindSites(module);
             var selfAccess = SelfAccess.IsNeeded(module);
-            if (sites.Count == 0 && !selfAccess) return Unchanged;
+            if (sites.Count == 0 && reads.Count == 0 && !selfAccess) return Unchanged;
+            CompressionReadRewriter.ReplaceSites(reads);
             if (sites.Count > 0) ReplaceSites(module, sites);
             if (selfAccess) SelfAccess.Grant(module);
             try
             {
                 using var output = new MemoryStream();
                 module.Write(output);
-                return new CallbackRewrite(output.ToArray(), sites.Count, SelfAccess: selfAccess);
+                return new CallbackRewrite(output.ToArray(), sites.Count, SelfAccess: selfAccess, CompressionReadSites: reads.Count);
+            }
+            catch (Exception error) when (reads.Count > 0)
+            {
+                var methods = string.Join("; ", reads.Select(site => site.Caller.FullName).Distinct());
+                throw new InvalidOperationException($"could not write compression Read edits in {module.Assembly.Name.Name} ({methods}): {error.Message}", error);
             }
             catch (Exception error) when (error is ResolutionException or AssemblyResolutionException)
             {

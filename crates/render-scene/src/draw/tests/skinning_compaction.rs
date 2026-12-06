@@ -1,7 +1,7 @@
 //! A compacted view gathers the skin descriptors with the instance records.
 //!
 //! Three placements of one ribbon share a batch and differ only in pose. A pose switch leaves the
-//! 80-byte placement record unchanged, so these frames only come out right when the descriptor
+//! packed placement record unchanged, so these frames only come out right when the descriptor
 //! stream is uploaded and gathered on its own.
 use super::compaction::Rig;
 use super::skinning::{ribbon, shifted, skeleton};

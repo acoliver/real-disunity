@@ -1,5 +1,6 @@
 use super::*;
-use crate::{DecalUpdate, RetainedHost, RetainedUpdate};
+use crate::{DecalUpdate, RetainedHost, RetainedUpdate, ViewerError};
+use worldrunner_render_scene::{draw::DrawError, frame::FrameError};
 
 fn source_with_normal_controls() -> RenderScene {
     use worldrunner_render_plan::{SceneNormalEncoding, SceneNormalY};
@@ -121,12 +122,21 @@ fn source_with_materials() -> RenderScene {
         mips: 1,
         bytes: vec![255, 0, 0, 255].into(),
     });
+    textures.push(SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Srgb,
+        width: 4,
+        height: 1,
+        mips: 1,
+        bytes: vec![255; 16].into(),
+    });
     let mut materials = base.resources().materials().to_vec();
     materials.extend([
         material(0, Some(TextureHandle::from_raw(0)), None),
         material(0, None, Some(TextureHandle::from_raw(0))),
         material(1, None, None),
         material(2, None, None),
+        material(3, None, None),
     ]);
     base.with_resources(
         SceneResources::new(textures, materials).unwrap(),
@@ -136,20 +146,46 @@ fn source_with_materials() -> RenderScene {
     .unwrap()
 }
 
+fn assert_third_shape_rejected(scene: &RenderScene) {
+    let mut host = RetainedHost::new(scene.clone(), crate::tests::options()).unwrap();
+    host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
+        id: 10,
+        decal: decal(3),
+    }))
+    .unwrap();
+    let two_shapes = host.scene().clone();
+    assert!(matches!(
+        host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
+            id: 11,
+            decal: decal(5),
+        })),
+        Err(ViewerError::Draw(DrawError::Frame(
+            FrameError::UnsupportedEffect("decal channel exceeds two texture shapes")
+        )))
+    ));
+    assert_eq!(host.scene(), &two_shapes);
+    assert_eq!(host.accepted_generation(), 1);
+    assert_eq!(host.preparations_in_flight(), 1);
+    assert_eq!(host.readiness.queue.len(), 1);
+}
+
 #[test]
 fn unsupported_maps_and_incompatible_arrays_reject_before_acceptance_then_valid_edit_publishes() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
     let scene = source_with_materials().with_decals(vec![decal(0)]).unwrap();
+    assert_third_shape_rejected(&scene);
     let mut host = RetainedHost::new(scene.clone(), crate::tests::options()).unwrap();
-    for material in [1, 2, 3] {
-        assert!(
+    for material in [1, 2] {
+        assert!(matches!(
             host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
                 id: 10,
                 decal: decal(material)
-            }))
-            .is_err()
-        );
+            })),
+            Err(ViewerError::Draw(DrawError::Frame(
+                FrameError::UnsupportedEffect("unsupported decal channel format")
+            )))
+        ));
         assert_eq!(host.scene(), &scene);
         assert_eq!(host.accepted_generation(), 0);
         assert_eq!(host.preparations_in_flight(), 0);

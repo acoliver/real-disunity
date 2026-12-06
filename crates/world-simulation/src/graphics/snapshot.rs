@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
+use super::draw_placement::DrawPlacement;
 use super::render_sets::index_of;
 use super::{
     CameraBuffers, ComputeBufferId, ComputeShaderId, Environment, GlobalShaderState, MaterialId,
@@ -24,8 +25,6 @@ use super::{
     WorldComputeShader, WorldMaterial, WorldRenderTexture, WorldShader,
 };
 use crate::presentation::{Camera, LightSettings};
-#[cfg(feature = "ui")]
-use crate::ui::world_graphics::WorldGraphics;
 use crate::{ComponentDesc, ComponentHandle, MeshRenderer, World, WorldError};
 
 /// A camera a record names: its settings and its object's pose in the world, column-major.
@@ -45,15 +44,23 @@ pub struct WorldLight {
     pub world_matrix: [f32; 16],
 }
 
+/// The colour space of generated vertex RGB and its tint. Alpha is always linear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GeneratedColour {
+    CanvasGamma,
+    Linear,
+}
+
 /// The source of indexed geometry for an authored camera renderer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RendererMesh {
     Asset(u64),
-    Canvas {
+    Generated {
         component: ComponentHandle,
         geometry: Arc<super::UiGeometry>,
         tint: [f32; 4],
-        /// World origin of the canvas that supplies this leaf’s sorting layer and order.
+        colour: GeneratedColour,
+        /// World origin used to sort the draw: the sprite pivot or the sorting canvas.
         sort_origin: [f32; 3],
     },
 }
@@ -361,8 +368,7 @@ struct RendererViews {
     /// The skinned renderers of the sets that have no placement, so no view.
     unplaced: BTreeSet<ComponentHandle>,
     unsupported_clips: u32,
-    #[cfg(feature = "ui")]
-    canvas: WorldGraphics,
+    placement: DrawPlacement,
 }
 
 /// The renderers of the `captured` sets, each listed once, and the sets as indices into them. A
@@ -370,7 +376,7 @@ struct RendererViews {
 /// so is a skinned renderer with no placement, which is noted in `unplaced`. The renderer is read
 /// as it is now: the set fixes which renderers draw, and the view says what they draw.
 fn renderer_views(
-    world: &World,
+    world: &mut World,
     captured: &[Vec<ComponentHandle>],
 ) -> Result<RendererViews, WorldError> {
     let mut listing = RendererViews {
@@ -378,8 +384,7 @@ fn renderer_views(
         sets: Vec::with_capacity(captured.len()),
         unplaced: BTreeSet::new(),
         unsupported_clips: 0,
-        #[cfg(feature = "ui")]
-        canvas: WorldGraphics::default(),
+        placement: DrawPlacement::new(),
     };
     let mut index = BTreeMap::new();
     for set in captured {
@@ -391,7 +396,7 @@ fn renderer_views(
 
 /// The indices in `listing.views` of the renderers of `set`, listing those that it lacks.
 fn set_indices(
-    world: &World,
+    world: &mut World,
     set: &[ComponentHandle],
     listing: &mut RendererViews,
     index: &mut BTreeMap<ComponentHandle, Option<u32>>,
@@ -417,7 +422,7 @@ fn set_indices(
 impl RendererViews {
     fn read_view(
         &mut self,
-        world: &World,
+        world: &mut World,
         handle: ComponentHandle,
     ) -> Result<Option<RendererView>, WorldError> {
         let Ok(component) = world.component(handle) else {
@@ -428,7 +433,8 @@ impl RendererViews {
                 let Some(mesh) = world.renderer_mesh(component.object, renderer) else {
                     return Ok(None);
                 };
-                let Some(placement) = world.renderer_placement(component.object, renderer)? else {
+                let Some(placement) = self.placement.mesh(world, component.object, renderer)?
+                else {
                     self.unplaced.insert(handle);
                     return Ok(None);
                 };
@@ -440,9 +446,20 @@ impl RendererViews {
                     world,
                 )))
             }
+            ComponentDesc::Sprite(renderer) => {
+                if world.lifetime.components.contains(&handle)
+                    || renderer.authored_sprite().is_none()
+                {
+                    return Ok(None);
+                }
+                let placement = self.placement.object(world, component.object)?;
+                let layer = world.object_layer(component.object)?;
+                let renderer = renderer.clone();
+                super::sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
+            }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {
-                match self.canvas.view(world, component, renderer) {
+                match self.placement.canvas.view(world, component, renderer) {
                     Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
                         self.unsupported_clips += 1;
                         Ok(None)

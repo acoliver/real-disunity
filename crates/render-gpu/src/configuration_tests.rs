@@ -328,12 +328,12 @@ fn a_reservation_reports_the_descriptor_bytes_it_holds() {
     .unwrap();
     let mut arena = AllocationSet::default();
     arena.shared_buffer("arena", 512, 1);
-    let reservation = config.reserve::<()>(&device.limits(), arena).unwrap();
+    let reservation = config.reserve::<()>(&device.limits(), arena, None).unwrap();
     assert_eq!(reservation.bytes(&device.limits()), Ok(512));
     let mut large = AllocationSet::default();
     large.buffer("too large", 1024, 1);
     assert!(matches!(
-        config.reserve::<()>(&device.limits(), large),
+        config.reserve::<()>(&device.limits(), large, None),
         Err(ConfigurationError::Budget { .. })
     ));
 }

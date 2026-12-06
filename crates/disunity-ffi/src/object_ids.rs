@@ -1,13 +1,15 @@
 //! The ABI identities of a session's objects, findable by identity and by native object.
 
-use std::collections::{BTreeMap, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use worldrunner_world_simulation::ObjectHandle;
 
 /// Maps encoded ABI identities to native objects and back, so neither direction scans the session.
 #[derive(Debug, Default)]
 pub(crate) struct ObjectIds {
-    by_id: BTreeMap<u64, ObjectHandle>,
-    by_object: HashMap<ObjectHandle, u64>,
+    by_id: FxHashMap<u64, ObjectHandle>,
+    ordered_ids: BTreeSet<u64>,
+    by_object: FxHashMap<ObjectHandle, u64>,
     /// The world's removed object count when the identities were last checked.
     checked_at: u64,
 }
@@ -23,6 +25,7 @@ impl ObjectIds {
     }
 
     pub(crate) fn insert(&mut self, id: u64, object: ObjectHandle) {
+        self.ordered_ids.insert(id);
         if let Some(previous) = self.by_id.insert(id, object) {
             self.by_object.remove(&previous);
         }
@@ -31,6 +34,7 @@ impl ObjectIds {
 
     pub(crate) fn remove(&mut self, id: &u64) -> Option<ObjectHandle> {
         let object = self.by_id.remove(id)?;
+        self.ordered_ids.remove(id);
         self.by_object.remove(&object);
         Some(object)
     }
@@ -48,17 +52,21 @@ impl ObjectIds {
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&u64, &ObjectHandle) -> bool) {
         let by_object = &mut self.by_object;
+        let ordered_ids = &mut self.ordered_ids;
         self.by_id.retain(|id, object| {
             let kept = keep(id, object);
             if !kept {
                 by_object.remove(object);
+                ordered_ids.remove(id);
             }
             kept
         });
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&u64, &ObjectHandle)> {
-        self.by_id.iter()
+        self.ordered_ids
+            .iter()
+            .map(|id| (id, self.by_id.get(id).unwrap()))
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -116,5 +124,20 @@ mod tests {
         frame(&mut world);
         ids.prune(&world);
         assert_eq!(ids.get(&4), None);
+    }
+
+    #[test]
+    fn iteration_is_sorted_by_encoded_id() {
+        let mut world = World::new(WorldSettings::default()).unwrap();
+        let handles = [(); 3].map(|()| world.create_object(ObjectDesc::default()).unwrap());
+        let mut ids = ObjectIds::default();
+        ids.insert(30, handles[0]);
+        ids.insert(10, handles[1]);
+        ids.insert(20, handles[2]);
+
+        assert_eq!(
+            ids.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            [10, 20, 30]
+        );
     }
 }

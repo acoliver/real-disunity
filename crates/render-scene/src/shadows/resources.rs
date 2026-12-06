@@ -4,7 +4,7 @@ mod card_rejection_test_support;
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
-use crate::geometry::{instance_attributes, vertex_attributes};
+use crate::geometry::{draw_instance_attributes, vertex_attributes};
 #[cfg(test)]
 use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;

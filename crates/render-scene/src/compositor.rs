@@ -67,7 +67,7 @@ mod water_draws;
 pub use crate::scene_metadata::receiver::ReceiverGradientReservation;
 pub use configuration::ConfiguredFrameRenderer;
 pub use configuration::FrameEncoding;
-pub use configuration::RendererConfiguration;
+pub use configuration::{EnvironmentBindings, RendererConfiguration, SceneFrameConfiguration};
 pub use game::BRDF_TABLE_SAMPLES;
 pub use game::BRDF_TABLE_SIZE;
 pub use game::CascadeSelection;

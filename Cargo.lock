@@ -4920,6 +4920,7 @@ version = "0.1.0"
 dependencies = [
  "csbindgen",
  "glam",
+ "rustc-hash 2.1.3",
  "serde_json",
  "worldrunner-camera",
  "worldrunner-world-simulation",
@@ -5240,6 +5241,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "glam",
+ "rustc-hash 2.1.3",
  "thiserror 2.0.21",
  "ttf-parser",
  "worldrunner-camera",

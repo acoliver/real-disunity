@@ -758,13 +758,15 @@ The walk is the one `unity-import`'s `player_variants` does (this crate does not
   No match is `ResolveError::NoPass`, never another pass.
   `OffscreenOperations` reports what the camera draws did: `camera_draws()` lists each camera render with the draws it recorded and the ones left out for want of a pass, `unmatched_passes()` counts the left-out draws by the tag values the shader's passes have against the ones selected, and `partial_mip_reads_by_pass()` counts the reads that bound only the levels written with the base level by texture property, levels and drawing pass.
 - **Keywords.** The material's keywords and the enabled global keywords are mapped to the shader's keyword indices by name.
-  `unity::variant::select_variant` then matches them exactly among the variants of the Vulkan platform.
+  The pass matches the resulting keyword set exactly against its Vulkan variants.
   A keyword the shader does not list cannot change a variant and is ignored.
   The keywords a pass's variants differ by are the ones those variants use (`declared_player_keywords`); the vertex program's keyword state mask is not consulted, because in the Unity 6 player it names stereo keywords that no variant uses, and declaring it would select the variant with no keywords for every draw of such a pass.
   A pass whose variants all take one keyword of an exclusive group, such as the terrain passes' `_MAIN_LIGHT_SHADOWS` and `_MAIN_LIGHT_SHADOWS_CASCADE`, has no variant for a draw that enables neither; that draw takes the group's first (lowest-indexed) keyword, which is the keyword of the last variant in each such list of 128 or more variants in the Old World player.
   No match is `ResolveError::NoVariant`.
   `tests/program/variant_state_mask.rs` covers a mask that names keywords the variants do not use and `tests/program/variant_required_group.rs` covers the required groups.
-- **Cache.** A prepared variant is cached by the content of its record (the SPIR-V, the entry points and the parameters), so two shaders or passes with the same variant share one program.
+- **Cache.** The first resolve of a pass indexes its Vulkan variant records by keyword set and computes its required groups.
+  If the variant and parameter lists cannot be paired, the pass keeps the parse error and reports it with the keywords of each resolve.
+  A prepared variant is cached by the content of its record (the SPIR-V, the entry points and the parameters), so two shaders or passes with the same variant share one program.
   Render pipelines are cached by program, state, target signature, vertex layout and bind group layouts.
 
 ### Property layers and samplers
@@ -813,9 +815,9 @@ A value outside the numbers the engine maps (0 to 7 for an operation, 0 to 8 for
 A `Clear` record's stencil value is not drawn; only the depth clear's reset to 0.
 
 A source texture takes the render table's codes and 106 (`Bc6hRgbUfloat`), the unsigned-float form of BC6H, which the player stores some of its maps in.
-A BC6H source is uploaded as its blocks (`create_texture_2d` takes whole 4x4 blocks of 16 bytes for a block-compressed format) and the draw samples decoded floats, so the device needs `TEXTURE_COMPRESSION_BC`; without it the upload is the named `ProgramError`.
+A BC6H source is uploaded as its blocks (whole 4x4 blocks of 16 bytes at each level) and the draw samples decoded floats, so the device needs `TEXTURE_COMPRESSION_BC`; without it the upload is the named `ProgramError`.
 A render texture may not be 106.
-A plain 2D source uploads its base level only.
+A plain 2D source uploads `SourceTexture::mips` tightly packed levels in order from the base level (`create_texture_2d_mips(label, size, mips, format, bytes)`) and samples them through a 2D view of the source format.
 An array, a cube and a volume upload every level they state in `SourceTexture::mips`: `SourceDimension::Cube` is a cube of six square faces in the order +X, -X, +Y, -Y, +Z, -Z, each followed by the rest of its mip chain (`create_texture_cube(label, edge, mips, format, bytes)`), which a draw samples through a cube view, and `SourceDimension::D3(depth)` is a 3D texture of `depth` slices whose `bytes` are its mip levels from the base level down, each holding its slices one after the other and as wide, as high and as deep as the base level shifted down, at least one texel (`create_texture_3d(label, [width, height, depth], mips, format, bytes)`), which a draw samples through a 3D view.
 A block-compressed format is not uploaded as a volume.
 A DXT1 or DXT5 array (codes 96, 97, 100 and 101) takes whole 4x4 blocks for each level, needs `TEXTURE_COMPRESSION_BC` as a 2D source does, and must have a base level of whole blocks.

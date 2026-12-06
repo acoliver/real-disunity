@@ -20,6 +20,8 @@ use super::{
     flush, identity_view, mesh_of, record, scene, shader, stored,
 };
 
+pub(super) mod keywords;
+
 const COLUMNS: usize = 4;
 
 /// The shader of the file `dots`: a visible block of four entries.

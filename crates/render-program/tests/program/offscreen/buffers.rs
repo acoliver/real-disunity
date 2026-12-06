@@ -216,6 +216,7 @@ pub(super) fn frame(
                 },
             },
             Record::Draws(Arc::new(DrawList {
+                camera_ui: None,
                 raster: DrawRaster::default(),
                 target: whole,
                 values: PropertyLayer::default(),

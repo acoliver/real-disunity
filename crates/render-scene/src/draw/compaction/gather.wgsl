@@ -5,7 +5,7 @@
 // record indices.
 
 // 32-bit words in one instance record; render-scene's INSTANCE_BYTES / 4.
-const RECORD_WORDS: u32 = 20u;
+const RECORD_WORDS: u32 = 24u;
 // 32-bit words in one skin descriptor; render-scene's SKIN_INSTANCE_BYTES / 4.
 const SKIN_WORDS: u32 = 4u;
 const LANES: u32 = 64u;

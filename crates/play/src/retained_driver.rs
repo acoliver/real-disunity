@@ -28,11 +28,11 @@ mod gpu_tests;
 #[path = "retained_legacy_text_tests.rs"]
 mod legacy_text_tests;
 #[cfg(test)]
+#[path = "retained_screen_tests.rs"]
+mod retained_screen_tests;
+#[cfg(test)]
 #[path = "screen_run_tests.rs"]
 pub(crate) mod screen_run_tests;
-#[cfg(test)]
-#[path = "retained_screen_tests.rs"]
-mod screen_tests;
 #[cfg(test)]
 #[path = "retained_ui_tests.rs"]
 pub(crate) mod ui_tests;
@@ -74,7 +74,7 @@ use crate::{
     scene_light::{CameraPublication, SceneLighting},
     scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
     scene_transform::orbit_limits,
-    window_script::{CaptureCheck, CheckedCapture, Turn, WindowScript},
+    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, Turn, WindowScript},
 };
 
 const LEFT_HANDED: ViewConvention = ViewConvention {
@@ -106,6 +106,7 @@ pub struct PlayerWindow {
     /// well, and the run fails when one of these files was not written.
     pub capture_files: Vec<(u64, PathBuf)>,
     pub keys: Vec<ScheduledKey>,
+    pub pointer_events: Vec<ScheduledPointer>,
 }
 
 impl PlayerWindow {
@@ -114,6 +115,8 @@ impl PlayerWindow {
     /// # Errors
     /// Fails naming the first capture frame that `max_frames` does not reach.
     pub fn validate(&self) -> Result<(), PlayError> {
+        crate::window_script::validate_pointer_events(&self.pointer_events, self.max_frames)
+            .map_err(PlayError::Invalid)?;
         match (self.max_frames, self.captured_frames().last()) {
             (Some(max), Some(frame)) if *frame >= max => Err(PlayError::Invalid(format!(
                 "screen frame {frame} is not among the {max} frames the run plays"
@@ -422,7 +425,7 @@ fn start_window(
     // Installed before the scene loads: a script may read a render texture back while it does.
     // The screen is the window's size from the start, so a script that draws into it while the
     // scene loads draws into a screen of that size.
-    gpu.install(&mut host)?;
+    gpu.install(&mut host, true)?;
     gpu.set_screen(Some(window.size));
     host.run_slice(&prepared.request)?;
     // The first frame's lights decide whether the viewer starts with shadows, which it cannot
@@ -627,6 +630,7 @@ impl PlayerRetainedDriver {
             return self.check_waiting();
         };
         self.resize_screen(viewer.size());
+        self.host.set_screen(self.size[0], self.size[1])?;
         self.script.advance(&mut self.host, &turn)?;
         let stand_ins = self
             .report_each_frame
@@ -638,20 +642,14 @@ impl PlayerRetainedDriver {
             self.gpu.report().print(Some(&before));
         }
         let check = shown?;
-        self.check_refusal(frame)?;
         self.capture(viewer, frame, check)
     }
 
-    /// Ends a run that writes frames at a frame whose work the GPU refused: what the player drew
-    /// after it is not the game's frame, and a capture of it would show the last good image as if
-    /// it were one.
+    /// A refused transaction cannot publish the viewer's screen or UI layers.
     fn check_refusal(&self, frame: u64) -> Result<(), PlayError> {
-        match self.gpu.take_refusal() {
-            Some(refusal) if self.writes_frames => {
-                Err(PlayError::Invalid(format!("frame {frame}: {refusal}")))
-            }
-            _ => Ok(()),
-        }
+        self.gpu.take_refusal().map_or(Ok(()), |refusal| {
+            Err(PlayError::Invalid(format!("frame {frame}: {refusal}")))
+        })
     }
 
     /// Fails when a capture has waited for longer than a run may stall.
@@ -713,15 +711,19 @@ impl PlayerRetainedDriver {
         let mut ui = self.host.ui_presentation()?;
         self.refresh(&objects, &ui)?;
         let screen = self.ui_screen();
-        self.ui.prepare(
-            &mut ui,
-            screen,
-            &self.sprites,
-            &self.player_textures,
-            |message| {
-                eprintln!("{message}");
-            },
-        );
+        self.ui
+            .prepare(
+                &mut ui,
+                screen,
+                &self.sprites,
+                &self.player_textures,
+                |message| {
+                    eprintln!("{message}");
+                },
+            )
+            .map_err(|error| {
+                PlayError::Invalid(format!("frame {frame}: frame refused: {error}"))
+            })?;
         // After the meshes are refreshed, as in a headless run, and before the frame's textures
         // and UI go to the viewer, so texels a readback filled this frame show this frame.
         let check = self.show_screen(viewer, frame)?;
@@ -779,7 +781,10 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
-        let check = self.screen_offer(frame)?.and_then(|offer| {
+        self.check_refusal(frame)?;
+        let offer = self.screen_offer(frame);
+        self.check_refusal(frame)?;
+        let check = offer?.and_then(|offer| {
             let receipt = viewer.offer_program_entries(offer.operations);
             (self.script.due_capture() == Some(frame)).then(|| {
                 capture_offer::check(

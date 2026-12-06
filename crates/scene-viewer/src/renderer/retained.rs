@@ -87,7 +87,8 @@ impl Objects {
                 RetainedUpdate::Ui(_) | RetainedUpdate::World(_) => {
                     unreachable!("UI and world updates publish through readiness")
                 }
-                RetainedUpdate::Resources { .. }
+                RetainedUpdate::ReplaceScene(_)
+                | RetainedUpdate::Resources { .. }
                 | RetainedUpdate::AppendResources(_)
                 | RetainedUpdate::ReplaceTexture { .. }
                 | RetainedUpdate::ReplaceMesh { .. }
@@ -336,7 +337,9 @@ pub(super) fn preflight_preparation(
     front: &crate::retained::readiness::Preparation,
 ) -> Result<(), ViewerError> {
     let effects = match &front.update {
-        crate::RetainedUpdate::Settings(effects) => Some(effects.as_ref()),
+        crate::retained::readiness::QueuedUpdate::Edit(crate::RetainedUpdate::Settings(
+            effects,
+        )) => Some(effects.as_ref()),
         _ => front.pick_scene.as_ref().and_then(|scene| scene.effects()),
     };
     if let Some(effects) = effects {

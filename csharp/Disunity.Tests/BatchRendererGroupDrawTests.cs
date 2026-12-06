@@ -104,6 +104,8 @@ internal static unsafe class BatchRendererGroupDrawTests
         {
             TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags();
             Console.WriteLine("PASS: a callback that emits two draw commands gives two batch draws with the visible indexes of each and the list's pass tags");
+            LateKeywordsReachTheNativeBatchDraw();
+            Console.WriteLine("PASS: material and global keywords enabled after BRG registration reach its native draw");
             ADrawRangeLayerReachesTheNativeRecord();
             Console.WriteLine("PASS: a draw range on layer 17 records layer 17 in native offscreen work");
             ACallbackThatEmitsNothingGivesNoDraw();
@@ -181,6 +183,42 @@ internal static unsafe class BatchRendererGroupDrawTests
             new[] { group.Line(0, "5,1,2", "UniversalForward,SRPDefaultUnlit"), group.Line(0, "7", "UniversalForward,SRPDefaultUnlit") }, drawn,
             "one batch draw for each command, in the callback's order");
         Expect.Equal(1, group.Emitter.Calls, "the callback ran once, for the cull");
+    }
+
+    private static void LateKeywordsReachTheNativeBatchDraw()
+    {
+        const string local = "BRG_VERTEX_COLOUR";
+        const string global = "BRG_QUALITY_LOW";
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [0];
+        var material = group.Materials[0];
+        var materialId = material.WorldLink.Id;
+        CommandWireReader.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward");
+        material.EnableKeyword(local);
+        Shader.EnableKeyword(global);
+        try
+        {
+            var buffer = new CommandBuffer();
+            buffer.DrawRendererList(list);
+            context.ExecuteCommandBuffer(buffer);
+            context.Submit();
+            buffer.Release();
+            var work = CommandWireReader.TakeOrdered();
+            var draw = Array.IndexOf(work, group.Line(0, "0", "UniversalForward"));
+            Expect.That(draw >= 0, "BRG draws the registered material by its live native handle");
+            Expect.That(WorldGraphicsTests.KeywordOn(WorldGraphics.ScopeMaterial, materialId, local), "late material keyword is enabled on the draw's native material");
+            var enable = Array.IndexOf(work, $"Keyword {global}=True");
+            Expect.That(enable >= 0 && enable < draw, "Shader.EnableKeyword precedes the native BRG draw");
+        }
+        finally
+        {
+            Shader.DisableKeyword(global);
+        }
     }
 
     private static void ADrawRangeLayerReachesTheNativeRecord()

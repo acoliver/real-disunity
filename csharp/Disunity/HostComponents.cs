@@ -18,6 +18,7 @@ public static partial class DisunityHost
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> joins or leaves the native components.</summary>
     internal static int NativeComponentVersion<TKind>() where TKind : Component => NativeComponents.VersionOfKind<TKind>();
 
+    internal static Camera? ResolveCanvasCamera(ulong handle) => handle == 0 ? null : (Camera)NativeComponents[handle];
     internal static Collider2D ResolveCollider(ulong handle) => (Collider2D)NativeComponents[handle];
     internal static unsafe T AttachComponent<T>(GameObject owner, T value) where T : Component
     {

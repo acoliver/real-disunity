@@ -6,7 +6,7 @@ fn source_preparation_cancellation_releases_only_pending_storage() {
     let limits = context.device().limits();
     let baseline = presentation.scheduler.resident_bytes(&limits).unwrap();
     let reservation = presentation
-        .prepare_scene(&context, &prepared(&source(128)))
+        .prepare_scene(&context, &prepared(&source(128)), None)
         .unwrap();
     let output = prepared(&source(128))
         .resident_allocations()
@@ -75,7 +75,7 @@ fn source_preparation_admission_preserves_presentation() {
     let generation = presentation.scheduler.generation();
     let color = presentation.targets.color.texture().clone();
     let _reservation = presentation
-        .prepare_scene(&context, &prepared(&source(4)))
+        .prepare_scene(&context, &prepared(&source(4)), None)
         .unwrap();
     assert_eq!(presentation.scheduler.generation(), generation);
     assert_eq!(presentation.targets.color.texture(), &color);
@@ -168,7 +168,7 @@ fn resident(
     presentation: &mut Presentation,
 ) -> worldrunner_render_scene::draw::SceneGpu {
     let reservation = presentation
-        .prepare_scene(context, &prepared(scene))
+        .prepare_scene(context, &prepared(scene), None)
         .unwrap();
     let pipelines = worldrunner_render_scene::renderer::ScenePipelines::new(
         context.device(),

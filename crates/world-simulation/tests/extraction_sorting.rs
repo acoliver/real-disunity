@@ -1,7 +1,7 @@
 use worldrunner_world_simulation::presentation::extraction::extract_world;
 use worldrunner_world_simulation::{
     ComponentDesc, ObjectDesc, World, WorldSettings,
-    presentation::{Sprite, SpriteRenderer},
+    presentation::{Sprite, SpritePlacement, SpriteRenderer},
 };
 #[test]
 fn sorting_is_layer_then_order_with_submission_ties_and_inactive_exclusion() {
@@ -29,6 +29,7 @@ fn sorting_is_layer_then_order_with_submission_ties_and_inactive_exclusion() {
                         identity: 0,
                         texture,
                         texture_size: [1, 1],
+                        placement: SpritePlacement::FullRect,
                         rect: [0., 0., 1., 1.],
                         pixels_per_unit: 1.,
                         pivot: [0.5, 0.5],
@@ -60,6 +61,7 @@ fn invalid_sprite_subrect_does_not_publish_a_component() {
                         identity: 0,
                         texture: 1,
                         texture_size: [2, 2],
+                        placement: SpritePlacement::FullRect,
                         rect: [1., 0., 2., 1.],
                         pixels_per_unit: 1.,
                         pivot: [0.5, 0.5]

@@ -139,7 +139,9 @@ fn supplier_capture_host(
     };
     RetainedHost::with_initial_content(options, move |identity| {
         assert!(!identity.adapter.name.is_empty());
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::renderer::retained_tests::source(),
             settings: Some(crate::FrameSettings {
                 shadows,

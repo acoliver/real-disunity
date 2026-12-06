@@ -1,0 +1,77 @@
+//! The synchronous prefix of a player frame, preserving possible camera UI placement.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use worldrunner_disunity_runtime::{DisunityHost, GpuFlush};
+
+use super::{GpuWorkReport, PlayerGpu};
+use crate::PlayError;
+use crate::offscreen::{FrameWork, OffscreenHost, UiBatch, UiProgress};
+
+impl PlayerGpu {
+    /// Registers the flush handler for the current and subsequent worlds. A retained caller
+    /// tracks list sites for final presentation; headless work only executes the host commands.
+    pub fn install(&self, host: &mut DisunityHost, retained: bool) -> Result<(), PlayError> {
+        let offscreen = Rc::clone(&self.offscreen);
+        let report = Rc::clone(&self.report);
+        let progress = Rc::clone(&self.flushed_ui);
+        host.set_gpu_flush(Box::new(move |flush| {
+            run(
+                flush,
+                &mut offscreen.borrow_mut(),
+                &mut report.borrow_mut(),
+                retained.then(|| progress.borrow_mut()).as_deref_mut(),
+            )
+        }))?;
+        Ok(())
+    }
+}
+
+fn run(
+    flush: &mut GpuFlush<'_>,
+    offscreen: &mut OffscreenHost,
+    report: &mut GpuWorkReport,
+    progress: Option<&mut UiProgress>,
+) -> Result<(), String> {
+    let started = Instant::now();
+    let mut next = progress.as_deref().cloned();
+    let outcome = execute(flush, offscreen, next.as_mut());
+    report.keep_traces(offscreen.take_traces());
+    report.flushes += 1;
+    report.flush_time += started.elapsed();
+    report.peak_live_bytes = report.peak_live_bytes.max(offscreen.live_bytes());
+    report.peak_runtime_bytes = offscreen.peak_bytes();
+    let outcome = outcome.inspect_err(|message| {
+        *report.errors.entry(message.clone()).or_default() += 1;
+    })?;
+    report.add(&outcome.report, "flush");
+    report.buffers_written += outcome.writes.len();
+    report.nonzero_values += outcome
+        .writes
+        .iter()
+        .flat_map(|write| write.bytes.chunks_exact(4))
+        .filter(|word| word.iter().any(|byte| *byte != 0))
+        .count();
+    outcome.apply(flush)?;
+    if let Some((progress, next)) = progress.zip(next) {
+        *progress = next;
+    }
+    Ok(())
+}
+
+fn execute(
+    flush: &mut GpuFlush<'_>,
+    offscreen: &mut OffscreenHost,
+    progress: Option<&mut UiProgress>,
+) -> Result<crate::offscreen::FlushOutcome, String> {
+    let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
+    let work = FrameWork {
+        snapshot: &snapshot,
+        ui: None,
+        batch: progress.map_or(UiBatch::Whole, UiBatch::Prefix),
+    };
+    offscreen
+        .flush_work(work, flush)
+        .map_err(|error| error.to_string())
+}

@@ -461,7 +461,7 @@ pub fn allocations(
         }
         set.buffer(
             "celestial instances",
-            crate::geometry::INSTANCE_STRIDE,
+            crate::geometry::DRAW_INSTANCE_STRIDE,
             u32::try_from(settings.meshes.len()).expect("validated celestial count"),
         );
     }

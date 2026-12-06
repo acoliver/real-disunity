@@ -562,8 +562,14 @@ producing zero weight. Box edge fade and material alpha scale the resulting weig
 
 The write mask gates albedo, normal and roughness/metalness independently.
 RGB scales affect only written albedo; all written channels share the same
-weight. Unwritten channels retain the receiver values. `ReceiverWorld` normal
-correction operates in world space independently of these controls.
+weight. Unwritten channels retain the receiver values.
+
+The default `Projection` frame normalizes the inverse-transpose axes of an
+orthogonal hull before ordering them for the projection axis. This preserves the
+stock normal correction bit for bit, including for unequal axis lengths. For a
+sheared hull, it builds a perpendicular frame from the authored U direction and
+the projection face normal, preserving the hull's handedness. `ReceiverWorld`
+corrects the normal in world space without using the placement basis.
 
 Placed decal textures are grouped independently for albedo, normal and
 roughness/metalness by format, width, height and mip count. Each group keeps the
@@ -1465,7 +1471,7 @@ period zero is steady and ignores power. These quantities are authored in
 millionths. Fill and blend descriptions are retained CPU state; no contour
 colour composite is applied.
 
-`SceneGpu::set_instance_object` changes membership without changing the 80-byte
+`SceneGpu::set_instance_object` changes membership without changing the stock
 GPU instance layout. `set_contours` replaces the table atomically and rejects
 removing any referenced ID. A sparse index tracks membership on edits, removals
 and slot reuse. Extraction from object templates preserves IDs.

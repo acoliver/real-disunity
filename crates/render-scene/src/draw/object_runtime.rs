@@ -38,6 +38,7 @@ use crate::object::program::Context;
 use grouping::{BufferTable, GroupKey, Grouping, grouped};
 
 mod grouping;
+mod transparent;
 
 /// The buffers the walk has named since the last draw, which the next draw must set.
 #[derive(Clone, Copy, Default)]
@@ -171,6 +172,10 @@ pub(super) struct SinkScratch {
     held: Vec<Held>,
     keys: Vec<GroupKey>,
     grouping: Grouping,
+    blended_ranges: Vec<(
+        worldrunner_render_plan::SceneBlendSortKey,
+        super::visibility::SelectedRange,
+    )>,
 }
 
 impl std::fmt::Debug for SinkScratch {
@@ -232,6 +237,7 @@ struct Recorder<'a, P: ?Sized> {
     objects: &'a PreparedObjects,
     context: &'a Context,
     layouts: [&'static VertexLayoutSpec; 2],
+    transparent: bool,
     state: BoundState,
     current: Option<Rc<PreparedPipeline>>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
@@ -266,6 +272,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                     )
                 }),
                 state: BoundState::default(),
+                transparent: false,
                 current: None,
                 #[cfg(test)]
                 mask: 0,
@@ -283,6 +290,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             held,
             keys,
             grouping,
+            ..
         } = &mut *self.scratch;
         let (vertex_ranks, index_ranks, current_ranks) = (
             names.vertex_buffers.ranks(),
@@ -352,9 +360,21 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         let index = index ^ self.mask;
         let (set_pipeline, set_material) = self.state.bind(index, draw.geometry, draw.material);
         if set_pipeline || set_material {
+            let blend = self.transparent.then(|| {
+                let blend = self
+                    .objects
+                    .blend(draw.material)
+                    .expect("sorted blend material");
+                self.context.blend(blend.kind, blend.depth_write)
+            });
             let pipeline = self
                 .objects
-                .pipeline(self.context, index, draw.material, draw.geometry)
+                .pipeline(
+                    blend.as_ref().unwrap_or(self.context),
+                    index,
+                    draw.material,
+                    draw.geometry,
+                )
                 .expect("the object program prepares against the layouts of its context");
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
@@ -430,6 +450,16 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
     fn indices(&mut self, indices: &Buffer) {
         self.scratch.names.indices = Some(self.scratch.names.index_buffers.number(indices));
         self.recorder.pass.named.indices = true;
+    }
+
+    fn accepts(&self, material: usize) -> bool {
+        if self.recorder.transparent {
+            self.recorder.objects.blend(material).is_some()
+        } else {
+            self.recorder
+                .objects
+                .accepts(self.recorder.context, material)
+        }
     }
 
     fn draw(&mut self, mut draw: Draw) {

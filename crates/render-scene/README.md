@@ -130,7 +130,7 @@ their bytes, so a clone can still be prepared and drawn. The conversion makes no
 claim about process memory: reclaiming memory needs every holder of the sources to
 drop them. Retained-host release, upload staging and material bind groups do not
 use this conversion yet.
-Opaque and alpha-masked materials, metallic-roughness lighting, exposure, and
+Opaque, alpha-masked and blended materials, metallic-roughness lighting, exposure, and
 explicit single-map and cascaded directional shadows are implemented. Each recorded
 frame retains the census entry for the shadow-map generation it uses: cancellation
 releases that hold, while submitted work keeps the generation counted until GPU

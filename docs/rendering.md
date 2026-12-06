@@ -20,7 +20,7 @@ Contracts: [native sprites](../dev-docs/simulation/sprites.md), [2D textures and
 
 A `RenderScene` holds meshes, materials, textures, object placements, optional terrain and an optional lighting environment. Scene coordinates are right-handed and Z-up, authored in integer millimetres.
 
-- **Materials** are metallic-roughness, opaque or alpha-masked, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
+- **Materials** are metallic-roughness, opaque, alpha-masked or blended, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
 - **Meshes** can have several LOD levels with distance ceilings, and any level can be a camera-facing billboard card. Objects can be added, moved, hidden and removed every frame without re-uploading the scene.
 - **Terrain** is a rectangular heightfield with blended materials. Large terrains can stream adaptive material pages based on screen-space detail.
 - **Local lights** are point and spot sources with linear RGB radiance, finite range, and 32-bit receiver masks.
@@ -31,17 +31,29 @@ A `RenderScene` holds meshes, materials, textures, object placements, optional t
 
 Contracts: [scene materials and water](../dev-docs/rendering/scene-materials.md), [terrain material pages](../dev-docs/rendering/terrain-pages.md), [atmosphere and fog](../dev-docs/rendering/atmosphere.md), and the [render-scene README](../crates/render-scene/README.md) for LOD, instance editing and shadows.
 
+### Blended meshes
+
+Use `SceneAlphaMode::Blend(SceneBlend::new(kind))` for translucent 3D meshes.
+The renderer combines texture alpha with the material's alpha factor and blends in linear scene colour.
+`Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
+`Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
+
+The stock alpha pass draws after opaque and masked meshes, their snapshots, and water.
+Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.
+Intersecting meshes and triangles within one mesh are not sorted individually.
+Blends test against the scene depth, do not enter the depth/normal prepass, and default to no forward depth write and no casting shadows.
+Set `SceneBlend::depth_write` or `SceneBlend::cast_shadows` to opt in; shadow casting uses solid geometric coverage and also requires an object that casts shadows.
+Use the material's existing `double_sided` setting when the surface must be visible from both sides.
+
 ### Local lights
 
 A lit `RenderScene` accepts up to 256 point and spot lights. Positions and ranges
 are authored in millimetres, and lighting is evaluated in metres. Local lights
-use the stock forward diffuse and GGX specular BRDF for opaque and alpha-masked
+use the stock forward diffuse and GGX specular BRDF for opaque, alpha-masked and blended
 meshes, including cards, skinned meshes and terrain. Each light scales its own
 specular lobe. Water, native 2D draws and custom shader programs do not receive
 these lights. Local lights cast no shadows. Foliage back-scattering and
-thin-surface transmission still use only the sun. Stock 3D materials are opaque
-or masked. The transparent slot schedules draws such as water and custom passes;
-there is no stock lit blended mesh path.
+thin-surface transmission still use only the sun.
 
 Light and receiver positions use absolute `f32` metres. Each authored light
 position component must lie within ±8,000,000 mm (8 km), where adjacent `f32`
@@ -89,7 +101,7 @@ A renderer is built with one frame profile. Every profile renders 16-bit float r
 - **SSAO**: hemisphere or spiral sampling with a depth-aware filter. It darkens ambient light only.
 - **Screen-space reflections** on opaque surfaces and water, blended with the environment reflection by confidence and roughness.
 
-Vignette, filmic tone curves, color grading beyond exposure, and sorted alpha-blended 3D geometry are not implemented. Requesting one fails with a typed error.
+Vignette and color grading beyond exposure are not implemented. Requesting one fails with a typed error.
 
 ### Choosing antialiasing
 

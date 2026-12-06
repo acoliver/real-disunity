@@ -68,7 +68,7 @@ fn overlapping_lights_store_finite_hdr_and_preserve_channel_ratios() {
     };
     let scene = floor(
         SceneAlphaMode::Opaque,
-        light_set([lamp; worldrunner_render_plan::MAXIMUM_LOCAL_LIGHTS]),
+        light_set(vec![lamp; worldrunner_render_plan::MAXIMUM_LOCAL_LIGHTS]),
     );
     let image = linear_capture(&context, &scene);
     let [r, g, b, a] = center(&image);
@@ -81,8 +81,8 @@ fn overlapping_lights_store_finite_hdr_and_preserve_channel_ratios() {
         "expected finite HDR, centre = {r}, {g}, {b}, {a}"
     );
     assert_eq!(
-        [r, g, b, a],
-        [HDR_LIMIT, HDR_LIMIT / 2.0, HDR_LIMIT / 4.0, 1.0]
+        [r, g, b, a].map(f32::to_bits),
+        [HDR_LIMIT, HDR_LIMIT / 2.0, HDR_LIMIT / 4.0, 1.0].map(f32::to_bits)
     );
 }
 
@@ -111,6 +111,9 @@ fn unsaturated_hdr_sample_matches_authored_distance_attenuation() {
             (f64::from(red) - want).abs() <= want * 0.001,
             "{red} vs {want}"
         );
-        assert_eq!([green, blue, alpha], [0.0, 0.0, 1.0]);
+        assert_eq!(
+            [green, blue, alpha].map(f32::to_bits),
+            [0.0_f32, 0.0, 1.0].map(f32::to_bits)
+        );
     }
 }

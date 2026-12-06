@@ -25,6 +25,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use worldrunner_render_plan::SceneBlendKind;
+
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
 use worldrunner_render_program::binding::{
     BindingAddress, ResourceBinding, ResourceKind, ResourceLayout,
@@ -234,6 +236,7 @@ pub(crate) struct Description {
 pub(crate) enum Entry {
     /// The forward pass: the shared vertex entry point and the key's fragment entry point.
     Forward,
+    Blend(SceneBlendKind, bool),
     /// Read-only Equal-depth visible IDs, without stencil ownership or lighting.
     Contour,
     /// The shadow casters: a depth-only pass into a directional map, drawn with the caster entry
@@ -280,6 +283,7 @@ struct ContextState {
     screen: Option<Screen>,
     contour_layout: Option<BindGroupLayout>,
     contour: RefCell<Option<Context>>,
+    blends: RefCell<BTreeMap<(SceneBlendKind, bool), Context>>,
     contour_groups: RefCell<BTreeMap<u8, wgpu::BindGroup>>,
     vertex: RefCell<BTreeMap<GeometryLayout, StageProgram>>,
     programs: RefCell<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
@@ -315,6 +319,7 @@ impl Context {
             contour_layout: matches!(description.entry, Entry::Contour)
                 .then(|| contour::layout(&description.device)),
             contour: RefCell::default(),
+            blends: RefCell::default(),
             contour_groups: RefCell::default(),
             description,
             family: family.clone(),
@@ -328,6 +333,23 @@ impl Context {
     /// the forward pass draws with.
     pub(crate) fn is_caster(&self) -> bool {
         matches!(self.0.description.entry, Entry::Caster(_))
+    }
+
+    pub(crate) fn blend(&self, kind: SceneBlendKind, depth_write: bool) -> Self {
+        self.0
+            .blends
+            .borrow_mut()
+            .entry((kind, depth_write))
+            .or_insert_with(|| {
+                let mut description = self.0.description.clone();
+                description.entry = Entry::Blend(kind, depth_write);
+                description.colors.truncate(1);
+                if description.depth != DepthMode::Independent {
+                    description.depth = DepthMode::Shared;
+                }
+                Self::new(description, &self.0.family)
+            })
+            .clone()
     }
 
     pub(crate) fn id(&self) -> u64 {
@@ -397,8 +419,14 @@ impl Context {
                 alpha_to_coverage: key.alpha_to_coverage(description.samples),
             },
         );
-        if matches!(description.entry, Entry::Contour) {
-            state = contour::state(state);
+        match description.entry {
+            Entry::Contour => state = contour::state(state),
+            Entry::Blend(kind, depth_write) => {
+                state.depth.as_mut().expect("blend depth test").write = depth_write;
+                state.colors[0].as_mut().expect("blend colour").blend =
+                    Some(super::blend::blend_state(kind));
+            }
+            _ => {}
         }
         state
     }
@@ -452,7 +480,7 @@ impl Context {
             StageModule {
                 source: StageSource::Wgsl(source),
                 entry_point: match self.0.description.entry {
-                    Entry::Forward | Entry::Contour => VERTEX_ENTRY,
+                    Entry::Forward | Entry::Contour | Entry::Blend(..) => VERTEX_ENTRY,
                     Entry::Caster(_) => CASTER_VERTEX,
                     Entry::Celestial => CELESTIAL_VERTEX,
                 }
@@ -497,12 +525,20 @@ impl Context {
         // stage reads the specialization constants.
         let mut constants = description.constants.clone();
         constants.extend(key.fragment_constants(description.samples));
+        if let Entry::Blend(kind, _) = description.entry {
+            constants.push((
+                "SCENE_PREMULTIPLY_BLEND",
+                f64::from(kind == SceneBlendKind::Premultiplied),
+            ));
+        }
         let entry = match (description.entry, key.masked) {
             (Entry::Caster(_), true) => CASTER_MASKED,
             (Entry::Caster(_), false) => CASTER_OPAQUE,
             (Entry::Celestial, true) => CELESTIAL_MASKED,
             (Entry::Celestial, false) => CELESTIAL_OPAQUE,
             (Entry::Forward, _) => key.fragment_entry(),
+            (Entry::Blend(..), _) if key.relief => "fs_relief_blend",
+            (Entry::Blend(..), _) => "fs_blend",
             (Entry::Contour, _) => contour::entry(key),
         };
         let fragment = vertex

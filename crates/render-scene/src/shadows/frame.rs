@@ -419,6 +419,10 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
             worldrunner_render_post::PassSlot::ShadowCasters(index) => {
                 self.draw_casters(pass, index);
             }
+            worldrunner_render_post::PassSlot::TransparentAlpha => {
+                self.bind_receivers(pass);
+                self.gpu.draw_blends(pass, self.pipelines);
+            }
             _ => self.draw_color(pass),
         }
     }
@@ -460,7 +464,7 @@ impl ShadowFeature<'_> {
         self.gpu.pass_counters.shadows[index as usize].add_recorded(terrain);
     }
 
-    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn bind_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(screen) = &self.screen {
             pass.set_bind_group(
                 3,
@@ -472,6 +476,10 @@ impl ShadowFeature<'_> {
             );
         }
         pass.set_bind_group(2, &self.shadow_groups.object, &[]);
+    }
+
+    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.bind_receivers(pass);
         self.publications.record_color(
             self.gpu,
             self.gpu

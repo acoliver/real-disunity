@@ -198,7 +198,7 @@ impl MaterialUniform {
     pub fn from_material(material: &SceneMaterial) -> Self {
         let alpha_cutoff_micro = match material.alpha_mode() {
             SceneAlphaMode::Mask { cutoff_micro } => cutoff_micro,
-            SceneAlphaMode::Opaque => 0,
+            SceneAlphaMode::Opaque | SceneAlphaMode::Blend(_) => 0,
         };
         let mut texture_flags = 0;
         if material.normal().is_some() {

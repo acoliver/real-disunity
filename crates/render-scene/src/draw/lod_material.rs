@@ -81,6 +81,9 @@ pub(super) trait DrawSink {
     /// The index buffer of the level the next draws read.
     fn indices(&mut self, indices: &Buffer);
     fn draw(&mut self, draw: Draw);
+    fn accepts(&self, _material: usize) -> bool {
+        true
+    }
 }
 
 /// A view's selected objects and the frame they were selected for.
@@ -200,6 +203,9 @@ impl SceneGpu {
         if let Some(slots) = &self.mesh_selection[mesh].material_slots[level] {
             for slot in slots {
                 let material = slot.material().raw() as usize;
+                if !sink.accepts(material) {
+                    continue;
+                }
                 sink.draw(Draw {
                     pipeline: crate::pipeline::with_winding(
                         self.instances.pipelines[material],
@@ -213,7 +219,7 @@ impl SceneGpu {
                 });
                 drawn.draw(self.resource_counters.impostors[material], instances);
             }
-        } else {
+        } else if sink.accepts(material) {
             sink.draw(Draw {
                 pipeline,
                 material,

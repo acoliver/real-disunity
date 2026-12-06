@@ -404,6 +404,10 @@ impl Instances {
             self.slots.len() - 1
         });
         self.slots[slot].location = Some((key, position));
+        self.batches
+            .get_mut(&key)
+            .expect("live batch")
+            .set_object_id(position, slot);
         if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());
@@ -531,6 +535,7 @@ impl Instances {
             let batch = self.batch_for(new_key);
             let position = batch.add(object, visible);
             batch.history.inherit_visible(position, previous);
+            batch.set_object_id(position, handle.slot);
             self.slots[handle.slot].location = Some((new_key, position));
             (new_key, position)
         };

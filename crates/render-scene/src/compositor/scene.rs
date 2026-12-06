@@ -74,6 +74,21 @@ impl PreparedFeature for SceneFeature<'_> {
         if self.draw_metadata(context.slot, pass) {
             return;
         }
+        if context.slot == PassSlot::TransparentAlpha {
+            let pipelines = if let Some(screen) = &self.screen {
+                if let Some((forward, group)) = &screen.forward {
+                    pass.set_bind_group(3, group, &[]);
+                    forward
+                } else {
+                    pass.set_bind_group(3, &screen.ambient, &[]);
+                    &self.pipelines
+                }
+            } else {
+                &self.pipelines
+            };
+            self.gpu.draw_blends(pass, pipelines);
+            return;
+        }
         self.begin_colour(context.slot);
         if let Some(screen) = &self.screen {
             if let Some((pipelines, group)) = &screen.forward {
@@ -135,7 +150,8 @@ pub(super) fn prepare_terrain(
     gpu.prepare_celestial(frame)?;
     let Some(screen) = screen else {
         gpu.prepare_terrain(pipelines, frame)?;
-        return gpu.prepare_objects(pipelines, frame);
+        gpu.prepare_objects(pipelines, frame)?;
+        return gpu.prepare_blends(pipelines, frame);
     };
     gpu.prepare_terrain(screen.prepass_pipelines(), frame)?;
     gpu.prepare_objects(screen.prepass_pipelines(), frame)?;
@@ -144,7 +160,8 @@ pub(super) fn prepare_terrain(
         .as_ref()
         .map_or(pipelines, |(forward, _)| forward);
     gpu.prepare_terrain(colour, frame)?;
-    gpu.prepare_objects(colour, frame)
+    gpu.prepare_objects(colour, frame)?;
+    gpu.prepare_blends(colour, frame)
 }
 
 /// Adds the velocity attachment, which the main pass clears to zero and never resolves.

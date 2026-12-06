@@ -263,6 +263,22 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
+### Make a mesh translucent
+
+Import the blend types from `worldrunner::scene::plan` and set the material alpha mode:
+
+```rust
+use worldrunner::scene::plan::{SceneAlphaMode, SceneBlend, SceneBlendKind};
+
+let glass_alpha = SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight));
+```
+
+Use `glass_alpha` for `SceneMaterialParts::alpha_mode` and call
+`material.with_alpha_factor(350_000)?` for 35 percent opacity with an opaque albedo texture.
+Set `SceneMaterialParts::double_sided` to see the pane from both sides.
+The stock compositor sorts blended objects again when the camera or their placements move.
+See [blended meshes](rendering.md#blended-meshes) for the depth, shadow and blend rules.
+
 ### Add or update local lights
 
 Start with a scene that has `SceneEffects` so its materials are lit. Use

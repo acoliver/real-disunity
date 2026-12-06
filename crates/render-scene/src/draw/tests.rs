@@ -80,6 +80,7 @@ mod program_frame;
 mod relief_mip_bias;
 mod resident_sampling;
 mod retained;
+mod scene_blend;
 mod selection_reuse;
 pub(crate) mod skinning;
 mod skinning_bounds;

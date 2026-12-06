@@ -60,6 +60,7 @@ pub(crate) fn unshadowed(
     ];
     crate::compositor::declare_velocity(&mut opaque, &mut views, velocity)?;
     let mut passes = vec![opaque];
+    declare_blends(gpu, &mut passes, &mut declaration);
     gpu.plan_celestial(
         device,
         color.size(),
@@ -72,4 +73,38 @@ pub(crate) fn unshadowed(
         passes,
         views,
     })
+}
+
+pub(super) fn declare_blends(
+    gpu: &crate::draw::SceneGpu,
+    passes: &mut Vec<PassDeclaration>,
+    declaration: &mut FeatureDeclaration,
+) {
+    let Some(depth_write) = gpu.blend_depth_write() else {
+        return;
+    };
+    let opaque = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::Opaque)
+        .expect("opaque pass");
+    let mut color = opaque.color.clone().expect("opaque colour");
+    color.load = AttachmentLoad::Load;
+    color.store = wgpu::StoreOp::Store;
+    let mut depth = opaque.depth.clone().expect("opaque depth");
+    depth.load = AttachmentLoad::Load;
+    depth.store = wgpu::StoreOp::Store;
+    depth.read_only = !depth_write;
+    let mut pass = PassDeclaration::new(PassSlot::TransparentAlpha);
+    pass.color = Some(color);
+    pass.depth = Some(depth);
+    passes.push(pass);
+    let mut feature = declaration
+        .passes
+        .iter()
+        .find(|feature| feature.slot == PassSlot::Opaque)
+        .expect("opaque feature")
+        .clone();
+    feature.slot = PassSlot::TransparentAlpha;
+    feature.additional_color_formats.clear();
+    declaration.passes.push(feature);
 }

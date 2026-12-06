@@ -713,6 +713,7 @@ fn new_material_uploads(
         tables.push(LentMaterial {
             table: material_imports(inputs, material, &uniform, sampler),
             uniform: bytes,
+            alpha_mode: material.alpha_mode(),
         });
         uniforms.push(uniform);
     }

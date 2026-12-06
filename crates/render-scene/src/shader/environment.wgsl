@@ -276,3 +276,25 @@ fn fs_masked(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> 
     return vec4<f32>(shaded.rgb,coverage_alpha);
     }
 }
+
+override SCENE_PREMULTIPLY_BLEND: bool = false;
+
+fn scene_blend_colour(input: VertexOutput, front_facing: bool, position: vec3<f32>, visible: bool) -> vec4<f32> {
+    // The stock lighting finish limits exposed RGB before it reaches the blend unit.
+    let shaded = shade(input, front_facing, position);
+    scene_apply_coverage(input);
+    let alpha = clamp(shaded.a * input.tint.a, 0.0, 1.0);
+    if !visible || alpha == 0.0 { discard; }
+    return vec4<f32>(shaded.rgb * select(1.0, alpha, SCENE_PREMULTIPLY_BLEND), alpha);
+}
+
+@fragment
+fn fs_blend(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return scene_blend_colour(input, front_facing, scene_relief_position(input), true);
+}
+
+@fragment
+fn fs_relief_blend(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> SceneSurfaceOutput {
+    let depth = scene_relief_depth(input);
+    return SceneSurfaceOutput(scene_blend_colour(input, front_facing, depth.position, depth.visible), depth.value);
+}

@@ -1,0 +1,130 @@
+use super::taa_end_to_end_tests::{OUTPUT, SIZE, context, frame, texture};
+use super::{FrameInput, FrameRenderer, PassPlan, attachment, attachment_resource};
+use std::sync::Arc;
+use worldrunner_render_plan::world_procedural::{
+    WorldProceduralFrame, WorldProceduralMaterial, WorldProceduralVertex,
+};
+use worldrunner_render_post::{
+    AttachmentLoad, AttachmentView, FrameConfig, FrameError, PassDeclaration, PassSlot, Readback,
+    ResourceRef, ToneMap,
+};
+
+fn quad(x: f32, z: f32, color: [u8; 4]) -> [WorldProceduralVertex; 6] {
+    [
+        [-0.2, -0.5],
+        [0.2, -0.5],
+        [-0.2, 0.5],
+        [0.2, 0.5],
+        [0.2, -0.5],
+        [-0.2, 0.5],
+    ]
+    .map(|[dx, y]| WorldProceduralVertex {
+        position_m: [x + dx, y, z],
+        srgb_rgba: color,
+        uv: [0; 2],
+    })
+}
+
+fn meshes() -> WorldProceduralFrame {
+    use WorldProceduralMaterial::*;
+    let mut frame = WorldProceduralFrame::default();
+    let soft = AlphaSoftOcclusion {
+        fade_distance_m: 0.5,
+    };
+    for (x, z, material, color) in [
+        (-0.75, -0.8, soft, [128, 0, 0, 128]),
+        (-0.25, -1.25, soft, [128, 0, 0, 128]),
+        (0.25, -1.75, soft, [128, 0, 0, 128]),
+        (0.75, -1.25, AlphaDepthTested, [128, 0, 0, 128]),
+        (-0.75, -0.9, AlphaDepthTested, [0, 128, 0, 128]),
+    ] {
+        frame.submit(&quad(x, z, color), material).unwrap();
+    }
+    frame
+}
+
+fn opaque(renderer: &FrameRenderer) -> (PassDeclaration, [AttachmentView; 2]) {
+    let targets = renderer.targets();
+    let color =
+        AttachmentView::new(ResourceRef::new("test color"), targets.scene().texture()).unwrap();
+    let depth =
+        AttachmentView::new(ResourceRef::new("test depth"), targets.depth().texture()).unwrap();
+    let color_id = attachment_resource("scene color", &color);
+    let depth_id = renderer.scene_depth_resource(&depth);
+    let mut pass = PassDeclaration::new(PassSlot::Opaque);
+    pass.color = Some(renderer.color_attachment(color_id, &color));
+    let mut depth_attachment = attachment(depth_id, &depth, true);
+    depth_attachment.load = AttachmentLoad::ClearDepth(0.5);
+    pass.depth = Some(depth_attachment);
+    (
+        pass,
+        [
+            color.with_resource(color_id).unwrap(),
+            depth.with_resource(depth_id).unwrap(),
+        ],
+    )
+}
+
+#[test]
+fn world_procedural_meshes_blend_in_order_and_fade_against_opaque_depth() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let device = context.device();
+    let mut renderer =
+        FrameRenderer::hdr(&context, [SIZE; 2], OUTPUT, 1, ToneMap::Clamp, None).unwrap();
+    let output = texture(device, SIZE, OUTPUT);
+    let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
+    let readback = Readback::new(device, FrameConfig::new([SIZE; 2], OUTPUT, 1), 1 << 20).unwrap();
+    let mut uniform = frame(0, SIZE);
+    uniform.view = glam::Mat4::IDENTITY;
+    uniform.view_projection = glam::Mat4::orthographic_rh(-1., 1., -1., 1., 0., 2.);
+    let mut render = |meshes| {
+        renderer.set_world_procedural_frame(meshes);
+        let (opaque, views) = opaque(&renderer);
+        context
+            .submission()
+            .prepare(device, |encoder, _| {
+                renderer.encode_frame(
+                    device,
+                    encoder,
+                    PassPlan {
+                        passes: &[opaque],
+                        views: &views,
+                    },
+                    None,
+                    &mut [],
+                    FrameInput {
+                        uniform,
+                        shadow: None,
+                    },
+                )?;
+                renderer.encode_output(encoder, &output_view).unwrap();
+                Ok::<_, FrameError>(())
+            })
+            .unwrap()
+            .submit()
+            .unwrap();
+        let image = readback
+            .read(device, context.submission(), &output)
+            .unwrap();
+        [8, 24, 40, 56].map(|x| {
+            let i = ((SIZE / 2 * SIZE + x) * 4) as usize;
+            <[u8; 4]>::try_from(&image[i..i + 4]).unwrap()
+        })
+    };
+    let pixels = render(Some(Arc::new(meshes())));
+    let blank = render(None);
+    assert_ne!(pixels, blank, "the submitted meshes must draw");
+    // Red and green are both sRGB 128 with alpha 128. Linear blend puts the first
+    // layer at about 66 and the second at about 93 in the sRGB output.
+    assert!((63..=69).contains(&pixels[0][0]), "{pixels:?}");
+    assert!((90..=95).contains(&pixels[0][1]), "{pixels:?}");
+    assert!((63..=69).contains(&pixels[1][0]), "{pixels:?}");
+    assert_eq!(
+        pixels[2..],
+        blank[2..],
+        "full occlusion and hard depth test"
+    );
+    assert_eq!(blank[0], blank[1]);
+    assert_eq!(blank[0][..3], [0; 3], "empty submission removes the meshes");
+}

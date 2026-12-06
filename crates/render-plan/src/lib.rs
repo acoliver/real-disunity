@@ -234,3 +234,5 @@ pub use scene::SceneEnvironment;
 pub use scene::SceneEnvironmentConsumers;
 pub use scene::SceneSpecularCubeFormat;
 pub use scene::SceneSpecularPreparation;
+
+pub mod world_procedural;

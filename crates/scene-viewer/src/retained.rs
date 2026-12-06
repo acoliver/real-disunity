@@ -9,6 +9,7 @@ pub use camera::{CameraContinuity, TemporalHistoryReset};
 use offscreen_slot::OffscreenSlot;
 use std::{collections::BTreeMap, time::Duration};
 use worldrunner_render_gpu::flight::CompletionTicket;
+use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
@@ -311,6 +312,7 @@ pub struct RetainedHost {
     pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
     /// The game's screen the viewer shows in place of the stock scene, if the player offers one.
     pub(crate) game_screen: Option<crate::GameScreen>,
+    pub(crate) world_procedural: Option<std::sync::Arc<WorldProceduralFrame>>,
     /// The texture the player's runs of UI draws were drawn into, which the overlay shows.
     pub(crate) ui_layers: Option<wgpu::Texture>,
     /// The render textures of the player the UI draws read, which the overlay binds.
@@ -335,6 +337,13 @@ pub struct RetainedHost {
 }
 
 impl RetainedHost {
+    /// Replaces the world-space triangles drawn by the next and subsequent scene frames.
+    /// Publish a fresh list after each simulation update; an empty list clears previous draws.
+    /// The latest list survives a skipped presentation and is cleared on scene replacement.
+    pub fn set_world_procedural_frame(&mut self, frame: WorldProceduralFrame) {
+        self.world_procedural = (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame));
+    }
+
     /// Effective startup options, including any selected-adapter frame decision.
     pub fn options(&self) -> &ViewerOptions {
         &self.options

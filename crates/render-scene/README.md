@@ -1512,3 +1512,10 @@ appears at `(s * width + x, y)`. This reads exact unsigned IDs with textureLoad,
 without filtering, averaging or a hardware resolve. The ordinary ID target has
 no COPY_SRC usage. Capture may follow scene encoding in the same transaction or
 read its submitted result in a later transaction.
+
+## World-space procedural triangles
+
+- `FrameRenderer::set_world_procedural_frame` selects a validated `WorldProceduralFrame` for camera-aware composition. `None` or an empty frame removes those draws.
+  The existing `TransparentAlpha` stage blends into linear scene colour after opaque geometry and stock water, before postprocessing. It uses the primary opaque entry's scene colour and depth attachments and preserves scene alpha.
+  `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
+  Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.

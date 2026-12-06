@@ -6,6 +6,8 @@
 //! interpretation, no `Default`, no fallback, and no data borrowed from a
 //! publication. Every constructor validates its own closure, so an invalid
 //! scene cannot exist.
+mod blend;
+pub use blend::{SceneBlend, SceneBlendKind, SceneBlendSortKey};
 #[cfg(test)]
 mod contour_tests;
 mod material_channels;

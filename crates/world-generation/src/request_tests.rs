@@ -121,13 +121,13 @@ fn generation_revalidates_mutated_requests() {
     let mut request = WorldGenerationRequest::from_profile(profile(), "smoke").unwrap();
     request.terrain_samples = [0, 0];
     assert!(matches!(
-        generate_world(&request),
+        generate_world_with_hash(&request),
         Err(GenerationError::TerrainTooSmall)
     ));
     request.terrain_samples = [2, 2];
     request.profile.placement.tree_denominator = 0;
     assert!(matches!(
-        generate_world(&request),
+        generate_world_with_hash(&request),
         Err(GenerationError::InvalidProfile(_))
     ));
 }
@@ -139,13 +139,14 @@ fn request_parameters_reach_terrain_and_placement_consumers() {
     request.dimensions = WorldDimensions::new(1024, 1024);
     request.terrain_samples = [65, 65];
     request.parameters.sea_level_millimeters = i32::MIN;
-    let baseline = generate_world(&request).unwrap();
+    let baseline = generate_world_with_hash(&request).unwrap().document;
     assert!(!baseline.environment_instances.is_empty());
     let mut amplitude = request.clone();
     amplitude.parameters.elevation_amplitude_millimeters /= 2;
     assert_ne!(
-        generate_world(&amplitude)
+        generate_world_with_hash(&amplitude)
             .unwrap()
+            .document
             .terrain
             .heights_millimeters,
         baseline.terrain.heights_millimeters
@@ -153,8 +154,9 @@ fn request_parameters_reach_terrain_and_placement_consumers() {
     let mut frequency = request.clone();
     frequency.parameters.terrain_frequency_microunits *= 2;
     assert_ne!(
-        generate_world(&frequency)
+        generate_world_with_hash(&frequency)
             .unwrap()
+            .document
             .terrain
             .heights_millimeters,
         baseline.terrain.heights_millimeters
@@ -162,14 +164,15 @@ fn request_parameters_reach_terrain_and_placement_consumers() {
     let mut density = request.clone();
     density.parameters.environment_density_per_square_kilometer *= 2;
     assert!(
-        generate_world(&density)
+        generate_world_with_hash(&density)
             .unwrap()
+            .document
             .environment_instances
             .len()
             > baseline.environment_instances.len()
     );
     request.parameters.sea_level_millimeters = i32::MAX;
-    let submerged = generate_world(&request).unwrap();
+    let submerged = generate_world_with_hash(&request).unwrap().document;
     assert!(
         submerged
             .terrain
@@ -212,7 +215,7 @@ fn amplitude_boundaries_are_checked_by_constructor_and_public_generation() {
         .parameters
         .elevation_amplitude_millimeters = 1_171_354_717;
     let mut request = WorldGenerationRequest::from_profile(profile.clone(), "smoke").unwrap();
-    assert!(generate_world(&request).is_ok());
+    assert!(generate_world_with_hash(&request).is_ok());
     for amplitude in [1_171_354_718, u32::MAX] {
         profile.requests[0]
             .parameters
@@ -220,7 +223,7 @@ fn amplitude_boundaries_are_checked_by_constructor_and_public_generation() {
         assert!(WorldGenerationRequest::from_profile(profile.clone(), "smoke").is_err());
         request.parameters.elevation_amplitude_millimeters = amplitude;
         assert!(matches!(
-            generate_world(&request),
+            generate_world_with_hash(&request),
             Err(GenerationError::ElevationAmplitudeTooLarge)
         ));
     }
@@ -232,7 +235,7 @@ fn extent_boundaries_are_checked_on_each_axis_before_generation() {
         let mut profile = boundary_profile();
         profile.requests[0].dimensions_meters[axis] = 4_294_967;
         let mut request = WorldGenerationRequest::from_profile(profile.clone(), "smoke").unwrap();
-        assert!(generate_world(&request).is_ok());
+        assert!(generate_world_with_hash(&request).is_ok());
         let extent = 4_294_967_000;
         assert_eq!(
             millimeters_to_centered_meters(0, extent).to_bits(),
@@ -254,7 +257,7 @@ fn extent_boundaries_are_checked_on_each_axis_before_generation() {
                 Err(GenerationError::DimensionsTooLarge)
             ));
             assert!(matches!(
-                generate_world(&request),
+                generate_world_with_hash(&request),
                 Err(GenerationError::DimensionsTooLarge)
             ));
         }
@@ -299,7 +302,7 @@ fn candidate_product_boundary_is_checked_by_runtime_preflight() {
             Err(GenerationError::EnvironmentCandidateCountOverflow)
         ));
         assert!(matches!(
-            generate_world(&request),
+            generate_world_with_hash(&request),
             Err(GenerationError::EnvironmentCandidateCountOverflow)
         ));
     }

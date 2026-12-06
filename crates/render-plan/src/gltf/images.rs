@@ -337,7 +337,7 @@ impl ImageInput<'_> {
         let (width, height) = (header.width, header.height);
         let decoder_limit = header.decoder_limit(scratch_limit)?;
         let size = charge_texture(budget, width, height)?;
-        let stream = PixelPng::new(self, &header)?;
+        let stream = PixelPng::new(self, &header, scratch_limit)?;
         let mut options = png::DecodeOptions::default();
         options.set_ignore_adler32(false);
         let mut decoder = png::Decoder::new_with_options(stream, options);

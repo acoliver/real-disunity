@@ -57,12 +57,16 @@ pub(super) struct PixelPng<'a> {
 }
 
 impl<'a> PixelPng<'a> {
-    pub(super) fn new(input: &ImageInput<'a>, header: &PngHeader) -> Result<Self, GltfError> {
+    pub(super) fn new(
+        input: &ImageInput<'a>,
+        header: &PngHeader,
+        scratch_limit: usize,
+    ) -> Result<Self, GltfError> {
         let bytes = input
             .bytes
             .strip_prefix(SIGNATURE)
             .ok_or_else(|| input.error("missing PNG signature"))?;
-        let length = validate_chunks(bytes, input, header)?;
+        let length = validate_chunks(bytes, input, header, scratch_limit)?;
         Ok(Self {
             source: bytes,
             position: 0,
@@ -85,10 +89,11 @@ fn validate_chunks(
     mut bytes: &[u8],
     input: &ImageInput<'_>,
     header: &PngHeader,
+    scratch_limit: usize,
 ) -> Result<usize, GltfError> {
     let mut length = SIGNATURE.len();
     let mut phase = Phase::Header;
-    let mut scanlines = Scanlines::new(header).map_err(|reason| input.error(reason))?;
+    let mut scanlines = Scanlines::new(header, input, scratch_limit)?;
     loop {
         let chunk =
             Chunk::split(bytes).ok_or_else(|| input.error("truncated or oversized PNG chunk"))?;

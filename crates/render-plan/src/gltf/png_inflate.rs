@@ -6,23 +6,37 @@ use miniz_oxide::inflate::{
     },
 };
 
-use super::image_headers::PngHeader;
+use super::{
+    GltfError,
+    image_headers::PngHeader,
+    images::ImageInput,
+    limits::{Budget, IMAGE_SCRATCH_BYTES},
+};
 
 pub(super) struct Scanlines {
     inflater: DecompressorOxide,
-    window: [u8; TINFL_LZ_DICT_SIZE],
+    window: Vec<u8>,
     written: usize,
     expected: usize,
     ended: bool,
 }
 
 impl Scanlines {
-    pub(super) fn new(header: &PngHeader) -> Result<Self, &'static str> {
+    pub(super) fn new(
+        header: &PngHeader,
+        input: &ImageInput<'_>,
+        scratch_limit: usize,
+    ) -> Result<Self, GltfError> {
+        let expected = expected_bytes(header)
+            .ok_or_else(|| input.error("PNG scanline byte count overflow"))?;
+        let mut window =
+            Budget::new(IMAGE_SCRATCH_BYTES, scratch_limit).capacity(TINFL_LZ_DICT_SIZE)?;
+        window.resize(TINFL_LZ_DICT_SIZE, 0);
         Ok(Self {
             inflater: DecompressorOxide::new(),
-            window: [0; TINFL_LZ_DICT_SIZE],
+            window,
             written: 0,
-            expected: expected_bytes(header).ok_or("PNG scanline byte count overflow")?,
+            expected,
             ended: false,
         })
     }

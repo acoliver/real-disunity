@@ -66,7 +66,7 @@ fn ssr_blend_caller_alpha_keeps_main_final_depth_and_late_resolve() {
     let depth = AttachmentView::new(depth_id, renderer.targets().depth().texture()).unwrap();
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
-    let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     EXECUTED_PASSES.with_borrow_mut(Vec::clear);
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let mut stock = prepare_stock_scene(
@@ -74,7 +74,7 @@ fn ssr_blend_caller_alpha_keeps_main_final_depth_and_late_resolve() {
         context.device(),
         &mut encoder,
         PrefixScene {
-            gpu: &gpu,
+            gpu: &mut gpu,
             pipelines: &pipelines,
         },
         ColorDepth {

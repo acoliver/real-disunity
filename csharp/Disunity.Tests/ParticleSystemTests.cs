@@ -5,6 +5,7 @@ using UnityEngine;
 /// particles set by hand, MinMaxCurve and MinMaxGradient evaluation, attaching and cloning.</summary>
 internal static class ParticleSystemTests
 {
+    [ManagedTest("ParticleSystemTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 190)]
     public static void Run()
     {
         Values();

@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// keep bytes only, and cloning.</summary>
 internal static class Texture3DTests
 {
+    [ManagedTest("Texture3DTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 199)]
     public static void Run()
     {
         ConstructorsDescribeTheVolume();

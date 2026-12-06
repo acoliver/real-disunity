@@ -298,6 +298,15 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_rotation_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_rotation_write(ulong world, ulong @object, float x, float y, float z, float w);
         /// <summary>
+        ///  Returns an address shared by all worlds for lock-free presentation cache validation.
+        ///  The five counters (Hierarchy, Activity, Enabled, RectTransform, Transform) are read-only
+        ///  to callers and must be loaded atomically with acquire ordering while the image is loaded.
+        ///  # Safety
+        ///  `address` must be writable for one pointer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_revisions_address", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_revisions_address(ulong** address);
+        /// <summary>
         ///  Returns a stable stripe address and its sampled value for a live object, or a null address
         ///  for a stale object. Callers may only read the address with atomic acquire loads while this
         ///  library is loaded. A changed stripe requires another liveness query.
@@ -730,14 +739,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shader_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shader_create(ulong world, byte* name, uint length, ulong* output);
-        /// <summary>
-        ///  Sets where a shader's programs are: the serialized file the shader object lives in and its
-        ///  path id there. A zero `length` removes the source.
-        ///
-        ///  # Safety
-        ///  `file` spans `length` readable bytes when `length` is not zero.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_shader_source_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_shader_source_write(ulong world, ulong shader, byte* file, uint length, long path_id);
     }
 }

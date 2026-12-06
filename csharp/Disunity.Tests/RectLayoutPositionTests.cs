@@ -7,6 +7,7 @@ using UnityEngine;
 /// content in the same direction every frame, as Old World's court list did.</summary>
 internal static class RectLayoutPositionTests
 {
+    [ManagedTest("RectLayoutPositionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 26)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

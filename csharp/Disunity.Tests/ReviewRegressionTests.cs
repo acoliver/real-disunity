@@ -8,6 +8,7 @@ internal static class ReviewRegressionTests
         public static Vector3 Seen;
         private void Awake() => Seen = transform.position;
     }
+    [ManagedTest("ReviewRegressionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 5)]
     public static void Run()
     {
         WorldPosition();

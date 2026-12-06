@@ -8,6 +8,7 @@ using EngineObject = UnityEngine.Object;
 /// attaching, cloning, destroying and building from a player plan.</summary>
 internal static class MeshRendererTests
 {
+    [ManagedTest("MeshRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 189)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

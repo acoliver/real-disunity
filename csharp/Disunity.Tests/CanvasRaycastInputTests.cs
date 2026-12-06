@@ -5,7 +5,8 @@ using UnityEngine.Rendering;
 
 internal static class CanvasRaycastInputTests
 {
-    public static void Run()
+    [ManagedTest("canvas-raycast-inputs", Library = LibraryUse.Before, InFullRun = true, Members = new string[] {"CanvasRaycastInputTests.Run"}, Order = 182)]
+    public static void Run(string library)
     {
         var failures = new List<Exception>();
         foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, UngroupedHitSorting })

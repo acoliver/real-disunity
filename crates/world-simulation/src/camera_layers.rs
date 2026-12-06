@@ -1,7 +1,7 @@
 use crate::{ComponentDesc, World};
 impl World {
     pub fn active_audio_listeners(&self) -> usize {
-        self.components
+        self.component_store()
             .iter(self.identity)
             .map(|(_, c)| c)
             .filter(|c| {

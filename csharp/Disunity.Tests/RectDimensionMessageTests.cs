@@ -12,6 +12,8 @@ internal static class RectDimensionMessageTests
         private void OnRectTransformDimensionsChange() => Sizes.Add(((RectTransform)transform).rect.size);
     }
 
+    [ManagedTest("RectDimensionMessageTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 20)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

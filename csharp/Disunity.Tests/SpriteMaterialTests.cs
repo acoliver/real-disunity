@@ -6,6 +6,7 @@ using UnityEngine;
 /// material unless the material is a built-in sprite material or a copy of one.</summary>
 internal static class SpriteMaterialTests
 {
+    [ManagedTest("SpriteMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 184)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

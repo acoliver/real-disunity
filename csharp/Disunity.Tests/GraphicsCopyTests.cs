@@ -5,6 +5,7 @@ using static GraphicsTestSupport;
 /// <summary>Graphics.CopyTexture validates its textures, then records the copy; WorldGraphicsTests covers what is recorded.</summary>
 internal static class GraphicsCopyTests
 {
+    [ManagedTest("GraphicsCopyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 253)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

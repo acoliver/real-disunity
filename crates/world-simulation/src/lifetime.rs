@@ -73,6 +73,7 @@ impl World {
             return Ok(());
         }
         let component = self.component(handle)?;
+        let layout_change = crate::presentation_revisions::layout_presence(&component.desc);
         #[cfg(feature = "ui")]
         let affects_canvas = component.desc.affects_canvas_membership();
         match component.desc {
@@ -125,6 +126,7 @@ impl World {
         }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
+        self.note_presentation_components(layout_change);
         Ok(())
     }
 
@@ -132,7 +134,7 @@ impl World {
     pub fn storage_counts(&self) -> (usize, usize) {
         (
             self.objects.iter(self.identity).count(),
-            self.components.iter(self.identity).count(),
+            self.component_store().iter(self.identity).count(),
         )
     }
 
@@ -161,19 +163,29 @@ impl World {
         }) {
             self.note_drawables_changed();
         }
-        for &script in &components {
-            if !self.lifetime.components.contains(&script) {
-                self.queue_script_cleanup(script);
+        let mut layout_change = 0;
+        for &handle in &components {
+            if self.lifetime.components.contains(&handle) {
+                // Pending owners expose their stored rects and canvases until retirement.
+                if let Ok(component) = self.component(handle)
+                    && !self.lifetime.objects.contains(&component.object)
+                {
+                    layout_change |=
+                        crate::presentation_revisions::layout_presence(&component.desc);
+                }
+            } else {
+                self.queue_script_cleanup(handle);
             }
         }
         self.lifetime.objects.extend(nodes);
         self.lifetime.components.extend(components);
+        self.note_presentation_components(layout_change);
         Ok(())
     }
 
     fn queue_script_cleanup(&mut self, script: ComponentHandle) {
         if self
-            .components
+            .component_store()
             .get(script.0)
             .is_some_and(|component| self.is_unpublished(component.object))
         {
@@ -213,30 +225,6 @@ impl World {
         Ok(())
     }
 
-    /// Removes a stored component. A handle whose component is already gone only drops its
-    /// pending retirement mark: every other step reads the component by handle first, and the
-    /// arena removes only the slot's current occupant.
-    pub(crate) fn retire_component(&mut self, component: ComponentHandle) {
-        self.lifetime.components.remove(&component);
-        self.lifecycle.remove_script(component);
-        self.physics.targets.remove(&component);
-        self.note_component_removed(component);
-        let held = self
-            .components
-            .get(component.0)
-            .and_then(|stored| stored.desc.draw_input());
-        self.note_drawable_edit(held, None);
-        if let Some(owner) = self.components.get(component.0).map(|c| c.object)
-            && let Some(object) = self.objects.get_mut(owner.0)
-        {
-            object.components.retain(|owned| *owned != component);
-        }
-        if let Some(stored) = self.components.get(component.0) {
-            self.physics_population.note_retired(&stored.desc);
-            self.components.remove(component.0);
-        }
-    }
-
     /// Handles of every stored component owned by `nodes`, in slot order.
     pub(crate) fn owned_components(&self, nodes: &[ObjectHandle]) -> Vec<ComponentHandle> {
         let mut owned: Vec<_> = nodes
@@ -257,6 +245,8 @@ impl World {
             return;
         }
         self.note_object_removed(object);
+        self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
+        self.note_presentation_change(crate::presentation_revisions::ACTIVITY);
         self.clear_follow_links(object);
         let parent = self.objects.get(object.0).and_then(|stored| stored.parent);
         self.relink_child(object, parent, None);

@@ -263,12 +263,16 @@ impl World {
         if !self.lifecycle.scripts.contains_key(&script) {
             return Err(WorldError::NotScript);
         }
+        let changed = self.lifecycle.scripts[&script].enabled != enabled;
         let mutation = self.reserve_mutation()?;
         self.lifecycle
             .scripts
             .get_mut(&script)
             .expect("validated script")
             .enabled = enabled;
+        if changed {
+            self.note_presentation_change(crate::presentation_revisions::ENABLED);
+        }
         self.refresh_lifecycle(&[object], mutation);
         Ok(mutation)
     }

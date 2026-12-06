@@ -60,6 +60,8 @@ internal static class SerializedCollectionTests
         public Holder holder = new();
     }
 
+    [ManagedTest("SerializedCollectionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 100)]
+
     public static void Run()
     {
         PlanHarness.Asset[] assets =

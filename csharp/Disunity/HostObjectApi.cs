@@ -23,10 +23,14 @@ public static partial class DisunityHost
     }
     internal static unsafe uint ObjectFlags(GameObject owner)
     {
-        uint flags;
-        ThrowIfError(NativeBindings.disunity_object_flags(WorldHandle, owner.NativeHandle, &flags));
-        return flags;
+        var objectHandle = owner.NativeHandle;
+        var stamp = PresentationReadCache.Current(PresentationRevisionMask.Hierarchy | PresentationRevisionMask.Activity);
+        if (owner.FlagsObservation.TryRead(stamp, out var flags)) return flags;
+        PresentationReadInstrumentation.Record(PresentationReadKind.ObjectFlags);
+        ThrowIfError(NativeBindings.disunity_object_flags(WorldHandle, objectHandle, &flags));
+        return owner.FlagsObservation.Store(stamp, flags);
     }
+
     internal static IEnumerable<GameObject> ActiveObjects() => Tracked.Where(value => !value.IsDestroyed && value.activeInHierarchy);
     /// <summary>Active objects of <paramref name="type"/>: GameObjects, and the components of each active GameObject.</summary>
     internal static UnityEngine.Object[] FindObjects(Type type) => ActiveObjects()

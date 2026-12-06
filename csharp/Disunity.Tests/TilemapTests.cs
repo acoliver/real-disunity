@@ -11,6 +11,8 @@ internal static class TilemapTests
         private void OnCollisionEnter2D(Collision2D collision) => Hit ??= collision.collider;
     }
 
+    [ManagedTest("TilemapTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 15)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

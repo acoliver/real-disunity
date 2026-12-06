@@ -3,6 +3,7 @@ using UnityEngine;
 
 internal static class PhysicsMaterialTests
 {
+    [ManagedTest("PhysicsMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 16)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

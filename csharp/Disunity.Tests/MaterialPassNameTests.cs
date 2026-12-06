@@ -7,6 +7,8 @@ internal static class MaterialPassNameTests
 {
     private static readonly string[] Names = ["ForwardLit", "", "ShadowCaster", "ForwardLit"];
 
+    [ManagedTest("MaterialPassNameTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 247)]
+
     public static void Run()
     {
         FindPassFindsAPassByNameAndIgnoresCase();

@@ -14,6 +14,7 @@ internal static class RectDimensionQueueTests
         }
     }
 
+    [ManagedTest("RectDimensionQueueTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 23)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

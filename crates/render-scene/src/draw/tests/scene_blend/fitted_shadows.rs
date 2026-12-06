@@ -27,7 +27,7 @@ fn source(depth_write: bool, caster: bool) -> RenderScene {
         ));
     }
     let mut effects = effect_parts();
-    effects.sky = base.effects().unwrap().sky().clone();
+    effects.sky = *base.effects().unwrap().sky();
     effects.sun.direction = SceneDirection::new([800_000, 0, 600_000]).unwrap();
     effects.sun.irradiance_micro = 2_000_000;
     effects.shadows = SceneShadowCascades::new(vec![8_000], 0).unwrap();

@@ -19,6 +19,7 @@ fn setup(camera: ComponentHandle, target: RenderTextureId) -> OffscreenWork {
         projection: std::array::from_fn(|index| if index % 5 == 0 { 1.0 } else { 0.0 }),
         target: TargetRef::Render(target),
         buffers: None,
+        bind_targets: true,
     }
 }
 

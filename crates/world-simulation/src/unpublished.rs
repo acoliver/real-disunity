@@ -16,6 +16,11 @@ pub(crate) struct Unpublished {
     objects: FxHashSet<ObjectHandle>,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static PUBLICATION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Unpublished {
     /// Opens an empty construction under `sequence`.
     pub fn open(&mut self, sequence: usize) {
@@ -52,7 +57,14 @@ impl Unpublished {
 
     /// Whether an open construction created `object`.
     pub fn contains_object(&self, object: ObjectHandle) -> bool {
+        #[cfg(test)]
+        PUBLICATION_PROBES.set(PUBLICATION_PROBES.get() + 1);
         self.objects.contains(&object)
+    }
+
+    /// Whether an owner probe can find any unpublished object, even if a batch is open.
+    pub fn has_objects(&self) -> bool {
+        !self.objects.is_empty()
     }
 
     #[cfg(test)]

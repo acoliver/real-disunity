@@ -9,7 +9,7 @@ mod underline;
 
 use super::text_geometry::snap_offset;
 use crate::presentation::CoverageTexture as SceneTexture;
-use crate::presentation::extraction::{camera_admits, selected_camera};
+use crate::presentation::extraction::{ScreenCamera, camera_admits};
 use crate::ui::group::{effective_alpha, groups_by_object};
 use crate::ui::{Canvas, CanvasMode, FontBook, RectLayout, TextLayout, UiError, UiLayout};
 use crate::{ComponentDesc, ObjectHandle, World, WorldError};
@@ -64,11 +64,18 @@ pub fn extract_ui(
     fonts: &FontBook,
     viewport: [u32; 2],
 ) -> Result<UiRenderPlan, WorldError> {
-    extract_ui_layout(
-        world,
-        fonts,
-        world.ui_layout(viewport.into(), &crate::ui::UiLayoutRules::default())?,
-    )
+    extract_ui_in(&ScreenCamera::new(world), fonts, viewport)
+}
+
+pub(crate) fn extract_ui_in(
+    screen: &ScreenCamera<'_>,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+) -> Result<UiRenderPlan, WorldError> {
+    let layout = screen
+        .world
+        .ui_layout(viewport.into(), &crate::ui::UiLayoutRules::default())?;
+    extract_ui_layout_in(screen, fonts, layout)
 }
 
 /// Extract a freshly resolved layout, including caller-owned menu rules and scroll clips.
@@ -77,12 +84,21 @@ pub fn extract_ui_layout(
     fonts: &FontBook,
     layout: UiLayout,
 ) -> Result<UiRenderPlan, WorldError> {
+    extract_ui_layout_in(&ScreenCamera::new(world), fonts, layout)
+}
+
+fn extract_ui_layout_in(
+    screen: &ScreenCamera<'_>,
+    fonts: &FontBook,
+    layout: UiLayout,
+) -> Result<UiRenderPlan, WorldError> {
+    let world = screen.world;
     let clip_context = clip::ClipContext::new(world)?;
     let mut texts = Vec::new();
     let mut underlines = Vec::new();
     let mut budget = FrameBudget::default();
     let groups = groups_by_object(world.published_components());
-    let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
+    let camera = screen.selected()?.map(|selected| selected.camera);
     for component in world.published_components() {
         let ComponentDesc::Text(run) = &component.desc else {
             continue;
@@ -125,7 +141,7 @@ pub fn extract_ui_layout(
         texts.push(text);
     }
     texts.sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
-    let mut graphics = graphics(world, &layout, &clip_context)?;
+    let mut graphics = graphics(screen, &layout, &clip_context)?;
     graphics.extend(underlines);
     graphics.sort_by_key(|c| {
         (
@@ -226,11 +242,11 @@ impl FrameBudget {
 }
 
 fn graphics(
-    world: &World,
+    screen: &ScreenCamera<'_>,
     layout: &UiLayout,
     clip_context: &clip::ClipContext,
 ) -> Result<Vec<UiGraphicContribution>, WorldError> {
-    let mut graphics = crate::ui::extract_graphics(world, layout)?
+    let mut graphics = super::graphics::extract_graphics_in(screen, layout)?
         .into_iter()
         .map(|graphic| {
             let rect = layout

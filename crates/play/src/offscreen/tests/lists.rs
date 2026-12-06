@@ -167,6 +167,7 @@ fn setup(world: &mut World, camera: ComponentHandle, view: Mat4, target: TargetR
             projection: Mat4::IDENTITY.to_cols_array(),
             target,
             buffers: None,
+            bind_targets: true,
         })
         .unwrap();
 }

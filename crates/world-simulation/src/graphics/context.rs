@@ -2,7 +2,7 @@
 //! of the frame name them by. A handle is an id the script's side issues, nonzero and unused by
 //! any record of the frame; the world remembers the ids it was given and forgets them when the
 //! frame's work is taken or dropped.
-use super::{GraphicsError, MaterialId, OffscreenWork, TargetRef};
+use super::{CameraBuffers, GraphicsError, MaterialId, OffscreenWork, TargetRef};
 use crate::{ComponentDesc, ComponentHandle, World, WorldError};
 
 /// Most planes one culling result holds.
@@ -16,6 +16,14 @@ fn check_viewport(rect: &[f32; 4]) -> Result<(), WorldError> {
         Err(GraphicsError::InvalidOffscreen.into())
     } else {
         Ok(())
+    }
+}
+
+fn check_matrices(view: &[f32; 16], projection: &[f32; 16]) -> Result<(), WorldError> {
+    if view.iter().chain(projection).all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(GraphicsError::NotFinite.into())
     }
 }
 
@@ -51,37 +59,10 @@ impl World {
                 projection,
                 target,
                 buffers,
-            } => {
-                self.check_camera(*camera)?;
-                if view
-                    .iter()
-                    .chain(projection)
-                    .any(|value| !value.is_finite())
-                {
-                    return Err(GraphicsError::NotFinite.into());
-                }
-                if let Some(buffers) = buffers {
-                    // The buffers are the camera's own target, which only the camera target names.
-                    if *target != TargetRef::CameraTarget {
-                        return Err(GraphicsError::InvalidCameraBuffers.into());
-                    }
-                    return buffers
-                        .colors()
-                        .iter()
-                        .chain(&buffers.depth())
-                        .try_for_each(|id| self.render_texture(*id).map(drop));
-                }
-                match target {
-                    TargetRef::Render(id) => self.render_texture(*id).map(drop),
-                    TargetRef::Temporary(_) | TargetRef::CameraTarget | TargetRef::None => Ok(()),
-                }
-            }
+                ..
+            } => self.check_camera_setup(*camera, (view, projection), target, buffers.as_ref()),
             OffscreenWork::SetViewProjection { view, projection } => {
-                if view.iter().chain(projection).all(|value| value.is_finite()) {
-                    Ok(())
-                } else {
-                    Err(GraphicsError::NotFinite.into())
-                }
+                check_matrices(view, projection)
             }
             OffscreenWork::SetViewport { rect } | OffscreenWork::EnableScissor { rect } => {
                 check_viewport(rect)
@@ -93,6 +74,37 @@ impl World {
                     Err(GraphicsError::NotFinite.into())
                 }
             }
+            other => self.check_draw_context(other),
+        }
+    }
+
+    fn check_camera_setup(
+        &self,
+        camera: ComponentHandle,
+        (view, projection): (&[f32; 16], &[f32; 16]),
+        target: &TargetRef,
+        buffers: Option<&CameraBuffers>,
+    ) -> Result<(), WorldError> {
+        self.check_camera(camera)?;
+        check_matrices(view, projection)?;
+        if let Some(buffers) = buffers {
+            if *target != TargetRef::CameraTarget {
+                return Err(GraphicsError::InvalidCameraBuffers.into());
+            }
+            return buffers
+                .colors()
+                .iter()
+                .chain(&buffers.depth())
+                .try_for_each(|id| self.render_texture(*id).map(drop));
+        }
+        match target {
+            TargetRef::Render(id) => self.render_texture(*id).map(drop),
+            TargetRef::Temporary(_) | TargetRef::CameraTarget | TargetRef::None => Ok(()),
+        }
+    }
+
+    fn check_draw_context(&self, work: &OffscreenWork) -> Result<(), WorldError> {
+        match work {
             OffscreenWork::DrawMesh {
                 mesh,
                 matrix,

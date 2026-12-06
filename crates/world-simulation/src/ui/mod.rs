@@ -17,7 +17,7 @@ mod fonts;
 use crate::ui_geometry as geometry;
 mod depth;
 pub(crate) use depth::CanvasOrders;
-mod graphics;
+pub(crate) mod graphics;
 mod group;
 mod interaction;
 mod layers;

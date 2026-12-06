@@ -56,6 +56,7 @@ pub struct DisunityShadowRequest {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityShadowCaster {
+    pub renderer: u64,
     pub min_x: f32,
     pub min_y: f32,
     pub min_z: f32,

@@ -150,3 +150,27 @@ fn a_source_the_device_cannot_filter_stays_a_named_error() {
         "{error}"
     );
 }
+
+#[test]
+fn repeated_fullscreen_resamples_share_a_pipeline_until_target_format_changes() {
+    let mut rig = Rig::new();
+    upload(&mut rig, &texels([4, 4], RGBA8_SRGB, halves([4, 4])));
+    let srgb = copy_into(srgb_target([2, 2]));
+    let linear = copy_into(texture(11, [2, 2]));
+    let reads = [(TARGET, 0, 0)];
+    let first = rig.run(&srgb, &reads).unwrap().remove(0);
+    let warm = rig.runtime.stats();
+    let second = rig.run(&srgb, &reads).unwrap().remove(0);
+    let repeated = rig.runtime.stats();
+    let changed = rig.run(&linear, &reads).unwrap().remove(0);
+    let formatted = rig.runtime.stats();
+
+    assert_eq!(first, halves([2, 2]));
+    assert_eq!(second, first);
+    assert_eq!(changed, first);
+    assert_eq!(warm.pipelines_built, 1);
+    assert_eq!(repeated.pipelines_built, 1);
+    assert_eq!(formatted.pipelines_built, 2);
+    assert_eq!(warm.modules_built, 1);
+    assert_eq!(formatted.modules_built, warm.modules_built);
+}

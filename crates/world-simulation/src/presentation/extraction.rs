@@ -1,8 +1,10 @@
 //! Pathless extraction from the sole native world into shared scene geometry.
 use crate::presentation::CoverageTexture as SceneTexture;
-use crate::presentation::{Projection, Sprite, sprite_corners};
+use crate::presentation::{Camera, Projection, Sprite, sprite_corners};
+use crate::world::ComponentSnapshot;
 use crate::{ComponentDesc, World, WorldError};
 use glam::{Mat4, Vec3};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use worldrunner_camera::{
     CameraLens, CameraPose, CameraState, ResolvedView, ViewConvention, ViewHandedness, Viewport,
@@ -29,6 +31,14 @@ pub struct WorldRenderPlan {
     pub textures: BTreeMap<u64, SceneTexture>,
 }
 pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPlan, WorldError> {
+    extract_world_in(&ScreenCamera::new(world), viewport)
+}
+
+pub(super) fn extract_world_in(
+    screen: &ScreenCamera<'_>,
+    viewport: [u32; 2],
+) -> Result<WorldRenderPlan, WorldError> {
+    let world = screen.world;
     let lighting = super::lighting::GlobalLighting::from_world(world)?;
     let mut result = WorldRenderPlan {
         camera: None,
@@ -37,8 +47,8 @@ pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPla
         quads: vec![],
         textures: BTreeMap::new(),
     };
-    let selected = selected_camera(world, world.published_components())?;
-    let culling = selected.map(|(_, camera)| camera);
+    let selected = screen.selected()?;
+    let culling = selected.map(|selected| selected.camera);
     for component in world.published_components() {
         if !matches!(
             component.desc,
@@ -71,7 +81,8 @@ pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPla
                 append_tiles(&mut result.quads, map, matrix, &lighting);
             }
             ComponentDesc::Camera(camera)
-                if selected.is_some_and(|(camera, _)| camera.handle == component.handle) =>
+                if selected
+                    .is_some_and(|selected| selected.component.handle == component.handle) =>
             {
                 result.clear = camera.clear_color()?;
                 let state =
@@ -95,33 +106,58 @@ pub(crate) fn view_basis() -> Mat4 {
         1., 0., 0., 0., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 1.,
     ])
 }
-/// The camera a frame presents: the enabled camera on an active object that draws to the screen,
-/// preferring cameras that clear and then the highest depth; the first one wins a tie. A camera
-/// that keeps a lower camera's output (clear flags Depth or Nothing) lays over the base camera, and
-/// a frame has one camera, so the engine's choice is to present the base and leave the overlay out.
-/// Only when no camera clears does an overlay camera become the choice, and it is then rejected.
-pub(crate) fn selected_camera<'a>(
-    world: &World,
-    components: impl IntoIterator<Item = &'a crate::world::ComponentSnapshot>,
-) -> Result<
-    Option<(
-        &'a crate::world::ComponentSnapshot,
-        crate::presentation::Camera,
-    )>,
-    WorldError,
-> {
-    let mut selected = None;
-    for component in components {
-        let ComponentDesc::Camera(camera) = component.desc else {
+#[cfg(all(test, feature = "ui"))]
+std::thread_local! {
+    pub(super) static CAMERA_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SelectedCamera<'a> {
+    pub(crate) component: &'a ComponentSnapshot,
+    pub(crate) camera: &'a Camera,
+}
+
+/// Camera selection shared by the consumers of one immutable world extraction. Resolve at the
+/// first use so extraction still reports earlier validation errors before camera errors.
+pub(crate) struct ScreenCamera<'a> {
+    pub(crate) world: &'a World,
+    selected: OnceCell<Result<Option<SelectedCamera<'a>>, WorldError>>,
+}
+
+impl<'a> ScreenCamera<'a> {
+    pub(crate) fn new(world: &'a World) -> Self {
+        Self {
+            world,
+            selected: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn selected(&self) -> Result<Option<SelectedCamera<'a>>, WorldError> {
+        self.selected
+            .get_or_init(|| selected_camera(self.world))
+            .as_ref()
+            .copied()
+            .map_err(Clone::clone)
+    }
+}
+
+/// The enabled camera on an active object that draws to the screen. A camera that clears beats
+/// one that keeps the lower camera's output; then highest depth wins, with ties in component order.
+fn selected_camera(world: &World) -> Result<Option<SelectedCamera<'_>>, WorldError> {
+    #[cfg(all(test, feature = "ui"))]
+    CAMERA_SCANS.set(CAMERA_SCANS.get() + 1);
+    let mut selected: Option<SelectedCamera<'_>> = None;
+    for component in world.published_components() {
+        let ComponentDesc::Camera(camera) = &component.desc else {
             continue;
         };
         if camera.enabled
             && camera.draws_to_screen()
             && world.camera_buffers(component.handle).is_none()
-            && selected.is_none_or(|(_, best)| camera.outranks(best))
+            && selected.is_none_or(|best| camera.outranks(*best.camera))
             && world.active_in_hierarchy(component.object)?
         {
-            selected = Some((component, camera));
+            selected = Some(SelectedCamera { component, camera });
         }
     }
     Ok(selected)
@@ -130,7 +166,7 @@ pub(crate) fn selected_camera<'a>(
 /// nothing is culled.
 pub(crate) fn camera_admits(
     world: &World,
-    camera: Option<crate::presentation::Camera>,
+    camera: Option<&Camera>,
     object: crate::ObjectHandle,
 ) -> Result<bool, WorldError> {
     match camera {

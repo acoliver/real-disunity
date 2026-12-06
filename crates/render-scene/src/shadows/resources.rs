@@ -49,6 +49,7 @@ const SHADOWED_TERRAIN_WGSL: &str = concat!(
     crate::shader::decals_wgsl!("../shader/"),
     include_str!("../shader/camera_rays.wgsl"),
     include_str!("../shader/shadows.wgsl"),
+    include_str!("../shader/local_lights.wgsl"),
     include_str!("../shader/terrain.wgsl")
 );
 
@@ -354,6 +355,7 @@ pub(super) fn depth_frames(
     layout: &wgpu::BindGroupLayout,
 ) -> Vec<(wgpu::Buffer, wgpu::BindGroup)> {
     use crate::frame::FRAME_UNIFORM_BYTES;
+    let zero_lights = crate::draw::local_lights::zero_buffer(context.device());
     (0..4)
         .map(|_| {
             let buffer = upload_buffer(
@@ -363,7 +365,12 @@ pub(super) fn depth_frames(
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                 &[0; FRAME_UNIFORM_BYTES],
             );
-            let group = crate::draw::decals::empty_group(context.device(), layout, &buffer);
+            let group = crate::draw::decals::empty_group_with_lights(
+                context.device(),
+                layout,
+                &buffer,
+                &zero_lights,
+            );
             (buffer, group)
         })
         .collect()

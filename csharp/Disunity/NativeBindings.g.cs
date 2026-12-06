@@ -321,6 +321,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_material_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_canvas_renderer_material_write(ulong world, ulong handle, uint pop, uint index, ulong instance, ulong world_material);
         /// <summary>
+        ///  Reads absolute and relative hierarchy depths for UI hit testing.
+        ///  # Safety
+        ///  Both outputs are independently writable for one integer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_depths", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_canvas_renderer_depths(ulong world, ulong handle, int* absolute, int* relative);
+        /// <summary>
         ///  Reads the alpha the renderer's element is drawn with: the renderer's alpha times the alpha
         ///  of the enabled canvas groups above it.
         ///  # Safety

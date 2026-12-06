@@ -2,70 +2,126 @@ using UnityEngine;
 
 namespace Disunity.Hosting;
 
-/// <summary>
-/// Sends OnRectTransformDimensionsChange to the scripts that define it when the size of their rectangle changes.
-/// The native world resolves a rectangle's size from its own values, its ancestors and the screen, so no write
-/// announces a change to a descendant; the engine compares each listener's size when something that can move one
-/// has been written, at the two ends of the frame's canvas update. A layout group, text or graphic lays out again
-/// on this message, and without it keeps the size it was first laid out at.
-/// </summary>
+/// <summary>Compares sizes of listeners in dirty subtrees at both canvas flush points.
+/// A viewport change affects all listeners. Writes during delivery remain pending for the next flush.</summary>
 internal static class RectDimensionMessages
 {
     private const string Message = "OnRectTransformDimensionsChange";
+#if DEBUG
+    [ThreadStatic] internal static Action? OnListenerVisit;
+#endif
 
-    private sealed class Listener(MonoBehaviour script)
+    private sealed class Listener(MonoBehaviour script, long order)
     {
         internal readonly MonoBehaviour Script = script;
+        internal readonly long Order = order;
         internal Vector2? Delivered;
     }
 
-    private static readonly List<Listener> Listeners = new();
-    private static bool _changed;
+    private static readonly Dictionary<GameObject, List<Listener>> ByOwner = new(ReferenceEqualityComparer.Instance);
+    private static readonly HashSet<GameObject> DirtyRoots = new(ReferenceEqualityComparer.Instance);
+    private static readonly HashSet<Listener> Pending = new();
+    private static long _order;
+    private static bool _viewportChanged;
     private static bool _flushing;
 
-    /// <summary>Starts watching a script whose type defines the message.</summary>
+    internal static bool HasPendingChange => _viewportChanged || DirtyRoots.Count != 0 || Pending.Count != 0;
+
     internal static void Register(MonoBehaviour script)
     {
         if (!ScriptMessages.Defines(script.GetType(), Message)) return;
-        Listeners.Add(new Listener(script));
-        _changed = true;
+        if (!ByOwner.TryGetValue(script.gameObject, out var listeners))
+            ByOwner.Add(script.gameObject, listeners = new());
+        var listener = new Listener(script, _order++);
+        listeners.Add(listener);
+        Pending.Add(listener);
     }
 
-    /// <summary>Notes that a rectangle's size, a canvas, the hierarchy, the screen or an object's activity changed, so
-    /// the next flush compares the listeners' sizes.</summary>
-    internal static void MarkChanged() => _changed = true;
+    internal static void Forget(MonoBehaviour script)
+    {
+        if (!ByOwner.TryGetValue(script.gameObject, out var listeners)) return;
+        var index = listeners.FindIndex(listener => ReferenceEquals(listener.Script, script));
+        if (index >= 0)
+        {
+            Pending.Remove(listeners[index]);
+            listeners.RemoveAt(index);
+        }
+        if (listeners.Count == 0) ByOwner.Remove(script.gameObject);
+    }
+
+    internal static void MarkListener(MonoBehaviour script)
+    {
+        if (!ByOwner.TryGetValue(script.gameObject, out var listeners)) return;
+        foreach (var listener in listeners)
+            if (ReferenceEquals(listener.Script, script)) { Pending.Add(listener); return; }
+    }
+
+    internal static void MarkOwner(GameObject owner)
+    {
+        if (ByOwner.TryGetValue(owner, out var listeners)) Pending.UnionWith(listeners);
+    }
+
+    internal static void MarkSubtree(GameObject root)
+    {
+        if (ByOwner.Count != 0 && !_viewportChanged) DirtyRoots.Add(root);
+    }
+
+    internal static void MarkViewport() => _viewportChanged = ByOwner.Count != 0;
 
     internal static void Reset()
     {
-        Listeners.Clear();
-        _changed = false;
+        ByOwner.Clear();
+        DirtyRoots.Clear();
+        Pending.Clear();
+        _order = 0;
+        _viewportChanged = false;
         _flushing = false;
     }
 
-    /// <summary>Sends the message to each enabled listener on an active object whose size differs from the last one it
-    /// was told. A script that is destroyed in the frame, disabled or inactive is told nothing and keeps the size it was
-    /// last told, so it hears of the change once it is enabled and active again. A handler that changes a size is told
-    /// on the next flush, and a flush a handler starts does nothing. A handler's exception is reported against its
-    /// script and the other listeners are still told; a native error faults the world and fails the step, as for every
-    /// message.</summary>
     internal static void Flush()
     {
-        if (!_changed || _flushing) return;
-        _changed = false;
+        if (!HasPendingChange || _flushing) return;
         _flushing = true;
         try
         {
-            foreach (var listener in Listeners.ToArray()) Deliver(listener);
-            Listeners.RemoveAll(listener => listener.Script.Destroyed);
+            CollectDirtyListeners();
+            var batch = Pending.ToArray();
+            Pending.Clear();
+            Array.Sort(batch, (first, second) => first.Order.CompareTo(second.Order));
+            foreach (var listener in batch) Deliver(listener);
         }
         finally { _flushing = false; }
     }
 
+    private static void CollectDirtyListeners()
+    {
+        if (_viewportChanged)
+        {
+            foreach (var listeners in ByOwner.Values) Pending.UnionWith(listeners);
+        }
+        else if (DirtyRoots.Count != 0 && ByOwner.Count != 0)
+        {
+            var pending = new Stack<GameObject>(DirtyRoots);
+            var visited = new HashSet<GameObject>(ReferenceEqualityComparer.Instance);
+            while (pending.TryPop(out var owner))
+            {
+                if (!visited.Add(owner) || owner.IsDestroyed) continue;
+                if (ByOwner.TryGetValue(owner, out var listeners)) Pending.UnionWith(listeners);
+                foreach (var child in DisunityHost.UnorderedChildren(owner)) pending.Push(child);
+            }
+        }
+        DirtyRoots.Clear();
+        _viewportChanged = false;
+    }
+
     private static void Deliver(Listener listener)
     {
+#if DEBUG
+        OnListenerVisit?.Invoke();
+#endif
         var script = listener.Script;
-        if (script.Life != ComponentLife.Alive || script.Destroyed || !script.isActiveAndEnabled) return;
-        if (script.GetComponent<RectTransform>() is not { } rect) return;
+        if (script.Life != ComponentLife.Alive || script.Destroyed || script.transform is not RectTransform rect
+            || !script.isActiveAndEnabled) return;
         var size = rect.rect.size;
         if (listener.Delivered == size) return;
         listener.Delivered = size;

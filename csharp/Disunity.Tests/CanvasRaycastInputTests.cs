@@ -1,0 +1,144 @@
+using System.Reflection;
+using Disunity.Hosting;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+internal static class CanvasRaycastInputTests
+{
+    public static void Run()
+    {
+        var failures = new List<Exception>();
+        foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, UngroupedHitSorting })
+        {
+            DisunityHost.LoadWorld();
+            try { test(); Console.WriteLine($"PASS: canvas raycast input {test.Method.Name}"); }
+            catch (Exception error) { failures.Add(error); Console.Error.WriteLine($"FAIL: {test.Method.Name}: {error.Message}"); }
+            finally { DisunityHost.UnloadWorld(); }
+        }
+        if (failures.Count > 0) throw new AggregateException(failures);
+    }
+
+    private static RectTransform RectUnder(Transform? parent = null)
+    {
+        var rect = new GameObject().AddComponent<RectTransform>();
+        rect.SetParent(parent, false);
+        return rect;
+    }
+
+    private static void OrderedDepth()
+    {
+        var root = RectUnder();
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var first = RectUnder(root).gameObject.AddComponent<CanvasRenderer>();
+        var nested = RectUnder(root);
+        nested.gameObject.AddComponent<Canvas>();
+        var next = RectUnder(nested).gameObject.AddComponent<CanvasRenderer>();
+        var last = RectUnder(root).gameObject.AddComponent<CanvasRenderer>();
+        var orphan = RectUnder().gameObject.AddComponent<CanvasRenderer>();
+        Expect.That(first.absoluteDepth >= 0 && first.absoluteDepth < next.absoluteDepth && next.absoluteDepth < last.absoluteDepth,
+            $"active renderers have increasing painter depths across nested canvases: {first.absoluteDepth}, {next.absoluteDepth}, {last.absoluteDepth}");
+        Expect.That(next.relativeDepth >= 0 && next.relativeDepth < next.absoluteDepth, "nested depth is relative to its own canvas");
+        Expect.Equal(-1, orphan.absoluteDepth, "canvasless renderer has no depth");
+        canvas.enabled = false;
+        Expect.Equal(-1, next.absoluteDepth, "disabled root removes nested renderers from the order");
+        canvas.enabled = true;
+        last.transform.SetParent(first.transform, false);
+        Expect.That(first.absoluteDepth < last.absoluteDepth && last.absoluteDepth < next.absoluteDepth, "reparenting updates painter depth immediately");
+    }
+
+    private static Camera UiCamera()
+    {
+        var camera = new GameObject().AddComponent<Camera>();
+        camera.orthographic = true;
+        camera.orthographicSize = 3;
+        camera.transform.position = new Vector3(17, 23, -10);
+        return camera;
+    }
+
+    private static void NestedEventCamera()
+    {
+        var root = RectUnder();
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var camera = UiCamera();
+        DisunityHost.RenderThroughCamera(canvas, camera, 30);
+        var nested = RectUnder(root).gameObject.AddComponent<Canvas>();
+        Expect.That(nested.renderMode == RenderMode.ScreenSpaceCamera && nested.worldCamera == camera,
+            $"nested canvas reports the render mode and camera used by layout: {nested.renderMode}, {nested.worldCamera}");
+        var replacement = UiCamera();
+        canvas.worldCamera = replacement;
+        Expect.That(nested.worldCamera == replacement, "nested canvas follows camera reassignment");
+        nested.transform.SetParent(null, false);
+        Expect.That(nested.renderMode == RenderMode.WorldSpace && nested.worldCamera == null, "detaching exposes the child's own settings");
+    }
+
+    private static void CameraCanvasGraphicScale()
+    {
+        DisunityHost.SetViewport(800, 600);
+        var root = RectUnder();
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        DisunityHost.RenderThroughCamera(canvas, UiCamera(), 30);
+        var nested = RectUnder(root);
+        nested.gameObject.AddComponent<Canvas>();
+        var graphic = RectUnder(nested);
+        graphic.localScale = new Vector3(2, 3, 1);
+        graphic.sizeDelta = new Vector2(80, 40);
+        graphic.gameObject.AddComponent<CanvasRenderer>();
+        var scale = graphic.lossyScale.y;
+        var size = graphic.rect.size;
+        Canvas.ForceUpdateCanvases();
+        Expect.Equal(size, graphic.rect.size, "projecting the camera canvas preserves the graphic's local rectangle");
+        Expect.Near(3, scale, "the graphic starts with its authored scale");
+        Expect.Near(scale, graphic.lossyScale.y, "canvas rendering must not rewrite the scale used by graphics rebuilding their meshes");
+    }
+
+    private static void CameraCanvasPlane()
+    {
+        DisunityHost.SetViewport(800, 600);
+        var parent = new GameObject().transform;
+        parent.position = new Vector3(5, 2, 1);
+        var root = RectUnder(parent);
+        var canvas = root.gameObject.AddComponent<Canvas>();
+        var camera = UiCamera();
+        DisunityHost.RenderThroughCamera(canvas, camera, 30);
+        var button = RectUnder(root);
+        button.anchoredPosition = new Vector2(-300, -250);
+        button.sizeDelta = new Vector2(80, 40);
+        Canvas.ForceUpdateCanvases();
+        Expect.That(RectTransformUtility.RectangleContainsScreenPoint(button, new Vector2(100, 50), camera), "camera ray hits the rectangle where canvas layout draws it");
+        Expect.That(!RectTransformUtility.RectangleContainsScreenPoint(button, new Vector2(160, 50), camera), "camera ray outside drawn rectangle misses");
+        Expect.Near(20, button.position.z, "the transform places the raycast result on the drawn plane");
+    }
+
+    private static void CanvasRenderOrder()
+    {
+        var member = typeof(Canvas).GetProperty("renderOrder");
+        Expect.That(member?.PropertyType == typeof(int) && !member.CanWrite, "Canvas exposes a read-only integer renderOrder");
+        int Order(Canvas canvas) => (int)member!.GetValue(canvas)!;
+
+        var back = RectUnder().gameObject.AddComponent<Canvas>();
+        var front = RectUnder().gameObject.AddComponent<Canvas>();
+        back.renderMode = front.renderMode = RenderMode.ScreenSpaceOverlay;
+        back.sortingOrder = -10;
+        front.sortingOrder = 20;
+        var frontGraphic = RectUnder(front.transform).gameObject.AddComponent<CanvasRenderer>();
+        var nested = RectUnder(front.transform).gameObject.AddComponent<Canvas>();
+        var nestedGraphic = RectUnder(nested.transform).gameObject.AddComponent<CanvasRenderer>();
+        Expect.That(Order(back) >= 0 && Order(back) < Order(front), "overlapping roots follow sortingOrder from back to front");
+        Expect.Equal(Order(front), Order(nested), "depth orders graphics within the same root rank");
+        Expect.That(frontGraphic.absoluteDepth < nestedGraphic.absoluteDepth, "nested graphic draws after the earlier sibling");
+        back.sortingOrder = 21;
+        Expect.That(Order(front) < Order(back), "rank follows live changes to sortingOrder");
+        back.sortingOrder = front.sortingOrder;
+        Expect.That(Order(back) < Order(front), "equal sorting keys follow hierarchy order");
+        front.enabled = false;
+        Expect.Equal(-1, Order(front), "disabled roots do not have a draw order");
+        Expect.Equal(-1, Order(nested), "a disabled root does not draw its nested canvas");
+    }
+
+    private static void UngroupedHitSorting()
+    {
+        var member = typeof(SortingGroup).GetProperty("invalidSortingGroupID", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        Expect.That(member?.PropertyType == typeof(int), "raycast callers can resolve the integer invalid sorting-group getter");
+        Expect.That((int)member!.GetValue(null)! < 0, "an ungrouped hit uses a negative sentinel distinct from real groups");
+    }
+}

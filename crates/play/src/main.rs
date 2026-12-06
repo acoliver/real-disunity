@@ -29,10 +29,12 @@ const WINDOW_SIZE: [u32; 2] = [1920, 1080];
 
 const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N] [--fixed-dt MS]
             [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--font FILE.ttf] [--seed N]
+            [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
        play shader-census <player data directory> [texture property]...
        play compute-census <player data directory>
        play --player <player data directory> [--scene FILE] [--frames N] [--fixed-dt MS]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
+            [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
             [--report-each-frame] [--global NAME=v0,v1,v2,v3]...
             [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
@@ -91,18 +93,25 @@ fn key(text: &str) -> Result<ScheduledKey, String> {
     })
 }
 
-fn click(frame: u64, x: f64, y: f64) -> Result<[ScheduledPointer; 3], String> {
+fn pointer_move(option: &str, frame: u64, x: f64, y: f64) -> Result<ScheduledPointer, String> {
     if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 {
-        return Err("--click coordinates must be finite nonnegative client pixels".into());
+        return Err(format!(
+            "{option} coordinates must be finite nonnegative client pixels"
+        ));
     }
+    Ok(ScheduledPointer {
+        frame,
+        event: PointerEvent::Moved([x, y]),
+    })
+}
+
+fn click(frame: u64, x: f64, y: f64) -> Result<[ScheduledPointer; 3], String> {
+    let movement = pointer_move("--click", frame, x, y)?;
     let release = frame
         .checked_add(1)
         .ok_or("--click frame is out of range")?;
     Ok([
-        ScheduledPointer {
-            frame,
-            event: PointerEvent::Moved([x, y]),
-        },
+        movement,
         ScheduledPointer {
             frame,
             event: PointerEvent::Button {
@@ -200,33 +209,39 @@ fn option(arguments: &mut Arguments, name: &str, value: &str) -> Result<(), Stri
     Ok(())
 }
 
+fn parse_pointer(
+    option: &str,
+    args: &mut impl Iterator<Item = String>,
+    events: &mut Vec<ScheduledPointer>,
+) -> Result<(), String> {
+    let (first, second) = if option == "--wheel" {
+        ("DX", "DY")
+    } else {
+        ("X", "Y")
+    };
+    let mut next = || {
+        args.next()
+            .ok_or_else(|| format!("{option} needs FRAME {first} {second}"))
+    };
+    let frame = number(&next()?, &format!("{option} frame"))?;
+    let x = number(&next()?, &format!("{option} {first}"))?;
+    let y = number(&next()?, &format!("{option} {second}"))?;
+    match option {
+        "--move" => events.push(pointer_move(option, frame, x, y)?),
+        "--click" => events.extend(click(frame, x, y)?),
+        "--wheel" => events.push(wheel(frame, x, y)?),
+        _ => unreachable!("not a pointer option"),
+    }
+    Ok(())
+}
+
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     let mut arguments = Arguments::default();
     while let Some(arg) = args.next() {
         if arg == "--report-each-frame" {
             arguments.report_each_frame = true;
-        } else if arg == "--click" {
-            let frame = number(
-                &args.next().ok_or("--click needs FRAME X Y")?,
-                "--click frame",
-            )?;
-            let x = number(&args.next().ok_or("--click needs FRAME X Y")?, "--click X")?;
-            let y = number(&args.next().ok_or("--click needs FRAME X Y")?, "--click Y")?;
-            arguments.pointer_events.extend(click(frame, x, y)?);
-        } else if arg == "--wheel" {
-            let frame = number(
-                &args.next().ok_or("--wheel needs FRAME DX DY")?,
-                "--wheel frame",
-            )?;
-            let dx = number(
-                &args.next().ok_or("--wheel needs FRAME DX DY")?,
-                "--wheel DX",
-            )?;
-            let dy = number(
-                &args.next().ok_or("--wheel needs FRAME DX DY")?,
-                "--wheel DY",
-            )?;
-            arguments.pointer_events.push(wheel(frame, dx, dy)?);
+        } else if matches!(arg.as_str(), "--move" | "--click" | "--wheel") {
+            parse_pointer(&arg, &mut args, &mut arguments.pointer_events)?;
         } else if arg.starts_with("--") {
             let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
             option(&mut arguments, &arg, &value)?;
@@ -341,7 +356,7 @@ fn check_screens(arguments: &Arguments) -> Result<(), String> {
         || !arguments.captures.is_empty()
     {
         return Err(
-            "--screen writes from a windowless run, which takes no --key, --click, --wheel or --capture".into(),
+            "--screen writes from a windowless run, which takes no --key, --move, --click, --wheel or --capture".into(),
         );
     }
     Ok(())
@@ -378,7 +393,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
         || !arguments.screens.is_empty()
     {
         return Err(
-            "--read-target reads from a headless run, which takes no --screen, --key, --click, --wheel or --capture"
+            "--read-target reads from a headless run, which takes no --screen, --key, --move, --click, --wheel or --capture"
                 .into(),
         );
     }
@@ -763,8 +778,25 @@ mod tests {
     }
 
     #[test]
+    fn move_schedules_only_position_on_its_requested_frame() {
+        let options = parsed(&["--move", "4", "23.5", "17", "--frames", "5"]).unwrap();
+        assert!(super::check_pointer_scripts(&options).is_ok());
+        assert_eq!(options.pointer_events.len(), 1);
+        assert_eq!(options.pointer_events[0].frame, 4);
+        assert_eq!(
+            options.pointer_events[0].event,
+            PointerEvent::Moved([23.5, 17.])
+        );
+    }
+
+    #[test]
     fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
         for args in [
+            &["--move", "0", "-1", "2"][..],
+            &["--move", "0", "2", "NaN"][..],
+            &["--move", "0", "1"][..],
+            &["--move", "3", "1", "1", "--frames", "3"][..],
+            &["--move", "0", "1", "1", "--screen", "0:x.png"][..],
             &["--click", "0", "-1", "2"][..],
             &["--click", "0", "NaN", "2"][..],
             &["--wheel", "0", "Infinity", "1"][..],

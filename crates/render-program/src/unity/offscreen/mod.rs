@@ -52,7 +52,7 @@ use std::sync::Arc;
 
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    CheckedDraw, RasterId, ResourceUse, TypedOperation, TypedWork, UseKind,
+    RasterId, ResourceUse, TypedOperation, TypedWork, UseKind,
 };
 
 use crate::arena::ProgramArena;
@@ -68,7 +68,7 @@ use crate::unity::shader::ProgramShader;
 use constants_plan::{ConstantsLimits, ConstantsPlan};
 use counts::DrawCounts;
 use defaults::DefaultBuffers;
-use finish::Finish;
+use finish::{CachedPipeline, Finish};
 use frame::{Mesh, OffscreenFrame, Record, SourceTexture};
 use meshes::MeshTable;
 use plan::{ProgramEntry, Services};
@@ -115,7 +115,7 @@ pub struct OffscreenState {
     samplers: SamplerCache,
     /// The built-in program of a blit between textures of other sizes or formats.
     resample: Option<GraphicsProgram>,
-    draws: HashMap<blake3::Hash, CheckedDraw>,
+    pipelines: HashMap<blake3::Hash, CachedPipeline>,
     /// The buffers the frame's constants are uploaded into, one for each chunk, with their sizes.
     constants: Vec<(BufferHandle, u64)>,
     /// The most bytes one constants buffer may hold, when the host lowers it from the default.
@@ -149,7 +149,7 @@ impl OffscreenState {
             defaults: None,
             samplers: SamplerCache::new(runtime.device()),
             resample: None,
-            draws: HashMap::new(),
+            pipelines: HashMap::new(),
             constants: Vec::new(),
             constants_limit: None,
             constants_total_limit: None,
@@ -407,7 +407,7 @@ impl OffscreenState {
         let mut finish = Finish {
             runtime,
             tracker: &mut tracker,
-            draws: &mut self.draws,
+            pipelines: &mut self.pipelines,
             constants: constants_keys,
         };
         operations.extend(finish.operations(steps)?);
@@ -730,3 +730,6 @@ fn later_reads(
 #[cfg(test)]
 #[path = "retained_terminal_tests.rs"]
 mod retained_terminal_tests;
+
+#[cfg(test)]
+mod fullscreen_tests;

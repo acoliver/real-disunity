@@ -41,6 +41,7 @@ use super::gpu::{SIDE, gpu, shader, target, vector};
 use super::support::{set, snapshot, texture_slot, world};
 
 mod ui_sampling;
+mod world_reconstruction;
 
 const ARGB32: u32 = 8;
 /// The quad wound clockwise for a viewer on the negative z side, and the same quad reversed.
@@ -144,6 +145,9 @@ struct Shaders;
 
 impl ShaderSupply for Shaders {
     fn load(&mut self, source: &ShaderSource) -> Result<LoadedShader, ShaderLoadError> {
+        if source.file == "reconstruction" {
+            return Ok(world_reconstruction::reconstruction_shader());
+        }
         let screen = source.file == "screen";
         let mut spec = variant(
             &[],

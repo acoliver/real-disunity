@@ -8,8 +8,7 @@ namespace UnityEngine;
 /// an alpha texture, materials, pop materials and a clip rectangle. Every setting is read from and written to
 /// the component in the native world, so a clone from <c>Instantiate</c> has its own. A mesh, texture or
 /// material is stored by instance id and found again while the object is alive, so a getter returns the object
-/// that was set and returns null once it is destroyed or collected. The quads of a mesh are drawn: <see cref="SetMesh"/> sends the first sub-mesh to the native world. The engine
-/// does not batch UI, so <see cref="absoluteDepth"/> and <see cref="relativeDepth"/> are always -1.
+/// that was set and returns null once it is destroyed or collected. The quads of a mesh are drawn: <see cref="SetMesh"/> sends the first sub-mesh to the native world. Depth follows the canvas hierarchy used for UI drawing.
 /// The material count is 0 through <see cref="MaxMaterials"/>; a larger count throws. The native side rejects a
 /// NaN alpha with a <see cref="DisunityException"/> and keeps any other alpha as given. The engine does not
 /// raise <see cref="onRequestRebuild"/>. A <c>RequireComponent</c> attribute naming this type makes
@@ -65,11 +64,18 @@ public sealed partial class CanvasRenderer : NativeComponent
     /// <summary>Always false: the engine does not track movement of UI elements.</summary>
     public bool hasMoved => false;
 
-    /// <summary>Always -1: the engine does not batch UI, so no element has a depth.</summary>
-    public int absoluteDepth => -1;
+    /// <summary>Painter depth in the root canvas, or -1 without an active laid-out canvas.</summary>
+    public int absoluteDepth => Depths().absolute;
 
-    /// <summary>Always -1, for the same reason as <see cref="absoluteDepth"/>.</summary>
-    public int relativeDepth => -1;
+    /// <summary>Painter depth relative to the nearest canvas, or -1 without an active laid-out canvas.</summary>
+    public int relativeDepth => Depths().relative;
+
+    private unsafe (int absolute, int relative) Depths()
+    {
+        int absolute, relative;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_depths(DisunityHost.WorldHandle, Handle, &absolute, &relative));
+        return (absolute, relative);
+    }
 
     public bool hasRectClipping => Read().has_rect_clipping == 1;
     public void EnableRectClipping(Rect rect) => Update(r =>

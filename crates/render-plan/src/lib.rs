@@ -9,6 +9,7 @@ pub use picking::ObjectId;
 pub use picking::PickHit;
 pub mod post;
 mod scene;
+pub mod world_procedural;
 pub mod world_schema;
 
 pub use scene::BillboardPolicy;
@@ -235,4 +236,9 @@ pub use scene::SceneEnvironmentConsumers;
 pub use scene::SceneSpecularCubeFormat;
 pub use scene::SceneSpecularPreparation;
 
-pub mod world_procedural;
+pub use scene::{
+    MAXIMUM_LOCAL_LIGHT_ANGULAR_MICRO, MAXIMUM_LOCAL_LIGHT_DECAY_MICRO,
+    MAXIMUM_LOCAL_LIGHT_INTENSITY_MICRO, MAXIMUM_LOCAL_LIGHT_POSITION_MM,
+    MAXIMUM_LOCAL_LIGHT_RANGE_MM, MAXIMUM_LOCAL_LIGHT_SPECULAR_MICRO, MAXIMUM_LOCAL_LIGHTS,
+    SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts, SceneLocalLights, SceneSpotCone,
+};

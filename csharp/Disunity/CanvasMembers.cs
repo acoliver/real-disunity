@@ -34,15 +34,16 @@ public sealed partial class Canvas
     }
 
     /// <summary>
-    /// How the canvas is drawn. A canvas set to ScreenSpaceCamera with no camera yet draws as an overlay and
+    /// How the root canvas is drawn. A canvas set to ScreenSpaceCamera with no camera yet draws as an overlay and
     /// reports ScreenSpaceCamera; it renders through the camera as soon as <see cref="worldCamera"/> is set.
     /// </summary>
     public RenderMode renderMode
     {
         get
         {
-            var mode = (RenderMode)Read().mode;
-            return _cameraModePending && mode == RenderMode.ScreenSpaceOverlay ? RenderMode.ScreenSpaceCamera : mode;
+            var root = rootCanvas;
+            var mode = (RenderMode)root.Read().mode;
+            return root._cameraModePending && mode == RenderMode.ScreenSpaceOverlay ? RenderMode.ScreenSpaceCamera : mode;
         }
         set
         {
@@ -94,14 +95,15 @@ public sealed partial class Canvas
     /// <summary>Pixels per world unit for sprites on this canvas. Stored; layout does not read it.</summary>
     public float referencePixelsPerUnit { get => Read().reference_pixels_per_unit; set { var c = Read(); c.reference_pixels_per_unit = value; Write(c); } }
 
-    /// <summary>The camera a ScreenSpaceCamera canvas renders through, or for another mode the event camera set on it.</summary>
+    /// <summary>The root canvas camera. The setter configures this canvas for use as a root.</summary>
     /// <exception cref="NotSupportedException">Set to null on a ScreenSpaceCamera canvas, which cannot draw without a camera.</exception>
     public Camera? worldCamera
     {
         get
         {
-            var c = Read();
-            return c.mode == (uint)RenderMode.ScreenSpaceCamera ? DisunityHost.ResolveCanvasCamera(c.camera_component) : _eventCamera;
+            var root = rootCanvas;
+            var c = root.Read();
+            return c.mode == (uint)RenderMode.ScreenSpaceCamera ? DisunityHost.ResolveCanvasCamera(c.camera_component) : root._eventCamera;
         }
         set
         {

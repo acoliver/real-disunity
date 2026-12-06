@@ -145,6 +145,8 @@ pub enum RetainedUpdate {
     /// Lighting and post settings, prepared before atomic frame publication.
     /// Water, SSAO and SSR edits require an HDR frame profile.
     Settings(Box<SceneEffects>),
+    /// Replaces the local light set in place. An empty set removes all local lights.
+    LocalLights(worldrunner_render_plan::SceneLocalLights),
     /// Installs, replaces or removes terrain and its layered material source.
     /// Preparation and publication use the same bounded queue as resource edits.
     Terrain(Option<std::sync::Arc<worldrunner_render_plan::SceneTerrain>>),
@@ -400,6 +402,15 @@ impl RetainedHost {
         }
         if let RetainedUpdate::Decal(edit) = &update {
             return self.apply_decal(edit.clone());
+        }
+        if let RetainedUpdate::LocalLights(lights) = &update {
+            self.scene
+                .as_mut()
+                .expect("initial scene is available")
+                .set_local_lights(lights.clone())
+                .map_err(|error| ViewerError::Driver(error.to_string()))?;
+            self.enqueue(update, false);
+            return Ok(());
         }
         if let Some(camera) = update.camera_update() {
             Self::validate_camera(camera.pose, camera.lens, camera.convention)?;

@@ -11,9 +11,14 @@ namespace UnityEngine.Rendering;
 /// </summary>
 internal static class ShadowCasterCache
 {
-    private readonly record struct Stamp(ulong World, uint Frame, int Renderers, int Destructions);
+    private readonly record struct Stamp(ulong World, uint Frame, int Renderers, int Filters, int Destructions);
+
+    private readonly record struct RosterStamp(ulong World, int Renderers, int Filters, int Destructions);
 
     private static Stamp _stamp;
+    private static RosterStamp _rosterStamp;
+    private static DisunityShadowSource[]? _sources;
+    private static DisunityShadowCaster[] _buffer = [];
     private static DisunityShadowCaster[]? _casters;
 
     /// <summary>How many times the renderers were gathered; tests read it.</summary>
@@ -23,10 +28,10 @@ internal static class ShadowCasterCache
     public static DisunityShadowCaster[] Get()
     {
         var stamp = new Stamp(DisunityHost.WorldHandle, Time.Frame, DisunityHost.NativeComponentVersion<Renderer>(),
-            DisunityHost.ImmediateDestructions);
+            DisunityHost.NativeComponentVersion<MeshFilter>(), DisunityHost.ImmediateDestructions);
         if (_casters is null || stamp != _stamp)
         {
-            _casters = Gather();
+            _casters = Gather(new(stamp.World, stamp.Renderers, stamp.Filters, stamp.Destructions));
             _stamp = stamp;
         }
         return _casters;
@@ -44,23 +49,42 @@ internal static class ShadowCasterCache
         if (_casters is not null && root.GetComponentInChildren<Renderer>(true) is not null) Invalidate();
     }
 
-    private static DisunityShadowCaster[] Gather()
+#if DEBUG
+    [ThreadStatic] internal static Action? OnGatherNativeCall;
+#endif
+
+    internal static void InvalidateSources()
+    {
+        _sources = null;
+        Invalidate();
+    }
+
+    internal static void Reset()
+    {
+        InvalidateSources();
+        _buffer = [];
+    }
+
+    private static unsafe DisunityShadowCaster[] Gather(RosterStamp stamp)
     {
         Gathers++;
-        var found = new List<DisunityShadowCaster>();
-        foreach (var renderer in DisunityHost.NativeComponentsOf<Renderer>())
+        if (_sources is null || _rosterStamp != stamp)
         {
-            if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
-            var bounds = renderer.bounds;
-            if (bounds.size == Vector3.zero) continue;
-            found.Add(new DisunityShadowCaster
-            {
-                min_x = bounds.min.x, min_y = bounds.min.y, min_z = bounds.min.z,
-                max_x = bounds.max.x, max_y = bounds.max.y, max_z = bounds.max.z,
-                casting_mode = (uint)renderer.shadowCastingMode,
-                layer = (uint)renderer.gameObject.layer,
-            });
+            _sources = DisunityHost.ShadowSources();
+            _rosterStamp = stamp;
         }
-        return found.ToArray();
+        // At most one output per roster entry. Reserve the upper bound to skip capacity probing.
+        if (_buffer.Length < _sources.Length) Array.Resize(ref _buffer, _sources.Length);
+        uint written;
+        fixed (DisunityShadowSource* sources = _sources)
+        fixed (DisunityShadowCaster* output = _buffer)
+        {
+#if DEBUG
+            OnGatherNativeCall?.Invoke();
+#endif
+            DisunityHost.ThrowIfError(NativeBindings.disunity_shadow_casters(stamp.World, sources, (uint)_sources.Length,
+                output, (uint)_buffer.Length, &written));
+        }
+        return _buffer.AsSpan(0, (int)written).ToArray();
     }
 }

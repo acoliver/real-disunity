@@ -1,12 +1,8 @@
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{collections::BTreeMap, sync::Mutex};
 
-use worldrunner_world_simulation::{ObjectDesc, ObjectHandle, World, WorldSettings};
+use worldrunner_world_simulation::{
+    ObjectDesc, ObjectHandle, ObjectRetirements, World, WorldSettings,
+};
 
 use crate::DisunityCommand;
 
@@ -65,7 +61,7 @@ pub(crate) struct Store {
 }
 
 /// Shared by the worlds in this image. Its address remains valid across world unloads.
-pub(crate) static DESTRUCTION_EPOCH: AtomicU64 = AtomicU64::new(1);
+static OBJECT_RETIREMENTS: ObjectRetirements = ObjectRetirements::new();
 
 static STORE: Mutex<Store> = Mutex::new(Store {
     worlds: Vec::new(),
@@ -124,7 +120,7 @@ impl Session {
 
 pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
     let mut native = World::new(WorldSettings::default()).map_err(AllocationError::Native)?;
-    native.observe_destruction(&DESTRUCTION_EPOCH);
+    native.observe_object_retirements(&OBJECT_RETIREMENTS);
     use worldrunner_world_simulation::{AxisBinding, AxisId, KeyCode};
     let binding = |negative: &[u16], positive: &[u16]| AxisBinding {
         negative: negative.iter().copied().map(KeyCode).collect(),
@@ -181,7 +177,7 @@ pub(crate) fn destroy_world(store: &mut Store, handle: u64) -> Result<(), crate:
         .find(|slot| slot.as_ref().is_some_and(|e| e.handle == handle))
         .ok_or("world handle is stale")?;
     *entry = None;
-    DESTRUCTION_EPOCH.fetch_add(1, Ordering::Release);
+    OBJECT_RETIREMENTS.invalidate_all();
     Ok(())
 }
 

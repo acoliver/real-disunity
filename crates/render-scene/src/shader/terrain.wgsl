@@ -473,7 +473,8 @@ fn fs_terrain(input: TerrainVertexOutput) -> @location(0) vec4<f32> {
         vec3<f32>(projected.properties, 1.0), DIELECTRIC_F0,
     );
 
-    let colour = lighting.color;
+    var colour = lighting.color;
+    colour += scene_local_radiance(input.world_position, projected.normal, projected.albedo, projected.properties, 0xffffffffu);
     // Terrain has no emissive term, so its total outgoing radiance is exactly
     // what surface_lighting returned; exposure still goes through the shared
     // function so terrain and the props standing on it cannot drift apart.

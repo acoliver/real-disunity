@@ -86,6 +86,7 @@ fn disunity_coroutine_cancelled(world: u64, output: *mut u64) -> DisunityResult
 fn disunity_coroutine_ready(world: u64, identity: u64) -> DisunityResult
 fn disunity_coroutine_start(world: u64, script: u64, kind: u32, num: u64, den: u64, output: *mut u64) -> DisunityResult
 fn disunity_coroutine_stop(world: u64, routine: u64) -> DisunityResult
+fn disunity_destruction_epoch_address(output: *mut*const u64) -> DisunityResult
 fn disunity_environment_read(world: u64, output: *mut DisunityEnvironment) -> DisunityResult
 fn disunity_environment_write(world: u64, input: *const DisunityEnvironment) -> DisunityResult
 fn disunity_error_message(world: u64, buffer: *mut u8, capacity: u32, out_len: *mut u32) -> DisunityResult

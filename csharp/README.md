@@ -172,6 +172,11 @@ establish Windows or macOS compatibility.
 are in `Disunity.Hosting`; generated imports are in `Disunity.Native`. There is no
 second managed object API. Object and script wrappers identify native storage.
 Transform reads and Time properties query that storage rather than a managed cache.
+A GameObject reuses its last live answer while the native destruction epoch stays
+unchanged. Component liveness also checks its managed removal state and its owner.
+`Destroy` keeps scene objects and components live through end-of-frame cleanup;
+`DestroyImmediate` marks the affected wrappers dead before returning. Wrappers from
+another world never use a cached live answer.
 
 Native advancement uses `advance` and `resume`. Native state selects Awake, enable/disable, Start, fixed updates and physics,
 dynamic updates, LateUpdate and destruction. The host receives one owned work

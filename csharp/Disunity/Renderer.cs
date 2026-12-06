@@ -20,7 +20,11 @@ public abstract partial class Renderer : NativeComponent
     internal abstract DisunityMeshRenderer ReadSettings();
     internal abstract void WriteSettings(DisunityMeshRenderer value);
 
-    private void Update(Func<DisunityMeshRenderer, DisunityMeshRenderer> change) => WriteSettings(change(ReadSettings()));
+    private void Update(Func<DisunityMeshRenderer, DisunityMeshRenderer> change)
+    {
+        WriteSettings(change(ReadSettings()));
+        UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+    }
 
     public bool enabled
     {

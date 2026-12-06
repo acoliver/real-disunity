@@ -13,7 +13,11 @@ public partial class Transform
     private long _changed = Interlocked.Increment(ref _stamps);
     private long _cleared;
 
-    internal void MarkChanged() => _changed = Interlocked.Increment(ref _stamps);
+    internal void MarkChanged()
+    {
+        _changed = Interlocked.Increment(ref _stamps);
+        UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+    }
 
     /// <summary>
     /// True after a script changes this transform's position, rotation, scale or parent, or any

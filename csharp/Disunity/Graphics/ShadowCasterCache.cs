@@ -5,11 +5,9 @@ namespace UnityEngine.Rendering;
 
 /// <summary>
 /// The shadow casters of the world, each renderer as its world box, shadow casting mode and layer, gathered once and shared by
-/// every <see cref="ScriptableRenderContext.Cull"/> that asks until they can have changed. A pipeline culls many times in a
-/// frame (one per camera, light and probe), and each cull would otherwise read the bounds of every renderer again. The
-/// gather is dropped when the world's frame number changes, when a renderer is added or destroyed (DestroyImmediate included), when the world unloads
-/// and at the end of a pipeline's render. A renderer that moves or is enabled between two culls of one render keeps the box it
-/// had at the gather until then, which is the granularity the engine offers: a pipeline sets its casters up once per render.
+/// every <see cref="ScriptableRenderContext.Cull"/> that asks until the world changes. Camera.Render can nest during an update,
+/// so the frame number shares one gather across those pipeline runs; managed scene edits invalidate it immediately. A frame
+/// advance, renderer addition or destruction also changes its stamp, and unloading the world drops it.
 /// </summary>
 internal static class ShadowCasterCache
 {

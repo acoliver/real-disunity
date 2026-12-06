@@ -41,7 +41,11 @@ public partial class Mesh : Object
     public Bounds bounds
     {
         get => _bounds;
-        set => _bounds = value;
+        set
+        {
+            _bounds = value;
+            UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+        }
     }
 
     public void MarkDynamic()

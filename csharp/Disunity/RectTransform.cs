@@ -25,7 +25,7 @@ public sealed partial class RectTransform : Transform
     private void Write(DisunityRect value)
     {
         WritePosition(value);
-        RectDimensionMessages.MarkChanged();
+        RectDimensionMessages.MarkSubtree(gameObject);
     }
     /// <summary>Stores values that leave the size alone.</summary>
     private unsafe void WritePosition(DisunityRect value) => DisunityHost.ThrowIfError(NativeBindings.disunity_rect_write(DisunityHost.WorldHandle, Handle, &value));
@@ -36,9 +36,9 @@ public sealed partial class RectTransform : Transform
     public Vector2 anchoredPosition { get { var r = Read(); return new(r.position_x, r.position_y); } set { var r = Read(); r.position_x = value.x; r.position_y = value.y; WritePosition(r); } }
     /// <summary>Where the layout puts this rectangle's pivot in its parent's space, or null when its parent is no
     /// rectangle (a root canvas, placed by the screen).</summary>
-    internal Vector2? LayoutPosition()
+    internal Vector2? LayoutPosition(Transform? ancestor)
     {
-        if (transform.parent is not RectTransform parent) return null;
+        if (ancestor is not RectTransform parent) return null;
         var r = Read();
         return new Vector2(r.position_x, r.position_y) + Offset(r, parent);
     }

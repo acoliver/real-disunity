@@ -76,7 +76,12 @@ required-features = ["scene-viewer"]
 [dev-dependencies]
 worldrunner-disunity-runtime = { path = "../disunity-runtime" }
 pollster.workspace = true
+png.workspace = true
 
 [[example]]
 name = "frame-feature"
 required-features = ["scene"]
+
+[[example]]
+name = "gltf-viewer"
+required-features = ["gltf", "scene"]

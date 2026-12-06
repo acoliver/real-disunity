@@ -123,8 +123,7 @@ pub struct GltfAsset {
     worlds: Vec<Mat4>,
     scenes: Vec<GltfScene>,
     default_scene: Option<usize>,
-    scene_order: Vec<usize>,
-    root_ranges: Vec<std::ops::Range<usize>>,
+    traversal: SceneTraversal,
     meshes: Vec<GltfMesh>,
     materials: Vec<GltfMaterial>,
     default_material: Option<GltfMaterial>,
@@ -137,6 +136,11 @@ pub struct GltfAssetParts {
     pub space: GltfSpace,
     pub nodes: Vec<GltfNode>,
     pub worlds: Vec<Mat4>,
+    /// Authored scenes in file order.
+    pub scenes: Vec<GltfScene>,
+    /// The authored default scene index, if specified.
+    pub default_scene: Option<usize>,
+    traversal: SceneTraversal,
     pub meshes: Vec<GltfMesh>,
     pub materials: Vec<GltfMaterial>,
     pub default_material: Option<GltfMaterial>,
@@ -249,8 +253,10 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         white_texture,
         nodes: node_tables.nodes,
         worlds: node_tables.worlds,
-        scene_order: node_tables.order,
-        root_ranges: node_tables.root_ranges,
+        traversal: SceneTraversal {
+            order: node_tables.order,
+            root_ranges: node_tables.root_ranges,
+        },
         scenes,
         default_scene,
         meshes,
@@ -438,6 +444,9 @@ impl GltfAsset {
             space: self.space,
             nodes: self.nodes,
             worlds: self.worlds,
+            scenes: self.scenes,
+            default_scene: self.default_scene,
+            traversal: self.traversal,
             meshes: self.meshes,
             materials: self.materials,
             default_material: self.default_material,
@@ -503,14 +512,7 @@ impl GltfAsset {
 
     /// Node indices in scene-root and depth-first child order, including nodes without a mesh.
     pub fn scene_nodes(&self, scene: usize) -> Option<impl Iterator<Item = usize> + '_> {
-        Some(self.scenes.get(scene)?.roots.iter().flat_map(|&root| {
-            let range = self.root_ranges.get(root).expect("validated scene root");
-            self.scene_order
-                .get(range.clone())
-                .expect("validated scene range")
-                .iter()
-                .copied()
-        }))
+        Some(self.traversal.nodes(self.scenes.get(scene)?))
     }
 
     /// Mesh instances reachable from the given scene, or `None` for an unknown scene.
@@ -553,5 +555,28 @@ impl GltfAsset {
                     })
             })
         })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SceneTraversal {
+    order: Vec<usize>,
+    root_ranges: Vec<std::ops::Range<usize>>,
+}
+
+impl SceneTraversal {
+    fn nodes<'a>(&'a self, scene: &'a GltfScene) -> impl Iterator<Item = usize> + 'a {
+        scene.roots.iter().flat_map(|&root| {
+            let range = &self.root_ranges[root];
+            self.order[range.clone()].iter().copied()
+        })
+    }
+}
+
+impl GltfAssetParts {
+    /// Node indices in scene-root and depth-first child order, including nodes without a mesh.
+    /// The scene roots and node hierarchy must remain as loaded.
+    pub fn scene_nodes(&self, scene: usize) -> Option<impl Iterator<Item = usize> + '_> {
+        Some(self.traversal.nodes(self.scenes.get(scene)?))
     }
 }

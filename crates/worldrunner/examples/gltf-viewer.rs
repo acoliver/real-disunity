@@ -8,7 +8,7 @@ use std::{
 };
 
 use worldrunner::glam::{DMat4, DVec3, Mat4};
-use worldrunner::gltf::{GltfAsset, GltfAssetParts, GltfOptions, GltfSpace, load_glb_path};
+use worldrunner::gltf::{GltfAssetParts, GltfOptions, GltfSpace, load_glb_path};
 use worldrunner::scene::{
     camera::{CameraLens, CameraPose, CameraState, ViewConvention, Viewport, resolve},
     gpu::{
@@ -51,7 +51,7 @@ fn main() -> Result<(), Error> {
             ..GltfOptions::default()
         },
     )?;
-    let (scene, view) = prepare(asset)?;
+    let (scene, view) = prepare(asset.into_parts())?;
     let context = pollster::block_on(GpuContext::request(&DeviceRequest::default()))?;
     eprintln!("Adapter: {:?}", context.adapter().get_info());
     let capture = capture_scene(&context, &scene, &view)?;
@@ -126,39 +126,34 @@ impl Placement {
     }
 }
 
-fn scene_placements(asset: &GltfAsset) -> Result<Vec<(usize, Mat4)>, Error> {
-    let selected = asset
-        .default_scene()
-        .or_else(|| (!asset.scenes().is_empty()).then_some(0));
-    let (scene_nodes, all_nodes) = match selected {
-        Some(scene) => (asset.scene_nodes(scene), 0..0),
-        None => (None, 0..asset.nodes().len()),
+fn scene_placements(parts: &GltfAssetParts) -> Vec<(usize, Mat4)> {
+    let mesh_at = |index: usize| {
+        parts.nodes[index]
+            .mesh
+            .map(|mesh| (mesh, parts.worlds[index]))
     };
-    scene_nodes
-        .into_iter()
-        .flatten()
-        .chain(all_nodes)
-        .filter_map(|index| {
-            asset.nodes().get(index)?.mesh.map(|mesh| {
-                asset
-                    .world_transform(index)
-                    .map(|world| (mesh, world))
-                    .ok_or("missing node transform".into())
-            })
-        })
-        .collect()
+    match parts
+        .default_scene
+        .or_else(|| (!parts.scenes.is_empty()).then_some(0))
+    {
+        Some(scene) => parts
+            .scene_nodes(scene)
+            .expect("validated scene")
+            .filter_map(mesh_at)
+            .collect(),
+        None => (0..parts.nodes.len()).filter_map(mesh_at).collect(),
+    }
 }
 
-fn prepare(asset: GltfAsset) -> Result<(RenderScene, SceneView), Error> {
-    let instances = scene_placements(&asset)?;
+fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
+    let instances = scene_placements(&parts);
     let count = placement_count(
         instances
             .iter()
-            .map(|&(index, _)| asset.meshes()[index].primitives.len()),
+            .map(|&(index, _)| parts.meshes[index].primitives.len()),
         MAX_PLACEMENTS,
     )?;
-    let view = frame_asset(&asset, &instances)?;
-    let mut parts = asset.into_parts();
+    let view = frame_asset(&parts, &instances)?;
     let mut placement = Placement::default();
     let handles = placement.convert_meshes(&mut parts, &instances)?;
     let mut objects = Vec::with_capacity(count);
@@ -190,11 +185,11 @@ fn placement_count(counts: impl IntoIterator<Item = usize>, limit: usize) -> Res
     })
 }
 
-fn frame_asset(asset: &GltfAsset, placements: &[(usize, Mat4)]) -> Result<SceneView, Error> {
+fn frame_asset(parts: &GltfAssetParts, placements: &[(usize, Mat4)]) -> Result<SceneView, Error> {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
     for &(mesh, world) in placements {
-        for primitive in &asset.meshes()[mesh].primitives {
+        for primitive in &parts.meshes[mesh].primitives {
             let (min, max) = world_bounds(world.as_dmat4(), primitive.bounds);
             lo = lo.min(min);
             hi = hi.max(max);
@@ -308,13 +303,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(asset.instances().count(), 3);
-        let selected = scene_placements(&asset).unwrap();
+        let parts = asset.into_parts();
+        assert_eq!(parts.default_scene, Some(1));
+        assert_eq!(parts.scenes.len(), 2);
+        let selected = scene_placements(&parts);
         assert_eq!(selected.len(), 1);
         assert_eq!(
             selected[0].1.w_axis.truncate(),
             worldrunner::glam::Vec3::X * 2.0
         );
-        let (scene, _) = prepare(asset).unwrap();
+        let (scene, _) = prepare(parts).unwrap();
         assert_eq!(scene.geometry().objects().len(), 1);
     }
 

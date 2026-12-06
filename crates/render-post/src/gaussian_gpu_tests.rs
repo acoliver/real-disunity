@@ -288,3 +288,47 @@ fn gpu_disabled_gaussian_kernel_preserves_other_effects_output() {
         render(settings(44, 6).bloom_kernel)
     );
 }
+
+#[test]
+fn gpu_gaussian_folded_weight_and_tint_saturate_half_float_stores() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let mut policy = settings(4, 3);
+    let BloomKernel::SeparablePyramid(ref mut levels) = policy.bloom_kernel else {
+        unreachable!()
+    };
+    for level in levels {
+        level.tint = [2.0; 3];
+        level.weight = 2.0;
+    }
+    policy.bloom.as_mut().unwrap().intensity = 0.00001;
+    let chain = chain(&device, &policy, [17, 13]);
+    for (body, center) in [
+        ("return vec4<f32>(65504.0,65504.0,65504.0,1.0);", 65_504.0),
+        (
+            "let v = select(65504.0, 0.0, u32(p.x)==8u && u32(p.y)==6u); return vec4<f32>(v,v,v,1.0);",
+            0.0,
+        ),
+    ] {
+        let out = step(&device, &queue, &chain, 0, body, false);
+        let textures = &chain.configured[0].resources.textures;
+        assert_eq!(textures.len(), 6);
+        for texture in textures {
+            for channel in pixels(&device, &queue, texture).chunks_exact(2) {
+                assert!(crate::tone_map_gpu_tests::half(channel).is_finite());
+            }
+        }
+        let code = crate::fxaa_tolerance_tests::encoded_steps(
+            (center + 0.65504) / (1.0 + center + 0.65504),
+            true,
+        );
+        let image = pixels(&device, &queue, &out);
+        for &actual in &image[(6 * 17 + 8) * 4..(6 * 17 + 8) * 4 + 3] {
+            crate::fxaa_tolerance_tests::assert_code_within(
+                actual,
+                code,
+                0.0,
+                "finite folded bloom",
+            );
+        }
+    }
+}

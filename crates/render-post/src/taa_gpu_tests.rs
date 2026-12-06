@@ -620,3 +620,49 @@ fn motion_changes_the_output_by_the_weight_scale_on_each_path() {
     assert!(spread(&msaa_slow, &expected) < 1e-9);
     assert!(spread(&msaa_still, &expected) > 1e-3);
 }
+
+#[test]
+fn mixed_sign_taa_matches_previous_positive_reconstruction_across_two_frames() {
+    let size = [9, 7];
+    let image = |offset| {
+        Image::from_fn(size, |x, _| {
+            [
+                -0.5,
+                0.25 + f32::from(i16::try_from(x).unwrap()) * 0.125 + offset,
+                0.25,
+                1.0,
+            ]
+        })
+    };
+    let mut first = Case::new(image(0.0), image(0.0));
+    first.valid = false;
+    let (first_gpu, history) = run(&first);
+    let prior = |image: &Image| Image {
+        size,
+        pixels: image.pixels.iter().map(|p| p.map(|v| v.max(0.0))).collect(),
+    };
+    let mut previous = Case::new(prior(&first.color), prior(&first.history));
+    previous.valid = false;
+    assert_mixed_sign_reference(&first_gpu, &previous.expected());
+    let stored = |pixels: &[[f64; 4]]| Image {
+        size,
+        pixels: pixels.iter().map(|p| p.map(|v| v as f32)).collect(),
+    };
+    let second = Case::new(image(0.0625), stored(&history));
+    let (second_gpu, _) = run(&second);
+    previous = Case::new(prior(&second.color), stored(&previous.expected()));
+    let expected = previous.expected();
+    assert_mixed_sign_reference(&second_gpu, &expected);
+    previous.valid = false;
+    let center = 3 * 9 + 4;
+    assert!((expected[center][1] - previous.expected()[center][1]).abs() > 0.02);
+}
+
+fn assert_mixed_sign_reference(actual: &[[f64; 4]], expected: &[[f64; 4]]) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        for (a, e) in actual.iter().zip(expected) {
+            assert!((a - e).abs() < 0.002, "{actual:?} != {expected:?}");
+        }
+    }
+}

@@ -873,6 +873,9 @@ within a blend band. Single-box output can change when caster fitting extends
 depth, and projection changes do not promise byte-identical rendering. Normal
 bias remains in world metres.
 
+With depth fitting enabled, visible blended mesh bounds expand the fitted receiver range.
+This uses the camera selection independently of shadow casting and depth writing.
+
 ## Explicit HDR frame profile
 
 `FrameRenderer::hdr` compiles a fixed scene-exposure profile into the retained
@@ -886,11 +889,11 @@ replacing the live generation; a rejected extent leaves the old generation usabl
 Geometry retains unexposed linear radiance, including values above one. Output
 first resolves stored colour samples, then applies the scene contract's linear
 `exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
-`x = max(radiance, 0) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
+`x = clamp(radiance, 0, 65_504) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
 [the fitted ACES curve](../render-post/README.md#stock-hdr-effects)
 to the same exposed input. At this output boundary,
 negative radiance (including negative infinity) and NaN map to zero. Positive
-infinity, including half-float storage overflow, maps to the curve's limit of one.
+infinity and finite values above 65,504 read as 65,504 before bloom and exposure.
 Zero exposure maps every radiance input to zero, including positive infinity.
 WGSL does not guarantee that NaN and infinity survive texture loads or arithmetic.
 This policy is verified on Metal and the lavapipe Vulkan CI job, rather than guaranteed by the language.

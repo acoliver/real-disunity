@@ -175,9 +175,10 @@ component-wise fit, without ACES color-space transforms. `aces.rs` owns the
 coefficients used by both shader generation and CPU references, including the
 unclamped bloom bright-extraction curve. Bloom is added before exposure, then
 the selected curve runs before the attachment's single sRGB encoding. Negative
-radiance and NaN map to zero; positive infinity maps to one. Zero exposure maps
-all radiance to zero. `ToneMap::evaluate` provides the display-linear CPU reference;
-`ToneMapOutput::evaluate` retains its existing Reinhard semantics.
+radiance and NaN map to zero; positive infinity and values above 65,504 read as
+65,504 before exposure. Zero exposure maps
+all radiance to zero. `ToneMap::evaluate` and `ToneMapOutput::evaluate` evaluate
+the display curve without the GPU attachment read limit.
 
 FXAA uses `(R + 2G + B) / 4` as its luminance proxy. `HdrPostSettings::resolve` is
 `PostResolve::Fxaa(FxaaSettings { strength, quality })` to enable it. `strength` is

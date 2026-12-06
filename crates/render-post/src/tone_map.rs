@@ -62,7 +62,7 @@ impl ToneMap {
 /// Fixed linear exposure followed by the selected display curve.
 /// The sRGB attachment alone performs transfer encoding.
 /// Negative radiance (including negative infinity) and NaN map to zero. Positive
-/// infinity maps to the curve's limit, one. Zero exposure maps all radiance to zero.
+/// infinity and values above 65,504 read as 65,504. Zero exposure maps all radiance to zero.
 #[derive(Clone, Debug)]
 pub struct ToneMapOutput {
     format: wgpu::TextureFormat,

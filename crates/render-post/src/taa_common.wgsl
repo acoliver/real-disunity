@@ -9,7 +9,9 @@ fn finite(v: f32) -> bool {
 fn clean(v: vec4<f32>) -> vec4<f32> {
     let rgb = hdr_input_rgb(v.rgb);
     return vec4<f32>(
-        rgb,
+        select(0.0, max(rgb.x, 0.0), finite(rgb.x)),
+        select(0.0, max(rgb.y, 0.0), finite(rgb.y)),
+        select(0.0, max(rgb.z, 0.0), finite(rgb.z)),
         select(0.0, max(v.w, 0.0), finite(v.w)),
     );
 }

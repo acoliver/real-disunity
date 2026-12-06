@@ -1,0 +1,115 @@
+use gltf::json::{
+    Path, Root,
+    mesh::Semantic,
+    validation::{Checked, Validate},
+};
+use serde::Deserialize;
+
+use super::GltfError;
+
+pub(super) fn validate(root: &Root) -> Result<(), GltfError> {
+    macro_rules! tables {
+        ($($field:ident => $name:literal),* $(,)?) => {$({
+            for (index, record) in root.$field.iter().enumerate() {
+                check(root, record, || Path::new().field($name).index(index))?;
+            }
+        })*};
+    }
+    check(root, &root.asset, || Path::new().field("asset"))?;
+    validate_sources(root)?;
+    tables!(accessors => "accessors", buffers => "buffers", buffer_views => "bufferViews",
+        cameras => "cameras", images => "images", materials => "materials", nodes => "nodes",
+        samplers => "samplers", scenes => "scenes", textures => "textures");
+    validate_meshes(root)
+}
+
+fn check(root: &Root, record: &impl Validate, path: impl Fn() -> Path) -> Result<(), GltfError> {
+    let mut first = None;
+    record.validate(root, path, &mut |path, error| {
+        // Validate cannot break its callback; retain only the first error and stop at this record.
+        first.get_or_insert_with(|| (path(), error));
+    });
+    match first {
+        Some(issue) => Err(gltf::Error::Validation(vec![issue]).into()),
+        None => Ok(()),
+    }
+}
+
+fn validate_sources(root: &Root) -> Result<(), GltfError> {
+    for (index, image) in root.images.iter().enumerate() {
+        match (&image.buffer_view, &image.uri, &image.mime_type) {
+            (Some(_), None, None) => {
+                return Err(GltfError::Invalid(format!(
+                    "image {index} buffer view requires a MIME type"
+                )));
+            }
+            (Some(_), None, Some(_)) | (None, Some(_), _) => {}
+            _ => {
+                return Err(GltfError::Invalid(format!(
+                    "image {index} must have exactly one image source"
+                )));
+            }
+        }
+    }
+    for (index, texture) in root.textures.iter().enumerate() {
+        if root.images.get(texture.source.value()).is_none() {
+            return Err(GltfError::Invalid(format!(
+                "texture source for texture {index} is missing or invalid"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_meshes(root: &Root) -> Result<(), GltfError> {
+    let mut positions = vec![false; root.accessors.len()];
+    for (mesh_index, mesh) in root.meshes.iter().enumerate() {
+        for (index, primitive) in mesh.primitives.iter().enumerate() {
+            let path = || {
+                Path::new()
+                    .field("meshes")
+                    .index(mesh_index)
+                    .field("primitives")
+                    .index(index)
+            };
+            // The upstream primitive hook clones POSITION bounds on every reference.
+            check(root, &primitive.mode, || path().field("mode"))?;
+            for (semantic, accessor) in &primitive.attributes {
+                check(root, semantic, || path().field("attributes"))?;
+                if *semantic == Checked::Valid(Semantic::Positions) && !positions[accessor.value()]
+                {
+                    validate_bounds(&root.accessors[accessor.value()], accessor.value())?;
+                    positions[accessor.value()] = true;
+                }
+            }
+            if !primitive
+                .attributes
+                .contains_key(&Checked::Valid(Semantic::Positions))
+            {
+                return Err(GltfError::Missing("POSITION"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_bounds(accessor: &gltf::json::Accessor, index: usize) -> Result<(), GltfError> {
+    let bound = |name, value: Option<&serde_json::Value>| {
+        value
+            .and_then(|value| <[f32; 3]>::deserialize(value).ok())
+            .filter(|v| v.iter().all(|n| n.is_finite()))
+            .ok_or_else(|| {
+                GltfError::Invalid(format!(
+                    "POSITION accessor {index} has invalid {name} bounds"
+                ))
+            })
+    };
+    let min = bound("min", accessor.min.as_ref())?;
+    let max = bound("max", accessor.max.as_ref())?;
+    if min.into_iter().zip(max).any(|(min, max)| min > max) {
+        return Err(GltfError::Invalid(format!(
+            "POSITION accessor {index} min exceeds max"
+        )));
+    }
+    Ok(())
+}

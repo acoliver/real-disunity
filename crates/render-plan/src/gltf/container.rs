@@ -1,5 +1,3 @@
-use gltf::json::Root;
-
 use super::GltfError;
 
 const HEADER_SIZE: usize = 12;
@@ -7,7 +5,7 @@ const CHUNK_HEADER_SIZE: usize = 8;
 const JSON: [u8; 4] = *b"JSON";
 const BIN: [u8; 4] = *b"BIN\0";
 
-pub(super) fn parse(bytes: &[u8]) -> Result<(Root, &[u8]), GltfError> {
+pub(super) fn parse(bytes: &[u8]) -> Result<(&[u8], &[u8]), GltfError> {
     let Some((header, mut chunks)) = bytes.split_first_chunk::<HEADER_SIZE>() else {
         return Err(GltfError::invalid("truncated GLB header"));
     };
@@ -41,8 +39,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Root, &[u8]), GltfError> {
             return Err(GltfError::invalid("unexpected GLB JSON or BIN chunk"));
         }
     }
-    let root = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
-    Ok((root, blob))
+    Ok((json, blob))
 }
 
 fn chunk<'a>(chunks: &mut &'a [u8]) -> Result<([u8; 4], &'a [u8]), GltfError> {
@@ -60,43 +57,4 @@ fn chunk<'a>(chunks: &mut &'a [u8]) -> Result<([u8; 4], &'a [u8]), GltfError> {
 
 fn word(bytes: &[u8]) -> u32 {
     u32::from_le_bytes(bytes.try_into().expect("four-byte GLB field"))
-}
-
-pub(super) fn preflight(root: &Root) -> Result<(), GltfError> {
-    // The upstream POSITION validator indexes the table before reporting bad references.
-    for primitive in root.meshes.iter().flat_map(|m| &m.primitives) {
-        let morphs = primitive.targets.iter().flatten().flat_map(|target| {
-            [target.positions, target.normals, target.tangents]
-                .into_iter()
-                .flatten()
-        });
-        if primitive
-            .attributes
-            .values()
-            .copied()
-            .chain(primitive.indices)
-            .chain(morphs)
-            .any(|index| index.value() >= root.accessors.len())
-        {
-            return Err(GltfError::invalid(
-                "primitive accessor reference is out of range",
-            ));
-        }
-    }
-    for (index, image) in root.images.iter().enumerate() {
-        match (&image.buffer_view, &image.uri, &image.mime_type) {
-            (Some(_), None, None) => {
-                return Err(GltfError::Invalid(format!(
-                    "image {index} buffer view requires a MIME type"
-                )));
-            }
-            (Some(_), None, Some(_)) | (None, Some(_), _) => {}
-            _ => {
-                return Err(GltfError::Invalid(format!(
-                    "image {index} must have exactly one image source"
-                )));
-            }
-        }
-    }
-    Ok(())
 }

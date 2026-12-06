@@ -68,21 +68,35 @@ fn rejects_image_with_no_source_or_two_sources() {
     }
 }
 
-#[test]
-fn two_hundred_glb_mutations_do_not_panic() {
-    let source = quad(
+fn textured_quad(mime: &str, image: &[u8]) -> Vec<u8> {
+    quad(
         5123,
-        json!({"images":[{"mimeType":"image/png","bufferView":6}],
+        json!({"images":[{"mimeType":mime,"bufferView":6}],
         "textures":[{"source":0}],"materials":[{"normalTexture":{"index":0}}]}),
-        &png_fixture(),
-    );
-    assert!(load_glb(&source, GltfOptions::default()).is_ok());
+        image,
+    )
+}
+
+const MUTATIONS: usize = 2_000;
+const JPEG: &[u8] = include_bytes!("../test-gray.jpg");
+
+fn fixtures() -> [(Vec<u8>, usize); 3] {
+    let png = png_fixture();
+    [
+        (triangle_glb(), 0),
+        (textured_quad("image/png", &png), png.len()),
+        (textured_quad("image/jpeg", JPEG), JPEG.len()),
+    ]
+}
+
+fn mutate(source: &[u8], range: std::ops::Range<usize>, truncate: bool) {
+    assert!(load_glb(source, GltfOptions::default()).is_ok());
     let mut state = 0x45f1_57cc_u32;
-    for i in 0..200 {
+    for i in 0..MUTATIONS {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let index = (state >> 8) as usize % source.len();
-        let mut bytes = source.clone();
-        if i % 2 == 0 {
+        let index = range.start + (state >> 8) as usize % range.len();
+        let mut bytes = source.to_vec();
+        if truncate && i % 2 == 0 {
             bytes.truncate(index);
         } else {
             bytes[index] ^= 1 << (state & 7);
@@ -92,6 +106,124 @@ fn two_hundred_glb_mutations_do_not_panic() {
             "mutation {i} at byte {index} panicked"
         );
     }
+}
+
+fn json_end(source: &[u8]) -> usize {
+    20 + u32::from_le_bytes(source[12..16].try_into().unwrap()) as usize
+}
+
+#[test]
+fn whole_glb_mutations_do_not_panic() {
+    for (source, _) in fixtures() {
+        mutate(&source, 0..source.len(), true);
+    }
+}
+
+#[test]
+fn json_chunk_mutations_do_not_panic() {
+    for (source, _) in fixtures() {
+        mutate(&source, 20..json_end(&source), false);
+    }
+}
+
+#[test]
+fn embedded_image_mutations_do_not_panic() {
+    for (source, len) in fixtures().into_iter().skip(1) {
+        let start = json_end(&source) + 8 + 156;
+        mutate(&source, start..start + len, false);
+    }
+}
+
+#[test]
+fn rejects_oversized_json_indices_before_they_alias_valid_records() {
+    let png = png_fixture();
+    let bytes = textured_quad("image/png", &png);
+    let paths = [
+        "/scene",
+        "/nodes/0/mesh",
+        "/nodes/1/children/0",
+        "/scenes/0/nodes/0",
+        "/meshes/0/primitives/0/attributes/POSITION",
+        "/meshes/0/primitives/0/indices",
+        "/meshes/0/primitives/0/material",
+        "/accessors/0/bufferView",
+        "/bufferViews/0/buffer",
+        "/materials/0/normalTexture/index",
+        "/textures/0/source",
+        "/images/0/bufferView",
+    ];
+    for path in paths {
+        let edited = edit_glb(&bytes, |doc, _| {
+            let index = doc.pointer_mut(path).unwrap();
+            *index = json!((1_u64 << 32) + index.as_u64().unwrap());
+        });
+        assert_invalid(&edited, "reference");
+    }
+}
+
+#[test]
+fn rejects_non_affine_node_matrices_in_either_space() {
+    for bad in [json!(0.125), json!(1e39)] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| {
+            doc["nodes"][0]["matrix"] = json!([1, 0, 0, bad, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        });
+        for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+            let error = load_glb(
+                &bytes,
+                GltfOptions {
+                    space,
+                    ..GltfOptions::default()
+                },
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, GltfError::Invalid(s) if s.contains("node 0") && s.contains("affine"))
+            );
+        }
+    }
+}
+
+#[test]
+fn png_requires_complete_iend_and_disallows_animation() {
+    let png = png_fixture();
+    let truncated = textured_quad("image/png", &png[..png.len() - 1]);
+    assert!(matches!(
+        load_glb(&truncated, GltfOptions::default()),
+        Err(GltfError::Image { index: 0, .. })
+    ));
+    let mut animated = Vec::new();
+    let mut encoder = png::Encoder::new(&mut animated, 2, 2);
+    encoder.set_animated(2, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0; 4]).unwrap();
+    writer.write_image_data(&[255; 4]).unwrap();
+    writer.finish().unwrap();
+    let bytes = textured_quad("image/png", &animated);
+    assert!(
+        matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Image {index: 0, reason}) if reason.contains("animated"))
+    );
+}
+
+#[test]
+fn unsupported_jpeg_frames_return_image_errors_before_decode() {
+    let sof = JPEG
+        .windows(2)
+        .position(|pair| pair == [0xff, 0xc0])
+        .unwrap();
+    for (offset, value) in [(1, 0xc3), (1, 0xc9), (4, 12), (9, 4)] {
+        let mut jpeg = JPEG.to_vec();
+        jpeg[sof + offset] = value;
+        let bytes = textured_quad("image/jpeg", &jpeg);
+        assert!(
+            matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Image {index: 0, reason}) if reason.contains("8-bit DCT"))
+        );
+    }
+}
+
+#[test]
+fn missing_texture_source_is_rejected_even_when_unused() {
+    let bytes = edit_glb(&triangle_glb(), |doc, _| doc["textures"] = json!([{}]));
+    assert_invalid(&bytes, "texture source");
 }
 
 #[test]
@@ -113,6 +245,7 @@ fn limits_total_input_vertices_indices_and_mip_bytes() {
         max_texture_bytes: 40,
         max_vertices: 8,
         max_indices: 12,
+        ..GltfLimits::default()
     };
     let load = |limits| {
         load_glb(
@@ -284,4 +417,115 @@ fn odd_width_mip_preserves_texel_area() {
     };
     assert_eq!(*mips, 3);
     assert_eq!(&bytes[28..], [102, 102, 102, 255]);
+}
+
+#[test]
+fn png_and_jpeg_scratch_limits_apply_before_pixel_decode() {
+    let progressive = include_bytes!("../test-progressive.jpg");
+    for (mime, bytes) in [
+        ("image/png", png_fixture().as_slice()),
+        ("image/jpeg", JPEG),
+        ("image/jpeg", progressive),
+    ] {
+        let fixture = textured_quad(mime, bytes);
+        assert!(load_glb(&fixture, GltfOptions::default()).is_ok());
+        assert!(matches!(
+            load_glb(
+                &fixture,
+                GltfOptions {
+                    limits: GltfLimits {
+                        max_image_scratch_bytes: 1,
+                        ..GltfLimits::default()
+                    },
+                    ..GltfOptions::default()
+                }
+            ),
+            Err(GltfError::Limit {
+                resource: "image scratch bytes",
+                limit: 1
+            })
+        ));
+    }
+}
+
+#[test]
+fn json_bytes_and_record_limits_precede_typed_document_validation() {
+    let fixture = textured_quad("image/jpeg", JPEG);
+    let limits = GltfLimits::default();
+    for (resource, limits) in [
+        (
+            "JSON bytes",
+            GltfLimits {
+                max_json_bytes: 1,
+                ..limits
+            },
+        ),
+        (
+            "nodes",
+            GltfLimits {
+                max_nodes: 1,
+                ..limits
+            },
+        ),
+        (
+            "meshes",
+            GltfLimits {
+                max_meshes: 0,
+                ..limits
+            },
+        ),
+        (
+            "primitives",
+            GltfLimits {
+                max_primitives: 0,
+                ..limits
+            },
+        ),
+        (
+            "accessors",
+            GltfLimits {
+                max_accessors: 0,
+                ..limits
+            },
+        ),
+        (
+            "materials",
+            GltfLimits {
+                max_materials: 0,
+                ..limits
+            },
+        ),
+        (
+            "images",
+            GltfLimits {
+                max_images: 0,
+                ..limits
+            },
+        ),
+        (
+            "textures",
+            GltfLimits {
+                max_textures: 0,
+                ..limits
+            },
+        ),
+    ] {
+        assert!(
+            matches!(load_glb(&fixture, GltfOptions {limits, ..GltfOptions::default()}),
+            Err(GltfError::Limit {resource: actual, ..}) if actual == resource)
+        );
+    }
+}
+
+#[test]
+fn position_bounds_are_checked_and_only_one_validation_error_is_reported() {
+    let malformed_bounds = edit_glb(&triangle_glb(), |doc, _| {
+        doc["accessors"][0]["min"] = json!([0, 0]);
+    });
+    assert_invalid(&malformed_bounds, "POSITION accessor 0");
+    let invalid_records = edit_glb(&triangle_glb(), |doc, _| {
+        doc["samplers"] = json!([{"wrapS":0,"wrapT":0}, {"wrapS":0}]);
+    });
+    assert!(matches!(load_glb(&invalid_records, GltfOptions::default()),
+        Err(GltfError::Parse(gltf::Error::Validation(errors))) if errors.len() == 1));
 }

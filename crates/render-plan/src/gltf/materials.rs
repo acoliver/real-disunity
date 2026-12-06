@@ -208,7 +208,7 @@ pub(super) fn bind(
 ) -> Result<GltfTextureBinding, GltfError> {
     let sampler = texture.sampler();
     Ok(GltfTextureBinding {
-        texture: textures.image(&texture.source(), srgb)?,
+        texture: textures.texture(texture.index(), srgb)?,
         tex_coord,
         transform,
         sampler: GltfSampler {

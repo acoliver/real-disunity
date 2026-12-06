@@ -8,13 +8,16 @@ pub(super) fn load(
 ) -> Result<(Vec<GltfNode>, Vec<Mat4>), GltfError> {
     let mut nodes = document
         .nodes()
-        .map(|node| GltfNode {
-            name: node.name().map(str::to_owned),
-            parent: None,
-            local_transform: transform(node.transform().matrix(), space),
-            mesh: node.mesh().map(|mesh| mesh.index()),
+        .map(|node| {
+            let local = affine_transform(node.index(), node.transform().matrix())?;
+            Ok(GltfNode {
+                name: node.name().map(str::to_owned),
+                parent: None,
+                local_transform: transform(local, space),
+                mesh: node.mesh().map(|mesh| mesh.index()),
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, GltfError>>()?;
     for node in document.nodes() {
         for child in node.children() {
             if nodes[child.index()].parent.replace(node.index()).is_some() {
@@ -38,7 +41,9 @@ fn world_transforms(document: &gltf::Document, nodes: &[GltfNode]) -> Result<Vec
     while let Some((index, parent)) = pending.pop() {
         let world = parent * nodes[index].local_transform;
         if !world.is_finite() {
-            return Err(GltfError::invalid("nonfinite node transform"));
+            return Err(GltfError::Invalid(format!(
+                "node {index} has a nonfinite world transform"
+            )));
         }
         worlds[index] = world;
         visited += 1;
@@ -57,8 +62,23 @@ fn world_transforms(document: &gltf::Document, nodes: &[GltfNode]) -> Result<Vec
     Ok(worlds)
 }
 
-fn transform(columns: [[f32; 4]; 4], space: GltfSpace) -> Mat4 {
-    let matrix = Mat4::from_cols_array_2d(&columns);
+fn affine_transform(index: usize, columns: [[f32; 4]; 4]) -> Result<Mat4, GltfError> {
+    const EPSILON: f32 = 1e-6;
+    let mut matrix = Mat4::from_cols_array_2d(&columns);
+    if !matrix.is_finite() || !matrix.row(3).abs_diff_eq(Mat4::IDENTITY.w_axis, EPSILON) {
+        return Err(GltfError::Invalid(format!(
+            "node {index} transform must be finite and affine"
+        )));
+    }
+    // Tolerated roundoff must not become perspective when local transforms compose.
+    matrix.x_axis.w = 0.0;
+    matrix.y_axis.w = 0.0;
+    matrix.z_axis.w = 0.0;
+    matrix.w_axis.w = 1.0;
+    Ok(matrix)
+}
+
+fn transform(matrix: Mat4, space: GltfSpace) -> Mat4 {
     if space == GltfSpace::Authored {
         return matrix;
     }

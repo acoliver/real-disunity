@@ -9,14 +9,15 @@ use num_traits::ToPrimitive;
 use crate::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
 
 use super::{
-    GltfError,
-    limits::{Budget, TEXTURE_BYTES},
+    GltfError, GltfLimits,
+    image_headers::png_scratch,
+    limits::{Budget, IMAGE_SCRATCH_BYTES, TEXTURE_BYTES},
 };
-
-const DECODER_SCRATCH_LIMIT: usize = 256 * 1024 * 1024;
 
 pub(super) struct Textures<'a> {
     blob: &'a [u8],
+    document: &'a gltf::Document,
+    scratch_limit: usize,
     budget: Budget,
     pub(super) table: Vec<SceneTexture>,
     image_handles: HashMap<(usize, bool), TextureHandle>,
@@ -24,18 +25,20 @@ pub(super) struct Textures<'a> {
 }
 
 impl<'a> Textures<'a> {
-    pub(super) fn new(blob: &'a [u8], max_texture_bytes: usize) -> Self {
+    pub(super) fn new(document: &'a gltf::Document, blob: &'a [u8], limits: GltfLimits) -> Self {
         Self {
             blob,
-            budget: Budget::new(TEXTURE_BYTES, max_texture_bytes),
+            document,
+            scratch_limit: limits.max_image_scratch_bytes,
+            budget: Budget::new(TEXTURE_BYTES, limits.max_texture_bytes),
             table: Vec::new(),
             image_handles: HashMap::new(),
             content: HashMap::new(),
         }
     }
 
-    pub(super) fn finish_unused(&mut self, document: &gltf::Document) -> Result<(), GltfError> {
-        for image in document.images() {
+    pub(super) fn finish_unused(&mut self) -> Result<(), GltfError> {
+        for image in self.document.images() {
             if ![false, true]
                 .into_iter()
                 .any(|srgb| self.image_handles.contains_key(&(image.index(), srgb)))
@@ -47,7 +50,7 @@ impl<'a> Textures<'a> {
     }
 
     pub(super) fn white(&mut self) -> Result<TextureHandle, GltfError> {
-        let size = charge_texture(&mut self.budget, 1, 1)?;
+        charge_texture(&mut self.budget, 1, 1)?;
         self.insert(
             Rgba {
                 width: 1,
@@ -55,15 +58,25 @@ impl<'a> Textures<'a> {
                 bytes: vec![255; 4],
             },
             true,
-            size,
         )
     }
 
-    pub(super) fn image(
-        &mut self,
-        image: &gltf::Image<'_>,
-        srgb: bool,
-    ) -> Result<TextureHandle, GltfError> {
+    pub(super) fn texture(&mut self, index: usize, srgb: bool) -> Result<TextureHandle, GltfError> {
+        let image = self
+            .document
+            .as_json()
+            .textures
+            .get(index)
+            .and_then(|texture| self.document.images().nth(texture.source.value()))
+            .ok_or_else(|| {
+                GltfError::Invalid(format!(
+                    "texture source for texture {index} is missing or invalid"
+                ))
+            })?;
+        self.image(&image, srgb)
+    }
+
+    fn image(&mut self, image: &gltf::Image<'_>, srgb: bool) -> Result<TextureHandle, GltfError> {
         let key = (image.index(), srgb);
         if let Some(&handle) = self.image_handles.get(&key) {
             return Ok(handle);
@@ -79,12 +92,15 @@ impl<'a> Textures<'a> {
                 unreachable!("decoded table only contains texels");
             };
             let size = charge_texture(&mut self.budget, *width, *height)?;
+            let base = image_len(*width, *height, 4).ok_or_else(|| self.budget.error())?;
+            let mut base_bytes = Vec::with_capacity(size);
+            base_bytes.extend_from_slice(&bytes[..base]);
             let decoded = Rgba {
                 width: *width,
                 height: *height,
-                bytes: bytes[..(*width as usize * *height as usize * 4)].to_vec(),
+                bytes: base_bytes,
             };
-            let handle = self.insert(decoded, srgb, size)?;
+            let handle = self.insert(decoded, srgb)?;
             self.image_handles.insert(key, handle);
             return Ok(handle);
         }
@@ -92,23 +108,27 @@ impl<'a> Textures<'a> {
             gltf::image::Source::View { view, mime_type } => (mime_type, view),
             gltf::image::Source::Uri { .. } => return Err(GltfError::unsupported("URI images")),
         };
-        let bytes = &self.blob[view.offset()..view.offset() + view.length()];
+        let bytes = self
+            .blob
+            .get(view.offset()..)
+            .and_then(|bytes| bytes.get(..view.length()))
+            .ok_or_else(|| GltfError::invalid("image buffer view exceeds the BIN chunk"))?;
         let info = ImageInput {
             index: image.index(),
             bytes,
         };
-        let (rgba, size) = match mime {
-            "image/png" => info.decode_png(&mut self.budget),
-            "image/jpeg" => info.decode_jpeg(&mut self.budget),
+        let rgba = match mime {
+            "image/png" => info.decode_png(&mut self.budget, self.scratch_limit),
+            "image/jpeg" => info.decode_jpeg(&mut self.budget, self.scratch_limit),
             "image/ktx2" => return Err(GltfError::unsupported("KTX2 images")),
             mime => return Err(GltfError::Unsupported(format!("image type {mime}"))),
         }?;
-        let handle = self.insert(rgba, srgb, size)?;
+        let handle = self.insert(rgba, srgb)?;
         self.image_handles.insert(key, handle);
         Ok(handle)
     }
 
-    fn insert(&mut self, rgba: Rgba, srgb: bool, size: usize) -> Result<TextureHandle, GltfError> {
+    fn insert(&mut self, rgba: Rgba, srgb: bool) -> Result<TextureHandle, GltfError> {
         let mut hash = DefaultHasher::new();
         srgb.hash(&mut hash);
         rgba.width.hash(&mut hash);
@@ -129,7 +149,7 @@ impl<'a> Textures<'a> {
         let handle = TextureHandle::from_raw(
             u32::try_from(self.table.len()).map_err(|_| GltfError::invalid("too many textures"))?,
         );
-        self.table.push(rgba.with_mips(color_space, size));
+        self.table.push(rgba.with_mips(color_space));
         bucket.push(handle);
         Ok(handle)
     }
@@ -142,13 +162,12 @@ struct Rgba {
 }
 
 impl Rgba {
-    fn with_mips(self, color_space: TextureColorSpace, size: usize) -> SceneTexture {
+    fn with_mips(self, color_space: TextureColorSpace) -> SceneTexture {
         let Self {
             width,
             height,
             mut bytes,
         } = self;
-        bytes.reserve_exact(size - bytes.len());
         let [mut w, mut h] = [width as usize, height as usize];
         let mut mips = 1;
         let mut start = 0;
@@ -279,94 +298,125 @@ fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize,
     }
 }
 
-struct ImageInput<'a> {
+pub(super) struct ImageInput<'a> {
     index: usize,
-    bytes: &'a [u8],
+    pub(super) bytes: &'a [u8],
 }
 
 impl ImageInput<'_> {
-    fn error(&self, reason: &(impl ToString + ?Sized)) -> GltfError {
+    pub(super) fn error(&self, reason: &(impl ToString + ?Sized)) -> GltfError {
         GltfError::Image {
             index: self.index,
             reason: reason.to_string(),
         }
     }
 
-    fn decode_png(&self, budget: &mut Budget) -> Result<(Rgba, usize), GltfError> {
+    fn decode_png(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {
         let mut decoder = png::Decoder::new(Cursor::new(self.bytes));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
-        decoder.set_limits(png::Limits {
-            bytes: DECODER_SCRATCH_LIMIT,
-        });
+        decoder.set_ignore_text_chunk(true);
+        decoder.set_ignore_iccp_chunk(true);
         let header = decoder.read_header_info().map_err(|e| self.error(&e))?;
         let (width, height) = (header.width, header.height);
+        let decoder_limit = png_scratch(header, scratch_limit)?;
         let size = charge_texture(budget, width, height)?;
-        let mut reader = decoder.read_info().map_err(|e| self.error(&e))?;
+        self.reject_png_animation()?;
+        decoder.set_limits(png::Limits {
+            bytes: decoder_limit,
+        });
+        let mut reader = decoder
+            .read_info()
+            .map_err(|e| self.png_error(e, scratch_limit))?;
         let output_size = reader
             .output_buffer_size()
             .ok_or_else(|| self.error("PNG output size overflow"))?;
         let mut output = vec![0; output_size];
-        let frame = reader.next_frame(&mut output).map_err(|e| self.error(&e))?;
-        if (frame.width, frame.height) != (width, height) {
-            return Err(self.error("PNG first frame does not cover the declared image"));
+        let frame = reader
+            .next_frame(&mut output)
+            .map_err(|e| self.png_error(e, scratch_limit))?;
+        reader
+            .finish()
+            .map_err(|e| self.png_error(e, scratch_limit))?;
+        if (frame.width, frame.height, frame.bit_depth) != (width, height, png::BitDepth::Eight) {
+            return Err(self.error("PNG output does not match its header"));
         }
-        output.truncate(frame.buffer_size());
-        let bytes = match frame.color_type {
-            png::ColorType::Grayscale => gray_rgba(output),
-            png::ColorType::GrayscaleAlpha => output
-                .chunks_exact(2)
-                .flat_map(|p| [p[0], p[0], p[0], p[1]])
-                .collect(),
-            png::ColorType::Rgb => rgb_rgba(&output),
-            png::ColorType::Rgba => output,
+        let channels = match frame.color_type {
             png::ColorType::Indexed => {
                 return Err(self.error("PNG decoder did not expand the palette"));
             }
+            color => color.samples(),
         };
-        Ok((
-            Rgba {
-                width,
-                height,
-                bytes,
-            },
-            size,
-        ))
+        let length = image_len(width, height, channels)
+            .filter(|&n| n <= output.len())
+            .ok_or_else(|| self.error("PNG output byte count does not match its dimensions"))?;
+        Ok(Rgba {
+            width,
+            height,
+            bytes: rgba_bytes(&output[..length], channels, size),
+        })
     }
 
-    fn decode_jpeg(&self, budget: &mut Budget) -> Result<(Rgba, usize), GltfError> {
-        use jpeg_decoder::PixelFormat;
-        let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
-        decoder.set_max_decoding_buffer_size(DECODER_SCRATCH_LIMIT);
-        decoder.read_info().map_err(|e| self.error(&e))?;
-        let info = decoder
-            .info()
-            .ok_or_else(|| self.error("missing JPEG header"))?;
-        let (width, height) = (u32::from(info.width), u32::from(info.height));
+    fn png_error(&self, error: png::DecodingError, limit: usize) -> GltfError {
+        match error {
+            png::DecodingError::LimitsExceeded => GltfError::Limit {
+                resource: IMAGE_SCRATCH_BYTES,
+                limit,
+            },
+            other => self.error(&other),
+        }
+    }
+
+    fn decode_jpeg(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {
+        let header = self.jpeg_header()?;
+        header.check_scratch(self.bytes.len(), scratch_limit)?;
+        let (width, height, channels) = (header.width, header.height, header.components);
+        let length = image_len(width, height, channels)
+            .ok_or_else(|| self.error("JPEG output size overflow"))?;
         let size = charge_texture(budget, width, height)?;
-        let pixels = decoder.decode().map_err(|e| self.error(&e))?;
-        let bytes = match info.pixel_format {
-            PixelFormat::L8 => gray_rgba(pixels),
-            PixelFormat::RGB24 => rgb_rgba(&pixels),
-            _ => return Err(self.error("glTF JPEG must be 8-bit RGB or grayscale")),
-        };
-        Ok((
-            Rgba {
-                width,
-                height,
-                bytes,
-            },
-            size,
-        ))
+        let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
+        decoder.set_max_decoding_buffer_size(length);
+        // The dependency still has assertions on malformed scan and colour data.
+        let pixels =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || decoder.decode()))
+                .map_err(|_| self.error("JPEG decoder rejected malformed data"))?
+                .map_err(|e| self.error(&e))?;
+        if pixels.len() != length {
+            return Err(self.error("JPEG output byte count does not match its frame header"));
+        }
+        Ok(Rgba {
+            width,
+            height,
+            bytes: rgba_bytes(&pixels, channels, size),
+        })
     }
 }
 
-fn gray_rgba(pixels: Vec<u8>) -> Vec<u8> {
-    pixels.into_iter().flat_map(|v| [v, v, v, 255]).collect()
+fn image_len(width: u32, height: u32, channels: usize) -> Option<usize> {
+    (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(channels)
 }
 
-fn rgb_rgba(pixels: &[u8]) -> Vec<u8> {
-    pixels
-        .chunks_exact(3)
-        .flat_map(|p| [p[0], p[1], p[2], 255])
-        .collect()
+fn rgba_bytes(pixels: &[u8], channels: usize, chain_size: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(chain_size);
+    match channels {
+        1 => bytes.extend(pixels.iter().flat_map(|&v| [v, v, v, 255])),
+        2 => bytes.extend(
+            pixels
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|&[v, a]| [v, v, v, a]),
+        ),
+        3 => bytes.extend(
+            pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|&[r, g, b]| [r, g, b, 255]),
+        ),
+        4 => bytes.extend_from_slice(pixels),
+        _ => unreachable!("the decoder produces one to four channels"),
+    }
+    bytes
 }

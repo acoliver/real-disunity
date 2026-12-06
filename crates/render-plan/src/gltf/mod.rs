@@ -3,14 +3,17 @@
 mod container;
 mod extensions;
 mod geometry;
+mod image_headers;
 mod images;
 mod limits;
 mod materials;
+mod metadata;
 mod nodes;
 mod stock;
 mod tangents;
 #[cfg(test)]
 mod tests;
+mod validation;
 
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
@@ -151,11 +154,15 @@ pub struct GltfPrimitive {
 
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
     check_input_size(bytes.len() as u64, options.limits)?;
-    let (root, blob) = container::parse(bytes)?;
+    let (json, blob) = container::parse(bytes)?;
+    limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
+    let json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
+    metadata::preflight(&json, options.limits)?;
+    let root = serde_json::from_value(json).map_err(gltf::Error::Deserialize)?;
     let document = validate_document(root)?;
     validate_buffers(&document, blob)?;
     let (nodes, worlds) = nodes::load(&document, options.space)?;
-    let mut textures = images::Textures::new(blob, options.limits.max_texture_bytes);
+    let mut textures = images::Textures::new(&document, blob, options.limits);
     let materials: Vec<_> = document
         .materials()
         .map(|material| materials::load(&document, &material, &mut textures))
@@ -181,7 +188,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    textures.finish_unused(&document)?;
+    textures.finish_unused()?;
     let white_texture = materials
         .iter()
         .chain(&default_material)
@@ -200,7 +207,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     })
 }
 
-fn validate_document(mut root: gltf::json::Root) -> Result<gltf::Document, GltfError> {
+fn validate_document(root: gltf::json::Root) -> Result<gltf::Document, GltfError> {
     for name in root.extensions_used.iter().map(String::as_str) {
         if matches!(
             name,
@@ -246,9 +253,8 @@ fn validate_document(mut root: gltf::json::Root) -> Result<gltf::Document, GltfE
             return Err(GltfError::unsupported(name));
         }
     }
-    container::preflight(&root)?;
-    root.extensions_required.clear();
-    Ok(gltf::Document::from_json(root)?)
+    validation::validate(&root)?;
+    Ok(gltf::Document::from_json_without_validation(root))
 }
 
 fn validate_buffers(document: &gltf::Document, blob: &[u8]) -> Result<(), GltfError> {

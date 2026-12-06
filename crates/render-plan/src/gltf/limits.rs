@@ -15,6 +15,38 @@ pub const DEFAULT_MAX_INDICES: usize = 12_000_000;
 pub struct GltfLimits {
     pub max_input_bytes: usize,
     pub max_texture_bytes: usize,
+    /// Estimated peak decoder scratch for one image, separate from the mip chains (256 MiB).
+    pub max_image_scratch_bytes: usize,
+    /// Encoded JSON chunk, including padding (32 MiB).
+    pub max_json_bytes: usize,
+    /// Top-level node records (100,000).
+    pub max_nodes: usize,
+    /// Top-level mesh records (50,000).
+    pub max_meshes: usize,
+    /// Primitives summed across all meshes (100,000).
+    pub max_primitives: usize,
+    /// Top-level accessor records (500,000).
+    pub max_accessors: usize,
+    /// Top-level material records (25,000).
+    pub max_materials: usize,
+    /// Top-level image records (8,192).
+    pub max_images: usize,
+    /// Top-level texture records (16,384).
+    pub max_textures: usize,
+    /// Top-level buffer records (one self-contained BIN buffer).
+    pub max_buffers: usize,
+    /// Top-level buffer view records (500,000).
+    pub max_buffer_views: usize,
+    /// Top-level sampler records (16,384).
+    pub max_samplers: usize,
+    /// Top-level scene records (8,192).
+    pub max_scenes: usize,
+    /// Top-level camera records (8,192).
+    pub max_cameras: usize,
+    /// Top-level skin records (8,192); skinning is unsupported.
+    pub max_skins: usize,
+    /// Top-level animation records (8,192); animation is unsupported.
+    pub max_animations: usize,
     pub max_vertices: usize,
     pub max_indices: usize,
 }
@@ -24,6 +56,22 @@ impl Default for GltfLimits {
         Self {
             max_input_bytes: DEFAULT_MAX_INPUT_BYTES,
             max_texture_bytes: DEFAULT_MAX_TEXTURE_BYTES,
+            max_image_scratch_bytes: 256 * 1024 * 1024,
+            max_json_bytes: 32 * 1024 * 1024,
+            max_nodes: 100_000,
+            max_meshes: 50_000,
+            max_primitives: 100_000,
+            max_accessors: 500_000,
+            max_materials: 25_000,
+            max_images: 8_192,
+            max_textures: 16_384,
+            max_buffers: 1,
+            max_buffer_views: 500_000,
+            max_samplers: 16_384,
+            max_scenes: 8_192,
+            max_cameras: 8_192,
+            max_skins: 8_192,
+            max_animations: 8_192,
             max_vertices: DEFAULT_MAX_VERTICES,
             max_indices: DEFAULT_MAX_INDICES,
         }
@@ -32,6 +80,18 @@ impl Default for GltfLimits {
 
 pub(super) const INPUT_BYTES: &str = "input bytes";
 pub(super) const TEXTURE_BYTES: &str = "decoded texture bytes";
+pub(super) const IMAGE_SCRATCH_BYTES: &str = "image scratch bytes";
+
+pub(super) fn check_limit(
+    resource: &'static str,
+    amount: usize,
+    limit: usize,
+) -> Result<(), GltfError> {
+    if amount > limit {
+        return Err(GltfError::Limit { resource, limit });
+    }
+    Ok(())
+}
 
 pub(super) struct Budget {
     resource: &'static str,

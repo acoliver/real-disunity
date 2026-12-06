@@ -1,7 +1,8 @@
 use crate::{CaptureRequestError, RetainedCaptureRecipe, ViewerError};
 use worldrunner_render_gpu::configuration::{AllocationBudgetPolicy, ConfigurationError};
 
-/// Retained recipe storage capacity, fixed for the host's lifetime.
+/// Retained recipe storage policy, fixed for the host. The effective capacity can
+/// change with the published scene's sample count or ambient occlusion format.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CapturePoolPolicy {
     /// Positive byte capacity. The default is 256 MiB.

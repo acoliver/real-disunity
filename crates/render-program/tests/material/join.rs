@@ -34,7 +34,7 @@ fn arena_runtime(gpu: &Gpu) -> (ProgramRuntime, ProgramArena) {
     )
     .unwrap();
     let reservation = renderer
-        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(ARENA))
+        .reserve::<()>(&limits, ProgramRuntime::arena_allocations(ARENA), None)
         .unwrap();
     let arena = runtime.open_arena(reservation).unwrap();
     (runtime, arena)

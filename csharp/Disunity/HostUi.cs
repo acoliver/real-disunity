@@ -45,7 +45,7 @@ public static partial class DisunityHost
         ArgumentNullException.ThrowIfNull(camera);
         var value = canvas.Read();
         value.mode = (uint)RenderMode.ScreenSpaceCamera;
-        value.camera = camera.gameObject.NativeHandle;
+        value.camera_component = camera.Handle;
         value.orthographic_size = camera.orthographicSize;
         value.plane_distance = planeDistance;
         canvas.Write(value);

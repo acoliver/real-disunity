@@ -1,17 +1,186 @@
 use super::*;
+use worldrunner_world_simulation::ui::UiLayoutRules;
 
 #[test]
-fn camera_canvas_draws_name_the_camera_and_overlay_draws_do_not() {
+fn hidden_camera_canvas_with_invalid_pose_does_not_refuse_when_disabled() {
+    check_hidden_camera_with_invalid_pose(false, true);
+}
+
+#[test]
+fn hidden_camera_canvas_with_invalid_pose_does_not_refuse_when_inactive() {
+    check_hidden_camera_with_invalid_pose(true, false);
+}
+
+fn check_hidden_camera_with_invalid_pose(enabled: bool, active: bool) {
+    use worldrunner_world_simulation::LocalTransform;
+
+    let (mut world, camera_object, camera) = camera_canvas_fixture(enabled);
+    camera_canvas_with_graphic(&mut world, camera);
+    world.set_active(camera_object, active).unwrap();
+    world
+        .set_local_transform(
+            camera_object,
+            LocalTransform {
+                scale: glam::Vec3::new(2., 1., 1.),
+                ..LocalTransform::default()
+            },
+        )
+        .unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn disabled_canvas_camera_draws_nothing() {
+    let (mut world, camera_object, camera) = camera_canvas_fixture(false);
+    let canvas = camera_canvas_with_graphic(&mut world, camera);
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+    assert!(world.active_in_hierarchy(camera_object).unwrap());
+    assert!(
+        world
+            .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
+            .unwrap()
+            .rect(canvas)
+            .is_none()
+    );
+}
+
+#[test]
+fn canvas_camera_on_inactive_game_object_draws_nothing() {
+    let (mut world, camera_object, camera) = camera_canvas_fixture(true);
+    camera_canvas_with_graphic(&mut world, camera);
+    world.set_active(camera_object, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn canvas_camera_under_inactive_ancestor_draws_nothing() {
+    let (mut world, camera_object, camera) = camera_canvas_fixture(true);
+    camera_canvas_with_graphic(&mut world, camera);
+    let ancestor = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(camera_object, Some(ancestor), ParentSpace::KeepLocal)
+        .unwrap();
+    world.set_active(ancestor, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn canvas_on_inactive_game_object_draws_nothing() {
+    let (mut world, _, camera) = camera_canvas_fixture(true);
+    let canvas = camera_canvas_with_graphic(&mut world, camera);
+    world.set_active(canvas, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+#[test]
+fn canvas_under_inactive_ancestor_draws_nothing() {
+    let (mut world, _, camera) = camera_canvas_fixture(true);
+    let canvas = camera_canvas_with_graphic(&mut world, camera);
+    let ancestor = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .set_parent(canvas, Some(ancestor), ParentSpace::KeepLocal)
+        .unwrap();
+    world.set_active(ancestor, false).unwrap();
+
+    assert!(camera_canvas_graphics(&world).is_empty());
+}
+
+fn camera_canvas_graphics(world: &World) -> Vec<worldrunner_world_simulation::ui::UiGraphic> {
+    let layout = world
+        .ui_layout(glam::UVec2::from(VIEWPORT), &UiLayoutRules::default())
+        .unwrap();
+    worldrunner_world_simulation::ui::extract_graphics(world, &layout).unwrap()
+}
+
+fn camera_canvas_with_graphic(
+    world: &mut World,
+    camera: worldrunner_world_simulation::ComponentHandle,
+) -> ObjectHandle {
+    let canvas = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(
+            canvas,
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    world
+        .add_component(
+            canvas,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceCamera {
+                    camera,
+                    orthographic_size: 3.,
+                    plane_distance: 10.,
+                },
+                ..Canvas::default()
+            }),
+        )
+        .unwrap();
+    let graphic = element(world, canvas);
+    draw(world, graphic, renderer(unit_quad()));
+    canvas
+}
+
+fn camera_canvas_fixture(
+    enabled: bool,
+) -> (
+    World,
+    ObjectHandle,
+    worldrunner_world_simulation::ComponentHandle,
+) {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let camera_object = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = world
+        .add_component(
+            camera_object,
+            ComponentDesc::Camera(Camera {
+                enabled,
+                ..Camera::default()
+            }),
+        )
+        .unwrap();
+    (world, camera_object, camera)
+}
+
+#[test]
+fn camera_canvas_draws_name_the_only_camera_and_overlay_draws_do_not() {
+    assert_presented_camera(false);
+}
+
+#[test]
+fn camera_canvas_draws_name_the_second_camera_on_the_same_object() {
+    assert_presented_camera(true);
+}
+
+fn assert_presented_camera(two_cameras: bool) {
     use worldrunner_world_simulation::ui::{
-        contribution::extract_ui, presentation::UiPresentation,
+        contribution::extract_ui,
+        presentation::{CanvasCamera, UiPresentation},
     };
 
     let (mut world, overlay) = canvas_world(CanvasMode::ScreenSpaceOverlay);
     let camera_object = world.create_object(ObjectDesc::default()).unwrap();
-    let camera = world
+    let first = world
         .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
         .unwrap();
-    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let camera = if two_cameras {
+        world
+            .add_component(camera_object, ComponentDesc::Camera(Camera::default()))
+            .unwrap()
+    } else {
+        first
+    };
+    let root = world
+        .create_object(ObjectDesc {
+            layer: 17,
+            ..ObjectDesc::default()
+        })
+        .unwrap();
     world
         .add_component(root, ComponentDesc::RectTransform(RectTransform::default()))
         .unwrap();
@@ -20,7 +189,7 @@ fn camera_canvas_draws_name_the_camera_and_overlay_draws_do_not() {
             root,
             ComponentDesc::Canvas(Canvas {
                 mode: CanvasMode::ScreenSpaceCamera {
-                    camera: camera_object,
+                    camera,
                     orthographic_size: 3.,
                     plane_distance: 10.,
                 },
@@ -48,7 +217,11 @@ fn camera_canvas_draws_name_the_camera_and_overlay_draws_do_not() {
     let draws = UiPresentation::from_plan(&plan).draws;
     assert_eq!(draws.len(), 2);
     assert_eq!(draws[1].canvas_camera, None, "overlay canvas");
-    assert_eq!(draws[0].canvas_camera, Some(camera), "nested camera canvas");
+    assert_eq!(
+        draws[0].canvas_camera,
+        Some(CanvasCamera { camera, layer: 17 }),
+        "nested camera canvas inherits the root layer"
+    );
 }
 
 #[test]

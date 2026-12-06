@@ -263,8 +263,8 @@ fn streamed_page_dependency_accepts_camera_work() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    assert!(host.readiness.queue.front().unwrap().require_pages);
-    assert!(host.readiness.queue.front().unwrap().require_geometry);
+    assert!(host.readiness.queue.front().unwrap().dependencies.pages);
+    assert!(host.readiness.queue.front().unwrap().dependencies.geometry);
     host.request_capture_with_pages(1).unwrap();
 }
 
@@ -386,8 +386,8 @@ fn replacement_terrain_rejects_page_dependent_edits_without_accepting_work() {
     host.apply_with_geometry(camera_update).unwrap();
     assert_eq!(host.accepted_generation(), 1);
     let front = host.readiness.queue.front().unwrap();
-    assert!(front.require_geometry);
-    assert!(!front.require_pages);
+    assert!(front.dependencies.geometry);
+    assert!(!front.dependencies.pages);
 }
 
 use worldrunner_render_post::{FrameError, FrameFeature};
@@ -458,9 +458,9 @@ fn replacement_terrain_rejects_queued_stock_page_capture() {
     assert!(host.captures.geometry.contains(&id));
 }
 
-fn game_options_with_replacement(
+fn game_with_replacement(
     flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> crate::ViewerOptions {
+) -> crate::GameRendering {
     use std::sync::Arc;
 
     struct DeferredReplace {
@@ -481,11 +481,9 @@ fn game_options_with_replacement(
         }
     }
 
-    let mut options = crate::tests::options();
-    options.game = crate::GameRendering {
+    crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(DeferredReplace { flag })),
-    };
-    options
+    }
 }
 
 #[test]
@@ -497,10 +495,12 @@ fn deferred_startup_rejects_page_dependency_before_installing_scene() {
 
     let flag = Arc::new(AtomicBool::new(false));
     let scene = paged_host().scene().clone();
-    let options = game_options_with_replacement(Arc::clone(&flag));
-    let mut host = RetainedHost::with_initial_content(options, move |_| {
+    let game = game_with_replacement(Arc::clone(&flag));
+    let mut host = RetainedHost::with_initial_content(crate::tests::options(), move |_| {
         flag.store(true, Ordering::Relaxed);
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game,
             scene,
             settings: None,
         })
@@ -538,7 +538,9 @@ fn deferred_startup_stock_resolution_retains_queued_request() {
     let scene = paged_host().scene().clone();
     let options = paged_host().options().clone();
     let mut host = RetainedHost::with_initial_content(options, move |_| {
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene,
             settings: None,
         })
@@ -563,4 +565,46 @@ fn deferred_startup_stock_resolution_retains_queued_request() {
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.captures.waiting.front(), Some(&(id, 0, true)));
+}
+
+#[test]
+fn whole_scene_dependencies_use_candidate_terrain_and_pass_inventory() {
+    let source = layered_scene();
+    let terrain = source
+        .terrain()
+        .unwrap()
+        .clone()
+        .with_streaming_policy(Some(TerrainStreamingPolicy::new(1, 5, 4, 1000).unwrap()));
+    let scene = source.with_terrain(Some(Arc::new(terrain))).unwrap();
+    let mut host = host(crate::renderer::retained_tests::source());
+    let mut content = crate::SceneContent {
+        scene,
+        camera: crate::tests::START_CAMERA,
+        game: crate::GameRendering {
+            passes: GamePasses::new().with(Arc::new(ReplacesCameraTerrain)),
+        },
+        settings: None,
+    };
+    let suppressing = || RetainedUpdate::ReplaceScene(Box::new(content.clone()));
+    assert!(matches!(
+        host.apply_with_pages(suppressing()),
+        Err(crate::ViewerError::InvalidOptions(
+            "page dependency requires paging"
+        ))
+    ));
+    assert!(matches!(
+        host.apply_with_geometry(suppressing()),
+        Err(crate::ViewerError::InvalidOptions(
+            "geometry dependency requires stock terrain streaming"
+        ))
+    ));
+    assert_eq!(host.accepted_generation(), 0);
+    content.game = crate::GameRendering::default();
+    host.apply_with_geometry_and_pages(RetainedUpdate::ReplaceScene(Box::new(content)))
+        .unwrap();
+    assert!(host.scene().terrain().is_none());
+    host.publish_front(); // CPU half of an acknowledged renderer exchange.
+    assert!(host.readiness.page_wait && host.readiness.geometry_wait);
+    assert_eq!(host.ready_generation(), 0);
+    assert!(host.request_capture_with_pages(1).is_ok());
 }

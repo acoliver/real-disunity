@@ -12,7 +12,7 @@ use std::time::Instant;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::{BufferHandle, ProgramArena, ProgramRuntime};
 use worldrunner_render_program::unity::offscreen::frame::{
-    ChannelFormat, Mesh, MeshChannel, MeshIndices, SubMesh,
+    ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
     OffscreenError, OffscreenOperations, OffscreenState,
@@ -22,7 +22,6 @@ use worldrunner_world_simulation::graphics::{
     TextureRef, WorldShader,
 };
 
-use super::FrameWork;
 use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
@@ -34,6 +33,8 @@ use super::ids;
 use super::script::temporary_ids;
 use super::shaders::{ShaderLoader, ShaderSupply, load_world_shader};
 use super::stand_ins::StandInReason;
+use super::ui_snapshot::is_snapshot_copy;
+use super::{FrameWork, UiFrame};
 use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 mod isolation;
@@ -50,6 +51,8 @@ pub(super) struct Gpu<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct AdaptInputs<'a> {
     pub(super) probe: bool,
+    pub(super) settling: Settling,
+    pub(super) producer: Option<ProducerSelection<'a>>,
     pub(super) buffers: &'a BTreeMap<ComputeBufferId, BufferHandle>,
 }
 
@@ -177,9 +180,12 @@ impl OffscreenAdapter {
             snapshot.into(),
             assets,
             gpu,
-            AdaptInputs { probe, buffers },
-            settling,
-            None,
+            AdaptInputs {
+                probe,
+                buffers,
+                settling,
+                producer: None,
+            },
         )
     }
 
@@ -196,40 +202,30 @@ impl OffscreenAdapter {
         assets: &dyn Assets,
         gpu: &mut Gpu<'_>,
         inputs: AdaptInputs<'_>,
-        settling: Settling,
-        producer: Option<ProducerSelection<'_>>,
     ) -> Adapted {
         let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
         let mut available = Available::default();
-        // A render texture the script destroyed has nothing left to draw; its storage goes back
-        // to the budget before this snapshot's textures are made.
-        let mut live_targets: BTreeSet<_> = snapshot
-            .render_textures
-            .keys()
-            .map(|id| ids::render_texture(*id))
-            .collect();
-        live_targets.extend(temporary_ids(&snapshot.work));
-        // The screen holds its contents between snapshots, so every snapshot names it and it is
-        // never given back to make room.
-        let screen = self.screen_targets();
-        live_targets.extend(screen.iter().copied());
-        gpu.state.retain_render_textures(gpu.runtime, &live_targets);
-        self.stamp_targets(
-            reclaim::named_targets(snapshot).into_iter().chain(screen),
-            &live_targets,
-        );
+        let prior_textures = self.retain_targets(&work, gpu);
         self.register_shaders(snapshot, gpu.state, &mut available, &mut notes);
-        let meshes = self.named_meshes(snapshot, &mut available, &mut notes);
-        let wanted = stored_textures(snapshot);
+        let mut meshes = self.named_meshes(snapshot, &mut available, &mut notes);
+        meshes
+            .ids
+            .extend(work.ui.into_iter().flat_map(UiFrame::meshes));
+        let mut wanted = stored_textures(&work);
+        wanted.extend(
+            prior_textures
+                .into_iter()
+                .filter_map(ids::stored_texture_of),
+        );
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes.ids, &wanted);
-        self.register_meshes(meshes, assets, gpu, &mut notes, settling);
+        self.register_meshes(meshes, assets, gpu, &mut notes, inputs.settling);
         self.generated_ids.retain_uploaded(&self.meshes);
         self.register_defaults(gpu.state, gpu.runtime, &mut notes);
-        self.register_textures(&wanted, assets, gpu, &mut notes, settling);
+        self.register_textures(&wanted, assets, gpu, &mut notes, inputs.settling);
         self.available_assets(&mut available, &wanted);
         available.default_textures = self.defaults.clone();
         available.test_variants = inputs.probe && !self.variants_made;
@@ -243,13 +239,57 @@ impl OffscreenAdapter {
             let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
         }
-        let mut adapted = adapt_snapshot(work, &available, &self.settings, inputs.probe, producer);
+        let mut adapted = adapt_snapshot(
+            work,
+            &available,
+            &self.settings,
+            inputs.probe,
+            inputs.producer,
+        );
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);
         }
         adapted.report.absorb_failures(notes);
         adapted
+    }
+
+    fn retain_targets(&mut self, work: &FrameWork<'_>, gpu: &mut Gpu<'_>) -> BTreeSet<TextureId> {
+        let snapshot = work.snapshot;
+        // A render texture the script destroyed has nothing left to draw; its storage goes back
+        // to the budget before this snapshot's textures are made.
+        let mut live_targets: BTreeSet<_> = snapshot
+            .render_textures
+            .keys()
+            .map(|id| ids::render_texture(*id))
+            .collect();
+        live_targets.extend(temporary_ids(&snapshot.work));
+        let prior_textures: BTreeSet<_> = work
+            .batch
+            .progress()
+            .into_iter()
+            .flat_map(super::UiProgress::textures)
+            .collect();
+        let frozen: Vec<_> = prior_textures
+            .iter()
+            .copied()
+            .filter(|id| ids::is_ui_snapshot(*id))
+            .collect();
+        live_targets.extend(frozen.iter().copied());
+        // The screen holds its contents between snapshots, so every snapshot names it and it is
+        // never given back to make room.
+        let screen = self.screen_targets();
+        live_targets.extend(screen.iter().copied());
+        gpu.state.retain_render_textures(gpu.runtime, &live_targets);
+        self.stamp_targets(
+            reclaim::named_targets(snapshot)
+                .into_iter()
+                .chain(screen)
+                .chain(frozen)
+                .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),
+            &live_targets,
+        );
+        prior_textures
     }
 
     fn available_assets(&self, available: &mut Available, wanted: &BTreeSet<u64>) {
@@ -358,7 +398,7 @@ fn usable(stored: &BTreeMap<u64, Stored>) -> BTreeSet<u64> {
 }
 
 /// The identities of the stored textures the snapshot's properties and records name.
-fn stored_textures(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
+fn stored_textures(FrameWork { snapshot, ui, .. }: &FrameWork<'_>) -> BTreeSet<u64> {
     let mut found = BTreeSet::new();
     let mut note = |texture: &TextureRef| {
         if let TextureRef::Asset(identity) = texture {
@@ -380,7 +420,11 @@ fn stored_textures(snapshot: &GraphicsSnapshot) -> BTreeSet<u64> {
     if let Some(reflection) = &snapshot.environment.reflection {
         note(reflection.source());
     }
-    for work in &snapshot.work {
+    for work in snapshot
+        .work
+        .iter()
+        .chain(ui.iter().flat_map(|frame| frame.work()))
+    {
         match work {
             OffscreenWork::Blit { source, .. }
             | OffscreenWork::CopyTexture { source, .. }
@@ -474,10 +518,17 @@ pub fn build(
     let operations = match state.build(runtime, arena, &adapted.frame) {
         Ok(operations) => operations,
         Err(first) => {
+            let copies = snapshot_copy_count(&adapted.frame);
             let rebuilt =
                 isolation::rebuild_without_unusable_parts(state, runtime, arena, adapted, first);
             adapted.report.phases.build += started.elapsed();
-            rebuilt?
+            let operations = rebuilt?;
+            if snapshot_copy_count(&adapted.frame) != copies {
+                return Err(OffscreenError::Refused(
+                    "a drained camera list's texture snapshot could not be recorded".into(),
+                ));
+            }
+            operations
         }
     };
     let phases = &mut adapted.report.phases;
@@ -486,6 +537,14 @@ pub fn build(
     }
     note_build(&mut adapted.report, &operations);
     Ok(operations)
+}
+
+fn snapshot_copy_count(frame: &OffscreenFrame) -> usize {
+    frame
+        .records
+        .iter()
+        .filter(|record| is_snapshot_copy(record))
+        .count()
 }
 
 fn note_build(report: &mut Report, operations: &OffscreenOperations) {

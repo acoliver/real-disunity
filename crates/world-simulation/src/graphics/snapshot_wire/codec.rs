@@ -29,6 +29,23 @@ impl Writer {
         self.bytes.extend_from_slice(bytes);
     }
 
+    pub fn length_prefixed(
+        &mut self,
+        limit: u32,
+        write: impl FnOnce(&mut Self) -> Result<(), WireError>,
+    ) -> Result<(), WireError> {
+        let prefix = self.bytes.len();
+        self.raw(&[0; 4]);
+        let start = self.bytes.len();
+        write(self)?;
+        let length = u32::try_from(self.bytes.len() - start).map_err(|_| WireError::TooLong)?;
+        if length > limit {
+            return Err(WireError::TooLong);
+        }
+        self.bytes[prefix..start].copy_from_slice(&length.to_le_bytes());
+        Ok(())
+    }
+
     /// Writes an element count, which is at most `limit`.
     pub fn count(&mut self, count: usize, limit: u32) -> Result<(), WireError> {
         match u32::try_from(count) {
@@ -41,6 +58,7 @@ impl Writer {
     }
 }
 
+#[derive(Debug)]
 pub struct Reader<'a> {
     bytes: &'a [u8],
 }
@@ -52,6 +70,14 @@ impl<'a> Reader<'a> {
 
     pub const fn remaining(&self) -> usize {
         self.bytes.len()
+    }
+
+    pub fn finish(self) -> Result<(), WireError> {
+        if self.remaining() == 0 {
+            Ok(())
+        } else {
+            Err(WireError::TrailingBytes)
+        }
     }
 
     pub fn take(&mut self, count: usize) -> Result<&'a [u8], WireError> {
@@ -101,7 +127,7 @@ macro_rules! wire_number {
     )*};
 }
 
-wire_number!(u8, u32, u64, i32, i64, f32, f64);
+wire_number!(u8, u16, u32, u64, i32, i64, f32, f64);
 
 impl Wire for bool {
     fn write(&self, out: &mut Writer) -> Result<(), WireError> {

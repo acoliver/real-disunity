@@ -11,10 +11,8 @@ use worldrunner_world_simulation::graphics::{
 const WORK_SET_GLOBAL: u8 = 6;
 const TAG_VECTOR_ARRAY: u8 = 5;
 const TAG_MATRIX_ARRAY: u8 = 6;
-/// Where a global state with no keywords and no other values holds its two array lists in the
-/// bytes of a snapshot: the header, the empty work list, three empty maps, the global marker, the
-/// empty keyword list and five empty value lists.
-const ARRAYS_AT: usize = 12 + 4 + 12 + 1 + 4 + 20;
+/// The two array lists follow the five older property lists in the GLOB section.
+const ARRAYS_AT: usize = 1 + 4 + 20;
 
 fn floats(values: &[f32]) -> Vec<u8> {
     values
@@ -50,26 +48,67 @@ fn lists(vectors: &[Vec<u8>], matrices: &[Vec<u8>]) -> Vec<u8> {
     [list(vectors), list(matrices)].concat()
 }
 
-/// A snapshot with a global state holding `arrays` where its two array lists belong and nothing
-/// else.
+/// Section data for a GLOB payload with `arrays` and no other global values.
 fn global_snapshot(arrays: &[u8]) -> Vec<u8> {
-    // Empty work, shaders, materials and render textures, in that order.
-    let mut body = vec![0; 4 + 12];
-    body.push(1);
-    body.extend_from_slice(&[0; 4 + 20]);
-    body.extend_from_slice(arrays);
-    body.extend_from_slice(&0_u64.to_le_bytes());
-    // No environment ambient or reflection.
-    body.extend_from_slice(&[0; 2]);
-    // `wire_struct!(GraphicsSnapshot { ... })` in snapshot_wire/scene_parts.rs writes empty
-    // cameras, lights, renderers, renderer sets and record sets, then the skinned and canvas
-    // counters before the empty compute shaders and buffers. Each field needs its own u32.
-    body.extend_from_slice(&[0; 9 * size_of::<u32>()]);
-    let mut bytes = b"DGSN".to_vec();
-    bytes.extend_from_slice(&29_u32.to_le_bytes());
-    bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
-    bytes.extend(body);
-    bytes
+    let empty = GraphicsSnapshot {
+        global: Some(GlobalShaderState {
+            keywords: Vec::new(),
+            properties: ShaderProperties::default(),
+            generation: 0,
+        }),
+        ..GraphicsSnapshot::default()
+    };
+    let encoded = encode(&empty).unwrap();
+    let mut parts = read_sections(&encoded);
+    let global = parts.iter_mut().find(|part| part.0 == *b"GLOB").unwrap();
+    global
+        .2
+        .splice(ARRAYS_AT..ARRAYS_AT + 8, arrays.iter().copied());
+    write_sections(&parts)
+}
+
+#[derive(Clone)]
+struct Section([u8; 4], u16, Vec<u8>);
+
+fn read_sections(bytes: &[u8]) -> Vec<Section> {
+    let mut cursor = 12;
+    let mut result = Vec::new();
+    while cursor < bytes.len() {
+        let tag = bytes[cursor..cursor + 4].try_into().unwrap();
+        let version = u16::from_le_bytes(bytes[cursor + 4..cursor + 6].try_into().unwrap());
+        let length =
+            u32::from_le_bytes(bytes[cursor + 6..cursor + 10].try_into().unwrap()) as usize;
+        cursor += 10;
+        result.push(Section(
+            tag,
+            version,
+            bytes[cursor..cursor + length].to_vec(),
+        ));
+        cursor += length;
+    }
+    result
+}
+
+fn write_sections(parts: &[Section]) -> Vec<u8> {
+    let body = parts
+        .iter()
+        .flat_map(|part| {
+            [
+                part.0.as_slice(),
+                &part.1.to_le_bytes(),
+                &u32::try_from(part.2.len()).unwrap().to_le_bytes(),
+                &part.2,
+            ]
+            .concat()
+        })
+        .collect::<Vec<_>>();
+    [
+        b"DGSN".as_slice(),
+        &31_u32.to_le_bytes(),
+        &u32::try_from(body.len()).unwrap().to_le_bytes(),
+        &body,
+    ]
+    .concat()
 }
 
 fn vector(base: f32) -> [f32; 4] {
@@ -115,8 +154,8 @@ fn arrays_of(
 }
 
 #[test]
-fn the_version_is_twenty_nine_and_older_snapshots_are_refused() {
-    assert_eq!(WIRE_VERSION, 29);
+fn the_version_is_thirty_one_and_older_snapshots_are_refused() {
+    assert_eq!(WIRE_VERSION, 31);
     for old in 4..WIRE_VERSION {
         let mut bytes = encode(&GraphicsSnapshot::default()).unwrap();
         bytes[4..8].copy_from_slice(&old.to_le_bytes());
@@ -134,7 +173,11 @@ fn array_lists_follow_the_five_older_lists_in_a_fixed_layout() {
         &[entry("_M", 1, &matrix(1.0))],
     );
     let bytes = encode(&snapshot).unwrap();
-    assert_eq!(&bytes[ARRAYS_AT..ARRAYS_AT + expected.len()], expected);
+    let global = read_sections(&bytes)
+        .into_iter()
+        .find(|part| part.0 == *b"GLOB")
+        .unwrap();
+    assert_eq!(&global.2[ARRAYS_AT..ARRAYS_AT + expected.len()], expected);
     assert_eq!(bytes, global_snapshot(&expected));
     assert_eq!(decode(&bytes).unwrap(), snapshot);
 }
@@ -418,8 +461,11 @@ fn snapshot_array_entries_with_bad_names_counts_or_floats_are_refused() {
             vector_entry(&"n".repeat(257), 1, &[1.0; 4]),
             WireError::TooLong,
         ),
-        (vector_entry("_v", 0, &[]), WireError::InvalidPropertyArray),
-        (vector_entry("_v", 1024, &[]), WireError::TooLong),
+        (
+            vector_entry("_v", 0, &[1.0; 4]),
+            WireError::InvalidPropertyArray,
+        ),
+        (vector_entry("_v", 1024, &[1.0; 4]), WireError::TooLong),
         (vector_entry("_v", 2, &[1.0; 4]), WireError::Truncated),
         (
             vector_entry("_v", 1, &[0.0, f32::NAN, 0.0, 0.0]),

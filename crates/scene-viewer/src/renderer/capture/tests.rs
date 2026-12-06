@@ -281,6 +281,7 @@ impl Harness {
                 &mut self.resident,
                 &mut self.presentation,
                 &mut self.host,
+                None,
             )
             .unwrap();
     }

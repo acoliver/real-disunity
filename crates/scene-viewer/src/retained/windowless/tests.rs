@@ -9,6 +9,7 @@ mod lifecycle;
 mod overlay;
 pub(crate) mod pages;
 mod paired_payload;
+pub(crate) use paired_payload::opaque_overlay;
 mod picking;
 mod shadow_policy;
 mod shared_device;

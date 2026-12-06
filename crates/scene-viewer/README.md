@@ -532,8 +532,14 @@ Use `RetainedHost::with_initial_content(options, supplier)` when content depends
 that adapter or the physical surface size. The one-shot supplier receives
 `InitialContext { adapter: &AdapterIdentity, surface_extent: [u32; 2], display:
 Option<DisplayInfo>, presentable_backends: Option<&[wgpu::Backend]> }` and returns
-`InitialContent { scene, settings: Option<FrameSettings> }`. `display` is `None` for
+`SceneContent { scene, game, camera, settings }`. `display` is `None` for
 windowless startup and when the platform cannot identify the monitor.
+
+`game` supplies the complete `GameRendering` pass inventory, which can be empty.
+`camera` supplies the pose, lens and view convention as a `SceneStartCamera`.
+`settings: None` keeps the frame profile, shadows and presentation budget in
+`ViewerOptions`. The scene's camera and pass inventory come from the supplier.
+`RetainedHost::new` derives them from `ViewerOptions` and uses the same CPU validation.
 
 Desktop startup supplies `Some` for `presentable_backends` even without monitor
 information. The list contains distinct backends under the effective instance
@@ -579,9 +585,29 @@ reduction or budget fallback is performed. Every prequeued retained settings
 generation is revalidated against the resolved profile before presentation
 allocation, and before device creation on owned paths; incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
-Derived capture-pool capacity uses the resolved sample
-count and then remains fixed for the run. `RetainedHost::options()`
+Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
+
+## Retained scene replacement
+
+`RetainedHost::apply(RetainedUpdate::ReplaceScene(Box<SceneContent>))` validates the
+bundle and queues it in one preparation slot. Read `accepted_generation()` after
+success to identify the request. The scene, camera and pass inventory do not change at
+admission. Earlier edits run first. Only UI edits without scene dependencies can queue
+behind a pending replacement. Other edits and captures of the unresolved replacement
+or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
+
+`RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
+update. `Published` means the renderer and host exchanged the scene together. It does
+not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
+`Cancelled` reports a pending request at shutdown.
+
+The renderer validates the candidate on the running device and plans it for the latest
+admitted physical extent. It waits while the surface is suspended or the old generation
+has unfinished capture samples. Readbacks already submitted can complete after publication.
+The presentation budget covers the overlapping live, staged and retiring allocations.
+A replacement starts with fresh game targets and render history, preserves the published
+UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
 
 ## Drawing while the window is occluded
 

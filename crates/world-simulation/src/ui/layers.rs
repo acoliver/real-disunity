@@ -2,7 +2,6 @@
 use super::material::UiMaterial;
 use super::presentation::{UiDraw, UiPresentation};
 use super::texture::UiTexture;
-use crate::ComponentHandle;
 use glam::{UVec2, Vec2};
 use std::ops::Range;
 
@@ -12,12 +11,11 @@ use std::ops::Range;
 pub struct UiSpan {
     pub material: UiMaterial,
     pub texture: Option<UiTexture>,
-    pub canvas_camera: Option<ComponentHandle>,
     /// Indices into `UiPresentation::draws`.
     pub draws: Range<usize>,
 }
 
-/// Consecutive draws with a game material and one clip rectangle. The program draws them into
+/// Consecutive draws with a game material, one camera owner and one clip rectangle. The program draws them into
 /// `atlas`, and the overlay shows that rectangle at the sort position of the first draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiRun {
@@ -52,6 +50,14 @@ pub struct UiRefused {
     pub draws: Range<usize>,
     /// The size of the run's rectangle, in pixels.
     pub size: [u32; 2],
+}
+
+impl UiDraw {
+    /// Whether the draw's bounds cover any pixel inside its clip rectangle and the viewport.
+    #[must_use]
+    pub fn has_visible_bounds(&self, viewport: [u32; 2]) -> bool {
+        visible_bounds(std::slice::from_ref(self), self.clip_rect, viewport).is_some()
+    }
 }
 
 impl UiPresentation {
@@ -144,7 +150,7 @@ fn grown([width, height]: [u32; 2], max_side: u32) -> [u32; 2] {
     }
 }
 
-/// The ranges of consecutive draws that have a material and one clip rectangle.
+/// Consecutive material draws sharing clip and owner can blend in the same atlas rectangle.
 fn run_ranges(draws: &[UiDraw]) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = vec![];
     for (index, draw) in draws.iter().enumerate() {
@@ -152,7 +158,11 @@ fn run_ranges(draws: &[UiDraw]) -> Vec<Range<usize>> {
             continue;
         }
         match runs.last_mut() {
-            Some(run) if run.end == index && draws[run.start].clip_rect == draw.clip_rect => {
+            Some(run)
+                if run.end == index
+                    && draws[run.start].clip_rect == draw.clip_rect
+                    && shares_placement(&draws[run.start], draw) =>
+            {
                 run.end += 1;
             }
             _ => runs.push(index..index + 1),
@@ -161,25 +171,26 @@ fn run_ranges(draws: &[UiDraw]) -> Vec<Range<usize>> {
     runs
 }
 
+// Different camera materials can land in different lists. Keep their blend order in the
+// final composite by giving them separate rectangles, just as for different camera owners.
+fn shares_placement(first: &UiDraw, next: &UiDraw) -> bool {
+    first.canvas_camera == next.canvas_camera
+        && (first.canvas_camera.is_none() || first.material == next.material)
+}
+
 /// The consecutive draws of one material and image in `run`.
 fn spans(draws: &[UiDraw], run: &Range<usize>) -> Vec<UiSpan> {
     let mut spans: Vec<UiSpan> = vec![];
     for index in run.clone() {
         let material = draws[index].material.expect("a run holds material draws");
         let texture = draws[index].texture;
-        let canvas_camera = draws[index].canvas_camera;
         match spans.last_mut() {
-            Some(span)
-                if span.material == material
-                    && span.texture == texture
-                    && span.canvas_camera == canvas_camera =>
-            {
+            Some(span) if span.material == material && span.texture == texture => {
                 span.draws.end += 1;
             }
             _ => spans.push(UiSpan {
                 material,
                 texture,
-                canvas_camera,
                 draws: index..index + 1,
             }),
         }

@@ -29,7 +29,7 @@ pub(crate) const SKINNED_VERTEX_BYTES: usize = VERTEX_BYTES + SKIN_WORD_BYTES;
 pub(crate) const SKIN_INSTANCE_BYTES: usize = 16;
 
 /// Vertex location of the skin word.
-const SKIN_WORD_LOCATION: u32 = 9;
+const SKIN_WORD_LOCATION: u32 = 12;
 
 /// Vertex location of the per-instance skin descriptor.
 const SKIN_DESCRIPTOR_LOCATION: u32 = 15;

@@ -211,7 +211,7 @@ fn allocation_plan_includes_visibility_only_when_meshes_are_present() {
         bare.meshes.clear();
         assert_eq!(
             with_meshes - required(&bare, samples),
-            u64::from(9 * 3 * samples * 12) + crate::geometry::INSTANCE_STRIDE,
+            u64::from(9 * 3 * samples * 12) + crate::geometry::DRAW_INSTANCE_STRIDE,
             "{samples}x"
         );
     }

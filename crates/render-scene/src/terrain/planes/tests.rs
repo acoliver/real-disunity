@@ -162,7 +162,9 @@ fn verify_plane(
 
 #[test]
 fn terrain_plane_instance_preserves_identity_matrix_and_encodes_full_ids() {
-    let original = crate::geometry::pack_instance(&super::super::TERRAIN_PLACEMENT);
+    let original = crate::geometry::pack_model_instance(crate::geometry::model_matrix(
+        &super::super::TERRAIN_PLACEMENT,
+    ));
     for index in [0, 1, 0x10000, u32::MAX] {
         let bytes = instance_bytes(index);
         assert_eq!(&bytes[..64], &original[..64]);
@@ -210,21 +212,23 @@ fn terrain_instance_limit_is_independent_of_triangle_storage() {
         ..Default::default()
     };
     assert!(super::validate_size(240, &limits).is_ok());
-    let result = super::instance_size(4, &limits);
-    assert!(
-        result.is_err(),
-        "320 instance bytes exceed the 256-byte buffer limit"
-    );
     assert_eq!(
-        result.unwrap_err().to_string(),
-        "terrain instances need 320 bytes, device buffer limit is 256"
+        super::instance_size(4, &limits).unwrap_err().to_string(),
+        "terrain instances need 384 bytes, device buffer limit is 256"
     );
-    assert_eq!(super::instance_size(3, &limits).unwrap(), 240);
+    assert!(matches!(
+        super::instance_size(3, &limits),
+        Err(crate::draw::DrawError::TerrainInstanceLimit {
+            required: 288,
+            limit: 256,
+        })
+    ));
+    assert_eq!(super::instance_size(2, &limits).unwrap(), 192);
     let vertex_only = wgpu::Limits {
         max_storage_buffer_binding_size: 1,
         ..limits
     };
-    assert_eq!(super::instance_size(3, &vertex_only).unwrap(), 240);
+    assert_eq!(super::instance_size(2, &vertex_only).unwrap(), 192);
 }
 
 #[test]
@@ -242,7 +246,7 @@ fn terrain_instance_limit_rejects_large_tree_with_admitted_triangle_source() {
     assert!(matches!(
         super::instance_size(count, &limits),
         Err(crate::draw::DrawError::TerrainInstanceLimit {
-            required: 279_620_240,
+            required: 335_544_288,
             limit: 268_435_456,
         })
     ));

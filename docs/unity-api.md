@@ -178,6 +178,7 @@ A coroutine that yields `WaitForEndOfFrame` resumes once, after every `LateUpdat
   A graphic on this material, or on any material whose shader has no source, draws with the engine's own UI look; the material's properties are not read.
 - `UnityEngine.Sprites.DataUtility`: Static.
   `GetOuterUV` is the sprite's `textureRect` divided by its texture size and `GetInnerUV` is that rectangle inset by the border (where the sprite's rectangle has padding around its pixels, the padding counts toward the border), both as (xMin, yMin, xMax, yMax).
+  For an unrotated packed sprite, these UVs reference the packed atlas rectangle with V measured from the bottom row.
   `GetPadding` is the offset of the pixels inside `rect` as (left, bottom, right, top), zero for a tight sprite.
   `GetMinSize` is (left + right, bottom + top) of the border.
   A sprite with no managed texture, such as a sprite of the scene, gets the unit UV (0, 0, 1, 1) for both UVs and zero padding (the engine's choice).

@@ -97,7 +97,7 @@ fn pipeline(
             module: shader,
             entry_point: Some("vs"),
             buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: STRIDE,
+                array_stride: STRIDE as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4, 2 => Unorm16x2, 3 => Float32],
             })],

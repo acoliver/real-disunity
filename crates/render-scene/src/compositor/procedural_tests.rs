@@ -1,13 +1,43 @@
-use super::taa_end_to_end_tests::{OUTPUT, SIZE, context, frame, texture};
 use super::{FrameInput, FrameRenderer, PassPlan, attachment, attachment_resource};
+use crate::{
+    CameraPose, SceneView, Viewport, device::GpuContext, frame::FrameUniform,
+    offscreen::OffscreenTarget,
+};
 use std::sync::Arc;
+use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_plan::world_procedural::{
     WorldProceduralFrame, WorldProceduralMaterial, WorldProceduralVertex,
 };
 use worldrunner_render_post::{
-    AttachmentLoad, AttachmentView, FrameConfig, FrameError, PassDeclaration, PassSlot, Readback,
-    ResourceRef, ToneMap,
+    AttachmentLoad, AttachmentView, FrameError, PassDeclaration, PassSlot, ResourceRef, ToneMap,
 };
+
+const SIZE: u32 = 64;
+const VIEWPORT: Viewport = Viewport {
+    width: SIZE,
+    height: SIZE,
+};
+
+fn orthographic_frame() -> FrameUniform {
+    let view = SceneView::new(
+        CameraPose {
+            eye_millimeters: [0, -10_000, 1_700],
+            target_millimeters: [0, 0, 1_700],
+        },
+        SceneCamera {
+            vertical_fov_millidegrees: 60_000,
+            near_plane_millimeters: 100,
+            far_plane_millimeters: 100_000,
+        },
+        VIEWPORT,
+    )
+    .unwrap();
+    let mut uniform = FrameUniform::unlit(&view);
+    uniform.view = glam::Mat4::IDENTITY;
+    uniform.view_projection =
+        glam::camera::rh::proj::directx::orthographic(-1., 1., -1., 1., 0., 2.);
+    uniform
+}
 
 fn quad(x: f32, z: f32, color: [u8; 4]) -> [WorldProceduralVertex; 6] {
     [
@@ -68,16 +98,19 @@ fn opaque(renderer: &FrameRenderer) -> (PassDeclaration, [AttachmentView; 2]) {
 #[test]
 fn world_procedural_meshes_blend_in_order_and_fade_against_opaque_depth() {
     let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
+    let context = GpuContext::shared_for_test().unwrap();
     let device = context.device();
-    let mut renderer =
-        FrameRenderer::hdr(&context, [SIZE; 2], OUTPUT, 1, ToneMap::Clamp, None).unwrap();
-    let output = texture(device, SIZE, OUTPUT);
-    let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
-    let readback = Readback::new(device, FrameConfig::new([SIZE; 2], OUTPUT, 1), 1 << 20).unwrap();
-    let mut uniform = frame(0, SIZE);
-    uniform.view = glam::Mat4::IDENTITY;
-    uniform.view_projection = glam::Mat4::orthographic_rh(-1., 1., -1., 1., 0., 2.);
+    let mut renderer = FrameRenderer::hdr(
+        &context,
+        [SIZE; 2],
+        OffscreenTarget::COLOR_FORMAT,
+        1,
+        ToneMap::Clamp,
+        None,
+    )
+    .unwrap();
+    let mut output = OffscreenTarget::new(device, VIEWPORT).unwrap();
+    let uniform = orthographic_frame();
     let mut render = |meshes| {
         renderer.set_world_procedural_frame(meshes);
         let (opaque, views) = opaque(&renderer);
@@ -98,18 +131,18 @@ fn world_procedural_meshes_blend_in_order_and_fade_against_opaque_depth() {
                         shadow: None,
                     },
                 )?;
-                renderer.encode_output(encoder, &output_view).unwrap();
+                renderer
+                    .encode_output(encoder, output.color_view())
+                    .unwrap();
                 Ok::<_, FrameError>(())
             })
             .unwrap()
             .submit()
             .unwrap();
-        let image = readback
-            .read(device, context.submission(), &output)
-            .unwrap();
+        let image = output.read_rgba8(&context).unwrap();
         [8, 24, 40, 56].map(|x| {
             let i = ((SIZE / 2 * SIZE + x) * 4) as usize;
-            <[u8; 4]>::try_from(&image[i..i + 4]).unwrap()
+            <[u8; 4]>::try_from(&image.pixels[i..i + 4]).unwrap()
         })
     };
     let pixels = render(Some(Arc::new(meshes())));

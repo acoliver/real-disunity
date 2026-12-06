@@ -11,7 +11,7 @@ use worldrunner_render_post::{
 };
 
 const LABEL: &str = "world procedural meshes";
-const STRIDE: u64 = 24;
+const STRIDE: usize = 24;
 const CAMERA_BYTES: u64 = 128;
 
 #[derive(Default)]
@@ -71,7 +71,7 @@ impl FrameRenderer {
         input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
         let Some(frame) = self.procedural.frame.clone() else {
-            return self.encode_composed_frame(device, encoder, plan, program, features, input);
+            return self.encode_composed_frame(device, encoder, plan, program, features, &input);
         };
         let (pass, declaration) = schedule(plan.passes)?;
         let mut draw = Feature {
@@ -102,7 +102,7 @@ impl FrameRenderer {
             passes: &passes,
             views: plan.views,
         };
-        self.encode_composed_frame(device, encoder, plan, program, &mut combined, input)
+        self.encode_composed_frame(device, encoder, plan, program, &mut combined, &input)
     }
 }
 
@@ -185,7 +185,7 @@ impl PreparedFeature for Feature {
         let camera_bytes: Vec<u8> = self
             .camera
             .iter()
-            .flat_map(|matrix| matrix.to_cols_array())
+            .flat_map(glam::Mat4::to_cols_array)
             .flat_map(f32::to_le_bytes)
             .collect();
         context.upload_buffer(&camera, 0, &camera_bytes);
@@ -231,7 +231,7 @@ fn reserve(
 }
 
 fn pack_vertices(frame: &WorldProceduralFrame) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(frame.vertices().len() * STRIDE as usize);
+    let mut bytes = Vec::with_capacity(frame.vertices().len() * STRIDE);
     for draw in frame.draws() {
         let fade = match draw.material {
             WorldProceduralMaterial::AlphaDepthTested => 0.0,

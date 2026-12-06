@@ -642,15 +642,13 @@ impl FrameRenderer {
         plan: PassPlan<'_>,
         program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
         features: &mut [BorrowedFeature<'_>],
-        input: FrameInput<'_>,
+        input: &FrameInput<'_>,
     ) -> Result<(), FrameError> {
         let config = self.targets().config();
-        let FrameInput {
-            uniform: frame,
-            shadow,
-        } = input;
+        let frame = &input.uniform;
+        let shadow = input.shadow;
         self.game_camera
-            .set(&FrameCamera::of(&frame, self.frame_slot));
+            .set(&FrameCamera::of(frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
         let listed = self.with_prefix_prepass(encoder, plan)?;
         let PassPlan { passes, views } = listed
@@ -668,14 +666,14 @@ impl FrameRenderer {
         } else {
             crate::renderer::depth::DepthMode::Independent
         };
-        self.set_water_input(&frame, shadow, encoder, depth_mode)?;
+        self.set_water_input(frame, shadow, encoder, depth_mode)?;
         let declarations: Vec<_> = features
             .iter()
             .map(|feature| feature.declaration.clone())
             .collect();
         let environment = stock_plan::Environment {
             config,
-            frame,
+            frame: *frame,
             slot: self.frame_slot,
             ssao: self.ssao.as_ref(),
             ssr: self.ssr.as_ref(),
@@ -718,7 +716,7 @@ impl FrameRenderer {
         }
         self.record_game_work(encoder)?;
         self.publish_snapshots(encoder, schedule.request);
-        self.stage_temporal_history(encoder, &frame)
+        self.stage_temporal_history(encoder, frame)
     }
     fn publish_snapshots(
         &self,

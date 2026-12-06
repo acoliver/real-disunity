@@ -12,6 +12,9 @@ namespace UnityEngine.Rendering;
 /// </summary>
 public sealed class SortingGroup : Behaviour
 {
+    /// <summary>The sorting-group ID for a result that belongs to no group.</summary>
+    public static int invalidSortingGroupID => -1;
+
     private protected override bool EnabledState
     {
         get => Read().enabled == 1;

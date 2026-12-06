@@ -459,6 +459,35 @@ impl World {
         })
     }
 
+    /// The local pose of an enabled root camera canvas on the same plane used by UI layout.
+    pub fn ui_camera_canvas_pose(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<crate::LocalTransform>, WorldError> {
+        check_viewport(viewport)?;
+        let (rects, mut canvases) = self.ui_parts_of(&[object])?;
+        let (Some(rect), Some(canvas)) = (rects.get(&object), canvases.get(&object).copied())
+        else {
+            return Ok(None);
+        };
+        let CanvasMode::ScreenSpaceCamera { camera, .. } = canvas.mode else {
+            return Ok(None);
+        };
+        if !self.camera_canvas_visible(canvas.mode)? {
+            return Ok(None);
+        }
+        self.add_camera_canvases(&mut canvases)?;
+        let scale = canvas.scale.factor(viewport)?;
+        let matrix = self.screen_matrix(canvas.mode, rect.pivot, viewport, scale, &canvases)?;
+        let rotation = self.world_rotation(self.camera_owner(camera)?)?;
+        Ok(Some(self.local_from_world(
+            self.parent(object)?,
+            matrix,
+            rotation,
+        )?))
+    }
+
     fn screen_matrix(
         &self,
         mode: CanvasMode,

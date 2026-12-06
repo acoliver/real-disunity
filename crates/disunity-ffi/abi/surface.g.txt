@@ -39,6 +39,7 @@ fn disunity_canvas_pixel_perfect_read(world: u64, handle: u64, output: *mut u32)
 fn disunity_canvas_pixel_perfect_write(world: u64, handle: u64, value: u32) -> DisunityResult
 fn disunity_canvas_read(world: u64, handle: u64, output: *mut DisunityCanvas) -> DisunityResult
 fn disunity_canvas_renderer_create(world: u64, object: u64, output: *mut u64) -> DisunityResult
+fn disunity_canvas_renderer_depths(world: u64, handle: u64, absolute: *mut i32, relative: *mut i32) -> DisunityResult
 fn disunity_canvas_renderer_geometry_read(world: u64, handle: u64, info: *mut DisunityUiGraphicInfo, vertices: *mut DisunityUiVertex, capacity: u32) -> DisunityResult
 fn disunity_canvas_renderer_geometry_write(world: u64, handle: u64, vertices: *const DisunityUiVertex, vertex_count: u32, indices: *const u32, index_count: u32) -> DisunityResult
 fn disunity_canvas_renderer_inherited_alpha(world: u64, handle: u64, output: *mut f32) -> DisunityResult
@@ -260,6 +261,7 @@ fn disunity_transform_read(world: u64, object: u64, output: *mut DisunityTransfo
 fn disunity_transform_set_position(world: u64, object: u64, x: f32, y: f32, z: f32) -> DisunityResult
 fn disunity_transform_set_rotation_y(world: u64, object: u64, radians: f32) -> DisunityResult
 fn disunity_transform_write(world: u64, object: u64, value: *const DisunityTransform) -> DisunityResult
+fn disunity_ui_camera_canvas_pose(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityTransform) -> DisunityResult
 fn disunity_ui_create(world: u64, object: u64, kind: u32, font: u64, output: *mut u64) -> DisunityResult
 fn disunity_ui_rect(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityRect) -> DisunityResult
 fn disunity_world_advance(world: u64, numerator: u64, denominator: u64, output: *mut DisunityAdvance) -> DisunityResult

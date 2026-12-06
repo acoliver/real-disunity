@@ -2,6 +2,7 @@
 use crate::{
     DisunityResult,
     callbacks::mutate,
+    object_api::DisunityTransform,
     physics::{component, create},
 };
 use glam::{UVec2, Vec2};
@@ -403,6 +404,30 @@ pub unsafe extern "C" fn disunity_ui_rect(
                 ..Default::default()
             }
         };
+        Ok(())
+    })
+}
+
+/// Reads the native layout pose of a root camera canvas. Zero scale means no camera plane.
+/// # Safety
+/// Output is writable for one transform record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_camera_canvas_pose(
+    world: u64,
+    object: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityTransform,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let pose = s
+            .native
+            .ui_camera_canvas_pose(UVec2::new(width, height), s.object(object)?)?;
+        let value = pose.map_or_else(DisunityTransform::default, DisunityTransform::from);
+        unsafe { *output = value };
         Ok(())
     })
 }

@@ -107,6 +107,7 @@ pub struct World {
     pub(crate) spatial: Option<crate::spatial::SpatialIndex>,
     pub(crate) staging: Option<crate::edits::Staging>,
     pub(crate) graphics: crate::graphics::GraphicsState,
+    pub(crate) ui_canvas_orders: crate::ui::CanvasOrders,
 }
 
 impl World {
@@ -129,6 +130,7 @@ impl World {
             spatial: None,
             staging: None,
             graphics: crate::graphics::GraphicsState::new(),
+            ui_canvas_orders: crate::ui::CanvasOrders::new(),
         })
     }
 

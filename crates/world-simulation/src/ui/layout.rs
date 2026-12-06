@@ -268,9 +268,13 @@ impl World {
 
     fn resolve_ui(&self, viewport: UVec2, rules: &UiLayoutRules) -> Result<UiParts, WorldError> {
         check_viewport(viewport)?;
+        #[cfg(test)]
+        super::extraction_tests::count(super::extraction_tests::Work::Layout, None);
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
         for (_, c) in self.components.iter(self.identity) {
+            #[cfg(test)]
+            super::extraction_tests::count(super::extraction_tests::Work::Arena, None);
             if self.lifetime.components.contains(&c.handle)
                 || self.lifetime.objects.contains(&c.object)
             {

@@ -257,3 +257,6 @@ impl From<UiError> for WorldError {
 }
 
 pub mod contribution;
+
+#[cfg(test)]
+mod extraction_tests;

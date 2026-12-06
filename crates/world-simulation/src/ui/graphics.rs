@@ -62,6 +62,8 @@ pub(crate) fn extract_graphics_from_maps(
     let rects: BTreeMap<ObjectHandle, &RectLayout> =
         layout.rects.iter().map(|r| (r.object, r)).collect();
     let order = hierarchy_order(world)?;
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Rows, None);
     let mut found = Vec::new();
     for component in world.published_components() {
         let ComponentDesc::CanvasRenderer(renderer) = &component.desc else {
@@ -155,6 +157,8 @@ fn graphic(
 pub(super) fn root_canvases(
     world: &World,
 ) -> Result<BTreeMap<ObjectHandle, ObjectHandle>, WorldError> {
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Roots, None);
     let canvases: Vec<ObjectHandle> = world
         .published_components()
         .filter(|c| matches!(c.desc, ComponentDesc::Canvas(_)))
@@ -177,6 +181,8 @@ pub(super) fn root_canvases(
 
 /// Each object's place in a depth-first walk of the hierarchy.
 pub(super) fn hierarchy_order(world: &World) -> Result<BTreeMap<ObjectHandle, usize>, WorldError> {
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Topology, None);
     let mut order = BTreeMap::new();
     for object in world.published_objects() {
         if world.parent(object)?.is_some() {

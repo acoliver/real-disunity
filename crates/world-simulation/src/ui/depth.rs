@@ -9,6 +9,13 @@ impl World {
     /// Zero-based painter rank of the active root canvas, or -1 outside the draw order.
     /// Nested canvases share the root rank; renderer depth orders graphics within it.
     pub fn canvas_render_order(&self, handle: ComponentHandle) -> Result<i32, WorldError> {
+        self.uncached_canvas_render_order(handle)
+    }
+
+    pub(super) fn uncached_canvas_render_order(
+        &self,
+        handle: ComponentHandle,
+    ) -> Result<i32, WorldError> {
         let component = self.component(handle)?;
         let ComponentDesc::Canvas(canvas) = component.desc else {
             return Err(super::UiError::InvalidCanvas.into());
@@ -80,11 +87,36 @@ impl World {
         if let Some(order) = self.ui_canvas_orders.get(&root) {
             return Ok((order[&object], order[&object] - order[&nearest]));
         }
+        #[cfg(test)]
+        super::extraction_tests::count(super::extraction_tests::Work::Topology, Some(root));
         let order: BTreeMap<_, _> = self.subtree(root)?.into_iter().zip(0..).collect();
         let absolute = order[&object];
         let relative = absolute - order[&nearest];
         self.ui_canvas_orders.insert(root, order);
         Ok((absolute, relative))
+    }
+
+    #[cfg(test)]
+    pub(super) fn uncached_canvas_renderer_depths(
+        &self,
+        handle: ComponentHandle,
+    ) -> Result<(i32, i32), WorldError> {
+        let component = self.component(handle)?;
+        if !matches!(component.desc, ComponentDesc::CanvasRenderer(_)) {
+            return Err(super::UiError::InvalidCanvasRenderer.into());
+        }
+        let object = component.object;
+        if !self.active_in_hierarchy(object)? || self.ui_parts_at(object)?.rect.is_none() {
+            return Ok((-1, -1));
+        }
+        let Some((root, nearest)) = self.depth_canvases(object)? else {
+            return Ok((-1, -1));
+        };
+        let nodes = self.subtree(root)?;
+        let ordinal =
+            |object| i32::try_from(nodes.iter().position(|&node| node == object).unwrap()).unwrap();
+        let absolute = ordinal(object);
+        Ok((absolute, absolute - ordinal(nearest)))
     }
 
     fn depth_canvases(

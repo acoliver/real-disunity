@@ -11,6 +11,7 @@ public static partial class DisunityHost
     public static void SetViewport(uint width, uint height)
     {
         if (width == 0 || height == 0 || width > 16384 || height > 16384) throw new ArgumentOutOfRangeException(nameof(width));
+        if (ViewportWidth == width && ViewportHeight == height) return;
         ViewportWidth = width;
         ViewportHeight = height;
         RectDimensionMessages.MarkChanged();

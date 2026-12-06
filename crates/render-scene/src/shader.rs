@@ -20,6 +20,7 @@ macro_rules! environment_wgsl {
         concat!(
             include_str!(concat!($prefix, "normal_forward.wgsl")),
             include_str!(concat!($prefix, "normal_sample.wgsl")),
+            include_str!(concat!($prefix, "local_lights.wgsl")),
             include_str!(concat!($prefix, "environment.wgsl")),
             include_str!(concat!($prefix, "forward_cards.wgsl")),
             "\n",
@@ -69,6 +70,7 @@ pub const TERRAIN_WGSL: &str = concat!(
     decals_wgsl!("shader/"),
     include_str!("shader/camera_rays.wgsl"),
     include_str!("shader/unshadowed.wgsl"),
+    include_str!("shader/local_lights.wgsl"),
     include_str!("shader/terrain.wgsl")
 );
 

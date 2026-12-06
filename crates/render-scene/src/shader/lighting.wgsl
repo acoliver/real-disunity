@@ -115,8 +115,7 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
     let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, fresnel);
     // Metals have no diffuse lobe; their absorbed light does not re-emerge.
     let diffuse_colour = albedo * (1.0 - metalness);
-    var diffuse = (vec3<f32>(1.0) - fresnel) * diffuse_colour / PI;
-    if SCENE_DIRECT_DIFFUSE != 0u { diffuse = diffuse_colour; }
+    let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);
     let shadow = visibility.diffuse;
     let ao = scene_ao(ambient_occlusion, world_position, normal_dot_light, scene_surface_ambient_visibility(world_position, normal, visibility.ambient));
     var environment_roughness = roughness;
@@ -240,6 +239,11 @@ fn scene_specular_ao(no_v: f32, ao: f32, roughness: f32) -> f32 {
 }
 fn scene_complete_lighting(direct: vec3<f32>, shadow: f32, ambient: vec3<f32>, environment: vec3<f32>) -> vec3<f32> {
     return direct * shadow + ambient + environment;
+}
+
+fn scene_direct_diffuse_brdf(diffuse_colour: vec3<f32>, fresnel: vec3<f32>) -> vec3<f32> {
+    if SCENE_DIRECT_DIFFUSE != 0u { return diffuse_colour; }
+    return (vec3<f32>(1.0) - fresnel) * diffuse_colour / PI;
 }
 
 fn scene_specular_brdf(dots: vec4<f32>, roughness: f32, fresnel: vec3<f32>) -> vec3<f32> {

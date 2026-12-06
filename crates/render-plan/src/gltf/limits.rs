@@ -4,11 +4,11 @@ use super::GltfError;
 
 /// Hard ceiling for encoded JSON, including padding: 64 MiB.
 pub const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
-/// Hard ceiling for the JSON tree and typed records: one million counted items.
-pub const MAX_JSON_ITEMS: usize = 1_000_000;
+/// Hard ceiling for the JSON tree and typed records: 500,000 counted items.
+pub const MAX_JSON_ITEMS: usize = 500_000;
 
 // Leave room for allocator growth on 32-bit targets, even for the largest typed record.
-const JSON_RECORD_BYTES: usize = 512;
+const JSON_RECORD_BYTES: usize = 1_024;
 const _: () = assert!(MAX_JSON_ITEMS * JSON_RECORD_BYTES < (i32::MAX as usize) / 4);
 const _: () = assert!(MAX_JSON_BYTES < (i32::MAX as usize) / 4);
 

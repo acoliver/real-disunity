@@ -1,3 +1,4 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
@@ -44,6 +45,7 @@ internal static class PlayerRun
         // A player's runtime loads every listed assembly at startup; packages that find their types by enumerating
         // the loaded assemblies (a pipeline's volume components, for one) rely on it.
         Log($"loaded {assemblies.LoadListed(Log)} of {manifest.GameAssemblies.Count} listed assemblies");
+        HostingStartup.Report("callback_cache", assemblies.CallbackResolutionTime);
         // The screen is the window the frame is drawn into, so the game's canvases scale for the size they are drawn at.
         var (screenWidth, screenHeight) = PlayerScreen.Size(request);
         DisunityHost.SetScreen(screenWidth, screenHeight, 96f, 60f);
@@ -56,7 +58,7 @@ internal static class PlayerRun
         // The player runs without a window; it reports the renderer's guaranteed limits and the formats it draws into,
         // not a device of zeros.
         DisunityHost.SetGraphicsDevice(PlayerDevice.Of(request));
-        DisunityHost.LoadResources(request.GetProperty("resources").GetString()!, Load);
+        DisunityHost.LoadPlayerResources(request.GetProperty("resources").GetString()!, Load);
         DisunityHost.ApplyRenderPipelineAssets(Log);
         DisunityHost.ApplyInputAxes(Log);
         var hooks = RuntimeHooks.Resolve(manifest.Hooks, Load);
@@ -75,7 +77,9 @@ internal static class PlayerRun
         if (request.TryGetProperty("scenes", out var scenes)) DisunityHost.SetBuildScenes(BuildScenes(scenes), options);
         var planPath = request.GetProperty("plan").GetString()!;
         Log($"loading scene {planPath}");
-        var scene = DisunityHost.LoadScene(File.ReadAllText(planPath), options);
+        var start = Stopwatch.GetTimestamp();
+        var scene = DisunityHost.LoadScene(File.ReadAllText(planPath), options with { Startup = true });
+        HostingStartup.Report("scene_load", start);
         try
         {
             foreach (var line in scene.Differences) Log($"not reproduced: {line}");

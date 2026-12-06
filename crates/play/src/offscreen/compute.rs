@@ -294,6 +294,7 @@ struct Held {
 /// What the adapter keeps between frames: the kernels it has loaded.
 pub struct ComputeAdapter {
     supply: Box<dyn ComputeSupply>,
+    pub(super) shader_decode: std::time::Duration,
     kernels: BTreeMap<(ComputeShaderId, u32), Held>,
 }
 
@@ -634,6 +635,7 @@ impl ComputeAdapter {
     pub fn new(supply: impl ComputeSupply + 'static) -> Self {
         Self {
             supply: Box::new(supply),
+            shader_decode: std::time::Duration::ZERO,
             kernels: BTreeMap::new(),
         }
     }
@@ -671,10 +673,10 @@ impl ComputeAdapter {
         if index as usize >= shader.kernels.len() {
             return Err(ComputeLoadError::NoSuchKernel(index).name().to_owned());
         }
-        let stage = self
-            .supply
-            .load(shader, index)
-            .map_err(|error| error.name().to_owned())?;
+        let started = std::time::Instant::now();
+        let stage = self.supply.load(shader, index);
+        self.shader_decode += started.elapsed();
+        let stage = stage.map_err(|error| error.name().to_owned())?;
         let program = stage
             .neutral()
             .map_err(ProgramError::from)
@@ -774,7 +776,9 @@ impl ComputeAdapter {
             listed.name.clone_into(&mut trace.kernel);
             trace.thread_group = listed.thread_group_size;
         }
+        let started = std::time::Instant::now();
         trace.variant = self.supply.describe(shader, index);
+        self.shader_decode += started.elapsed();
         let kernel = self.kernel(runtime, id, shader, index)?;
         trace.pairings = pairings(&kernel, snapshot, bindings);
         let mut bound = Vec::new();

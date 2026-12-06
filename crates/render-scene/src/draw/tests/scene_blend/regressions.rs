@@ -126,11 +126,14 @@ fn rgba_uses_texture_times_material_alpha_over_a_translucent_destination_in_sing
 
 #[test]
 fn additive_fog_attenuates_light_without_adding_fog_colour_per_layer() {
-    use worldrunner_render_plan::{SceneAtmosphere, SceneFogDensity, SceneHeightFog};
+    use worldrunner_render_plan::{
+        SceneAtmosphere, SceneBackgroundDepthPolicy, SceneCelestialComposition, SceneFogDensity,
+        SceneFogDensityPolicy, SceneHeightFog,
+    };
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let fog = SceneHeightFog {
-        density_policy: Default::default(),
+        density_policy: SceneFogDensityPolicy::BeyondStart,
         density: SceneFogDensity::new(0.15).unwrap(),
         falloff_micro_per_meter: 0,
         base_height_millimeters: 0,
@@ -149,9 +152,9 @@ fn additive_fog_attenuates_light_without_adding_fog_colour_per_layer() {
                     .clone()
                     .with_atmosphere(SceneAtmosphere {
                         fog: Some(fog),
-                        celestial_composition: Default::default(),
+                        celestial_composition: SceneCelestialComposition::Inherit,
                         celestial_exposure_micro: None,
-                        background_depth_policy: Default::default(),
+                        background_depth_policy: SceneBackgroundDepthPolicy::ConstantDistance,
                         scattering: None,
                         horizon_radiance_micro: [0; 3],
                         zenith_radiance_micro: [0; 3],
@@ -174,9 +177,9 @@ fn additive_fog_attenuates_light_without_adding_fog_colour_per_layer() {
     let baseline = read(&fogged(&[opaque([0, 0, 0, 255], 0)]));
     let fogged_layers = read(&fogged(&[opaque([0, 0, 0, 255], 0), layer, layer]));
     let unfogged = read(&fixture(&[layer, layer], false));
-    let red = fogged_layers[0] - baseline[0];
+    let transmitted_red = fogged_layers[0] - baseline[0];
     assert!(
-        red > 0.01 && red < unfogged[0] - 0.01,
+        transmitted_red > 0.01 && transmitted_red < unfogged[0] - 0.01,
         "{fogged_layers:?} {baseline:?} {unfogged:?}"
     );
     assert!(
@@ -349,6 +352,10 @@ fn pane_ambient_light_does_not_use_the_wall_occlusion() {
         let base = fixture(&surfaces, true);
         let mut effects = effect_parts();
         effects.sun.irradiance_micro = 0;
+        effects.ambient = SceneAmbient {
+            sky_irradiance_micro: 1_000_000,
+            ground_irradiance_micro: 1_000_000,
+        };
         effects.ssao = ao.then(|| crate::draw::tests::ssao::settings(4_000_000));
         with_effects(&base, SceneEffects::new(effects).unwrap())
     };
@@ -444,7 +451,10 @@ fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
     };
     let (once, _) = read(&[layer]);
     let (twice, output) = read(&[layer, layer]);
-    assert!(once.iter().any(|p| p[0] == 65_504.0));
+    assert!(
+        once.iter()
+            .any(|p| p[0].to_bits() == 65_504.0_f32.to_bits())
+    );
     assert!(twice.iter().any(|p| p[0].is_infinite()));
     assert!(
         twice

@@ -395,7 +395,7 @@ fn scene_blend_depth_write_with_paired_relief_rejection() {
     let mut pose = receiver_pose();
     pose.eye_millimeters[1] = OFFSET[1] - 8_000;
     let reference = Some(ReceiverReference::ForcedCardReject);
-    let bare = frame_at_pose_motion(&context, &base, reference, 0.0, pose, false);
+    let reference_pixels = frame_at_pose_motion(&context, &base, reference, 0.0, pose, false);
     let blended = frame_at_pose_motion(&context, &source, reference, 0.0, pose, false);
-    assert!(differing_bytes(&bare, &blended)[0] > 100);
+    assert!(differing_bytes(&reference_pixels, &blended)[0] > 100);
 }

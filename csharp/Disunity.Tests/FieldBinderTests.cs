@@ -75,7 +75,7 @@ internal static class FieldBinderTests
         public List<WithoutDefault> list = new();
     }
 
-    [ManagedTest("FieldBinderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 97)]
+    [ManagedTest("FieldBinderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 99)]
 
     public static void Run()
     {

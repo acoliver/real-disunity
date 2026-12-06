@@ -11,7 +11,7 @@ using static GraphicsTestSupport;
 /// work receive, read back from the native snapshot and the work detail the way a host reads them.</summary>
 internal static unsafe class GlobalArrayTests
 {
-    [ManagedTest("GlobalArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 145)]
+    [ManagedTest("GlobalArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 147)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

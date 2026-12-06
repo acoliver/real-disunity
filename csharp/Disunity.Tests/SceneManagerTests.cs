@@ -24,7 +24,7 @@ internal static class SceneManagerTests
         public void Dispose() => Debug.unityLogger.logHandler = _previous;
     }
 
-    [ManagedTest("SceneManagerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 228)]
+    [ManagedTest("SceneManagerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 230)]
 
     public static void Run()
     {

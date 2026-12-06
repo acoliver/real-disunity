@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 /// <summary>RenderSettings holds the scene's fog, ambient light, reflection and skybox values, starting from a new scene's.</summary>
 internal static class RenderSettingsTests
 {
-    [ManagedTest("RenderSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 107)]
+    [ManagedTest("RenderSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 109)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

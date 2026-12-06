@@ -20,7 +20,7 @@ internal static class PlayerSceneSpriteTests
         private void Awake() => Seen = this;
     }
 
-    [ManagedTest("PlayerSceneSpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 80)]
+    [ManagedTest("PlayerSceneSpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 82)]
 
     public static void Run()
     {

@@ -488,3 +488,49 @@ fn a_mesh_object_carries_the_slot_blocks_of_its_renderer() {
     assert_eq!(objects[0].slot_blocks, renderer.slot_blocks);
     assert_eq!(objects[0].property_block, renderer.property_block);
 }
+
+#[test]
+fn meshes_follow_renderer_component_order_and_see_shared_ancestor_edits() {
+    use worldrunner_world_simulation::ParentSpace;
+
+    let mut world = new_world();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let early_object = world.create_object(ObjectDesc::default()).unwrap();
+    let early_renderer = simple(&mut world);
+    for child in [early_object, early_renderer] {
+        world
+            .set_parent(child, Some(root), ParentSpace::KeepLocal)
+            .unwrap();
+    }
+    world
+        .add_component(
+            early_object,
+            ComponentDesc::MeshFilter(MeshFilter {
+                mesh: 3,
+                drawn_mesh: MESH + 1,
+            }),
+        )
+        .unwrap();
+    world
+        .add_component(early_object, ComponentDesc::MeshRenderer(renderer(1)))
+        .unwrap();
+    for x in [7.0, 11.0] {
+        let pose = LocalTransform {
+            translation: Vec3::new(x, 0., 0.),
+            ..Default::default()
+        };
+        world.set_local_transform(root, pose).unwrap();
+        let actual: Vec<_> = extract_mesh_objects(&world)
+            .unwrap()
+            .iter()
+            .map(|m| (m.object, m.mesh, m.local_to_world[12].to_bits()))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (early_renderer, MESH, x.to_bits()),
+                (early_object, MESH + 1, x.to_bits())
+            ]
+        );
+    }
+}

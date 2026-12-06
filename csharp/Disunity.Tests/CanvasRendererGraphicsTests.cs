@@ -7,7 +7,7 @@ using EngineObject = UnityEngine.Object;
 /// <summary>A CanvasRenderer sends its mesh's first sub-mesh and its texture's renderer identity to the native world.</summary>
 internal static class CanvasRendererGraphicsTests
 {
-    [ManagedTest("CanvasRendererGraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 181)]
+    [ManagedTest("CanvasRendererGraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 183)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

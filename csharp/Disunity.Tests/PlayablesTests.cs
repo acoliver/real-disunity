@@ -9,7 +9,7 @@ internal static class PlayablesTests
 {
     private static readonly System.Reflection.Assembly Engine = typeof(DisunityHost).Assembly;
 
-    [ManagedTest("PlayablesTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 129)]
+    [ManagedTest("PlayablesTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 131)]
 
     public static void Run()
     {

@@ -3,7 +3,7 @@ using UnityEngine.Rendering;
 /// <summary>StencilState defaults, face-specific values and the setters that set both faces.</summary>
 internal static class StencilStateTests
 {
-    [ManagedTest("StencilStateTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 165)]
+    [ManagedTest("StencilStateTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 167)]
     public static void Run()
     {
         var state = new StencilState();

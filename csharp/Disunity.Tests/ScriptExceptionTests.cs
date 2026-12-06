@@ -137,7 +137,7 @@ internal static class ScriptExceptionTests
         private void Awake() => CloneProbe.Sibling++;
     }
 
-    [ManagedTest("ScriptExceptionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 169)]
+    [ManagedTest("ScriptExceptionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 171)]
 
     public static void Run()
     {

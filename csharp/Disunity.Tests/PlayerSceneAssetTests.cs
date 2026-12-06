@@ -29,7 +29,7 @@ internal static class PlayerSceneAssetTests
         private void OnEnable() { Seen = this; instanceAtEnable = Settings.Instance; }
     }
 
-    [ManagedTest("PlayerSceneAssetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 51)]
+    [ManagedTest("PlayerSceneAssetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 53)]
 
     public static void Run()
     {

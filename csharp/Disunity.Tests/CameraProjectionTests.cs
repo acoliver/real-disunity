@@ -5,7 +5,7 @@ using static GraphicsTestSupport;
 /// <summary>Camera lens state, projection and view matrices, rectangles and point conversions.</summary>
 internal static class CameraProjectionTests
 {
-    [ManagedTest("CameraProjectionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 170)]
+    [ManagedTest("CameraProjectionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 172)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

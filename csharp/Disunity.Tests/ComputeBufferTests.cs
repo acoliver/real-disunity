@@ -12,7 +12,7 @@ internal static class ComputeBufferTests
         public uint data;
     }
 
-    [ManagedTest("ComputeBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 248)]
+    [ManagedTest("ComputeBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 250)]
 
     public static void Run()
     {

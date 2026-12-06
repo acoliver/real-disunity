@@ -4,7 +4,7 @@ using UnityEngine.Experimental.Rendering;
 /// <summary>The engine has one display with no HDR output; HDROutputSettings says so and refuses a request to turn it on.</summary>
 internal static class HdrOutputTests
 {
-    [ManagedTest("HdrOutputTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 213)]
+    [ManagedTest("HdrOutputTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 215)]
     public static void Run()
     {
         var main = HDROutputSettings.main!;

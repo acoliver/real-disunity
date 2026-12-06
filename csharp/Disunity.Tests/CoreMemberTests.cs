@@ -19,7 +19,7 @@ internal static class CoreMemberTests
         private void Update() => Fire.Add((Input.GetButtonDown("Fire"), Input.GetButton("Fire"), Input.GetButtonUp("Fire")));
     }
 
-    [ManagedTest("CoreMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 154)]
+    [ManagedTest("CoreMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 156)]
 
     public static void Run()
     {

@@ -8,7 +8,7 @@ using EngineObject = UnityEngine.Object;
 /// material references, counts, inherited alpha, cloning, the loader and script fields.</summary>
 internal static class CanvasRendererTests
 {
-    [ManagedTest("CanvasRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 180)]
+    [ManagedTest("CanvasRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 182)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

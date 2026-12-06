@@ -11,7 +11,7 @@ internal static class CompressionReadTests
     private const string BinaryFormatterSwitch = "System.Runtime.Serialization.EnableUnsafeBinaryFormatterSerialization";
     private const int PayloadSize = 3 * 1024 * 1024;
 
-    [ManagedTest("CompressionReadTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 65)]
+    [ManagedTest("CompressionReadTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 67)]
 
     public static void Run()
     {

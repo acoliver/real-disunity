@@ -3,7 +3,7 @@ using UnityEngine;
 
 internal static class NamedAxisTests
 {
-    [ManagedTest("NamedAxisTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 57)]
+    [ManagedTest("NamedAxisTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 59)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

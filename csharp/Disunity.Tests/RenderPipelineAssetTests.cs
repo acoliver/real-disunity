@@ -15,7 +15,7 @@ internal static class RenderPipelineAssetTests
         protected override RenderPipeline CreatePipeline() => new Pipeline();
     }
 
-    [ManagedTest("RenderPipelineAssetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 210)]
+    [ManagedTest("RenderPipelineAssetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 212)]
 
     public static void Run()
     {

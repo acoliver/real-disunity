@@ -6,7 +6,7 @@ using static GraphicsTestSupport;
 /// DrivenTransformProperties carries the standard flag values.</summary>
 internal static class DrivenTrackerTests
 {
-    [ManagedTest("DrivenTrackerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 176)]
+    [ManagedTest("DrivenTrackerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 178)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

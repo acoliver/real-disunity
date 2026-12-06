@@ -14,7 +14,7 @@ internal static unsafe class ColorSpacePropertyTests
     private const uint MaterialScope = 0, GlobalScope = 1, BlockScope = 2;
     private static readonly Color Authored = new(0.533f, 0.051f, 0.337f, 0.6f);
 
-    [ManagedTest("ColorSpacePropertyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 159)]
+    [ManagedTest("ColorSpacePropertyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 161)]
 
     public static void Run()
     {

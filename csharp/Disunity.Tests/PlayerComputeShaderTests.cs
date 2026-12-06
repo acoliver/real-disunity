@@ -12,7 +12,7 @@ internal static class PlayerComputeShaderTests
         public ComputeShader? failed = null;
     }
 
-    [ManagedTest("PlayerComputeShaderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 250)]
+    [ManagedTest("PlayerComputeShaderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 252)]
 
     public static void Run()
     {

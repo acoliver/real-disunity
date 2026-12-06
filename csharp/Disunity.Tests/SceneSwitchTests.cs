@@ -117,7 +117,7 @@ internal static class SceneSwitchTests
         }
     }
 
-    [ManagedTest("SceneSwitchTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 230)]
+    [ManagedTest("SceneSwitchTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 232)]
 
     public static void Run()
     {

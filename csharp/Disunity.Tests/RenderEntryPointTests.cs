@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 /// <summary>The rendering entry points a pipeline links against: declared, with their deferred behaviour stated.</summary>
 internal static class RenderEntryPointTests
 {
-    [ManagedTest("RenderEntryPointTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 227)]
+    [ManagedTest("RenderEntryPointTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 229)]
     public static void Run()
     {
         Context();

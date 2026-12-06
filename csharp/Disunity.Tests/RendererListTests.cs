@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// the list. The tests read the offscreen work back the way a host takes it.</summary>
 internal static class RendererListTests
 {
-    [ManagedTest("RendererListTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 239)]
+    [ManagedTest("RendererListTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 241)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

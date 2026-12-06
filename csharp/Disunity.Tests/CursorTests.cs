@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>Cursor state, the default cursor and the reset when a world loads.</summary>
 internal static class CursorTests
 {
-    [ManagedTest("CursorTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 205)]
+    [ManagedTest("CursorTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 207)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

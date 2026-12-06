@@ -7,7 +7,7 @@ using Unity.Collections.LowLevel.Unsafe;
 /// </summary>
 internal static unsafe class NativeArrayTests
 {
-    [ManagedTest("NativeArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 101)]
+    [ManagedTest("NativeArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 103)]
     public static void Run()
     {
         AllocatesZeroedOrUninitializedMemory();

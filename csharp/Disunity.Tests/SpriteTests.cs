@@ -14,7 +14,7 @@ internal static class SpriteTests
         renderer.sortingOrder = 9;
     }
 
-    [ManagedTest("SpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 29)]
+    [ManagedTest("SpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 31)]
 
     public static void Run()
     {

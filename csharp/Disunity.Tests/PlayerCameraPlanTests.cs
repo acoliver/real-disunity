@@ -20,7 +20,7 @@ internal static class PlayerCameraPlanTests
     internal static LoadedScene Load(string components) =>
         DisunityHost.LoadScene(Plan(components), new SceneLoadOptions(typeof(PlayerCameraPlanTests).Assembly, _ => []));
 
-    [ManagedTest("PlayerCameraPlanTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 174)]
+    [ManagedTest("PlayerCameraPlanTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 176)]
 
     public static void Run()
     {

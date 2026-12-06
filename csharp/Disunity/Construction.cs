@@ -44,6 +44,7 @@ public sealed class Construction : IDisposable
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_construction_activate(_world, _handle, &work));
         _closed = true;
+        foreach (var owner in _objects) RectDimensionMessages.MarkOwner(owner);
         DisunityHost.Drain(work);
     }
 
@@ -95,7 +96,7 @@ public static partial class DisunityHost
         foreach (var owner in owners)
         {
             foreach (var script in Scripts.Of(owner).ToArray())
-                if (Scripts.TryKeyOf(script, out var identity)) Scripts.Remove(identity);
+                if (Scripts.TryKeyOf(script, out var identity)) ForgetScript(identity);
             foreach (var component in NativeComponents.Of(owner).ToArray())
                 if (NativeComponents.TryKeyOf(component, out var handle)) NativeComponents.Remove(handle);
             owner.MarkDestroyed();

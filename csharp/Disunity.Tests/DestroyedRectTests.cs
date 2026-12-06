@@ -26,7 +26,7 @@ internal static class DestroyedRectTests
         }
     }
 
-    [ManagedTest("DestroyedRectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 25)]
+    [ManagedTest("DestroyedRectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 27)]
 
     public static void Run()
     {

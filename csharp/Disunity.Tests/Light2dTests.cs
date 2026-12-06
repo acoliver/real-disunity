@@ -3,7 +3,7 @@ using UnityEngine.Rendering.Universal;
 using Disunity.Hosting;
 internal static class Light2dTests
 {
-    [ManagedTest("Light2dTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 54)]
+    [ManagedTest("Light2dTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 56)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

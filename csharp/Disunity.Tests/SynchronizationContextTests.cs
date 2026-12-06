@@ -20,7 +20,7 @@ internal static class SynchronizationContextTests
         }
     }
 
-    [ManagedTest("SynchronizationContextTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 74)]
+    [ManagedTest("SynchronizationContextTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 76)]
 
     public static void Run()
     {

@@ -6,7 +6,7 @@ using UnityEngine;
 /// registers the ones the engine can read, so a game's reads of Submit and Mouse X succeed instead of throwing.</summary>
 internal static class PlayerInputTests
 {
-    [ManagedTest("PlayerInputTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 195)]
+    [ManagedTest("PlayerInputTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 197)]
     public static void Run()
     {
         RegisteredAxesReadWithoutThrowing();

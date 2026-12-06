@@ -3,7 +3,7 @@ using UnityEngine.AdaptivePerformance;
 /// <summary>AdaptivePerformanceRenderSettings: neutral values with no provider, and settable.</summary>
 internal static class AdaptivePerformanceTests
 {
-    [ManagedTest("AdaptivePerformanceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 179)]
+    [ManagedTest("AdaptivePerformanceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 181)]
     public static void Run()
     {
         Expect.That(AdaptivePerformanceRenderSettings.MaxShadowDistanceMultiplier == 1f && AdaptivePerformanceRenderSettings.ShadowCascadeDistanceMultiplier == 1f, "shadow distance multipliers are 1");

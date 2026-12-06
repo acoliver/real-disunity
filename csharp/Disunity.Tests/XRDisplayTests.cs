@@ -6,7 +6,7 @@ using UnityEngine.XR;
 /// <summary>The XR display subsystem: absent from the registry, with data structs and device calls that throw.</summary>
 internal static class XRDisplayTests
 {
-    [ManagedTest("XRDisplayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 232)]
+    [ManagedTest("XRDisplayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 234)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -97,7 +97,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         }
     }
 
-    [ManagedTest("BatchRendererGroupDrawTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 106)]
+    [ManagedTest("BatchRendererGroupDrawTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 108)]
 
     public static void Run()
     {

@@ -5,7 +5,7 @@ using UnityEngine;
 /// <summary>The animation types: Animators attach and keep their enabled flag, hashes match Unity, and clips, overrides and masks hold data.</summary>
 internal static class AnimationTests
 {
-    [ManagedTest("AnimationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 168)]
+    [ManagedTest("AnimationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 170)]
     public static void Run()
     {
         AnimatorsAttachAndKeepTheirEnabledState();

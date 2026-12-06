@@ -8,7 +8,7 @@ using EngineObject = UnityEngine.Object;
 /// SpriteRenderer as a Renderer.</summary>
 internal static class RendererTests
 {
-    [ManagedTest("RendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 186)]
+    [ManagedTest("RendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 188)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

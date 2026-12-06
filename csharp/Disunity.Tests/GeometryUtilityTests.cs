@@ -5,7 +5,7 @@ internal static class GeometryUtilityTests
 {
     private const float Half = 0.70710678f;
 
-    [ManagedTest("GeometryUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 162)]
+    [ManagedTest("GeometryUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 164)]
 
     public static void Run()
     {

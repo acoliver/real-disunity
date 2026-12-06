@@ -89,7 +89,7 @@ internal static class RenderPipelineLifecycleTests
     private static int _created;
     private static int _disposedEvents;
 
-    [ManagedTest("RenderPipelineLifecycleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 211)]
+    [ManagedTest("RenderPipelineLifecycleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 213)]
 
     public static void Run()
     {

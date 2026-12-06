@@ -46,7 +46,7 @@ internal static class PlayerPipelineTests
 
     private const string Missing = "PlayerPipelineTests/NoSuchAsset";
 
-    [ManagedTest("PlayerPipelineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 194)]
+    [ManagedTest("PlayerPipelineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 196)]
 
     public static void Run()
     {

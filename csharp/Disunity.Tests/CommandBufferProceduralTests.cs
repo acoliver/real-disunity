@@ -8,7 +8,7 @@ using static GraphicsTestSupport;
 /// and topologies other than triangles and lines throw <see cref="NotSupportedException"/> naming the member and record nothing.</summary>
 internal static class CommandBufferProceduralTests
 {
-    [ManagedTest("CommandBufferProceduralTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 144)]
+    [ManagedTest("CommandBufferProceduralTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 146)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

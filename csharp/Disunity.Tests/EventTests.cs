@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>The immediate-mode GUI event record the engine never raises.</summary>
 internal static class EventTests
 {
-    [ManagedTest("EventTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 95)]
+    [ManagedTest("EventTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 97)]
     public static void Run()
     {
         Defaults();

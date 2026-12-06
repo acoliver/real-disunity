@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>The engine measures no frame timings: the manager reports its feature off and returns no frames.</summary>
 internal static class FrameTimingTests
 {
-    [ManagedTest("FrameTimingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 215)]
+    [ManagedTest("FrameTimingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 217)]
     public static void Run()
     {
         Expect.That(!FrameTimingManager.IsFeatureEnabled(), "frame timing capture is off");

@@ -72,7 +72,7 @@ internal static class GraphicsSettingsTests
         public int version => 1;
     }
 
-    [ManagedTest("GraphicsSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 164)]
+    [ManagedTest("GraphicsSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 166)]
 
     public static void Run()
     {

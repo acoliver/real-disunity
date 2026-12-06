@@ -50,7 +50,7 @@ internal static class TextCoreTests
          "ligature": {"m_ComponentGlyphIDs": ["70", "71"], "m_LigatureGlyphID": "72"}}
         """;
 
-    [ManagedTest("TextCoreTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 87)]
+    [ManagedTest("TextCoreTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 89)]
 
     public static void Run()
     {

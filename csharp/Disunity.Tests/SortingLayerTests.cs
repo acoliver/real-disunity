@@ -7,7 +7,7 @@ internal static class SortingLayerTests
 {
     private const string PlayerLayers = """[{"name":"Back","id":7},{"name":"Default","id":0},{"name":"Units","id":-5},{"name":"Top","id":9}]""";
 
-    [ManagedTest("SortingLayerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 27)]
+    [ManagedTest("SortingLayerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 29)]
 
     public static void Run()
     {

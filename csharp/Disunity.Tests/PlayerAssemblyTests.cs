@@ -28,7 +28,7 @@ internal static class PlayerAssemblyTests
         "Unity.TLS.LowLevel.Binding",
     };
 
-    [ManagedTest("PlayerAssemblyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 62)]
+    [ManagedTest("PlayerAssemblyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 64)]
 
     public static void Run()
     {

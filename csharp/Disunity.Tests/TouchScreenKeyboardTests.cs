@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>The on-screen keyboard the engine does not have.</summary>
 internal static class TouchScreenKeyboardTests
 {
-    [ManagedTest("TouchScreenKeyboardTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 91)]
+    [ManagedTest("TouchScreenKeyboardTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 93)]
     public static void Run()
     {
         Statics();

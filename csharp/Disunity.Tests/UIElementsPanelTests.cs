@@ -4,7 +4,7 @@ using UnityEngine.UIElements;
 /// <summary>The UI Toolkit panel registry: a player has no panels, and a new panel is not disposed.</summary>
 internal static class UIElementsPanelTests
 {
-    [ManagedTest("UIElementsPanelTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 207)]
+    [ManagedTest("UIElementsPanelTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 209)]
     public static void Run()
     {
         NoPanelsExist();

@@ -11,7 +11,7 @@ internal static class CanvasGroupTests
         {"type":"CanvasGroup","enabled":false,"alpha":0.25,"interactable":false,"blocks_raycasts":false,"ignore_parent_groups":true}
         """;
 
-    [ManagedTest("CanvasGroupTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 177)]
+    [ManagedTest("CanvasGroupTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 179)]
 
     public static void Run()
     {

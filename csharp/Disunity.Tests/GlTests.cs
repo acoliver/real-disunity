@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>GL.GetGPUProjectionMatrix keeps the engine's projection convention for both kinds of target.</summary>
 internal static class GlTests
 {
-    [ManagedTest("GlTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 114)]
+    [ManagedTest("GlTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 116)]
     public static void Run()
     {
         var projection = Matrix4x4.Perspective(60f, 1.5f, 0.3f, 100f);

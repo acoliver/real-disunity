@@ -10,7 +10,7 @@ using UnityEngine.Serialization;
 /// </summary>
 internal static class UnityAttributeTests
 {
-    [ManagedTest("UnityAttributeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 123)]
+    [ManagedTest("UnityAttributeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 125)]
     public static void Run()
     {
         RequireComponentKeepsEachRequiredType();

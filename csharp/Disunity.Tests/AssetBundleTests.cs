@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 /// <summary>AssetBundle exists so code that references it loads; every member says that bundles are not loaded yet.</summary>
 internal static class AssetBundleTests
 {
-    [ManagedTest("AssetBundleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 126)]
+    [ManagedTest("AssetBundleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 128)]
     public static void Run()
     {
         Ensure(typeof(Object).IsAssignableFrom(typeof(AssetBundle)), "AssetBundle is an Object");

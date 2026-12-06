@@ -4,7 +4,7 @@ using UnityEngine;
 /// construction has to work. The layout of text is in TextLayoutTests.</summary>
 internal static class TextGeneratorTests
 {
-    [ManagedTest("TextGeneratorTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 199)]
+    [ManagedTest("TextGeneratorTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 201)]
     public static void Run()
     {
         ConstructsWithAndWithoutCapacity();

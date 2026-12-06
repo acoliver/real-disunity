@@ -14,7 +14,7 @@ internal static class ObjectModelTests
 
     private sealed class Asset : ScriptableObject { }
 
-    [ManagedTest("ObjectModelTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 149)]
+    [ManagedTest("ObjectModelTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 151)]
 
     public static void Run()
     {

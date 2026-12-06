@@ -15,7 +15,7 @@ internal static class PlayerRenderTextureTests
         public RenderTexture? failed = null;
     }
 
-    [ManagedTest("PlayerRenderTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 83)]
+    [ManagedTest("PlayerRenderTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 85)]
 
     public static void Run() => PlanHarness.WithPlan(WritePlan, () =>
     {

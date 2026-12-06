@@ -6,7 +6,7 @@ using UnityEngine;
 /// <c>keepWaiting</c> is true and resumes in the frame it turns false.</summary>
 internal static class CustomYieldTests
 {
-    [ManagedTest("CustomYieldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 118)]
+    [ManagedTest("CustomYieldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 120)]
     public static void Run()
     {
         ActsAsAnEnumeratorOverKeepWaiting();

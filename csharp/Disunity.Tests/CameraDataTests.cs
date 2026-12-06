@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.Rendering.Universal;
 internal static class CameraDataTests
 {
-    [ManagedTest("CameraDataTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 55)]
+    [ManagedTest("CameraDataTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 57)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

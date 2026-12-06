@@ -8,7 +8,7 @@ internal static class ComponentTableTests
 
     private sealed class Other : MonoBehaviour { }
 
-    [ManagedTest("ComponentTableTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 254)]
+    [ManagedTest("ComponentTableTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 256)]
 
     public static void Run()
     {

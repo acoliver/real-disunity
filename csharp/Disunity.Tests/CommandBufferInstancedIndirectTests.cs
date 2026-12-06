@@ -12,7 +12,7 @@ internal static class CommandBufferInstancedIndirectTests
     private const string Member = "CommandBuffer.DrawMeshInstancedIndirect";
     private const string Identity = "(1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1)";
 
-    [ManagedTest("CommandBufferInstancedIndirectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 141)]
+    [ManagedTest("CommandBufferInstancedIndirectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 143)]
 
     public static void Run()
     {

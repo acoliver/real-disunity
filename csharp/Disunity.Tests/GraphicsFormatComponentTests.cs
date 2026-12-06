@@ -3,7 +3,7 @@ using UnityEngine.Experimental.Rendering;
 /// <summary>GraphicsFormatUtility counts the color and alpha channels a format holds.</summary>
 internal static class GraphicsFormatComponentTests
 {
-    [ManagedTest("GraphicsFormatComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 253)]
+    [ManagedTest("GraphicsFormatComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 255)]
     public static void Run()
     {
         (GraphicsFormat Format, uint Color, uint Alpha)[] cases =

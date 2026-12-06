@@ -5,7 +5,7 @@ using UnityEngine.Jobs;
 /// <summary>TransformAccessArray as a managed-side list of transforms.</summary>
 internal static class TransformAccessArrayTests
 {
-    [ManagedTest("TransformAccessArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 226)]
+    [ManagedTest("TransformAccessArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 228)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -13,7 +13,7 @@ internal static class JobRegistrationTests
 {
     private const string AttributeName = "System.Runtime.CompilerServices.IgnoresAccessChecksToAttribute";
 
-    [ManagedTest("JobRegistrationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 66)]
+    [ManagedTest("JobRegistrationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 68)]
 
     public static void Run()
     {

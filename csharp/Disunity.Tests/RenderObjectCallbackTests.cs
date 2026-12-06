@@ -33,7 +33,7 @@ internal static class RenderObjectCallbackTests
 
     private sealed class DrawnDerived : DrawnBase { }
 
-    [ManagedTest("RenderObjectCallbackTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 240)]
+    [ManagedTest("RenderObjectCallbackTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 242)]
 
     public static void Run()
     {

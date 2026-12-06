@@ -12,7 +12,7 @@ internal static class FontEngineTests
 {
     private const GlyphRenderMode Sdf = GlyphRenderMode.SDFAA;
 
-    [ManagedTest("FontEngineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 88)]
+    [ManagedTest("FontEngineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 90)]
 
     public static void Run()
     {

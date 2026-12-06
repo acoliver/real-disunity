@@ -26,7 +26,7 @@ internal static class ShadowCasterCacheTests
         protected override RenderPipeline CreatePipeline() => new CullTwicePipeline();
     }
 
-    [ManagedTest("ShadowCasterCacheTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 224)]
+    [ManagedTest("ShadowCasterCacheTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 226)]
 
     public static void Run()
     {

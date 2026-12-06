@@ -5,7 +5,7 @@ using UnityEngine;
 /// a global that reads as undeclared can be traced to the texture the game set.</summary>
 internal static class UnsentTextureTests
 {
-    [ManagedTest("UnsentTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 243)]
+    [ManagedTest("UnsentTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 245)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

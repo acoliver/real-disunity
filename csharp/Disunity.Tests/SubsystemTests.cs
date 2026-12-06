@@ -7,7 +7,7 @@ internal static class SubsystemTests
 
     private sealed class FakeDescriptor : IntegratedSubsystemDescriptor<FakeSubsystem> { }
 
-    [ManagedTest("SubsystemTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 231)]
+    [ManagedTest("SubsystemTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 233)]
 
     public static void Run()
     {

@@ -6,7 +6,7 @@ using static GraphicsTestSupport;
 /// <summary>The UnityWebRequest object model and its handlers. The engine makes no web requests yet.</summary>
 internal static class WebRequestTests
 {
-    [ManagedTest("WebRequestTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 127)]
+    [ManagedTest("WebRequestTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 129)]
     public static void Run()
     {
         Facades();

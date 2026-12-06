@@ -5,7 +5,7 @@ using UnityEngine;
 /// material holds, so a run that draws white shows which shader and which property carries the texture it expected.</summary>
 internal static class WhiteRendererTests
 {
-    [ManagedTest("WhiteRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 242)]
+    [ManagedTest("WhiteRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 244)]
     public static void Run()
     {
         try

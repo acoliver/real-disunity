@@ -9,7 +9,7 @@ internal static class VisibleLightTests
 {
     private const float Tolerance = 1e-4f;
 
-    [ManagedTest("VisibleLightTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 222)]
+    [ManagedTest("VisibleLightTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 224)]
 
     public static void Run()
     {

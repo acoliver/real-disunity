@@ -5,7 +5,7 @@ using UnityEngine.Sprites;
 /// <summary>The UVs, padding and minimum size of a sprite.</summary>
 internal static class SpriteDataUtilityTests
 {
-    [ManagedTest("SpriteDataUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 94)]
+    [ManagedTest("SpriteDataUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 96)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

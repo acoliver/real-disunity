@@ -14,7 +14,7 @@ internal static unsafe class CubemapWorldTests
     private const uint Material = 0, Block = 2, Asset = 1;
     private const uint Cube = 4;
 
-    [ManagedTest("CubemapWorldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 34)]
+    [ManagedTest("CubemapWorldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 36)]
 
     public static void Run()
     {

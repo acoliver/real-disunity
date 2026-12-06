@@ -14,7 +14,7 @@ internal static unsafe class ReadPixelsTests
     private static Mode _mode;
     private static readonly List<(ulong Texture, uint X, uint Y, uint Width, uint Height)> Requests = [];
 
-    [ManagedTest("ReadPixelsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 238)]
+    [ManagedTest("ReadPixelsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 240)]
 
     public static void Run()
     {

@@ -5,7 +5,7 @@ using EngineObject = UnityEngine.Object;
 
 internal static class PendingCameraComponentTests
 {
-    [ManagedTest("PendingCameraComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 53)]
+    [ManagedTest("PendingCameraComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 55)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

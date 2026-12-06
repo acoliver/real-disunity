@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// <c>MeshFilter</c> that names one shares the object, and the caller-list getters fill a list after clearing it.</summary>
 internal static class PlayerMeshTests
 {
-    [ManagedTest("PlayerMeshTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 81)]
+    [ManagedTest("PlayerMeshTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 83)]
     public static void Run()
     {
         PlanHarness.WithPlan(WritePlan, () =>

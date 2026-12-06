@@ -7,7 +7,7 @@ internal static class CameraRegistryTests
 {
     private sealed class Unrelated : MonoBehaviour { }
 
-    [ManagedTest("CameraRegistryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 173)]
+    [ManagedTest("CameraRegistryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 175)]
 
     public static void Run()
     {

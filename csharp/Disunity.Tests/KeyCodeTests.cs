@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>KeyCode carries the standard numeric values, so the constants a compiled game holds read the keys they name.</summary>
 internal static class KeyCodeTests
 {
-    [ManagedTest("KeyCodeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 58)]
+    [ManagedTest("KeyCodeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 60)]
     public static void Run()
     {
         ValuesAreTheStandardOnes();

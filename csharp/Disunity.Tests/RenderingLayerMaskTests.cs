@@ -5,7 +5,7 @@ using UnityEngine;
 /// and names the one layer the engine defines, <c>Default</c>.</summary>
 internal static class RenderingLayerMaskTests
 {
-    [ManagedTest("RenderingLayerMaskTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 119)]
+    [ManagedTest("RenderingLayerMaskTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 121)]
     public static void Run()
     {
         ConvertsToAndFromIntegers();

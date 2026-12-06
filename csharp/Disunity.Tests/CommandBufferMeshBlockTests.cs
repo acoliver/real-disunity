@@ -10,7 +10,7 @@ using static GraphicsTestSupport;
 /// world's refusal are also checked through ScriptableRenderContext.Submit.</summary>
 internal static class CommandBufferMeshBlockTests
 {
-    [ManagedTest("CommandBufferMeshBlockTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 138)]
+    [ManagedTest("CommandBufferMeshBlockTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 140)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

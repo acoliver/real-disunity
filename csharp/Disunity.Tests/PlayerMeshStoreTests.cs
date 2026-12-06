@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 /// renderer's materials reach the host as world materials, which draw the slots (see PlayerMeshLiveMaterialTests).</summary>
 internal static class PlayerMeshStoreTests
 {
-    [ManagedTest("PlayerMeshStoreTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 36)]
+    [ManagedTest("PlayerMeshStoreTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 38)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

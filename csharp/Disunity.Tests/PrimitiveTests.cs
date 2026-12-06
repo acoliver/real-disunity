@@ -18,7 +18,7 @@ internal static class PrimitiveTests
         new(PrimitiveType.Cylinder, 150, 96, new Vector3(1, 2, 1)),
     ];
 
-    [ManagedTest("PrimitiveTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 153)]
+    [ManagedTest("PrimitiveTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 155)]
 
     public static void Run()
     {

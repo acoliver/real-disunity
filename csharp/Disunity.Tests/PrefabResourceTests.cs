@@ -26,7 +26,7 @@ internal static class PrefabResourceTests
         public GameObject? crate = null;
     }
 
-    [ManagedTest("PrefabResourceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 77)]
+    [ManagedTest("PrefabResourceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 79)]
 
     public static void Run()
     {

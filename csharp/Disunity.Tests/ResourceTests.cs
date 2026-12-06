@@ -60,7 +60,7 @@ internal static class ResourceTests
         }
     }
 
-    [ManagedTest("ResourceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 76)]
+    [ManagedTest("ResourceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 78)]
 
     public static void Run()
     {

@@ -23,7 +23,7 @@ internal static class PlayerMaterialTests
         private void Awake() => Seen = this;
     }
 
-    [ManagedTest("PlayerMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 79)]
+    [ManagedTest("PlayerMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 81)]
 
     public static void Run()
     {

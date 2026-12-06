@@ -15,7 +15,7 @@ pub(super) fn probe() {
 const MUTABLE: ResourceLifetime = ResourceLifetime::PersistentMutable;
 const READ_ONLY: ResourceLifetime = ResourceLifetime::ImportedReadOnly;
 
-fn texture(device: &wgpu::Device) -> wgpu::Texture {
+pub(super) fn texture(device: &wgpu::Device) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -258,4 +258,45 @@ fn allocation_lookups_preserve_stock_imports_and_leased_identity() {
         registry.allocation(key),
         Err(ContractError::Lease(LeaseError::Expired))
     ));
+}
+
+#[test]
+fn join_lookup_work_does_not_grow_with_registry_size() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut joined = ResourceRegistry::default();
+    for _ in 0..127 {
+        import(&mut joined, &texture(&device), MUTABLE);
+        joined
+            .import_buffer(&buffer(&device), MUTABLE, None)
+            .unwrap();
+    }
+    let mut native = ResourceRegistry::default();
+    import(&mut native, &texture(&device), MUTABLE);
+    native
+        .import_buffer(&buffer(&device), MUTABLE, None)
+        .unwrap();
+    joined.join(&native).unwrap();
+    PROBES.set(0);
+    joined.join(&native).unwrap();
+    assert_eq!(PROBES.get(), 2, "one indexed probe per shared entry");
+}
+
+#[test]
+fn join_rejects_divergent_replacements_with_the_same_key() {
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut native = ResourceRegistry::default();
+    let key = import(&mut native, &texture(&device), MUTABLE);
+    let mut joined = native.clone();
+    let new = native.replace(key, &texture(&device)).unwrap();
+    assert_eq!(joined.replace(key, &texture(&device)).unwrap(), new);
+    assert!(matches!(joined.join(&native), Err(ContractError::Identity(key)) if key == new));
+
+    let mut native = ResourceRegistry::default();
+    let key = native
+        .import_buffer(&buffer(&device), MUTABLE, None)
+        .unwrap();
+    let mut joined = native.clone();
+    let new = native.replace_buffer(key, &buffer(&device)).unwrap();
+    assert_eq!(joined.replace_buffer(key, &buffer(&device)).unwrap(), new);
+    assert!(matches!(joined.join(&native), Err(ContractError::Identity(key)) if key == new));
 }

@@ -15,7 +15,7 @@ internal static class NativeCallbackTests
 {
     private static readonly System.Reflection.Assembly Engine = typeof(DisunityHost).Assembly;
 
-    [ManagedTest("NativeCallbackTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 64)]
+    [ManagedTest("NativeCallbackTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 66)]
 
     public static void Run()
     {

@@ -71,7 +71,7 @@ internal static class SceneRenderSettingsTests
         "{\"scene\":\"" + scene + "\",\"assets\":[" + SkyMaterial + "],\"sprites\":[],\"textures\":[],\"fonts\":[],\"axes\":[],\"differences\":[],\"objects\":["
         + Object(LightJson + "," + ReaderJson) + "]" + (settings is null ? "" : "," + settings) + "}";
 
-    [ManagedTest("SceneRenderSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 109)]
+    [ManagedTest("SceneRenderSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 111)]
 
     public static void Run()
     {

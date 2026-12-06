@@ -14,7 +14,7 @@ public static partial class DisunityHost
         if (ViewportWidth == width && ViewportHeight == height) return;
         ViewportWidth = width;
         ViewportHeight = height;
-        RectDimensionMessages.MarkChanged();
+        RectDimensionMessages.MarkViewport();
     }
     /// <summary>
     /// Scales the canvas with the screen, as a <c>CanvasScaler</c> in ScaleWithScreenSize mode
@@ -32,7 +32,7 @@ public static partial class DisunityHost
             match_height = matchWidthOrHeight,
         };
         ThrowIfError(NativeBindings.disunity_canvas_scale_write(WorldHandle, canvas.Handle, &scale));
-        RectDimensionMessages.MarkChanged();
+        RectDimensionMessages.MarkSubtree(canvas.gameObject);
     }
     /// <summary>
     /// Renders the canvas in ScreenSpaceCamera mode through <paramref name="camera"/>, at

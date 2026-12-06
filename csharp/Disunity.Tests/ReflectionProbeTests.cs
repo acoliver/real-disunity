@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>The reflection probe type exists for its defaults; a probe cannot join a world.</summary>
 internal static class ReflectionProbeTests
 {
-    [ManagedTest("ReflectionProbeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 111)]
+    [ManagedTest("ReflectionProbeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 113)]
     public static void Run()
     {
         Expect.That(ReflectionProbe.defaultTexture == null, "there is no default reflection texture");

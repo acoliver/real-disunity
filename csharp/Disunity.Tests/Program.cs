@@ -8,6 +8,14 @@ if (ManagedTestCatalog.TryRunArguments(args, early: true))
     return;
 }
 
+if (args is [var perfLibrary, "rect-dimension-queue" or "rect-matrix"])
+{
+    DisunityHost.ConfigureNativeLibrary(perfLibrary);
+    if (args[1] == "rect-dimension-queue") RectDimensionQueueTests.Run();
+    else RectMatrixReadTests.Run();
+    return;
+}
+
 var assembly = typeof(DisunityHost).Assembly;
 Type AbiType(string name) => assembly.GetType($"Disunity.Native.{name}", throwOnError: true)!;
 var bindings = AbiType("NativeBindings");

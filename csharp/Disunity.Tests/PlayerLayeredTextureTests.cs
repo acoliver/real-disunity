@@ -15,7 +15,7 @@ internal static class PlayerLayeredTextureTests
         public Texture? noiseAgain = null;
     }
 
-    [ManagedTest("PlayerLayeredTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 86)]
+    [ManagedTest("PlayerLayeredTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 88)]
 
     public static void Run() => PlanHarness.WithPlan(WritePlan, () =>
     {

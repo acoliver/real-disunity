@@ -13,7 +13,7 @@ internal static unsafe class Texture3DWorldTests
     private const uint Material = 0, Block = 2, Asset = 1;
     private const uint Tex3D = 3;
 
-    [ManagedTest("Texture3DWorldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 35)]
+    [ManagedTest("Texture3DWorldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 37)]
 
     public static void Run()
     {

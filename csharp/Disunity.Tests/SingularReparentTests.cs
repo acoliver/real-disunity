@@ -4,7 +4,7 @@ using UnityEngine;
 /// <summary>Reparenting under a parent scaled to zero.</summary>
 internal static class SingularReparentTests
 {
-    [ManagedTest("SingularReparentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 96)]
+    [ManagedTest("SingularReparentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 98)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

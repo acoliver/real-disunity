@@ -14,7 +14,7 @@ internal static class LightTests
         "rendering_layer_mask":3,"bounce_intensity":1.5,"color_temperature":5000,"use_color_temperature":true,"cookie_size":4,"lightmap_bake_type":2}
         """;
 
-    [ManagedTest("LightTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 175)]
+    [ManagedTest("LightTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 177)]
 
     public static void Run()
     {

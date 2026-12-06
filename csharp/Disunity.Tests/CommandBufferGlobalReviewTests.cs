@@ -10,7 +10,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
     private const uint Global = 1, GlobalLink = 1;
 
     /// <summary>Runs every case, so one failure does not hide the others, and throws when any failed.</summary>
-    [ManagedTest("CommandBufferGlobalReviewTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 134)]
+    [ManagedTest("CommandBufferGlobalReviewTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 136)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

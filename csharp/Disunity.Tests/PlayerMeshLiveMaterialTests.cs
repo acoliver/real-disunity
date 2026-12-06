@@ -7,7 +7,7 @@ using UnityEngine;
 /// no material draws white with no texture.</summary>
 internal static class PlayerMeshLiveMaterialTests
 {
-    [ManagedTest("PlayerMeshLiveMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 37)]
+    [ManagedTest("PlayerMeshLiveMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 39)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

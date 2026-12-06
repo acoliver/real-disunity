@@ -48,11 +48,20 @@ pub struct UiGraphic {
 /// has a mesh, and the alpha it inherits is above zero.
 pub fn extract_graphics(world: &World, layout: &UiLayout) -> Result<Vec<UiGraphic>, WorldError> {
     let groups = groups_by_object(world.published_components());
+    let roots = root_canvases(world)?;
+    extract_graphics_from_maps(world, layout, &groups, &roots)
+}
+
+pub(crate) fn extract_graphics_from_maps(
+    world: &World,
+    layout: &UiLayout,
+    groups: &BTreeMap<ObjectHandle, crate::ui::CanvasGroup>,
+    roots: &BTreeMap<ObjectHandle, ObjectHandle>,
+) -> Result<Vec<UiGraphic>, WorldError> {
     let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
     let rects: BTreeMap<ObjectHandle, &RectLayout> =
         layout.rects.iter().map(|r| (r.object, r)).collect();
     let order = hierarchy_order(world)?;
-    let roots = root_canvases(world)?;
     let mut found = Vec::new();
     for component in world.published_components() {
         let ComponentDesc::CanvasRenderer(renderer) = &component.desc else {

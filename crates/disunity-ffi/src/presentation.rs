@@ -175,17 +175,22 @@ pub unsafe extern "C" fn disunity_presentation_prepare(
                 light_views::extract_lights,
                 mesh_objects::extract_mesh_objects,
             },
-            ui::{append_graphics, contribution::extract_ui, extract_graphics},
+            ui::{append_graphics, contribution::extract_ui_layout_with_graphics},
         };
 
         let mut plan =
             extract_world(&s.native, [width, height]).map_err(crate::errors::AbiError::from)?;
-        let ui = extract_ui(&s.native, &s.fonts, [width, height])
+        let layout = s
+            .native
+            .ui_layout(
+                [width, height].into(),
+                &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+            )
+            .map_err(crate::errors::AbiError::from)?;
+        let (ui, graphics) = extract_ui_layout_with_graphics(&s.native, &s.fonts, layout)
             .map_err(crate::errors::AbiError::from)?;
         let ui_presentation =
             worldrunner_world_simulation::ui::presentation::UiPresentation::from_plan(&ui);
-        let graphics =
-            extract_graphics(&s.native, &ui.layout).map_err(crate::errors::AbiError::from)?;
         let mesh_objects =
             extract_mesh_objects(&s.native).map_err(crate::errors::AbiError::from)?;
         let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;

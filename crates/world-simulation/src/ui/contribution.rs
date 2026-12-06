@@ -77,6 +77,15 @@ pub fn extract_ui_layout(
     fonts: &FontBook,
     layout: UiLayout,
 ) -> Result<UiRenderPlan, WorldError> {
+    extract_ui_layout_with_graphics(world, fonts, layout).map(|(plan, _)| plan)
+}
+
+/// Extract detached UI and retain graphics for the legacy quad output.
+pub fn extract_ui_layout_with_graphics(
+    world: &World,
+    fonts: &FontBook,
+    layout: UiLayout,
+) -> Result<(UiRenderPlan, Vec<crate::ui::UiGraphic>), WorldError> {
     let clip_context = clip::ClipContext::new(world)?;
     let mut texts = Vec::new();
     let mut underlines = Vec::new();
@@ -125,7 +134,9 @@ pub fn extract_ui_layout(
         texts.push(text);
     }
     texts.sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
-    let mut graphics = graphics(world, &layout, &clip_context)?;
+    let extracted_graphics =
+        super::graphics::extract_graphics_from_maps(world, &layout, &groups, clip_context.roots())?;
+    let mut graphics = graphics(&layout, &clip_context, extracted_graphics.clone());
     graphics.extend(underlines);
     graphics.sort_by_key(|c| {
         (
@@ -134,11 +145,14 @@ pub fn extract_ui_layout(
             c.hierarchy_order,
         )
     });
-    Ok(UiRenderPlan {
-        layout,
-        texts,
-        graphics,
-    })
+    Ok((
+        UiRenderPlan {
+            layout,
+            texts,
+            graphics,
+        },
+        extracted_graphics,
+    ))
 }
 
 pub(super) fn contribution(
@@ -226,24 +240,24 @@ impl FrameBudget {
 }
 
 fn graphics(
-    world: &World,
     layout: &UiLayout,
     clip_context: &clip::ClipContext,
-) -> Result<Vec<UiGraphicContribution>, WorldError> {
-    let mut graphics = crate::ui::extract_graphics(world, layout)?
+    extracted: Vec<crate::ui::UiGraphic>,
+) -> Vec<UiGraphicContribution> {
+    let mut graphics: Vec<UiGraphicContribution> = extracted
         .into_iter()
         .map(|graphic| {
             let rect = layout
                 .rect(graphic.object)
                 .expect("extracted graphic rectangle");
-            Ok(UiGraphicContribution {
+            UiGraphicContribution {
                 link: None,
                 hierarchy_order: rect.draw_order().2,
                 clip_rect: clip::screen_clip(layout, rect, clip_context),
                 graphic,
-            })
+            }
         })
-        .collect::<Result<Vec<_>, WorldError>>()?;
+        .collect();
     graphics.sort_by_key(|c| {
         (
             c.graphic.sorting_layer,
@@ -251,7 +265,7 @@ fn graphics(
             c.hierarchy_order,
         )
     });
-    Ok(graphics)
+    graphics
 }
 
 pub(super) fn field_clip(

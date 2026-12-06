@@ -2,6 +2,142 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{ComponentDesc, World};
 
+const CHANGE_LOG_LIMIT: usize = 4096;
+
+/// The presentation dependency category affected by an object mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PresentationKind {
+    Hierarchy = 0,
+    Activity = 1,
+    Enabled = 2,
+    Rect = 3,
+    Transform = 4,
+    Render = 5,
+}
+
+/// A set of categories requested from the change ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationKinds(u8);
+
+impl PresentationKinds {
+    pub const ALL: Self = Self((1 << 6) - 1);
+    pub const RENDER: Self = Self(1 << PresentationKind::Render as u8);
+
+    pub const fn from_kind(kind: PresentationKind) -> Self {
+        Self(1 << kind as u8)
+    }
+
+    fn includes(self, kind: PresentationKind) -> bool {
+        self.0 & (1 << kind as u8) != 0
+    }
+}
+
+/// A consumer-owned position in the world change ledger.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentationCursor(pub u64);
+
+/// A changed object or a tombstone for an object that was destroyed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentationChange {
+    pub revision: u64,
+    pub object: crate::ObjectHandle,
+    pub kind: PresentationKind,
+    pub deleted: bool,
+}
+
+/// Incremental changes, or a signal that the consumer must rebuild its cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresentationChanges {
+    Changes {
+        cursor: PresentationCursor,
+        changes: Vec<PresentationChange>,
+    },
+    FullResync {
+        cursor: PresentationCursor,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoggedChange {
+    pub(crate) change: PresentationChange,
+}
+
+pub(crate) type PendingPresentationEvent = (crate::ObjectHandle, PresentationKind, bool);
+pub(crate) type PresentationChangeLog = std::collections::VecDeque<LoggedChange>;
+
+impl World {
+    /// Returns changes newer than `cursor`; consumers commit the returned cursor only on success.
+    pub fn changes_since(
+        &self,
+        cursor: PresentationCursor,
+        kinds: PresentationKinds,
+    ) -> PresentationChanges {
+        let current = PresentationCursor(self.next_presentation_change);
+        if cursor.0 > current.0
+            || self
+                .presentation_change_log
+                .front()
+                .is_some_and(|entry| cursor.0.saturating_add(1) < entry.change.revision)
+        {
+            return PresentationChanges::FullResync { cursor: current };
+        }
+        PresentationChanges::Changes {
+            cursor: current,
+            changes: self
+                .presentation_change_log
+                .iter()
+                .map(|entry| entry.change)
+                .filter(|change| change.revision > cursor.0 && kinds.includes(change.kind))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn note_presentation_event(
+        &mut self,
+        object: crate::ObjectHandle,
+        kind: PresentationKind,
+        deleted: bool,
+    ) {
+        if self.staging.is_some() {
+            self.pending_presentation_events
+                .push((object, kind, deleted));
+        } else {
+            self.publish_presentation_event(object, kind, deleted);
+        }
+    }
+
+    pub(crate) fn publish_staged_presentation_events(&mut self) {
+        let events = std::mem::take(&mut self.pending_presentation_events);
+        for (object, kind, deleted) in events {
+            self.publish_presentation_event(object, kind, deleted);
+        }
+    }
+
+    fn publish_presentation_event(
+        &mut self,
+        object: crate::ObjectHandle,
+        kind: PresentationKind,
+        deleted: bool,
+    ) {
+        self.next_presentation_change = self
+            .next_presentation_change
+            .checked_add(1)
+            .expect("presentation change revision overflow");
+        self.presentation_change_log.push_back(LoggedChange {
+            change: PresentationChange {
+                revision: self.next_presentation_change,
+                object,
+                kind,
+                deleted,
+            },
+        });
+        if self.presentation_change_log.len() > CHANGE_LOG_LIMIT {
+            self.presentation_change_log.pop_front();
+        }
+    }
+}
+
 pub(crate) const HIERARCHY: usize = 0;
 pub(crate) const ACTIVITY: usize = 1;
 pub(crate) const ENABLED: usize = 2;
@@ -27,7 +163,22 @@ pub(crate) fn component_changes(
     if before.and_then(enabled) != after.and_then(enabled) {
         changes |= 1 << ENABLED;
     }
+    if (before.is_some_and(render_component) || after.is_some_and(render_component))
+        && before != after
+    {
+        changes |= 1 << 5;
+    }
     changes
+}
+
+fn render_component(desc: &ComponentDesc) -> bool {
+    matches!(
+        desc,
+        ComponentDesc::MeshRenderer(_)
+            | ComponentDesc::MeshFilter(_)
+            | ComponentDesc::Renderer { .. }
+            | ComponentDesc::MeshInstance(_)
+    )
 }
 
 pub(crate) fn layout_presence(desc: &ComponentDesc) -> u8 {
@@ -66,11 +217,27 @@ fn enabled(desc: &ComponentDesc) -> Option<bool> {
 }
 
 impl World {
-    pub(crate) fn note_presentation_components(&mut self, changes: u8) {
-        for index in ENABLED..REVISION_KINDS {
-            if changes & (1 << index) != 0 {
+    pub(crate) fn note_presentation_components(
+        &mut self,
+        object: crate::ObjectHandle,
+        changes: u8,
+        deleted: bool,
+    ) {
+        for index in ENABLED..=5 {
+            if changes & (1 << index) == 0 {
+                continue;
+            }
+            if index < REVISION_KINDS {
                 self.note_presentation_change(index);
             }
+            let kind = match index {
+                ENABLED => PresentationKind::Enabled,
+                RECT => PresentationKind::Rect,
+                TRANSFORM => PresentationKind::Transform,
+                5 => PresentationKind::Render,
+                _ => continue,
+            };
+            self.note_presentation_event(object, kind, deleted);
         }
     }
 }
@@ -296,5 +463,121 @@ mod tests {
             .unwrap();
         assert!(world.ui_extent(viewport, object).unwrap().is_some());
         assert_eq!(world.presentation_revisions()[RECT], before[RECT] + 1);
+    }
+
+    #[test]
+    fn cursor_reports_render_transform_hierarchy_and_activity_changes() {
+        let mut world = world();
+        let mut cursor = PresentationCursor::default();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let mesh = world
+            .add_component(
+                object,
+                ComponentDesc::MeshFilter(crate::MeshFilter {
+                    mesh: 1,
+                    drawn_mesh: 2,
+                }),
+            )
+            .unwrap();
+        world
+            .set_component(
+                mesh,
+                ComponentDesc::MeshFilter(crate::MeshFilter {
+                    mesh: 3,
+                    drawn_mesh: 4,
+                }),
+            )
+            .unwrap();
+        world.set_layer(object, 2).unwrap();
+        world.set_active(object, false).unwrap();
+
+        let PresentationChanges::Changes {
+            cursor: next,
+            changes,
+        } = world.changes_since(cursor, PresentationKinds::ALL)
+        else {
+            panic!("new cursor unexpectedly requires a full resync");
+        };
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Render)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Transform)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Hierarchy)
+        );
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.kind == PresentationKind::Activity)
+        );
+        assert_eq!(
+            world.changes_since(cursor, PresentationKinds::ALL),
+            PresentationChanges::Changes {
+                cursor: next,
+                changes: changes.clone()
+            }
+        );
+        cursor = next;
+        world.remove_component(mesh).unwrap();
+        let PresentationChanges::Changes {
+            cursor: next,
+            changes,
+        } = world.changes_since(cursor, PresentationKinds::RENDER)
+        else {
+            panic!("component removal unexpectedly requires a full resync");
+        };
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.deleted && change.kind == PresentationKind::Render)
+        );
+        assert!(next.0 > cursor.0);
+        world.destroy_object(object).unwrap();
+        let changes = world.changes_since(next, PresentationKinds::ALL);
+        assert!(
+            matches!(changes, PresentationChanges::Changes { changes, .. }
+            if changes.iter().any(|change| change.deleted && change.object == object))
+        );
+    }
+
+    #[test]
+    fn cursor_ignores_rolled_back_changes_and_resyncs_when_history_is_bounded() {
+        let mut world = world();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let cursor = PresentationCursor(world.next_presentation_change);
+        world.stage_for_test();
+        world
+            .set_local_transform(
+                object,
+                LocalTransform {
+                    translation: Vec3::X,
+                    ..LocalTransform::default()
+                },
+            )
+            .unwrap();
+        world.roll_back_for_test();
+        assert_eq!(
+            world.changes_since(cursor, PresentationKinds::ALL),
+            PresentationChanges::Changes {
+                cursor,
+                changes: Vec::new()
+            }
+        );
+
+        for index in 0..=CHANGE_LOG_LIMIT + 1 {
+            world.set_layer(object, (index % 2) as u8).unwrap();
+        }
+        assert!(matches!(
+            world.changes_since(cursor, PresentationKinds::ALL),
+            PresentationChanges::FullResync { .. }
+        ));
     }
 }

@@ -28,8 +28,18 @@ impl World {
         self.relink_child(object, previous, parent);
         if previous != parent {
             self.note_presentation_change(HIERARCHY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Hierarchy,
+                false,
+            );
             if previous_active != Some(self.active_in_hierarchy(object)?) {
                 self.note_presentation_change(ACTIVITY);
+                self.note_presentation_event(
+                    object,
+                    crate::presentation_revisions::PresentationKind::Activity,
+                    false,
+                );
             }
         }
         self.note_drawables_changed();
@@ -154,6 +164,11 @@ impl World {
             .active = active;
         if changed {
             self.note_presentation_change(ACTIVITY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Activity,
+                false,
+            );
         }
         self.note_drawables_changed();
         self.record_change(crate::journal::Change::Properties(object));

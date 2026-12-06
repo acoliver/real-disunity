@@ -5,15 +5,20 @@ namespace Disunity.Hosting;
 
 public static partial class DisunityHost
 {
-    private static readonly ComponentTable<Component> NativeComponents = new();
+    // The original world scan visited owners in creation order and cameras on an owner in attachment order.
+    private static readonly ComponentTable<Component> NativeComponents = new(
+        value => value is Camera,
+        (a, b) => b.gameObject.GetInstanceID().CompareTo(a.gameObject.GetInstanceID()));
+
+    internal static IReadOnlyList<Component> Cameras => NativeComponents.Roster;
 
     /// <summary>The live native components that are a <typeparamref name="TKind"/>, in the order they were built, found without
     /// visiting the world's other objects. Scripts are not native components, so a script class is not a kind.</summary>
     internal static IEnumerable<TKind> NativeComponentsOf<TKind>() where TKind : Component =>
         NativeComponents.OfKind<TKind>().Where(value => !value.gameObject.IsDestroyed && value.Life < ComponentLife.Hidden);
 
-    /// <summary>The scripts of the world that were not destroyed, active or not.</summary>
-    internal static IEnumerable<MonoBehaviour> LiveScripts() => Scripts.Values.Where(script => !script.Destroyed);
+    internal const string RenderObjectMessage = "OnRenderObject";
+    internal static IReadOnlyList<MonoBehaviour> RenderObjectReceivers => Scripts.Roster;
 
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> joins or leaves the native components.</summary>
     internal static int NativeComponentVersion<TKind>() where TKind : Component => NativeComponents.VersionOfKind<TKind>();

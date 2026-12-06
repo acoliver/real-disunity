@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use crate::packet::{PipelineRequest, TargetSignature};
 use crate::primitive::Primitive;
-use crate::state::RenderState;
+use crate::state::{ColorState, RenderState};
 
 /// A hash of everything a pipeline is built from, so equal inputs share one pipeline.
 ///
@@ -105,6 +105,7 @@ impl RequestKeys {
 /// Everything a pipeline request's key covers beyond its program.
 struct RequestShape {
     state: RenderState,
+    colors: Vec<ColorState>,
     signature: TargetSignature,
     layouts: Vec<(u64, wgpu::VertexStepMode, Vec<wgpu::VertexAttribute>)>,
     primitive: Primitive,
@@ -114,6 +115,7 @@ impl RequestShape {
     fn of(request: &PipelineRequest<'_>) -> Self {
         Self {
             state: request.state.clone(),
+            colors: request.colors.to_vec(),
             signature: request.signature,
             layouts: request
                 .layouts
@@ -126,6 +128,7 @@ impl RequestShape {
 
     fn matches(&self, request: &PipelineRequest<'_>) -> bool {
         self.state == *request.state
+            && self.colors == request.colors
             && self.signature == request.signature
             && self.primitive == request.primitive
             && self.layouts.len() == request.layouts.len()

@@ -414,12 +414,22 @@ if (args is ["player-scene-sprites", var nativeLibrary])
     PlayerSceneSpriteTests.Run();
     return;
 }
-if (args.Length != 1 && args is not [_, "brg-split-visibility"])
+if (args.Length != 1 && args is not [_, "brg-split-visibility" or "camera-registry" or "render-object-roster"])
     throw new ArgumentException("explicit native library path required");
 DisunityHost.ConfigureNativeLibrary(args[0]);
 if (args is [_, "brg-split-visibility"])
 {
     BatchRendererGroupDrawTests.Run();
+    return;
+}
+if (args is [_, "camera-registry"])
+{
+    CameraRegistryTests.Run();
+    return;
+}
+if (args is [_, "render-object-roster"])
+{
+    RenderObjectCallbackTests.Run();
     return;
 }
 AbiRevisionTests.RunAgainstNative();
@@ -605,6 +615,7 @@ ScriptExceptionTests.Run();
 CameraProjectionTests.Run();
 CameraClampTests.Run();
 CameraSceneTests.Run();
+CameraRegistryTests.Run();
 PlayerCameraPlanTests.Run();
 LightTests.Run();
 DrivenTrackerTests.Run();

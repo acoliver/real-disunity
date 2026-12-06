@@ -7,6 +7,7 @@ using Unity.IO.LowLevel.Unsafe;
 /// <summary>The cubemap, legacy keyword, read handle and VFX settings types a render pipeline package needs to load.</summary>
 internal static class PipelineTypeTests
 {
+    [ManagedTest("PipelineTypeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 118)]
     public static void Run()
     {
         CubemapHoldsASizeAndAFormat();

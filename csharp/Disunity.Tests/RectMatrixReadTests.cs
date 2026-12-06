@@ -3,6 +3,7 @@ using UnityEngine;
 
 internal static class RectMatrixReadTests
 {
+    [ManagedTest("RectMatrixReadTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 24)]
     internal static void Run()
     {
         DisunityHost.LoadWorld();
@@ -18,15 +19,15 @@ internal static class RectMatrixReadTests
             var leaf = new GameObject().transform;
             leaf.SetParent(child, false);
             leaf.localPosition = new(1, 2, 3);
-            AssertPose(leaf, new(106, 78, 3), new(2, 3, 1));
+            AssertPose(leaf, new(106, 78, 3), new(2, 3, 1), 3);
             root.sizeDelta = new(200, 40);
             root.localScale = new(4, 2, 1);
-            AssertPose(leaf, new(412, 52, 3), new(4, 2, 1));
+            AssertPose(leaf, new(412, 52, 3), new(4, 2, 1), 0);
         }
         finally { DisunityHost.UnloadWorld(); }
     }
 
-    private static void AssertPose(Transform leaf, Vector3 position, Vector3 scale)
+    private static void AssertPose(Transform leaf, Vector3 position, Vector3 scale, int expectedParentReads)
     {
 #if DEBUG
         int parents = 0;
@@ -45,7 +46,7 @@ internal static class RectMatrixReadTests
         }
 #if DEBUG
         Console.WriteLine($"Parent queries for a matrix and lossy scale: {parents}");
-        Expect.Equal(6, parents, "a matrix or scale read queries each of the three links only once");
+        Expect.Equal(expectedParentReads, parents, "matrix and scale share the parent queries until hierarchy changes");
 #endif
     }
 }

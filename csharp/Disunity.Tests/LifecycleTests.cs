@@ -175,6 +175,8 @@ internal static class LifecycleTests
         Console.WriteLine("PASS: removal before startup never runs tick callbacks; destruction notifications run once");
     }
 
+    [ManagedTest("LifecycleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 4)]
+
     public static void Run(string nativePath)
     {
         DisunityHost.ConfigureNativeLibrary(nativePath);

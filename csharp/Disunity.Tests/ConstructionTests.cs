@@ -41,6 +41,8 @@ internal static class ConstructionTests
         Recorder.Log.Clear();
     }
 
+    [ManagedTest("ConstructionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 8)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

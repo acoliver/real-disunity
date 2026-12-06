@@ -101,7 +101,7 @@ impl World {
         desc: &ComponentDesc,
     ) -> Result<Vec<FollowShift>, WorldError> {
         let (ComponentDesc::Transform(new), Some(snapshot)) =
-            (desc, self.components.get(component.0))
+            (desc, self.component_store().get(component.0))
         else {
             return Ok(Vec::new());
         };

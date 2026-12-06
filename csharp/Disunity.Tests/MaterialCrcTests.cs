@@ -5,6 +5,7 @@ using UnityEngine;
 /// <summary>Material.ComputeCRC: a CRC-32 over the shader name, queue, keywords, override tags and every set property.</summary>
 internal static class MaterialCrcTests
 {
+    [ManagedTest("MaterialCrcTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 162)]
     public static void Run()
     {
         TheCrcMatchesTheStandardCheckValue();

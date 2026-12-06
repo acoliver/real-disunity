@@ -46,10 +46,10 @@ impl World {
         let components: Vec<_> = self
             .owned_components(&source)
             .into_iter()
-            .filter_map(|handle| self.components.get(handle.0).cloned())
+            .filter_map(|handle| self.component_store().get(handle.0).cloned())
             .collect();
         self.objects.check_additional(source.len())?;
-        self.components.check_additional(components.len())?;
+        self.component_store().check_additional(components.len())?;
         let construction = self.begin_construction()?;
         let result = self.clone_into(construction, template, parent, &source, &components);
         if result.is_err() {

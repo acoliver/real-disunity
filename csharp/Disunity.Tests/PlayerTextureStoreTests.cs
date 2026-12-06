@@ -7,6 +7,7 @@ using UnityEngine.TextCore.LowLevel;
 /// <summary>A texture's bytes reach the host when it takes a renderer identity and again on Apply.</summary>
 internal static class PlayerTextureStoreTests
 {
+    [ManagedTest("PlayerTextureStoreTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 34)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

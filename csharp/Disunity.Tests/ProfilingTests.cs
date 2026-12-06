@@ -7,6 +7,7 @@ using UnityEngine;
 /// <summary>Profiler markers, categories, recorders and the memory snapshot metadata.</summary>
 internal static class ProfilingTests
 {
+    [ManagedTest("ProfilingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 163)]
     public static void Run()
     {
         Markers();

@@ -17,6 +17,16 @@ The world increments the stripe for the retired object's slot after removing it.
 Component-only retirement leaves object stripes unchanged.
 A host that destroys the whole world invalidates all stripes.
 
+`World::presentation_revisions` reports five world-local revision counters in Hierarchy, Activity, Enabled, `RectTransform`, and Transform order.
+Object creation, reparenting, layer changes and retirement advance Hierarchy.
+Active flag and hierarchy visibility changes advance Activity.
+Enabled flag changes and addition or retirement of enableable components advance Enabled.
+Rectangle inputs and camera and canvas changes that affect layout advance `RectTransform`.
+Local transform changes advance Transform.
+An edit transaction publishes its affected categories on commit; rollback leaves every counter unchanged.
+A host can attach a process-lifetime `PresentationRevisions` observer, which mirrors changes with atomic release stores and invalidates all categories on attachment.
+These counters support invalidation; they do not enumerate changed handles.
+
 `track_changes` turns on an opt-in change journal; it is off by default and costs one flag test per mutation while off. `drain_changes` returns the coalesced `WorldChanges` since the previous drain, in object handle order, and starts a new interval. It reports created objects, destroyed objects (when storage retires, which matches when a handle becomes stale), local transform changes, parent changes, name, tag, layer and active changes, and component additions, removals and changes by `ComponentKind`. An object created and destroyed within one interval reports nothing, repeated changes report once, and a destroyed object reports only its destruction. Changes made before `track_changes` are never reported.
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
@@ -207,6 +217,7 @@ A counter gives each set its validity. `set_active`, a parent or layer change an
 Editing a component advances it only when what the component contributes to drawing changes: a renderer's enabled, forced-off or kind setting, or a filter gaining or losing its drawn mesh. A new material, property block or mesh id keeps the set.
 
 `GraphicsSnapshot::take` lists the renderers the sets name, each once, and gives each camera render and each cull its set as indices into `renderers` (`renderer_sets`, `record_sets`, `record_renderers`).
+The world retains derived snapshot sections between takes and invalidates them from presentation revisions, captured handles and graphics resource generations. A take still drains work, record indices and retired textures; the returned snapshot owns its data. In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.
 The world makes a set for every cull and for every camera render whose camera it can read; a record with none draws nothing.
@@ -228,3 +239,12 @@ For UI hit testing, a `CanvasRenderer` on an active rectangle under enabled canv
 The world keeps one global shader state (`global_shader_state`) and one list of offscreen work for each frame. A direct write (`set_global_property`, `set_global_keyword`) changes the state at once, so reads see it. A host replays the frame's work in order, so a draw would see only the last value of a global that a script changed between two records. The world therefore keeps the names written directly since the previous record. When any record is appended (`record_offscreen`, a readback or renderer list request, or a command), the world first appends an `OffscreenWork::SetGlobal` for each noted value and an `OffscreenWork::SetGlobalKeyword` for each noted keyword, holding the state's value at that point; several writes to one name between two records give one record with the last value. A name set as two kinds, such as a float and a vector, is two values. A record refused for any reason leaves the noted names for the next one. `take_offscreen` appends the names written after the last record in the same way, so every write of a take is a record, and it returns, with the work and the material copies, the global state the records replay from: the state as it was before the take's first write, which the world copies when that write happens (`None` when the take wrote nothing and the state itself is the start; `GraphicsSnapshot::global` holds whichever applies). A draw before the first write of a name in the take therefore reads what the previous take left, and a draw before a trailing write reads the value it was recorded with. A take with no record has nothing to order its writes with: it drops them and the next take starts from the state that holds them, and a new frame (`begin_frame`) drops the work nobody took and the copy with it. The managed engine sets the globals of an executed command buffer with these direct writes, so they outlive the buffer and the take that ran it. The one global the ABI records instead of writing is a texture set to a temporary render texture, which has no identity beyond its take (`disunity_offscreen_set_global_texture`); that `OffscreenWork::SetGlobal` is not folded into the state and is gone when the work is taken.
 
 One limit remains. A `clear_global_properties` removes values from the state, and the work list has no record that removes one, so a cleared name is not ordered: the world removes it from the take's starting copy as well, and a host reads its absence from the first record of the take on.
+
+## Mesh presentation extraction
+
+`presentation::mesh_objects::extract_mesh_objects` and `presentation::frame::extract_frame` share a mesh cache owned by the world.
+The returned meshes are in renderer component slot order, including when a renderer reuses a retired slot.
+The cache consumes committed presentation changes, expanding transform, hierarchy, activity and rectangle changes to descendants and refreshing skins whose root bone moved or retired.
+Changing the effective screen camera mask or the colour, main texture, or liveness of a material rebuilds the mesh list, as does a cursor older than the change history.
+Extraction during staging or while physics interpolation poses exist reads fresh entries without advancing the committed cache.
+The `verify-mesh-extraction` feature compares the cached entries with a fresh traversal in debug test builds.

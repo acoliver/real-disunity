@@ -75,7 +75,7 @@ pub struct GlobalLighting {
 impl GlobalLighting {
     pub fn from_world(world: &World) -> Result<Self, WorldError> {
         let mut result = Self::default();
-        for (_, c) in world.components.iter(world.identity) {
+        for (_, c) in world.component_store().iter(world.identity) {
             if world.lifetime.components.contains(&c.handle) || world.is_unpublished(c.object) {
                 continue;
             }

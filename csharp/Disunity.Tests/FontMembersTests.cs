@@ -8,6 +8,7 @@ using UnityEngine;
 /// </summary>
 internal static class FontMembersTests
 {
+    [ManagedTest("FontMembersTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 92)]
     public static void Run()
     {
         var plain = new Font("Serif", SyntheticFont.Bytes());

@@ -25,6 +25,8 @@ internal static class UnityEventTests
         public void Measure(double value) => Calls.Add($"double {value}");
     }
 
+    [ManagedTest("UnityEventTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 74)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

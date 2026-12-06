@@ -35,6 +35,8 @@ public static partial class DisunityHost
         finally
         {
             component.Life = ComponentLife.Hidden;
+            if (component is MonoBehaviour script) Scripts.HideFromRoster(script);
+            NativeComponents.HideFromRoster(component);
             ImmediateDestructions++;
         }
     }
@@ -56,6 +58,8 @@ public static partial class DisunityHost
             {
                 RemovePendingCommands(value.RawHandle);
                 value.MarkDestroyed();
+                Scripts.HideOwnerFromRoster(value);
+                NativeComponents.HideOwnerFromRoster(value);
             }
             ImmediateDestructions++;
         }

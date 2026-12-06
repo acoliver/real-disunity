@@ -144,6 +144,8 @@ impl BackBuffer {
         encoder: &mut gpu::CommandEncoder,
         filter: UiBlur,
     ) -> &gpu::BindGroup {
+        #[cfg(test)]
+        super::pass_counts::blur();
         let reduced = &self.reduced[&divisor(filter)];
         let [horizontal, vertical] = &self.strides[&filter.radius_px.to_bits()];
         fullscreen(
@@ -328,6 +330,8 @@ fn fullscreen(
     pipeline: &gpu::RenderPipeline,
     groups: &[&gpu::BindGroup],
 ) {
+    #[cfg(test)]
+    super::pass_counts::filter();
     let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
         label: Some("UI back-buffer filter"),
         color_attachments: &[Some(gpu::RenderPassColorAttachment {

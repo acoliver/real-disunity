@@ -104,31 +104,17 @@ internal static unsafe class GlobalArrayTests
     private static void Settle() => CommandWireReader.Take();
 
     /// <summary>The native snapshot of the frame, which also drains the frame's work.</summary>
-    internal static byte[] Snapshot()
-    {
-        var world = DisunityHost.WorldHandle;
-        uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, null, 0, &length));
-        var bytes = new byte[length];
-        fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, pointer, length, &length));
-        return bytes;
-    }
+    internal static byte[] Snapshot() => CommandWireReader.Snapshot(DisunityHost.WorldHandle);
 
-    internal static int Count(byte[] haystack, byte[] needle)
-    {
-        var count = 0;
-        for (var at = 0; at + needle.Length <= haystack.Length; at++)
-            if (haystack.AsSpan(at, needle.Length).SequenceEqual(needle)) count++;
-        return count;
-    }
+    internal static int Count(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "GLOB", needle);
 
-    /// <summary>Whether the first place the entry sits in the snapshot is its ordered work, which puts the work and property tags
-    /// before it. The work list starts the snapshot body, ahead of the global state that holds the entry too.</summary>
-    private static bool InWork(byte[] snapshot, byte[] entry, byte propertyTag)
+    private static int CountWork(byte[] frame, byte[] needle) => CommandWireReader.Count(frame, "WORK", needle);
+
+    private static bool InWork(byte[] frame, byte[] entry, byte propertyTag)
     {
-        var at = snapshot.AsSpan().IndexOf(entry);
-        return at >= 2 && snapshot[at - 2] == 6 && snapshot[at - 1] == propertyTag;
+        var work = CommandWireReader.SectionBytes(frame, "WORK");
+        var at = work.AsSpan().IndexOf(entry);
+        return at >= 2 && work[at - 2] == 6 && work[at - 1] == propertyTag;
     }
 
     private static void StaticArraysReachTheWorldInElementOrder()
@@ -139,11 +125,11 @@ internal static unsafe class GlobalArrayTests
         Shader.SetGlobalMatrixArray("_GaMat", matrices);
         Trigger();
         var snapshot = Snapshot();
-        Ensure(Count(snapshot, VectorEntry("_GaVec", vectors)) == 1, "the vectors reach the world once, in element order, as ordered work: the replay starts from the state before the write");
-        Ensure(Count(snapshot, MatrixEntry("_GaMat", matrices)) == 1, "the matrices reach the world once, column by column, as ordered work");
+        Ensure(CountWork(snapshot, VectorEntry("_GaVec", vectors)) == 1, "the vectors reach the world once, in element order, as ordered work: the replay starts from the state before the write");
+        Ensure(CountWork(snapshot, MatrixEntry("_GaMat", matrices)) == 1, "the matrices reach the world once, column by column, as ordered work");
         Ensure(InWork(snapshot, VectorEntry("_GaVec", vectors), 5) && InWork(snapshot, MatrixEntry("_GaMat", matrices), 6), "a static setter's value is ordered ahead of the next record");
         var rowMajor = Entry("_GaMat", matrices.Select(m => Enumerable.Range(0, 16).Select(i => m[i / 4, i % 4]).ToArray()));
-        Ensure(Count(snapshot, rowMajor) == 0, "the transposed order is not what the world holds");
+        Ensure(CountWork(snapshot, rowMajor) == 0 && Count(snapshot, rowMajor) == 0, "the transposed order is not what the world holds");
         Ensure(Shader.GetGlobalVectorArray("_GaVec")!.SequenceEqual(vectors) && Shader.GetGlobalMatrixArray("_GaMat")!.SequenceEqual(matrices), "the arrays read back");
 
         var replacement = Vectors(1, 50f);
@@ -271,7 +257,8 @@ internal static unsafe class GlobalArrayTests
         CommandWireReader.AppendMarker();
         var snapshot = Snapshot();
         Ensure(InWork(snapshot, VectorEntry("_GaCbVec", vectors), 5) && InWork(snapshot, MatrixEntry("_GaCbMat", matrices), 6), "the ordered records are work");
-        Ensure(Count(snapshot, VectorEntry("_GaCbVec", vectors)) == 2, "the world's global state holds the array and the ordered work sets it again in front of the marker");
+        Ensure(Count(snapshot, VectorEntry("_GaCbVec", vectors)) == 1 && CountWork(snapshot, VectorEntry("_GaCbVec", vectors)) == 1,
+            "the global state and ordered work each hold the array once");
         buffer.Release();
     }
 
@@ -553,7 +540,8 @@ internal static unsafe class GlobalArrayTests
                 $"the world's lists are full: {existing.VectorCount} existing + {filledVectors} new vectors and {existing.MatrixCount} existing + {filledMatrices} new matrices, each of {MaxNativeNames}");
             var full = NativeArrays(held);
             Ensure(full.VectorCount == MaxNativeNames && full.MatrixCount == MaxNativeNames, $"the snapshot holds {full.VectorCount} vector and {full.MatrixCount} matrix names, each of {MaxNativeNames}");
-            Ensure(Count(full.Bytes, Encoding.UTF8.GetBytes(FillerName(matrices: false, filledVectors))) == 0 && Count(full.Bytes, Encoding.UTF8.GetBytes(FillerName(matrices: true, filledMatrices))) == 0,
+            Ensure(full.Bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(FillerName(matrices: false, filledVectors))) < 0
+                && full.Bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes(FillerName(matrices: true, filledMatrices))) < 0,
                 "the name the full list refused is not in the world");
             RefusedArraysPastTheLimitLeaveTheSentinels(held, full);
             Ensure(Shader.GetGlobalVectorArray("_GaOverVec") == null && Shader.GetGlobalMatrixArray("_GaOverMat") == null, "a refused array is not stored");

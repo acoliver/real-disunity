@@ -3,6 +3,13 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using Disunity.Hosting;
 
+if (args is ["graphics-snapshot-sections"])
+{
+    GraphicsSnapshotSectionTests.Run();
+    GraphicsSnapshotWorkTests.Run();
+    return;
+}
+
 var assembly = typeof(DisunityHost).Assembly;
 Type AbiType(string name) => assembly.GetType($"Disunity.Native.{name}", throwOnError: true)!;
 var bindings = AbiType("NativeBindings");

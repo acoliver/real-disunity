@@ -108,12 +108,12 @@ def scope_of_changes(changes: list[Change]) -> tuple[str, str]:
     return "csharp", f"{len(changes)} change(s) under csharp/ or in Markdown only"
 
 
-def git_raw_diff(base: str, head: str) -> str:
+def git_raw_diff(base: str, head: str, root: Path | None = None) -> str:
     command = [
         "git", "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-color",
         "--ignore-submodules=none", base, head,
     ]
-    result = subprocess.run(command, capture_output=True, check=True)
+    result = subprocess.run(command, cwd=root, capture_output=True, check=True)
     return result.stdout.decode("utf-8", errors="surrogateescape")
 
 
@@ -217,14 +217,118 @@ def extract_links(lines: list[str]) -> list[tuple[int, str]]:
     return [(number, target) for number, target in links if target]
 
 
-class LinkChecker:
-    def __init__(self, root: Path):
+class GitTree:
+    def __init__(self, root: Path, tree: str):
         self.root = root
-        self.anchors: dict[Path, set[str]] = {}
+        self.files: dict[str, tuple[str, str]] = {}
+        output = subprocess.run(
+            ["git", "ls-tree", "-r", "-z", "--full-tree", tree],
+            cwd=root, capture_output=True, check=True,
+        ).stdout
+        for record in output.split(b"\0"):
+            if not record:
+                continue
+            metadata, raw_path = record.split(b"\t", 1)
+            mode, _kind, oid = metadata.decode("ascii").split()
+            path = raw_path.decode("utf-8", errors="surrogateescape")
+            self.files[path] = (mode, oid)
 
-    def anchors_of(self, path: Path) -> set[str]:
+    def _resolve_path(self, path: str, visited: set[str] | None = None) -> str | None:
+        path = posixpath.normpath(path)
+        if path == ".." or path.startswith("../") or path.startswith("/"):
+            return None
+        pending = path.split("/") if path != "." else []
+        resolved: list[str] = []
+        followed = 0
+        while pending:
+            part = pending.pop(0)
+            if part in ("", "."):
+                continue
+            if part == "..":
+                current = "/".join(resolved)
+                if current and not self._is_directory(current):
+                    return None
+                if resolved:
+                    resolved.pop()
+                continue
+            name = "/".join((*resolved, part))
+            entry = self.files.get(name)
+            if entry and entry[0] == "120000":
+                followed += 1
+                if followed > 40:
+                    return None
+                target = self.read_blob(entry[1]).decode("utf-8", errors="surrogateescape")
+                if target.startswith("/"):
+                    return None
+                pending = target.split("/") + pending
+                continue
+            if pending and entry and not self._is_directory(name):
+                return None
+            if pending and not entry and not self._has_descendant(name):
+                return None
+            resolved.append(part)
+        return "/".join(resolved) or "."
+
+    def _is_directory(self, path: str) -> bool:
+        return self._has_descendant(path)
+
+    def _has_descendant(self, path: str) -> bool:
+        prefix = path.rstrip("/") + "/"
+        return any(name.startswith(prefix) for name in self.files)
+
+    def exists(self, path: str) -> bool:
+        resolved = self._resolve_path(path)
+        if resolved is None:
+            return False
+        if resolved == ".":
+            return True
+        return resolved in self.files or any(name.startswith(resolved.rstrip("/") + "/") for name in self.files)
+
+    def file_entry(self, path: str) -> tuple[str, str] | None:
+        resolved = self._resolve_path(path)
+        if resolved is None:
+            return None
+        entry = self.files.get(resolved)
+        if entry and entry[0] in ("100644", "100755"):
+            return entry
+        return None
+
+    def is_file(self, path: str) -> bool:
+        return self.file_entry(path) is not None
+
+    def read_blob(self, oid: str) -> bytes:
+        result = subprocess.run(
+            ["git", "cat-file", "blob", oid], cwd=self.root, capture_output=True, check=True
+        )
+        return result.stdout
+
+    def read_text(self, path: str) -> str:
+        entry = self.file_entry(path)
+        if entry is None:
+            raise ValueError(f"not a tracked file: {path}")
+        return self.read_blob(entry[1]).decode("utf-8", errors="replace")
+
+
+class LinkChecker:
+    def __init__(self, root: Path, tree: GitTree | None = None):
+        self.root = root
+        self.tree = tree
+        self.anchors: dict[str, set[str]] = {}
+
+    def exists(self, path: str) -> bool:
+        return self.tree.exists(path) if self.tree else (self.root / path).exists()
+
+    def is_file(self, path: str) -> bool:
+        return self.tree.is_file(path) if self.tree else (self.root / path).is_file()
+
+    def read_text(self, path: str) -> str:
+        if self.tree:
+            return self.tree.read_text(path)
+        return (self.root / path).read_text(encoding="utf-8", errors="replace")
+
+    def anchors_of(self, path: str) -> set[str]:
         if path not in self.anchors:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = self.read_text(path)
             self.anchors[path] = heading_slugs(text.splitlines()) | html_anchors(text)
         return self.anchors[path]
 
@@ -254,16 +358,15 @@ class LinkChecker:
         if resolved is None or isinstance(resolved, str):
             return resolved
         path, fragment = resolved
-        local = self.root / path
-        if not local.exists():
+        if not self.exists(path):
             return f"missing target {path}"
-        if fragment and local.is_file() and path.endswith(".md"):
-            if fragment.lower() not in self.anchors_of(local):
+        if fragment and self.is_file(path) and path.endswith(".md"):
+            if fragment.lower() not in self.anchors_of(path):
                 return f"no heading or anchor #{fragment} in {path}"
         return None
 
     def check_file(self, source: str) -> list[str]:
-        text = (self.root / source).read_text(encoding="utf-8", errors="replace")
+        text = self.read_text(source)
         failures = []
         for number, target in extract_links(text.splitlines()):
             problem = self.check_link(source, target)
@@ -272,8 +375,8 @@ class LinkChecker:
         return failures
 
 
-def check_docs(root: Path, changes: list[Change]) -> list[str]:
-    checker = LinkChecker(root)
+def check_docs(root: Path, changes: list[Change], tree: GitTree | None = None) -> list[str]:
+    checker = LinkChecker(root, tree)
     failures = []
     for change in changes:
         if change.status in ("A", "M") and is_markdown_path(change.path):
@@ -281,9 +384,26 @@ def check_docs(root: Path, changes: list[Change]) -> list[str]:
     return failures
 
 
+def commit_id(root: Path, revision: str) -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
+        cwd=root, capture_output=True, check=True,
+    )
+    return result.stdout.decode("ascii").strip()
+
+
 def command_check_docs(args: argparse.Namespace) -> int:
-    changes = parse_raw(git_raw_diff(args.base, args.head))
-    failures = check_docs(Path(args.root), changes)
+    root = Path(args.root).resolve()
+    try:
+        base = commit_id(root, args.base)
+        head = commit_id(root, args.head)
+        changes = parse_raw(git_raw_diff(base, head, root))
+        tree = GitTree(root, f"{head}^{{tree}}")
+        failures = check_docs(root, changes, tree)
+    except (OSError, ParseError, subprocess.CalledProcessError, ValueError) as error:
+        detail = error.stderr.decode("utf-8", errors="replace").strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+        print(f"check-docs: cannot inspect committed tree: {detail}", file=sys.stderr)
+        return 2
     for failure in failures:
         print(failure)
     if failures:

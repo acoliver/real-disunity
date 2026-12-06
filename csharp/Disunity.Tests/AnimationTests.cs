@@ -22,7 +22,7 @@ internal static class AnimationTests
         Console.WriteLine("PASS: Animators attach, state hashes match Unity, and clips, overrides, masks and state structs behave as data");
     }
 
-    private static List<string> Warnings(Action action)
+    internal static List<string> Warnings(Action action)
     {
         var seen = new List<string>();
         void Collect(string condition, string stackTrace, LogType type)

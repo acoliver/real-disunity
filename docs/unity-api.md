@@ -810,11 +810,14 @@ Each batch draw carries its split visibility mask and flags along with its layer
   Fixed selects the next key, and PerceptualBlend uses Oklab, regardless of `colorSpace`.
 - `Animator`, `RuntimeAnimatorController`, `AnimatorOverrideController`, `Avatar`, `AvatarMask`, `Motion`, `StateMachineBehaviour`: The engine plays no animation.
   `AddComponent<Animator>` attaches an animator whose `enabled` flag lives in the world and whose other settings and `runtimeAnimatorController` are managed state, kept by `Instantiate`.
-  Every animator, attached or made with `new`, has no layers, parameters or states: `layerCount` and `parameterCount` are 0, state, clip and transition queries return empty or default values, and `SetFloat`, `SetBool`, `SetTrigger`, `Play` and the other commands are ignored with a warning while `logWarnings` is set.
+  Layer, state, current clip and transition queries return empty or default values, and state commands such as `Play` are ignored with a warning while `logWarnings` is set.
+  `parameters` and `GetParameter` return copies of the controller's parameter definitions, in controller order.
+  Each animator initializes its own Float, Int, Bool and Trigger values from the controller's defaults when the controller changes.
+  Getters and setters for Float, Int and Bool and the trigger set and reset commands accept names or signed hash IDs. A missing or mismatched parameter is ignored and logs a warning while `logWarnings` is set. The damped `SetFloat` overloads remain unsupported.
   `StringToHash` and the plain settings (`speed`, `cullingMode`, `updateMode`, `applyRootMotion` and the like) work.
   `Update`, `Rebind`, `StartPlayback`, `StartRecording`, `MatchTarget`, the IK members (`SetIKPosition`, `SetLookAtWeight` and the rest) and `SetBoneLocalRotation` throw `NotSupportedException`.
-  A player's resource plan builds its animators with their planned settings and controller, and controllers with the clips they list (`animationClips`); states, parameters and transitions are not built (the engine's choice, until something plays clips).
-  `AnimatorOverrideController` stores clip overrides on the clips its base controller lists; a planned override with no replacement keeps the original clip.
+  A player's resource plan builds its animators with their planned settings and controller, and controllers with their clips (`animationClips`) and parameter definitions.
+  `AnimatorOverrideController` inherits its base controller's parameter definitions and stores overrides for its clips. A planned override with no replacement keeps the original clip.
   Avatars are not planned as assets, so a planned animator's `avatar` is null; the importer reads the avatar of an animator to build the bones of the skinned renderers below it that name none (see `docs/unity-projects.md`).
   `StateMachineBehaviour` messages are never sent.
   No avatar exists, so `Avatar.isValid` is false.

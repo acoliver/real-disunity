@@ -15,6 +15,7 @@ internal static class PlayerAnimatorTests
             AnimatorsThatNameOneControllerShareIt();
             AnAnimatorWithoutAControllerHasNone();
             ClonesKeepTheControllerAndTheEnabledState();
+            ParameterChecks();
         });
     }
 
@@ -59,20 +60,34 @@ internal static class PlayerAnimatorTests
                 ["type"] = "AnimatorOverrideController", ["name"] = "Nets Animator", ["base_controller"] = 1,
                 ["overrides"] = new JsonArray(Pair(2, 3), Pair(4, null)),
             },
-            new JsonObject { ["type"] = "AnimatorController", ["name"] = "Base", ["clips"] = new JsonArray(2, 4) },
+            ControllerPlan("Base", new JsonArray(2, 4), Parameters(-7)),
             new JsonObject { ["type"] = "AnimationClip", ["name"] = "Walk" },
             new JsonObject { ["type"] = "AnimationClip", ["name"] = "WalkNets" },
             new JsonObject { ["type"] = "AnimationClip", ["name"] = "Idle" },
             new JsonObject { ["type"] = "Prefab", ["name"] = "Unit", ["plan"] = "unit.json" },
             new JsonObject { ["type"] = "Prefab", ["name"] = "Twin", ["plan"] = "twin.json" },
             new JsonObject { ["type"] = "Prefab", ["name"] = "Bare", ["plan"] = "bare.json" },
-            new JsonObject { ["type"] = "AnimatorController", ["name"] = "Gappy", ["clips"] = new JsonArray(2, null, 4) },
+            ControllerPlan("Gappy", new JsonArray(2, null, 4), Parameters(21)),
         };
         string[] paths = ["controllers/nets", "controllers/base", "clips/walk", "clips/walknets", "clips/idle", "prefabs/unit", "prefabs/twin", "prefabs/bare", "controllers/gappy"];
         string[] classes = ["AnimatorOverrideController", "AnimatorController", "AnimationClip", "AnimationClip", "AnimationClip", "GameObject", "GameObject", "GameObject", "AnimatorController"];
         var entries = new JsonArray(paths.Select((path, i) => (JsonNode)new JsonObject { ["path"] = path, ["class"] = classes[i], ["asset"] = i }).ToArray());
         return PlanHarness.WriteJson(directory, entries, assets);
     }
+
+    private static JsonObject ControllerPlan(string name, JsonArray clips, JsonArray parameters) => new()
+    {
+        ["type"] = "AnimatorController", ["name"] = name, ["clips"] = clips, ["parameters"] = parameters,
+    };
+
+    private static JsonObject Parameter(string name, int hash, string type, JsonNode value) => new()
+    {
+        ["name"] = name, ["name_hash"] = hash, ["type"] = type, ["default"] = value,
+    };
+
+    private static JsonArray Parameters(int stride) => new(
+        Parameter("Stride", -1913438663, "Int", stride), Parameter("Alert", -700683835, "Bool", true),
+        Parameter("Pace", -799744998, "Float", 0.625f), Parameter("Blink", -201737511, "Trigger", false));
 
     private static string[] Names(AnimationClip[] clips) => clips.Select(c => c.name).ToArray();
 
@@ -135,5 +150,133 @@ internal static class PlayerAnimatorTests
         Expect.That(ReferenceEquals(animator!.runtimeAnimatorController, Resources.Load<AnimatorOverrideController>("controllers/nets")), "a clone shares the planned controller");
         Expect.Equal(AnimatorCullingMode.CullCompletely, animator.cullingMode, "a clone keeps the culling mode");
         Console.WriteLine("PASS: clones keep the planned controller and settings");
+    }
+
+    private static void ParameterChecks()
+    {
+        var failures = new List<Exception>();
+        foreach (Action test in new Action[] { ListsParameterCopies, ParameterValuesRoundTrip, AnimatorsHaveIndependentDefaults,
+                     TriggerCommandsAreAccepted, InvalidParameterCommandsWarn, ControllerChangesResetValues, OverridesExposeBaseParameters })
+        {
+            try { test(); Console.WriteLine($"PASS: {test.Method.Name}"); }
+            catch (Exception error) { failures.Add(new InvalidOperationException(test.Method.Name, error)); }
+        }
+        if (failures.Count != 0) throw new AggregateException(failures);
+    }
+
+    private static Animator WithController(string path = "controllers/base") => new()
+    {
+        runtimeAnimatorController = Resources.Load<RuntimeAnimatorController>(path)!,
+    };
+
+    private static void ListsParameterCopies()
+    {
+        var animator = WithController();
+        Expect.Equal(4, animator.parameterCount, "planned parameter count");
+        var definitions = animator.parameters;
+        Expect.Sequence(new[] { "Stride", "Alert", "Pace", "Blink" }, definitions.Select(p => p.name), "serialized names in order");
+        Expect.Sequence(new[] { -1913438663, -700683835, -799744998, -201737511 }, definitions.Select(p => p.nameHash), "serialized hashes");
+        Expect.Sequence(new[] { AnimatorControllerParameterType.Int, AnimatorControllerParameterType.Bool,
+            AnimatorControllerParameterType.Float, AnimatorControllerParameterType.Trigger }, definitions.Select(p => p.type), "parameter types");
+        Expect.Equal(-7, definitions[0].defaultInt, "int default metadata");
+        Expect.Equal(true, definitions[1].defaultBool, "bool default metadata");
+        Expect.Equal(0.625f, definitions[2].defaultFloat, "float default metadata");
+        Expect.Equal(false, definitions[3].defaultBool, "trigger default metadata");
+        definitions[0].defaultInt = 88;
+        definitions[1] = new AnimatorControllerParameter();
+        animator.GetParameter(2).defaultFloat = 9f;
+        Expect.Equal(-7, animator.GetParameter(0).defaultInt, "parameters copies its entries");
+        Expect.Equal("Alert", animator.parameters[1].name, "parameters copies its array");
+        Expect.Equal(0.625f, animator.GetParameter(2).defaultFloat, "GetParameter returns a copy");
+        Expect.Throws<IndexOutOfRangeException>(() => animator.GetParameter(-1), "negative parameter index");
+        Expect.Throws<IndexOutOfRangeException>(() => animator.GetParameter(4), "index one past the end");
+    }
+
+    private static void ParameterValuesRoundTrip()
+    {
+        var animator = WithController();
+        int stride = Animator.StringToHash("Stride"), alert = Animator.StringToHash("Alert"), pace = Animator.StringToHash("Pace");
+        animator.SetInteger("Stride", 42);
+        Expect.Equal(42, animator.GetInteger(stride), "int write by name, read by id");
+        animator.SetInteger(stride, -18);
+        Expect.Equal(-18, animator.GetInteger("Stride"), "int write by id, read by name");
+        animator.SetBool("Alert", true);
+        Expect.Equal(true, animator.GetBool(alert), "bool write by name, read by id");
+        animator.SetBool(alert, false);
+        Expect.Equal(false, animator.GetBool("Alert"), "bool write by id, read by name");
+        animator.SetFloat("Pace", -0.5f);
+        Expect.Equal(-0.5f, animator.GetFloat(pace), "float write by name, read by id");
+        animator.SetFloat(pace, 0.25f);
+        Expect.Equal(0.25f, animator.GetFloat("Pace"), "float write by id, read by name");
+        Expect.Equal(0.625f, animator.GetParameter(2).defaultFloat, "writing a live value does not change metadata");
+    }
+
+    private static void AnimatorsHaveIndependentDefaults()
+    {
+        var first = WithController();
+        first.SetInteger("Stride", 101);
+        first.SetBool("Alert", false);
+        first.SetFloat("Pace", 1f);
+        var second = new Animator { runtimeAnimatorController = first.runtimeAnimatorController };
+        Expect.Equal(-7, second.GetInteger("Stride"), "fresh animator starts from authored int default");
+        Expect.Equal(true, second.GetBool("Alert"), "fresh animator starts from authored bool default");
+        Expect.Equal(0.625f, second.GetFloat("Pace"), "fresh animator starts from authored float default");
+        Expect.Equal(101, first.GetInteger("Stride"), "a new animator does not reset the first");
+    }
+
+    private static void TriggerCommandsAreAccepted()
+    {
+        var animator = WithController();
+        var hash = Animator.StringToHash("Blink");
+        var warnings = AnimationTests.Warnings(() =>
+        {
+            animator.SetTrigger("Blink");
+            animator.ResetTrigger(hash);
+            animator.SetTrigger(hash);
+            animator.ResetTrigger("Blink");
+        });
+        // Triggers have no public getter or playback consumer; a valid command is silent.
+        Expect.Equal(0, warnings.Count, "trigger set and reset by name and id are accepted");
+    }
+
+    private static void InvalidParameterCommandsWarn()
+    {
+        var animator = WithController();
+        var warnings = AnimationTests.Warnings(() =>
+        {
+            animator.SetInteger("Missing", 10);
+            Expect.Equal(0, animator.GetInteger(123), "missing hash reads zero");
+            animator.SetFloat("Stride", 3f);
+            animator.SetTrigger(Animator.StringToHash("Alert"));
+        });
+        Expect.Equal(4, warnings.Count, "missing and mismatched parameters warn");
+        foreach (var (warning, command) in warnings.Zip(new[] { "SetInteger(Missing)", "GetInteger(123)", "SetFloat(Stride)", "SetTrigger(-700683835)" }))
+            Expect.That(warning.StartsWith($"Animator.{command} was ignored"), warning);
+        Expect.Equal(-7, animator.GetInteger("Stride"), "mismatched write leaves the int unchanged");
+        Expect.That(animator.GetBool("Alert"), "mismatched trigger leaves the bool unchanged");
+        animator.logWarnings = false;
+        Expect.Equal(0, AnimationTests.Warnings(() => animator.ResetTrigger("Missing")).Count, "logWarnings suppresses the warning");
+    }
+
+    private static void ControllerChangesResetValues()
+    {
+        var animator = WithController();
+        animator.SetInteger("Stride", 101);
+        animator.runtimeAnimatorController = Resources.Load<RuntimeAnimatorController>("controllers/gappy");
+        Expect.Equal(21, animator.GetInteger("Stride"), "replacement controller initializes its own default");
+        animator.runtimeAnimatorController = null;
+        Expect.Equal(0, animator.parameterCount, "clearing the controller drops its parameters");
+        animator.runtimeAnimatorController = Resources.Load<RuntimeAnimatorController>("controllers/base");
+        Expect.Equal(-7, animator.GetInteger("Stride"), "restoring a controller uses defaults again");
+    }
+
+    private static void OverridesExposeBaseParameters()
+    {
+        var animator = WithController("controllers/nets");
+        Expect.Equal(4, animator.parameterCount, "the override exposes the base controller's parameters");
+        Expect.Sequence(WithController().parameters, animator.parameters, "the override inherits names, types and defaults");
+        Expect.Equal(-7, animator.GetInteger("Stride"), "the base default is used through the override");
+        animator.SetInteger("Stride", 42);
+        Expect.Equal(42, animator.GetInteger("Stride"), "override uses the animator's current values");
     }
 }

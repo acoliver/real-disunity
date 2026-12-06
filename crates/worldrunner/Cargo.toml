@@ -13,7 +13,6 @@ publish.workspace = true
 # touching game code.
 [dependencies]
 glam.workspace = true
-png = { workspace = true, optional = true }
 worldrunner-asset-id = { path = "../asset-id" }
 worldrunner-core-types = { path = "../core-types" }
 worldrunner-camera = { path = "../camera", optional = true }
@@ -47,7 +46,7 @@ assets = [
 ]
 gfx = ["dep:worldrunner-camera", "dep:worldrunner-render-scene"]
 scene-viewer = ["scene", "dep:worldrunner-scene-viewer"]
-gltf = ["worldrunner-render-plan/gltf", "dep:png"]
+gltf = ["worldrunner-render-plan/gltf"]
 scene = [
     "dep:worldrunner-camera",
     "dep:worldrunner-render-plan",
@@ -75,6 +74,7 @@ name = "scene-viewer"
 required-features = ["scene-viewer"]
 
 [dev-dependencies]
+png.workspace = true
 worldrunner-disunity-runtime = { path = "../disunity-runtime" }
 pollster.workspace = true
 

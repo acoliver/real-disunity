@@ -10,6 +10,8 @@ internal static class ShadowCasterTests
 {
     private const float Slack = 1e-3f;
 
+    [ManagedTest("ShadowCasterTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 223)]
+
     public static void Run()
     {
         InFreshWorld(CasterBoundsHoldTheCastersOfADirectionalLight);

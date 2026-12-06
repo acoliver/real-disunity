@@ -16,6 +16,8 @@ internal static class PlayerTextureArrayTests
         public Texture2DArray? packed = null;
     }
 
+    [ManagedTest("PlayerTextureArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 85)]
+
     public static void Run() => PlanHarness.WithPlan(WritePlan, () =>
     {
         APlannedArrayCarriesItsValuesAndBytes();

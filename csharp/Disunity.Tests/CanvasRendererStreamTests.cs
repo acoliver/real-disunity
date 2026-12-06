@@ -4,6 +4,7 @@ using static GraphicsTestSupport;
 /// <summary>The three UIVertex stream conversions on CanvasRenderer.</summary>
 internal static class CanvasRendererStreamTests
 {
+    [ManagedTest("CanvasRendererStreamTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 184)]
     public static void Run()
     {
         SplitThenCreateRoundTrips();

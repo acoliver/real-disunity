@@ -9,6 +9,7 @@ using UnityEngine;
 /// </summary>
 internal static class EnvironmentTests
 {
+    [ManagedTest("EnvironmentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 100)]
     public static void Run()
     {
         ReportsTheDefaultEnvironment();

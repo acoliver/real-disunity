@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 /// and sends the record at Submit in order with the commands around it.</summary>
 internal static class SetupCameraTests
 {
+    [ManagedTest("SetupCameraTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 110)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

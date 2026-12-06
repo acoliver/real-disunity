@@ -5,6 +5,7 @@ using UnityEngine.Rendering;
 /// <summary>ScriptableRenderContext members that need no record in the world.</summary>
 internal static class ContextEmitTests
 {
+    [ManagedTest("ContextEmitTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 216)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>The shared material a UI graphic falls back to.</summary>
 internal static class DefaultCanvasMaterialTests
 {
+    [ManagedTest("DefaultCanvasMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 92)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

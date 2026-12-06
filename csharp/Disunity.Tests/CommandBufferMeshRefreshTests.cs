@@ -9,6 +9,8 @@ internal static class CommandBufferMeshRefreshTests
 {
     internal static readonly float[] ValidTangents = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, -1];
 
+    [ManagedTest("CommandBufferMeshRefreshTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 135)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

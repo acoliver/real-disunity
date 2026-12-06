@@ -8,6 +8,8 @@ internal static class ShaderTagTests
 {
     private static readonly string[] OnePass = ["Forward"];
 
+    [ManagedTest("ShaderTagTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 246)]
+
     public static void Run()
     {
         AMaterialReadsTheTagsItsShaderDeclares();

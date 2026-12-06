@@ -25,6 +25,8 @@ internal static class PlayerShaderTests
         private void Awake() => Seen = this;
     }
 
+    [ManagedTest("PlayerShaderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 78)]
+
     public static void Run()
     {
         PlanHarness.WithPlan(WritePlan, () =>

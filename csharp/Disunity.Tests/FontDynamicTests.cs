@@ -6,6 +6,7 @@ using UnityEngine;
 /// file, and false for a font with no file. UI Text reads it while it builds its generation settings.</summary>
 internal static class FontDynamicTests
 {
+    [ManagedTest("FontDynamicTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 204)]
     public static void Run()
     {
         TheGetterHasTheShapeGameCodeBindsTo();

@@ -10,6 +10,8 @@ internal static class PlayerSpriteTests
     private const int SheetBytes = 8 * 8 * 4;
     private const int Offset = 64;
 
+    [ManagedTest("PlayerSpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 31)]
+
     public static void Run()
     {
         PlanHarness.WithPlan(WritePlan, () =>

@@ -13,6 +13,8 @@ internal static unsafe class Texture2DArrayWorldTests
     private const uint Material = 0, Block = 2, Asset = 1;
     private const uint Tex2DArray = 5;
 
+    [ManagedTest("Texture2DArrayWorldTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 33)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

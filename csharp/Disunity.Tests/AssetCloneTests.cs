@@ -34,6 +34,8 @@ internal static class AssetCloneTests
         private void OnEnable() { enabledSaw = level; Enabled++; }
     }
 
+    [ManagedTest("AssetCloneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 50)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

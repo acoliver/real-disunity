@@ -3,6 +3,7 @@ using UnityEngine;
 
 internal static class CameraLayerTests
 {
+    [ManagedTest("CameraLayerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 52)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -60,6 +60,8 @@ internal static class ResourceTests
         }
     }
 
+    [ManagedTest("ResourceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 76)]
+
     public static void Run()
     {
         var directory = Directory.CreateTempSubdirectory("disunity-resources-");

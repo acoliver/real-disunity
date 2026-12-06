@@ -20,6 +20,8 @@ internal static class PlayerSceneSpriteTests
         private void Awake() => Seen = this;
     }
 
+    [ManagedTest("PlayerSceneSpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 80)]
+
     public static void Run()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"disunity-scene-sprites-{Guid.NewGuid():N}");

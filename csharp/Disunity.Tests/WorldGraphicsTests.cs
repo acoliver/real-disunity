@@ -12,6 +12,8 @@ internal static unsafe class WorldGraphicsTests
 {
     private const uint Material = 0, Global = 1, Block = 2, SlotBlock = 4;
 
+    [ManagedTest("WorldGraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 241)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

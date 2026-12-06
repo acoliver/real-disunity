@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 /// <summary>The project color space and light flags a player's start applies before its scripts run.</summary>
 internal static class PlayerProjectGraphicsTests
 {
+    [ManagedTest("PlayerProjectGraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 46)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -8,6 +8,8 @@ internal static class SortingGroupTests
     [RequireComponent(typeof(SortingGroup))]
     private sealed class Widget : MonoBehaviour { }
 
+    [ManagedTest("SortingGroupTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 125)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

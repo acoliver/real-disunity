@@ -8,6 +8,7 @@ using static CommandBufferMeshRefreshTests;
 /// refused before anything is stored or made for it. The host's contents are read back through the mesh store exports.</summary>
 internal static class CommandBufferMeshLifecycleTests
 {
+    [ManagedTest("CommandBufferMeshLifecycleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 136)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

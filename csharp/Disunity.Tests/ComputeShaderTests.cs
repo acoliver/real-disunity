@@ -5,6 +5,7 @@ using UnityEngine;
 /// the members the terrain read-back calls must exist with the signatures the game was built against.</summary>
 internal static class ComputeShaderTests
 {
+    [ManagedTest("ComputeShaderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 247)]
     public static void Run()
     {
         var bindings = new (string Name, Type[] Parameters)[]

@@ -81,6 +81,8 @@ internal static class ScriptLayoutTests
     }
 #pragma warning restore CS0169, CS0414, CS0649
 
+    [ManagedTest("ScriptLayoutTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 73)]
+
     public static void Run()
     {
         using var layouts = Load();

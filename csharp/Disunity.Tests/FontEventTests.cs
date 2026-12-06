@@ -4,6 +4,7 @@ using UnityEngine;
 /// does as it tracks fonts. FontMembersTests covers when the engine raises it.</summary>
 internal static class FontEventTests
 {
+    [ManagedTest("FontEventTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 198)]
     public static void Run()
     {
         FontTextureRebuiltAcceptsHandlers();

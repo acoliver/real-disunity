@@ -6,6 +6,7 @@ using static GraphicsTestSupport;
 /// <summary>Shader names, ids, globals and keywords; Material and MaterialPropertyBlock stores; the sprite materials.</summary>
 internal static class ShaderMaterialTests
 {
+    [ManagedTest("ShaderMaterialTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 158)]
     public static void Run()
     {
         PropertyIds();

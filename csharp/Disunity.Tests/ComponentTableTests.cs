@@ -8,6 +8,8 @@ internal static class ComponentTableTests
 
     private sealed class Other : MonoBehaviour { }
 
+    [ManagedTest("ComponentTableTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 254)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

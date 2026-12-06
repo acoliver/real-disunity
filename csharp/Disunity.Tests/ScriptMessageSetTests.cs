@@ -42,6 +42,8 @@ internal static class ScriptMessageSetTests
         private void Update(int unused) { }
     }
 
+    [ManagedTest("ScriptMessageSetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 12)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

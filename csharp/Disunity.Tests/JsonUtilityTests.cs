@@ -80,6 +80,8 @@ internal static class JsonUtilityTests
 
     private abstract class Abstract;
 
+    [ManagedTest("JsonUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 130)]
+
     public static void Run()
     {
         Writing();

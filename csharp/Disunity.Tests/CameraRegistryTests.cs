@@ -7,6 +7,8 @@ internal static class CameraRegistryTests
 {
     private sealed class Unrelated : MonoBehaviour { }
 
+    [ManagedTest("CameraRegistryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 173)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

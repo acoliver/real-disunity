@@ -3,6 +3,7 @@ using UnityEngine;
 
 internal static class TemplateSearchTests
 {
+    [ManagedTest("TemplateSearchTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 255)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

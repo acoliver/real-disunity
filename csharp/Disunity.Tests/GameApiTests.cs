@@ -21,6 +21,7 @@ internal static class GameApiTests
             Edges.Add(Input.GetKeyDown(KeyCode.Space));
         }
     }
+    [ManagedTest("GameApiTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 48)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -59,6 +59,8 @@ internal static class PipelineRenderTests
         protected override RenderPipeline CreatePipeline() => Pipeline;
     }
 
+    [ManagedTest("PipelineRenderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 212)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -4,6 +4,7 @@ using UnityEngine.SceneManagement;
 /// <summary>SceneHandle, the opaque value Scene.handle returns.</summary>
 internal static class SceneHandleTests
 {
+    [ManagedTest("SceneHandleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 229)]
     public static void Run()
     {
         ValueSemantics();

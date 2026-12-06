@@ -4,6 +4,7 @@ using UnityEngine.UI;
 
 internal static class UiTests
 {
+    [ManagedTest("UiTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 17)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

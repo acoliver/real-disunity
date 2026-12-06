@@ -6,6 +6,7 @@ using static GraphicsTestSupport;
 /// <summary>Camera.main, allCameras, CopyFrom, the stored settings and the members the engine cannot run yet.</summary>
 internal static class CameraSceneTests
 {
+    [ManagedTest("CameraSceneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 172)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

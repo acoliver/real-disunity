@@ -5,6 +5,7 @@ using static GraphicsTestSupport;
 /// <summary>Screen, Display, Resolution, RefreshRate and DisplayInfo.</summary>
 internal static class ScreenTests
 {
+    [ManagedTest("ScreenTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 192)]
     public static void Run()
     {
         try

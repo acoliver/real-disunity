@@ -6,6 +6,7 @@ using UnityEngine.Tilemaps;
 /// through <see cref="Behaviour"/> reads and writes the component's own native state.</summary>
 internal static class BehaviourTypeTests
 {
+    [ManagedTest("BehaviourTypeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 178)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

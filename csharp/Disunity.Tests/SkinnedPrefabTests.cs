@@ -9,6 +9,8 @@ internal static class SkinnedPrefabTests
 {
     private const int GoodMesh = 0, BadMesh = 1, RiggedMesh = 2, GoodPrefab = 3, BadPrefab = 4, RiggedPrefab = 5;
 
+    [ManagedTest("SkinnedPrefabTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 40)]
+
     public static void Run() =>
         PlanHarness.WithPlan(WritePlan, () =>
         {

@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>Mesh: the CPU-side vertex channels, sub-meshes and indices, bounds, recalculation and readability.</summary>
 internal static partial class MeshTests
 {
+    [ManagedTest("MeshTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 156)]
     public static void Run()
     {
         PositionsRoundTrip();

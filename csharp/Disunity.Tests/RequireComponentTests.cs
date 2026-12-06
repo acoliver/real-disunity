@@ -55,6 +55,8 @@ internal static class RequireComponentTests
     [RequireComponent(typeof(Transform))]
     private sealed class NeedsTransform : MonoBehaviour { }
 
+    [ManagedTest("RequireComponentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 124)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

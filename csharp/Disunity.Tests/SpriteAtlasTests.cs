@@ -11,6 +11,7 @@ using Object = UnityEngine.Object;
 /// </summary>
 internal static class SpriteAtlasTests
 {
+    [ManagedTest("SpriteAtlasTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 30)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

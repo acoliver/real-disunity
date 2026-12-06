@@ -34,6 +34,8 @@ internal static class RuntimeHookTests
         public static void Init() => HookTargets.Calls.Add($"init {Value}");
     }
 
+    [ManagedTest("RuntimeHookTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 69)]
+
     public static void Run()
     {
         ReadsGameAssembliesInOrder();

@@ -14,6 +14,8 @@ internal static unsafe class CommandBufferPersistentGlobalTests
     private const uint HasFloat = 1, HasInt = 2, HasVector = 4, HasMatrix = 8, HasTexture = 16;
     private const uint KindAsset = 1, KindRender = 2;
 
+    [ManagedTest("CommandBufferPersistentGlobalTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 133)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

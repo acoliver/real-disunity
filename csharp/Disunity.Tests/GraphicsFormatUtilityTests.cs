@@ -4,6 +4,7 @@ using UnityEngine.Experimental.Rendering;
 /// <summary>GraphicsFormatUtility converts between the three format vocabularies and reads depth and sRGB facts.</summary>
 internal static class GraphicsFormatUtilityTests
 {
+    [ManagedTest("GraphicsFormatUtilityTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 252)]
     public static void Run()
     {
         Conversions();

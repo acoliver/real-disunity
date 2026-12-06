@@ -15,6 +15,7 @@ internal static class EnabledTests
         public void Toggle(bool on) => base.enabled = on;
         public bool Read() => base.enabled;
     }
+    [ManagedTest("EnabledTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 42)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

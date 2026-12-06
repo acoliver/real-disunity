@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 /// culling result in the world's offscreen list and returns a handle to it.</summary>
 internal static class CullingTests
 {
+    [ManagedTest("CullingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 217)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -72,6 +72,8 @@ internal static class GraphicsSettingsTests
         public int version => 1;
     }
 
+    [ManagedTest("GraphicsSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 164)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

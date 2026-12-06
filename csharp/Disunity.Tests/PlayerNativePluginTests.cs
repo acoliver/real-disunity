@@ -15,6 +15,8 @@ internal static class PlayerNativePluginTests
     private const string Plug = "Plug";
     private const string Arch = "x86_64";
 
+    [ManagedTest("PlayerNativePluginTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 67)]
+
     public static void Run()
     {
         FileNamesFollowThePlatform();
@@ -30,6 +32,8 @@ internal static class PlayerNativePluginTests
         LoadedGameAssembliesGetTheResolver();
         Console.WriteLine("PASS: player native plugin search order, substitutes and failures");
     }
+
+    [ManagedTest("PlayerNativePluginTests.RunImport", Library = LibraryUse.Before, InFullRun = true, Order = 68)]
 
     public static void RunImport()
     {

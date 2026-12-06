@@ -10,6 +10,7 @@ using UnityEngine.TextCore.LowLevel;
 /// </summary>
 internal static class FaceHandleTests
 {
+    [ManagedTest("FaceHandleTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 89)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

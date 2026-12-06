@@ -5,6 +5,7 @@ using UnityEngine;
 /// events raised before a frame is drawn.</summary>
 internal static class CanvasMemberTests
 {
+    [ManagedTest("CanvasMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 26)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

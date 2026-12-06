@@ -5,6 +5,7 @@ using Object = UnityEngine.Object;
 
 internal static class ObjectLivenessTests
 {
+    [ManagedTest("ObjectLivenessTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 59)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

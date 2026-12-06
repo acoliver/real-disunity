@@ -50,6 +50,8 @@ internal static class TextCoreTests
          "ligature": {"m_ComponentGlyphIDs": ["70", "71"], "m_LigatureGlyphID": "72"}}
         """;
 
+    [ManagedTest("TextCoreTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 87)]
+
     public static void Run()
     {
         var asset = new PlanHarness.Asset(typeof(FontData), "font", Fields());

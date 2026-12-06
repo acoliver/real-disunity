@@ -5,6 +5,7 @@ using Disunity.Hosting;
 
 internal static class PlayerApiReportTests
 {
+    [ManagedTest("PlayerApiReportTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 63)]
     public static void Run()
     {
         AcceptsExactSignatures();

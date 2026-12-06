@@ -11,6 +11,8 @@ internal static class RenderTypeTests
 {
     private static readonly System.Reflection.Assembly Engine = typeof(DisunityHost).Assembly;
 
+    [ManagedTest("RenderTypeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 128)]
+
     public static void Run()
     {
         FacadesForward();

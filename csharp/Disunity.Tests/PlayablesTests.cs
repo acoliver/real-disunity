@@ -9,6 +9,8 @@ internal static class PlayablesTests
 {
     private static readonly System.Reflection.Assembly Engine = typeof(DisunityHost).Assembly;
 
+    [ManagedTest("PlayablesTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 129)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

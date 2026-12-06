@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// native world. Nothing draws with it yet.</summary>
 internal static unsafe class MaterialSetPassTests
 {
+    [ManagedTest("MaterialSetPassTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 244)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

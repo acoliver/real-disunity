@@ -12,6 +12,7 @@ using Unity.Jobs.LowLevel.Unsafe;
 /// </summary>
 internal static unsafe class JobTests
 {
+    [ManagedTest("JobTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 117)]
     public static void Run()
     {
         SingleJobsRunOnceBeforeScheduleReturns();

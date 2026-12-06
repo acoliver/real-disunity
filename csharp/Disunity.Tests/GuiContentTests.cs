@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>GUIContent holds a text, an image and a tooltip, turns null text into empty text and shares one scratch value.</summary>
 internal static class GuiContentTests
 {
+    [ManagedTest("GuiContentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 112)]
     public static void Run()
     {
         var empty = new GUIContent();

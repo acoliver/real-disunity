@@ -12,6 +12,8 @@ internal static class ComputeBufferTests
         public uint data;
     }
 
+    [ManagedTest("ComputeBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 248)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

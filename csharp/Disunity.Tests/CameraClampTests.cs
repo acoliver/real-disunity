@@ -5,6 +5,7 @@ using static GraphicsTestSupport;
 /// <summary>Camera lens setters that clamp what scripts commonly assign instead of failing the frame.</summary>
 internal static class CameraClampTests
 {
+    [ManagedTest("CameraClampTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 171)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

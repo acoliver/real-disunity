@@ -18,6 +18,8 @@ internal static class GraphicsBufferTests
 
     private const GraphicsBuffer.Target Raw = GraphicsBuffer.Target.Raw;
 
+    [ManagedTest("GraphicsBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 103)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

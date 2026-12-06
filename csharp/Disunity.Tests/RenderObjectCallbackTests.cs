@@ -33,6 +33,8 @@ internal static class RenderObjectCallbackTests
 
     private sealed class DrawnDerived : DrawnBase { }
 
+    [ManagedTest("RenderObjectCallbackTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 240)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

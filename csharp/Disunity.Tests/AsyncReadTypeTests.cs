@@ -3,6 +3,7 @@ using Unity.IO.LowLevel.Unsafe;
 /// <summary>ReadCommand and ReadCommandArray are plain data that point at the reads they hold.</summary>
 internal static unsafe class AsyncReadTypeTests
 {
+    [ManagedTest("AsyncReadTypeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 113)]
     public static void Run()
     {
         var buffer = stackalloc byte[8];

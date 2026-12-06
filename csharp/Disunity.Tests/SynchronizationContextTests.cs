@@ -20,6 +20,8 @@ internal static class SynchronizationContextTests
         }
     }
 
+    [ManagedTest("SynchronizationContextTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 74)]
+
     public static void Run()
     {
         var before = SynchronizationContext.Current;

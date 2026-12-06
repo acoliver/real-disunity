@@ -17,6 +17,8 @@ internal static class HierarchyQueryTests
         {"name":"A2","tag":"Untagged","layer":0,"active":true,"parent":0,"template":false,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"rect":null,"components":[]}]}
         """;
 
+    [ManagedTest("HierarchyQueryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 151)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

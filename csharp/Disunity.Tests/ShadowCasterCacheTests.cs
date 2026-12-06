@@ -26,6 +26,8 @@ internal static class ShadowCasterCacheTests
         protected override RenderPipeline CreatePipeline() => new CullTwicePipeline();
     }
 
+    [ManagedTest("ShadowCasterCacheTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 224)]
+
     public static void Run()
     {
         InFreshWorld(TwoCullsInOneFrameGatherOnce);

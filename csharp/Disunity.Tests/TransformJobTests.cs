@@ -24,6 +24,8 @@ internal static class TransformJobTests
         public void Execute(int index, TransformAccess transform) => Seen.Add((index, transform.isValid));
     }
 
+    [ManagedTest("TransformJobTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 115)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

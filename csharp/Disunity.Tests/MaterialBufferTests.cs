@@ -12,6 +12,8 @@ internal static unsafe class MaterialBufferTests
 {
     private static readonly byte[] Payload = [0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC];
 
+    [ManagedTest("MaterialBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 142)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

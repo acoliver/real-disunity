@@ -29,6 +29,8 @@ internal static class PlayerSceneAssetTests
         private void OnEnable() { Seen = this; instanceAtEnable = Settings.Instance; }
     }
 
+    [ManagedTest("PlayerSceneAssetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 51)]
+
     public static void Run()
     {
         var directory = Directory.CreateTempSubdirectory("disunity-scene-assets-");

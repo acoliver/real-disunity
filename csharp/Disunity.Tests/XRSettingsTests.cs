@@ -5,6 +5,7 @@ using UnityEngine.XR;
 /// <summary>XRSettings describes a machine with no XR device.</summary>
 internal static class XRSettingsTests
 {
+    [ManagedTest("XRSettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 233)]
     public static void Run()
     {
         NoDevice();

@@ -19,6 +19,8 @@ internal static class ComponentDestroyTests
 
     private sealed class Related : Probe { }
 
+    [ManagedTest("ComponentDestroyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 61)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

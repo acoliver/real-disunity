@@ -26,6 +26,8 @@ internal static class DestroyedRectTests
         }
     }
 
+    [ManagedTest("DestroyedRectTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 25)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

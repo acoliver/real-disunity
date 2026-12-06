@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 /// bindings and clears recorded through SetRenderTarget and ClearRenderTarget.</summary>
 internal static class CommandBufferRenderPassTests
 {
+    [ManagedTest("CommandBufferRenderPassTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 147)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

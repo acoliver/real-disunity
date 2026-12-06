@@ -6,6 +6,7 @@ using UnityEngine.Profiling;
 /// <summary>Crash report metadata, managed memory figures and the audio types a player's startup and tweens refer to.</summary>
 internal static class PlayerServiceTests
 {
+    [ManagedTest("PlayerServiceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 43)]
     public static void Run()
     {
         CrashMetadata();

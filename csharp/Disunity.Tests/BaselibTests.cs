@@ -6,6 +6,7 @@ using static Unity.Baselib.LowLevel.Binding;
 /// <summary>Baselib page memory, timers and registered-buffer UDP sockets.</summary>
 internal static unsafe class BaselibTests
 {
+    [ManagedTest("BaselibTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 191)]
     public static void Run()
     {
         Memory();

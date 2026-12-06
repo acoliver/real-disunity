@@ -46,6 +46,8 @@ internal static class PlayerPipelineTests
 
     private const string Missing = "PlayerPipelineTests/NoSuchAsset";
 
+    [ManagedTest("PlayerPipelineTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 194)]
+
     public static void Run()
     {
         SetsTheAssetsBeforeTheFirstSceneAwakes();

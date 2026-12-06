@@ -10,6 +10,8 @@ internal static class TextRichTests
 {
     private static readonly Color32 White = new(255, 255, 255, 255);
 
+    [ManagedTest("TextRichTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 201)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

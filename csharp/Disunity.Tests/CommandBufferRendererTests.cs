@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 /// DrawMesh would. Only a MeshRenderer is drawn; what cannot be drawn is refused by name.</summary>
 internal static class CommandBufferRendererTests
 {
+    [ManagedTest("CommandBufferRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 139)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

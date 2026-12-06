@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>QualitySettings defaults, validation, level switching and the reset when a world loads.</summary>
 internal static class QualitySettingsTests
 {
+    [ManagedTest("QualitySettingsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 193)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

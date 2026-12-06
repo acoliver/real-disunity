@@ -358,7 +358,11 @@ impl WindowScript {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         match event {
-            RetainedEvent::Input(input) => {
+            // A script supplies the game input for the whole run. Desktop focus and
+            // device events must not cancel or interfere with the scripted stream.
+            RetainedEvent::Input(input)
+                if self.keys.is_empty() && self.pointer_events.is_empty() =>
+            {
                 if let RetainedInput::Key {
                     key,
                     pressed,

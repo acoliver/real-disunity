@@ -30,7 +30,10 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts require a windowed run; they are rejected with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
 
-Keyboard input from the window works the same way as scheduled keys.
+With `--key`, `--click` or `--wheel`, the script supplies all game input. Desktop
+keyboard, pointer and focus events do not affect the game during that run. An
+interactive run without those flags takes input from the window and cancels held
+input on focus loss. Both use the same world input queue.
 Pong's left paddle uses W and S, and Breakout's paddle uses A and D.
 
 The engine library is found through `DISUNITY_FFI_LIBRARY` or beside the `play` executable, where `cargo build -p worldrunner-disunity-ffi` puts it.

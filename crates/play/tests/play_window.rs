@@ -1,9 +1,13 @@
-//! Plays Pong, Breakout and Snake in a real window and checks the captured frames.
+//! Plays a synthetic built player, Pong, Breakout and Snake in a real window.
 //!
 //! Each game runs in its own process, as one window per process is the desktop host's rule. The
 //! child processes drop `WAYLAND_DISPLAY` so the window opens on the X display `xvfb-run`
 //! provides, never on a developer's Wayland session, where an unseen window is never presented.
 //! Pixel positions follow from each game's camera at the 480x270 window size used here.
+
+#[cfg(target_os = "linux")]
+#[path = "support/player_pointer.rs"]
+mod player_pointer;
 
 #[cfg(target_os = "linux")]
 mod scenarios {
@@ -27,12 +31,13 @@ mod scenarios {
                 "pong" => pong(),
                 "breakout" => breakout(),
                 "snake" => snake(),
+                "player-pointer" => super::player_pointer::run(&workspace()),
                 other => panic!("unknown case {other}"),
             }
             return;
         }
         let library = engine_library();
-        for case in ["pong", "breakout", "snake"] {
+        for case in ["player-pointer", "pong", "breakout", "snake"] {
             let status = Command::new(std::env::current_exe().unwrap())
                 .arg(format!("--case={case}"))
                 .env_remove("WAYLAND_DISPLAY")
@@ -43,9 +48,13 @@ mod scenarios {
         }
     }
 
+    fn workspace() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
     /// Builds the engine library the games load, as the managed tests do.
     fn engine_library() -> PathBuf {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = workspace();
         let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args([
                 "build",

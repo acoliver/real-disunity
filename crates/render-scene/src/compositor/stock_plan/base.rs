@@ -2,7 +2,8 @@
 //! the celestial pass, with the declaration of the scene feature that draws in them.
 use crate::compositor::{FrameRenderer, SceneFeature, attachment, attachment_resource};
 use worldrunner_render_post::{
-    AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassSlot,
+    AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassEntry,
+    PassSlot,
 };
 
 /// What the unshadowed base is authored from.
@@ -95,8 +96,9 @@ pub(super) fn declare_blends(
     depth.load = AttachmentLoad::Load;
     depth.store = wgpu::StoreOp::Store;
     depth.read_only = !depth_write;
-    let mut pass = PassDeclaration::new(PassSlot::TransparentAlpha);
-    let mut feature = worldrunner_render_post::FeaturePass::new(pass.slot);
+    let stock = PassEntry::STOCK_MESH_ALPHA;
+    let mut pass = PassDeclaration::nth(stock.slot(), stock.occurrence());
+    let mut feature = worldrunner_render_post::FeaturePass::nth(stock.slot(), stock.occurrence());
     feature.color_format = Some(color.format);
     feature.depth_format = Some(depth.format);
     feature.samples = color.samples;

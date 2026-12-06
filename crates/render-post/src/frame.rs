@@ -82,6 +82,9 @@ pub struct PassEntry {
     occurrence: u32,
 }
 impl PassEntry {
+    /// Reserved for the renderer’s stock mesh blend pass. Caller-authored alpha uses other occurrences.
+    pub const STOCK_MESH_ALPHA: Self = Self::nth(PassSlot::TransparentAlpha, u32::MAX);
+
     pub const fn new(slot: PassSlot) -> Self {
         Self::nth(slot, 0)
     }

@@ -26,6 +26,7 @@ pub(crate) fn validate_stock_order(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
 ) -> Result<(), FrameError> {
+    validate_stock_alpha(passes)?;
     validate_role_order(passes)?;
     validate_opaque_depth(passes, features)
 }
@@ -96,6 +97,41 @@ fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
             .iter()
             .find(|listed| must_follow(pass.slot, listed.slot))
         {
+            return Err(FrameError::StockOrder {
+                pass: pass.entry(),
+                needs: needs.entry(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_stock_alpha(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let Some(alpha) = passes
+        .iter()
+        .position(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
+    else {
+        return Ok(());
+    };
+    for (index, pass) in passes.iter().enumerate() {
+        let writers = |candidate: &&PassDeclaration| {
+            matches!(
+                candidate.slot,
+                PassSlot::Opaque | PassSlot::TransparentWater | PassSlot::TransparentWaterMask
+            )
+        };
+        let needs = if pass.slot == PassSlot::BeforeAlphaDepth {
+            passes[index + 1..].iter().find(writers)
+        } else if index == alpha {
+            passes[alpha + 1..].iter().find(writers)
+        } else if pass.slot == PassSlot::ScreenSpaceAfterTransparent {
+            return Err(FrameError::UnsupportedEffect(
+                "late reflection resolve with stock mesh alpha",
+            ));
+        } else {
+            None
+        };
+        if let Some(needs) = needs {
             return Err(FrameError::StockOrder {
                 pass: pass.entry(),
                 needs: needs.entry(),

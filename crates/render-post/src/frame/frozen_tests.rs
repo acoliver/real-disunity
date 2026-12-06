@@ -130,3 +130,83 @@ fn frozen_alpha_roles_reject_swapped_pairs() {
         );
     }
 }
+
+fn alpha_plan() -> Vec<PassDeclaration> {
+    let (mut passes, _) = contour_plan(3, true);
+    let mask = passes.pop().unwrap().color.unwrap();
+    let mut color = passes[2].color.clone().unwrap();
+    color.load = AttachmentLoad::Load;
+    let depth = passes[2].depth.clone().unwrap();
+    let mut water = PassDeclaration::new(PassSlot::TransparentWater);
+    water.color = Some(color.clone());
+    water.depth = Some(depth.clone());
+    let mut water_mask = PassDeclaration::new(PassSlot::TransparentWaterMask);
+    water_mask.color = Some(mask);
+    let mut snapshot = PassDeclaration::new(PassSlot::BeforeAlphaDepth);
+    snapshot.depth = Some(AttachmentDeclaration {
+        resource: ResourceRef::new("before alpha depth"),
+        load: AttachmentLoad::ClearDepth(1.0),
+        ..depth.clone()
+    });
+    let mut resolve = PassDeclaration::new(PassSlot::ReflectionResolve);
+    resolve.color = Some(color.clone());
+    let stock = PassEntry::STOCK_MESH_ALPHA;
+    let mut alpha = PassDeclaration::nth(stock.slot(), stock.occurrence());
+    alpha.color = Some(color);
+    alpha.depth = Some(depth);
+    passes.extend([water, water_mask, snapshot, resolve, alpha]);
+    passes
+}
+
+fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let mut feature = contour_declaration(passes);
+    for pass in &mut feature.passes {
+        let resource = match pass.slot {
+            PassSlot::BeforeAlphaDepth | PassSlot::TransparentWaterMask => "scene depth",
+            PassSlot::ReflectionResolve => "before alpha depth",
+            _ => continue,
+        };
+        pass.reads.push(ResourceRef::new(resource));
+    }
+    let features = [feature];
+    assert_eq!(validate_frame(passes, &features, &[]), Ok(()));
+    validate_stock_order(passes, &features)
+}
+
+#[test]
+fn frozen_stock_alpha_requires_complete_opaque_and_water_before_snapshot() {
+    assert_eq!(alpha_order(&alpha_plan()), Ok(()));
+    for writer in [2, 3, 4] {
+        for destination in [5, 7] {
+            let mut passes = alpha_plan();
+            let moved = passes.remove(writer);
+            let snapshot = passes[4].entry();
+            let needs = moved.entry();
+            passes.insert(destination, moved);
+            assert_eq!(
+                alpha_order(&passes),
+                Err(FrameError::StockOrder {
+                    pass: snapshot,
+                    needs
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
+    let mut passes = alpha_plan();
+    let mut late = passes.remove(6);
+    late.slot = PassSlot::ScreenSpaceAfterTransparent;
+    passes.push(late);
+    let error = Err(FrameError::UnsupportedEffect(
+        "late reflection resolve with stock mesh alpha",
+    ));
+    assert_eq!(alpha_order(&passes), error);
+    let late = passes.pop().unwrap();
+    passes.insert(6, late);
+    assert_eq!(alpha_order(&passes), error);
+    passes[7].occurrence = 0;
+    assert_eq!(alpha_order(&passes), Ok(()));
+}

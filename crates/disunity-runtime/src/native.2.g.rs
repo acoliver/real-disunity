@@ -1,6 +1,14 @@
 // Generated from disunity-ffi ABI definitions. Do not edit.
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshRange {
+    pub start: u32,
+    pub count: u32,
+    pub base_vertex: u32,
+    pub topology: u32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityFaceInfo {
     pub face_index: u32,
@@ -163,7 +171,7 @@ pub struct DisunityRenderTexture {
     pub filter: u32,
     pub aniso_level: u32,
     pub mip_bias: f32,
-    pub padding: u32,
+    pub depth_stencil_format: u32,
     pub generation: u64,
 }
 #[repr(C)]
@@ -180,6 +188,10 @@ pub struct DisunityDrawBatch {
     pub names_len: u32,
     pub visible_count: u32,
     pub tags_len: u32,
+    pub layer: u32,
+    pub list: u64,
+    pub split_visibility_mask: u32,
+    pub flags: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -357,12 +369,17 @@ pub struct DisunityUiDraw {
     /// 0 when `DisunityQuad::texture` is a stored image identity (graphics) or a coverage index
     /// (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
     pub texture_kind: u32,
-    pub padding: u32,
+    /// GameObject layer of the root camera canvas; zero without a canvas camera.
+    pub canvas_layer: u32,
     /// The world material of a graphic the game draws with its own shader, from
     /// `MaterialId::to_bits`; zero for the engine's look and for text.
     pub material: u64,
     /// The generation of that material's state; zero when `material` is zero.
     pub material_generation: u64,
+    /// The canvas camera's native component identity; all zero for no camera.
+    pub canvas_camera_world: u64,
+    pub canvas_camera_slot: u32,
+    pub canvas_camera_generation: u32,
     /// The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
     /// in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
     /// `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.

@@ -122,10 +122,9 @@ fn unsupported_present_mode_is_typed_before_surface_configuration() {
 }
 
 use super::*;
-use worldrunner_render_plan::SceneDirection;
 use worldrunner_render_plan::*;
 
-fn camera() -> SceneCamera {
+const fn camera() -> SceneCamera {
     SceneCamera {
         vertical_fov_millidegrees: 60_000,
         near_plane_millimeters: 100,
@@ -133,8 +132,8 @@ fn camera() -> SceneCamera {
     }
 }
 
-fn effects(water: bool) -> SceneEffects {
-    SceneEffects::new(SceneEffectsParts {
+pub(crate) fn effects_parts(water: bool) -> SceneEffectsParts {
+    SceneEffectsParts {
         water: water.then_some(SceneWaterBody {
             material: worldrunner_render_plan::SceneWaterSettings::STOCK,
             surface: worldrunner_render_plan::SceneWaterSurface::Rectangle,
@@ -180,8 +179,7 @@ fn effects(water: bool) -> SceneEffects {
         },
         post: Vec::new(),
         anti_alias: SceneAntiAlias::Disabled,
-    })
-    .expect("the fixture effects are valid")
+    }
 }
 
 pub(crate) fn scene(water: bool) -> RenderScene {
@@ -189,7 +187,7 @@ pub(crate) fn scene(water: bool) -> RenderScene {
         resources: SceneResources::new(vec![], vec![]).unwrap(),
         geometry: SceneGeometry::new(vec![], vec![]).unwrap(),
         terrain: None,
-        effects: Some(effects(water)),
+        effects: Some(SceneEffects::new(effects_parts(water)).unwrap()),
     };
     RenderScene::new(parts).unwrap()
 }
@@ -198,6 +196,14 @@ pub(crate) const CLAMP: crate::FrameProfile = crate::FrameProfile::Hdr {
     samples: 1,
     tone_map: crate::ToneMap::Clamp,
 };
+pub(crate) const START_CAMERA: SceneStartCamera = SceneStartCamera {
+    pose: CameraPose {
+        eye_millimeters: [0, -2000, 2000],
+        target_millimeters: [0; 3],
+    },
+    lens: camera(),
+    convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+};
 pub(crate) fn options() -> ViewerOptions {
     ViewerOptions {
         activity_reason: crate::ActivityReason::default(),
@@ -205,7 +211,7 @@ pub(crate) fn options() -> ViewerOptions {
         capture_pool: crate::CapturePoolPolicy::default(),
         window_size_unit: crate::WindowSizeUnit::default(),
         window_mode: crate::WindowMode::default(),
-        camera_convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        camera_convention: START_CAMERA.convention,
         frame_profile: CLAMP,
         frames_in_flight: 2,
         present_mode: wgpu::PresentMode::Fifo,
@@ -217,17 +223,10 @@ pub(crate) fn options() -> ViewerOptions {
         ssr: None,
         render_clock: crate::RenderClock::default(),
         game: crate::GameRendering::default(),
-        camera: SceneCamera {
-            vertical_fov_millidegrees: 60_000,
-            near_plane_millimeters: 100,
-            far_plane_millimeters: 1_000_000,
-        },
+        camera: START_CAMERA.lens,
         title: "test".into(),
         size: [800, 600],
-        pose: CameraPose {
-            eye_millimeters: [0, -2000, 2000],
-            target_millimeters: [0; 3],
-        },
+        pose: START_CAMERA.pose,
         orbit: OrbitLimits {
             min_distance_millimeters: 100.0,
             max_distance_millimeters: 10_000.0,

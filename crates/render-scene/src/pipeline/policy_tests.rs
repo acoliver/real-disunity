@@ -110,6 +110,9 @@ fn minimum_arc_uses_reserved_lane_and_straight_default_bytes_are_unchanged() {
         .to_bytes()
     };
     let stock = encode(foliage);
+    let stronger = encode(foliage.with_strength(5_250_000).unwrap());
+    assert_eq!(&stronger[184..188], &5.25_f32.to_le_bytes());
+    assert!(foliage.with_strength(16_777_217).is_err());
     assert_eq!(stock, encode(foliage.with_arc(SceneWindArc::StraightLimit)));
     assert_eq!(&stock[236..240], &[0; 4]);
     let minimum = encode(foliage.with_arc(SceneWindArc::MinimumHalfDegree));

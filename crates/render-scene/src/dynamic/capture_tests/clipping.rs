@@ -192,7 +192,11 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
             DynamicBindings {
                 placeholder: &placeholder,
                 sampler: &sampler,
-                target: QuadTarget::Overlay(&layout),
+                target: QuadTarget::Overlay(crate::dynamic::OverlayStaging {
+                    layout: &layout,
+                    previous: None,
+                    write_in_place: false,
+                }),
             },
             quads,
         )
@@ -229,7 +233,18 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
             ..wgpu::RenderPassDescriptor::default()
         });
         staged
-            .draw_overlay(&mut pass, &pipeline, [SIZE, SIZE], None)
+            .draw_overlay(
+                &mut pass,
+                crate::dynamic::OverlayPipelines {
+                    ordinary: &pipeline,
+                    depth: None,
+                    stream: None,
+                },
+                [SIZE, SIZE],
+                staged.overlay_range(),
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                None,
+            )
             .0
     };
     let staging = copy_results(device, &mut encoder, &[target]);

@@ -1,5 +1,7 @@
 //! Queue-wide preparation exclusion and the only command submission boundary.
 pub mod capture;
+#[cfg(any(test, feature = "test-support"))]
+pub mod chronology;
 mod lease;
 mod pass;
 mod staging;
@@ -522,6 +524,11 @@ fn encoder_identity(encoder: &wgpu::CommandEncoder) -> u64 {
 
 /// Holds submission exclusion across native surface configuration.
 pub struct ConfigurationGuard(SubmissionAuthority);
+impl ConfigurationGuard {
+    pub fn belongs_to(&self, authority: &SubmissionAuthority) -> bool {
+        self.0.same_authority(authority)
+    }
+}
 impl Drop for ConfigurationGuard {
     fn drop(&mut self) {
         self.0

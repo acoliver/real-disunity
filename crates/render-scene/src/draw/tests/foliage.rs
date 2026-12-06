@@ -268,7 +268,7 @@ fn pass_pipelines(
         immediate_size: 0,
     });
     let vertices = crate::geometry::vertex_attributes();
-    let instances = crate::geometry::instance_attributes();
+    let instances = crate::geometry::draw_instance_attributes();
     let buffers = crate::renderer::vertex_buffers(&vertices, &instances);
     let targets = if color {
         vec![Some(wgpu::ColorTargetState {

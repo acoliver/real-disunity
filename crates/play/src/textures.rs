@@ -249,14 +249,27 @@ fn levels(texture: &PlayerTexture) -> Result<Vec<Level<'_>>, PlayerTextureError>
 
 /// The base level of a texture the managed engine stored as RGBA8 texels, rows bottom first as
 /// the engine stores them. Formats are read as [`player_scene_texture`] reads them: RGBA32, RGB24
-/// and Alpha8 directly, DXT1, DXT5, BC7 and BC4 decoded.
+/// and Alpha8 directly, DXT1, DXT5, BC7 and BC4 decoded. Authored shaders receive raw
+/// Alpha8 values, including signed distance data.
 pub fn player_rgba8(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureError> {
     let base = Level {
         width: texture.width,
         height: texture.height,
         bytes: &texture.bytes,
     };
-    level_rgba8(texture.format, texture.distance_spread, base)
+    level_rgba8(texture.format, 0, base)
+}
+
+/// All stored mip levels as RGBA8, with bottom-first rows and raw alpha, as authored shaders read them.
+pub(crate) fn player_rgba8_mips(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureError> {
+    if texture.mips <= 1 {
+        return player_rgba8(texture);
+    }
+    let mut bytes = Vec::new();
+    for level in levels(texture)? {
+        bytes.extend(level_rgba8(texture.format, 0, level)?);
+    }
+    Ok(bytes)
 }
 
 /// The RGBA8 texels of one level of a texture of engine `TextureFormat` `format`, rows bottom first.
@@ -394,7 +407,8 @@ fn block(
             (texture.width, texture.height),
             layout.dxgi(srgb),
             u32::try_from(chain.len()).unwrap_or(u32::MAX),
-            (base, &payload),
+            base,
+            &payload,
         )
         .into_boxed_slice(),
     })

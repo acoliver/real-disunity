@@ -61,6 +61,12 @@ pub struct CompletionTicket {
     completed: Arc<AtomicBool>,
 }
 impl CompletionTicket {
+    /// Whether `other` shares this exact callback completion state.
+    #[cfg(feature = "test-support")]
+    pub fn same_callback_owner(&self, other: &Self) -> bool {
+        same_completion_callback_owner(&self.completed, &other.completed)
+    }
+
     fn complete(&self, wake: impl FnOnce()) {
         self.completed.store(true, Ordering::Release);
         wake();
@@ -79,6 +85,11 @@ impl CompletionTicket {
         })?;
         Ok(())
     }
+}
+
+#[cfg(feature = "test-support")]
+fn same_completion_callback_owner(left: &Arc<AtomicBool>, right: &Arc<AtomicBool>) -> bool {
+    Arc::ptr_eq(left, right)
 }
 
 impl FrameAdmission {

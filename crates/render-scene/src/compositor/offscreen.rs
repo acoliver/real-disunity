@@ -1,13 +1,38 @@
 //! Offscreen operations of the player, positioned in the frame's pass list.
 //!
-//! The scene feature draws into the frame's color and depth targets. Offscreen work draws into
-//! render textures the runtime owns, so it needs none of the scene's attachments and runs ahead
-//! of the scene's passes, in the same encoder and so the same submission. It belongs to the
-//! frame plan as an operations group positioned before the first pass, which the post chain's
-//! executor encodes through its pass timer, so each operation is listed in the frame's timing as
-//! a [`PassId::Operation`].
-//!
-//! [`PassId::Operation`]: worldrunner_render_post::PassId::Operation
+//! The scene composes individual game-program entries ahead of its declared feature passes.
+
+use worldrunner_render_post::{AuthoredEntry, FrameEntries, PassDeclaration};
+
+pub(super) struct AuthoredProgram<'a> {
+    packet: Option<&'a AdmittedOffscreen>,
+    entries: Vec<AuthoredEntry<'a>>,
+}
+
+impl<'a> AuthoredProgram<'a> {
+    pub(super) fn new(
+        packet: Option<&'a AdmittedOffscreen>,
+        passes: &'a [PassDeclaration],
+    ) -> Self {
+        let entries = packet.map_or_else(Vec::new, |packet| {
+            packet
+                .entries()
+                .chain(passes.iter().map(AuthoredEntry::Feature))
+                .collect()
+        });
+        Self { packet, entries }
+    }
+
+    pub(super) fn order(&self, passes: &'a [PassDeclaration]) -> FrameEntries<'_> {
+        self.packet
+            .map_or(FrameEntries::Declared(passes), |packet| {
+                FrameEntries::Mixed {
+                    entries: &self.entries,
+                    imports: packet.imports(),
+                }
+            })
+    }
+}
 
 use super::FrameRenderer;
 use crate::draw::SceneGpu;

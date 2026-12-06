@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(feature = "test-support")]
+use crate::compositor::overlay_geometry::OverlayGeometryCreation;
+use crate::geometry::{pack_model_instance, push_f32};
+use glam::Mat4;
 
 #[test]
 fn corner_colours_split_shared_geometry_groups() {
@@ -21,6 +25,48 @@ fn corner_colours_split_shared_geometry_groups() {
         },
         &second
     ));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn overlay_geometry_creation_projects_original_positions_and_preserves_modulation_uploads() {
+    let quad = DynamicQuad {
+        rect: [2.0, 3.0, 7.0, 11.0],
+        tint: [0.25, 0.5, 0.75, 1.0],
+        corner_colors: Some([
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+            [1.0, 1.0, 0.0, 1.0],
+        ]),
+        ..DynamicQuad::default()
+    };
+    let vertices = pack_quad(&quad);
+    let instance = pack_model_instance(Mat4::IDENTITY);
+    let mut tint = Vec::new();
+    for channel in quad.tint {
+        push_f32(&mut tint, channel);
+    }
+    let corners = pack_corner_colors(&quad);
+
+    let creation = OverlayGeometryCreation::from_uploads(&vertices, &instance, &tint, &corners);
+
+    assert_eq!(
+        creation.vertex_position_bytes,
+        [
+            [2.0_f32, 0.0, 3.0],
+            [7.0, 0.0, 3.0],
+            [7.0, 0.0, 11.0],
+            [2.0, 0.0, 11.0],
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>()
+    );
+    assert_eq!(creation.instance_bytes, instance);
+    assert_eq!(creation.tint_bytes, tint);
+    assert_eq!(creation.corner_color_bytes, corners);
 }
 
 #[test]

@@ -77,7 +77,7 @@ impl Menu {
     }
     pub fn layout(&self, size: [u32; 2]) -> Result<UiLayout, String> {
         self.world
-            .ui_layout_with(UVec2::from(size), &self.router.layout)
+            .ui_layout(UVec2::from(size), &self.router.layout)
             .map_err(|e| e.to_string())
     }
     pub fn actions(&mut self, actions: Vec<UiAction>) -> Result<(), String> {

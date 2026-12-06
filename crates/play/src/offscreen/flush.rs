@@ -25,23 +25,22 @@
 //! each submission of its own, so the draws one part planned are dropped before the next is
 //! planned.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
-use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::offscreen::{
-    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState,
+    CameraDraws, ListDraws, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
-use worldrunner_world_simulation::graphics::{ComputeBufferId, GraphicsSnapshot, OffscreenWork};
+use worldrunner_world_simulation::graphics::ComputeBufferId;
 
-use super::adapter::{OffscreenAdapter, Settling, build};
+use super::adapter::{
+    AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
+};
 use super::assets::Assets;
-use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared, nonzero_words};
-use super::frame::{Adapted, Reclaimed, Report, is_test_render};
+use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared};
+use super::frame::{ProducerSelection, Reclaimed, Report};
 use super::ids;
-use super::pass_notes;
 use super::pixels::{self, Copied, PixelAnswer, Wanted};
 use super::probe::{BeforeDispatch, Probe};
 #[cfg(test)]
@@ -50,9 +49,12 @@ use super::screen::writes_screen;
 use super::sink::BufferSink;
 use super::taps;
 use super::trace::WorkTrace;
+use super::{AuthoredProducerRequest, FrameWork};
 
 mod parts;
 mod screen_view;
+mod submission;
+mod synchronous;
 mod ui_read;
 
 pub use ui_read::UiRead;
@@ -91,12 +93,6 @@ pub struct FlushOutcome {
     /// The answers to the pixel reads the flush made, in call order.
     pub pixels: Vec<PixelAnswer>,
     pub report: Report,
-}
-
-/// What running a flush's work produced.
-struct Produced {
-    writes: Vec<BufferWrite>,
-    pixels: Vec<PixelAnswer>,
 }
 
 impl FlushOutcome {
@@ -161,28 +157,23 @@ impl Submitted {
     }
 }
 
-/// Whether `record` only sets the state the records after it draw with.
-fn is_state(record: &Record) -> bool {
-    matches!(record, Record::Globals(_))
-}
-
-/// `segment` with the last globals record before it in front, unless it starts with one: a
-/// segment is built alone, and the globals in force at its start are set by an earlier segment.
-fn with_globals(before: &[Record], segment: &[Record]) -> Vec<Record> {
-    let mut records = Vec::with_capacity(segment.len() + 1);
-    if !segment.first().is_some_and(is_state) {
-        records.extend(before.iter().rev().find(|record| is_state(record)).cloned());
-    }
-    records.extend_from_slice(segment);
-    records
-}
-
 /// Counts a pixel read left unanswered.
 fn refuse_read(report: &mut Report, reason: &str) {
     *report
         .pixel_reads_refused
         .entry(reason.to_owned())
         .or_default() += 1;
+}
+
+pub(crate) struct FrameBuild {
+    pub(crate) built: Option<BuiltOperations>,
+    pub(crate) report: Report,
+}
+
+#[derive(Clone, Copy)]
+enum FrameGoal<'a> {
+    Ordinary(&'a [crate::TargetRead]),
+    Terminal(Option<ProducerSelection<'a>>),
 }
 
 /// The player's side of a device: its runtime, arena, state and adapters.
@@ -358,7 +349,8 @@ impl OffscreenHost {
     /// the runtime held before it and holds now.
     fn note(
         &mut self,
-        (kind, live_before): (&'static str, u64),
+        kind: &'static str,
+        live_before: u64,
         report: &Report,
         error: Option<String>,
     ) {
@@ -411,102 +403,117 @@ impl OffscreenHost {
     /// Fails with the error of the records that are left when they still do not build together.
     pub(crate) fn frame(
         &mut self,
-        snapshot: &GraphicsSnapshot,
+        work: FrameWork<'_>,
         assets: &dyn Assets,
         settling: Settling,
         reads: &[crate::TargetRead],
     ) -> Result<(Option<OffscreenOperations>, Report), OffscreenError> {
+        self.build_frame(work, assets, settling, FrameGoal::Ordinary(reads))
+            .map(|built| (built.built.map(|built| built.operations), built.report))
+            .map_err(|refusal| refusal.error)
+    }
+
+    pub(crate) fn frame_with_terminal(
+        &mut self,
+        work: FrameWork<'_>,
+        assets: &dyn Assets,
+        settling: Settling,
+        request: Option<&AuthoredProducerRequest>,
+        host_work_count: usize,
+    ) -> Result<FrameBuild, Refusal> {
+        let goal = FrameGoal::Terminal(request.map(|request| (request, host_work_count)));
+        self.build_frame(work, assets, settling, goal)
+    }
+
+    fn build_frame(
+        &mut self,
+        work: FrameWork<'_>,
+        assets: &dyn Assets,
+        settling: Settling,
+        goal: FrameGoal<'_>,
+    ) -> Result<FrameBuild, Refusal> {
+        let (reads, producer) = match goal {
+            FrameGoal::Ordinary(reads) => (reads, None),
+            FrameGoal::Terminal(request) => (&[][..], request),
+        };
         let live_before = self.runtime.live_bytes();
         self.release_frame_buffers();
         let started = Instant::now();
         self.frame_writes_screen = false;
         let uploaded = self
             .frame_buffers
-            .upload_material_buffers(&mut self.runtime, snapshot);
-        let mut adapted = self.adapter.adapt(
-            snapshot,
+            .upload_material_buffers(&mut self.runtime, work.snapshot);
+        let mut gpu = Gpu {
+            state: &mut self.state,
+            runtime: &mut self.runtime,
+        };
+        let mut adapted = self.adapter.adapt_frame(
+            work,
             assets,
-            (&mut self.state, &mut self.runtime),
-            (false, &uploaded.handles),
-            settling,
+            &mut gpu,
+            AdaptInputs {
+                probe: false,
+                buffers: &uploaded.handles,
+                settling,
+                producer,
+            },
         );
         adapted
             .report
             .count_many("materialbuffer:BufferUpload", uploaded.refused);
         adapted.report.phases.adapt = started.elapsed();
+        if let Some(error) = adapted.ui_error.take() {
+            self.release_frame_buffers();
+            let error = OffscreenError::Refused(error);
+            self.note(
+                "frame",
+                live_before,
+                &adapted.report,
+                Some(error.to_string()),
+            );
+            return Err(error.into());
+        }
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {
             self.release_frame_buffers();
-            self.note(("frame", live_before), &adapted.report, None);
-            return Ok((None, adapted.report));
+            self.note("frame", live_before, &adapted.report, None);
+            return Ok(FrameBuild {
+                built: None,
+                report: adapted.report,
+            });
         }
         let reclaimed =
             self.adapter
                 .make_room(&mut self.state, &mut self.runtime, &adapted.frame, settling);
         adapted.report.reclaimed.add(reclaimed);
-        let built = build(
-            &mut self.state,
-            &mut self.runtime,
-            &self.arena,
-            &mut adapted,
-        );
-        let error = built.as_ref().err().map(ToString::to_string);
-        self.note(("frame", live_before), &adapted.report, error);
+        let selection = producer.and(adapted.authored_producer);
+        let built = match goal {
+            FrameGoal::Terminal(_) => build_terminal(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+                selection,
+            ),
+            FrameGoal::Ordinary(_) => build(
+                &mut self.state,
+                &mut self.runtime,
+                &self.arena,
+                &mut adapted,
+            )
+            .map(|operations| BuiltOperations {
+                operations,
+                diagnostic: None,
+            })
+            .map_err(Refusal::from),
+        };
+        let error = built.as_ref().err().map(|r| r.error.to_string());
+        self.note("frame", live_before, &adapted.report, error);
         let operations = built?;
         self.frame_writes_screen = writes_screen(&adapted.frame.records);
-        Ok((Some(operations), adapted.report))
-    }
-
-    /// Runs the work of `snapshot` to completion and returns the compute buffers it changed.
-    ///
-    /// # Errors
-    /// Fails when the records do not build together or the GPU refuses the work. Nothing is
-    /// written then.
-    pub fn flush(
-        &mut self,
-        snapshot: &GraphicsSnapshot,
-        assets: &dyn Assets,
-    ) -> Result<FlushOutcome, FlushError> {
-        let live_before = self.runtime.live_bytes();
-        let started = Instant::now();
-        // The render textures a kernel writes need storage binding usage when they are made.
-        let storage = self.compute.storage_textures(&self.runtime, snapshot);
-        self.state.bind_as_storage(storage);
-        // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
-        // of them finds it held.
-        let mut buffers = GpuBuffers::default();
-        let uploaded = buffers.upload_material_buffers(&mut self.runtime, snapshot);
-        let mut adapted = self.adapter.adapt(
-            snapshot,
-            assets,
-            (&mut self.state, &mut self.runtime),
-            (true, &uploaded.handles),
-            Settling::Wait,
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
-        let reclaimed = self.adapter.make_room(
-            &mut self.state,
-            &mut self.runtime,
-            &adapted.frame,
-            Settling::Wait,
-        );
-        adapted.report.reclaimed.add(reclaimed);
-        adapted.report.phases.adapt = started.elapsed();
-        let result = self.run(snapshot, &mut adapted, &mut buffers);
-        let error = result.as_ref().err().map(ToString::to_string);
-        // The buffers can go once the GPU has finished with them, and the next flush then
-        // allocates on top of what is live, not of what this one released.
-        for handle in buffers.handles() {
-            let _ = self.runtime.release_buffer(handle);
-        }
-        self.settle();
-        self.note(("flush", live_before), &adapted.report, error);
-        result.map(|produced| FlushOutcome {
-            writes: produced.writes,
-            pixels: produced.pixels,
-            report: std::mem::take(&mut adapted.report),
+        Ok(FrameBuild {
+            built: Some(operations),
+            report: adapted.report,
         })
     }
 
@@ -534,240 +541,6 @@ impl OffscreenHost {
         self.runtime.collect();
     }
 
-    fn run(
-        &mut self,
-        snapshot: &GraphicsSnapshot,
-        adapted: &mut Adapted,
-        buffers: &mut GpuBuffers,
-    ) -> Result<Produced, FlushError> {
-        let placements = std::mem::take(&mut adapted.placements);
-        let records = std::mem::take(&mut adapted.frame.records);
-        let mut built = 0;
-        let mut from = 0;
-        let mut pixels = Vec::new();
-        for (index, until) in placements
-            .iter()
-            .map(|placed| placed.after)
-            .chain(std::iter::once(records.len()))
-            .enumerate()
-        {
-            // The parts before the last are built and submitted now, so their planned draws are
-            // dropped before the next part plans its own.
-            let mut parts = parts::split(&adapted.frame, &records, from..until, self.draw_budget);
-            let last = parts.pop().unwrap_or(from..until);
-            built += self.submit_parts(&records, &parts, adapted)?;
-            from = until;
-            // The first build also creates the render textures the dispatches bind.
-            let skippable = index > 0 || placements.is_empty();
-            let (mut operations, kept, wrote_screen) =
-                self.build_last_part(&records, last, skippable, adapted)?;
-            built += kept;
-            let work = placements.get(index).map(|placed| placed.work);
-            let prepared =
-                work.and_then(|work| self.prepare(snapshot, work, buffers, &mut adapted.report));
-            let probe = prepared.as_ref().and_then(|_| {
-                let trace = adapted.report.traces.last()?;
-                Some(Probe::plan(trace, &self.state, operations.as_mut()))
-            });
-            let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
-            if let Some(wanted) = &wanted {
-                self.make_room_for_read(wanted, &mut adapted.report);
-            }
-            let submitted = Instant::now();
-            let result = self.submit(operations, prepared.as_ref(), probe.as_ref(), wanted)?;
-            adapted.report.phases.submit += submitted.elapsed();
-            self.note_screen_written(wrote_screen);
-            result.resolve(
-                self.runtime.device(),
-                &mut adapted.report,
-                &mut pixels,
-                prepared.is_some(),
-                probe,
-            );
-        }
-        adapted.report.built = built;
-        let writes = self.read_back(buffers, &mut adapted.report.traces)?;
-        Ok(Produced { writes, pixels })
-    }
-
-    /// Builds the last part of a run, which the run's dispatch or read follows in its own
-    /// submission. A part of state records alone builds nothing when `skippable`. Returns the
-    /// operations, the records kept and whether they write the screen.
-    fn build_last_part(
-        &mut self,
-        records: &[Record],
-        part: Range<usize>,
-        skippable: bool,
-        adapted: &mut Adapted,
-    ) -> Result<(Option<OffscreenOperations>, usize, bool), FlushError> {
-        let segment = with_globals(&records[..part.start], &records[part]);
-        if skippable && segment.iter().all(is_state) {
-            return Ok((None, 0, false));
-        }
-        let (operations, kept, wrote_screen) =
-            self.build_segment(&adapted.frame, segment, &mut adapted.report)?;
-        Ok((Some(operations), kept, wrote_screen))
-    }
-
-    /// Builds and submits each of `parts` of `records` on its own, and returns how many of their
-    /// records were kept. A later part that fails does not undo what an earlier one drew.
-    fn submit_parts(
-        &mut self,
-        records: &[Record],
-        parts: &[Range<usize>],
-        adapted: &mut Adapted,
-    ) -> Result<usize, FlushError> {
-        let mut built = 0;
-        for part in parts {
-            let segment = with_globals(&records[..part.start], &records[part.clone()]);
-            let (operations, kept, wrote_screen) =
-                self.build_segment(&adapted.frame, segment, &mut adapted.report)?;
-            built += kept;
-            let submitted = Instant::now();
-            self.submit(Some(operations), None, None, None)?;
-            adapted.report.phases.submit += submitted.elapsed();
-            self.note_screen_written(wrote_screen);
-        }
-        Ok(built)
-    }
-
-    /// Notes that a submitted part drew into the screen's colour.
-    fn note_screen_written(&mut self, wrote_screen: bool) {
-        // A later segment that fails does not undo what this one drew.
-        self.screen_written |= wrote_screen;
-        if wrote_screen {
-            self.note_screen_flushed();
-        }
-    }
-
-    fn build_segment(
-        &mut self,
-        frame: &OffscreenFrame,
-        segment: Vec<Record>,
-        report: &mut Report,
-    ) -> Result<(OffscreenOperations, usize, bool), FlushError> {
-        let mut part = Adapted {
-            frame: OffscreenFrame {
-                records: segment,
-                ..frame.clone()
-            },
-            report: Report::default(),
-            placements: Vec::new(),
-        };
-        let built = build(&mut self.state, &mut self.runtime, &self.arena, &mut part);
-        // A refused segment still tells how many refusals and probes it cost and how long.
-        let kept = part
-            .frame
-            .records
-            .iter()
-            .filter(|record| {
-                !is_test_render(record, &frame.probe.test_targets) && !is_state(record)
-            })
-            .count();
-        let wrote_screen = writes_screen(&part.frame.records);
-        report.absorb_failures(part.report);
-        Ok((built?, kept, wrote_screen))
-    }
-
-    fn prepare(
-        &mut self,
-        snapshot: &GraphicsSnapshot,
-        work: usize,
-        buffers: &mut GpuBuffers,
-        report: &mut Report,
-    ) -> Option<Prepared> {
-        let OffscreenWork::Dispatch {
-            shader,
-            kernel,
-            groups,
-            bindings,
-        } = &snapshot.work[work]
-        else {
-            return None;
-        };
-        let mut trace = DispatchTrace::default();
-        let prepared = self.compute.prepare(
-            (&mut self.runtime, &self.state),
-            snapshot,
-            buffers,
-            (*shader, *kernel, *groups, bindings),
-            &mut trace,
-        );
-        for texture in &mut trace.textures {
-            for list in report
-                .list_draws
-                .iter()
-                .filter(|list| Some(list.target) == texture.texture)
-            {
-                texture.camera_renders += 1;
-                texture.camera_draws += list.drawn;
-                texture.camera_unmatched += list.unmatched;
-                texture.camera_missing_texture += list.missing_texture;
-                texture.camera_missing_channel += list.missing_channel;
-            }
-            for (camera, pass) in report
-                .camera_draws
-                .iter()
-                .zip(&report.camera_passes)
-                .filter(|(camera, _)| Some(camera.target) == texture.texture)
-            {
-                texture.camera_renders += 1;
-                texture.camera_draws += camera.drawn;
-                texture.camera_unmatched += camera.unmatched;
-                texture.camera_missing_texture += camera.missing_texture;
-                texture.camera_missing_channel += camera.missing_channel;
-                texture.camera_notes.push(format!(
-                    "camera {:?} drew {} into color {:?} depth {:?}, states {:?}, without a \
-                     value {:?}",
-                    camera.camera,
-                    camera.drawn,
-                    pass.color,
-                    pass.depth,
-                    pass.states,
-                    pass.without_value
-                ));
-                texture.camera_notes.extend(pass_notes::notes(pass));
-                for source in pass_notes::sampled(pass) {
-                    if !texture
-                        .sampled
-                        .iter()
-                        .any(|held| held.texture == source.texture)
-                    {
-                        texture.sampled.push(source);
-                    }
-                }
-            }
-        }
-        for pairing in &trace.pairings {
-            *report.census.entry(pairing.clone()).or_default() += 1;
-        }
-        let outcome = match prepared {
-            Ok(prepared) => Some(prepared),
-            Err(name) => {
-                let cause = format!("dispatch:{name}");
-                report.count(&cause);
-                if !trace.reason.is_empty() {
-                    report
-                        .examples
-                        .entry(cause)
-                        .or_insert_with(|| trace.reason.clone());
-                }
-                name.clone_into(&mut trace.outcome);
-                None
-            }
-        };
-        report.traces.push(trace);
-        outcome
-    }
-
-    /// Gives back what the snapshot does not name when the budget has no room for the staging a
-    /// read of its texture takes. The frame that stages the copy is not begun yet, so storage can
-    /// still be released.
-    fn make_room_for_read(&mut self, wanted: &Wanted, report: &mut Report) {
-        let reclaimed = self.make_room_to_read(ids::render_texture(wanted.texture));
-        report.reclaimed.add(reclaimed);
-    }
-
     /// Gives back what the snapshot does not name when the budget has no room for the staging a
     /// read of `texture` takes, and tells what it gave back.
     fn make_room_to_read(
@@ -780,101 +553,5 @@ impl OffscreenHost {
         // A read waits for its own submission, which follows every other, so it can wait now.
         self.adapter
             .make_room_for(&mut self.state, &mut self.runtime, bytes, Settling::Wait)
-    }
-
-    /// Records the operations, then the dispatch, then the copy a pixel read wants into one frame
-    /// and submits it. The probe's second read is recorded between the operations and the
-    /// dispatch.
-    fn submit(
-        &mut self,
-        operations: Option<OffscreenOperations>,
-        dispatch: Option<&Prepared>,
-        probe: Option<&Probe>,
-        wanted: Option<Wanted>,
-    ) -> Result<Submitted, FlushError> {
-        if operations.is_none() && dispatch.is_none() && wanted.is_none() {
-            return Ok(Submitted::default());
-        }
-        let authority = self.runtime.authority().clone();
-        let device = self.runtime.device().clone();
-        let mut frame = authority.begin(&device).map_err(ProgramError::from)?;
-        // The admitted operations stay alive until the frame is submitted.
-        let admitted = operations
-            .map(|operations| operations.admit(&frame))
-            .transpose()?;
-        if let Some(admitted) = &admitted {
-            admitted
-                .encode(None, &mut frame)
-                .map_err(OffscreenError::from)?;
-        }
-        let before = probe
-            .filter(|_| dispatch.is_some())
-            .map(|probe| probe.record(&self.runtime, &mut frame));
-        if let Some(dispatch) = dispatch {
-            self.runtime.dispatch(&mut frame, &dispatch.request())?;
-        }
-        let read = wanted.map(|wanted| self.copy_for(wanted, &mut frame));
-        let submission = frame.finish().submit().map_err(ProgramError::from)?;
-        Ok(Submitted {
-            before,
-            read,
-            submission: Some(submission),
-        })
-    }
-
-    /// Records the copy of the render texture a pixel read wants, after everything in `frame`.
-    fn copy_for(&self, wanted: Wanted, frame: &mut wgpu::CommandEncoder) -> Result<Copied, String> {
-        let handle = self
-            .state
-            .texture_handle(ids::render_texture(wanted.texture))
-            .ok_or(pixels::REFUSED_NO_TEXTURE)?;
-        let copy = self
-            .runtime
-            .read_texture(frame, handle)
-            .map_err(|error| pixels::no_copy(&error))?;
-        Ok(Copied::new(wanted, copy))
-    }
-
-    /// Copies every bound compute buffer back with one more submission, waits for it alone and
-    /// returns the buffers whose bytes changed.
-    fn read_back(
-        &mut self,
-        buffers: &GpuBuffers,
-        traces: &mut [DispatchTrace],
-    ) -> Result<Vec<BufferWrite>, FlushError> {
-        let bound: Vec<_> = buffers.bound().collect();
-        if bound.is_empty() {
-            return Ok(Vec::new());
-        }
-        let authority = self.runtime.authority().clone();
-        let device = self.runtime.device().clone();
-        let mut frame = authority.begin(&device).map_err(ProgramError::from)?;
-        let mut pending = Vec::new();
-        for (id, handle, original) in &bound {
-            pending.push((
-                *id,
-                *original,
-                self.runtime.read_buffer(&mut frame, *handle)?,
-            ));
-        }
-        let submission = frame.finish().submit().map_err(ProgramError::from)?;
-        let mut writes = Vec::new();
-        for (id, original, read) in pending {
-            let bytes = read.resolve(submission.clone())?;
-            for trace in traces.iter_mut().filter(|trace| trace.outcome == "ran") {
-                for buffer in trace
-                    .buffers
-                    .iter_mut()
-                    .filter(|buffer| buffer.id == Some(id))
-                {
-                    buffer.nonzero_after = Some(nonzero_words(&bytes));
-                    trace.read_back = true;
-                }
-            }
-            if bytes != original {
-                writes.push(BufferWrite { id, bytes });
-            }
-        }
-        Ok(writes)
     }
 }

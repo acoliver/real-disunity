@@ -85,11 +85,11 @@ fn bind_screen_depth(world: &mut World, depth: Option<TargetRef>) {
 }
 
 fn clear_screen(world: &mut World, value: [f32; 4]) {
-    clear(world, (true, true), value);
+    clear(world, true, true, value);
 }
 
 /// Clears the bound target's colour and depth as `parts` say.
-fn clear(world: &mut World, (color, depth): (bool, bool), value: [f32; 4]) {
+fn clear(world: &mut World, color: bool, depth: bool, value: [f32; 4]) {
     record(
         world,
         OffscreenWork::ClearRenderTarget {
@@ -135,7 +135,7 @@ fn a_draw_into_the_top_half_of_the_screen_reads_back_in_the_top_rows() {
     clear_screen(&mut world, [0.0, 1.0, 0.0, 1.0]);
     identity_view(&mut world);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     flush(&mut host, &mut world, &stored([(MESH, mesh_of(&[TOP]))]));
     assert!(host.screen_written());
@@ -161,13 +161,13 @@ fn a_later_flush_that_does_not_clear_keeps_what_the_earlier_one_left() {
     bind_screen(&mut world);
     clear_screen(&mut world, [0.0, 1.0, 0.0, 1.0]);
     identity_view(&mut world);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
     flush(&mut host, &mut world, &meshes);
     host.read_screen(0).unwrap();
 
     bind_screen(&mut world);
     identity_view(&mut world);
-    draw_mesh(&mut world, (OTHER_MESH, Mat4::IDENTITY), blue, (0, -1));
+    draw_mesh(&mut world, OTHER_MESH, Mat4::IDENTITY, blue, 0, -1);
     flush(&mut host, &mut world, &meshes);
     let image = host.read_screen(1).unwrap();
 
@@ -236,8 +236,8 @@ fn a_draw_with_the_camera_target_as_depth_target_tests_against_the_screens_own_d
     bind_screen_depth(&mut world, Some(TargetRef::CameraTarget));
     clear_screen(&mut world, [0.0, 1.0, 0.0, 1.0]);
     identity_view(&mut world);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
-    draw_mesh(&mut world, (OTHER_MESH, behind()), blue, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
+    draw_mesh(&mut world, OTHER_MESH, behind(), blue, 0, -1);
 
     flush(&mut host, &mut world, &meshes);
     let image = host.read_screen(0).unwrap();
@@ -261,13 +261,13 @@ fn the_screens_depth_persists_to_a_later_flush_that_does_not_clear() {
     bind_screen_depth(&mut world, Some(TargetRef::CameraTarget));
     clear_screen(&mut world, [0.0, 1.0, 0.0, 1.0]);
     identity_view(&mut world);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
     flush(&mut host, &mut world, &meshes);
     host.read_screen(0).unwrap();
 
     bind_screen_depth(&mut world, Some(TargetRef::CameraTarget));
     identity_view(&mut world);
-    draw_mesh(&mut world, (OTHER_MESH, behind()), blue, (0, -1));
+    draw_mesh(&mut world, OTHER_MESH, behind(), blue, 0, -1);
     flush(&mut host, &mut world, &meshes);
     let image = host.read_screen(1).unwrap();
 
@@ -306,7 +306,7 @@ fn a_clear_of_the_screens_depth_alone_does_not_write_its_colour() {
     );
     clear_screen(&mut world, [0.0, 1.0, 0.0, 1.0]);
     bind_screen(&mut world);
-    clear(&mut world, (false, true), [0.0, 1.0, 0.0, 1.0]);
+    clear(&mut world, false, true, [0.0, 1.0, 0.0, 1.0]);
 
     flush(&mut host, &mut world, &stored([]));
 
@@ -323,7 +323,7 @@ fn a_draw_into_another_colour_target_with_the_screen_as_depth_does_not_write_the
     bind_screen_depth_under(&mut world, TargetRef::Render(drawn));
     clear_screen(&mut world, [0.0, 1.0, 0.0, 1.0]);
     identity_view(&mut world);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     flush(&mut host, &mut world, &stored([(MESH, mesh_of(&[TOP]))]));
 
@@ -345,13 +345,22 @@ fn a_flush_that_fails_after_a_submission_wrote_the_screen_still_marks_it_written
     world.request_texture_pixels(asked, 0, 0, 1, 1).unwrap();
     bind_screen(&mut world);
     identity_view(&mut world);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), red, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, red, 0, -1);
 
     let snapshot = snapshot(&mut world);
+    let before = host.authority().submitted_serial();
     let result = host.flush(&snapshot, &stored([(MESH, mesh_of(&[TOP]))]));
 
-    assert!(result.is_err(), "the draw's segment is refused");
+    let Err(error) = result else {
+        panic!("the draw's segment must be refused");
+    };
+    assert!(error.to_string().contains("constants"), "{error}");
+    assert_eq!(host.authority().submitted_serial(), before + 1);
     assert!(host.screen_written(), "the clear's segment was submitted");
+    assert_eq!(
+        host.read_screen(0).unwrap().rgba,
+        [0, 255, 0, 255].repeat(16)
+    );
 }
 
 #[test]
@@ -452,7 +461,7 @@ fn a_resized_screen_read_before_any_clear_holds_nothing() {
 
     host.set_screen(Some([2, 3]));
     bind_screen(&mut world);
-    clear(&mut world, (false, true), [0.0, 1.0, 0.0, 1.0]);
+    clear(&mut world, false, true, [0.0, 1.0, 0.0, 1.0]);
     flush(&mut host, &mut world, &stored([]));
     let image = host.read_screen(1).unwrap();
 

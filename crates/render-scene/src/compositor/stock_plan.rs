@@ -34,7 +34,7 @@ pub(super) use frame::{Authored, Environment, Parts, plan_frame};
 pub(crate) use shadowed::{ScheduleCompletion, ShadowSchedule};
 
 use crate::water::planning::SnapshotRequest;
-use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration, PassEntry};
+use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration};
 
 /// The schedule of a frame: what every frame with the same key submits.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,8 +49,6 @@ pub(crate) struct LogicalSchedule {
     /// What the retained features declared when they planned.
     pub retained: Vec<FeatureDeclaration>,
     pub request: SnapshotRequest,
-    /// The entry an operations group runs immediately before.
-    pub first: Option<PassEntry>,
 }
 
 /// The schedule of a depth prefix.

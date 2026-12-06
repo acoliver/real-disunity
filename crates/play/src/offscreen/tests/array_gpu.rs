@@ -124,13 +124,14 @@ fn blit_with(
     pass: &str,
     stored: PlayerTexture,
 ) -> (Option<Vec<f32>>, BTreeMap<String, usize>) {
-    blit_property(host, (pass, "_Layers"), [SIDE, SIDE], stored)
+    blit_property(host, pass, "_Layers", [SIDE, SIDE], stored)
 }
 
 /// As `blit_with` for the texture property `property` and a target of `size` texels.
 pub(super) fn blit_property(
     mut host: OffscreenHost,
-    (pass, property): (&str, &str),
+    pass: &str,
+    property: &str,
     size: [u32; 2],
     stored: PlayerTexture,
 ) -> (Option<Vec<f32>>, BTreeMap<String, usize>) {

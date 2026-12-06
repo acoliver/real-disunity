@@ -17,6 +17,7 @@ use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::{
     BoundResource, BufferHandle, ComputeProgram, ProgramRuntime,
 };
+use worldrunner_render_program::unity::buffers::ParamName;
 use worldrunner_render_program::unity::constants::pack_layout;
 use worldrunner_render_program::unity::module::StageProgram;
 use worldrunner_render_program::unity::offscreen::OffscreenState;
@@ -296,6 +297,15 @@ pub struct ComputeAdapter {
     kernels: BTreeMap<(ComputeShaderId, u32), Held>,
 }
 
+/// The inputs for one compute dispatch.
+#[derive(Clone, Copy)]
+pub struct ComputeDispatch<'a> {
+    pub shader: ComputeShaderId,
+    pub kernel: u32,
+    pub groups: [u32; 3],
+    pub bindings: &'a ComputeBindings,
+}
+
 /// A dispatch ready to record.
 pub struct Prepared {
     kernel: Rc<Kernel>,
@@ -403,8 +413,10 @@ impl GpuBuffers {
     fn bind(
         &mut self,
         kernel: &Kernel,
-        (runtime, snapshot): (&mut ProgramRuntime, &GraphicsSnapshot),
-        (bindings, trace): (&ComputeBindings, &mut DispatchTrace),
+        runtime: &mut ProgramRuntime,
+        snapshot: &GraphicsSnapshot,
+        bindings: &ComputeBindings,
+        trace: &mut DispatchTrace,
     ) -> Result<Vec<BoundResource>, String> {
         let mut bound = Vec::new();
         for target in &kernel.buffers {
@@ -438,47 +450,63 @@ impl GpuBuffers {
     }
 }
 
+/// Resolve a declared texture name and record the property it names before the caller binds it.
+fn lookup_texture(
+    name: &ParamName,
+    bindings: &ComputeBindings,
+    trace: &mut Vec<TextureTrace>,
+    missing_id: &'static str,
+    resolve_id: impl FnOnce(&TextureRef) -> Option<TextureId>,
+) -> Result<(TextureId, TextureTrace), String> {
+    let name = name.resolve(&[]).map_err(|_| "TextureName".to_owned())?;
+    let mut entry = TextureTrace {
+        name: name.to_owned(),
+        source: "unset".to_owned(),
+        ..TextureTrace::default()
+    };
+    let texture = bindings
+        .properties
+        .textures
+        .iter()
+        .find(|(property, _)| property == name)
+        .map(|(_, slot)| &slot.texture);
+    let Some(texture) = texture else {
+        trace.push(entry);
+        return Err("MissingTexture".to_owned());
+    };
+    texture_source(texture).clone_into(&mut entry.source);
+    let id = resolve_id(texture);
+    entry.texture = id;
+    let Some(id) = id else {
+        trace.push(entry);
+        return Err(missing_id.to_owned());
+    };
+    Ok((id, entry))
+}
+
 /// The textures `kernel` declares, bound by name to the textures the dispatch's properties name.
 fn textures(
     kernel: &Kernel,
     state: &OffscreenState,
-    (bindings, trace): (&ComputeBindings, &mut DispatchTrace),
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
 ) -> Result<Vec<BoundResource>, String> {
     let mut bound = Vec::new();
     for target in &kernel.textures {
-        let name = target
-            .name
-            .resolve(&[])
-            .map_err(|_| "TextureName".to_owned())?;
-        let mut entry = TextureTrace {
-            name: name.to_owned(),
-            source: "unset".to_owned(),
-            ..TextureTrace::default()
-        };
-        let texture = bindings
-            .properties
-            .textures
-            .iter()
-            .find(|(property, _)| property == name)
-            .map(|(_, slot)| &slot.texture);
-        let Some(texture) = texture else {
-            trace.textures.push(entry);
-            return Err("MissingTexture".to_owned());
-        };
-        let id = match texture {
-            TextureRef::Render(id) => Some(ids::render_texture(*id)),
-            TextureRef::Asset(identity) => ids::stored_texture(*identity),
-            TextureRef::None
-            | TextureRef::Unsent
-            | TextureRef::Global(_)
-            | TextureRef::Temporary(_) => None,
-        };
-        texture_source(texture).clone_into(&mut entry.source);
-        entry.texture = id;
-        let Some(id) = id else {
-            trace.textures.push(entry);
-            return Err("MissingTexture".to_owned());
-        };
+        let (id, mut entry) = lookup_texture(
+            &target.name,
+            bindings,
+            &mut trace.textures,
+            "MissingTexture",
+            |texture| match texture {
+                TextureRef::Render(id) => Some(ids::render_texture(*id)),
+                TextureRef::Asset(identity) => ids::stored_texture(*identity),
+                TextureRef::None
+                | TextureRef::Unsent
+                | TextureRef::Global(_)
+                | TextureRef::Temporary(_) => None,
+            },
+        )?;
         let handle = state.texture_handle(id);
         entry.resolved = handle.is_some();
         trace.textures.push(entry);
@@ -520,43 +548,25 @@ fn shape_reason(
 fn images(
     kernel: &Kernel,
     state: &OffscreenState,
-    (bindings, trace): (&ComputeBindings, &mut DispatchTrace),
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
 ) -> Result<Vec<BoundResource>, String> {
     let mut bound = Vec::new();
     for target in &kernel.images {
-        let name = target
-            .name
-            .resolve(&[])
-            .map_err(|_| "TextureName".to_owned())?;
-        let mut entry = TextureTrace {
-            name: name.to_owned(),
-            source: "unset".to_owned(),
-            ..TextureTrace::default()
-        };
-        let texture = bindings
-            .properties
-            .textures
-            .iter()
-            .find(|(property, _)| property == name)
-            .map(|(_, slot)| &slot.texture);
-        let Some(texture) = texture else {
-            trace.images.push(entry);
-            return Err("MissingTexture".to_owned());
-        };
-        texture_source(texture).clone_into(&mut entry.source);
-        let id = match texture {
-            TextureRef::Render(id) => Some(ids::render_texture(*id)),
-            TextureRef::Asset(_)
-            | TextureRef::Global(_)
-            | TextureRef::Temporary(_)
-            | TextureRef::None
-            | TextureRef::Unsent => None,
-        };
-        entry.texture = id;
-        let Some(id) = id else {
-            trace.images.push(entry);
-            return Err("StorageSource".to_owned());
-        };
+        let (id, mut entry) = lookup_texture(
+            &target.name,
+            bindings,
+            &mut trace.images,
+            "StorageSource",
+            |texture| match texture {
+                TextureRef::Render(id) => Some(ids::render_texture(*id)),
+                TextureRef::Asset(_)
+                | TextureRef::Global(_)
+                | TextureRef::Temporary(_)
+                | TextureRef::None
+                | TextureRef::Unsent => None,
+            },
+        )?;
         let held = state.texture_storage(id).zip(state.texture_handle(id));
         entry.resolved = held.is_some();
         trace.images.push(entry);
@@ -734,13 +744,19 @@ impl ComputeAdapter {
     /// on the GPU.
     pub fn prepare(
         &mut self,
-        (runtime, state): (&mut ProgramRuntime, &OffscreenState),
+        runtime: &mut ProgramRuntime,
+        state: &OffscreenState,
         snapshot: &GraphicsSnapshot,
         buffers: &mut GpuBuffers,
-        dispatch: (ComputeShaderId, u32, [u32; 3], &ComputeBindings),
+        dispatch: ComputeDispatch<'_>,
         trace: &mut DispatchTrace,
     ) -> Result<Prepared, String> {
-        let (id, index, groups, bindings) = dispatch;
+        let ComputeDispatch {
+            shader: id,
+            kernel: index,
+            groups,
+            bindings,
+        } = dispatch;
         trace.groups = groups;
         trace.constants = constant_values(bindings);
         trace.textures_set = bindings
@@ -782,9 +798,9 @@ impl ComputeAdapter {
             buffers.constants.push(handle);
             bound.push(BoundResource::buffer(target.set, target.binding, handle));
         }
-        bound.extend(textures(&kernel, state, (bindings, trace))?);
-        bound.extend(images(&kernel, state, (bindings, trace))?);
-        bound.extend(buffers.bind(&kernel, (runtime, snapshot), (bindings, trace))?);
+        bound.extend(textures(&kernel, state, bindings, trace)?);
+        bound.extend(images(&kernel, state, bindings, trace)?);
+        bound.extend(buffers.bind(&kernel, runtime, snapshot, bindings, trace)?);
         // A texture the kernel writes must suit its binding and appear once, or the dispatch would
         // fail the whole submission it is recorded into.
         runtime

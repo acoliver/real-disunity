@@ -18,7 +18,7 @@ fn ordinary_capture(host: &mut RetainedHost, renderer: &mut Renderer) -> RgbaIma
     let id = host.request_capture(0).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        renderer.render_retained(host).unwrap();
+        let _ = renderer.render_retained(host).unwrap();
         renderer.poll().unwrap();
         renderer.collect_retained(host).unwrap();
         if let Some(RetainedEvent::Capture {
@@ -53,7 +53,7 @@ fn native_rcas_recipe_is_applied_and_ordinary_frames_restore_the_profile() {
                 .unwrap(),
         )
         .unwrap();
-    renderer.render_retained(&mut host).unwrap();
+    let _ = renderer.render_retained(&mut host).unwrap();
     assert_rcas(&renderer, Some(settings));
     let sharpened = await_capture(&mut host, &mut renderer, id);
     assert_sharpened_edge(&ordinary, &sharpened);

@@ -14,6 +14,7 @@ public static class NativeBridge
     private static string LastError = "";
     private static int DestroyedBefore;
     private static int AssetsBefore;
+    private static bool AuthoredResourcesLoaded;
 
     [UnmanagedCallersOnly]
     public static int ConfigureNativeLibrary(nint utf8Path)
@@ -55,7 +56,7 @@ public static class NativeBridge
         {
             var path = Marshal.PtrToStringUTF8(utf8Fixture);
             var kind = path == null ? "" : File.ReadAllText(path).Trim();
-            if (kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1"))
+            if (kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1"))
             {
                 return -2;
             }
@@ -65,6 +66,12 @@ public static class NativeBridge
             AssetsBefore = FixtureAsset.Destroyed;
             DestroyedBefore = TriangleBehaviour.Destroyed;
             DisunityHost.LoadWorld();
+            if (kind is "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1")
+            {
+                var dataDirectory = Path.GetDirectoryName(Path.GetFullPath(path!))!;
+                DisunityHost.LoadResources(Path.Combine(dataDirectory, "resources.json"), _ => typeof(NativeBridge).Assembly);
+                AuthoredResourcesLoaded = true;
+            }
             DisunityHost.SetRenderPipeline(null, null);
             var behaviours = Enumerable.Range(0, 3)
                 .Select(i => DisunityHost.AddComponent(new TriangleBehaviour(i))).ToArray();
@@ -83,6 +90,9 @@ public static class NativeBridge
             }
             if (kind == "portable-offscreen-v1") OffscreenPass.Create();
             if (kind == "portable-retained-ui-v1") RetainedUiFixture.Create();
+            if (kind is "portable-pointer-v1" or "portable-world-pick-v1") DisunityHost.SetScreen(64, 64, 96f, 60f);
+            if (kind == "portable-pointer-v1") DisunityHost.CreateGameObject().AddComponent<PointerFixture>();
+            if (kind == "portable-world-pick-v1") DisunityHost.CreateGameObject().AddComponent<WorldPickFixture>();
             if (kind == "portable-legacy-text-v1") LegacyTextFixture.Create();
             if (kind == "portable-ui-triangle-v1") UiTriangleFixture.Create();
             if (kind == "portable-ui-target-v1") UiTargetFixture.Create();
@@ -94,8 +104,35 @@ public static class NativeBridge
             if (kind == "portable-screen-ui-v1") ScreenUiFixture.Create();
             if (kind == "portable-screen-count-v1") ScreenCountFixture.Create();
             if (kind == "portable-resize-flush-v1") ResizeFlushFixture.Create();
+            if (kind == "portable-authored-lighting-v1") AuthoredLightingFixture.Create();
+            if (kind is "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1")
+                CameraCanvasFixture.Create(kind switch
+                {
+                    "portable-camera-canvas-flush-v1" => CameraCanvasFixture.Mode.Flush,
+                    "portable-camera-canvas-image-v1" => CameraCanvasFixture.Mode.Image,
+                    "portable-camera-canvas-conversion-v1" => CameraCanvasFixture.Mode.Conversion,
+                    "portable-camera-canvas-binding-v1" => CameraCanvasFixture.Mode.Binding,
+                    "portable-camera-canvas-missing-v1" => CameraCanvasFixture.Mode.Missing,
+                    "portable-camera-canvas-overlay-v1" => CameraCanvasFixture.Mode.Overlay,
+                    "portable-camera-canvas-mask-v1" => CameraCanvasFixture.Mode.Mask,
+                    "portable-camera-canvas-queue-v1" => CameraCanvasFixture.Mode.Queue,
+                    _ => CameraCanvasFixture.Mode.Whole,
+                });
+            if (kind == "portable-world-canvas-v1") WorldCanvasFixture.Create();
+            if (kind == "portable-world-sprite-v1") WorldSpriteFixture.Create();
+            if (kind == "portable-authored-flush-v1") AuthoredFlushFixture.Run();
+            if (kind == "portable-authored-headless-v1") DisunityHost.CreateGameObject().AddComponent<AuthoredScreenFixture>().Headless = true;
+            if (kind == "portable-authored-resize-v1") DisunityHost.CreateGameObject().AddComponent<AuthoredScreenFixture>();
+            if (kind is "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1")
+            {
+                bool stock = kind == "portable-retained-camera-stock-v1";
+                RetainedCameraStackFixture.Create(stock);
+                if (stock) AddMesh().sharedMaterial!.mainTexture = PixelTexture();
+            }
             if (kind == "portable-load-failure-v1") throw new InvalidOperationException("fixture load failed after allocation");
             DisunityHost.Step(0.125f);
+            if ((kind is "portable-pointer-v1" or "portable-world-pick-v1") && DisunityHost.ScriptExceptionCount != 0)
+                throw new InvalidOperationException(DisunityHost.FirstScriptException);
             if (behaviours.Any(b => b.Starts != 1 || b.Updates != 1 || b.LateUpdates != 1)
                 || Time.Frame != 1 || Time.DeltaTime != 0.125f)
             {
@@ -108,8 +145,20 @@ public static class NativeBridge
         {
             LastError = error.ToString();
             try { DisunityHost.UnloadWorld(); } catch (Exception cleanup) { LastError += cleanup.ToString(); }
+            finally
+            {
+                try { UnloadAuthoredResources(); }
+                catch (Exception cleanup) { LastError += cleanup.ToString(); }
+            }
             return -3;
         }
+    }
+
+    private static void UnloadAuthoredResources()
+    {
+        if (!AuthoredResourcesLoaded) return;
+        DisunityHost.UnloadResources();
+        AuthoredResourcesLoaded = false;
     }
 
     private static void AddSprites(TriangleBehaviour[] behaviours, string kind)
@@ -251,13 +300,21 @@ public static class NativeBridge
     public static ulong WorldHandle() => DisunityHost.WorldHandle;
 
     [UnmanagedCallersOnly]
+    public static int SetScreen(uint width, uint height)
+    {
+        try { DisunityHost.SetViewport(width, height); return 0; }
+        catch (Exception error) { LastError = error.ToString(); return -1; }
+    }
+
+    [UnmanagedCallersOnly]
     public static int Unload()
     {
         try
         {
             var loaded = DisunityHost.IsLoaded;
             if (loaded && FixtureAsset.Destroyed != AssetsBefore + 3 && Time.Frame > 1) throw new InvalidOperationException("Rust-driven frame omitted asset teardown");
-            DisunityHost.UnloadWorld();
+            try { DisunityHost.UnloadWorld(); }
+            finally { UnloadAuthoredResources(); }
             if (loaded && FixtureAsset.Destroyed != AssetsBefore + 3) throw new InvalidOperationException("live asset teardown omitted");
             if (loaded && !TriangleBehaviour.FailUpdates && TriangleBehaviour.Destroyed != DestroyedBefore + 3)
                 throw new InvalidOperationException("native image did not remain available through final callbacks");

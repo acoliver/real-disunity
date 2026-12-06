@@ -3,6 +3,7 @@ mod generation_boundaries;
 pub(crate) mod offscreen;
 mod resource_budget;
 mod resource_edits;
+mod scene_replacement;
 mod shadow_direction;
 #[test]
 fn retained_lighting_settings_change_the_next_frame_without_reupload() {
@@ -253,11 +254,7 @@ pub(crate) fn source() -> RenderScene {
         SceneMeshLod::new(0, vertices, vec![0, 1, 2, 0, 2, 3], None).unwrap(),
     ])
     .unwrap();
-    let transform = SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    };
+    let transform = SceneTransform::IDENTITY;
     RenderScene::new(SceneParts {
         resources: SceneResources::new(vec![texture], vec![material]).unwrap(),
         geometry: SceneGeometry::new(
@@ -459,7 +456,7 @@ fn publish(
     while host.ready_generation() != host.accepted_generation() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
         streaming
-            .publish(context, resident, &mut presentation, host)
+            .publish(context, resident, &mut presentation, host, None)
             .unwrap();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();

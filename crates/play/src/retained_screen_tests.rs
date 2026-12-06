@@ -18,6 +18,33 @@ use crate::PreparedPlayer;
 use crate::gpu_device::{SharedDevice, headless};
 use crate::player::window_gpu;
 
+#[path = "retained_screen_tests/camera_canvas.rs"]
+mod camera_canvas;
+#[path = "retained_screen_tests/camera_stack.rs"]
+mod camera_stack;
+#[path = "retained_screen_tests/world_canvas.rs"]
+mod world_canvas;
+#[path = "retained_screen_tests/world_sprite.rs"]
+mod world_sprite;
+
+fn stage_fixture(
+    file: &str,
+    resources: &serde_json::Value,
+    shaders: Vec<worldrunner_unity_serialized::write::ObjectData>,
+) -> (tempfile::TempDir, PathBuf) {
+    use crate::shader_fixture::{SHADER_FILE, write_objects};
+
+    let stage = tempfile::tempdir().unwrap();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../csharp/PortableFixture")
+        .join(file);
+    let request = stage.path().join(file);
+    std::fs::copy(source, &request).unwrap();
+    write_objects(stage.path(), SHADER_FILE, shaders);
+    std::fs::write(stage.path().join("resources.json"), resources.to_string()).unwrap();
+    (stage, request)
+}
+
 const SIZE: u32 = 64;
 /// The game frames a window of the screen fixture plays, the last of which is captured.
 const FRAMES: u64 = 4;
@@ -32,6 +59,7 @@ fn window(capture_frames: &[u64]) -> PlayerWindow {
         capture_frames: capture_frames.iter().copied().collect(),
         capture_files: Vec::new(),
         keys: vec![],
+        pointer_events: Vec::new(),
     }
 }
 
@@ -87,10 +115,22 @@ type Started = (
 fn start_fixture(request: &str, window: &PlayerWindow) -> Started {
     let data = tempfile::tempdir().unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    start_prepared_fixture(
+        root.join("csharp/PortableFixture").join(request),
+        data.path(),
+        window,
+    )
+}
+
+fn start_prepared_fixture(
+    request: PathBuf,
+    data: &std::path::Path,
+    window: &PlayerWindow,
+) -> Started {
     let prepared = PreparedPlayer {
         config: fixture_config(),
-        request: root.join("csharp/PortableFixture").join(request),
-        data: data.path().to_owned(),
+        request,
+        data: data.to_owned(),
         screen: None,
         gpu: GpuLaunch::default(),
     };
@@ -254,4 +294,86 @@ fn a_capture_is_in_its_file_once_its_frame_is_delivered_and_before_the_run_ends(
         "the file of frame 0 appeared only when the run of {FRAMES} frames ended"
     );
     assert!(file.exists());
+}
+
+#[test]
+fn selected_authored_lighting_draw_is_refused_before_capture() {
+    let _turn = fixture_turn();
+    let directory = tempfile::tempdir().unwrap();
+    let request = directory.path().join("authored-lighting.fixture");
+    let resources = directory.path().join("resources.json");
+    let data = directory.path().join("player-data");
+    let output = directory.path().join("frame0.png");
+
+    std::fs::write(&request, "portable-authored-lighting-v1\n").unwrap();
+    crate::shader_fixture::write_objects(
+        &data,
+        crate::shader_fixture::SHADER_FILE,
+        crate::shader_fixture::executable_objects().into(),
+    );
+    let plan = serde_json::json!({
+        "entries": [
+            {"path": "fixture/gbuffer", "class": "Material", "asset": 1},
+            {"path": "fixture/lighting", "class": "Material", "asset": 3}
+        ],
+        "assets": [
+            {
+                "type": "Shader", "name": "fixture/gbuffer-shader", "render_queue": 2000,
+                "pass_count": 1, "pass_names": [""], "subshader_count": 1,
+                "tags": [], "fallback": "", "file": crate::shader_fixture::SHADER_FILE,
+                "path_id": crate::shader_fixture::MRT_ID
+            },
+            {
+                "type": "Material", "name": "fixture/gbuffer", "shader": 0,
+                "render_queue": 2000, "keywords": [], "tags": [], "disabled_passes": [],
+                "floats": [], "ints": [], "colors": [], "textures": []
+            },
+            {
+                "type": "Shader", "name": "fixture/lighting-shader", "render_queue": 2000,
+                "pass_count": 1, "pass_names": [""], "subshader_count": 1,
+                "tags": [], "fallback": "", "file": crate::shader_fixture::SHADER_FILE,
+                "path_id": crate::shader_fixture::COMBINER_ID
+            },
+            {
+                "type": "Material", "name": "fixture/lighting", "shader": 2,
+                "render_queue": 2000, "keywords": [], "tags": [], "disabled_passes": [],
+                "floats": [], "ints": [], "colors": [], "textures": []
+            }
+        ]
+    });
+    std::fs::write(&resources, serde_json::to_vec(&plan).unwrap()).unwrap();
+
+    let prepared = PreparedPlayer {
+        config: fixture_config(),
+        request,
+        data,
+        screen: None,
+        gpu: crate::GpuLaunch::default(),
+    };
+    let window = PlayerWindow {
+        title: "authored lighting ancestry".into(),
+        size: [SIZE, SIZE],
+        fixed_dt: Some(Duration::from_millis(16)),
+        max_frames: Some(1),
+        capture_frames: [0].into_iter().collect(),
+        capture_files: vec![(0, output.clone())],
+        keys: vec![],
+        pointer_events: Vec::new(),
+    };
+
+    match play_player_windowless_terminal(&prepared, &window, 0) {
+        Err(PlayError::Invalid(reason)) => assert_eq!(
+            reason,
+            concat!(
+                "driver failed: frame 0: frame refused by the GPU: ",
+                "terminal writer has no verified clear/copy ancestry"
+            )
+        ),
+        Err(error) => panic!("expected the selected build's ancestry refusal, got {error}"),
+        Ok(_) => panic!("the authored lighting draw unexpectedly passed terminal ancestry"),
+    }
+    assert!(
+        !output.try_exists().unwrap(),
+        "a refused frame must not write its capture"
+    );
 }

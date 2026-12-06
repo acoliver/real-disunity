@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+test-support = ["worldrunner-render-gpu/test-support"]
+
 [dependencies]
 worldrunner-render-plan = { path = "../render-plan" }
 worldrunner-render-gpu = { path = "../render-gpu" }

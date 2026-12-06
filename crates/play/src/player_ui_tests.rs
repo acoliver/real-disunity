@@ -21,6 +21,7 @@ fn fixture() -> (UiPresentation, SpriteTextures) {
     );
     let plan = UiPresentation {
         draws: vec![UiDraw {
+            canvas_camera: None,
             kind: UiDrawKind::Graphic,
             depth_test: false,
             corner_colors: None,
@@ -30,6 +31,8 @@ fn fixture() -> (UiPresentation, SpriteTextures) {
             corners: [[0., 0., 0.], [8., 0., 0.], [8., 8., 0.], [0., 8., 0.]],
             uv_rect: [0., 0., 1., 1.],
             color: [1.; 4],
+            desaturation: 0.,
+            gamma: 1.0,
             texture: Some(UiTexture::Image(identity)),
             material: None,
             sorting_layer: 0,

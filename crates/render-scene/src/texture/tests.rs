@@ -337,4 +337,122 @@ fn raw_npot_texels_are_split_into_floor_halved_mips() {
     assert_eq!(mips[2].bytes, &bytes[68..]);
 }
 
+fn validate_bc1_upload(prepared: &super::PreparedTexture<'_>, context: &str) {
+    use worldrunner_render_gpu::texture::{TextureKind, TextureLayer, TextureUpload};
+
+    let layer = TextureLayer {
+        format: prepared.format(),
+        width: prepared.width(),
+        height: prepared.height(),
+        mips: prepared.mips(),
+    };
+    TextureUpload::new(&[layer], 0, TextureKind::D2).expect(context);
+}
+
+fn assert_bc1_tier(
+    authored: &super::PreparedTexture<'_>,
+    budget: u64,
+    cap: u8,
+    effective_drop: usize,
+    expected: super::TierChoice,
+) {
+    validate_bc1_upload(authored, "the authored BC1 base must validate");
+    let policy = super::TextureTierPolicy {
+        budget_fraction_micro: 1_000_000,
+        max_dropped_levels: cap,
+    };
+    let choice = super::choose_tier(
+        Some(policy),
+        Some(budget),
+        0,
+        std::slice::from_ref(authored),
+    );
+    let selected = authored.clone().without_top_levels(choice.dropped_levels);
+    validate_bc1_upload(&selected, "the selected BC1 base must validate");
+
+    let mut owned = authored.clone().into_owned();
+    owned.drop_top_levels(choice.dropped_levels);
+    let owned = owned.as_prepared();
+    validate_bc1_upload(&owned, "the owned BC1 base must validate");
+
+    let suffix = &authored.mips()[effective_drop..];
+    for tier in [&selected, &owned] {
+        assert_eq!(
+            (tier.width(), tier.height()),
+            (suffix[0].width, suffix[0].height)
+        );
+        assert_eq!(tier.mips(), suffix);
+    }
+    assert_eq!(choice, expected);
+    assert_eq!(selected.tier_bytes(0), expected.kept_bytes);
+}
+
+#[test]
+fn bc1_tier_refuses_an_unaligned_12_to_6_base() {
+    let texture = encoded_sized(DXGI_BC1_UNORM, TextureColorSpace::Linear, 12, 12, 2, 104);
+    let authored = prepare_texture(&texture).expect("the authored BC1 chain prepares");
+    assert_bc1_tier(
+        &authored,
+        32,
+        1,
+        0,
+        super::TierChoice {
+            dropped_levels: 1,
+            authored_bytes: 104,
+            kept_bytes: 104,
+            fits: false,
+        },
+    );
+}
+
+#[test]
+fn bc1_tier_keeps_an_aligned_16_to_8_base_that_fits() {
+    let texture = encoded_sized(DXGI_BC1_UNORM, TextureColorSpace::Linear, 16, 16, 2, 160);
+    let authored = prepare_texture(&texture).expect("the authored BC1 chain prepares");
+    assert_bc1_tier(
+        &authored,
+        32,
+        1,
+        1,
+        super::TierChoice {
+            dropped_levels: 1,
+            authored_bytes: 160,
+            kept_bytes: 32,
+            fits: true,
+        },
+    );
+}
+
+fn assert_bc1_alignment_gap(cap: u8, effective_drop: usize, kept_bytes: u64) {
+    let texture = encoded_sized(DXGI_BC1_UNORM, TextureColorSpace::Linear, 36, 36, 4, 928);
+    let authored = prepare_texture(&texture).expect("the authored BC1 chain prepares");
+    assert_bc1_tier(
+        &authored,
+        8,
+        cap,
+        effective_drop,
+        super::TierChoice {
+            dropped_levels: cap,
+            authored_bytes: 928,
+            kept_bytes,
+            fits: kept_bytes == 8,
+        },
+    );
+}
+
+#[test]
+fn bc1_tier_retains_authored_chain_when_cap_one_cannot_fit() {
+    assert_bc1_alignment_gap(1, 0, 928);
+}
+
+#[test]
+fn bc1_tier_retains_authored_chain_when_cap_two_cannot_fit() {
+    assert_bc1_alignment_gap(2, 0, 928);
+}
+
+#[test]
+fn bc1_tier_reaches_the_aligned_4_by_4_base_at_cap_three() {
+    assert_bc1_alignment_gap(3, 3, 8);
+}
+
 mod release_tests;

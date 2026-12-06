@@ -4,6 +4,7 @@ use crate::plan_hash::{PlanMap, map_with_capacity, set_with_capacity};
 use std::sync::{Arc, OnceLock};
 
 mod compute;
+mod entries;
 mod error;
 mod finish;
 mod frozen;
@@ -11,7 +12,7 @@ mod game;
 mod index;
 #[cfg(test)]
 mod index_tests;
-mod operations;
+mod planning_views;
 #[cfg(test)]
 mod prefix_participant_tests;
 mod prepare;
@@ -20,16 +21,12 @@ mod registered;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
+pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
 pub(crate) use frozen::validate_stock_order;
 pub use game::{GamePlace, SampledRead};
 pub(crate) use index::{EntryFeatures, Textures};
-pub use operations::FrameOperations;
-pub(crate) use operations::GroupOutputs;
-pub use operations::OperationsGroup;
-pub use operations::OperationsOutput;
-pub(crate) use operations::OperationsSchedule;
-pub(crate) use operations::validate_operations;
+pub use planning_views::PlanningViews;
 pub use prepare::PrepareContext;
 use prepare::Staged;
 pub use prepared::PreparedAccess;
@@ -67,6 +64,8 @@ pub enum PassSlot {
     /// frame follows from that place, not from this enum's order; passes in one place run in the
     /// order of their entries' occurrences.
     Game(GamePlace),
+    /// One checked operation contributed by a game program. Its position is authored explicitly.
+    GameProgram,
 }
 
 /// Identity of one entry in an authored pass list: a role plus which appearance of
@@ -232,7 +231,7 @@ pub fn validate_frame(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
 ) -> Result<(), FrameError> {
-    validate_frame_inputs(passes, features, requested, &[], &[])
+    validate_products(passes, features, requested, &[], &[])
 }
 
 /// The checks `encode_geometry` makes before anything is prepared, in its order.
@@ -241,25 +240,63 @@ pub(crate) fn validate_plan(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
 ) -> Result<(), FrameError> {
-    validate_operations(passes, views, operations)?;
-    validate_frame_inputs(passes, features, requested, views, operations)?;
+    validate_products(passes, features, requested, views, &[])?;
     validate_views(passes, views)
 }
 
+#[cfg(test)]
 pub(crate) fn validate_frame_inputs(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
+) -> Result<(), FrameError> {
+    validate_products(passes, features, requested, views, &[])
+}
+
+pub(crate) fn validate_products(
+    passes: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+    requested: &[&'static str],
+    views: &[AttachmentView],
+    native_outputs: &[(usize, ResourceRef, Product)],
 ) -> Result<(), FrameError> {
     validate_transparency(features)?;
     let entries = index::EntryFeatures::new(passes, features);
     if let Some(entry) = entries.repeated() {
         return Err(FrameError::DuplicatePass(entry));
     }
+    validate_requested_effects(requested, features)?;
+    if let Some(entry) = entries.unauthored() {
+        return Err(FrameError::MissingPass(entry));
+    }
+    let mut produced = initial_products(views);
+    let mut attachments = Vec::new();
+    let mut native_outputs = native_outputs.iter().peekable();
+    for (index, pass) in passes.iter().enumerate() {
+        while let Some(&(_, resource, product)) = native_outputs.next_if(|(at, _, _)| *at == index)
+        {
+            produced.insert(resource, product);
+        }
+        if let Some(compute) = &pass.compute {
+            compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
+            continue;
+        }
+        validate_raster_products(
+            pass,
+            entries.of_pass(index),
+            &mut attachments,
+            &mut produced,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_requested_effects(
+    requested: &[&'static str],
+    features: &[FeatureDeclaration],
+) -> Result<(), FrameError> {
     for effect in requested {
         if !features
             .iter()
@@ -268,23 +305,15 @@ pub(crate) fn validate_frame_inputs(
             return Err(FrameError::UnsupportedEffect(effect));
         }
     }
-    if let Some(entry) = entries.unauthored() {
-        return Err(FrameError::MissingPass(entry));
-    }
-    let outputs = GroupOutputs::new(passes, operations);
-    if let Some(view) = views
-        .iter()
-        .find(|view| view.prepared && outputs.writes(view.resource()))
-    {
-        return Err(FrameError::AttachmentHazard(view.resource()));
-    }
-    // A retained view a group writes has contents only from the group's position on. A prepared
-    // view holds the contents its preparation writes before the frame's first pass.
+    Ok(())
+}
+
+fn initial_products(views: &[AttachmentView]) -> Produced {
     let mut produced: Produced = map_with_capacity(views.len());
     produced.extend(
         views
             .iter()
-            .filter(|view| (view.retained || view.prepared) && !outputs.writes(view.resource()))
+            .filter(|view| view.retained || view.prepared)
             .map(|view| {
                 (
                     view.resource(),
@@ -297,28 +326,28 @@ pub(crate) fn validate_frame_inputs(
                 )
             }),
     );
-    let mut attachments = Vec::new();
-    for (index, pass) in passes.iter().enumerate() {
-        outputs.refuse_writes(pass)?;
-        produced.extend(outputs.left_before(index));
-        if let Some(compute) = &pass.compute {
-            compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
-            continue;
-        }
-        attachments.clear();
-        attachments.extend(
-            pass.color
-                .iter()
-                .chain(&pass.additional_colors)
-                .chain(&pass.depth),
-        );
-        validate_attachments(pass, &attachments, &produced)?;
-        for feature in entries.of_pass(index) {
-            validate_feature(pass, feature, &attachments, &produced)?;
-        }
-        for attachment in &attachments {
-            produced.insert(attachment.resource, Product::of(attachment));
-        }
+    produced
+}
+
+fn validate_raster_products<'a>(
+    pass: &'a PassDeclaration,
+    features: impl Iterator<Item = &'a FeaturePass>,
+    attachments: &mut Vec<&'a AttachmentDeclaration>,
+    produced: &mut Produced,
+) -> Result<(), FrameError> {
+    attachments.clear();
+    attachments.extend(
+        pass.color
+            .iter()
+            .chain(&pass.additional_colors)
+            .chain(&pass.depth),
+    );
+    validate_attachments(pass, attachments, produced)?;
+    for feature in features {
+        validate_feature(pass, feature, attachments, produced)?;
+    }
+    for attachment in attachments.iter() {
+        produced.insert(attachment.resource, Product::of(attachment));
     }
     Ok(())
 }
@@ -328,13 +357,26 @@ type Produced = PlanMap<ResourceRef, Product>;
 
 /// The shape and storage a pass left a resource with.
 #[derive(Clone, Copy)]
-struct Product {
+pub(crate) struct Product {
     format: wgpu::TextureFormat,
     size: [u32; 2],
     samples: u32,
     store: wgpu::StoreOp,
 }
 impl Product {
+    pub(crate) fn of_view(view: &AttachmentView, stored: bool) -> Self {
+        Self {
+            format: view.format(),
+            size: view.size(),
+            samples: view.texture().sample_count(),
+            store: if stored {
+                wgpu::StoreOp::Store
+            } else {
+                wgpu::StoreOp::Discard
+            },
+        }
+    }
+
     const fn of(attachment: &AttachmentDeclaration) -> Self {
         Self {
             format: attachment.format,
@@ -536,7 +578,7 @@ pub trait FrameFeature {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }
@@ -551,6 +593,10 @@ pub trait PreparedFeature {
     /// Stages completed draw results after the scheduler's checked encoder closes its passes.
     fn finish_draws(&mut self, _context: &mut PrepareContext<'_>) {}
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>);
+    #[cfg(feature = "test-support")]
+    fn draw_stock(&self, context: &DrawContext, draw: crate::contracts::StockDraw<'_, '_, '_>) {
+        draw.draw_unobserved(self, context);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -742,9 +788,7 @@ fn unique_views(
 
 /// Complete borrowed geometry contract, validated before feature preparation.
 pub struct FramePlan<'a> {
-    pub passes: &'a [PassDeclaration],
+    pub entries: FrameEntries<'a>,
     pub views: &'a [AttachmentView],
     pub requested: &'a [&'static str],
-    /// Operations groups the executor encodes at their positions in `passes`.
-    pub operations: &'a [OperationsGroup<'a>],
 }

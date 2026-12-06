@@ -45,12 +45,8 @@ fn lod_with(normal: [i64; 3], texcoord: [i64; 2]) -> SceneMeshLod {
 }
 
 /// Builds a transform with the given position, rotation and scale.
-fn transform(position: [i64; 3], rotation: SceneRotation, scale: u64) -> SceneTransform {
-    SceneTransform {
-        position_millimeters: position,
-        rotation,
-        scale_millionths: scale,
-    }
+fn transform(position: [i64; 3], rotation: SceneRotation, scale: i64) -> SceneTransform {
+    SceneTransform::from_rotation_scale(position, rotation, scale).unwrap()
 }
 
 #[test]
@@ -125,17 +121,19 @@ fn the_declared_stride_matches_the_bytes_actually_written() {
 
 #[test]
 fn instance_attributes_tile_the_declared_instance_stride() {
-    let attributes = instance_attributes();
-    assert_eq!(attributes.len(), 5, "model matrix and instance tint");
-    for (slot, attribute) in attributes.iter().take(4).enumerate() {
+    let attributes = super::draw_instance_attributes();
+    assert_eq!(attributes.len(), 6, "model matrix, tint and foliage shape");
+    for (slot, attribute) in attributes.iter().take(5).enumerate() {
         assert_eq!(attribute.offset, slot as u64 * 16);
     }
-    // A stride that outran its attributes would leave the tail unread, so the
-    // last attribute must finish exactly where one instance ends.
-    let last = attributes[4];
-    assert_eq!(last.shader_location, 10);
-    assert_eq!(last.offset, 64);
-    assert_eq!(last.offset + last.format.size(), INSTANCE_STRIDE);
+    assert_eq!(attributes[4].shader_location, 10);
+    let foliage = attributes[5];
+    assert_eq!(foliage.shader_location, 9);
+    assert_eq!(foliage.offset, 80);
+    assert_eq!(
+        foliage.offset + foliage.format.size() + 4,
+        super::DRAW_INSTANCE_STRIDE
+    );
 }
 
 #[test]
@@ -152,7 +150,7 @@ fn a_model_matrix_places_its_mesh_in_meters() {
     let matrix = model_matrix(&transform(
         [2_000, 3_000, -500],
         SceneRotation::IDENTITY,
-        MICRO as u64,
+        MICRO,
     ));
     let placed = matrix.transform_point3(Vec3::ZERO);
     assert!((placed - Vec3::new(2.0, 3.0, -0.5)).length() < 1e-6);
@@ -171,11 +169,7 @@ fn the_model_matrix_stays_in_the_scenes_z_up_frame() {
     // Applying it here too would apply it twice; applying it here instead
     // would leave vertices and placements in different frames, which is the
     // classic way to ship a world mirrored in a way nobody can localise.
-    let matrix = model_matrix(&transform(
-        [0, 0, 1_000],
-        SceneRotation::IDENTITY,
-        MICRO as u64,
-    ));
+    let matrix = model_matrix(&transform([0, 0, 1_000], SceneRotation::IDENTITY, MICRO));
     let placed = matrix.transform_point3(Vec3::ZERO);
     assert!(
         (placed.z - 1.0).abs() < 1e-6,
@@ -211,7 +205,7 @@ fn an_instance_is_packed_column_major_to_match_wgsl() {
     // WGSL reads a mat4x4 column by column. Packing rows would transpose every
     // placement, which reads on screen as objects rotated and displaced in a
     // way that still looks like geometry.
-    let placement = transform([1_000, 2_000, 3_000], SceneRotation::IDENTITY, MICRO as u64);
+    let placement = transform([1_000, 2_000, 3_000], SceneRotation::IDENTITY, MICRO);
     let packed = pack_instance(&placement);
     assert_eq!(packed.len() as u64, INSTANCE_STRIDE);
     let expected = model_matrix(&placement).to_cols_array();
@@ -270,7 +264,7 @@ fn a_rotation_within_quantization_tolerance_is_renormalized() {
         z: 500_000,
         w: 866_025,
     };
-    let matrix = model_matrix(&transform([0, 0, 0], rotation, MICRO as u64));
+    let matrix = model_matrix(&transform([0, 0, 0], rotation, MICRO));
     let length = matrix.transform_vector3(Vec3::X).length();
     assert!(
         (length - 1.0).abs() < 1e-5,
@@ -421,4 +415,11 @@ fn absent_tangents_preserve_the_stock_vertex_prefix_and_zero_the_new_attribute()
     for vertex in packed.chunks_exact(super::VERTEX_BYTES) {
         assert_eq!(&vertex[40..56], &[0; 16]);
     }
+}
+
+#[test]
+fn standalone_model_records_keep_their_public_layout() {
+    assert_eq!(INSTANCE_STRIDE, 80);
+    assert_eq!(pack_instance(&SceneTransform::IDENTITY).len(), 80);
+    assert_eq!(instance_attributes().len(), 5);
 }

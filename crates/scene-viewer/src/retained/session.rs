@@ -4,6 +4,12 @@ mod audio_tests;
 pub(crate) mod drop_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(all(test, feature = "test-support"))]
+#[path = "session/paired_delivery/event.rs"]
+mod paired_delivery_event;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[path = "session/paired_delivery/original.rs"]
+mod paired_delivery_original;
 #[cfg(test)]
 pub(crate) mod pointer_tests;
 #[cfg(test)]
@@ -19,13 +25,42 @@ mod window_level_tests;
 #[cfg(test)]
 mod work_tests;
 
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+use crate::renderer::{ExpectedPending, HostDispatch, OriginalGuard};
 use crate::{
     RetainedDriver, RetainedEvent, RetainedHost, RetainedInput, RetainedTick, ViewerError,
-    app::Content, renderer::Renderer,
+    app::Content,
+    renderer::{FrameOutput, Renderer},
 };
 use std::time::Instant;
-use winit::event::{DeviceEvent, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, MouseButton, Touch, TouchPhase, WindowEvent};
 use worldrunner_render_scene::Viewport;
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) struct PairedArm {
+    expected: ExpectedPending,
+    original: Option<OriginalGuard>,
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+impl From<ExpectedPending> for PairedArm {
+    fn from(expected: ExpectedPending) -> Self {
+        Self {
+            expected,
+            original: None,
+        }
+    }
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+impl From<(ExpectedPending, OriginalGuard)> for PairedArm {
+    fn from((expected, original): (ExpectedPending, OriginalGuard)) -> Self {
+        Self {
+            expected,
+            original: Some(original),
+        }
+    }
+}
 
 pub(crate) struct Session<'a> {
     pub(super) host: RetainedHost,
@@ -36,9 +71,43 @@ pub(crate) struct Session<'a> {
     pending: bool,
     failure: Option<String>,
     closed: bool,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    paired_delivery: paired_delivery_original::Delivery,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    paired_original: Option<OriginalGuard>,
+    primary_touch: Option<(DeviceId, u64)>,
 }
 
 impl<'a> Session<'a> {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn windowless_startup_untouched(&self) -> bool {
+        let host = &self.host;
+        self.frame == 0
+            && !self.pending
+            && self.failure.is_none()
+            && !self.closed
+            && !host.exit
+            && host.statistics.is_none()
+            && host.readiness.accepted == 0
+            && host.readiness.ready == 0
+            && host.readiness.published == 0
+            && host.readiness.queue.is_empty()
+            && host.readiness.world_view.is_none()
+            && !host.readiness.page_wait
+            && !host.readiness.geometry_wait
+            && host.captures.startup_untouched()
+            && host.scene.is_some()
+            && host.initial_content.is_none()
+            && !host.objects_stale
+            && matches!(
+                self.paired_delivery.dispatch_state(),
+                HostDispatch::Ordinary
+            )
+            && self.paired_original.is_none()
+            && host.offscreen.is_none()
+            && host.game_screen.is_none()
+    }
+
     pub fn new(host: RetainedHost, driver: &'a mut dyn RetainedDriver) -> Self {
         let start = host.timer_now();
         Self {
@@ -50,6 +119,11 @@ impl<'a> Session<'a> {
             pending: false,
             failure: None,
             closed: false,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            paired_delivery: paired_delivery_original::Delivery::new(),
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            paired_original: None,
+            primary_touch: None,
         }
     }
 
@@ -58,6 +132,9 @@ impl<'a> Session<'a> {
     }
 
     pub(super) fn input(&mut self, input: RetainedInput) {
+        if matches!(input, RetainedInput::Focused(false)) {
+            self.primary_touch = None;
+        }
         for input in self.host.input(input) {
             if let Err(error) = self.notify(&RetainedEvent::Input(input)) {
                 self.failure = Some(error);
@@ -66,6 +143,33 @@ impl<'a> Session<'a> {
         }
     }
 
+    fn touch(&mut self, touch: &Touch) {
+        let id = (touch.device_id, touch.id);
+        let button = |pressed| RetainedInput::Button {
+            button: MouseButton::Left,
+            pressed,
+        };
+        let position = RetainedInput::PointerMoved([touch.location.x, touch.location.y]);
+        if touch.phase == TouchPhase::Started && self.primary_touch.is_none() {
+            self.primary_touch = Some(id);
+            self.input(position);
+            self.input(button(true));
+        } else if self.primary_touch == Some(id) {
+            match touch.phase {
+                TouchPhase::Moved => self.input(position),
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.primary_touch = None;
+                    self.input(if touch.phase == TouchPhase::Ended {
+                        position
+                    } else {
+                        RetainedInput::PointerCancelled
+                    });
+                    self.input(button(false));
+                }
+                TouchPhase::Started => {}
+            }
+        }
+    }
     fn committed_key_text(&mut self, text: Option<&str>, pressed: bool) {
         if !self.host.command_modifier_held()
             && !self.host.input_state.text.composing
@@ -76,6 +180,8 @@ impl<'a> Session<'a> {
     }
 
     fn notify(&mut self, event: &RetainedEvent) -> Result<(), String> {
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        self.paired_delivery.observe(event);
         self.driver.event(
             &mut super::RetainedEventHost {
                 host: &mut self.host,
@@ -84,14 +190,53 @@ impl<'a> Session<'a> {
         )
     }
 
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn paired_delivery_arm(&mut self, arm: impl Into<PairedArm>) -> Result<(), ()> {
+        let PairedArm { expected, original } = arm.into();
+        self.paired_original = None;
+        self.paired_delivery.arm(expected)?;
+        self.paired_original = original;
+        Ok(())
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn paired_delivery_unlock(
+        &mut self,
+        expected: &crate::renderer::ExpectedPending,
+    ) -> Result<(), ()> {
+        self.paired_delivery.unlock(expected)
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn paired_delivery_finish(&self) -> bool {
+        self.paired_delivery.finish()
+    }
+
+    fn take_notification(&mut self) -> Option<RetainedEvent> {
+        self.host
+            .captures
+            .take_event()
+            .or_else(|| self.host.take_replacement_event())
+    }
+
     fn notifications(&mut self) -> Result<(), ViewerError> {
-        while let Some(event) = self.host.captures.take_event() {
-            self.notify(&event).map_err(ViewerError::Driver)?;
+        while let Some(event) = self.take_notification() {
+            let result = self.notify(&event);
+            if let Err(error) = result {
+                if !self.closed {
+                    return Err(ViewerError::Driver(error));
+                }
+                self.failure.get_or_insert(error);
+            }
         }
         Ok(())
     }
 
     fn tick(&mut self) -> Result<(), ViewerError> {
+        self.notifications()?;
+        if self.host.exit {
+            return Ok(());
+        }
         let now = self.host.timer_now();
         let tick = RetainedTick {
             frame: self.frame,
@@ -173,19 +318,15 @@ impl Content for Session<'_> {
         }
         self.closed = true;
         self.host.exit = true;
+        self.host.offscreen.close();
         self.host.timers.shutdown();
         self.host.audio.shutdown();
         self.host.work.shutdown();
         self.host.captures.cancel();
-        let mut failure = self.failure.take();
-        while let Some(event) = self.host.captures.take_event() {
-            let result = self.notify(&event);
-            if failure.is_none() {
-                failure = result.err();
-            }
-        }
+        self.host.cancel_preparations();
+        self.notifications()?;
         let result = self.notify(&RetainedEvent::Shutdown);
-        if let Some(error) = failure {
+        if let Some(error) = self.failure.take() {
             return Err(ViewerError::Driver(error));
         }
         result.map_err(ViewerError::Driver)
@@ -219,6 +360,11 @@ impl Content for Session<'_> {
             physical_size: [size.width, size.height],
         });
     }
+    #[cfg(target_os = "android")]
+    fn window_detached(&mut self) {
+        self.host.input_state.window = super::input::WindowControlTarget::Pending;
+    }
+
     fn device_event(&mut self, event: &DeviceEvent) {
         if let DeviceEvent::MouseMotion { delta } = event {
             self.input(RetainedInput::RawMotion([delta.0, delta.1]));
@@ -237,6 +383,10 @@ impl Content for Session<'_> {
         self.input(RetainedInput::Resized(size));
     }
     fn event(&mut self, event: &WindowEvent, _viewport: Option<Viewport>) {
+        if let WindowEvent::Touch(touch) = event {
+            self.touch(touch);
+            return;
+        }
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
             let size = self
                 .host
@@ -266,13 +416,44 @@ impl Content for Session<'_> {
         }
         if !self.pending {
             self.tick()?;
+            if !self.pending {
+                return Ok(true);
+            }
         }
         let clock = self
             .driver
             .render_clock()
             .unwrap_or(self.host.options.render_clock);
         renderer.set_clock(clock);
-        if renderer.render_retained(&mut self.host)? {
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let frame_drawn = {
+            let original = self.paired_original.take();
+            let frame_drawn = match (self.paired_delivery.dispatch_state(), original.as_ref()) {
+                (HostDispatch::Guarded(expected), Some(original)) => {
+                    original.check_deadline()?;
+                    let guarded = (expected.expectation(), original);
+                    renderer.render_retained_paired_delivery(
+                        &mut self.host,
+                        HostDispatch::Guarded(&guarded),
+                    )?
+                }
+                (HostDispatch::Guarded(_), None) => {
+                    return Err(ViewerError::Driver(
+                        "paired delivery lock has no armed original guard".into(),
+                    ));
+                }
+                (dispatch, _) => {
+                    renderer.render_retained_paired_delivery(&mut self.host, dispatch)?
+                }
+            };
+            if frame_drawn.is_none() {
+                self.paired_original = original;
+            }
+            frame_drawn
+        };
+        #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+        let frame_drawn = renderer.render_retained(&mut self.host)?;
+        if let Some(output) = frame_drawn {
             self.frame = renderer.submitted_frame();
             self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
@@ -285,8 +466,12 @@ impl Content for Session<'_> {
                 texture_tier: renderer.texture_tier(),
                 upload_staging: renderer.upload_staging(),
             });
-            self.notify(&RetainedEvent::Presented { frame: self.frame })
-                .map_err(ViewerError::Driver)?;
+            let frame = self.frame;
+            let event = match output {
+                FrameOutput::Presented => RetainedEvent::Presented { frame },
+                FrameOutput::Offscreen => RetainedEvent::RenderedOffscreen { frame },
+            };
+            self.notify(&event).map_err(ViewerError::Driver)?;
             self.frame += 1;
             self.pending = false;
         }

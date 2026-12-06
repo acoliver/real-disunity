@@ -40,7 +40,13 @@ fn available_latin1_glyphs_keep_utf8_ranges_through_word_wrapping() {
         }],
         ..TextRun::new(id)
     };
-    let layout = fonts.layout(&run, Vec2::new(24., 100.)).unwrap();
+    let layout = fonts
+        .layout(
+            &run,
+            Vec2::new(24., 100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert_eq!(layout.lines.len(), 2);
     assert_eq!(
         layout
@@ -68,17 +74,39 @@ fn cache_eviction_keeps_detached_layouts_valid_and_enforces_input_limits() {
         text: "AA".into(),
         ..TextRun::new(id)
     };
-    let first = fonts.layout(&run, Vec2::splat(100.)).unwrap();
+    let first = fonts
+        .layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     run.text = "B".into();
-    fonts.layout(&run, Vec2::splat(100.)).unwrap();
+    fonts
+        .layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     run.text = "AA".into();
-    let next = fonts.layout(&run, Vec2::splat(100.)).unwrap();
+    let next = fonts
+        .layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert!(!Arc::ptr_eq(&first, &next));
     assert_eq!(first, next);
     assert_eq!(fonts.cache_stats().layouts, 3);
     run.text = "\r\r\r".into();
     assert_eq!(
-        fonts.layout(&run, Vec2::splat(100.)),
+        fonts.layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::GlyphLimit)
     );
     assert_eq!(fonts.cache_stats().layouts, 3);
@@ -92,7 +120,11 @@ fn invalid_paragraph_settings_and_utf8_span_boundaries_fail_explicitly() {
     for height in [0., -1., f32::INFINITY, f32::NAN] {
         run.line_height = Some(height);
         assert_eq!(
-            fonts.layout(&run, Vec2::splat(100.)),
+            fonts.layout(
+                &run,
+                Vec2::splat(100.),
+                worldrunner_world_simulation::ui::GlyphRaster::default()
+            ),
             Err(UiError::InvalidText)
         );
     }
@@ -100,7 +132,11 @@ fn invalid_paragraph_settings_and_utf8_span_boundaries_fail_explicitly() {
     for spacing in [-1., f32::INFINITY, f32::NAN] {
         run.paragraph_spacing = spacing;
         assert_eq!(
-            fonts.layout(&run, Vec2::splat(100.)),
+            fonts.layout(
+                &run,
+                Vec2::splat(100.),
+                worldrunner_world_simulation::ui::GlyphRaster::default()
+            ),
             Err(UiError::InvalidText)
         );
     }
@@ -112,7 +148,11 @@ fn invalid_paragraph_settings_and_utf8_span_boundaries_fail_explicitly() {
         color: [1.; 4],
     });
     assert_eq!(
-        fonts.layout(&run, Vec2::splat(100.)),
+        fonts.layout(
+            &run,
+            Vec2::splat(100.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::InvalidText)
     );
     assert_eq!(fonts.cache_stats().layouts, 0);
@@ -130,7 +170,13 @@ fn measured_paragraph_height_sizes_and_scrolls_the_existing_content_rectangle() 
         vertical_overflow: VerticalOverflow::Overflow,
         ..TextRun::new(id)
     };
-    let measured = fonts.layout(&run, Vec2::new(30., 0.)).unwrap();
+    let measured = fonts
+        .layout(
+            &run,
+            Vec2::new(30., 0.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     let mut world = World::new(WorldSettings::default()).unwrap();
     let viewport = world.create_object(ObjectDesc::default()).unwrap();
     world
@@ -167,13 +213,13 @@ fn measured_paragraph_height_sizes_and_scrolls_the_existing_content_rectangle() 
         UiSize::Fixed(Vec2::new(30., measured.content_height.ceil()).as_uvec2()),
     );
     rules.scrolls.insert(viewport, UiScrollView::new(content));
-    let layout = world.ui_layout_with(UVec2::new(30, 60), &rules).unwrap();
+    let layout = world.ui_layout(UVec2::new(30, 60), &rules).unwrap();
     assert_eq!(layout.rect(content).unwrap().size, Vec2::new(30., 127.));
     rules
         .scroll_to(&layout, viewport, Vec2::new(0., 999.))
         .unwrap();
     assert_eq!(rules.scrolls[&viewport].offset(), Vec2::new(0., 67.));
-    let layout = world.ui_layout_with(UVec2::new(30, 60), &rules).unwrap();
+    let layout = world.ui_layout(UVec2::new(30, 60), &rules).unwrap();
     let plan = contribution::extract_ui_layout(&world, &fonts, layout).unwrap();
     assert_eq!(plan.texts[0].clip_rect, [0, 0, 30, 60]);
 }

@@ -56,10 +56,6 @@ impl WorldStateHash {
     pub const ZERO: Self = Self([0; 32]);
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AssetId(pub u64);
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct WorldDimensions {
     pub width_meters: u32,

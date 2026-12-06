@@ -1,20 +1,56 @@
-//! Detached screen-space draws from the world's UI extraction, without live object handles.
+//! Detached screen-space draws from the world's UI extraction.
 use super::contribution::UiRenderPlan;
 pub use super::distance::{UiDistanceMode, UiDistanceStyle, validate_distance_mapping};
 pub use super::layers::{UiLayers, UiRefused, UiRun, UiSpan};
 pub use super::material::UiMaterial;
-use super::{UiExtraUv, UiTexture};
+use super::{UiExtraUv, UiStreamFrame, UiStreamFrameKey, UiStreamImageId, UiTexture};
 use crate::presentation::CoverageTexture;
+use crate::{ComponentHandle, ObjectHandle};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiDrawKind {
     Graphic,
     Text,
+    /// The first quad of a rectangular blur; captures the display at this painter position.
+    BackBuffer(UiBlur),
+    /// Further nine-slice mask quads sampling the same capture.
+    BackBufferSlice,
+    /// A validated immutable frame snapshot owned by `UiPresentation::streams`.
+    StreamImage(UiStreamFrameKey),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiBlur {
+    pub radius_px: f32,
+    pub scale: glam::Vec2,
+}
+
+impl UiBlur {
+    pub fn validate(self) -> Result<(), super::UiError> {
+        if !self.scale.is_finite() || self.scale.min_element() <= 0. {
+            return Err(super::UiError::InvalidImage);
+        }
+        let max = (300. * self.scale.x).round();
+        let min = (10. * self.scale.x).round().max(1.);
+        if !max.is_finite() || !(min..=max).contains(&self.radius_px) {
+            return Err(super::UiError::InvalidBlurRadius);
+        }
+        Ok(())
+    }
+}
+
+/// Placement data inherited from a root Screen Space - Camera canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanvasCamera {
+    pub camera: ComponentHandle,
+    pub layer: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiDraw {
+    /// The root screen-space camera canvas's detached camera identity, if assigned.
+    pub canvas_camera: Option<CanvasCamera>,
     pub kind: UiDrawKind,
     /// Compare corners' non-reversed 0..1 raster depth with the retained scene.
     pub depth_test: bool,
@@ -24,6 +60,10 @@ pub struct UiDraw {
     pub corners: [[f32; 3]; 4],
     pub uv_rect: [f32; 4],
     pub color: [f32; 4],
+    /// Linear blend from source colour to its Rec. 709 luminance, in 0..=1.
+    pub desaturation: f32,
+    /// Positive finite exponent applied to the unpremultiplied RGB colour.
+    pub gamma: f32,
     /// The extra texture coordinates the game set at each corner, in the order of `corners`
     /// (a triangle repeats its third corner). Zero for text and for meshes that set none.
     pub extra_uv: [UiExtraUv; 4],
@@ -46,10 +86,40 @@ impl UiDraw {
     /// A text draw names coverage and a graphic draw an image or render texture. A distance field
     /// needs a text draw over coverage without triangle UVs.
     pub fn validate(&self) -> Result<(), super::UiError> {
+        if !(0.0..=1.0).contains(&self.desaturation) {
+            return Err(super::UiError::InvalidDesaturation);
+        }
+        if !self.gamma.is_finite() || self.gamma <= 0.0 {
+            return Err(super::UiError::InvalidGamma);
+        }
+        if let UiDrawKind::BackBuffer(blur) = self.kind {
+            blur.validate()?;
+        }
+        if matches!(self.kind, UiDrawKind::StreamImage(_))
+            && (self.texture.is_some()
+                || self.material.is_some()
+                || self.canvas_camera.is_some()
+                || self.triangle_uv.is_some()
+                || self.depth_test
+                || self.distance_field.is_some())
+        {
+            return Err(super::UiError::InvalidImage);
+        }
+        if matches!(
+            self.kind,
+            UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
+        ) && (self.depth_test || self.material.is_some() || self.triangle_uv.is_some())
+        {
+            return Err(super::UiError::InvalidImage);
+        }
         let paired = matches!(
             (self.kind, self.texture),
             (_, None)
                 | (UiDrawKind::Text, Some(UiTexture::Coverage(_)))
+                | (
+                    UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice,
+                    Some(UiTexture::Image(_))
+                )
                 | (
                     UiDrawKind::Graphic,
                     Some(UiTexture::Image(_) | UiTexture::Target(_))
@@ -74,15 +144,51 @@ impl UiDraw {
 pub struct UiPresentation {
     pub draws: Vec<UiDraw>,
     pub coverage: BTreeMap<u64, CoverageTexture>,
+    pub streams: BTreeMap<UiStreamImageId, UiStreamFrame>,
     /// The shader name of each material a draw names. The ABI carries material identities only,
     /// so the host that reads the draws looks the names up; a plan built in process has none.
     pub shaders: BTreeMap<UiMaterial, String>,
 }
 
+type CanvasCameras = BTreeMap<ObjectHandle, CanvasCamera>;
+
 impl UiPresentation {
+    pub fn validate_streams(&self) -> Result<(), super::UiError> {
+        let mut referenced = std::collections::BTreeSet::new();
+        for draw in &self.draws {
+            let UiDrawKind::StreamImage(key) = draw.kind else {
+                continue;
+            };
+            draw.validate()?;
+            let frame = self
+                .streams
+                .get(&key.id)
+                .ok_or(super::UiError::MissingStreamFrame)?;
+            if frame.key() != key {
+                return Err(super::UiError::MissingStreamFrame);
+            }
+            referenced.insert(key.id);
+        }
+        if referenced.len() != self.streams.len() {
+            return Err(super::UiError::MissingStreamFrame);
+        }
+        Ok(())
+    }
+
     /// Adds a detached contribution, remapping text coverage identities without changing
     /// graphic image identities. Vertex limits apply to the combined frame, atomically.
     pub fn append(&mut self, mut other: Self) -> Result<(), super::UiError> {
+        self.validate_streams()?;
+        other.validate_streams()?;
+        for (id, incoming) in &other.streams {
+            if self
+                .streams
+                .get(id)
+                .is_some_and(|current| current != incoming)
+            {
+                return Err(super::UiError::ConflictingStreamFrame);
+            }
+        }
         let vertices: usize = self
             .draws
             .iter()
@@ -127,23 +233,46 @@ impl UiPresentation {
                 .into_iter()
                 .map(|(id, texture)| (id + offset, texture)),
         );
+        self.streams.extend(other.streams);
         self.shaders.extend(other.shaders);
         self.draws.extend(other.draws);
         Ok(())
     }
 
     /// Preserves pixel coordinates, clipping and `RectLayout::draw_order()` before the live
-    /// 2D path converts UI to world-space sprite quads. Non-overlay canvases stay on that path.
+    /// 2D path converts UI to world-space sprite quads. World-space canvases stay on that path.
     pub fn from_plan(plan: &UiRenderPlan) -> Self {
         let mut result = Self::default();
+        let cameras: BTreeMap<_, _> = plan
+            .layout
+            .rects
+            .iter()
+            .filter_map(|rect| Some((rect.object, rect.canvas_camera?)))
+            .collect();
+        result.append_graphics(plan, &cameras);
+        result.append_text(plan, &cameras);
+        result.draws.sort_by_key(|draw| {
+            (
+                draw.sorting_layer,
+                draw.sorting_order,
+                draw.hierarchy_order,
+                draw.kind == UiDrawKind::Text,
+            )
+        });
+        result
+    }
+
+    fn append_graphics(&mut self, plan: &UiRenderPlan, cameras: &CanvasCameras) {
         for contribution in &plan.graphics {
             let graphic = &contribution.graphic;
             if !graphic.overlay {
                 continue;
             }
+            let canvas_camera = cameras.get(&graphic.object).copied();
             for triangle in &graphic.triangles {
                 let [a, b, c] = *triangle;
-                result.draws.push(UiDraw {
+                self.draws.push(UiDraw {
+                    canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
                     corner_colors: None,
@@ -152,6 +281,8 @@ impl UiPresentation {
                     corners: [a.position, b.position, c.position, c.position],
                     uv_rect: [0.; 4],
                     color: a.color,
+                    desaturation: 0.,
+                    gamma: 1.0,
                     extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
                     texture: graphic.texture,
                     material: graphic.material,
@@ -162,7 +293,8 @@ impl UiPresentation {
                 });
             }
             for quad in &graphic.quads {
-                result.draws.push(UiDraw {
+                self.draws.push(UiDraw {
+                    canvas_camera,
                     kind: UiDrawKind::Graphic,
                     depth_test: false,
                     corner_colors: None,
@@ -171,6 +303,8 @@ impl UiPresentation {
                     corners: quad.corners,
                     uv_rect: quad.uv_rect,
                     color: quad.color,
+                    desaturation: 0.,
+                    gamma: 1.0,
                     extra_uv: quad.extra_uv,
                     texture: graphic.texture,
                     material: graphic.material,
@@ -181,19 +315,9 @@ impl UiPresentation {
                 });
             }
         }
-        result.append_text(plan);
-        result.draws.sort_by_key(|draw| {
-            (
-                draw.sorting_layer,
-                draw.sorting_order,
-                draw.hierarchy_order,
-                draw.kind,
-            )
-        });
-        result
     }
 
-    fn append_text(&mut self, plan: &UiRenderPlan) {
+    fn append_text(&mut self, plan: &UiRenderPlan, cameras: &CanvasCameras) {
         for (index, text) in plan.texts.iter().enumerate().filter(|(_, t)| t.overlay) {
             let identity = index as u64;
             if let Some(texture) = &text.texture {
@@ -202,6 +326,7 @@ impl UiPresentation {
             for glyph in &text.quads {
                 let uv = glyph.uv;
                 self.draws.push(UiDraw {
+                    canvas_camera: cameras.get(&text.object).copied(),
                     kind: UiDrawKind::Text,
                     depth_test: false,
                     corner_colors: None,
@@ -210,6 +335,8 @@ impl UiPresentation {
                     corners: glyph.corners,
                     uv_rect: [uv[0][0], uv[2][1], uv[2][0], uv[0][1]],
                     color: std::array::from_fn(|i| text.color[i] * glyph.color[i]),
+                    desaturation: 0.,
+                    gamma: 1.0,
                     extra_uv: [UiExtraUv::default(); 4],
                     texture: text.texture.as_ref().map(|_| UiTexture::Coverage(identity)),
                     material: None,

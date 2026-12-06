@@ -66,19 +66,13 @@ fn package_validates_and_reads_assets() {
 #[test]
 fn compresses_and_reassembles_independent_chunks() {
     let bytes = vec![0x5a; 600_000];
-    let mut builder = PackageBuilder::with_policy(
-        manifest(),
-        BuildPolicy {
-            chunk_bytes: 128 * 1024,
-            ..BuildPolicy::default()
-        },
-    );
+    let mut builder = PackageBuilder::new(manifest());
     builder.add(input("test.alpha", &bytes));
     let built = builder.build().unwrap();
     assert!(built.bytes.len() < bytes.len() / 10);
     let package = Package::parse(built.bytes, PackageLimits::default()).unwrap();
     let entry = &package.entries()[0];
-    assert!(entry.chunks.len() > 1);
+    assert_eq!(entry.chunks.len(), 3);
     assert!(
         entry
             .chunks

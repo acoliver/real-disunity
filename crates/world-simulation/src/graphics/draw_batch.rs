@@ -28,12 +28,25 @@ pub struct DrawBatch {
     /// material's shader has, and is skipped when no pass has one. A draw without tags uses the
     /// record's pass.
     pub pass_tags: Vec<String>,
+    /// The ordinary layer from the draw range's filter settings.
+    pub layer: u32,
+    /// The frame-local renderer list that owns this draw, or zero for an explicit batch draw.
+    pub list: u64,
+    /// The culling splits where the command's instances are visible.
+    pub split_visibility_mask: u32,
+    /// Batch draw command flags. The host preserves these bits; rendering support is per flag.
+    pub flags: u32,
 }
 
 impl World {
     /// Checks a batch: its buffer is live, its window is not empty and lies inside the buffer,
     /// its metadata names are property names, its pass tags are names, and its lists are within their limits.
     pub(super) fn check_batch(&self, batch: &DrawBatch) -> Result<(), WorldError> {
+        if batch.layer >= u32::BITS
+            || (batch.list != 0 && !self.graphics.lists.contains(&batch.list))
+        {
+            return Err(GraphicsError::InvalidOffscreen.into());
+        }
         let held = self.compute_buffer(batch.buffer)?;
         let end = batch
             .offset

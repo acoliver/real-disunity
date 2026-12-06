@@ -181,7 +181,7 @@ mod tests {
     use super::*;
     use crate::scene::{
         BillboardPolicy, MaterialHandle, MeshHandle, SceneAffineMatrix, SceneMeshLod,
-        SceneRotation, SceneSkinInfluence, SceneTransform, SkinPoseHandle,
+        SceneSkinInfluence, SceneTransform, SkinPoseHandle,
     };
 
     fn vertex() -> super::super::SceneVertex {
@@ -194,11 +194,7 @@ mod tests {
     }
 
     fn transform() -> SceneTransform {
-        SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        }
+        SceneTransform::IDENTITY
     }
 
     fn skeleton(count: usize) -> SceneSkeleton {

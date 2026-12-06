@@ -25,10 +25,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
-use std::time::Instant;
 
-use worldrunner_disunity_runtime::DisunityHost;
-use worldrunner_disunity_runtime::GpuFlush;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::configuration::Configuration;
@@ -38,12 +35,12 @@ use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::ListDraws;
 use worldrunner_scene_viewer::GameScreen;
 
+mod flush;
 mod frame;
 mod refusal;
 mod ui_offer;
 pub(crate) use ui_offer::UiOffer;
 
-use crate::PlayError;
 use crate::counts_line::names_line;
 use crate::counts_line::top_counts_line;
 use crate::global_listing::GlobalListing;
@@ -524,7 +521,8 @@ pub struct PlayerGpu {
     /// `None` before any did.
     drawn_screen: Cell<Option<u64>>,
     /// The size the screen has been asked to be, which a texture of another size no longer is.
-    screen_size: Cell<Option<[u32; 2]>>,
+    screen_size: Rc<Cell<Option<[u32; 2]>>>,
+    flushed_ui: Rc<RefCell<crate::offscreen::UiProgress>>,
     /// The size of the layer atlas the last frame's UI work draws into, `None` for a frame with no
     /// UI work.
     ui_atlas: Cell<Option<[u32; 2]>>,
@@ -672,6 +670,7 @@ impl PlayerGpu {
             .reserve::<()>(
                 &limits,
                 ProgramRuntime::arena_allocations_within(budget.0, &limits),
+                None,
             )
             .map_err(|error| format!("no arena reservation: {error:?}"))?;
         let arena = runtime
@@ -704,7 +703,8 @@ impl PlayerGpu {
             authority,
             device,
             drawn_screen: Cell::new(None),
-            screen_size: Cell::new(None),
+            screen_size: Rc::default(),
+            flushed_ui: Rc::default(),
             ui_atlas: Cell::new(None),
             reads: RefCell::new(Vec::new()),
         })
@@ -758,6 +758,17 @@ impl PlayerGpu {
             .ok()
     }
 
+    #[cfg(test)]
+    pub(crate) fn capture_camera_target(&self, frame: u64) -> crate::Capture {
+        let image = self.offscreen.borrow_mut().read_screen(frame).unwrap();
+        crate::Capture {
+            frame: image.frame,
+            width: image.width,
+            height: image.height,
+            pixels: image.rgba,
+        }
+    }
+
     /// The texture the UI frame's runs were drawn into, which the viewer's overlay shows. `None`
     /// until a frame with runs made it, after a frame without any, and while it is not the size
     /// of the atlas that frame planned: a resize or a plan that needs a larger atlas makes the
@@ -777,42 +788,6 @@ impl PlayerGpu {
         if self.offscreen.borrow_mut().take_screen_written() {
             self.drawn_screen.set(Some(frame));
         }
-    }
-
-    /// Registers the flush handler with `host`, for the world it runs now and later ones.
-    ///
-    /// # Errors
-    /// Fails when the engine image has no flush registration.
-    pub fn install(&self, host: &mut DisunityHost) -> Result<(), PlayError> {
-        let offscreen = Rc::clone(&self.offscreen);
-        let report = Rc::clone(&self.report);
-        host.set_gpu_flush(Box::new(move |flush: &mut GpuFlush<'_>| {
-            let started = Instant::now();
-            let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
-            let outcome = offscreen
-                .borrow_mut()
-                .flush(&snapshot, &*flush)
-                .map_err(|error| error.to_string());
-            let mut report = report.borrow_mut();
-            report.keep_traces(offscreen.borrow_mut().take_traces());
-            report.flushes += 1;
-            report.flush_time += started.elapsed();
-            report.peak_live_bytes = report.peak_live_bytes.max(offscreen.borrow().live_bytes());
-            report.peak_runtime_bytes = offscreen.borrow().peak_bytes();
-            let outcome = outcome.inspect_err(|message| {
-                *report.errors.entry(message.clone()).or_default() += 1;
-            })?;
-            report.add(&outcome.report, "flush");
-            report.buffers_written += outcome.writes.len();
-            report.nonzero_values += outcome
-                .writes
-                .iter()
-                .flat_map(|write| write.bytes.chunks_exact(4))
-                .filter(|word| word.iter().any(|byte| *byte != 0))
-                .count();
-            outcome.apply(flush)
-        }))?;
-        Ok(())
     }
 
     /// Records the retained scene's census of renderers drawn white, for the report.
@@ -836,3 +811,7 @@ mod stand_in_tests;
 #[cfg(test)]
 #[path = "gpu_player_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gpu_player_tests/authored_flush.rs"]
+pub(crate) mod authored_flush_tests;

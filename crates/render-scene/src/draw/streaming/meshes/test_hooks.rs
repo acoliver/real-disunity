@@ -26,7 +26,7 @@ impl MeshBuilds {
         })
     }
 
-    pub fn finished_count(&self) -> usize {
+    pub(crate) fn finished_count(&self) -> usize {
         self.finished.len()
     }
 

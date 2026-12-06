@@ -74,25 +74,37 @@ public static partial class DisunityHost
 
     public static Sprite CreateSprite(ulong textureIdentity, uint textureWidth, uint textureHeight,
         Rect rect, Vector2 pivot, float pixelsPerUnit = 100) =>
-        ResolveSprite(Register(textureIdentity, textureWidth, textureHeight, rect, pivot, pixelsPerUnit));
+        ResolveSprite(Register(Content(textureIdentity, textureWidth, textureHeight, rect, pivot, pixelsPerUnit)));
 
     /// <summary>Makes a sprite over a managed texture. Its native content covers the rectangle its pixels are in.</summary>
-    internal static Sprite CreateSprite(Texture2D texture, SpriteDetails details, Vector2 pivot, float pixelsPerUnit)
+    internal static Sprite CreateSprite(Texture2D texture, SpriteDetails details, Vector2 pivot, float pixelsPerUnit, bool authoredGeometry = true)
     {
         var placed = details.Packed ? details.TextureRect : details.Rect;
-        var value = Register(texture.RendererIdentity, (uint)texture.width, (uint)texture.height, placed, pivot, pixelsPerUnit);
+        var value = Content(texture.RendererIdentity, (uint)texture.width, (uint)texture.height, placed, pivot, pixelsPerUnit);
+        if (!authoredGeometry) value.placement = 2;
+        else if (details.Packed)
+        {
+            value.placement = 1;
+            value.original_width = details.Rect.width;
+            value.original_height = details.Rect.height;
+            value.trim_x = details.TextureRectOffset.x;
+            value.trim_y = details.TextureRectOffset.y;
+        }
+        value = Register(value);
         var sprite = new Sprite(value, texture);
         lock (SpriteDetailTable) SpriteDetailTable[value.identity] = details;
         SpriteContent[value.identity] = new WeakReference<Sprite>(sprite);
         return sprite;
     }
 
-    private static unsafe DisunitySprite Register(ulong textureIdentity, uint textureWidth, uint textureHeight,
-        Rect rect, Vector2 pivot, float pixelsPerUnit)
+    private static DisunitySprite Content(ulong textureIdentity, uint textureWidth, uint textureHeight,
+        Rect rect, Vector2 pivot, float pixelsPerUnit) => new() { present = 1, texture = textureIdentity,
+            width = textureWidth, height = textureHeight, x = rect.x, y = rect.y, w = rect.width, h = rect.height,
+            pivot_x = pivot.x, pivot_y = pivot.y, pixels_per_unit = pixelsPerUnit };
+
+    private static unsafe DisunitySprite Register(DisunitySprite value)
     {
         EnsureLoaded();
-        var value = new DisunitySprite { present = 1, texture = textureIdentity, width = textureWidth, height = textureHeight,
-            x = rect.x, y = rect.y, w = rect.width, h = rect.height, pivot_x = pivot.x, pivot_y = pivot.y, pixels_per_unit = pixelsPerUnit };
         ThrowIfError(NativeBindings.disunity_sprite_register(&value));
         return value;
     }

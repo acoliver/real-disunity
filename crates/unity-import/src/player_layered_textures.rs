@@ -19,6 +19,7 @@ use worldrunner_unity_serialized::graphics::{Cubemap, StreamingInfo, Texture3D};
 use crate::{
     PlayerError,
     player_files::PlayerFiles,
+    player_resource_assets::LayeredTextureAsset,
     player_resources::{ObjectKey, Registry, ResourceAsset},
     player_sprites::{
         Texture2DAsset, TextureData, locate_stream, scene_pixels, texture_asset, write_resource,
@@ -108,21 +109,23 @@ pub(crate) fn plan_texture_3d(
     )?;
     let settings = volume.settings;
     Ok(ResourceAsset::Texture3D {
-        name: volume.name,
-        width: volume.width,
-        height: volume.height,
-        depth: volume.depth,
-        graphics_format: volume.format,
-        mip_count: volume.mip_count,
-        readable: volume.is_readable,
-        color_space: volume.color_space,
-        filter_mode: settings.filter_mode,
-        wrap_u: settings.wrap[0],
-        wrap_v: settings.wrap[1],
-        wrap_w: settings.wrap[2],
-        aniso_level: settings.aniso,
-        mip_bias: settings.mip_bias,
-        data,
+        texture: LayeredTextureAsset {
+            name: volume.name,
+            width: volume.width,
+            height: volume.height,
+            depth: volume.depth,
+            graphics_format: volume.format,
+            mip_count: volume.mip_count,
+            readable: volume.is_readable,
+            color_space: volume.color_space,
+            filter_mode: settings.filter_mode,
+            wrap_u: settings.wrap[0],
+            wrap_v: settings.wrap[1],
+            wrap_w: settings.wrap[2],
+            aniso_level: settings.aniso,
+            mip_bias: settings.mip_bias,
+            data,
+        },
     })
 }
 

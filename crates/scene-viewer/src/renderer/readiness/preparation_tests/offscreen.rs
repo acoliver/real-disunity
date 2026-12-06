@@ -54,7 +54,7 @@ fn offscreen_preparation_pending_rejects_fitted_generation_without_frame_submiss
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let packet = std::ptr::from_ref(host.offscreen.as_ref().unwrap());
     let serial = authority.submitted_serial();
     let capture_frame = renderer.streaming.captures.next_frame();
@@ -71,7 +71,7 @@ fn assert_preparation_pending(
     serial: u64,
     capture_frame: u64,
 ) {
-    assert!(matches!(renderer.render_retained(host), Ok(false)));
+    assert!(matches!(renderer.render_retained(host), Ok(None)));
     // The new resident flushes its instances, then preparation uploads one terrain batch.
     assert_eq!(renderer.context.submission().submitted_serial(), serial + 2);
     assert_eq!(host.accepted_generation(), 2);

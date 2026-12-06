@@ -5,6 +5,37 @@ mod test_hooks;
 use test_hooks::windowless_instance;
 
 impl Renderer {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn windowless_startup_untouched(
+        &self,
+        expectation: &crate::start::WindowlessStartupExpectation,
+    ) -> bool {
+        expectation.matches(self.context.device(), self.context.submission())
+            && self.check_errors().is_ok()
+            && self.execution.flight().is_idle()
+            && self.streaming.captures.startup_untouched()
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn windowless_startup_capacity_untouched(&self, flight_capacity: usize) -> bool {
+        use worldrunner_render_gpu::flight::AdmissionError;
+
+        if !(1..=3).contains(&flight_capacity) {
+            return false;
+        }
+        let flight = self.execution.flight();
+        let mut reservations = Vec::with_capacity(flight_capacity);
+        for _ in 0..flight_capacity {
+            match flight.try_acquire() {
+                Ok(reservation) => reservations.push(reservation),
+                Err(_) => return false,
+            }
+        }
+        let exhausted = matches!(flight.try_acquire(), Err(AdmissionError::WouldBlock));
+        drop(reservations);
+        exhausted && flight.is_idle()
+    }
+
     /// A renderer with no window, on `shared`'s device when one is given, otherwise on a device
     /// of its own.
     pub(crate) async fn windowless(
@@ -24,6 +55,7 @@ impl Renderer {
         let (instance, context) = windowless_context(host, shared).await?;
         let scene = host.initial_scene();
         let options = &host.options;
+        super::shared::validate_scene_device(&context, scene, options.shadows)?;
         let shadow_policy = host.readiness.shadow_policy;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::new(
@@ -83,6 +115,7 @@ impl Renderer {
         })?;
         #[cfg(not(all(test, target_os = "linux")))]
         drop(instance);
+        host.initial_scene = None;
         Ok(renderer)
     }
     pub(crate) fn set_clock(&mut self, clock: crate::RenderClock) {
@@ -128,16 +161,6 @@ fn adopt(
     } = shared;
     let adapter = context.adapter();
     let size = host.options.size;
-    let resolved = super::startup::resolve(host, adapter, size, None, None)?;
-    let missing = required_features(&resolved.scene).difference(context.device().features());
-    if !missing.is_empty() {
-        return Err(
-            worldrunner_render_scene::device::DeviceError::MissingFeatures {
-                adapter: adapter.get_info().name,
-                missing,
-            }
-            .into(),
-        );
-    }
+    super::startup::resolve(host, adapter, size, None, None)?;
     Ok((instance, context))
 }

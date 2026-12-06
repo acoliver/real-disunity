@@ -17,6 +17,7 @@ mod commands;
 mod compute;
 mod context;
 mod draw_batch;
+pub(crate) mod draw_placement;
 pub mod environment;
 mod material;
 mod material_versions;
@@ -30,7 +31,11 @@ mod renderer_lists;
 mod slab;
 pub mod snapshot;
 pub mod snapshot_wire;
+mod sprite_view;
 
+pub use crate::ui_geometry::{
+    GeometryQuad, GeometryQuads, MAX_UI_INDICES, MAX_UI_VERTICES, UiExtraUv, UiGeometry, UiVertex,
+};
 pub use active_pass::ActivePass;
 pub use camera_buffers::CameraBuffers;
 pub use commands::{MAX_COLOR_TARGETS, TargetRef};
@@ -50,7 +55,9 @@ pub use properties::{
 pub use readback::{MAX_PENDING_READBACKS, MAX_READBACK_TEXELS};
 pub use render_texture::{MAX_VOLUME_DEPTH, WorldRenderTexture, WorldSampler, dimension};
 pub use renderer_lists::{MAX_LIST_PASS_TAGS, RendererListDesc};
-pub use snapshot::{CameraView, GraphicsSnapshot, RendererView, WorldLight};
+pub use snapshot::{
+    CameraView, GeneratedColour, GraphicsSnapshot, RendererMesh, RendererView, WorldLight,
+};
 
 use slab::Slab;
 
@@ -213,6 +220,7 @@ impl WorldShader {
 pub(crate) struct GraphicsState {
     shaders: Slab<WorldShader>,
     materials: Slab<WorldMaterial>,
+    default_sprite_material: Option<MaterialId>,
     render_textures: Slab<WorldRenderTexture>,
     compute_shaders: Slab<compute::ComputeShaderEntry>,
     compute_buffers: Slab<WorldComputeBuffer>,
@@ -269,6 +277,7 @@ impl GraphicsState {
         Self {
             shaders: Slab::new(MAX_SHADERS),
             materials: Slab::new(MAX_MATERIALS),
+            default_sprite_material: None,
             render_textures: Slab::new(MAX_RENDER_TEXTURES),
             compute_shaders: Slab::new(MAX_COMPUTE_SHADERS),
             compute_buffers: Slab::new(MAX_COMPUTE_BUFFERS),

@@ -4,7 +4,17 @@ Scene inputs remain owned CPU data. TextureHandle, MaterialHandle and MeshHandle
 
 SceneMaterial::with_features attaches typed tint, baked/vertex occlusion, wind and layer descriptions without rebuilding the base material. Layer weights and tint/occlusion factors use millionths. Layer references must address the same material table, and nested layers are rejected. SceneObject carries an independent instance tint. SceneMeshLod::with_card extends its existing billboard policy and rejects conflicting orientation policies.
 
-Positions and card sizes use millimetres in the right-handed Z-up scene frame. Wind direction uses SceneDirection in that same frame, amplitude uses millimetres, period uses milliseconds, and phase is a fraction of a cycle in millionths. These descriptions perform no implicit basis changes. The existing view transform owns the rendering basis conversion.
+Object and decal placements store a signed, column-major linear basis in
+millionths and a translation in millimetres. Non-uniform scale, shear and
+reflections retain the full basis; singular placements are rejected after
+quantization. Mirrored placements reverse
+the raster front-face convention in colour, metadata and shadow draws, so picking
+can use the authored winding after transforming the ray into mesh space.
+Camera-facing billboards use the longest basis column as their uniform stretch
+and reflect the local horizontal axis for mirrored placements. Relief impostors
+require a uniform, orientation-preserving placement.
+
+Positions and card sizes use millimetres in the right-handed Z-up scene frame. Wind direction uses SceneDirection in that same frame, amplitude uses millimetres, period uses milliseconds, and phase is a fraction of a cycle in millionths. Foliage force strength accepts zero through 16,777,216 millionths, so the integer input fits exactly in the GPU encoder's `f32` before scaling to whole units. These descriptions perform no implicit basis changes. The existing view transform owns the rendering basis conversion.
 
 SceneWaterBody owns one SceneWaterSurface: a rectangle, a regularly sampled basin bed, or authored planar triangle positions and indices. Basin samples cover the body's east/north bounds in row-major order. Each grid cell uses the southwest-to-northeast diagonal, and surface coverage ends where the linearly interpolated bed reaches the body elevation. Mesh positions are absolute east/north millimetres; the body supplies Z. Each body has its own elevation, scattering colour, absorption per metre, roughness and east/north flow in millimetres per second. All geometry and optical ranges are checked before GPU allocation.
 
@@ -66,6 +76,13 @@ variance from a rippling normal map, and check neutral bytes and snapshot isolat
 ## Rendering support
 
 Stock rendering supports material and instance tint, baked and optional vertex AO, rigid periodic wind translation, thin-surface transmission, card dimensions and mesh/card transitions. The frame owns `animation_time_milliseconds`; all geometry passes consume the same clock. Card fitting inverse-transposes authored normals before the placement transform.
+
+`SceneObject::with_foliage_wind_shape` lets placements with one foliage material share a draw while using different bend shapes.
+The placement supplies positive axial and radial extents in world-space millimetres and a strength multiplier in millionths.
+The material still supplies the wind mode, axis, hinge, bands and phase, and supplies all wind values when no placement shape is set.
+Stock color and shadow passes read the same placement shape.
+Stock scene draws use a 96-byte instance record with a 16-byte wind and padding suffix, zeroed when no placement shape is supplied.
+Standalone transform and tint records remain 80 bytes.
 
 Transition draws compare one coverage fraction against a shared integer hash of fragment pixel coordinates. Mesh and card acceptance is exclusive and complete wherever their rasterized silhouettes overlap, independently of their UV interpolation. Outside that overlap each representation retains its own silhouette and alpha cutouts. Every pass uses the same function; shadow pixels belong to the shadow view's raster grid.
 

@@ -109,9 +109,8 @@ impl DisunityCanvasRenderer {
             mesh: self.mesh,
             texture: self.texture,
             alpha_texture: self.alpha_texture,
-            // The geometry goes when the managed mesh does. The texture the quads are drawn with is
-            // set only by `disunity_canvas_renderer_texture_write`: a graphic may draw with a texture
-            // its material slot gave while the main texture field stays 0.
+            // The geometry goes when the managed mesh does. Preserve both sampled textures;
+            // only `disunity_canvas_renderer_texture_write` changes them.
             geometry: current.geometry.filter(|_| self.mesh != 0),
             ..current
         };

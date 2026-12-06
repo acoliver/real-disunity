@@ -40,6 +40,7 @@ fn staged(quads: &[DynamicQuad]) -> Staged {
             near_meters: 0.1,
             far_meters: 100.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: 8,
             height: 8,

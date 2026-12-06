@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::BorrowedFeature;
 use worldrunner_render_post::FeatureDeclaration;
+use worldrunner_render_post::FrameEntries;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::FramePlan;
 use worldrunner_render_post::GamePlace;
@@ -121,23 +122,23 @@ impl StockDepthPrefix {
     #[must_use]
     pub fn plan(&self) -> FramePlan<'_> {
         FramePlan {
-            passes: &self.schedule.passes,
+            entries: FrameEntries::Declared(&self.schedule.passes),
             views: &self.views,
             requested: &[],
-            operations: &[],
         }
     }
 
     /// Encodes the prefix with `contribution`'s passes, views, requested effects, operations
     /// and features included before the whole is validated. The contribution is checked like
     /// any other frame input: it may not repeat an entry, and a read it declares needs an earlier
-    /// producer in the combined list.
+    /// producer in the combined list. A prefix accepts only declared entries.
     ///
     /// Submission and abandonment follow [`FrameRenderer`]: the prefix is complete only in
     /// the frame of `encoder`, and the suffix must encode in that frame.
     ///
     /// # Errors
-    /// Refusals of preparation and of validation, as [`FrameRenderer::encode_frame`].
+    /// `FrameError::UnsupportedEffect("native work in a geometry prefix")` for mixed entries,
+    /// or preparation and validation errors as in [`FrameRenderer::encode_frame`].
     pub fn encode(
         &self,
         renderer: &mut FrameRenderer,
@@ -239,6 +240,14 @@ impl FrameRenderer {
         prefix: &StockDepthPrefix,
         contribution: Option<PrefixContribution<'_, '_>>,
     ) -> Result<(), FrameError> {
+        let contribution = contribution
+            .map(|PrefixContribution { plan, features }| match plan.entries {
+                FrameEntries::Declared(passes) => Ok((passes, plan, features)),
+                FrameEntries::Mixed { .. } => Err(FrameError::UnsupportedEffect(
+                    "native work in a geometry prefix",
+                )),
+            })
+            .transpose()?;
         let PrefixScene { gpu, pipelines } = scene;
         gpu.prepare_dynamic(encoder, pipelines)?;
         gpu.prepare_terrain_geometry(device, encoder, frame, prefix.source.size)?;
@@ -253,16 +262,13 @@ impl FrameRenderer {
         let mut passes = prefix.schedule.passes.clone();
         let mut views = prefix.views.clone();
         let mut requested = Vec::new();
-        let mut operations = Vec::new();
         let mut extra = None;
         self.plan_game_prefix(frame, &mut passes, &mut views)?;
-        if let Some(contribution) = contribution {
-            let plan = contribution.plan;
-            passes.extend_from_slice(plan.passes);
+        if let Some((declared, plan, features)) = contribution {
+            passes.extend_from_slice(declared);
             views.extend_from_slice(plan.views);
             requested.extend_from_slice(plan.requested);
-            operations.extend_from_slice(plan.operations);
-            extra = Some(contribution.features);
+            extra = Some(features);
         }
         let mut geometry = match Self::prefix_geometry(gpu, pipelines, frame, prefix) {
             Ok(geometry) => geometry,
@@ -296,10 +302,9 @@ impl FrameRenderer {
             device,
             encoder,
             &FramePlan {
-                passes: &passes,
+                entries: FrameEntries::Declared(&passes),
                 views: &views,
                 requested: &requested,
-                operations: &operations,
             },
             &mut features,
         )?;
@@ -357,11 +362,11 @@ impl FrameRenderer {
         let Some(prefix) = self.chain.geometry_prefix_plan(encoder)? else {
             return Ok(None);
         };
-        if !lists(prefix.passes, PassSlot::Game(GamePlace::AfterDepthPrepass)) {
+        let declarations = prefix.entries.declared();
+        if !lists(&declarations, PassSlot::Game(GamePlace::AfterDepthPrepass)) {
             return Ok(None);
         }
-        let prepass = prefix
-            .passes
+        let prepass = declarations
             .iter()
             .find(|pass| pass.slot == PassSlot::DepthNormalPrepass)
             .ok_or(FrameError::MissingPass(PassEntry::new(
@@ -400,7 +405,7 @@ impl FrameRenderer {
         features: &mut [BorrowedFeature<'_>],
     ) -> Result<(), FrameError> {
         #[cfg(test)]
-        super::plan_trace::record(true, plan.passes, features, plan.operations);
+        super::plan_trace::record(true, &plan.entries.declared(), features);
         self.chain
             .encode_geometry_prefix(device, encoder, plan, features)
     }

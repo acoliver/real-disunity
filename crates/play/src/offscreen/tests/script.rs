@@ -66,6 +66,7 @@ fn temporary_desc(size: u32) -> WorldRenderTexture {
         height: size,
         format: 8,
         depth_bits: 32,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension: 2,
@@ -323,6 +324,7 @@ fn a_temporary_render_texture_is_made_for_the_target_that_names_it() {
             dimension: RenderDimension::D2,
             graphics_format: 8,
             depth_bits: 32,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: false,
             generation: 0,
@@ -614,4 +616,46 @@ fn the_camera_target_as_a_depth_target_binds_the_camera_texture_depth() {
         .map(|(target, _)| (target.colors[0].texture, target.depth.unwrap().texture))
         .collect();
     assert_eq!(bound, [(ids::render_texture(b), ids::render_texture(a))]);
+}
+
+#[test]
+fn render_texture_and_temporary_keep_their_explicit_depth_formats() {
+    let mut world = world();
+    let persistent = world
+        .create_render_texture(WorldRenderTexture {
+            format: 0,
+            depth_bits: 16,
+            depth_stencil_format: 151,
+            ..temporary_desc(4)
+        })
+        .unwrap();
+    let temporary = TargetRef::Temporary(54);
+    world
+        .record_offscreen(OffscreenWork::AllocateTemporary {
+            name_id: 54,
+            desc: WorldRenderTexture {
+                format: 0,
+                depth_bits: 32,
+                depth_stencil_format: 94,
+                ..temporary_desc(4)
+            },
+        })
+        .unwrap();
+    for target_ref in [TargetRef::Render(persistent), temporary] {
+        world
+            .record_offscreen(target(&[], Some(target_ref)))
+            .unwrap();
+        world.record_offscreen(clear(false, true, false)).unwrap();
+    }
+    let mut rig = super::gpu::Rig::new();
+    let (adapted, _, _) = rig.frame(&mut world, &[]);
+    assert_eq!(adapted.frame.render_textures.len(), 2);
+    for spec in &adapted.frame.render_textures {
+        let (format, _) = rig.state.texture_storage(spec.id).unwrap();
+        assert!(
+            format.has_stencil_aspect(),
+            "{:?} allocated {format:?}",
+            spec.id
+        );
+    }
 }

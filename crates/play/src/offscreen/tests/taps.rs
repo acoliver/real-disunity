@@ -44,7 +44,7 @@ fn submit(
     let (device, authority) = (runtime.device().clone(), runtime.authority().clone());
     let mut encoder = authority.begin(&device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
-    admitted.encode(None, &mut encoder).unwrap();
+    admitted.encode_authored(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
@@ -65,7 +65,7 @@ fn frame_with_reads(host: &mut OffscreenHost, reads: &[TargetRead]) -> Taken {
     fill(&mut world, drawn, [1.0, 0.0, 0.0, 1.0]);
     fill(&mut world, drawn, [0.0, 1.0, 0.0, 1.0]);
     let (operations, report) = host
-        .frame(&snapshot(&mut world), &Quad, Settling::Wait, reads)
+        .frame((&snapshot(&mut world)).into(), &Quad, Settling::Wait, reads)
         .unwrap();
     let mut operations = operations.unwrap();
     let taps = operations.take_taps();
@@ -161,6 +161,7 @@ fn spec(id: u64, size: [u32; 2], graphics_format: u32, depth_bits: u8) -> Render
         dimension: RenderDimension::D2,
         graphics_format,
         depth_bits,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

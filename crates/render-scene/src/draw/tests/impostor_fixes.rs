@@ -186,12 +186,17 @@ fn pitched_scene() -> RenderScene {
             .unwrap(),
     );
     let mut transform = identity();
-    transform.rotation = SceneRotation {
-        x: 707_107,
-        y: 0,
-        z: 0,
-        w: 707_107,
-    };
+    transform = SceneTransform::from_rotation_scale(
+        transform.position_millimeters,
+        SceneRotation {
+            x: 707_107,
+            y: 0,
+            z: 0,
+            w: 707_107,
+        },
+        1_000_000,
+    )
+    .unwrap();
     RenderScene::new(SceneParts {
         resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
         geometry: SceneGeometry::new(

@@ -141,14 +141,14 @@ fn capture_pool_in_flight_shrink_keeps_inventory_through_delivery() {
     let id = host
         .request_capture_recipe(0, recipe(2, 4, CaptureJitter::None))
         .unwrap();
-    renderer.render_retained(&mut host).unwrap();
+    let _ = renderer.render_retained(&mut host).unwrap();
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     resize(&mut host, &mut renderer, [32, 32]);
     assert_eq!(host.capture_pool_bytes(), pool_bytes());
     assert_inventory(&renderer, pool_bytes(), [32, 32]);
     for _ in 0..3 {
-        renderer.render_retained(&mut host).unwrap();
+        let _ = renderer.render_retained(&mut host).unwrap();
         renderer.drain().unwrap();
         renderer.collect_retained(&mut host).unwrap();
         renderer.presentation.scheduler.collect();

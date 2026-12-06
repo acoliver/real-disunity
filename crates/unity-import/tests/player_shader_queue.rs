@@ -1,47 +1,29 @@
 //! The render queue of a decoded shader: the first sub-shader's queue tag, `Geometry` without one.
 
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/queue.rs"]
 mod shader_bytes;
 
 use shader_bytes::shader;
 use worldrunner_unity_import::{player_shader_refs::shader_render_queue, player_shaders::VULKAN};
-use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
-    shader::Shader,
-    write::{FileContents, ObjectData},
-};
+#[path = "support/player_file.rs"]
+#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
+mod player_file;
+use player_file::{object, write_file};
+use worldrunner_unity_serialized::{ClassId, shader::Shader};
 
 fn decoded(queue: Option<(&str, &str)>, passes: &[usize]) -> Shader {
     let data = shader("Test/Queue", queue, passes);
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: vec![SerializedType {
-            class_id: ClassId::SHADER,
-            stripped: false,
-            script_type_index: -1,
-            script_id: None,
-            old_type_hash: [0; 16],
-            type_tree: None,
-            dependencies: Vec::new(),
-            script_class: None,
-        }],
-        objects: vec![ObjectData {
-            path_id: 1,
-            type_index: 0,
-            data,
-        }],
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
     let dir = tempfile::tempdir().unwrap();
+    let types = [ClassId::SHADER];
+    write_file(
+        dir.path(),
+        "level0",
+        &types,
+        None,
+        vec![object(&types, 1, ClassId::SHADER, data)],
+        &[],
+    );
     let path = dir.path().join("level0");
-    std::fs::write(&path, contents.write().unwrap()).unwrap();
     worldrunner_unity_import::player_objects::OpenFile::open(&path)
         .unwrap()
         .decode(1)

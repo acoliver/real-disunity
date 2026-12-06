@@ -23,6 +23,7 @@ const MAGENTA: [u8; 4] = [255, 0, 255, 255];
 fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4]) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -34,6 +35,8 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4
         ],
         uv_rect: [0., 0., 1., 1.],
         color,
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),

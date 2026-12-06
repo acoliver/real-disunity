@@ -315,8 +315,10 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         decals_total: 4,
         ..Default::default()
     };
+    let generation = host.captures.waiting.front().unwrap().1;
     host.captures.complete(
         id,
+        generation,
         &super::CaptureCompletion {
             frame: 7,
             time: std::time::Duration::ZERO,
@@ -324,6 +326,8 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
             temporal_history_reset: crate::TemporalHistoryReset::CameraCut,
         },
         image,
+        #[cfg(feature = "test-support")]
+        None,
     );
     host.readiness.published = 1;
     let RetainedEvent::Capture {
@@ -344,4 +348,150 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         observation.temporal_history_reset,
         crate::TemporalHistoryReset::CameraCut
     );
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_accepts_exact_waiting_public_request_at_queued_generation() {
+    let mut host = host();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    assert_eq!(host.ready_generation(), 0);
+    let id = host.request_capture(1).unwrap();
+    assert!(host.captures.paired_plain_waiting(id, 1));
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+    assert!(!host.captures.paired_plain_waiting(id + 1, 1));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_rejects_geometry_origin_even_with_dependency_removed() {
+    let mut host = host();
+    let id = host.request_capture_with_geometry(0).unwrap();
+    assert!(host.captures.geometry.remove(&id));
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_rejects_recipe_origin_even_with_same_output() {
+    let mut host = host();
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        u64::MAX,
+    )
+    .unwrap();
+    let id = host.request_capture_recipe(0, recipe).unwrap();
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+    host.captures.recipes.remove(&id);
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_rejects_conflicting_duplicate_waiting_row() {
+    let mut host = host();
+    let id = host.request_capture(0).unwrap();
+    host.captures.waiting.push_back((id, 1, true));
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_requires_current_outstanding_tuple_without_pages() {
+    let mut host = host();
+    let id = host.request_capture(0).unwrap();
+    host.captures.waiting[0].2 = true;
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+    host.captures.waiting[0].2 = false;
+    assert!(host.captures.paired_plain_waiting(id, 0));
+    host.captures.outstanding.insert(id, 1);
+    assert!(!host.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
+    let mut host = host();
+    let cancelled = host.request_capture(0).unwrap();
+    host.captures.cancel();
+    host.captures.waiting.push_back((cancelled, 0, false));
+    assert!(!host.captures.paired_plain_waiting(cancelled, 0));
+    // Even losing the queued notification cannot revive the origin marker.
+    let event = host.captures.events.pop_front().unwrap();
+    assert!(!host.captures.paired_plain_waiting(cancelled, 0));
+    host.captures.events.push_back(event);
+    host.captures.waiting.clear();
+    host.captures.take_event().unwrap();
+
+    let delivered = host.request_capture(0).unwrap();
+    let removed = host.captures.waiting.pop_front().unwrap();
+    host.captures.events.push_back(RetainedEvent::Capture {
+        id: delivered,
+        generation: 0,
+        outcome: RetainedCaptureOutcome::Cancelled,
+    });
+    host.captures.take_event().unwrap();
+    host.captures.waiting.push_back(removed);
+    host.captures.outstanding.insert(delivered, 0);
+    assert!(!host.captures.paired_plain_waiting(delivered, 0));
+}
+
+fn route_recipe(samples: u32) -> RetainedCaptureRecipe {
+    RetainedCaptureRecipe::new(
+        1,
+        samples,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        u64::MAX,
+    )
+    .unwrap()
+}
+
+#[test]
+fn paired_recipe_gate_classifies_waiting_accumulated_recipe() {
+    let mut host = host();
+    assert!(!host.captures.has_waiting_accumulated_recipe());
+    host.request_capture_recipe(0, route_recipe(1)).unwrap();
+    assert!(!host.captures.has_waiting_accumulated_recipe());
+    host.request_capture_recipe(0, route_recipe(2)).unwrap();
+    assert!(host.captures.has_waiting_accumulated_recipe());
+}
+
+#[test]
+fn paired_recipe_gate_sees_accumulated_after_plain_at_queued_generation() {
+    let mut host = host();
+    host.request_capture(0).unwrap();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    assert_eq!(host.ready_generation(), 0);
+    host.request_capture_recipe(1, route_recipe(2)).unwrap();
+    let waiting = host.captures.waiting.clone();
+    assert!(host.captures.has_waiting_accumulated_recipe());
+    assert_eq!(host.captures.waiting, waiting);
+    assert_eq!(host.ready_generation(), 0);
+}
+
+#[test]
+fn paired_recipe_gate_ignores_accumulated_metadata_without_waiting_row() {
+    let mut host = host();
+    let recipe = host.request_capture_recipe(0, route_recipe(2)).unwrap();
+    assert!(host.captures.has_waiting_accumulated_recipe());
+    assert_eq!(host.captures.waiting.pop_front().unwrap().0, recipe);
+    host.request_capture_recipe(0, route_recipe(1)).unwrap();
+    assert!(host.captures.recipes.contains_key(&recipe));
+    assert!(!host.captures.has_waiting_accumulated_recipe());
 }

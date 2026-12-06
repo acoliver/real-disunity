@@ -11,6 +11,11 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SceneValidationError {
+    #[error("object transform is non-finite or outside the supported range")]
+    ObjectTransformRange,
+    #[error("object transform has a singular linear basis")]
+    SingularObjectTransform,
+
     #[error("texture channel index {observed} is outside 0..4")]
     InvalidTextureChannel { observed: u32 },
     #[error("{part} does not support custom material scalar channels")]

@@ -40,7 +40,12 @@ fn field_plan() -> UiRenderPlan {
     router
         .text_fields
         .insert(object, UiTextField::new(run, 10, &fonts).unwrap());
-    let layout = world.ui_layout([64, 64].into()).unwrap();
+    let layout = world
+        .ui_layout(
+            [64, 64].into(),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     router
         .key(&world, &layout, UiKey::Tab, true, false)
         .unwrap();

@@ -200,7 +200,7 @@ fn zero_extent_and_surface_retry_outcomes_are_explicit() {
     ));
     assert!(matches!(
         classify(wgpu::CurrentSurfaceTexture::Occluded).unwrap(),
-        AcquiredFrame::Skip
+        AcquiredFrame::Occluded
     ));
     assert!(matches!(
         classify(wgpu::CurrentSurfaceTexture::Outdated).unwrap(),

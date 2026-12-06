@@ -25,8 +25,8 @@ pub use glam;
 
 pub use worldrunner_asset_id::{AssetIdentityError, ContentHash, LogicalAssetId};
 pub use worldrunner_core_types::{
-    AssetCatalogVersion, AssetId, GenerationVersion, SchemaVersion, WorldDimensions, WorldId,
-    WorldPosition, WorldSeed, WorldStateHash,
+    AssetCatalogVersion, GenerationVersion, SchemaVersion, WorldDimensions, WorldId, WorldPosition,
+    WorldSeed, WorldStateHash,
 };
 
 /// Asset identity, packaging, and resource formats (engine layer L0).

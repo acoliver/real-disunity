@@ -42,6 +42,8 @@ pub struct CanvasRenderer {
     /// The texture the quads are drawn with, none for plain colour. A stored image or a render
     /// texture; coverage identities belong to text only.
     pub graphic_texture: Option<UiTexture>,
+    /// The explicit main texture for authored camera draws; none inherits the live material.
+    pub authored_texture: Option<UiTexture>,
     /// Slots at or past `material_count` are always 0.
     pub materials: [u64; MAX_CANVAS_MATERIALS],
     /// The world material of main slot 0, which the presentation draws a graphic with. None
@@ -66,6 +68,7 @@ impl Default for CanvasRenderer {
             alpha_texture: 0,
             geometry: None,
             graphic_texture: None,
+            authored_texture: None,
             materials: [0; MAX_CANVAS_MATERIALS],
             world_material: None,
             pop_materials: [0; MAX_CANVAS_MATERIALS],
@@ -104,7 +107,9 @@ impl CanvasRenderer {
     }
 
     pub(crate) fn validate(&self) -> Result<(), UiError> {
-        if matches!(self.graphic_texture, Some(UiTexture::Coverage(_))) {
+        if matches!(self.graphic_texture, Some(UiTexture::Coverage(_)))
+            || matches!(self.authored_texture, Some(UiTexture::Coverage(_)))
+        {
             return Err(UiError::InvalidCanvasRenderer);
         }
         let normal = self.clone().normalized()?;

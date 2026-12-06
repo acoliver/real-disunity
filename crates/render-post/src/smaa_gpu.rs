@@ -1,7 +1,9 @@
 //! Schedules the three SMAA 1x passes. The shader is `smaa.wgsl`.
 use wgpu::util::DeviceExt;
 
-use crate::{SmaaSettings, Stage, StageId, StageSet, StageTarget, color_texture, smaa_lut};
+use crate::{
+    SmaaSettings, Stage, StageId, StageOutput, StageSet, StageTarget, color_texture, smaa_lut,
+};
 
 /// Stage names, in execution order. Identities are stable for timing.
 pub(crate) const STAGES: [&str; 3] = ["smaa_edges", "smaa_weights", "smaa_blend"];
@@ -21,32 +23,14 @@ struct Pass<'a> {
 
 impl Builder<'_> {
     fn stage(&self, pass: &Pass<'_>) -> Stage {
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(pass.entry),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &self.module,
-                    entry_point: Some("vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.module,
-                    entry_point: Some(pass.entry),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &self.constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(pass.format.into())],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let pipeline = crate::fullscreen_pipeline::build(
+            self.device,
+            &self.module,
+            pass.entry,
+            pass.entry,
+            &self.constants,
+            &[Some(pass.format.into())],
+        );
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(pass.entry),
             layout: &pipeline.get_bind_group_layout(0),
@@ -146,7 +130,7 @@ pub(crate) fn append(
     source: &wgpu::TextureView,
     size: [u32; 2],
     smaa: SmaaSettings,
-    output: (wgpu::TextureFormat, StageTarget),
+    output: StageOutput,
 ) {
     let builder = Builder {
         device,
@@ -194,8 +178,8 @@ pub(crate) fn append(
                 resource: wgpu::BindingResource::Sampler(&inputs.sampler),
             },
         ],
-        format: output.0,
-        target: output.1,
+        format: output.format,
+        target: output.target,
     }));
     set.resources.buffers.extend([inputs.area, inputs.search]);
 }

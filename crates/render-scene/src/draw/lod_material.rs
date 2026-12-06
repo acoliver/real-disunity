@@ -119,7 +119,7 @@ impl SceneGpu {
             .published
             .clone();
         let selection = self.select_objects(cascade, &frame);
-        pass.set_bind_group(FRAME_GROUP, frame_group);
+        pass.set_bind_group(FRAME_GROUP, frame_group, &[]);
         ObjectView {
             frame,
             published,
@@ -201,7 +201,10 @@ impl SceneGpu {
             for slot in slots {
                 let material = slot.material().raw() as usize;
                 sink.draw(Draw {
-                    pipeline: self.instances.pipelines[material],
+                    pipeline: crate::pipeline::with_winding(
+                        self.instances.pipelines[material],
+                        crate::pipeline::mirrored(pipeline),
+                    ),
                     material,
                     geometry: lod.layout,
                     indices: first + slot.indices().start..first + slot.indices().end,

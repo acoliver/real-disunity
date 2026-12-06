@@ -63,7 +63,8 @@ internal static class PlayerSprites
             ReadVector2(asset, "texture_rect_offset"), ReadVector4(asset, "border"), asset.GetProperty("packed").GetBoolean());
         try
         {
-            var sprite = DisunityHost.CreateSprite(texture, details, ReadVector2(asset, "pivot"), asset.GetProperty("pixels_per_unit").GetSingle());
+            var sprite = DisunityHost.CreateSprite(texture, details, ReadVector2(asset, "pivot"), asset.GetProperty("pixels_per_unit").GetSingle(),
+                authoredGeometry: !asset.TryGetProperty("authored_geometry_unsupported", out _));
             DisunityHost.NameSprite(sprite, name);
             return sprite;
         }

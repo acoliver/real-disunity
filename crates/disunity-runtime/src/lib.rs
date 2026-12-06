@@ -36,7 +36,34 @@ pub use gpu_reads::{GpuComputeBuffer, GpuComputeShader, GpuKernel, GpuScope, Gpu
 pub use monotonic::KernelMonotonic;
 pub use native::DisunityErrorReason;
 pub use native::DisunityObjectState;
+
 use native::{DisunityAdvance, DisunityResult};
+
+/// The stored assets available to an offscreen frame, whether read between frames or during a
+/// managed GPU flush.
+pub trait StoredAssetReader {
+    /// The channels stored under mesh `identity`, or `None` when the managed engine stored none or
+    /// when the stored generation is still `known_generation`, so an unchanged mesh costs no copy.
+    /// A stored generation is at least 1, so a `known_generation` of 0 always gets the channels.
+    fn mesh_channels_since(
+        &self,
+        identity: u64,
+        known_generation: u64,
+    ) -> Result<Option<MeshChannels>, HostError>;
+
+    /// The texture stored under renderer `identity`, or `None` when the managed engine stored no
+    /// such texture or its generation is still `known_generation`, so an unchanged texture costs no
+    /// byte copy.
+    fn player_texture(
+        &self,
+        identity: u64,
+        known_generation: u64,
+    ) -> Result<Option<PlayerTexture>, HostError>;
+
+    /// The sampler of the texture stored under renderer `identity`, or `None` when the managed
+    /// engine stored no such texture. Compare `generation` with the one held to see a change.
+    fn texture_sampler(&self, identity: u64) -> Result<Option<TextureSampler>, HostError>;
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {

@@ -13,7 +13,7 @@ fn a_windowless_session_on_a_shared_device_runs_the_callers_offscreen_work_in_it
     let (operations, image, _runtime) = clearing_operations(&device, &authority);
     let mut driver = Driver::default();
     let mut host = host(crate::renderer::retained_tests::source());
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let mut run = host.windowless(&mut driver, Some(gpu)).unwrap();
 
     let before = authority.submitted_serial();

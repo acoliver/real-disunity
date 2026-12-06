@@ -38,8 +38,8 @@ use worldrunner_render_program::unity::offscreen::frame::ListDraw;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
-use worldrunner_world_simulation::graphics::RendererListDesc;
 use worldrunner_world_simulation::graphics::RendererView;
+use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
 use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 
@@ -55,6 +55,7 @@ use super::frame::ShaderInfo;
 use super::frame::Skip;
 use super::frame::fills_target;
 use super::light_data::MainLight;
+use super::light_data::has_layer;
 use super::light_data::item_values;
 use super::script::Culled;
 
@@ -122,6 +123,14 @@ struct Candidate {
     tag: String,
 }
 
+struct DrawingFilter<'a> {
+    layers: u32,
+    rendering_layers: u32,
+    queues: std::ops::RangeInclusive<i32>,
+    pass_tags: &'a [String],
+    override_pass: Option<i32>,
+}
+
 #[derive(Clone, Copy)]
 enum ItemLightFactor {
     OrdinaryLayer,
@@ -161,7 +170,11 @@ impl<'a> Mapper<'a> {
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places
     /// it at.
     fn corners_of(&self, view: &RendererView) -> Vec<Vec3> {
-        match self.available.bounds.get(&view.mesh) {
+        match self
+            .available
+            .mesh_identity(view)
+            .and_then(|mesh| self.available.bounds.get(&mesh))
+        {
             Some(bounds) => bounds.corners(&view.local_to_world).to_vec(),
             None => vec![origin_of(view)],
         }
@@ -229,6 +242,7 @@ impl<'a> Mapper<'a> {
             lists.drawn += 1;
         }
         Ok(vec![Record::Draws(Arc::new(DrawList {
+            camera_ui: None,
             raster,
             target,
             values,
@@ -276,6 +290,27 @@ impl<'a> Mapper<'a> {
             .or_default() += 1;
     }
 
+    /// The ordinary layers the cull and list both admit. Shadow lists have no extra layer mask.
+    fn list_layer_mask(&self, desc: &RendererListDesc) -> u32 {
+        let (cull, layers) = match desc {
+            RendererListDesc::Draw {
+                cull, layer_mask, ..
+            } => (cull, *layer_mask),
+            RendererListDesc::Shadow { cull, .. } => (cull, u32::MAX),
+        };
+        self.script.cull_masks.get(cull).copied().unwrap_or(0) & layers
+    }
+
+    /// Batches use the same ordinary layer filter as the renderers in their list.
+    pub(super) fn batch_layer_allowed(&mut self, list: u64, layer: u32) -> Result<bool, Skip> {
+        let desc = self.script.lists.get(&list).ok_or(Skip::UnknownList)?;
+        let allowed = has_layer(self.list_layer_mask(desc), layer);
+        if !allowed {
+            self.left_out(LAYER_MASK, 1);
+        }
+        Ok(allowed)
+    }
+
     /// The draws of the culled renderers that a drawing list admits, in the order it sorts them.
     fn draw_items(
         &mut self,
@@ -287,7 +322,6 @@ impl<'a> Mapper<'a> {
             pass_tags,
             queue_min,
             queue_max,
-            layer_mask,
             rendering_layer_mask,
             sorting,
             override_material,
@@ -310,64 +344,82 @@ impl<'a> Mapper<'a> {
         } else {
             list_pass_selector(pass_tags)
         };
+        let filter = DrawingFilter {
+            layers: self.list_layer_mask(desc),
+            rendering_layers: *rendering_layer_mask,
+            queues: *queue_min..=*queue_max,
+            pass_tags,
+            override_pass: replacement.map(|_| *override_pass),
+        };
         let mut candidates = Vec::new();
         for &index in culled {
-            let view = &self.snapshot.renderers[index];
-            if view.layer >= 32 || (layer_mask >> view.layer) & 1 == 0 {
-                self.left_out(LAYER_MASK, 1);
-                continue;
-            }
-            if view.rendering_layer_mask & rendering_layer_mask == 0 {
-                self.left_out(RENDERING_LAYER_MASK, 1);
-                continue;
-            }
-            if view.shadow_casting_mode == SHADOWS_ONLY {
-                self.left_out(SHADOWS_ONLY_LEFT_OUT, 1);
-                continue;
-            }
-            if !self.usable_renderer(index) {
-                continue;
-            }
-            let slots = self.frame.renderers[&RendererId(index as u64)]
-                .materials
-                .len();
-            for (slot, material) in view.materials.iter().enumerate().take(slots) {
-                let Some(material) = *material else {
-                    continue;
-                };
-                let Some((queue, info)) = self.queue_and_modes(view, material) else {
-                    self.left_out(MATERIAL_UNAVAILABLE, 1);
-                    continue;
-                };
-                if !(*queue_min..=*queue_max).contains(&queue) {
-                    self.left_out(QUEUE_RANGE, 1);
-                    continue;
-                }
-                let tag = if replacement.is_some() {
-                    format!("override pass {override_pass}")
-                } else if let Some(tag) = info.list_tag(pass_tags) {
-                    tag.clone()
-                } else {
-                    self.left_out(NO_TAGGED_PASS, 1);
-                    continue;
-                };
-                candidates.push(Candidate {
-                    renderer: index,
-                    slot,
-                    queue,
-                    sorting: (view.sorting_layer, view.sorting_order),
-                    distance: (origin_of(view) - eye).length_squared(),
-                    tag,
-                });
-            }
+            self.add_drawing_candidates(index, &filter, eye, &mut candidates);
         }
         sort(&mut candidates, *sorting);
         self.items(
             candidates,
             replacement,
-            (&selector, main),
+            &selector,
+            main,
             ItemLightFactor::RenderingLayer,
         )
+    }
+
+    fn add_drawing_candidates(
+        &mut self,
+        index: usize,
+        filter: &DrawingFilter<'_>,
+        eye: Vec3,
+        candidates: &mut Vec<Candidate>,
+    ) {
+        let view = &self.snapshot.renderers[index];
+        if !has_layer(filter.layers, view.layer) {
+            self.left_out(LAYER_MASK, 1);
+            return;
+        }
+        if view.rendering_layer_mask & filter.rendering_layers == 0 {
+            self.left_out(RENDERING_LAYER_MASK, 1);
+            return;
+        }
+        if view.shadow_casting_mode == SHADOWS_ONLY {
+            self.left_out(SHADOWS_ONLY_LEFT_OUT, 1);
+            return;
+        }
+        if !self.usable_renderer(index) {
+            return;
+        }
+        let slots = self.frame.renderers[&RendererId(index as u64)]
+            .materials
+            .len();
+        for (slot, material) in view.materials.iter().enumerate().take(slots) {
+            let Some(material) = *material else {
+                continue;
+            };
+            let Some((queue, info)) = self.queue_and_modes(view, material) else {
+                self.left_out(MATERIAL_UNAVAILABLE, 1);
+                continue;
+            };
+            if !filter.queues.contains(&queue) {
+                self.left_out(QUEUE_RANGE, 1);
+                continue;
+            }
+            let tag = if let Some(pass) = filter.override_pass {
+                format!("override pass {pass}")
+            } else if let Some(tag) = info.list_tag(filter.pass_tags) {
+                tag.clone()
+            } else {
+                self.left_out(NO_TAGGED_PASS, 1);
+                continue;
+            };
+            candidates.push(Candidate {
+                renderer: index,
+                slot,
+                queue,
+                sorting: (view.sorting_layer, view.sorting_order),
+                distance: (sort_origin(view) - eye).length_squared(),
+                tag,
+            });
+        }
     }
 
     /// The draws of the renderers inside a shadow split that cast a shadow and have a pass to draw
@@ -407,7 +459,8 @@ impl<'a> Mapper<'a> {
         self.items(
             candidates,
             None,
-            (&selector, main),
+            &selector,
+            main,
             ItemLightFactor::OrdinaryLayer,
         )
     }
@@ -469,7 +522,8 @@ impl<'a> Mapper<'a> {
         &mut self,
         candidates: Vec<Candidate>,
         replacement: Option<worldrunner_render_program::ids::MaterialId>,
-        (selector, main): (&PassSelector, &MainLight),
+        selector: &PassSelector,
+        main: &MainLight,
         light_factor: ItemLightFactor,
     ) -> Vec<ListDraw> {
         candidates
@@ -524,15 +578,21 @@ impl<'a> Mapper<'a> {
     }
 }
 
-/// Where a renderer's matrix places the origin of its mesh.
 fn origin_of(view: &RendererView) -> Vec3 {
-    let matrix = &view.local_to_world;
-    Vec3::new(matrix[12], matrix[13], matrix[14])
+    Vec3::from_slice(&view.local_to_world[12..15])
+}
+
+fn sort_origin(view: &RendererView) -> Vec3 {
+    match &view.mesh {
+        RendererMesh::Generated { sort_origin, .. } => Vec3::from_array(*sort_origin),
+        RendererMesh::Asset(_) => origin_of(view),
+    }
 }
 
 /// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
 /// bit 1 by sorting layer and then by the order within it, lower first; then bit 4 back to front
-/// or else bit 8 front to back by the distance of the renderer's origin from the camera. The
+/// or else bit 8 front to back by distance from the camera. Leaves that share a sorting canvas
+/// share its distance key and retain hierarchy order, including stencil producers before children. The
 /// world keeps a renderer's sorting layer as its id, so layers are ordered by id. The other bits
 /// (state grouping, canvas order and priority) name keys a renderer here does not have. Equal
 /// keys keep the culling order.

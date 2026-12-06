@@ -6,10 +6,7 @@ pub(super) fn scenes() -> Vec<(&'static str, RenderScene, CameraPose)> {
     let scaled = stock
         .with_objects_and_effects(
             vec![SceneObject::new(
-                SceneTransform {
-                    scale_millionths: 2_000_000,
-                    ..identity()
-                },
+                SceneTransform::from_uniform_scale(identity().position_millimeters, 2_000_000),
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )],

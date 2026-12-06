@@ -35,12 +35,15 @@ fn sampler() -> TextureSampler {
 /// A 16 by 16 pixel quad at 8 to 24 over the render texture.
 fn overlay() -> UiOverlay {
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
         corners: [[8., 8., 0.], [24., 8., 0.], [24., 24., 0.], [8., 24., 0.]],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         corner_colors: None,
         extra_uv: Default::default(),
         distance_field: None,
@@ -87,7 +90,7 @@ fn a_frame_shows_a_render_texture_its_own_admitted_operations_cleared() {
         .unwrap();
     run.host_mut()
         .show_ui_textures(vec![UiTarget::new(id(), Some(texture), sampler()).unwrap()]);
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     let shown = super::capture(&mut run, &events).1;
 
     assert_eq!(
@@ -117,7 +120,7 @@ fn a_texture_withdrawn_from_the_offer_is_not_shown_again() {
         .unwrap();
     run.host_mut()
         .show_ui_textures(vec![UiTarget::new(id(), Some(texture), sampler()).unwrap()]);
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     assert_eq!(pixel(&super::capture(&mut run, &events).1, 16, 16), YELLOW);
 
     run.host_mut().show_ui_textures(Vec::new());
@@ -150,7 +153,7 @@ fn an_overlay_staged_before_its_texture_arrives_shows_it_once_offered() {
     let unoffered = super::capture(&mut run, &events).1;
     assert_eq!(pixel(&unoffered, 16, 16), pixel(&baseline, 16, 16));
 
-    run.host_mut().admit_offscreen(operations);
+    run.host_mut().offer_program_entries(operations);
     run.host_mut()
         .show_ui_textures(vec![UiTarget::new(id(), Some(texture), sampler()).unwrap()]);
     let offered = super::capture(&mut run, &events).1;

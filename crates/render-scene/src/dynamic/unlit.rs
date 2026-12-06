@@ -31,7 +31,9 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::state::{ColorState, DepthState, RasterState, RenderState};
 
 use super::DynamicError;
-use crate::geometry::{INSTANCE_STRIDE, VERTEX_STRIDE, instance_attributes, vertex_attributes};
+use crate::geometry::{
+    DRAW_INSTANCE_STRIDE, VERTEX_STRIDE, draw_instance_attributes, vertex_attributes,
+};
 
 /// The engine semantics the scene supplies to the material, by the binding each fills.
 mod semantic {
@@ -251,7 +253,7 @@ fn inputs(resources: &QuadResources) -> [ImportedVertexInput; 3] {
     let tint = [wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
-        shader_location: 9,
+        shader_location: crate::geometry::UNLIT_TINT_LOCATION,
     }];
     [
         ImportedVertexInput {
@@ -262,9 +264,9 @@ fn inputs(resources: &QuadResources) -> [ImportedVertexInput; 3] {
         },
         ImportedVertexInput {
             buffer: resources.instance.clone(),
-            stride: INSTANCE_STRIDE,
+            stride: DRAW_INSTANCE_STRIDE,
             step: wgpu::VertexStepMode::Instance,
-            attributes: instance_attributes().to_vec(),
+            attributes: draw_instance_attributes().to_vec(),
         },
         ImportedVertexInput {
             buffer: resources.tint.clone(),

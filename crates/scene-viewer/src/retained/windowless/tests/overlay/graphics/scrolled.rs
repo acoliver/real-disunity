@@ -34,6 +34,7 @@ fn item_renderer(color: [f32; 4]) -> CanvasRenderer {
                 ]
                 .map(|position| UiVertex {
                     position,
+                    normal: [0.; 3],
                     uv: [0.; 2],
                     color: [1.; 4],
                     extra_uv: UiExtraUv::default(),
@@ -78,16 +79,12 @@ fn scrolled_plan() -> UiRenderPlan {
         .layout
         .scrolls
         .insert(view, UiScrollView::new(content));
-    let layout = world
-        .ui_layout_with(UVec2::splat(64), &router.layout)
-        .unwrap();
+    let layout = world.ui_layout(UVec2::splat(64), &router.layout).unwrap();
     router
         .layout
         .scroll_to(&layout, view, Vec2::new(0., 8.))
         .unwrap();
-    let layout = world
-        .ui_layout_with(UVec2::splat(64), &router.layout)
-        .unwrap();
+    let layout = world.ui_layout(UVec2::splat(64), &router.layout).unwrap();
     extract_ui_layout(&world, &FontBook::new(UiLimits::default()).unwrap(), layout).unwrap()
 }
 #[test]

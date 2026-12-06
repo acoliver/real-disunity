@@ -292,6 +292,7 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             &mut fixture.resident,
             &mut presentation,
             &mut fixture.host,
+            None,
         )
         .unwrap_err();
     assert!(
@@ -329,6 +330,7 @@ fn an_append_inside_the_budget_is_admitted() {
             &mut fixture.resident,
             &mut presentation,
             &mut fixture.host,
+            None,
         )
         .unwrap();
     assert_eq!(fixture.resident.scene_mut().resource_base().textures, 2);
@@ -367,7 +369,7 @@ fn the_edit_after_a_resource_edit_publishes_in_the_same_frame() {
 /// Renders until a frame is submitted.
 fn render_frame(host: &mut RetainedHost, renderer: &mut Renderer) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    while !renderer.render_retained(host).unwrap() {
+    while renderer.render_retained(host).unwrap().is_none() {
         renderer.poll().unwrap();
         assert!(std::time::Instant::now() < deadline, "frame timed out");
         std::thread::yield_now();
@@ -541,6 +543,7 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             &mut fixture.resident,
             &mut presentation,
             &mut fixture.host,
+            None,
         )
         .unwrap_err();
     assert!(

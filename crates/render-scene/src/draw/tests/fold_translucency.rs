@@ -208,11 +208,10 @@ fn transformed_fold_weights(position: [i64; 3], scale: u32) {
         let scene = folded_placement(
             height,
             250_000,
-            Some(SceneTransform {
-                position_millimeters: position,
-                scale_millionths: u64::from(scale),
-                ..identity()
-            }),
+            Some(SceneTransform::from_uniform_scale(
+                position,
+                i64::from(scale),
+            )),
         );
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
         let world_z = position[2] + height * i64::from(scale) / 1_000_000;
@@ -298,6 +297,7 @@ fn rendered_backlight_has_parallel_orthographic_and_diverging_perspective_rays()
                     near_meters: 0.1,
                     far_meters: 100.0,
                 },
+                [0.0, 0.0, 1.0],
                 Viewport {
                     width: TARGET,
                     height: TARGET,

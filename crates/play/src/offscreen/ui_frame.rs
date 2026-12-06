@@ -1,7 +1,7 @@
 //! The UI frame: the runs of UI draws that a game's shader draws, as offscreen work.
 //!
 //! A run (see `UiLayers`) is drawn into its rectangle of the layer atlas by the game's own
-//! program, after the frame's own work, and the viewer's overlay shows that rectangle at the sort
+//! program, at its camera renderer-list draw or at the non-camera tail. The viewer shows that rectangle at the sort
 //! position of the run's first draw. The work is the world's own offscreen language, so the
 //! adapter maps it with the code that maps every other frame: the shader, the material's values
 //! and the built-in values such as the time are the ones a world frame has.
@@ -16,32 +16,32 @@
 use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
-use worldrunner_disunity_runtime::{MeshChannel, MeshChannels, MeshRange};
+use worldrunner_disunity_runtime::{MeshChannels, MeshRange};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef, TextureRef,
-    TextureSlot, WorldRenderTexture, WorldSampler, dimension,
+    GraphicsSnapshot, MaterialId, OffscreenWork, RenderTextureId, ShaderProperties, TargetRef,
+    TextureRef, TextureSlot, WorldRenderTexture, WorldSampler, dimension,
 };
 use worldrunner_world_simulation::ui::{
     UiExtraUv, UiTexture,
-    presentation::{UiDraw, UiLayers, UiPresentation, UiRun},
+    presentation::{CanvasCamera, UiDraw, UiLayers, UiPresentation, UiRun},
 };
 
 use super::assets::{AssetError, Assets};
+use super::builtins::{DEPTHLESS_PROJECTION_PARAMS, PROJECTION_PARAMS};
+use super::ui_mesh::{UiVertices, canvas_colour_to_linear};
 use crate::player_textures::FIRST_PLAYER_TEXTURE;
 use worldrunner_disunity_runtime::{PlayerTexture, TextureSampler};
 
 /// The slot a world never gives a render texture, with the generation 1 of a first one.
 const ATLAS_BITS: u64 = (1 << 32) | 0xFFFF_FFFF;
+const SCRATCH_BITS: u64 = (1 << 32) | 0xFFFF_FFFE;
 /// The identity of the first run's mesh. Engine meshes are named from `1 << 41` up.
 const FIRST_MESH: u64 = 1 << 62;
 /// The `GraphicsFormat` of 8-bit RGBA in sRGB, the format of every screen.
 const ATLAS_FORMAT: u32 = 4;
-/// The vertex channel numbers of the colour and of the first and second texture coordinate sets.
-const COLOUR: u32 = 3;
-const TEXTURE_COORDINATES: u32 = 4;
-const SECOND_TEXTURE_COORDINATES: u32 = 5;
 /// The property a UI shader samples its draw's image through.
-const MAIN_TEXTURE: &str = "_MainTex";
+pub(super) const MAIN_TEXTURE: &str = "_MainTex";
+const CLIP_RECT: &str = "_ClipRect";
 
 /// The render texture the runs are drawn into.
 #[must_use]
@@ -52,49 +52,54 @@ pub fn atlas_id() -> RenderTextureId {
 /// The work of one frame's runs, and the meshes it draws.
 #[derive(Clone, Debug)]
 pub struct UiFrame {
-    work: Vec<OffscreenWork>,
+    pub(super) runs: Vec<AtlasRun>,
     atlas: WorldRenderTexture,
+    scratch: WorldRenderTexture,
+    scratch_setup: [OffscreenWork; 3],
     meshes: BTreeMap<u64, MeshChannels>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AtlasRun {
+    pub(super) owner: Option<CanvasCamera>,
+    pub(super) material: MaterialId,
+    bounds: [u32; 4],
+    draws: Vec<OffscreenWork>,
+    copy_in: OffscreenWork,
+    copy_out: OffscreenWork,
 }
 
 impl UiFrame {
     /// The work that draws the runs of `layers`, or `None` for a presentation with none.
     #[must_use]
-    pub fn new(plan: &UiPresentation, layers: &UiLayers) -> Option<Self> {
+    pub fn new(plan: &UiPresentation, layers: &UiLayers, screen: [u32; 2]) -> Option<Self> {
         if layers.runs.is_empty() {
             return None;
         }
         let [width, height] = layers.atlas_size;
-        let mut work = vec![
-            OffscreenWork::SetRenderTarget {
-                color: vec![TargetRef::Render(atlas_id())],
-                depth: None,
-                mip: 0,
-                face: -1,
-                slice: -1,
-            },
-            OffscreenWork::ClearRenderTarget {
-                color: true,
-                depth: false,
-                stencil: false,
-                value: [0.0; 4],
-                depth_value: 1.0,
-                stencil_value: 0,
-            },
-        ];
+        let mut runs = Vec::new();
         let mut meshes = BTreeMap::new();
         for (number, run) in (0_u64..).zip(&layers.runs) {
             let identity = FIRST_MESH + number;
             meshes.insert(identity, mesh_of(plan, run));
-            work.extend(run_work(plan, run, identity));
+            let (copy_in, copy_out) = scratch_copies(run);
+            runs.push(AtlasRun {
+                owner: plan.draws[run.draws.start].canvas_camera,
+                material: run.spans[0].material.id,
+                bounds: run.bounds,
+                draws: run_draws(run, identity),
+                copy_in,
+                copy_out,
+            });
         }
         Some(Self {
-            work,
+            runs,
             atlas: WorldRenderTexture {
                 width,
                 height,
                 format: ATLAS_FORMAT,
                 depth_bits: 0,
+                depth_stencil_format: 0,
                 mip_count: 1,
                 auto_generate_mips: false,
                 srgb: true,
@@ -103,6 +108,21 @@ impl UiFrame {
                 sampler: WorldSampler::default(),
                 generation: 0,
             },
+            scratch: WorldRenderTexture {
+                width: screen[0],
+                height: screen[1],
+                format: ATLAS_FORMAT,
+                depth_bits: 0,
+                depth_stencil_format: 0,
+                mip_count: 1,
+                auto_generate_mips: false,
+                srgb: true,
+                dimension: dimension::TEX_2D,
+                volume_depth: 1,
+                sampler: WorldSampler::default(),
+                generation: 0,
+            },
+            scratch_setup: scratch_setup(screen),
             meshes,
         })
     }
@@ -113,10 +133,39 @@ impl UiFrame {
         [self.atlas.width, self.atlas.height]
     }
 
-    /// Adds the atlas and the work to `snapshot`, after the work the game recorded.
-    pub fn join(&self, snapshot: &mut GraphicsSnapshot) {
+    /// Registers the atlas without changing the original work ordinals.
+    pub fn register(&self, snapshot: &mut GraphicsSnapshot) {
         snapshot.render_textures.insert(atlas_id(), self.atlas);
-        snapshot.work.extend(self.work.iter().cloned());
+        snapshot.render_textures.insert(scratch_id(), self.scratch);
+    }
+
+    pub(super) fn work(&self) -> impl Iterator<Item = &OffscreenWork> {
+        self.runs.iter().flat_map(|run| &run.draws)
+    }
+
+    /// Share scratch passes only among runs already assigned the same draw position and globals.
+    pub(super) fn scratch_work<'a>(
+        &'a self,
+        runs: &'a [&AtlasRun],
+    ) -> impl Iterator<Item = (&'a OffscreenWork, Option<CanvasCamera>)> {
+        run_batches(runs).into_iter().flat_map(move |batch| {
+            let runs = &runs[batch];
+            // Seed the blend destinations from the atlas, including any earlier batch's writes.
+            runs.iter()
+                .map(|run| &run.copy_in)
+                .chain(&self.scratch_setup)
+                .map(|work| (work, None))
+                .chain(
+                    runs.iter()
+                        .flat_map(|run| run.draws.iter().map(|draw| (draw, run.owner))),
+                )
+                .chain(std::iter::once((&OffscreenWork::DisableScissor, None)))
+                .chain(runs.iter().map(|run| (&run.copy_out, None)))
+        })
+    }
+
+    pub(super) fn meshes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.meshes.keys().copied()
     }
 
     /// The assets of the frame: the run meshes, and `host`'s for everything else.
@@ -129,24 +178,71 @@ impl UiFrame {
     }
 }
 
-/// The records of one run: the view that maps its rectangle of the viewport to its rectangle of
-/// the atlas, and one draw for each span. The view drops depth: the atlas has none to test, and
-/// a draw's corners carry the depth of its canvas's plane (100 for a camera canvas at that
-/// plane distance), which a depth range would clip away.
-fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
-    let [x, y, width, height] = glam::UVec4::from(run.bounds).as_vec4().to_array();
+/// The scratch render texture shared by every UI run in a frame.
+pub(super) fn scratch_id() -> RenderTextureId {
+    RenderTextureId::from_bits(SCRATCH_BITS)
+}
+
+/// Groups consecutive runs whose screen rectangles do not overlap, preserving draw order.
+fn run_batches(runs: &[&AtlasRun]) -> Vec<std::ops::Range<usize>> {
+    let mut batches = Vec::new();
+    let mut start = 0;
+    for index in 0..runs.len() {
+        if runs[start..index]
+            .iter()
+            .any(|earlier| rectangles_overlap(earlier.bounds, runs[index].bounds))
+        {
+            batches.push(start..index);
+            start = index;
+        }
+    }
+    if start < runs.len() {
+        batches.push(start..runs.len());
+    }
+    batches
+}
+
+fn rectangles_overlap(left: [u32; 4], right: [u32; 4]) -> bool {
+    let [left_x, left_y, left_width, left_height] = left;
+    let [right_x, right_y, right_width, right_height] = right;
+    left_x < right_x.saturating_add(right_width)
+        && right_x < left_x.saturating_add(left_width)
+        && left_y < right_y.saturating_add(right_height)
+        && right_y < left_y.saturating_add(left_height)
+}
+
+/// Sets up a depthless scratch pass in screen coordinates.
+fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 3] {
+    let [screen_width, screen_height] =
+        screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
     let projection = Mat4::from_translation(Vec3::new(-1.0, -1.0, 0.0))
-        * Mat4::from_scale(Vec3::new(2.0 / width, 2.0 / height, 0.0))
-        * Mat4::from_translation(Vec3::new(-x, -y, 0.0));
-    let mut work = vec![
+        * Mat4::from_scale(Vec3::new(2.0 / screen_width, 2.0 / screen_height, 0.0));
+    [
+        OffscreenWork::SetRenderTarget {
+            color: vec![TargetRef::Render(scratch_id())],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        },
+        OffscreenWork::SetViewport {
+            rect: [0.0, 0.0, screen_width, screen_height],
+        },
         OffscreenWork::SetViewProjection {
             view: Mat4::IDENTITY.to_cols_array(),
             projection: projection.to_cols_array(),
         },
-        OffscreenWork::SetViewport {
-            rect: glam::UVec4::from(run.atlas).as_vec4().to_array(),
-        },
-    ];
+    ]
+}
+
+fn run_draws(run: &UiRun, mesh: u64) -> Vec<OffscreenWork> {
+    let bounds = run
+        .bounds
+        .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
+    let mut work = vec![OffscreenWork::EnableScissor { rect: bounds }];
+    let [clip_x, clip_y, clip_width, clip_height] = run.clip;
+    let clip = [clip_x, clip_y, clip_x + clip_width, clip_y + clip_height]
+        .map(|value| f32::from(u16::try_from(value).unwrap_or(u16::MAX)));
     for (submesh, span) in (0_u32..).zip(&run.spans) {
         work.push(OffscreenWork::DrawMesh {
             mesh,
@@ -154,35 +250,64 @@ fn run_work(plan: &UiPresentation, run: &UiRun, mesh: u64) -> Vec<OffscreenWork>
             material: span.material.id,
             submesh,
             pass: -1,
-            block: main_texture(plan.draws[span.draws.start].texture).map(Box::new),
+            block: Some(Box::new(span_properties(clip, span.texture))),
             instances: 1,
         });
     }
     work
 }
 
-/// The block that gives a draw its image, when it has one the player stored.
-fn main_texture(texture: Option<UiTexture>) -> Option<ShaderProperties> {
-    let Some(UiTexture::Image(identity)) = texture else {
-        return None;
+fn scratch_copies(run: &UiRun) -> (OffscreenWork, OffscreenWork) {
+    let [x, y, width, height] = run.bounds;
+    let screen = [x, y];
+    let [atlas_x, atlas_y, _, _] = run.atlas;
+    let atlas = [atlas_x, atlas_y];
+    let copy = |source, source_origin, target, target_origin| OffscreenWork::CopyTextureRegion {
+        source: TextureRef::Render(source),
+        source_element: 0,
+        source_mip: 0,
+        source_origin,
+        target: TargetRef::Render(target),
+        target_element: 0,
+        target_mip: 0,
+        target_origin,
+        extent: [width, height],
     };
-    let identity = Some(identity).filter(|identity| *identity >= FIRST_PLAYER_TEXTURE)?;
-    Some(ShaderProperties {
-        textures: vec![(
+    (
+        copy(atlas_id(), atlas, scratch_id(), screen),
+        copy(scratch_id(), screen, atlas_id(), atlas),
+    )
+}
+
+/// Each span gets the run's clip and, when the player stored its image, a main texture.
+/// The UI projection has no clip planes, so the view layer leaves `_ProjectionParams` unset.
+/// Supply its Y sign here before any material or global can provide the wrong row convention.
+fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperties {
+    let mut block = ShaderProperties {
+        vectors: vec![
+            (CLIP_RECT.to_owned(), clip),
+            (PROJECTION_PARAMS.to_owned(), DEPTHLESS_PROJECTION_PARAMS),
+        ],
+        ..ShaderProperties::default()
+    };
+    if let Some(UiTexture::Image(identity)) = texture
+        && identity >= FIRST_PLAYER_TEXTURE
+    {
+        block.textures.push((
             MAIN_TEXTURE.to_owned(),
             TextureSlot {
                 texture: TextureRef::Asset(identity),
                 ..TextureSlot::default()
             },
-        )],
-        ..ShaderProperties::default()
-    })
+        ));
+    }
+    block
 }
 
 /// The mesh of a run: the draws of each span in the order the plan has them, a sub-mesh for each
 /// span. A UI quad winds clockwise from its lower left corner, the engine's front face.
 fn mesh_of(plan: &UiPresentation, run: &UiRun) -> MeshChannels {
-    let mut vertices = Vertices::default();
+    let mut vertices = UiVertices::default();
     let mut indices = Vec::new();
     let mut ranges = Vec::new();
     for span in &run.spans {
@@ -197,54 +322,20 @@ fn mesh_of(plan: &UiPresentation, run: &UiRun) -> MeshChannels {
             topology: 0,
         });
     }
-    MeshChannels {
-        generation: vertices.generation(&indices),
-        vertex_count: vertices.count,
-        channels: vec![
-            MeshChannel {
-                number: 0,
-                dimension: 3,
-                data: vertices.positions,
-            },
-            MeshChannel {
-                number: COLOUR,
-                dimension: 4,
-                data: vertices.colours,
-            },
-            MeshChannel {
-                number: TEXTURE_COORDINATES,
-                dimension: 4,
-                data: vertices.coordinates,
-            },
-            MeshChannel {
-                number: SECOND_TEXTURE_COORDINATES,
-                dimension: 4,
-                data: vertices.second_coordinates,
-            },
-        ],
-        indices,
-        ranges,
-    }
+    let generation = vertices.generation(&indices);
+    vertices.finish(generation, indices, ranges)
 }
 
-#[derive(Default)]
-struct Vertices {
-    count: u32,
-    positions: Vec<f32>,
-    colours: Vec<f32>,
-    coordinates: Vec<f32>,
-    second_coordinates: Vec<f32>,
-}
-
-impl Vertices {
+impl UiVertices {
     /// Adds the vertices of `draw` and the indices that wind its triangles clockwise.
     fn add(&mut self, draw: &UiDraw, indices: &mut Vec<u32>) {
         let first = self.count;
         if let Some(uv) = draw.triangle_uv {
             for corner in 0..3 {
-                let colour = draw
+                let vertex = draw
                     .corner_colors
-                    .map_or(draw.color, |colours| modulate(draw.color, colours[corner]));
+                    .map_or([1.; 4], |colours| colours[corner]);
+                let colour = canvas_colour_to_linear(vertex, draw.color);
                 self.push(
                     draw.corners[corner],
                     colour,
@@ -260,9 +351,10 @@ impl Vertices {
         // v counts from the top row.
         let uv = [[u0, v1], [u1, v1], [u1, v0], [u0, v0]];
         for corner in 0..4 {
-            let colour = draw
+            let vertex = draw
                 .corner_colors
-                .map_or(draw.color, |colours| modulate(draw.color, colours[corner]));
+                .map_or([1.; 4], |colours| colours[corner]);
+            let colour = canvas_colour_to_linear(vertex, draw.color);
             self.push(
                 draw.corners[corner],
                 colour,
@@ -274,39 +366,10 @@ impl Vertices {
         indices.extend([first, first + 3, first + 2, first + 2, first + 1, first]);
     }
 
-    /// One vertex. The texture coordinates of the plan count from the top row; the engine's
-    /// count from the bottom row. The other components the game set are the game's own values.
-    fn push(&mut self, position: [f32; 3], colour: [f32; 4], uv: [f32; 2], extra: UiExtraUv) {
-        self.count += 1;
-        self.positions.extend(position);
-        self.colours.extend(colour);
-        self.coordinates
-            .extend([uv[0], 1.0 - uv[1], extra.uv0_zw[0], extra.uv0_zw[1]]);
-        self.second_coordinates.extend(extra.uv1);
+    /// The plan's V counts from the top row; authored mesh V counts from the bottom.
+    fn push(&mut self, position: [f32; 3], colour: [f32; 4], [u, v]: [f32; 2], extra: UiExtraUv) {
+        self.push_native(position, colour, [u, 1. - v], extra);
     }
-
-    /// A number that differs whenever the mesh does, so that the adapter uploads the mesh again
-    /// when its draws change and keeps the upload while they do not. Never zero, which is the
-    /// generation of a mesh no frame has seen.
-    fn generation(&self, indices: &[u32]) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for value in self
-            .positions
-            .iter()
-            .chain(&self.colours)
-            .chain(&self.coordinates)
-            .chain(&self.second_coordinates)
-        {
-            value.to_bits().hash(&mut hasher);
-        }
-        indices.hash(&mut hasher);
-        hasher.finish().max(1)
-    }
-}
-
-fn modulate(left: [f32; 4], right: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|channel| left[channel] * right[channel])
 }
 
 /// The assets of a UI frame: its run meshes, and the host's meshes and textures for the rest.
@@ -329,5 +392,65 @@ impl Assets for UiAssets<'_> {
 
     fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError> {
         self.host.sampler(identity)
+    }
+}
+
+#[cfg(test)]
+mod vertex_tests {
+    use super::super::ui_mesh::UiVertices;
+    use worldrunner_world_simulation::ui::presentation::{UiDraw, UiDrawKind};
+
+    #[test]
+    fn run_mesh_modulates_a_corner_colour_before_decoding_rgb() {
+        let draw = UiDraw {
+            canvas_camera: None,
+            kind: UiDrawKind::Graphic,
+            depth_test: false,
+            triangle_uv: None,
+            corners: [[0.0, 0.0, 0.0]; 4],
+            uv_rect: [0.0; 4],
+            color: [0.8, 0.5, 0.25, 0.6],
+            desaturation: 0.,
+            gamma: 1.0,
+            distance_field: None,
+            corner_colors: Some([[0.5, 0.4, 0.8, 0.5]; 4]),
+            extra_uv: Default::default(),
+            texture: None,
+            material: None,
+            sorting_layer: 0,
+            sorting_order: 0,
+            hierarchy_order: 0,
+            clip_rect: [0; 4],
+        };
+        let mut vertices = UiVertices::default();
+        vertices.add(&draw, &mut Vec::new());
+        let mesh = vertices.finish(1, Vec::new(), Vec::new());
+        let colours = &mesh
+            .channels
+            .iter()
+            .find(|channel| channel.number == 3)
+            .unwrap()
+            .data;
+
+        let expected = [0.132_868_33, 0.033_104_762, 0.033_104_762, 0.3];
+        assert_eq!(&colours[..4], &expected);
+        assert_eq!(&colours[4..8], &expected);
+        assert_eq!(&colours[8..12], &expected);
+        assert_eq!(&colours[12..], &expected);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canvas_colour_to_linear;
+
+    #[test]
+    fn ui_vertex_colour_decodes_rgb_and_preserves_alpha() {
+        let actual =
+            canvas_colour_to_linear([24.0 / 255.0, 16.0 / 255.0, 14.0 / 255.0, 0.5], [1.; 4]);
+        assert!((actual[0] - 0.0091).abs() < 0.0001);
+        assert!((actual[1] - 0.0052).abs() < 0.0001);
+        assert!((actual[2] - 0.0044).abs() < 0.0001);
+        assert!((actual[3] - 0.5).abs() < f32::EPSILON);
     }
 }

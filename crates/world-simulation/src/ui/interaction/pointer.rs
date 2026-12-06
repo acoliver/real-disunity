@@ -44,7 +44,7 @@ impl UiRouter {
                 button: PointerButton::Left,
                 pressed,
             } => {
-                self.control_press((&targets, hit), layout, pressed, &mut response);
+                self.control_press(&targets, hit, layout, pressed, &mut response);
             }
             PointerEvent::Button { .. } => {}
         }
@@ -52,13 +52,14 @@ impl UiRouter {
     }
     fn control_press(
         &mut self,
-        target: (&Targets<'_>, Option<TargetId>),
+        targets: &Targets<'_>,
+        hit: Option<TargetId>,
         layout: &UiLayout,
         pressed: bool,
         response: &mut UiResponse,
     ) {
         let fresh = pressed && !self.primary_held;
-        self.primary_button(target.0, target.1, pressed, response);
+        self.primary_button(targets, hit, pressed, response);
         if fresh {
             self.pointer_field(layout, true);
         }

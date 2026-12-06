@@ -40,6 +40,7 @@ impl Fixture {
                 near_meters: 0.1,
                 far_meters: 100.0,
             },
+            [0.0, 0.0, 1.0],
             viewport,
         )
         .unwrap();
@@ -367,7 +368,7 @@ fn quadrant_texture() -> SceneTexture {
 fn gpu_orthographic_camera_roll_and_clipping_use_the_resolved_view() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut f = Fixture::new();
-    let view = SceneView::orthographic_with_up(
+    let view = SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, -10_000, 0],
             target_millimeters: [0, 0, 0],

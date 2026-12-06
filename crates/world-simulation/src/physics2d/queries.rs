@@ -73,6 +73,8 @@ impl World {
         hits.dedup();
         Ok(hits)
     }
+    /// Casts along any finite, nonzero direction, normalized independently of its magnitude.
+    /// Exact positive multiples of a direction produce identical normalized query results.
     pub fn raycast(
         &self,
         origin: Vec2,
@@ -84,9 +86,16 @@ impl World {
         {
             return Err(PhysicsError::InvalidQuery.into());
         }
-        let direction = direction
+        let widened = direction.as_dvec2();
+        let scale = widened.abs().max_element();
+        if scale == 0.0 {
+            return Err(PhysicsError::InvalidQuery.into());
+        }
+        // Scaling by the largest component makes exact positive multiples normalize identically.
+        let direction = (widened / scale)
             .try_normalize()
-            .ok_or(PhysicsError::InvalidQuery)?;
+            .ok_or(PhysicsError::InvalidQuery)?
+            .as_vec2();
         let mut hits = Vec::new();
         for c in self.physics_colliders()? {
             if allowed(&c, filter)

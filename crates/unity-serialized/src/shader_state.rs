@@ -6,7 +6,7 @@ use crate::{SerializedError, object::ObjectReader};
 const STRING_LEN: usize = 4;
 
 /// The name Unity stores for a state value that no material property supplies.
-const FIXED: &str = "<noninit>";
+pub(crate) const FIXED: &str = "<noninit>";
 
 /// A state value: fixed in the shader, or read from a material property at draw time, in
 /// which case `value` is the default.
@@ -137,7 +137,7 @@ pub struct ShaderState {
 }
 
 /// Render targets with their own blend state.
-const BLEND_TARGETS: usize = 8;
+pub(crate) const BLEND_TARGETS: usize = 8;
 
 /// State values: 7 per blend target, 8 depth values, 3 stencil operation sets of 4, 3
 /// stencil values, 3 fog values and 4 fog color values.

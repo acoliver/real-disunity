@@ -13,9 +13,11 @@
 //! so the host can give the camera's shaders the light it draws with.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::Mat4;
 
+use super::draw_placement::DrawPlacement;
 use super::render_sets::index_of;
 use super::{
     CameraBuffers, ComputeBufferId, ComputeShaderId, Environment, GlobalShaderState, MaterialId,
@@ -42,13 +44,33 @@ pub struct WorldLight {
     pub world_matrix: [f32; 16],
 }
 
-/// A mesh renderer that a camera of the frame may draw.
+/// The colour space of generated vertex RGB and its tint. Alpha is always linear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GeneratedColour {
+    CanvasGamma,
+    Linear,
+}
+
+/// The source of indexed geometry for an authored camera renderer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RendererMesh {
+    Asset(u64),
+    Generated {
+        component: ComponentHandle,
+        geometry: Arc<super::UiGeometry>,
+        tint: [f32; 4],
+        colour: GeneratedColour,
+        /// World origin used to sort the draw: the sprite pivot or the sorting canvas.
+        sort_origin: [f32; 3],
+    },
+}
+
+/// A renderer that a camera of the frame may draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RendererView {
     /// Column-major, from the mesh's own coordinates to the world.
     pub local_to_world: [f32; 16],
-    /// The identity of the mesh contents, the one the host reads them by.
-    pub mesh: u64,
+    pub mesh: RendererMesh,
     pub layer: u32,
     /// The renderer's rendering-layer mask, independent of its ordinary object layer.
     pub rendering_layer_mask: u32,
@@ -111,6 +133,8 @@ pub struct GraphicsSnapshot {
     /// however many sets name it: the renderer's skin names no root bone that is in the world, so
     /// nothing says where its mesh goes.
     pub skinned_not_drawn: u32,
+    /// Captured canvas leaves skipped because their clip cannot be represented in local XY.
+    pub canvas_unsupported_clips: u32,
     /// The live compute shaders that the frame's dispatches name.
     pub compute_shaders: BTreeMap<ComputeShaderId, WorldComputeShader>,
     /// The live compute buffers that the frame's dispatches and the materials it draws with bind,
@@ -165,6 +189,7 @@ impl GraphicsSnapshot {
         snapshot.renderers = drawn.views;
         snapshot.renderer_sets = drawn.sets;
         snapshot.skinned_not_drawn = index_of(drawn.unplaced.len());
+        snapshot.canvas_unsupported_clips = drawn.unsupported_clips;
         snapshot.record_sets = captured.records;
         snapshot.copy_materials(world, copies);
         snapshot.copy_material_buffers(world);
@@ -342,6 +367,8 @@ struct RendererViews {
     sets: Vec<Vec<u32>>,
     /// The skinned renderers of the sets that have no placement, so no view.
     unplaced: BTreeSet<ComponentHandle>,
+    unsupported_clips: u32,
+    placement: DrawPlacement,
 }
 
 /// The renderers of the `captured` sets, each listed once, and the sets as indices into them. A
@@ -349,13 +376,15 @@ struct RendererViews {
 /// so is a skinned renderer with no placement, which is noted in `unplaced`. The renderer is read
 /// as it is now: the set fixes which renderers draw, and the view says what they draw.
 fn renderer_views(
-    world: &World,
+    world: &mut World,
     captured: &[Vec<ComponentHandle>],
 ) -> Result<RendererViews, WorldError> {
     let mut listing = RendererViews {
         views: Vec::new(),
         sets: Vec::with_capacity(captured.len()),
         unplaced: BTreeSet::new(),
+        unsupported_clips: 0,
+        placement: DrawPlacement::new(),
     };
     let mut index = BTreeMap::new();
     for set in captured {
@@ -367,39 +396,80 @@ fn renderer_views(
 
 /// The indices in `listing.views` of the renderers of `set`, listing those that it lacks.
 fn set_indices(
-    world: &World,
+    world: &mut World,
     set: &[ComponentHandle],
     listing: &mut RendererViews,
-    index: &mut BTreeMap<ComponentHandle, u32>,
+    index: &mut BTreeMap<ComponentHandle, Option<u32>>,
 ) -> Result<Vec<u32>, WorldError> {
     let mut indices = Vec::with_capacity(set.len());
     for handle in set {
         if let Some(known) = index.get(handle) {
-            indices.push(*known);
+            indices.extend(known);
             continue;
         }
-        let Ok(component) = world.component(*handle) else {
-            continue;
-        };
-        let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
-            continue;
-        };
-        let Some(mesh) = world.renderer_mesh(component.object, renderer) else {
-            continue;
-        };
-        let Some(placement) = world.renderer_placement(component.object, renderer)? else {
-            listing.unplaced.insert(*handle);
-            continue;
-        };
-        let layer = u32::from(world.object_layer(component.object)?);
-        let at = index_of(listing.views.len());
-        listing
-            .views
-            .push(renderer_view(renderer, placement, (mesh, layer), world));
+        let view = listing.read_view(world, *handle)?;
+        let at = view.map(|view| {
+            let at = index_of(listing.views.len());
+            listing.views.push(view);
+            at
+        });
         index.insert(*handle, at);
-        indices.push(at);
+        indices.extend(at);
     }
     Ok(indices)
+}
+
+impl RendererViews {
+    fn read_view(
+        &mut self,
+        world: &mut World,
+        handle: ComponentHandle,
+    ) -> Result<Option<RendererView>, WorldError> {
+        let Ok(component) = world.component(handle) else {
+            return Ok(None);
+        };
+        match &component.desc {
+            ComponentDesc::MeshRenderer(renderer) => {
+                let Some(mesh) = world.renderer_mesh(component.object, renderer) else {
+                    return Ok(None);
+                };
+                let Some(placement) = self.placement.mesh(world, component.object, renderer)?
+                else {
+                    self.unplaced.insert(handle);
+                    return Ok(None);
+                };
+                let layer = u32::from(world.object_layer(component.object)?);
+                Ok(Some(renderer_view(
+                    renderer,
+                    placement,
+                    (mesh, layer),
+                    world,
+                )))
+            }
+            ComponentDesc::Sprite(renderer) => {
+                if world.lifetime.components.contains(&handle)
+                    || renderer.authored_sprite().is_none()
+                {
+                    return Ok(None);
+                }
+                let placement = self.placement.object(world, component.object)?;
+                let layer = world.object_layer(component.object)?;
+                let renderer = renderer.clone();
+                super::sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
+            }
+            #[cfg(feature = "ui")]
+            ComponentDesc::CanvasRenderer(renderer) => {
+                match self.placement.canvas.view(world, component, renderer) {
+                    Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
+                        self.unsupported_clips += 1;
+                        Ok(None)
+                    }
+                    other => other,
+                }
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 /// What a camera needs of `renderer`, which draws `mesh` on `layer` at `placement`.
@@ -412,7 +482,7 @@ fn renderer_view(
     let slots = renderer.material_count as usize;
     RendererView {
         local_to_world: placement.to_cols_array(),
-        mesh,
+        mesh: RendererMesh::Asset(mesh),
         layer,
         rendering_layer_mask: renderer.rendering_layer_mask,
         shadow_casting_mode: renderer.shadow_casting_mode,

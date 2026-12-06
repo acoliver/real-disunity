@@ -84,8 +84,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         var handle = camera.Handle;
         lock (Pending) Pending.Add(() => WorldGraphics.RecordSetupCamera(handle, view, projection, target, buffers));
     }
-    /// <summary>Makes canvas geometry available to the camera's culling. The engine draws canvases from the world's canvas
-    /// renderers whether or not a pipeline asks, so there is no geometry to emit: the call checks that the camera is not null.</summary>
+    /// <summary>Checks that the camera is not null. Culling already considers built world-space CanvasRenderer geometry.</summary>
     public static void EmitGeometryForCamera(Camera camera) => ArgumentNullException.ThrowIfNull(camera);
 
     public void DrawSkybox(Camera camera) => throw Unsupported("DrawSkybox");
@@ -184,7 +183,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         {
             Id = WorldGraphics.CreateShadowList(cull, settings.lightIndex, planes, split.cullingSphere, (uint)settings.objectsFilter,
                 (uint)settings.projectionType, settings.useRenderingLayerMaskTest),
-            Batches = BatchListDraws.ForShadows(batches),
+            Batches = BatchListDraws.ForShadows(batches, split.SplitVisibilityMask),
         };
     }
 

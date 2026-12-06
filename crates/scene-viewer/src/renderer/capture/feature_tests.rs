@@ -92,7 +92,7 @@ fn feature_readbacks_equal_existing_targets_at_native_extents() {
     for (samples, half) in [(1, false), (4, true)] {
         let (mut host, mut renderer) = setup(samples, half);
         let id = host.request_capture_recipe(0, recipe()).unwrap();
-        assert!(renderer.render_retained(&mut host).unwrap());
+        assert!(renderer.render_retained(&mut host).unwrap().is_some());
         renderer.drain().unwrap();
         renderer.collect_retained(&mut host).unwrap();
         let Some(RetainedEvent::Capture {
@@ -134,7 +134,7 @@ fn feature_readbacks_equal_existing_targets_at_native_extents() {
 fn submitted_feature_cancellation_delivers_once_and_releases_maps() {
     let (mut host, mut renderer) = setup(1, false);
     let id = host.request_capture_recipe(0, recipe()).unwrap();
-    renderer.render_retained(&mut host).unwrap();
+    let _ = renderer.render_retained(&mut host).unwrap();
     host.captures.cancel();
     assert!(
         matches!(host.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)

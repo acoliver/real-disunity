@@ -4,16 +4,19 @@
 mod tests;
 
 use crate::{
-    DisunityHost, HostError, native,
-    presentation::{Coverage, decode_quad, read_coverage},
+    DisunityHost, HostError,
+    gpu_flush::symbol,
+    native,
+    presentation::{decode_quad, read_coverage},
 };
 use std::collections::BTreeMap;
 use worldrunner_world_simulation::{
+    ComponentHandle,
     graphics::{MaterialId, RenderTextureId},
     presentation::extraction::SpriteQuad,
     ui::{
         UiExtraUv, UiTexture,
-        presentation::{UiDraw, UiDrawKind, UiMaterial, UiPresentation},
+        presentation::{CanvasCamera, UiDraw, UiDrawKind, UiMaterial, UiPresentation},
     },
 };
 
@@ -39,52 +42,16 @@ impl DisunityHost {
     /// 2D conversion. Preparation and unload replace/release the snapshot with the scene frame.
     pub fn ui_presentation(&self) -> Result<UiPresentation, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let count: Count = self.ui_symbol(b"disunity_presentation_ui_count\0")?;
-        let draw: Draw = self.ui_symbol(b"disunity_presentation_ui_draw\0")?;
-        let coverage: Coverage = self.ui_symbol(b"disunity_presentation_ui_coverage\0")?;
-        let (mut draws, mut textures) = (0, 0);
-        self.check(unsafe { count(world, &mut draws, &mut textures) })?;
-        let mut plan = UiPresentation::default();
-        for index in 0..draws {
-            let mut meta = native::DisunityUiDraw::default();
-            let mut quad = native::DisunityQuad::default();
-            self.check(unsafe { draw(world, index, &mut meta, &mut quad) })?;
-            plan.draws.push(decode(meta, quad)?);
-        }
+        let count = symbol(&self._library, b"disunity_presentation_ui_count\0")?;
+        let draw = symbol(&self._library, b"disunity_presentation_ui_draw\0")?;
+        let coverage = symbol(&self._library, b"disunity_presentation_ui_coverage\0")?;
+        let material = symbol(&self._library, b"disunity_material_read\0")?;
+        let shader = symbol(&self._library, b"disunity_shader_read\0")?;
+        let (mut plan, textures) = read_draws(world, count, draw, |r| self.check(r))?;
         plan.coverage =
             read_coverage(world, textures, coverage).map_err(|failed| self.native_error(failed))?;
-        plan.shaders = self.ui_shader_names(world, &plan.draws)?;
+        plan.shaders = ui_shader_names(world, material, shader, &plan.draws, |r| self.check(r))?;
         Ok(plan)
-    }
-
-    /// The shader name of each material the draws name, read through the material and shader
-    /// calls, because the draw record carries material identities only.
-    fn ui_shader_names(
-        &self,
-        world: u64,
-        draws: &[UiDraw],
-    ) -> Result<BTreeMap<UiMaterial, String>, HostError> {
-        let material: MaterialRead = self.ui_symbol(b"disunity_material_read\0")?;
-        let shader: ShaderRead = self.ui_symbol(b"disunity_shader_read\0")?;
-        let mut names = BTreeMap::new();
-        for used in draws.iter().filter_map(|draw| draw.material) {
-            if names.contains_key(&used) {
-                continue;
-            }
-            let mut info = native::DisunityMaterialInfo::default();
-            self.check(unsafe { material(world, used.id.to_bits(), &mut info) })?;
-            names.insert(used, self.shader_name(world, shader, info.shader)?);
-        }
-        Ok(names)
-    }
-
-    fn shader_name(&self, world: u64, read: ShaderRead, shader: u64) -> Result<String, HostError> {
-        let mut info = native::DisunityShaderInfo::default();
-        self.check(unsafe { read(world, shader, &mut info, std::ptr::null_mut()) })?;
-        let mut text = vec![0_u8; info.text_capacity as usize];
-        self.check(unsafe { read(world, shader, &mut info, text.as_mut_ptr()) })?;
-        text.truncate(info.name_length as usize);
-        String::from_utf8(text).map_err(|_| HostError::Managed("a shader name is not UTF-8".into()))
     }
 
     /// A render texture's description, with the sampler the world holds for it. Fails with the
@@ -100,17 +67,55 @@ impl DisunityHost {
             *mut native::DisunityRenderTexture,
         ) -> native::DisunityResult;
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let read: Read = self.ui_symbol(b"disunity_render_texture_read\0")?;
+        let read: Read = symbol(&self._library, b"disunity_render_texture_read\0")?;
         let mut texture = native::DisunityRenderTexture::default();
         self.check(unsafe { read(world, id, &mut texture) })?;
         Ok(texture)
     }
+}
 
-    fn ui_symbol<T: Copy>(&self, name: &'static [u8]) -> Result<T, HostError> {
-        unsafe { self._library.get(name).map(|symbol| *symbol) }.map_err(|_| {
-            HostError::MissingSymbol(String::from_utf8_lossy(name).trim_end_matches('\0').into())
-        })
+fn read_draws(
+    world: u64,
+    count: Count,
+    draw: Draw,
+    check: impl Fn(native::DisunityResult) -> Result<(), HostError>,
+) -> Result<(UiPresentation, u32), HostError> {
+    let (mut draws, mut textures) = (0, 0);
+    check(unsafe { count(world, &mut draws, &mut textures) })?;
+    let mut plan = UiPresentation::default();
+    for index in 0..draws {
+        let mut meta = native::DisunityUiDraw::default();
+        let mut quad = native::DisunityQuad::default();
+        check(unsafe { draw(world, index, &mut meta, &mut quad) })?;
+        plan.draws.push(decode(meta, quad)?);
     }
+    Ok((plan, textures))
+}
+
+fn ui_shader_names(
+    world: u64,
+    material: MaterialRead,
+    shader: ShaderRead,
+    draws: &[UiDraw],
+    check: impl Fn(native::DisunityResult) -> Result<(), HostError>,
+) -> Result<BTreeMap<UiMaterial, String>, HostError> {
+    let mut names = BTreeMap::new();
+    for used in draws.iter().filter_map(|draw| draw.material) {
+        if names.contains_key(&used) {
+            continue;
+        }
+        let mut info = native::DisunityMaterialInfo::default();
+        check(unsafe { material(world, used.id.to_bits(), &mut info) })?;
+        let mut desc = native::DisunityShaderInfo::default();
+        check(unsafe { shader(world, info.shader, &mut desc, std::ptr::null_mut()) })?;
+        let mut text = vec![0; desc.text_capacity as usize];
+        check(unsafe { shader(world, info.shader, &mut desc, text.as_mut_ptr()) })?;
+        text.truncate(desc.name_length as usize);
+        let name = String::from_utf8(text)
+            .map_err(|_| HostError::Managed("a shader name is not UTF-8".into()))?;
+        names.insert(used, name);
+    }
+    Ok(names)
 }
 
 fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<UiDraw, HostError> {
@@ -127,6 +132,7 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
     let corner_colors = decode_corner_colors(&meta)?;
     let quad = decode_quad(quad);
     let draw = UiDraw {
+        canvas_camera: decode_canvas_camera(&meta)?,
         kind,
         depth_test: meta.kind & 4 != 0,
         corner_colors,
@@ -139,6 +145,8 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
         corners: quad.corners,
         uv_rect: quad.uv_rect,
         color: quad.color,
+        desaturation: 0.,
+        gamma: 1.0,
         extra_uv: decode_extra_uv(&meta)?,
         texture: decode_texture(kind, meta.texture_kind, &quad)?,
         material: decode_material(&meta)?,
@@ -151,6 +159,25 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
     draw.validate()
         .map_err(|e| HostError::Managed(e.to_string()))?;
     Ok(draw)
+}
+
+fn decode_canvas_camera(meta: &native::DisunityUiDraw) -> Result<Option<CanvasCamera>, HostError> {
+    match (
+        meta.canvas_camera_world,
+        meta.canvas_camera_slot,
+        meta.canvas_camera_generation,
+    ) {
+        (0, 0, 0) if meta.canvas_layer == 0 => Ok(None),
+        (world, slot, generation) => {
+            let camera = ComponentHandle::from_identity_parts(world, slot, generation)
+                .ok_or_else(|| HostError::Managed("invalid UI canvas camera identity".into()))?;
+            let layer = u8::try_from(meta.canvas_layer)
+                .ok()
+                .filter(|layer| *layer < 32)
+                .ok_or_else(|| HostError::Managed("invalid UI canvas root layer".into()))?;
+            Ok(Some(CanvasCamera { camera, layer }))
+        }
+    }
 }
 
 fn decode_material(meta: &native::DisunityUiDraw) -> Result<Option<UiMaterial>, HostError> {

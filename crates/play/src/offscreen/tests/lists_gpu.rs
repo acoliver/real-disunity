@@ -221,8 +221,11 @@ fn sampling_quad(world: &mut World, layer: u8, texture: RenderTextureId) {
 fn clear_and_draw(
     world: &mut World,
     camera: ComponentHandle,
-    (target, clear): (RenderTextureId, [f32; 4]),
-    (id, tag, layer_mask): (u64, &str, u32),
+    target: RenderTextureId,
+    clear: [f32; 4],
+    id: u64,
+    tag: &str,
+    layer_mask: u32,
 ) {
     let commands = [
         OffscreenWork::SetRenderTarget {
@@ -299,14 +302,20 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
     clear_and_draw(
         &mut world,
         camera,
-        (looped, [0.0, 0.0, 1.0, 1.0]),
-        (5, "Gamma", 1 << 1),
+        looped,
+        [0.0, 0.0, 1.0, 1.0],
+        5,
+        "Gamma",
+        1 << 1,
     );
     clear_and_draw(
         &mut world,
         camera,
-        (independent, [0.0, 1.0, 0.0, 1.0]),
-        (6, "Alpha", 1 << 0),
+        independent,
+        [0.0, 1.0, 0.0, 1.0],
+        6,
+        "Alpha",
+        1 << 0,
     );
     let looped_read = world
         .request_texture_pixels(looped, 0, 0, SIDE, SIDE)

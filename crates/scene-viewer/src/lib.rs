@@ -14,13 +14,14 @@ pub use activity::ActivityReason;
 mod adapter;
 pub use adapter::{
     AdapterCallback, AdapterClass, AdapterIdentity, AdapterMemory, AdapterMemorySource,
-    FrameSettings, InitialContent, InitialContext,
+    FrameSettings, InitialContext, SceneContent, SceneStartCamera,
 };
 mod app;
 mod clock;
 pub mod cpu_profile;
-mod reflection_settings;
 pub use clock::RenderClock;
+mod scene_content;
+use scene_content::validate;
 mod game_screen;
 pub use game_screen::{GAME_SCREEN, GameScreen};
 mod camera;
@@ -43,20 +44,29 @@ pub use retained::{
     AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,
     CaptureOutput, CaptureRequestError, ClipHandle, CursorError, CursorGrabMode, DuckingDetector,
     DuckingRule, EnvelopeMode, ExistingVoices, KeyCode, LogicalKey, MAX_HOST_TIMERS, MouseButton,
-    NativeKeyCode, ObjectId, PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation,
-    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe, RetainedDriver,
-    RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick,
-    RetainedUpdate, SceneObjectEdit, TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle,
+    NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt, PhysicalKey, PickHit,
+    PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome, RetainedCaptureProducts,
+    RetainedCaptureRecipe, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost,
+    RetainedInput, RetainedPickHit, RetainedTick, RetainedUpdate, SceneObjectEdit,
+    SceneReplacementOutcome, TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle,
     WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue,
     WorkQueueError, WorkSubmitError, WorkTicket,
 };
+#[cfg(feature = "test-support")]
+pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub use world_edits::{ObjectIdMap, edits_from_world_changes};
 
 pub use camera::{OrbitCamera, OrbitLimits};
 pub use navigation::OrbitNavigation;
 pub use wgpu::PresentMode;
-use worldrunner_render_plan::{RenderScene, SceneCamera};
+use worldrunner_render_plan::SceneCamera;
 pub use worldrunner_render_post::{NativeRcasSettings, RcasDomain, ToneMap};
+#[cfg(feature = "test-support")]
+pub mod entry_observation {
+    pub use worldrunner_render_post::{
+        FrameEntries, FramePlan, PassEntry, PassSlot, entry_observation::*,
+    };
+}
 pub use worldrunner_render_scene::compositor::FrameProfile;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
 
@@ -163,6 +173,8 @@ pub enum ViewerError {
             worldrunner_render_post::PostError,
         >,
     ),
+    #[error("scene replacement generation {generation} is pending")]
+    PendingScene { generation: u64 },
     #[error("retained preparation bound {limit} reached")]
     BackPressure { limit: usize },
     #[error("driver failed: {0}")]
@@ -226,66 +238,10 @@ pub enum ViewerError {
     Shadow(#[from] worldrunner_render_scene::shadows::ShadowError),
 }
 
-fn validate(scene: &RenderScene, options: &ViewerOptions) -> Result<(), ViewerError> {
-    validate_presentation(options)?;
-    if options.activity_reason.as_ref().is_empty() {
-        return Err(ViewerError::InvalidOptions(
-            "activity reason must be nonempty",
-        ));
-    }
-    if let PresentationCadence::Fixed(interval) = options.cadence
-        && (interval.is_zero() || std::time::Instant::now().checked_add(interval).is_none())
-    {
-        return Err(ViewerError::InvalidOptions(
-            "frame interval must be positive and representable",
-        ));
-    }
-    if !(1..=3).contains(&options.frames_in_flight) {
-        return Err(ViewerError::InvalidOptions(
-            "frames in flight must be in 1..=3",
-        ));
-    }
-    if options.size.iter().any(|&side| side == 0 || side > 4096) {
-        return Err(ViewerError::InvalidOptions(
-            "window dimensions must be in 1..=4096",
-        ));
-    }
-
-    if let Some(ssr) = scene.effects().and_then(|effects| effects.ssr()) {
-        ssr.validate()
-            .map_err(|error| ViewerError::Driver(error.to_string()))?;
-    }
-    if let Some(water) = scene.effects().and_then(|effects| effects.water()) {
-        worldrunner_render_scene::water::validate_settings(water)?;
-    }
-    OrbitCamera::new(options.pose, options.orbit)?;
-    worldrunner_render_scene::SceneView::with_convention(
-        options.pose,
-        options.camera,
-        worldrunner_render_scene::Viewport {
-            width: options.size[0],
-            height: options.size[1],
-        },
-        options.camera_convention,
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests;
 
 pub use retained::DecalUpdate;
-
-fn validate_presentation(options: &ViewerOptions) -> Result<(), ViewerError> {
-    options.presentation_budget.validate()?;
-    options.capture_pool.validate()?;
-    if options.desired_maximum_frame_latency == 0 {
-        return Err(ViewerError::InvalidOptions(
-            "desired maximum frame latency must be positive",
-        ));
-    }
-    Ok(())
-}
 
 pub use retained::{
     CensusSnapshot, DrawCount, EffectEnabled, EffectStatistics, ObjectDraws, ObjectRecording,

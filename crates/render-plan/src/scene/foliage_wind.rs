@@ -86,6 +86,39 @@ pub struct SceneFoliageWind {
     strength_micro: u32,
     origin_millimeters: [i32; 3],
 }
+/// World-space bend extents and force multiplier for one placed foliage object.
+/// When assigned to an object, these replace the matching values of its foliage materials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneFoliageWindShape {
+    extents_millimeters: [u32; 2],
+    strength_micro: u32,
+}
+
+impl SceneFoliageWindShape {
+    pub fn new(
+        extents_millimeters: [u32; 2],
+        strength_micro: u32,
+    ) -> Result<Self, SceneValidationError> {
+        if extents_millimeters.contains(&0) {
+            return Err(SceneValidationError::ExtentNotPositive {
+                part: "foliage extent",
+            });
+        }
+        bounded("wind strength", strength_micro, 1 << f32::MANTISSA_DIGITS)?;
+        Ok(Self {
+            extents_millimeters,
+            strength_micro,
+        })
+    }
+
+    pub const fn extents_millimeters(self) -> [u32; 2] {
+        self.extents_millimeters
+    }
+    pub const fn strength_micro(self) -> u32 {
+        self.strength_micro
+    }
+}
+
 impl SceneFoliageWind {
     pub fn new(
         axis: SceneDirection,
@@ -135,8 +168,11 @@ impl SceneFoliageWind {
     pub const fn origin_millimeters(self) -> [i32; 3] {
         self.origin_millimeters
     }
+    /// Sets the nonnegative force multiplier in millionths. The ceiling is `2^24`
+    /// millionths, the last integer before the GPU encoder's `f32` conversion
+    /// starts merging adjacent integer inputs, before conversion to whole units.
     pub fn with_strength(mut self, micro: u32) -> Result<Self, SceneValidationError> {
-        bounded("wind strength", micro, 4_000_000)?;
+        bounded("wind strength", micro, 1 << f32::MANTISSA_DIGITS)?;
         self.strength_micro = micro;
         Ok(self)
     }

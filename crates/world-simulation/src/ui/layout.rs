@@ -1,5 +1,6 @@
+use super::presentation::CanvasCamera;
 use super::{Canvas, CanvasMode, RectTransform, UiError, UiLayoutRules};
-use crate::{ComponentDesc, ObjectHandle, World, WorldError};
+use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
 use glam::{Mat4, UVec2, Vec2, Vec3};
 use std::collections::BTreeMap;
 
@@ -17,6 +18,8 @@ pub struct RectLayout {
     pub pixels_from_world: Option<Mat4>,
     /// The mode the rectangle is drawn in: its root canvas's, whatever a nested canvas's own.
     pub mode: CanvasMode,
+    /// Camera component of the root screen-space camera canvas, when present.
+    pub canvas_camera: Option<CanvasCamera>,
     pub sorting_layer: i32,
     pub sorting_order: i32,
     /// Hierarchy preorder among resolved rectangles, with siblings in `World::children` order.
@@ -94,20 +97,39 @@ fn check_viewport(viewport: UVec2) -> Result<(), WorldError> {
 
 #[derive(Clone, Copy)]
 struct Resolved {
+    placement: UiPlacement,
+    canvas: Option<(ObjectHandle, Canvas)>,
+    root_canvas: Option<ObjectHandle>,
+    visible: bool,
+}
+
+pub(super) struct UiNodeParts {
+    pub(super) rect: Option<RectTransform>,
+    pub(super) canvas: Option<Canvas>,
+    pub(super) group: Option<super::CanvasGroup>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct UiPlacement {
+    is_rect: bool,
     size: Vec2,
     pivot: Vec2,
-    matrix: Mat4,
-    canvas: Option<(ObjectHandle, Canvas)>,
-    visible: bool,
+    pub(super) matrix: Mat4,
+}
+
+impl UiPlacement {
+    pub(super) fn validate(self) -> Result<Self, WorldError> {
+        if !self.size.is_finite() || !self.matrix.is_finite() {
+            return Err(UiError::InvalidRect.into());
+        }
+        Ok(self)
+    }
 }
 
 impl World {
     /// Resolves completed live state without mutating serialized local transforms.
-    pub fn ui_layout(&self, viewport: UVec2) -> Result<UiLayout, WorldError> {
-        self.ui_layout_with(viewport, &UiLayoutRules::default())
-    }
-    /// Resolve native menu rules in the same rectangle pass as authored transforms.
-    pub fn ui_layout_with(
+    /// Resolves native menu rules in the same rectangle pass as authored transforms.
+    pub fn ui_layout(
         &self,
         viewport: UVec2,
         rules: &UiLayoutRules,
@@ -150,8 +172,8 @@ impl World {
             parent = Some(self.resolve_ui_node(node, parent, &rects, &canvases, viewport)?);
         }
         Ok(parent.map(|r| RectExtent {
-            size: r.size,
-            pivot: r.pivot,
+            size: r.placement.size,
+            pivot: r.placement.pivot,
         }))
     }
 
@@ -174,23 +196,32 @@ impl World {
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
         for &node in nodes {
-            let node_pending = self.lifetime.objects.contains(&node);
-            for &handle in &self.live_object(node)?.components {
-                if !node_pending && self.lifetime.components.contains(&handle) {
-                    continue;
-                }
-                match self.component(handle)?.desc {
-                    ComponentDesc::RectTransform(r) => {
-                        rects.insert(node, r);
-                    }
-                    ComponentDesc::Canvas(c) => {
-                        canvases.insert(node, c);
-                    }
-                    _ => {}
-                }
-            }
+            let UiNodeParts { rect, canvas, .. } = self.ui_parts_at(node)?;
+            rects.extend(rect.map(|rect| (node, rect)));
+            canvases.extend(canvas.map(|canvas| (node, canvas)));
         }
         Ok((rects, canvases))
+    }
+
+    pub(super) fn ui_parts_at(&self, node: ObjectHandle) -> Result<UiNodeParts, WorldError> {
+        let mut parts = UiNodeParts {
+            rect: None,
+            canvas: None,
+            group: None,
+        };
+        let node_pending = self.lifetime.objects.contains(&node);
+        for &handle in &self.live_object(node)?.components {
+            if !node_pending && self.lifetime.components.contains(&handle) {
+                continue;
+            }
+            match self.component(handle)?.desc {
+                ComponentDesc::RectTransform(rect) => parts.rect = Some(rect),
+                ComponentDesc::Canvas(canvas) => parts.canvas = Some(canvas),
+                ComponentDesc::CanvasGroup(group) if group.enabled => parts.group = Some(group),
+                _ => {}
+            }
+        }
+        Ok(parts)
     }
 
     /// Adds the canvases above each camera the given canvases render through, which the camera
@@ -202,7 +233,7 @@ impl World {
         let cameras: Vec<_> = canvases
             .values()
             .filter_map(|c| match c.mode {
-                CanvasMode::ScreenSpaceCamera { camera, .. } => Some(camera),
+                CanvasMode::ScreenSpaceCamera { camera, .. } => self.camera_owner(camera).ok(),
                 _ => None,
             })
             .collect();
@@ -262,7 +293,7 @@ impl World {
             for node in chain.into_iter().rev() {
                 let parent = self.parent(node)?.and_then(|p| resolved.get(&p).copied());
                 let value = self.resolve_ui_node(node, parent, &rects, &canvases, viewport)?;
-                rules.arrange(self, node, value.size, &mut rects)?;
+                rules.arrange(self, node, value.placement.size, &mut rects)?;
                 resolved.insert(node, value);
             }
         }
@@ -285,44 +316,28 @@ impl World {
             if !r.visible {
                 continue;
             }
-            let min = -r.pivot * r.size;
-            let max = min + r.size;
+            let min = -r.placement.pivot * r.placement.size;
+            let max = min + r.placement.size;
             let corners = [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)]
-                .map(|p| r.matrix.transform_point3(p.extend(0.)));
+                .map(|p| r.placement.matrix.transform_point3(p.extend(0.)));
             if corners.iter().any(|p| !p.is_finite()) {
                 return Err(UiError::InvalidRect.into());
             }
-            let pixels_from_world = match settings.mode {
-                CanvasMode::ScreenSpaceOverlay => Some(Mat4::IDENTITY),
-                CanvasMode::ScreenSpaceCamera {
-                    camera,
-                    orthographic_size,
-                    ..
-                } => {
-                    let inverse = self.ui_camera(camera, canvases)?.inverse();
-                    let pixels_per_unit =
-                        f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
-                            / (2. * orthographic_size);
-                    Some(
-                        Mat4::from_translation((viewport.as_vec2() * 0.5).extend(0.))
-                            * Mat4::from_scale(Vec3::new(pixels_per_unit, pixels_per_unit, 1.))
-                            * inverse,
-                    )
-                }
-                CanvasMode::WorldSpace => None,
-            };
+            let pixels_from_world = self.pixels_from_world(settings.mode, viewport, canvases)?;
             let screen_corners =
                 pixels_from_world.map(|m| corners.map(|p| m.transform_point3(p).truncate()));
             output.push(RectLayout {
                 object,
                 canvas,
-                size: r.size,
-                pivot: r.pivot,
-                local_to_world: r.matrix,
+                size: r.placement.size,
+                pivot: r.placement.pivot,
+                local_to_world: r.placement.matrix,
                 corners,
                 screen_corners,
                 pixels_from_world,
                 mode: settings.mode,
+                canvas_camera: self
+                    .canvas_camera(settings.mode, r.root_canvas.unwrap_or(canvas))?,
                 sorting_layer: settings.sorting_layer,
                 sorting_order: settings.sorting_order,
                 hierarchy_order: 0,
@@ -330,6 +345,33 @@ impl World {
             });
         }
         Ok(output)
+    }
+
+    fn pixels_from_world(
+        &self,
+        mode: CanvasMode,
+        viewport: UVec2,
+        canvases: &BTreeMap<ObjectHandle, Canvas>,
+    ) -> Result<Option<Mat4>, WorldError> {
+        Ok(match mode {
+            CanvasMode::ScreenSpaceOverlay => Some(Mat4::IDENTITY),
+            CanvasMode::ScreenSpaceCamera {
+                camera,
+                orthographic_size,
+                ..
+            } => {
+                let inverse = self.ui_camera(camera, canvases)?.inverse();
+                let pixels_per_unit =
+                    f32::from(u16::try_from(viewport.y).expect("bounded viewport"))
+                        / (2. * orthographic_size);
+                Some(
+                    Mat4::from_translation((viewport.as_vec2() * 0.5).extend(0.))
+                        * Mat4::from_scale(Vec3::new(pixels_per_unit, pixels_per_unit, 1.))
+                        * inverse,
+                )
+            }
+            CanvasMode::WorldSpace => None,
+        })
     }
 
     fn resolve_ui_node(
@@ -342,21 +384,12 @@ impl World {
     ) -> Result<Resolved, WorldError> {
         let rect = rects.get(&object);
         let canvas = canvases.get(&object).copied();
-        let mut local = self.local_transform(object)?;
-        let mut size = Vec2::ZERO;
-        let pivot = rect.map_or(Vec2::ZERO, |r| r.pivot);
-        if let Some(r) = rect {
-            let parent_size = parent.map_or(Vec2::ZERO, |p| p.size);
-            size = r.size_delta + parent_size * (r.anchor_max - r.anchor_min);
-            let anchor = r.anchor_min + (r.anchor_max - r.anchor_min) * pivot;
-            let xy =
-                r.anchored_position + parent.map_or(Vec2::ZERO, |p| p.size * (anchor - p.pivot));
-            local.translation.x = xy.x;
-            local.translation.y = xy.y;
-        }
-        let mut matrix = parent.map_or(Mat4::IDENTITY, |p| p.matrix) * local.matrix();
+        let mut placement = self.ui_placement(object, rect, parent.map(|p| p.placement))?;
         let outer = parent.and_then(|p| p.canvas);
         let mut canvas = canvas;
+        let mut visible = self.live_object(object)?.active
+            && parent.is_none_or(|p| p.visible)
+            && canvas.is_none_or(|c| c.enabled);
         if let Some(c) = canvas.as_mut() {
             if rect.is_none() {
                 return Err(UiError::MissingLayout.into());
@@ -365,28 +398,64 @@ impl World {
                 // A canvas inside another canvas is nested: it is laid out as a rectangle of its
                 // parent and drawn the way its root canvas is.
                 c.mode = root.mode;
+                if !c.override_sorting {
+                    c.sorting_layer = root.sorting_layer;
+                    c.sorting_order = root.sorting_order;
+                }
             } else if c.mode != CanvasMode::WorldSpace {
                 // A screen canvas fills the screen wherever it sits in the hierarchy.
                 let factor = c.scale.factor(viewport)?;
-                size = viewport.as_vec2() / factor;
-                matrix = self.screen_matrix(c.mode, pivot, viewport, factor, canvases)?;
+                placement.size = viewport.as_vec2() / factor;
+                visible = visible && self.camera_canvas_visible(c.mode)?;
+                if visible || c.mode == CanvasMode::ScreenSpaceOverlay {
+                    placement.matrix =
+                        self.screen_matrix(c.mode, placement.pivot, viewport, factor, canvases)?;
+                }
             }
         }
         // A layout group whose padding exceeds its own size gives its children negative sizes, which
         // scripts read back from the rectangle, so a negative size is kept; only non-finite values fail.
-        if !size.is_finite() || !matrix.is_finite() {
-            return Err(UiError::InvalidRect.into());
-        }
+        placement.validate()?;
         Ok(Resolved {
-            size,
-            pivot,
-            matrix,
+            placement,
             canvas: canvas
                 .map(|c| (object, c))
                 .or_else(|| parent.and_then(|p| p.canvas)),
-            visible: self.live_object(object)?.active
-                && parent.is_none_or(|p| p.visible)
-                && canvas.is_none_or(|c| c.enabled),
+            root_canvas: parent
+                .and_then(|p| p.root_canvas)
+                .or(canvas.map(|_| object)),
+            visible,
+        })
+    }
+
+    pub(super) fn ui_placement(
+        &self,
+        object: ObjectHandle,
+        rect: Option<&RectTransform>,
+        parent: Option<UiPlacement>,
+    ) -> Result<UiPlacement, WorldError> {
+        let mut local = self.local_transform(object)?;
+        let mut size = Vec2::ZERO;
+        let pivot = rect.map_or(Vec2::ZERO, |r| r.pivot);
+        if let Some(r) = rect {
+            size = r.size_delta;
+            // Without a rectangle parent there is no anchor space. Keep the native TRS,
+            // just as managed Transform does when reading or writing localPosition.
+            if let Some(parent) = parent.filter(|p| p.is_rect) {
+                let span = r.anchor_max - r.anchor_min;
+                size += parent.size * span;
+                let anchor = r.anchor_min + span * pivot;
+                let xy = r.anchored_position + parent.size * (anchor - parent.pivot);
+                local.translation.x = xy.x;
+                local.translation.y = xy.y;
+            }
+        }
+        let matrix = parent.map_or(Mat4::IDENTITY, |p| p.matrix) * local.matrix();
+        Ok(UiPlacement {
+            is_rect: rect.is_some(),
+            size,
+            pivot,
+            matrix,
         })
     }
 
@@ -420,21 +489,59 @@ impl World {
         })
     }
 
+    fn canvas_camera(
+        &self,
+        mode: CanvasMode,
+        root: ObjectHandle,
+    ) -> Result<Option<CanvasCamera>, WorldError> {
+        let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
+            return Ok(None);
+        };
+        self.camera_owner(camera)?;
+        Ok(Some(CanvasCamera {
+            camera,
+            layer: self.object_layer(root)?,
+        }))
+    }
+
+    pub(super) fn camera_canvas_visible(&self, mode: CanvasMode) -> Result<bool, WorldError> {
+        let CanvasMode::ScreenSpaceCamera { camera, .. } = mode else {
+            return Ok(true);
+        };
+        let owner = self.camera_owner(camera)?;
+        let enabled = match self.component(camera)?.desc {
+            ComponentDesc::Camera(settings) => settings.enabled,
+            _ => return Err(UiError::InvalidCamera.into()),
+        };
+        Ok(enabled && self.active_in_hierarchy(owner)?)
+    }
+
+    fn camera_owner(&self, camera: ComponentHandle) -> Result<ObjectHandle, WorldError> {
+        let component = self.component(camera)?;
+        if self.lifetime.components.contains(&camera)
+            || !matches!(component.desc, ComponentDesc::Camera(_))
+        {
+            return Err(UiError::InvalidCamera.into());
+        }
+        Ok(component.object)
+    }
+
     fn ui_camera(
         &self,
-        camera: ObjectHandle,
+        camera: ComponentHandle,
         canvases: &BTreeMap<ObjectHandle, Canvas>,
     ) -> Result<Mat4, WorldError> {
-        let mut current = Some(camera);
+        let owner = self.camera_owner(camera)?;
+        let mut current = Some(owner);
         while let Some(node) = current {
             if canvases.contains_key(&node) {
                 return Err(UiError::InvalidCamera.into());
             }
             current = self.parent(node)?;
         }
-        let matrix = self.world_matrix(camera)?;
+        let matrix = self.world_matrix(owner)?;
         let rigid =
-            Mat4::from_rotation_translation(self.world_rotation(camera)?, matrix.w_axis.truncate());
+            Mat4::from_rotation_translation(self.world_rotation(owner)?, matrix.w_axis.truncate());
         if !matrix.is_finite() || !matrix.abs_diff_eq(rigid, 1e-4) {
             return Err(UiError::InvalidCamera.into());
         }

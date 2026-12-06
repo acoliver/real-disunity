@@ -102,16 +102,11 @@ impl ConfiguredFrameRenderer {
         maps: &crate::sky::preparation::PreparedEnvironmentMaps,
         consumers: worldrunner_render_plan::SceneEnvironmentConsumers,
     ) -> Result<(), crate::sky::preparation::PreparationError> {
-        use worldrunner_render_plan::SceneEnvironmentConsumers;
-        match consumers {
-            SceneEnvironmentConsumers::Water => self.set_water_environment(maps),
-            SceneEnvironmentConsumers::Reflections => self
-                .state
-                .current_mut()
-                .set_reflection_only_environment(device, maps),
-            SceneEnvironmentConsumers::Both => self.set_reflection_environment(device, maps),
-        }
+        self.state
+            .current_mut()
+            .set_scene_environment(device, maps, consumers)
     }
+
     pub fn set_reflection_composition(
         &mut self,
         composition: worldrunner_render_lighting::reflections::Composition,
@@ -189,6 +184,16 @@ impl ConfiguredFrameRenderer {
     }
 }
 impl FrameEncoding<'_> {
+    /// Captures the live staged overlay owner state before presentation encoding.
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    pub fn overlay_owner_snapshot(
+        &self,
+        layer_slot: usize,
+        output: &wgpu::TextureView,
+    ) -> Option<super::super::overlay::OverlayOwnerSnapshot> {
+        self.0.overlay_owner_snapshot(layer_slot, output)
+    }
+
     /// Encodes a resident unshadowed scene through the feature boundary.
     /// Checked attachments retain their selected mip, array layer and view format.
     /// The submission and abandonment rules of [`FrameRenderer`] apply.
@@ -207,7 +212,7 @@ impl FrameEncoding<'_> {
         let mut stock =
             super::super::prepare_stock_scene(self.0, device, encoder, scene, attachments, frame)?;
         let plan = stock.plan();
-        let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+        let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
         let (declaration, frame) = (stock.declaration(), stock.frame());
         let offscreen = stock.take_offscreen_operations();
         self.0.encode_frame(
@@ -217,9 +222,7 @@ impl FrameEncoding<'_> {
                 passes: &passes,
                 views: &views,
             },
-            offscreen
-                .as_ref()
-                .map(|work| work as &dyn worldrunner_render_post::FrameOperations),
+            offscreen.as_ref(),
             &mut [BorrowedFeature {
                 declaration,
                 prepared: &mut stock,

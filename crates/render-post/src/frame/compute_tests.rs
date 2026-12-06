@@ -152,7 +152,7 @@ fn validate(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
 ) -> Result<(), FrameError> {
-    crate::frame::validate_plan(passes, features, &[], &rig.views(), &[])
+    crate::frame::validate_plan(passes, features, &[], &rig.views())
 }
 
 #[test]
@@ -414,10 +414,9 @@ fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
         &rig.device,
         &mut encoder,
         &FramePlan {
-            passes: &passes,
+            entries: crate::FrameEntries::Declared(&passes),
             views: &views,
             requested: &[],
-            operations: &[],
         },
         &mut borrowed,
     );
@@ -600,10 +599,9 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
                 &rig.device,
                 encoder,
                 &FramePlan {
-                    passes: &passes,
+                    entries: crate::FrameEntries::Declared(&passes),
                     views: &views,
                     requested: &[],
-                    operations: &[],
                 },
                 &mut borrowed,
             )

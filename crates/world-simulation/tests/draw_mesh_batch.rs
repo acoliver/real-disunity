@@ -41,6 +41,8 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
     DrawBatch {
         buffer,
         offset: 16,
+        layer: 0,
+        list: 0,
         size: 48,
         metadata: vec![
             ("unity_ObjectToWorld".into(), 0x8000_0010),
@@ -48,6 +50,8 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
         ],
         visible: vec![2, 0, 1],
         pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+        split_visibility_mask: 3,
+        flags: 7,
     }
 }
 
@@ -106,6 +110,7 @@ fn a_batch_record_round_trips_through_the_wire_under_its_own_tag() {
     let bytes = encode_work(&work).unwrap();
 
     assert_eq!(bytes[0], 23);
+    assert_eq!(&bytes[bytes.len() - 8..], &[3, 0, 0, 0, 7, 0, 0, 0]);
     assert_eq!(decode_work(&bytes).unwrap(), work);
     assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
 }

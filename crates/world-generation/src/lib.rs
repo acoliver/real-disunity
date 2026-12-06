@@ -71,10 +71,6 @@ pub enum GenerationError {
     InvalidWorld(#[from] WorldValidationError),
 }
 
-pub fn generate_world(request: &WorldGenerationRequest) -> Result<WorldDocument, GenerationError> {
-    Ok(generate_world_with_hash(request)?.document)
-}
-
 pub fn generate_world_with_hash(
     request: &WorldGenerationRequest,
 ) -> Result<GeneratedWorld, GenerationError> {

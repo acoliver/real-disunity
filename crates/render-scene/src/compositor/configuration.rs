@@ -1,5 +1,8 @@
 //! Complete stock configuration replacement, including effect bindings and history.
 mod build;
+mod scene_install;
+use scene_install::FrameContinuity;
+pub use scene_install::{EnvironmentBindings, SceneFrameConfiguration};
 mod encoding;
 use build::{Carried, allocate};
 mod retained;
@@ -7,7 +10,6 @@ mod snapshots;
 use super::FrameRenderer;
 use crate::device::GpuContext;
 pub use encoding::FrameEncoding;
-use retained::{ReflectionInputs, retain_reflection_inputs, retain_water_inputs};
 use worldrunner_render_gpu::configuration::{
     AllocationBudget, AllocationBudgetPolicy, AllocationSet, Configuration, ConfigurationError,
 };
@@ -146,7 +148,8 @@ impl RendererConfiguration {
             self.depth_fitting.is_some(),
         )
     }
-    fn validate(&self, context: &GpuContext) -> Result<(), PostError> {
+    /// Checks the enabled device, attachment formats, and game declarations.
+    pub fn validate(&self, context: &GpuContext) -> Result<(), PostError> {
         super::validate_clear(self.clear_color)?;
         self.frame.validate_adapter(context.adapter())?;
         self.frame.validate_device(context.device())?;
@@ -498,7 +501,7 @@ impl ConfiguredFrameRenderer {
         let renderer = allocate(&settings);
         context.submission().check_device()?;
         let renderer = renderer.map_err(ConfigurationError::Allocation)?;
-        let history = history(&renderer);
+        let history = history_output(&renderer);
         let state = Configuration::new(
             context.submission(),
             renderer,
@@ -543,6 +546,7 @@ impl ConfiguredFrameRenderer {
         &mut self,
         context: &GpuContext,
         allocations: AllocationSet,
+        pending_policy: Option<AllocationBudgetPolicy>,
     ) -> Result<
         worldrunner_render_gpu::configuration::AllocationReservation,
         ConfigurationError<PostError>,
@@ -550,7 +554,8 @@ impl ConfiguredFrameRenderer {
         if !self.state.uses_authority(context.submission()) {
             return Err(ConfigurationError::ForeignDevice);
         }
-        self.state.reserve(&context.device().limits(), allocations)
+        self.state
+            .reserve(&context.device().limits(), allocations, pending_policy)
     }
     /// Complete live target and independently reserved storage.
     pub fn resident_bytes(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {
@@ -580,6 +585,34 @@ impl ConfiguredFrameRenderer {
         context: &GpuContext,
         settings: RendererConfiguration,
     ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, None, None)
+    }
+    pub fn reconfigure_guarded(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        guard: &worldrunner_render_gpu::submission::ConfigurationGuard,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, Some(guard), None)
+    }
+    /// Installs a scene's frame configuration under the existing allocation owner.
+    /// Scene-owned targets and effect history are never carried across this boundary.
+    pub fn replace_scene(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        scene: SceneFrameConfiguration,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, None, Some(scene))
+    }
+
+    fn reconfigure_inner(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        guard: Option<&worldrunner_render_gpu::submission::ConfigurationGuard>,
+        scene: Option<SceneFrameConfiguration>,
+    ) -> Result<(), ConfigurationError<PostError>> {
         // Contexts pair one device with one authority; wgpu IDs may repeat across instances.
         if !self.state.uses_authority(context.submission()) {
             return Err(ConfigurationError::ForeignDevice);
@@ -593,9 +626,6 @@ impl ConfiguredFrameRenderer {
             .validate(context)
             .map_err(ConfigurationError::Allocation)?;
         let previous = self.state.current();
-        let game = previous.game.store.clone();
-        let allocations =
-            settings.allocation_plan(context, self.has_effect_history(), game.as_deref());
         if previous.chain.registered_feature_count()
             != usize::from(previous.stock_water().is_some()) + previous.game.features
         {
@@ -603,41 +633,60 @@ impl ConfiguredFrameRenderer {
                 "custom registrations require a custom replacement builder",
             ));
         }
-        let plan_cache = previous.plan_cache.clone();
-        let post_time = previous.post_time.clone();
-        let reset = previous.exposure_reset.clone();
-        let temporal = previous.temporal.clone();
+        let game = scene
+            .is_none()
+            .then(|| previous.game.store.clone())
+            .flatten();
+        let allocations = settings.allocation_plan(
+            context,
+            scene.is_none() && self.has_effect_history(),
+            game.as_deref(),
+        );
+        let carry = scene
+            .is_none()
+            .then(|| FrameContinuity::from_renderer(previous));
         let timing = previous.chain.timing_state();
-        let (elapsed, animation_time) = (previous.elapsed_seconds, previous.animation_time);
-        let (selected_time, delta) = (previous.selected_time, previous.frame_delta);
-        let history_bank = Some(&self.history);
-        let water = previous.water.clone();
-        let environment_conventions = previous.environment_conventions;
-        let reflection = previous.ssr.as_ref().map(ReflectionInputs::new);
-        self.state
-            .replace(&context.device().limits(), allocations, || {
-                let carried = Carried {
-                    history: history_bank,
+        let history = scene.is_none().then_some(&self.history);
+        let policy = scene.as_ref().map(|scene| scene.budget);
+        let allocate = || {
+            let mut next = allocate(
+                context,
+                &settings,
+                Carried {
+                    history,
                     timing: Some(timing),
                     game: game.as_deref(),
-                };
-                let mut next = allocate(context, &settings, carried)?;
-                retain_water_inputs(&mut next, water.as_ref());
-                retain_reflection_inputs(context.device(), &mut next, reflection.as_ref());
-                next.retain_environment_conventions(environment_conventions);
-                next.plan_cache = plan_cache;
-                next.post_time = post_time;
-                next.exposure_reset = reset;
-                next.temporal = temporal;
-                install_jitter(&mut next, &settings)?;
-                next.reset_temporal_history();
-                next.elapsed_seconds = elapsed;
-                next.animation_time = animation_time;
-                next.selected_time = selected_time;
-                next.frame_delta = delta;
-                Ok(next)
-            })?;
-        self.history = history(self.state.current());
+                },
+            )?;
+            let scope =
+                worldrunner_render_gpu::configuration::AllocationScope::new(context.device());
+            let install = if let Some(carry) = carry {
+                carry.install(context.device(), &mut next);
+                Ok(())
+            } else if let Some(environment) = scene.and_then(|scene| scene.environment) {
+                environment.install(context.device(), &mut next)
+            } else {
+                Ok(())
+            };
+            scope.finish()?;
+            install?;
+            Ok(next)
+        };
+        let owned_guard;
+        let guard = if let Some(guard) = guard {
+            guard
+        } else {
+            owned_guard = context.submission().try_replacement()?;
+            &owned_guard
+        };
+        self.state.replace_guarded(
+            guard,
+            &context.device().limits(),
+            allocations,
+            policy,
+            allocate,
+        )?;
+        self.history = history_output(self.state.current());
         self.settings = settings;
         Ok(())
     }
@@ -646,7 +695,7 @@ impl ConfiguredFrameRenderer {
         self.state.current_mut().select_frame_slot(slot);
     }
 }
-fn history(renderer: &FrameRenderer) -> ToneMapOutput {
+fn history_output(renderer: &FrameRenderer) -> ToneMapOutput {
     renderer.chain.factory().clone()
 }
 /// Selects the jitter the settings imply: the default sequence under native TAA, the sequence

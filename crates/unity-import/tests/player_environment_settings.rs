@@ -3,30 +3,26 @@
 //! resolution, flares, the sun as a planned light component and the skybox as a planned material
 //! asset. What the plan cannot name is null and listed in the differences.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::player_plan::plan_player_scene;
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
-    object::PPtr,
-    script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    ClassId, object::PPtr, script_data::ScriptLayouts, write::ObjectWriter,
 };
 
 #[path = "support/renderer_bytes.rs"]
 mod renderer_bytes;
-#[path = "support/shader_bytes.rs"]
+#[path = "support/shader_bytes/env.rs"]
 mod shader_bytes;
 use renderer_bytes::{
     Rig, Settings, distinct, filter_bytes, game_object, mesh_renderer_bytes, skinned_bytes,
     transform,
 };
 use shader_bytes::lit;
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 9] = [
     ClassId::GAME_OBJECT,
@@ -39,49 +35,6 @@ const TYPES: [ClassId; 9] = [
     ClassId::SHADER,
     ClassId::MATERIAL,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// A directional light, enabled, with no cookie or flare.
 fn light_bytes() -> Vec<u8> {
@@ -152,25 +105,29 @@ fn render_settings_bytes(sun: PPtr, skybox: PPtr) -> Vec<u8> {
 fn write_scene(dir: &Path, settings: Option<Vec<u8>>) {
     let mut objects = vec![
         object(
+            &TYPES,
             2,
             ClassId::GAME_OBJECT,
             game_object("Lamp", &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
         ),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-        object(4, ClassId::LIGHT, light_bytes()),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+        object(&TYPES, 4, ClassId::LIGHT, light_bytes()),
         object(
+            &TYPES,
             5,
             ClassId::MESH_RENDERER,
             mesh_renderer_bytes(2, &distinct(), &[ptr(1, 10)]),
         ),
         object(
+            &TYPES,
             7,
             ClassId::GAME_OBJECT,
             game_object("Body", &[ptr(0, 8), ptr(0, 12), ptr(0, 13)]),
         ),
-        object(8, ClassId::TRANSFORM, transform(7, ptr(0, 0), &[])),
-        object(12, ClassId::MESH_FILTER, filter_bytes(7, ptr(0, 0))),
+        object(&TYPES, 8, ClassId::TRANSFORM, transform(7, ptr(0, 0), &[])),
+        object(&TYPES, 12, ClassId::MESH_FILTER, filter_bytes(7, ptr(0, 0))),
         object(
+            &TYPES,
             13,
             ClassId::SKINNED_MESH_RENDERER,
             skinned_bytes(
@@ -185,15 +142,24 @@ fn write_scene(dir: &Path, settings: Option<Vec<u8>>) {
             ),
         ),
     ];
-    objects.extend(settings.map(|bytes| object(6, ClassId::RENDER_SETTINGS, bytes)));
-    write_file(dir, "level0", objects, &["sharedassets0.assets"]);
+    objects.extend(settings.map(|bytes| object(&TYPES, 6, ClassId::RENDER_SETTINGS, bytes)));
+    write_file(
+        dir,
+        "level0",
+        &TYPES,
+        None,
+        objects,
+        &["sharedassets0.assets"],
+    );
     write_file(
         dir,
         "sharedassets0.assets",
+        &TYPES,
+        None,
         vec![
-            object(9, ClassId::SHADER, lit()),
-            object(10, ClassId::MATERIAL, material("Sky", ptr(0, 9))),
-            object(11, ClassId::MATERIAL, material("Spare", ptr(0, 9))),
+            object(&TYPES, 9, ClassId::SHADER, lit()),
+            object(&TYPES, 10, ClassId::MATERIAL, material("Sky", ptr(0, 9))),
+            object(&TYPES, 11, ClassId::MATERIAL, material("Spare", ptr(0, 9))),
         ],
         &[],
     );

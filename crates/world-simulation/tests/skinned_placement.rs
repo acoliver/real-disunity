@@ -4,7 +4,7 @@
 //! as left out; a mesh renderer is placed at its own object.
 
 use glam::{Mat4, Quat, Vec3};
-use worldrunner_world_simulation::graphics::OffscreenWork;
+use worldrunner_world_simulation::graphics::{OffscreenWork, RendererMesh};
 use worldrunner_world_simulation::presentation::{Camera, mesh_objects::extract_mesh_objects};
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, MeshFilter, MeshRenderer, ObjectHandle, ParentSpace,
@@ -121,7 +121,7 @@ fn a_skinned_renderer_with_its_bones_at_rest_is_placed_at_its_own_matrix() {
     let [view] = &snapshot.renderers[..] else {
         panic!("one renderer: {:?}", snapshot.renderers)
     };
-    assert_eq!(view.mesh, MESH);
+    assert_eq!(view.mesh, RendererMesh::Asset(MESH));
     let own = world.world_matrix(rig.body).unwrap().to_cols_array();
     assert!(
         same_matrix(view.local_to_world, own),
@@ -260,12 +260,15 @@ fn a_skinned_renderer_draws_its_own_mesh_and_not_its_objects_filter() {
             }),
         )
         .unwrap();
-    let meshes: Vec<u64> = drawn(&mut world)
+    let meshes: Vec<RendererMesh> = drawn(&mut world)
         .renderers
         .iter()
-        .map(|view| view.mesh)
+        .map(|view| view.mesh.clone())
         .collect();
-    assert_eq!(meshes, [MESH, MESH + 1]);
+    assert_eq!(
+        meshes,
+        [RendererMesh::Asset(MESH), RendererMesh::Asset(MESH + 1)]
+    );
 }
 
 /// The matrix a listed mesh object of `object` has: the object's own matrix in the frame's view

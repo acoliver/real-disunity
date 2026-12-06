@@ -52,6 +52,32 @@ impl VulkanCensus {
     }
 }
 
+/// Visits each shader with its open file, object path ID and Vulkan platform index.
+pub(crate) fn visit_vulkan_shaders(
+    paths: &[PathBuf],
+    visit: &mut impl FnMut(&mut OpenFile, i64, usize) -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
+    let mut census = VulkanCensus::default();
+    for path in paths {
+        let mut open = OpenFile::open(path)?;
+        let shaders: Vec<i64> = open
+            .file
+            .objects()
+            .iter()
+            .filter(|object| object.class_id == ClassId::SHADER)
+            .map(|object| object.path_id)
+            .collect();
+        for path_id in shaders {
+            let platforms = shader_platforms(&mut open, path_id)?;
+            let Some(platform) = census.platform(&platforms) else {
+                continue;
+            };
+            visit(&mut open, path_id, platform)?;
+        }
+    }
+    census.finish()
+}
+
 /// Counts over a player's distinct Vulkan stage modules.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShaderReport {
@@ -118,35 +144,20 @@ fn prepare_and_check(module: &ShaderModule) -> Result<(PreparedModule, NagaModul
 /// counted, not an error.
 pub fn shader_report(paths: &[PathBuf]) -> Result<ShaderReport, PlayerError> {
     let mut report = ShaderReport::default();
-    let mut census = VulkanCensus::default();
     let mut seen = HashSet::new();
-    for path in paths {
-        let mut open = OpenFile::open(path)?;
-        let shaders: Vec<i64> = open
-            .file
-            .objects()
-            .iter()
-            .filter(|object| object.class_id == ClassId::SHADER)
-            .map(|object| object.path_id)
-            .collect();
-        for path_id in shaders {
-            let platforms = shader_platforms(&mut open, path_id)?;
-            let Some(platform) = census.platform(&platforms) else {
-                continue;
-            };
-            report.shaders += 1;
-            for module in shader_modules(&mut open, path_id, platform)? {
-                if seen.insert(module.words.clone()) {
-                    report.modules += 1;
-                    let place = || {
-                        let at = format!("{}:{path_id}", path.display());
-                        format!("{at} {}.{}", module.blob_index, module.slot)
-                    };
-                    report.record(&module, &place);
-                }
+    visit_vulkan_shaders(paths, &mut |open, path_id, platform| {
+        report.shaders += 1;
+        for module in shader_modules(open, path_id, platform)? {
+            if seen.insert(module.words.clone()) {
+                report.modules += 1;
+                let place = || {
+                    let at = format!("{}:{path_id}", open.path.display());
+                    format!("{at} {}.{}", module.blob_index, module.slot)
+                };
+                report.record(&module, &place);
             }
         }
-    }
-    census.finish()?;
+        Ok(())
+    })?;
     Ok(report)
 }

@@ -285,15 +285,11 @@ pub(super) fn caster_near(bounds: Bounds, receiver: Mat4) -> f32 {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneRotation, SceneTransform};
+    use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneTransform};
 
     /// One batch whose casters have exactly `boxes` as bounds.
     fn batch(boxes: &[[Vec3; 2]]) -> TestBatch {
-        let transform = SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        };
+        let transform = SceneTransform::IDENTITY;
         let object = SceneObject::new(
             transform,
             MeshHandle::from_raw(0),

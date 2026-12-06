@@ -35,6 +35,15 @@ impl FrameConfig {
         }
     }
 
+    pub fn destination_audit_fixture(self) -> bool {
+        self.size[0] == 64
+            && self.size[1] == 64
+            && self.output_extent()[0] == 64
+            && self.output_extent()[1] == 64
+            && self.format == wgpu::TextureFormat::Rgba16Float
+            && self.samples == 1
+    }
+
     /// Adapter capabilities are checked before any engine profile allocation.
     pub fn validate_adapter(self, adapter: &wgpu::Adapter) -> Result<(), PostError> {
         self.validate_extended(&adapter.limits())?;

@@ -3,7 +3,7 @@ use crate::scene::effects::{
     SceneAmbient, SceneAntiAlias, SceneCamera, SceneColorGrading, SceneEffectsParts,
     SceneShadowCascades, SceneSky, SceneSun,
 };
-use crate::scene::geometry::{SceneRotation, SceneVertex};
+use crate::scene::geometry::SceneVertex;
 use crate::scene::resource::{TexelFormat, TextureColorSpace, TextureEncoding};
 
 pub(super) fn texture() -> crate::scene::resource::SceneTexture {
@@ -107,11 +107,7 @@ pub(super) fn scene_with(
 
 pub(super) fn object(mesh: u32, material: u32) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [0, 0, 0],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::IDENTITY,
         MeshHandle::from_raw(mesh),
         MaterialHandle::from_raw(material),
     )

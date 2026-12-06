@@ -64,8 +64,12 @@ fn adapt(stored: MeshChannels) -> Adapted {
     rig.adapter.adapt(
         &snapshot,
         &Stored(stored),
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     )
 }

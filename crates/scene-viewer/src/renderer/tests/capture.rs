@@ -79,7 +79,7 @@ fn page_result(
             assert_eq!(actual, id);
             return (frame, image);
         }
-        renderer.render_retained(host).unwrap();
+        let _ = renderer.render_retained(host).unwrap();
         assert!(Instant::now() < deadline, "page capture timed out");
         std::thread::yield_now();
     }
@@ -156,7 +156,7 @@ pub(super) fn retained_capture_present(event_loop: &EventLoop<()>, window: &Arc<
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         renderer.poll().unwrap();
-        if renderer.render_retained(&mut host).unwrap() {
+        if renderer.render_retained(&mut host).unwrap().is_some() {
             break;
         }
         assert!(Instant::now() < deadline, "submission timed out");

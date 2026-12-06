@@ -317,7 +317,7 @@ impl PrepareContext<'_> {
         raster: &crate::contracts::StockRaster,
     ) {
         self.set_views(plan.views);
-        self.set_passes(plan.passes);
+        self.set_passes(&plan.entries.declared());
         self.sampled = raster.sampled_reads().to_vec();
         self.set_completed_prefix(completed);
         self.open_preparation();

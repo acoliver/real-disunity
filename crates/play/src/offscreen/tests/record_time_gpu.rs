@@ -5,7 +5,8 @@
 
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::{
-    MaterialId, OffscreenWork, PropertyValue, RenderTextureId, ShaderProperties,
+    MaterialId, OffscreenWork, PropertyValue, RenderTextureId, ShaderProperties, TargetRef,
+    TextureRef,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, ObjectHandle, World};
@@ -149,4 +150,59 @@ fn an_object_that_stays_inactive_is_not_drawn() {
     scene.render();
     let image = scene.image(&mut rig);
     assert!(shows_only_the_clear(&image), "{image:?}");
+}
+
+#[test]
+fn an_inactive_renderer_baked_to_a_persistent_target_is_sampled_on_a_later_frame() {
+    let mut rig = Rig::new();
+    let mut scene = scene();
+    let object = scene.quad(false);
+    let baked = render_texture(&mut scene.world, [SIDE, SIDE]);
+    let sampled = render_texture(&mut scene.world, [SIDE, SIDE]);
+
+    scene.world.set_active(object, true).unwrap();
+    scene.render();
+    scene.world.set_active(object, false).unwrap();
+    scene
+        .world
+        .record_offscreen(OffscreenWork::Blit {
+            source: TextureRef::Render(scene.target),
+            target: TargetRef::Render(baked),
+            material: None,
+            pass: 0,
+        })
+        .unwrap();
+    let (producer, operations, reads) = rig.frame(&mut scene.world, &[scene.target, baked]);
+    assert!(
+        producer.report.failures.is_empty(),
+        "{:?}",
+        producer.report.failures
+    );
+    assert_eq!(producer.report.records, 2, "camera render and bake");
+    rig.run(operations);
+    let mut images = reads.into_iter().map(|image| image.bytes(&rig.device));
+    let source = images.next().unwrap();
+    let baked_image = images.next().unwrap();
+    assert!(shows_the_quad(&source), "{source:?}");
+    assert!(shows_the_quad(&baked_image), "{baked_image:?}");
+
+    scene
+        .world
+        .record_offscreen(OffscreenWork::Blit {
+            source: TextureRef::Render(baked),
+            target: TargetRef::Render(sampled),
+            material: None,
+            pass: 0,
+        })
+        .unwrap();
+    let (consumer, operations, reads) = rig.frame(&mut scene.world, &[sampled]);
+    assert!(
+        consumer.report.failures.is_empty(),
+        "{:?}",
+        consumer.report.failures
+    );
+    assert_eq!(consumer.report.records, 1, "only the consumer blit runs");
+    rig.run(operations);
+    let image = reads.into_iter().next().unwrap().bytes(&rig.device);
+    assert!(shows_the_quad(&image), "{image:?}");
 }

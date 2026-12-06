@@ -48,6 +48,19 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_input_push", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_input_push(ulong world, ulong num, ulong den, uint kind, uint code, float value);
         /// <summary>
+        ///  Queues a pointer observation in the world's ordinary input stream.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_input_pointer_push", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_input_pointer_push(ulong world, ulong num, ulong den, uint kind, uint code, double x, double y);
+        /// <summary>
+        ///  Reads the pointer projection for the callback phase.
+        ///
+        ///  # Safety
+        ///  `position` and `wheel` each point to two writable f64 values; `state` points to a writable u32.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_input_pointer_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_input_pointer_read(ulong world, uint phase, uint button, double* position, uint* state, double* wheel);
+        /// <summary>
         ///  # Safety
         ///  `keys` and `axis` are writable for one value each.
         /// </summary>
@@ -730,15 +743,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_material_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_material_destroy(ulong world, ulong material);
-        /// <summary>
-        ///  Points a material at another live shader.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_shader_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_shader_write(ulong world, ulong material, ulong shader);
-        /// <summary>
-        ///  Sets the queue a material renders in; -1 leaves the choice to the shader.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_material_render_queue_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_material_render_queue_write(ulong world, ulong material, int queue);
     }
 }

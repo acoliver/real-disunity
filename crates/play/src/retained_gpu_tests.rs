@@ -44,6 +44,7 @@ fn readback_window() -> PlayerWindow {
         capture_frames: BTreeSet::from([0, SECOND_COLOR_FRAME + 4]),
         capture_files: Vec::new(),
         keys: vec![],
+        pointer_events: Vec::new(),
     }
 }
 

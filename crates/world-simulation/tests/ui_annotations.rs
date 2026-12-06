@@ -80,6 +80,7 @@ fn arrow_head_is_a_triangle_and_preserves_sorting_and_clip() {
 fn valid_triangle_is_retained_by_geometry_extraction() {
     let vertices = [[0., 0., 0.], [10., 0., 0.], [0., 10., 0.]].map(|position| UiVertex {
         position,
+        normal: [0.; 3],
         uv: [0.; 2],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),

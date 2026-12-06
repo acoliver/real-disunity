@@ -29,7 +29,9 @@ use worldrunner_render_program::runtime::{
 
 use super::program::{Context, Surface, WeakContext, semantic};
 use super::streaming::TerrainChunk;
-use crate::geometry::{INSTANCE_STRIDE, VERTEX_STRIDE, instance_attributes, vertex_attributes};
+use crate::geometry::{
+    DRAW_INSTANCE_STRIDE, VERTEX_STRIDE, draw_instance_attributes, vertex_attributes,
+};
 use crate::terrain::pages::layered_gpu::textures::ResidentSource;
 
 /// What the terrain lends to the runtime, held by every draw made from it.
@@ -100,9 +102,9 @@ pub(crate) fn vertex_layout() -> VertexLayoutSpec {
             attributes: vertex_attributes().to_vec(),
         },
         VertexBufferSpec {
-            stride: INSTANCE_STRIDE,
+            stride: DRAW_INSTANCE_STRIDE,
             step: wgpu::VertexStepMode::Instance,
-            attributes: instance_attributes().to_vec(),
+            attributes: draw_instance_attributes().to_vec(),
         },
     ])
 }

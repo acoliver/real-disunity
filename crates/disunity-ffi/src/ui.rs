@@ -30,7 +30,7 @@ pub struct DisunityRect {
 pub struct DisunityCanvas {
     pub mode: u32,
     pub enabled: u32,
-    pub camera: u64,
+    pub camera_component: u64,
     pub orthographic_size: f32,
     pub plane_distance: f32,
     pub sorting_order: i32,
@@ -214,7 +214,7 @@ fn canvas(
     let mode = match v.mode {
         0 => CanvasMode::ScreenSpaceOverlay,
         1 => CanvasMode::ScreenSpaceCamera {
-            camera: s.object(v.camera)?,
+            camera: crate::camera::camera(s, v.camera_component)?.0,
             orthographic_size: v.orthographic_size,
             plane_distance: v.plane_distance,
         },
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn disunity_canvas_read(
                 plane_distance,
             } => {
                 v.mode = 1;
-                v.camera = s.objects.id_of(camera).ok_or("camera binding missing")?;
+                v.camera_component = s.dispatch.components.identity_of(camera).unwrap_or(0);
                 v.orthographic_size = orthographic_size;
                 v.plane_distance = plane_distance;
             }

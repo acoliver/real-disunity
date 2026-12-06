@@ -29,6 +29,22 @@ ordinary scene presentation. See [UI composition](ui.md#text-contract).
 
 Managed Sprite content receives a native immutable identity. Assignment, repeated property reads, sharing between renderers and Instantiate resolve the same managed wrapper while a reference remains alive. Renderer tint and enabled state are independent of that identity. Serialized Color and Bounds fields retain their values, including in arrays and lists. Unsupported serialized types throw NotSupportedException before clone activation.
 
+## Authored camera lists in Play
+
+A cull captures eligible Simple `SpriteRenderer` handles. At snapshot time each
+surviving renderer contributes a generated indexed quad in local XY and a
+slot-0 `_MainTex` override. The renderer tint travels in vertex colour and
+leaves the shared material unchanged. An unassigned slot resolves to one
+per-world material with white `_Color` and the native `Sprites/Default` shader
+name. A stale explicit slot stays empty. The snapshot publishes the material
+and shader through the same tables as other renderer materials.
+
+Play registers the untagged built-in program only for a source-less
+`Sprites/Default` shader. It uses the ordinary list filters, passes and shared
+depth/stencil attachments. Sprite-Lit, SpriteMask, sliced and tiled draws, and
+unsupported packed meshes are outside this authored sprite contract. Stock 2D
+presentation continues to use its existing sprite lighting and quad extraction.
+
 ## Known limits
 
 Texture replacement uploads each frame, and distinct explicit corners generally prevent draw grouping. The GPU tests check visible replacement and clear; they do not measure resident allocation retirement.

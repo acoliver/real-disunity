@@ -18,7 +18,9 @@ use crate::unity::shader::{PassSelector, ResolveError};
 use super::blit_steps::{BlitStep, blit_step, copy_step};
 use super::dots::{self, DotsDraw};
 use super::error::{OffscreenError, Refusal};
-use super::frame::{Attachment, Attachments, Camera, Material, OffscreenFrame, Record, SubMesh};
+use super::frame::{
+    Attachment, Attachments, Camera, CameraUiDraw, Material, OffscreenFrame, Record, SubMesh,
+};
 use super::list_steps::{self, Loads, Written};
 use super::mips;
 use super::pass_report::{pass_report, program_probes};
@@ -29,6 +31,12 @@ use super::resample::ResampleStep;
 use super::tap;
 use super::tracker::Tracker;
 use super::{CameraCauses, CameraDraws, UnmatchedPasses};
+
+pub(super) struct PlannedSteps {
+    pub(super) steps: Vec<Step>,
+    pub(super) taps: Vec<TapRead>,
+    pub(super) selected_range: Option<Range<usize>>,
+}
 
 /// One draw of a camera's pass.
 pub(super) struct CameraDraw {
@@ -55,6 +63,7 @@ pub(super) enum Step {
     },
     Blit(BlitStep),
     Resample(Box<ResampleStep>),
+    DepthCopy(Box<super::depth_copy::DepthCopy>),
 }
 
 impl Step {
@@ -63,7 +72,7 @@ impl Step {
         match self {
             Self::Camera { draws, .. } => draws.len(),
             Self::Blit(_) => 1,
-            Self::Resample(_) | Self::Ready(_) => 0,
+            Self::Resample(_) | Self::DepthCopy(_) | Self::Ready(_) => 0,
         }
     }
 }
@@ -79,6 +88,7 @@ pub(super) struct Globals<'a> {
 /// the globals and the target's formats.
 #[derive(Clone, Copy)]
 pub(super) struct Look<'a> {
+    pub(super) camera_ui: Option<CameraUiDraw>,
     pub(super) selector: &'a PassSelector,
     pub(super) values: &'a PropertyLayer,
     /// The values of the one draw, above its renderer's own: a list item's.
@@ -107,20 +117,75 @@ pub(super) fn raster_id(name: &'static str, index: usize) -> RasterId {
 pub(super) fn plan_steps(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
-) -> Result<(Vec<Step>, Vec<TapRead>), Refusal> {
+    selected_record: Option<usize>,
+) -> Result<PlannedSteps, Refusal> {
     let mut steps = Vec::new();
     let mut taps = Vec::new();
     let mut globals = Globals {
         layer: &frame.globals,
         keywords: &frame.global_keywords,
     };
-    for (index, record) in frame.records.iter().enumerate() {
-        plan_record(svc, frame, (index, record), &mut globals, &mut steps)
-            .map_err(|error| Refusal::at(index, error))?;
+    let selected_range = if let Some(index) = selected_record.filter(|&i| i < frame.records.len()) {
+        let record = &frame.records[index];
+        plan_range(svc, frame, 0..index, &mut globals, &mut steps, &mut taps)?;
+        let before = steps.len();
+        plan_one(svc, frame, index, record, &mut globals, &mut steps)?;
+        let selected = before..steps.len();
         taps.extend(tap::plan_taps(svc, frame, index, &mut steps));
-    }
+        plan_range(
+            svc,
+            frame,
+            index + 1..frame.records.len(),
+            &mut globals,
+            &mut steps,
+            &mut taps,
+        )?;
+        Some(selected)
+    } else {
+        plan_range(
+            svc,
+            frame,
+            0..frame.records.len(),
+            &mut globals,
+            &mut steps,
+            &mut taps,
+        )?;
+        None
+    };
     taps.extend(tap::past_the_end(frame));
-    Ok((steps, taps))
+    Ok(PlannedSteps {
+        steps,
+        taps,
+        selected_range,
+    })
+}
+
+fn plan_range<'a>(
+    svc: &mut Services<'_>,
+    frame: &'a OffscreenFrame,
+    range: Range<usize>,
+    globals: &mut Globals<'a>,
+    steps: &mut Vec<Step>,
+    taps: &mut Vec<TapRead>,
+) -> Result<(), Refusal> {
+    for index in range {
+        let record = &frame.records[index];
+        plan_one(svc, frame, index, record, globals, steps)?;
+        taps.extend(tap::plan_taps(svc, frame, index, steps));
+    }
+    Ok(())
+}
+
+fn plan_one<'a>(
+    svc: &mut Services<'_>,
+    frame: &'a OffscreenFrame,
+    index: usize,
+    record: &'a Record,
+    globals: &mut Globals<'a>,
+    steps: &mut Vec<Step>,
+) -> Result<(), Refusal> {
+    plan_record(svc, frame, (index, record), globals, steps)
+        .map_err(|error| Refusal::at(index, error))
 }
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that
@@ -157,7 +222,9 @@ fn plan_record<'a>(
             (*source, *target),
             (*material, *pass),
         )?,
-        Record::CopyTexture { .. } => Step::Ready(copy_step(svc, index, record)?),
+        Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => {
+            copy_step(svc, index, record)?
+        }
         Record::GenerateMips { texture } => {
             steps.extend(mips::generate_steps(svc, steps.len(), *texture)?);
             return Ok(());
@@ -207,6 +274,7 @@ fn camera_step(
     let variant = frame.probe.variants.get(&target).copied();
     svc.constant_fragment = variant.is_some_and(|variant| variant.constant_fragment);
     let look = Look {
+        camera_ui: None,
         selector: &camera.pass,
         values: &camera.values,
         own: None,
@@ -306,13 +374,9 @@ pub(super) fn planned_draw(
     .into_iter()
     .flatten()
     .collect();
-    let mut keywords = keywords(material, look.globals);
-    if look.dots.is_some() {
-        dots::select_variant(&mut keywords);
-    }
     let spec = DrawSpec {
         shader,
-        keywords,
+        keywords: draw_keywords(material, look),
         selector: look.selector.clone(),
         layers: Layers::new(&layers),
         dots: look.dots,
@@ -323,6 +387,7 @@ pub(super) fn planned_draw(
     if sub.count == 0 {
         return Ok(None);
     }
+    require_ui_image(look.camera_ui, material_id, &renderer.block)?;
     // A draw left out after its constants were packed leaves none of them in the frame.
     let constants_mark = svc.constants.mark();
     let planned = camera_draw(
@@ -336,7 +401,59 @@ pub(super) fn planned_draw(
     if planned.is_err() {
         svc.constants.rollback(constants_mark);
     }
+    require_ui_bindings(look.camera_ui, material_id, &planned)?;
     counted(svc, &spec, planned)
+}
+
+fn draw_keywords<'a>(material: &'a Material, look: &Look<'a>) -> Vec<&'a str> {
+    let mut keywords = keywords(material, look.globals);
+    if look.dots.is_some() {
+        dots::select_variant(&mut keywords);
+    }
+    keywords
+}
+
+fn require_ui_image(
+    ui: Option<CameraUiDraw>,
+    material: MaterialId,
+    block: &PropertyLayer,
+) -> Result<(), OffscreenError> {
+    if let Some(ui) = ui
+        && let Some(image) = ui.image
+        && !block.textures.contains_key("_MainTex")
+    {
+        return Err(ui_binding_refusal(
+            ui,
+            material,
+            &format!("UI image {image} has no GPU binding for _MainTex"),
+        ));
+    }
+    Ok(())
+}
+
+fn require_ui_bindings(
+    ui: Option<CameraUiDraw>,
+    material: MaterialId,
+    planned: &Result<CameraDraw, OffscreenError>,
+) -> Result<(), OffscreenError> {
+    if let Some(ui) = ui
+        && let Err(
+            error @ (OffscreenError::MissingTexture { .. }
+            | OffscreenError::UnknownTexture(_)
+            | OffscreenError::MissingBuffer { .. }),
+        ) = planned
+    {
+        return Err(ui_binding_refusal(ui, material, &error.to_string()));
+    }
+    Ok(())
+}
+
+fn ui_binding_refusal(ui: CameraUiDraw, material: MaterialId, reason: &str) -> OffscreenError {
+    let (world, slot, generation) = ui.camera;
+    OffscreenError::Refused(format!(
+        "missing UI binding for camera {world}:{slot}:{generation}, canvas layer {}, material {material:?}: {reason}",
+        ui.canvas_layer
+    ))
 }
 
 /// The draw `planned` made, or `None` when it was left out for a cause the report counts: no

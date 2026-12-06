@@ -50,7 +50,13 @@ impl SceneGpu {
                             .iter()
                             .map(|slot| {
                                 let material = slot.material().raw() as usize;
-                                (self.instances.pipelines[material], material)
+                                (
+                                    crate::pipeline::with_winding(
+                                        self.instances.pipelines[material],
+                                        crate::pipeline::mirrored(pipeline),
+                                    ),
+                                    material,
+                                )
                             })
                             .collect()
                     },
@@ -78,10 +84,10 @@ impl SceneGpu {
         let frame = self.drawing_uniform();
         let selection = self.select_objects(None, &frame);
         let mut drawn = super::ObjectDraws::new(super::ObjectRecording::Ranged);
-        pass.set_bind_group(0, &self.drawing_frame_group());
+        pass.set_bind_group(0, &self.drawing_frame_group(), &[]);
         for range in &selection.ranges {
             for (id, selected) in intersections(range, &self.instances.contour_members) {
-                pass.set_bind_group(2, &draw.groups[&id]);
+                pass.set_bind_group(2, &draw.groups[&id], &[]);
                 let mut scratch = self.sink_scratch.borrow_mut();
                 let mut sink = super::object_runtime::PreparedSink::new(
                     pass,

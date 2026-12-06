@@ -1,24 +1,23 @@
 //! `Mesh` assets that `MeshFilter` components of prefabs reference: each distinct mesh plans once
 //! with its channels, sub-meshes and bounds, and its vertex and index data in a resource file.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::player_resources::{ResourcesPlan, plan_player_resources};
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/mesh_bytes.rs"]
 mod mesh_bytes;
 use mesh_bytes::{Channel, MeshSpec, SkinSpec, mesh_bytes};
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 fn game_object(name: &str, components: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -48,49 +47,6 @@ const TYPES: [ClassId; 5] = [
     ClassId::RESOURCE_MANAGER,
     ClassId::MESH,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn f32s(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
@@ -172,20 +128,22 @@ fn resource_manager(prefabs: &[(&str, i64)]) -> Vec<u8> {
 fn prefab_objects(mesh: Vec<u8>) -> Vec<ObjectData> {
     vec![
         object(
+            &TYPES,
             2,
             ClassId::GAME_OBJECT,
             game_object("Rock", &[ptr(0, 3), ptr(0, 4)]),
         ),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0))),
-        object(4, ClassId::MESH_FILTER, filter_bytes(2, ptr(0, 10))),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0))),
+        object(&TYPES, 4, ClassId::MESH_FILTER, filter_bytes(2, ptr(0, 10))),
         object(
+            &TYPES,
             5,
             ClassId::GAME_OBJECT,
             game_object("Twin", &[ptr(0, 6), ptr(0, 7)]),
         ),
-        object(6, ClassId::TRANSFORM, transform(5, ptr(0, 0))),
-        object(7, ClassId::MESH_FILTER, filter_bytes(5, ptr(0, 10))),
-        object(10, ClassId::MESH, mesh),
+        object(&TYPES, 6, ClassId::TRANSFORM, transform(5, ptr(0, 0))),
+        object(&TYPES, 7, ClassId::MESH_FILTER, filter_bytes(5, ptr(0, 10))),
+        object(&TYPES, 10, ClassId::MESH, mesh),
     ]
 }
 
@@ -194,10 +152,19 @@ fn plan_prefabs(dir: &Path, mesh: Vec<u8>) -> ResourcesPlan {
     write_file(
         dir,
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, managers)],
+        &TYPES,
+        None,
+        vec![object(&TYPES, 1, ClassId::RESOURCE_MANAGER, managers)],
         &["resources.assets"],
     );
-    write_file(dir, "resources.assets", prefab_objects(mesh), &[]);
+    write_file(
+        dir,
+        "resources.assets",
+        &TYPES,
+        None,
+        prefab_objects(mesh),
+        &[],
+    );
     plan_player_resources(dir, &ScriptLayouts::new(Vec::new()), &dir.join("out")).unwrap()
 }
 
@@ -405,16 +372,19 @@ fn plan_built_in(dir: &Path, ids: &[i64]) -> ResourcesPlan {
     for (k, id) in ids.iter().enumerate() {
         let base = 10 + 3 * i64::try_from(k).unwrap();
         objects.push(object(
+            &TYPES,
             base,
             ClassId::GAME_OBJECT,
             game_object("Prop", &[ptr(0, base + 1), ptr(0, base + 2)]),
         ));
         objects.push(object(
+            &TYPES,
             base + 1,
             ClassId::TRANSFORM,
             transform(base, ptr(0, 0)),
         ));
         objects.push(object(
+            &TYPES,
             base + 2,
             ClassId::MESH_FILTER,
             filter_bytes(base, ptr(1, *id)),
@@ -423,14 +393,24 @@ fn plan_built_in(dir: &Path, ids: &[i64]) -> ResourcesPlan {
     write_file(
         dir,
         "globalgamemanagers",
+        &TYPES,
+        None,
         vec![object(
+            &TYPES,
             1,
             ClassId::RESOURCE_MANAGER,
             resource_manager(&listed),
         )],
         &["resources.assets"],
     );
-    write_file(dir, "resources.assets", objects, &[DEFAULT_RESOURCES]);
+    write_file(
+        dir,
+        "resources.assets",
+        &TYPES,
+        None,
+        objects,
+        &[DEFAULT_RESOURCES],
+    );
     plan_player_resources(dir, &ScriptLayouts::new(Vec::new()), &dir.join("out")).unwrap()
 }
 
@@ -659,7 +639,10 @@ fn an_object_of_another_external_file_with_a_primitive_id_is_not_a_primitive() {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        None,
         vec![object(
+            &TYPES,
             1,
             ClassId::RESOURCE_MANAGER,
             resource_manager(&[("prefabs/p0", 10)]),
@@ -669,14 +652,22 @@ fn an_object_of_another_external_file_with_a_primitive_id_is_not_a_primitive() {
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        None,
         vec![
             object(
+                &TYPES,
                 10,
                 ClassId::GAME_OBJECT,
                 game_object("Prop", &[ptr(0, 11), ptr(0, 12)]),
             ),
-            object(11, ClassId::TRANSFORM, transform(10, ptr(0, 0))),
-            object(12, ClassId::MESH_FILTER, filter_bytes(10, ptr(1, 10210))),
+            object(&TYPES, 11, ClassId::TRANSFORM, transform(10, ptr(0, 0))),
+            object(
+                &TYPES,
+                12,
+                ClassId::MESH_FILTER,
+                filter_bytes(10, ptr(1, 10210)),
+            ),
         ],
         &["other.assets"],
     );

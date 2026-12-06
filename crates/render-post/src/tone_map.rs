@@ -246,6 +246,10 @@ impl ToneMapOutput {
         }
         value / (1.0 + value)
     }
+    #[cfg(feature = "test-support")]
+    pub(crate) fn destination_audit_owner(&self, config: crate::FrameConfig) -> bool {
+        config.destination_audit_fixture() && self.tone_map == ToneMap::Clamp && self.post.is_none()
+    }
 }
 impl StageFactory for ToneMapOutput {
     fn validate_config(
@@ -298,7 +302,8 @@ impl StageFactory for ToneMapOutput {
                 targets,
                 slot,
                 self.format,
-                (self.exposure, self.tone_map),
+                self.exposure,
+                self.tone_map,
             ))
         } else {
             self.build(device, targets, persistent)
@@ -317,7 +322,8 @@ impl StageFactory for ToneMapOutput {
                 targets,
                 0,
                 self.format,
-                (self.exposure, self.tone_map),
+                self.exposure,
+                self.tone_map,
             ));
         }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

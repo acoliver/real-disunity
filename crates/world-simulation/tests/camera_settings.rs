@@ -2,7 +2,7 @@
 //! and which objects a culling mask admits.
 use worldrunner_world_simulation::presentation::extraction::extract_world;
 use worldrunner_world_simulation::presentation::{
-    Camera, CameraClear, CameraFlags, Projection, Sprite, SpriteRenderer,
+    Camera, CameraClear, CameraFlags, Projection, Sprite, SpritePlacement, SpriteRenderer,
 };
 use worldrunner_world_simulation::{
     ComponentDesc, ComponentError, ObjectDesc, ObjectHandle, World, WorldError, WorldSettings,
@@ -27,6 +27,7 @@ fn sprite_on(world: &mut World, layer: u8) {
         pivot: [0.5, 0.5],
         pixels_per_unit: 4.,
         texture_size: [4, 4],
+        placement: SpritePlacement::FullRect,
     };
     let renderer = SpriteRenderer {
         sprite: Some(sprite),

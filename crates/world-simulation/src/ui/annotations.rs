@@ -96,7 +96,9 @@ pub fn extract_annotations(
                     &mut budget,
                     fonts,
                     view,
-                    (*anchor, run, *alignment),
+                    *anchor,
+                    run,
+                    *alignment,
                 )?;
             }
             primitive => shapes::extract(&mut result, &mut budget, primitive, view)?,
@@ -141,11 +143,14 @@ fn point(point: AnnotationPoint, view: &ResolvedView) -> Result<Option<Vec2>, Ui
 
 fn draw(corners: [[f32; 3]; 4], colour: [f32; 4]) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corners,
         uv_rect: [0.; 4],
         color: colour,
+        desaturation: 0.,
+        gamma: 1.0,
         extra_uv: [UiExtraUv::default(); 4],
         texture: None,
         material: None,

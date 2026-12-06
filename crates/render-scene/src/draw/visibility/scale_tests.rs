@@ -105,7 +105,7 @@ fn scale_validation_and_default_instance_bytes() {
     assert_eq!(object.lod_distance_scale_millionths(), None);
     assert_eq!(
         crate::geometry::pack_object(object),
-        crate::geometry::pack_instance(object.transform())
+        crate::geometry::pack_model_instance(crate::geometry::model_matrix(object.transform()))
     );
     for scale in [0, 100_000_001, u32::MAX] {
         assert!(object.with_lod_distance_scale_millionths(scale).is_err());

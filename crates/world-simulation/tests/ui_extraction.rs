@@ -309,6 +309,15 @@ mod pixel_perfect {
                 ..ObjectDesc::default()
             })
             .unwrap();
+        let camera =
+            world
+                .add_component(
+                    camera,
+                    ComponentDesc::Camera(
+                        worldrunner_world_simulation::presentation::Camera::default(),
+                    ),
+                )
+                .unwrap();
         CanvasMode::ScreenSpaceCamera {
             camera,
             orthographic_size: 5.,

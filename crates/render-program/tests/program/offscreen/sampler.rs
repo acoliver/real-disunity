@@ -1,11 +1,15 @@
 //! Sampler state: wrap and filter modes from a texture input or the texture itself.
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, TextureId};
+use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, ShaderId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::sampler::{Filter, SamplerCache, SamplerState, Wrap};
 use worldrunner_render_program::unity::offscreen::FeedbackLoopDraws;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
-use worldrunner_render_program::unity::shader::PassSelector;
+use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
+use worldrunner_render_program::unity::synthetic::shaders::{
+    ALBEDO as ALBEDO_WGSL, albedo_parameters, no_cull, variant,
+};
+use worldrunner_render_program::unity::synthetic::{PassSpec, shader};
 
 use super::camera::fixture;
 use super::rig::{BLUE, Rig, layer, pixel, source, texture};
@@ -93,6 +97,27 @@ fn a_texture_with_a_clamp_state_reads_the_edge_texel_past_the_edge() {
     let mut rig = Rig::new();
     let frame = shifted(&mut rig, Some(point(Wrap::Clamp)));
     assert_eq!(row(&mut rig, &frame), [BLUE, WHITE, WHITE, WHITE]);
+}
+
+#[test]
+fn an_inline_point_repeat_sampler_overrides_the_texture_clamp() {
+    let mut rig = Rig::new();
+    let mut frame = shifted(&mut rig, Some(point(Wrap::Clamp)));
+    let wgsl = ALBEDO_WGSL.replace("albedo_sampler", "sampler_PointRepeat");
+    let synthetic = no_cull(shader(
+        &[],
+        &[PassSpec {
+            tags: vec![("LIGHTMODE", "Gamma")],
+            variants: vec![variant(&[], &wgsl, "fs_shifted", albedo_parameters())],
+        }],
+    ));
+    let shader = ShaderId(2);
+    rig.state.add_shader(
+        shader,
+        ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap(),
+    );
+    frame.materials.get_mut(&MaterialId(1)).unwrap().shader = Some(shader);
+    assert_eq!(row(&mut rig, &frame), [BLUE, WHITE, RED, GREEN]);
 }
 
 #[test]

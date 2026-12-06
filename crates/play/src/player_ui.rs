@@ -23,7 +23,7 @@ use worldrunner_world_simulation::ui::{
 /// The textures the UI's graphics draw, by identity.
 pub(crate) fn graphic_textures(plan: &UiPresentation) -> impl Iterator<Item = u64> + '_ {
     plan.draws.iter().filter_map(|draw| match draw.texture {
-        Some(UiTexture::Image(id)) if draw.kind == UiDrawKind::Graphic => Some(id),
+        Some(UiTexture::Image(id)) => Some(id),
         _ => None,
     })
 }
@@ -38,7 +38,7 @@ pub(crate) struct Screen {
 }
 
 impl Screen {
-    fn layers(self, plan: &UiPresentation) -> UiLayers {
+    pub(crate) fn layers(self, plan: &UiPresentation) -> UiLayers {
         plan.layers(self.size, self.max_texture)
     }
 }
@@ -51,7 +51,7 @@ pub(crate) struct PlayerUi {
     reported: BTreeSet<(UiTexture, &'static str)>,
     materials: GameMaterials,
     /// The plan the UI frame was built from, and the frame.
-    prepared: Option<UiPresentation>,
+    prepared: Option<(UiPresentation, Screen)>,
     frame: Option<UiFrame>,
     /// The render textures the last offer could not give, whose draws the next preparation leaves
     /// out at once so the frame's runs match the overlay's.
@@ -65,7 +65,7 @@ impl PlayerUi {
     /// runs of those that a game's shader draws, before the player records its frame so that the
     /// frame can carry the UI frame's work. [`Self::update`] builds the overlay from the plan
     /// after the render textures were offered, and builds the frame again only when that plan
-    /// differs from this one.
+    /// or screen differs from the preparation.
     pub(crate) fn prepare(
         &mut self,
         plan: &mut UiPresentation,
@@ -73,14 +73,18 @@ impl PlayerUi {
         textures: &SpriteTextures,
         player: &PlayerTextures,
         mut report: impl FnMut(String),
-    ) {
+    ) -> Result<(), String> {
         plan.draws.retain(|draw| match draw.texture {
             Some(UiTexture::Target(id)) => !self.gone.contains(&id),
             _ => true,
         });
+        clip_camera_draws(plan, screen);
+        self.materials.admit(plan, &mut report);
+        check_camera_images(plan, textures, player)?;
         self.available(plan, textures, player, &mut report);
         let layers = screen.layers(plan);
-        self.stage_frame(plan, &layers, report);
+        self.stage_frame(plan, &layers, screen, report);
+        Ok(())
     }
 
     /// The overlay for `plan`, when the draws that can be drawn, their images or the viewport
@@ -94,10 +98,18 @@ impl PlayerUi {
         player: &PlayerTextures,
         mut report: impl FnMut(String),
     ) -> Result<Option<RetainedUpdate>, PlayError> {
+        clip_camera_draws(&mut plan, screen);
+        self.materials.admit(&mut plan, &mut report);
         self.available(&mut plan, textures, player, &mut report);
         let layers = screen.layers(&plan);
-        if self.prepared.as_ref() != Some(&plan) {
-            self.stage_frame(&plan, &layers, report);
+        if !self
+            .prepared
+            .as_ref()
+            .is_some_and(|(prepared, prepared_screen)| {
+                *prepared == plan && *prepared_screen == screen
+            })
+        {
+            self.stage_frame(&plan, &layers, screen, report);
         }
         let generations = graphic_textures(&plan)
             .map(|id| (id, player.generation(id)))
@@ -137,11 +149,12 @@ impl PlayerUi {
         &mut self,
         plan: &UiPresentation,
         layers: &UiLayers,
+        screen: Screen,
         report: impl FnMut(String),
     ) {
         self.materials.name_too_large(plan, layers, report);
-        self.frame = UiFrame::new(plan, layers);
-        self.prepared = Some(plan.clone());
+        self.frame = UiFrame::new(plan, layers, screen.size);
+        self.prepared = Some((plan.clone(), screen));
     }
 
     /// Keeps the draws of the render textures `offers` answer for, leaves out the others and
@@ -199,8 +212,9 @@ impl PlayerUi {
     }
 
     /// Leaves out the draws that cannot be drawn now. A graphic the engine draws needs its image in
-    /// `textures`; a draw through a game's shader reads its image through the program. Each image
-    /// left out is named once, and the draws of each game shader are counted for the report.
+    /// `textures`. An authored overlay draw uses the program's textures and is left out only if
+    /// the managed host never stored its image. Camera material draws with unavailable images
+    /// have already refused in preparation. Each image left out is named once.
     fn available(
         &mut self,
         plan: &mut UiPresentation,
@@ -208,27 +222,60 @@ impl PlayerUi {
         player: &PlayerTextures,
         report: &mut impl FnMut(String),
     ) {
-        self.materials.admit(plan, &mut *report);
         plan.draws.retain(|draw| {
-            if draw.kind != UiDrawKind::Graphic || draw.material.is_some() {
+            if draw.kind != UiDrawKind::Graphic {
                 return true;
             }
-            let reason = match draw.texture {
-                Some(UiTexture::Image(id)) if !textures.textures.contains_key(&id) => {
-                    format!(
-                        "UI image {id} is left out: {}",
-                        player.unavailable_reason(id)
-                    )
-                }
-                _ => return true,
+            let Some(UiTexture::Image(id)) = draw.texture else {
+                return true;
             };
-            if draw
-                .texture
-                .is_some_and(|texture| self.reported.insert((texture, "left out")))
+            if textures.textures.contains_key(&id)
+                || (draw.material.is_some() && !player.never_stored(id))
             {
-                report(reason);
+                return true;
+            }
+            let reason = player.unavailable_reason(id);
+            let reason = if draw.material.is_some() {
+                format!("graphic has a game material; {reason}")
+            } else {
+                reason
+            };
+            if self.reported.insert((UiTexture::Image(id), "left out")) {
+                report(format!("UI image {id} is left out: {reason}"));
             }
             false
         });
     }
+}
+
+fn clip_camera_draws(plan: &mut UiPresentation, screen: Screen) {
+    plan.draws.retain(|draw| {
+        draw.canvas_camera.is_none()
+            || draw.material.is_none()
+            || draw.has_visible_bounds(screen.size)
+    });
+}
+
+fn check_camera_images(
+    plan: &UiPresentation,
+    textures: &SpriteTextures,
+    player: &PlayerTextures,
+) -> Result<(), String> {
+    for draw in &plan.draws {
+        if let (Some(owner), Some(material), Some(UiTexture::Image(id))) =
+            (draw.canvas_camera, draw.material, draw.texture)
+            && draw.kind == UiDrawKind::Graphic
+            && !textures.textures.contains_key(&id)
+            && !player.has_offscreen_image(id)
+        {
+            return Err(format!(
+                "missing UI image {id} for camera {:?}, canvas layer {}, material {:?}: {}",
+                owner.camera,
+                owner.layer,
+                material.id,
+                player.unavailable_reason(id)
+            ));
+        }
+    }
+    Ok(())
 }

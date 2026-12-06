@@ -50,7 +50,7 @@ impl SceneGpu {
     /// ([`crate::compositor::FrameEncoding::encode_shadowed`]) encode them. A later call replaces
     /// operations that no frame
     /// took.
-    pub fn admit_offscreen(&mut self, offscreen: AdmittedOffscreen) {
+    pub fn offer_program_entries(&mut self, offscreen: AdmittedOffscreen) {
         self.player.offscreen = Some(offscreen);
     }
 

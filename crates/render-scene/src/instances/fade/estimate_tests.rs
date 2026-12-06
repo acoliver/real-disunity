@@ -68,11 +68,12 @@ const ROTATIONS: [SceneRotation; 5] = [
 ];
 
 fn transform(rng: &mut Rng, meters: i64) -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [(); 3].map(|()| rng.signed(meters * 1000)),
-        rotation: ROTATIONS[usize::try_from(rng.below(5)).unwrap()],
-        scale_millionths: 1 + rng.below(8_000_000),
-    }
+    SceneTransform::from_rotation_scale(
+        [(); 3].map(|()| rng.signed(meters * 1000)),
+        ROTATIONS[usize::try_from(rng.below(5)).unwrap()],
+        i64::try_from(1 + rng.below(8_000_000)).unwrap(),
+    )
+    .unwrap()
 }
 
 fn reference(rng: &mut Rng) -> SceneFadeReference {

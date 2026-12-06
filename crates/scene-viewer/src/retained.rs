@@ -1,10 +1,14 @@
 //! CPU scene ownership and ordered edits for the shared native viewer.
+pub(crate) mod offscreen_slot;
+pub use offscreen_slot::{OffscreenOutcome, OffscreenReceipt};
 mod camera;
 #[cfg(test)]
 mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
+use offscreen_slot::OffscreenSlot;
 use std::{collections::BTreeMap, time::Duration};
+use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
@@ -51,6 +55,8 @@ pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
 #[cfg(test)]
+pub(crate) use windowless::tests::opaque_overlay;
+#[cfg(test)]
 pub(crate) use windowless::tests::pages::layered_scene;
 mod input;
 pub use input::text::TextInput;
@@ -59,12 +65,16 @@ pub use input::{
     WheelDelta, WindowControlError,
 };
 mod capture;
-pub(crate) use capture::{CaptureCompletion, Captures, ao_format_from_settings};
+pub(crate) use capture::{CaptureCompletion, ao_format, ao_format_from_settings};
 pub use capture::{
     CaptureJitter, CaptureOutput, CaptureRequestError, RetainedCaptureObservation,
     RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe,
 };
+#[cfg(feature = "test-support")]
+pub use capture::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub(crate) mod readiness;
+mod replacement;
+pub use replacement::SceneReplacementOutcome;
 pub(crate) mod session;
 pub(crate) use session::Session;
 #[cfg(test)]
@@ -82,6 +92,8 @@ pub use picking::RetainedPickHit;
 /// Ordered edits reference the latest accepted mesh and material tables.
 #[derive(Clone, Debug)]
 pub enum RetainedUpdate {
+    /// Queues a complete scene, game pass inventory and camera as one publication barrier.
+    ReplaceScene(Box<crate::SceneContent>),
     /// Replaces screen-space text without rebuilding scene resources. Empty plans clear it.
     Ui(std::sync::Arc<worldrunner_render_scene::simulation::UiOverlay>),
     Decal(DecalUpdate),
@@ -233,7 +245,7 @@ pub enum RetainedEvent {
     Timer {
         handle: TimerHandle,
     },
-    /// Final notification, after every outstanding capture has been cancelled.
+    /// Final notification, after outstanding captures and a pending replacement are cancelled.
     Shutdown,
     Input(RetainedInput),
     Capture {
@@ -241,8 +253,18 @@ pub enum RetainedEvent {
         generation: u64,
         outcome: RetainedCaptureOutcome,
     },
+    /// Outcome of a previously accepted whole-scene update.
+    SceneReplacement {
+        generation: u64,
+        outcome: SceneReplacementOutcome,
+    },
     /// The update was submitted and presented, without a GPU-completion claim.
     Presented {
+        frame: u64,
+    },
+    /// An ordinary desktop frame was submitted offscreen while the surface was occluded.
+    /// It updates frame statistics without changing what is displayed or pickable.
+    RenderedOffscreen {
         frame: u64,
     },
 }
@@ -285,8 +307,8 @@ pub struct RetainedHost {
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
     pub(crate) capture_pool: u64,
-    /// The player's offscreen work for the next frame the viewer renders.
-    pub(crate) offscreen: Option<PendingOffscreen>,
+    /// The player's queued offscreen work and its observable submission receipt.
+    pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
     /// The game's screen the viewer shows in place of the stock scene, if the player offers one.
     pub(crate) game_screen: Option<crate::GameScreen>,
     /// The texture the player's runs of UI draws were drawn into, which the overlay shows.
@@ -305,7 +327,8 @@ pub struct RetainedHost {
     input_state: input::InputState,
     size: [u32; 2],
     exit: bool,
-    occluded: bool,
+    pub(crate) occluded: bool,
+    pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
@@ -329,6 +352,12 @@ impl RetainedHost {
         self
     }
 
+    /// Keeps updates and drawing active at nonzero extent even while the window is occluded.
+    /// Disabled by default. Occluded frames are submitted without native presentation.
+    pub fn set_keep_drawing_while_occluded(&mut self, enabled: bool) {
+        self.keep_drawing_while_occluded = enabled;
+    }
+
     /// Selects shader time independently of CPU edit generations.
     pub fn set_render_clock(&mut self, clock: crate::RenderClock) {
         self.options.render_clock = clock;
@@ -350,12 +379,10 @@ impl RetainedHost {
 
     /// Invalid edits fail before changing CPU state or enqueuing GPU work.
     pub fn apply(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
-        self.require_initial_scene()?;
-        if self.preparations_in_flight() == self.readiness.limit {
-            return Err(ViewerError::BackPressure {
-                limit: self.readiness.limit,
-            });
-        }
+        self.apply_with_dependencies(update, readiness::Dependencies::default())
+    }
+
+    fn apply_edit(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
         if let RetainedUpdate::Settings(effects) = &update {
             Self::validate_streamed_effects(effects)?;
         }
@@ -470,11 +497,11 @@ impl RetainedHost {
             self.enqueue(update, false);
             return Ok(());
         }
-        self.apply_scene_replacement(update)
+        self.apply_settings_or_resources(update)
     }
 
     /// Settings and resource updates, which read or replace the whole scene.
-    fn apply_scene_replacement(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
+    fn apply_settings_or_resources(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
         self.materialize_objects()?;
         let mut effects = self.scene().effects().cloned();
         let mut replacement = None;
@@ -549,6 +576,8 @@ impl RetainedHost {
                 "object references a nonresident resource".into(),
             ));
         }
+        worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
+            .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
         Ok(())
     }
 
@@ -590,10 +619,13 @@ impl RetainedHost {
         events
     }
 
-    /// Whether a frame can be drawn now: a scene is staged and the surface is visible and
-    /// nonempty. This is the condition under which [`Self::view`] returns a view.
+    pub(crate) fn visibility_allows_drawing(&self) -> bool {
+        !self.occluded || self.keep_drawing_while_occluded
+    }
+
+    /// Whether a staged scene has nonzero extent and visibility allows drawing.
     pub(crate) fn has_view_extent(&self) -> bool {
-        self.initial_scene.is_some() && !self.size.contains(&0) && !self.occluded
+        self.scene.is_some() && !self.size.contains(&0) && self.visibility_allows_drawing()
     }
 
     pub fn view(&self) -> Result<Option<SceneView>, ViewerError> {
@@ -615,19 +647,20 @@ impl RetainedHost {
     }
 
     /// Hands the player's offscreen work for the next frame the viewer renders. That frame admits
-    /// it on its own recording and runs it before its first pass, in the same submission, so its
+    /// it on its own recording and places each operation before its first scene pass, in the same submission, so its
     /// render textures are written before the scene samples them. A later call replaces work no
-    /// frame took. The operations must come from a runtime on the device the window draws on,
-    /// such as one [`crate::SharedGpu::device`] made.
-    pub fn admit_offscreen(&mut self, operations: PendingOffscreen) {
-        self.offscreen = Some(operations);
+    /// frame took. The returned receipt reports replacement, refusal, cancellation or the exact
+    /// completion ticket for the submission that enqueued the offer. The operations must come from
+    /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
+    pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
+        self.offscreen.offer(operations).into_public()
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders
     /// next. While a screen with contents is offered a frame shows it in place of the stock scene
     /// and the UI draws over it, with no copy through the CPU. A screen has contents once an
     /// earlier frame that carried operations exporting this texture as [`crate::GAME_SCREEN`] was
-    /// submitted (an export of another texture under that name is dropped and counts for nothing),
+    /// submitted (an export of another texture under that name does not publish the offered screen),
     /// or when the offer says submitted work wrote it (see [`crate::GameScreen::new`]). Until then,
     /// and in a frame whose operations do not reach the viewer, the stock scene shows. Offering a
     /// different texture, such as the one a resize makes, starts without contents. A capture of

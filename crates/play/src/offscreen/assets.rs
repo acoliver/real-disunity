@@ -8,7 +8,7 @@
 //! it reads any other channel.
 
 use worldrunner_disunity_runtime::{
-    DisunityHost, GpuFlush, MeshChannels, PlayerTexture, TextureDimension, TextureSampler,
+    MeshChannels, PlayerTexture, StoredAssetReader, TextureDimension, TextureSampler,
 };
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::sampler::{Filter, SamplerState, Wrap};
@@ -18,9 +18,9 @@ use worldrunner_render_program::unity::offscreen::frame::{
 use worldrunner_world_simulation::MAX_RENDERER_MATERIALS;
 use worldrunner_world_simulation::graphics::WorldSampler;
 
-use super::layer_assets::{Layered, layers_of};
+use super::layer_assets::{Layered, check_levels, layers_of};
 use super::volume_assets::volume_of;
-use crate::textures::{PlayerTextureError, player_rgba8};
+use crate::textures::{PlayerTextureError, player_rgba8_mips};
 
 /// The vertex channel numbers of the positions and of the first texture coordinate set.
 pub const POSITION: i8 = 0;
@@ -66,34 +66,7 @@ pub trait Assets {
     fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError>;
 }
 
-impl Assets for DisunityHost {
-    fn mesh(
-        &self,
-        identity: u64,
-        known_generation: u64,
-    ) -> Result<Option<MeshChannels>, AssetError> {
-        self.mesh_channels_since(identity, known_generation)
-            .map_err(|error| AssetError(error.to_string()))
-    }
-
-    fn texture(
-        &self,
-        identity: u64,
-        known_generation: u64,
-    ) -> Result<Option<PlayerTexture>, AssetError> {
-        self.player_texture(identity, known_generation)
-            .map_err(|error| AssetError(error.to_string()))
-    }
-
-    fn sampler(&self, identity: u64) -> Result<Option<TextureSampler>, AssetError> {
-        self.texture_sampler(identity)
-            .map_err(|error| AssetError(error.to_string()))
-    }
-}
-
-/// A flush reads what the engine stored the way the host does between frames, so a mesh or
-/// texture it names for the first time is there for that flush.
-impl Assets for GpuFlush<'_> {
+impl<T: StoredAssetReader> Assets for T {
     fn mesh(
         &self,
         identity: u64,
@@ -354,10 +327,9 @@ pub(super) fn block_upload(stored: &PlayerTexture) -> Option<(u32, usize, &'stat
     Some((if stored.linear { linear } else { srgb }, bytes, name))
 }
 
-/// A stored texture's base level as a source texture, or for a stored 2D array (dimension
-/// [`TextureDimension::D2Array`], of one layer or more) or cube (six faces) every level of each
-/// layer or face as a source array or cube, or for a stored 3D texture every level with its slices
-/// as a source volume. Rows stay bottom first, as the engine stores them, which is the orientation
+/// A stored texture with its mip chain as a source texture. Arrays and cubes keep a chain per
+/// layer or face, and volumes keep all slices of each level together. Rows stay bottom first,
+/// as the engine stores them, which is the orientation
 /// of a render texture's rows (see `camera::clip_from_gl`). It is read with `sampler`, or the fixed
 /// sampler without one.
 ///
@@ -368,7 +340,7 @@ pub(super) fn block_upload(stored: &PlayerTexture) -> Option<(u32, usize, &'stat
 ///
 /// # Errors
 /// Fails with the texture's own error when its format is not one the host decodes or its bytes
-/// are shorter than its base level. A stored array or cube fails when its bytes are not `depth`
+/// are shorter than its stated levels. A stored array or cube fails when its bytes are not `depth`
 /// equal layers of whole mip chains, when it is in a format it has no layout for, and when it is
 /// DXT1 or DXT5 and `blocks` is false or its base level is not whole blocks: layers are not
 /// decoded. A cube also fails unless it has six square faces. A stored 3D texture fails when its
@@ -386,66 +358,76 @@ pub fn texture_of(
         TextureDimension::Cube => return layers_of(id, stored, sampler, blocks, Layered::Cube),
         TextureDimension::D3 => return volume_of(id, stored, sampler),
     }
-    if stored.format == BC6H {
-        return Ok(SourceTexture {
-            id,
-            dimension: SourceDimension::D2,
-            size: [stored.width, stored.height],
-            graphics_format: BC6H_UFLOAT,
-            bytes: block_base_level(stored, "BC6H", 16)?,
-            mips: 1,
-            sampler,
-        });
-    }
-    if let Some((graphics_format, block_bytes, name)) = block_upload(stored)
-        && blocks
-        && stored.width.is_multiple_of(4)
-        && stored.height.is_multiple_of(4)
-    {
-        return Ok(SourceTexture {
-            id,
-            dimension: SourceDimension::D2,
-            size: [stored.width, stored.height],
-            graphics_format,
-            bytes: block_base_level(stored, name, block_bytes)?,
-            mips: 1,
-            sampler,
-        });
-    }
+    let mips = stored.mips.max(1);
+    let (graphics_format, bytes) =
+        if let Some((format, block_bytes, name)) = flat_blocks(stored, blocks) {
+            (format, block_levels(stored, mips, name, block_bytes)?)
+        } else {
+            (
+                if stored.linear {
+                    RGBA8_LINEAR
+                } else {
+                    RGBA8_SRGB
+                },
+                player_rgba8_mips(stored)?,
+            )
+        };
     Ok(SourceTexture {
         id,
         dimension: SourceDimension::D2,
         size: [stored.width, stored.height],
-        graphics_format: if stored.linear {
-            RGBA8_LINEAR
-        } else {
-            RGBA8_SRGB
-        },
-        bytes: player_rgba8(stored)?,
-        mips: 1,
+        graphics_format,
+        bytes,
+        mips,
         sampler,
     })
 }
 
-/// The blocks of a block-compressed texture's base level, rows as the engine stores them. The
-/// texture holds 4x4 texel blocks of `block_bytes`; the levels after the base are not carried.
-fn block_base_level(
+fn flat_blocks(stored: &PlayerTexture, blocks: bool) -> Option<(u32, usize, &'static str)> {
+    if stored.format == BC6H {
+        return Some((BC6H_UFLOAT, 16, "BC6H"));
+    }
+    if blocks && stored.width.is_multiple_of(4) && stored.height.is_multiple_of(4) {
+        block_upload(stored)
+    } else {
+        None
+    }
+}
+
+/// Copies tightly packed levels in their stored order, including one full block for a sub-block mip.
+fn block_levels(
     stored: &PlayerTexture,
+    mips: u32,
     format: &'static str,
     block_bytes: usize,
 ) -> Result<Vec<u8>, PlayerTextureError> {
-    const BLOCK_SIDE: u32 = 4;
-    let blocks = |side: u32| side.div_ceil(BLOCK_SIDE) as usize;
-    let needed = blocks(stored.width) * blocks(stored.height) * block_bytes;
+    if mips > 1 {
+        check_levels(stored, mips)?;
+    }
+    let blocks = |side: u32| side.div_ceil(4) as usize;
+    let length = |width, height| blocks(width) * blocks(height) * block_bytes;
+    let base = length(stored.width, stored.height);
+    let actual = stored.bytes.len();
+    if actual < base {
+        return Err(PlayerTextureError::Short {
+            format,
+            width: stored.width,
+            height: stored.height,
+            needed: base,
+            actual,
+        });
+    }
+    let needed = base
+        + (1..mips)
+            .map(|mip| length((stored.width >> mip).max(1), (stored.height >> mip).max(1)))
+            .sum::<usize>();
     stored
         .bytes
         .get(..needed)
         .map(<[u8]>::to_vec)
-        .ok_or(PlayerTextureError::Short {
-            format,
-            width: stored.width,
-            height: stored.height,
+        .ok_or(PlayerTextureError::Levels {
+            mips,
             needed,
-            actual: stored.bytes.len(),
+            actual,
         })
 }

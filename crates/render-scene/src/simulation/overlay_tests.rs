@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use worldrunner_world_simulation::graphics::MaterialId;
 use worldrunner_world_simulation::ui::UiTexture;
 use worldrunner_world_simulation::ui::presentation::{
-    UiDraw, UiDrawKind, UiMaterial, UiPresentation,
+    UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation,
 };
 
 const VIEWPORT: [u32; 2] = [64, 32];
@@ -11,6 +11,7 @@ const VIEWPORT: [u32; 2] = [64, 32];
 fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -22,6 +23,8 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> Ui
         ],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),
@@ -81,6 +84,23 @@ fn near(actual: &[f32], expected: &[f32]) {
     for (a, e) in actual.iter().zip(expected) {
         assert!((a - e).abs() < 1e-6, "{actual:?} is not {expected:?}");
     }
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+#[test]
+fn layer_stand_in_source_is_exactly_transparent_linear_point_clamp_texel() {
+    let source = super::layer_stand_in();
+    assert!(super::is_layer_stand_in(&source));
+    assert!(!super::is_layer_stand_in(
+        &worldrunner_render_plan::SceneTexture::Texels {
+            format: worldrunner_render_plan::TexelFormat::Rgba8Unorm,
+            color_space: worldrunner_render_plan::TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: vec![1, 0, 0, 0].into(),
+        }
+    ));
 }
 
 #[test]
@@ -152,4 +172,27 @@ fn runs_in_a_grown_atlas_sample_their_own_rectangles_of_it() {
         .collect();
     expected.sort_by(|left, right| left.partial_cmp(right).unwrap());
     assert_eq!(sampled, expected);
+}
+
+#[test]
+fn back_buffer_rejects_an_unresolved_mask_identity() {
+    let mut masked = draw(None, [0., 0., 4., 4.], (1, 0));
+    masked.kind = UiDrawKind::BackBuffer(worldrunner_world_simulation::ui::presentation::UiBlur {
+        radius_px: 150.,
+        scale: glam::Vec2::ONE,
+    });
+    masked.texture = Some(UiTexture::Image(42));
+    let plan = UiPresentation {
+        draws: vec![masked],
+        ..UiPresentation::default()
+    };
+    let error =
+        UiOverlay::from_presentation(&plan, &BTreeMap::new(), &UiLayers::default()).unwrap_err();
+    assert!(matches!(
+        error,
+        crate::dynamic::DynamicError::InvalidQuad {
+            field: "unresolved UI texture identity",
+            ..
+        }
+    ));
 }

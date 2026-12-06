@@ -22,7 +22,7 @@ mod targets_tests;
 mod capture_budget_tests;
 
 #[cfg(test)]
-mod game_tests;
+pub(crate) mod game_tests;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
@@ -113,6 +113,37 @@ pub(super) struct Targets {
     attachments: std::sync::OnceLock<(AttachmentView, AttachmentView)>,
 }
 
+pub(super) struct PresentationPlan {
+    pub settings: RendererConfiguration,
+    scale: Option<worldrunner_render_plan::post::RenderScale>,
+    capture_size: Viewport,
+    capture_pool: Option<u64>,
+}
+
+impl PresentationPlan {
+    pub fn new(
+        context: &worldrunner_render_scene::device::GpuContext,
+        format: wgpu::TextureFormat,
+        [size, capture_size]: [Viewport; 2],
+        profile: crate::FrameProfile,
+        effects: Option<&worldrunner_render_plan::SceneEffects>,
+        policy: &PresentationPolicy,
+        ui_depth: bool,
+    ) -> Result<Self, ViewerError> {
+        let (mut settings, scale) =
+            setup::configuration(context.device().features(), format, size, profile, effects)?;
+        settings.ui_depth = ui_depth;
+        let (settings, capture_pool) =
+            policy.inventory(settings, capture_size, &context.device().limits())?;
+        Ok(Self {
+            settings,
+            scale,
+            capture_size,
+            capture_pool,
+        })
+    }
+}
+
 impl Presentation {
     pub fn new(
         context: &worldrunner_render_scene::device::GpuContext,
@@ -122,22 +153,47 @@ impl Presentation {
         effects: Option<&worldrunner_render_plan::SceneEffects>,
         policy: &PresentationPolicy,
     ) -> Result<Self, ViewerError> {
-        let (settings, scale) =
-            setup::configuration(context.device().features(), format, size, profile, effects)?;
-        let (settings, capture_pool) =
-            policy.inventory(settings, capture_size, &context.device().limits())?;
-        let native_rcas = settings.post.native_rcas;
-        let scheduler =
-            ConfiguredFrameRenderer::new(context, settings, policy.budget.allocation_policy())?;
+        let plan = PresentationPlan::new(
+            context,
+            format,
+            [size, capture_size],
+            profile,
+            effects,
+            policy,
+            false,
+        )?;
+        let native_rcas = plan.settings.post.native_rcas;
+        let scheduler = ConfiguredFrameRenderer::new(
+            context,
+            plan.settings,
+            policy.budget.allocation_policy(),
+        )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {
             scheduler,
             targets,
-            scale,
-            capture_size,
-            capture_pool,
+            scale: plan.scale,
+            capture_size: plan.capture_size,
+            capture_pool: plan.capture_pool,
             native_rcas,
         })
+    }
+
+    pub(super) fn replace_scene(
+        &mut self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        plan: PresentationPlan,
+        scene: worldrunner_render_scene::compositor::SceneFrameConfiguration,
+    ) -> Result<(), ViewerError> {
+        let native_rcas = plan.settings.post.native_rcas;
+        self.scheduler
+            .replace_scene(context, plan.settings, scene)?;
+        self.scale = plan.scale;
+        self.capture_size = plan.capture_size;
+        self.capture_pool = plan.capture_pool;
+        self.native_rcas = native_rcas;
+        self.refresh_targets();
+        Ok(())
     }
 
     /// Admit pending work and the whole resident scene, its textures and meshes included, without
@@ -146,15 +202,17 @@ impl Presentation {
         &mut self,
         context: &worldrunner_render_scene::device::GpuContext,
         prepared: &worldrunner_render_scene::draw::PreparedScene,
+        budget: Option<worldrunner_render_gpu::configuration::AllocationBudgetPolicy>,
     ) -> Result<SceneReservations, ViewerError> {
         use worldrunner_render_scene::draw::source_environment;
         let transient = self.scheduler.reserve(
             context,
             source_environment::transient_allocations(prepared.scene())?,
+            budget,
         )?;
         let resident = self
             .scheduler
-            .reserve(context, prepared.resident_allocations())?;
+            .reserve(context, prepared.resident_allocations(), budget)?;
         Ok(SceneReservations {
             transient,
             resident,

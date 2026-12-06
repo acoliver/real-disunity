@@ -4,9 +4,9 @@ use super::{
 };
 use super::{buffers::BufferVersions, validation::Versions};
 
-type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
+pub(super) type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
 impl ResourceRegistry {
-    /// Validates the entire authored list before allocating immutable upload staging.
+    /// Validates the entire list without allocating executable staging.
     pub fn compile_operations(
         &self,
         device: &wgpu::Device,
@@ -53,10 +53,11 @@ impl ResourceRegistry {
                 .map(|operation| crate::PassId::Operation(operation.id).to_string())
                 .collect(),
             accesses,
-            staging: super::operations::stage_uploads(device, operations),
+            device: device.clone(),
+            staging: std::sync::OnceLock::new(),
         })
     }
-    fn validate_reads(
+    pub(super) fn validate_reads(
         &self,
         reads: &[ResourceUse],
         textures: &mut Versions,
@@ -73,7 +74,7 @@ impl ResourceRegistry {
         }
         Ok(())
     }
-    fn validate_operation(
+    pub(super) fn validate_operation(
         &self,
         device: &wgpu::Device,
         operation: &TypedOperation,
@@ -90,7 +91,7 @@ impl ResourceRegistry {
             texture_uses = pass.accesses();
         } else {
             texture_uses.extend(operation.textures.clone());
-            validate_textures(self, device, &texture_uses, textures)?;
+            self.validate_accesses(device, &texture_uses, textures)?;
         }
         buffer_uses.extend(operation.buffers.clone());
         validate_buffers(self, &buffer_uses, buffers)?;
@@ -137,28 +138,6 @@ impl ResourceRegistry {
         super::buffer_scopes::validate(operation)?;
         Ok((texture_uses, buffer_uses))
     }
-}
-fn validate_textures(
-    registry: &ResourceRegistry,
-    device: &wgpu::Device,
-    accesses: &[ResourceUse],
-    versions: &mut Versions,
-) -> Result<(), ContractError> {
-    for (index, usage) in accesses.iter().enumerate() {
-        registry.check_view(&usage.view)?;
-        super::validation::validate_usage(registry, usage)?;
-        for previous in &accesses[..index] {
-            if previous.view.allocation == usage.view.allocation
-                && previous.view.range.overlaps(&usage.view.range)
-            {
-                super::validation::validate_overlap(device, previous, usage)?;
-            }
-        }
-    }
-    for usage in accesses {
-        super::validation::validate_versions(registry, usage, versions)?;
-    }
-    Ok(())
 }
 fn validate_buffers(
     registry: &ResourceRegistry,

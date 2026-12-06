@@ -1,7 +1,7 @@
 //! Registering the meshes a snapshot names: reading what the engine stored a new generation of,
 //! uploading it, and keeping the adapter's record of it in step with what the state holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use worldrunner_disunity_runtime::MeshChannels;
 use worldrunner_render_program::runtime::ProgramRuntime;
@@ -9,9 +9,59 @@ use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenStat
 
 use super::super::assets::{Assets, MeshError, mesh_of};
 use super::super::bounds::Bounds;
-use super::super::frame::Report;
+use super::super::frame::{Available, Report};
 use super::super::ids;
-use super::{OffscreenAdapter, Settling, Stored};
+use super::super::ui_mesh::{generated_channels, generated_generation};
+use super::{Gpu, OffscreenAdapter, Settling, Stored};
+use worldrunner_world_simulation::ComponentHandle;
+use worldrunner_world_simulation::graphics::{
+    GeneratedColour, GraphicsSnapshot, OffscreenWork, RendererMesh, UiGeometry,
+};
+
+pub(super) struct GeneratedIds {
+    by_component: BTreeMap<ComponentHandle, u64>,
+    next: u64,
+}
+
+impl Default for GeneratedIds {
+    fn default() -> Self {
+        Self {
+            by_component: BTreeMap::new(),
+            next: ids::GENERATED_MESH_START,
+        }
+    }
+}
+
+impl GeneratedIds {
+    fn get_or_assign(&mut self, component: ComponentHandle) -> Option<u64> {
+        use std::collections::btree_map::Entry;
+        match self.by_component.entry(component) {
+            Entry::Occupied(held) => Some(*held.get()),
+            Entry::Vacant(slot) => {
+                let identity = ids::generated_mesh_id(self.next)?;
+                self.next = identity.checked_add(1)?;
+                Some(*slot.insert(identity))
+            }
+        }
+    }
+
+    pub(super) fn retain_uploaded(&mut self, uploaded: &BTreeMap<u64, Stored>) {
+        self.by_component
+            .retain(|_, identity| uploaded.contains_key(identity));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GeneratedSource<'a> {
+    geometry: &'a UiGeometry,
+    tint: [f32; 4],
+    colour: GeneratedColour,
+}
+
+pub(super) struct NamedMeshes<'a> {
+    pub(super) ids: BTreeSet<u64>,
+    generated: BTreeMap<u64, GeneratedSource<'a>>,
+}
 
 /// What uploading a mesh the engine stored came to.
 enum MeshUpload {
@@ -29,27 +79,81 @@ enum MeshUpload {
 }
 
 impl OffscreenAdapter {
+    pub(super) fn named_meshes<'a>(
+        &mut self,
+        snapshot: &'a GraphicsSnapshot,
+        available: &mut Available,
+        notes: &mut Report,
+    ) -> NamedMeshes<'a> {
+        self.generated_ids.retain_uploaded(&self.meshes);
+        let mut named = NamedMeshes {
+            ids: BTreeSet::new(),
+            generated: BTreeMap::new(),
+        };
+        for renderer in &snapshot.renderers {
+            match &renderer.mesh {
+                RendererMesh::Asset(mesh) => named.add_asset(*mesh, notes),
+                RendererMesh::Generated {
+                    component,
+                    geometry,
+                    tint,
+                    colour,
+                    ..
+                } => {
+                    if let Some(identity) = self.generated_ids.get_or_assign(*component) {
+                        available.generated_meshes.insert(*component, identity);
+                        named.ids.insert(identity);
+                        named.generated.insert(
+                            identity,
+                            GeneratedSource {
+                                geometry,
+                                tint: *tint,
+                                colour: *colour,
+                            },
+                        );
+                    } else {
+                        notes.count("mesh:GeneratedIdExhausted");
+                    }
+                }
+            }
+        }
+        for work in &snapshot.work {
+            if let OffscreenWork::DrawMesh { mesh, .. }
+            | OffscreenWork::DrawMeshBatch { mesh, .. } = work
+            {
+                named.add_asset(*mesh, notes);
+            }
+        }
+        named
+    }
+
     /// Reads, uploads and records each mesh of `identities` the engine has a new generation of.
     pub(super) fn register_meshes(
         &mut self,
-        identities: BTreeSet<u64>,
+        named: NamedMeshes<'_>,
         assets: &dyn Assets,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) {
-        for identity in identities {
+        for identity in named.ids {
             let known = self.meshes.get(&identity).map_or(0, |held| held.generation);
-            let stored = match assets.mesh(identity, known) {
-                Ok(Some(stored)) => stored,
-                Ok(None) => continue,
-                Err(_) => {
+            let generated = named.generated.get(&identity);
+            let stored = if let Some(source) = generated {
+                source.changed_mesh(known)
+            } else {
+                let Ok(stored) = assets.mesh(identity, known) else {
                     notes.count("mesh:Read");
                     continue;
-                }
+                };
+                stored
             };
-            let upload = self.upload_mesh(identity, &stored, (state, runtime), notes, settling);
-            self.note_mesh(identity, stored.generation, upload, (state, runtime));
+            let Some(stored) = stored else { continue };
+            let upload = self.upload_mesh(identity, &stored, gpu, notes, settling);
+            if generated.is_some() && matches!(upload, MeshUpload::Held { .. }) {
+                notes.note_many("generated mesh uploads", 1);
+            }
+            self.note_mesh(identity, stored.generation, upload, gpu);
         }
     }
 
@@ -58,7 +162,7 @@ impl OffscreenAdapter {
         &mut self,
         identity: u64,
         stored: &MeshChannels,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
+        gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) -> MeshUpload {
@@ -78,7 +182,7 @@ impl OffscreenAdapter {
                 return MeshUpload::Malformed;
             }
         };
-        let uploaded = self.with_room(state, runtime, notes, settling, |state, runtime| {
+        let uploaded = self.with_room(gpu.state, gpu.runtime, notes, settling, |state, runtime| {
             state.set_mesh(runtime, ids::mesh(identity), &mesh)
         });
         match uploaded {
@@ -103,13 +207,7 @@ impl OffscreenAdapter {
     /// Keeps what an upload came to. The state holds the mesh exactly when the adapter's entry is
     /// usable: any other outcome gives back the storage of the mesh that was held and its
     /// metadata, so a replacement that failed leaves no old geometry behind.
-    fn note_mesh(
-        &mut self,
-        identity: u64,
-        generation: u64,
-        upload: MeshUpload,
-        (state, runtime): (&mut OffscreenState, &mut ProgramRuntime),
-    ) {
+    fn note_mesh(&mut self, identity: u64, generation: u64, upload: MeshUpload, gpu: &mut Gpu<'_>) {
         let (usable, empty) = match upload {
             MeshUpload::Held { bounds, sub_meshes } => {
                 match bounds {
@@ -120,12 +218,12 @@ impl OffscreenAdapter {
                 (true, false)
             }
             MeshUpload::NothingToDraw | MeshUpload::Malformed => {
-                self.release_mesh(identity, state, runtime);
+                self.release_mesh(identity, gpu.state, gpu.runtime);
                 (false, matches!(upload, MeshUpload::NothingToDraw))
             }
             MeshUpload::Refused => {
                 // Without the generation, the engine gives the whole mesh again next time.
-                self.release_mesh(identity, state, runtime);
+                self.release_mesh(identity, gpu.state, gpu.runtime);
                 self.meshes.remove(&identity);
                 return;
             }
@@ -152,5 +250,23 @@ impl OffscreenAdapter {
         state.release_mesh(runtime, ids::mesh(identity));
         self.bounds.remove(&identity);
         self.sub_meshes.remove(&identity);
+    }
+}
+
+impl NamedMeshes<'_> {
+    fn add_asset(&mut self, mesh: u64, notes: &mut Report) {
+        if let Some(mesh) = ids::asset_mesh_id(mesh) {
+            self.ids.insert(mesh);
+        } else {
+            notes.count("mesh:ReservedCanvasId");
+        }
+    }
+}
+
+impl GeneratedSource<'_> {
+    fn changed_mesh(self, known: u64) -> Option<MeshChannels> {
+        let generation = generated_generation(self.geometry, self.tint, self.colour);
+        (generation != known)
+            .then(|| generated_channels(self.geometry, self.tint, self.colour, generation))
     }
 }

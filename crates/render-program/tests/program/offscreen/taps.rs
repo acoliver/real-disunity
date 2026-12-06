@@ -41,7 +41,7 @@ fn run_tapped(rig: &mut Rig, frame: &OffscreenFrame, taps: &[usize]) -> Run {
     let authority = rig.gpu.authority.clone();
     let mut encoder = authority.begin(&rig.gpu.device).unwrap();
     let admitted = operations.admit(&encoder).unwrap();
-    admitted.encode(None, &mut encoder).unwrap();
+    admitted.encode_authored(&mut encoder).unwrap();
     encoder.finish().submit().unwrap();
     let device = rig.gpu.device.clone();
     let bytes = |image: Result<PendingImage, String>| image.map(|image| image.bytes(&device));
@@ -167,7 +167,7 @@ fn a_depth_tap_reads_the_stored_depth_of_a_depth_only_target() {
 fn a_depth_tap_reads_the_depth_under_a_colour_target() {
     let mut rig = Rig::new();
     let mut frame = fixture(&mut rig, LEFT_ONLY);
-    frame.render_textures[0].depth_bits = 32;
+    frame.render_textures[0].depth_stencil_format = 93; // Depth32Float supports direct copies.
     let run = run_tapped(&mut rig, &frame, &[0]);
     assert_eq!(pixel(run.taps[0].colour.as_ref().unwrap(), 8, (1, 3)), RED);
     let depth = depths(run.taps[0].depth.as_ref().unwrap());

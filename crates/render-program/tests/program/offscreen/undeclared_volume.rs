@@ -11,11 +11,13 @@ use worldrunner_render_program::unity::offscreen::frame::{
 };
 use worldrunner_render_program::unity::offscreen::{OffscreenError, StandInDraws};
 use worldrunner_render_program::unity::shader::ProgramShader;
-use worldrunner_render_program::unity::synthetic::SyntheticShader;
-use worldrunner_render_program::unity::synthetic::shaders::{blit_passes, volume_blit};
+use worldrunner_render_program::unity::synthetic::shaders::{
+    VOLUME_BLIT, blit_passes, no_cull, variant, volume_blit, volume_blit_parameters,
+};
+use worldrunner_render_program::unity::synthetic::{PassSpec, SyntheticShader, shader};
 use worldrunner_unity_serialized::shader::ShaderProperty;
 
-use super::rig::{BLIT_QUAD, RGBA8, Rig, blit_quad, pixel, source, texture};
+use super::rig::{BLIT_QUAD, GREEN, RED, RGBA8, Rig, blit_quad, pixel, source, texture};
 
 const SHADER: ShaderId = ShaderId(2);
 const SOURCE: TextureId = TextureId(5);
@@ -146,6 +148,37 @@ fn the_volume_is_read_from_the_texture_the_frame_names() {
     with_volume(&mut rig, [10, 60, 200, 255]);
     let result = rig.run(&frame(all()), &[(TARGET, 0, 0)]).unwrap().remove(0);
     assert_texel(pixel(&result, 4, (2, 1)), [10, 60, 200, 255]);
+}
+
+#[test]
+fn an_inline_point_repeat_sampler_wraps_the_third_axis() {
+    let wgsl = VOLUME_BLIT
+        .replace("volume_sampler", "sampler_PointRepeat")
+        .replace("0.5, 0.5, 0.5", "0.5, 0.5, 1.25");
+    let mut rig = Rig::new();
+    setup(
+        &mut rig,
+        no_cull(shader(
+            &[],
+            &[PassSpec {
+                tags: Vec::new(),
+                variants: vec![variant(
+                    &[],
+                    &wgsl,
+                    "fs_volume",
+                    volume_blit_parameters(SLOT),
+                )],
+            }],
+        )),
+    );
+    let volume = SourceTexture {
+        dimension: SourceDimension::D3(2),
+        bytes: [RED, GREEN].concat(),
+        ..volume(GREY_VOLUME, RED)
+    };
+    rig.state.set_texture(&mut rig.runtime, &volume).unwrap();
+    let result = rig.run(&frame(all()), &[(TARGET, 0, 0)]).unwrap().remove(0);
+    assert_eq!(pixel(&result, 4, (2, 1)), RED);
 }
 
 #[test]

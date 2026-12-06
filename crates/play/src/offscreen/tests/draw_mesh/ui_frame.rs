@@ -6,24 +6,30 @@
 //! and `layers` blends a second pass by its alpha. Every expected texel comes from the tints, the
 //! rectangles and the clear, with channel values of 0 or 1 that any encoding keeps.
 
+use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, MaterialId, OffscreenWork, TargetRef, TextureRef,
+    GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork, RendererListDesc, TextureRef,
 };
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
     UiTexture, UiVertex,
     contribution::extract_ui,
-    presentation::{UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
+    presentation::{CanvasCamera, UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
 };
-use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace};
+use worldrunner_world_simulation::{
+    ComponentDesc, ComponentHandle, ObjectDesc, ObjectHandle, ParentSpace, presentation::Camera,
+};
 
 use super::super::super::flush::FlushOutcome;
+use super::super::super::frame::{FrameWork, Settings, adapt_snapshot};
+use super::super::super::ids;
 use super::super::super::kernels::PlayerKernels;
-use super::super::super::ui_frame::{UiFrame, atlas_id};
-use super::super::support::{snapshot, world};
+use super::super::super::ui_frame::{UiFrame, atlas_id, scratch_id};
+use super::super::support::{available, snapshot, world};
 use super::{
-    BLUE, GREEN, MESH, Mat4, Meshes, RED, World, byte, draw_mesh, flat, host, identity_view,
-    left_half, scene, stored,
+    BLUE, GREEN, MESH, Mat4, RED, World, byte, draw_mesh, flat, host, identity_view, left_half,
+    scene, stored,
 };
 
 /// The viewport the runs are planned in: eight texels square.
@@ -33,6 +39,15 @@ const LIMIT: u32 = 64;
 const ZERO: [u8; 4] = [0; 4];
 const READ: u64 = 7;
 
+pub(super) mod atlas_blend;
+pub(super) mod camera_scratch;
+pub(super) mod clip_rect;
+pub(super) mod colour;
+pub(super) mod globals;
+mod placement;
+pub(super) mod screen_space;
+mod shader_inputs;
+
 fn material(world: &World, id: MaterialId) -> UiMaterial {
     UiMaterial {
         id,
@@ -41,9 +56,14 @@ fn material(world: &World, id: MaterialId) -> UiMaterial {
 }
 
 /// A white graphic draw of the rectangle `x, y, width, height` of the viewport, lower left origin.
-fn quad(material: Option<UiMaterial>, texture: Option<UiTexture>, rect: [f32; 4]) -> UiDraw {
+pub(in crate::offscreen::tests) fn quad(
+    material: Option<UiMaterial>,
+    texture: Option<UiTexture>,
+    rect: [f32; 4],
+) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -55,6 +75,8 @@ fn quad(material: Option<UiMaterial>, texture: Option<UiTexture>, rect: [f32; 4]
         ],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),
@@ -94,48 +116,39 @@ impl Atlas {
     }
 }
 
-/// The snapshot of `world` with the UI frame of `plan` joined to it as the player does, and the
-/// number of records the game made.
-fn joined(
+/// Builds the UI frame and an untouched host snapshot, with the number of host records.
+fn frame_snapshot(
     world: &mut World,
     plan: &UiPresentation,
     layers: &UiLayers,
 ) -> (UiFrame, GraphicsSnapshot, usize) {
-    let frame = UiFrame::new(plan, layers).expect("the plan has runs");
+    let frame = UiFrame::new(plan, layers, [SIDE, SIDE]).expect("the plan has runs");
     let mut frame_snapshot = snapshot(world);
     frame_snapshot.include_materials(
         world,
         plan.draws.iter().filter_map(|d| d.material).map(|m| m.id),
     );
     let own = frame_snapshot.work.len();
-    frame.join(&mut frame_snapshot);
+    frame.register(&mut frame_snapshot);
     (frame, frame_snapshot, own)
 }
 
-/// Flushes a joined snapshot with the meshes the game stores and reads the atlas back.
-fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &Meshes) -> Atlas {
-    let [width, height] = frame.atlas_size();
-    joined.work.push(OffscreenWork::ReadPixels {
-        request: READ,
-        texture: atlas_id(),
-        x: 0,
-        y: 0,
-        width,
-        height,
-    });
+/// Flushes a frame snapshot with the meshes the game stores and reads the atlas back.
+fn flush_atlas(
+    frame: &UiFrame,
+    frame_snapshot: GraphicsSnapshot,
+    meshes: &dyn crate::offscreen::assets::Assets,
+) -> Atlas {
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
-    let outcome = host.flush(&joined, &frame.assets(meshes)).unwrap();
-    let answer = outcome
-        .pixels
-        .iter()
-        .find(|answer| answer.request == READ)
-        .expect("the atlas was read");
-    let texels = answer
-        .rgba
-        .chunks_exact(4)
-        .map(|texel| std::array::from_fn(|channel| byte(texel[channel])))
-        .collect();
+    let work = crate::offscreen::FrameWork {
+        snapshot: &frame_snapshot,
+        ui: Some(frame),
+        batch: crate::offscreen::UiBatch::Whole,
+    };
+    let outcome = host.flush_work(work, &frame.assets(meshes)).unwrap();
+    let [width, _] = frame.atlas_size();
+    let texels = read_atlas(&mut host, frame, frame_snapshot, meshes);
     Atlas {
         texels,
         width,
@@ -143,8 +156,41 @@ fn flush_atlas(frame: &UiFrame, mut joined: GraphicsSnapshot, meshes: &Meshes) -
     }
 }
 
-fn draw(world: &mut World, plan: &UiPresentation, layers: &UiLayers, meshes: &Meshes) -> Atlas {
-    let (frame, snapshot, _) = joined(world, plan, layers);
+fn read_atlas(
+    host: &mut super::OffscreenHost,
+    frame: &UiFrame,
+    mut frame_snapshot: GraphicsSnapshot,
+    meshes: &dyn crate::offscreen::assets::Assets,
+) -> Vec<[u8; 4]> {
+    let [width, height] = frame.atlas_size();
+    frame_snapshot.work = vec![OffscreenWork::ReadPixels {
+        request: READ,
+        texture: atlas_id(),
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }];
+    let read = host.flush(&frame_snapshot, meshes).unwrap();
+    let answer = read
+        .pixels
+        .iter()
+        .find(|answer| answer.request == READ)
+        .expect("the atlas was read");
+    answer
+        .rgba
+        .chunks_exact(4)
+        .map(|texel| std::array::from_fn(|channel| byte(texel[channel])))
+        .collect()
+}
+
+fn draw(
+    world: &mut World,
+    plan: &UiPresentation,
+    layers: &UiLayers,
+    meshes: &dyn crate::offscreen::assets::Assets,
+) -> Atlas {
+    let (frame, snapshot, _) = frame_snapshot(world, plan, layers);
     flush_atlas(&frame, snapshot, meshes)
 }
 
@@ -161,7 +207,12 @@ fn a_material_draw_fills_its_run_with_the_programs_colour() {
 
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
 
-    assert!(atlas.is([0, 0, 4, 3], RED), "the run");
+    assert!(
+        atlas.is([0, 0, 4, 3], RED),
+        "the run {:?}, failures {:?}",
+        atlas.texels,
+        atlas.outcome.report.failures
+    );
     assert!(atlas.is([4, 0, 4, 8], ZERO), "right of the run");
     assert!(atlas.is([0, 3, 8, 5], ZERO), "above the run");
     assert!(
@@ -267,6 +318,80 @@ fn a_run_that_covers_the_whole_screen_is_drawn_whole() {
 }
 
 #[test]
+fn fresh_non_overlapping_runs_share_one_scratch_pass() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let green = flat(&mut world, [0.0, 1.0, 0.0, 1.0]);
+    let materials = [material(&world, red), material(&world, green)];
+    let draws = [0.0, 2.0, 4.0, 6.0]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(number, x)| {
+            [
+                quad(Some(materials[number % 2]), None, [x, 0.0, 2.0, 2.0]),
+                quad(None, None, [0.0, 0.0, 1.0, 1.0]),
+            ]
+        })
+        .collect();
+    let (plan, layers) = plan(draws);
+    assert_eq!(layers.runs.len(), 4);
+    let (frame, snapshot, _) = frame_snapshot(&mut world, &plan, &layers);
+    let mut ready = available(&snapshot, 1, &[]);
+    for mesh in frame.meshes() {
+        ready.meshes.insert(mesh);
+        ready.sub_meshes.insert(mesh, vec![6]);
+    }
+    let adapted = adapt_snapshot(
+        FrameWork {
+            snapshot: &snapshot,
+            ui: Some(&frame),
+            batch: crate::offscreen::UiBatch::Whole,
+        },
+        &ready,
+        &Settings::default(),
+        false,
+        None,
+    );
+    assert!(adapted.ui_error.is_none(), "{:?}", adapted.ui_error);
+    let atlas_target = ids::render_texture(atlas_id());
+    let scratch_target = ids::render_texture(scratch_id());
+    let records = &adapted.frame.records;
+    let copies = records.iter().filter_map(|record| match record {
+        Record::CopyTextureRegion { source, target, .. } => Some((*source, *target)),
+        _ => None,
+    });
+    let expected_copies = [(atlas_target, scratch_target); 4]
+        .into_iter()
+        .chain([(scratch_target, atlas_target); 4]);
+    assert!(
+        copies.eq(expected_copies),
+        "all four runs load and store in one batch"
+    );
+    assert_eq!(
+        adapted.report.built_by_kind["SetRenderTarget"], 2,
+        "one atlas bind and one shared scratch bind"
+    );
+    let clears: Vec<_> = records
+        .iter()
+        .filter(|record| matches!(record, Record::Clear { .. }))
+        .map(Record::target)
+        .collect();
+    assert_eq!(clears, [Some(atlas_target)], "clear only the atlas, once");
+
+    let atlas = flush_atlas(&frame, snapshot, &stored([]));
+    for (number, run) in layers.runs.iter().enumerate() {
+        let expected = if number % 2 == 0 { RED } else { GREEN };
+        assert!(
+            atlas.is(run.atlas, expected),
+            "run {number} at {:?}, pixels {:?}, failures {:?}",
+            run.atlas,
+            atlas.texels,
+            atlas.outcome.report.failures
+        );
+    }
+}
+
+#[test]
 fn a_span_per_material_draws_each_with_its_own_shader_state() {
     let mut world = world();
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
@@ -285,6 +410,25 @@ fn a_span_per_material_draws_each_with_its_own_shader_state() {
 }
 
 #[test]
+fn a_later_overlapping_run_starts_with_transparent_scratch_pixels() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let green = flat(&mut world, [0.0, 1.0, 0.0, 1.0]);
+    let mut partial = quad(Some(material(&world, green)), None, [0., 0., 8., 8.]);
+    partial.triangle_uv = Some([[0., 0.], [1., 0.], [1., 1.]]);
+    let (plan, layers) = plan(vec![
+        quad(Some(material(&world, red)), None, [0., 0., 8., 8.]),
+        quad(None, None, [0., 0., 1., 1.]),
+        partial,
+    ]);
+    assert_eq!(layers.runs.len(), 2);
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    let second = layers.runs[1].atlas;
+    assert_eq!(atlas.at(second[0] + 1, second[1] + 1), GREEN);
+    assert_eq!(atlas.at(second[0] + 1, second[1] + 6), ZERO);
+}
+
+#[test]
 fn a_run_lands_in_its_atlas_rectangle_and_not_where_it_sits_on_screen() {
     let mut world = world();
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
@@ -300,29 +444,34 @@ fn a_run_lands_in_its_atlas_rectangle_and_not_where_it_sits_on_screen() {
 
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
 
-    assert!(atlas.is([0, 0, 3, 3], RED), "the first run");
+    assert!(
+        atlas.is([0, 0, 3, 3], RED),
+        "the first run: {:?}; failures {:?}",
+        atlas.texels,
+        atlas.outcome.report.failures
+    );
     assert!(atlas.is([3, 0, 2, 2], GREEN), "the second run");
     assert!(atlas.is([5, 0, 3, 8], ZERO));
 }
 
 #[test]
-fn the_ui_frame_runs_after_the_games_own_work_and_leaves_it_alone() {
+fn overlay_ui_runs_after_the_games_own_work_and_preserves_host_ordinals() {
     let (mut world, _drawn) = scene();
     identity_view(&mut world);
     let blue = flat(&mut world, [0.0, 0.0, 1.0, 1.0]);
-    draw_mesh(&mut world, (MESH, Mat4::IDENTITY), blue, (0, -1));
+    draw_mesh(&mut world, MESH, Mat4::IDENTITY, blue, 0, -1);
     let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
     let (plan, layers) = plan(vec![quad(
         Some(material(&world, red)),
         None,
         [0., 0., 8., 8.],
     )]);
-    let (frame, snapshot, own) = joined(&mut world, &plan, &layers);
+    let (frame, snapshot, own) = frame_snapshot(&mut world, &plan, &layers);
     assert!(own > 0, "the game recorded work of its own");
-    assert!(
-        matches!(&snapshot.work[own], OffscreenWork::SetRenderTarget { color, .. }
-            if *color == [TargetRef::Render(atlas_id())]),
-        "the UI frame starts by binding the atlas, after the game's records"
+    assert_eq!(
+        snapshot.work.len(),
+        own,
+        "UI work does not splice the snapshot"
     );
 
     let atlas = flush_atlas(&frame, snapshot, &stored([(MESH, left_half())]));
@@ -350,21 +499,17 @@ fn a_draws_image_is_the_main_texture_of_its_span() {
         ),
         quad(Some(used), None, [4., 0., 2., 2.]),
     ]);
-    let frame = UiFrame::new(&plan, &layers).unwrap();
-    let mut joined = snapshot(&mut world);
-    frame.join(&mut joined);
-
-    let blocks: Vec<_> = joined
-        .work
-        .iter()
+    let frame = UiFrame::new(&plan, &layers, [SIDE, SIDE]).unwrap();
+    let blocks: Vec<_> = frame
+        .work()
         .filter_map(|work| match work {
-            OffscreenWork::DrawMesh { block, .. } => Some(block.as_ref().map(|block| {
+            OffscreenWork::DrawMesh { block, .. } => Some(
                 block
-                    .textures
                     .iter()
+                    .flat_map(|block| &block.textures)
                     .map(|(name, slot)| (name.clone(), slot.texture.clone()))
-                    .collect::<Vec<_>>()
-            })),
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         })
         .collect();
@@ -372,12 +517,9 @@ fn a_draws_image_is_the_main_texture_of_its_span() {
     assert_eq!(
         blocks,
         [
-            Some(vec![("_MainTex".to_owned(), TextureRef::Asset(identity))]),
-            Some(vec![(
-                "_MainTex".to_owned(),
-                TextureRef::Asset(identity + 1)
-            )]),
-            None,
+            vec![("_MainTex".to_owned(), TextureRef::Asset(identity))],
+            vec![("_MainTex".to_owned(), TextureRef::Asset(identity + 1))],
+            vec![],
         ]
     );
 }
@@ -388,6 +530,7 @@ fn square(half: f32) -> std::sync::Arc<UiGeometry> {
     let vertices = corners
         .map(|[x, y]| UiVertex {
             position: [x, y, 0.],
+            normal: [0.; 3],
             uv: [0., 0.],
             color: [1.; 4],
             extra_uv: UiExtraUv::default(),
@@ -396,7 +539,11 @@ fn square(half: f32) -> std::sync::Arc<UiGeometry> {
     std::sync::Arc::new(UiGeometry::new(vertices, vec![0, 1, 2, 2, 3, 0]).unwrap())
 }
 
-fn ui_element(world: &mut World, parent: ObjectHandle, parts: Vec<ComponentDesc>) {
+pub(in crate::offscreen::tests) fn ui_element(
+    world: &mut World,
+    parent: ObjectHandle,
+    parts: Vec<ComponentDesc>,
+) {
     let object = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(
@@ -533,63 +680,41 @@ fn a_shader_that_cannot_load_leaves_the_run_empty_and_counts_it() {
     );
 }
 
-/// The six components a canvas mesh carries beyond `u` and `v`, in the order `UiExtraUv::to_array`
-/// has them, and the corners (bottom left, bottom right, top right, top left) at which each one is
-/// 1. The others are 0.
-const HIGH_AT: [&[usize]; 6] = [&[0], &[1], &[2], &[3], &[0, 1], &[2, 3]];
-
-/// The draw of a full-screen quad whose corner `c` carries the component values `HIGH_AT` gives.
-fn texcoord_quad(material: UiMaterial) -> UiDraw {
-    let mut draw = quad(Some(material), None, [0., 0., 8., 8.]);
-    draw.extra_uv = std::array::from_fn(|corner| {
-        UiExtraUv::from_array(std::array::from_fn(|component| {
-            f32::from(u8::from(HIGH_AT[component].contains(&corner)))
-        }))
-    });
-    draw
+pub(crate) fn set_ui_queue(world: &mut World, id: MaterialId) {
+    world
+        .edit_material(id, MaterialEdit::RenderQueue(3000))
+        .unwrap();
 }
 
-/// The atlas texel at the middle of the run's corner `corner`: the pixel nearest that corner.
-fn corner_texel(atlas: &Atlas, corner: usize) -> [u8; 4] {
-    let last = SIDE - 1;
-    let [column, row] = [[0, 0], [last, 0], [last, last], [0, last]][corner];
-    atlas.at(column, row)
+fn camera_list(world: &mut World, camera: ComponentHandle) -> u64 {
+    world
+        .record_offscreen(OffscreenWork::Cull {
+            id: 1,
+            camera,
+            culling_mask: 1,
+            planes: vec![],
+            options: 0,
+        })
+        .unwrap();
+    world
+        .create_renderer_list(RendererListDesc::Draw {
+            cull: 1,
+            pass_tags: vec!["Alpha".into()],
+            queue_min: 2501,
+            queue_max: 5000,
+            layer_mask: u32::MAX,
+            rendering_layer_mask: u32::MAX,
+            sorting: 0,
+            per_object: 0,
+            override_material: None,
+            override_pass: 0,
+        })
+        .unwrap()
 }
 
-/// Draws the quad of `texcoord_quad` with the shader of `file` and checks the three components
-/// it writes, `first..first + 3` of `HIGH_AT`, at every corner: a texel near a corner is near that
-/// corner's value, so a component is high where it is 1 and low where it is 0.
-fn check_texcoords(file: &str, first: usize) {
-    let mut world = world();
-    let program = super::material(&mut world, file, [1.0; 4], [0.0; 4]);
-    let (plan, layers) = plan(vec![texcoord_quad(material(&world, program))]);
-    let atlas = draw(&mut world, &plan, &layers, &stored([]));
-    assert!(
-        atlas.outcome.report.failures.is_empty(),
-        "{:?}",
-        atlas.outcome.report.failures
-    );
-    for corner in 0..4 {
-        let texel = corner_texel(&atlas, corner);
-        for channel in 0..3 {
-            let high = HIGH_AT[first + channel].contains(&corner);
-            let value = texel[channel];
-            assert!(
-                if high { value > 200 } else { value < 100 },
-                "{file} component {} at corner {corner} is {value}, expected {}",
-                first + channel,
-                if high { "high" } else { "low" }
-            );
-        }
-    }
-}
-
-#[test]
-fn a_draw_gives_the_first_set_its_third_and_fourth_components_and_the_second_set_per_corner() {
-    check_texcoords("texcoords_first", 0);
-}
-
-#[test]
-fn a_draw_gives_the_second_set_all_four_components_per_corner() {
-    check_texcoords("texcoords_second", 3);
+pub(crate) fn draw_camera_list(world: &mut World, camera: ComponentHandle) {
+    let list = camera_list(world, camera);
+    world
+        .record_offscreen(OffscreenWork::DrawRendererList { list })
+        .unwrap();
 }

@@ -22,9 +22,6 @@ const SLICE_SLACK_TEXELS: f32 = 32.0;
 
 #[derive(Clone, Debug, PartialEq)]
 struct RefreshKey {
-    splits: [f32; 4],
-    near: f32,
-    blend: f32,
     camera_splits: bool,
     no_receivers: bool,
     size: [u32; 2],
@@ -81,13 +78,17 @@ impl RefreshCache {
         settings: DirectionalShadowSettings,
     ) {
         let state = &mut self.states[index];
-        let (Some(rendered), Some(matrix)) = (&self.slices[index], state.matrix()) else {
+        let Some(matrix) = state.matrix() else {
             return;
         };
-        if !cascades
-            .slice_hull(index, matrix, settings)
-            .is_none_or(|required| rendered.contains(&required))
-        {
+        let required = cascades.slice_hull(index, matrix, settings);
+        if invalidate_uncovered(
+            matrix,
+            cascades.matrices[index],
+            cascades.slices.get(index).and_then(Option::as_ref),
+            required.as_ref(),
+            self.slices[index].as_ref(),
+        ) {
             state.invalidate();
         }
     }
@@ -106,9 +107,6 @@ impl RefreshCache {
             return [false; 4];
         }
         let key = RefreshKey {
-            splits: cascades.splits,
-            near: cascades.near,
-            blend: cascades.blend,
             camera_splits: cascades.camera_splits,
             no_receivers: cascades.no_receivers,
             size,
@@ -127,7 +125,7 @@ impl RefreshCache {
                 matrix: cascades.matrices[index],
                 toward_light: sun,
                 resolution: settings.resolution,
-                generation: gpu.shadow_caster_generation(),
+                generation: gpu.shadow_caster_generation(index),
                 capture: self.capture,
             };
             *refreshed = self.refresh_cascade(gpu, cascades, index, input, settings);
@@ -192,5 +190,202 @@ impl super::ShadowedScene {
     /// Evidence for the maps used by receivers in the last submitted frame.
     pub fn cascade_refresh_states(&self) -> [CascadeRefreshState; 4] {
         self.refresh.borrow().states
+    }
+}
+
+// The retained depth row can tilt, so test all corners of the candidate's near plane.
+fn depth_interval_outside(retained: glam::Mat4, candidate: glam::Mat4) -> bool {
+    let candidate_to_retained = retained * candidate.inverse();
+    let tolerance = 4.0 * f32::EPSILON;
+    (0..4).any(|corner| {
+        let clip = Vec3::new(
+            if corner & 1 == 0 { -1.0 } else { 1.0 },
+            if corner & 2 == 0 { -1.0 } else { 1.0 },
+            0.0,
+        );
+        candidate_to_retained.project_point3(clip).z < -tolerance
+    })
+}
+
+fn clip_square() -> crate::draw::SliceHull {
+    crate::draw::SliceHull::new(
+        &[
+            Vec3::new(-1.0, -1.0, 0.0),
+            Vec3::new(1.0, -1.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(-1.0, 1.0, 0.0),
+        ],
+        glam::Mat4::IDENTITY,
+        0.0,
+    )
+}
+
+fn invalidate_uncovered(
+    matrix: glam::Mat4,
+    candidate: glam::Mat4,
+    corners: Option<&[Vec3; 8]>,
+    required: Option<&crate::draw::SliceHull>,
+    rendered: Option<&crate::draw::SliceHull>,
+) -> bool {
+    let Some(required) = required else {
+        return false;
+    };
+    let depth_outside = corners.is_some_and(|corners| {
+        corners.iter().any(|corner| {
+            let depth = matrix.project_point3(*corner).z;
+            !(0.0..=1.0).contains(&depth)
+        })
+    }) || depth_interval_outside(matrix, candidate);
+    depth_outside
+        || rendered.map_or_else(
+            || !clip_square().contains(required),
+            |rendered| !rendered.contains(required),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(size: [u32; 2], layers: usize) -> RefreshKey {
+        RefreshKey {
+            camera_splits: true,
+            no_receivers: false,
+            size,
+            layers,
+        }
+    }
+
+    fn hull(low: f32, high: f32) -> crate::draw::SliceHull {
+        crate::draw::SliceHull::new(
+            &[
+                Vec3::new(low, low, 0.0),
+                Vec3::new(high, low, 0.0),
+                Vec3::new(high, high, 0.0),
+                Vec3::new(low, high, 0.0),
+            ],
+            glam::Mat4::IDENTITY,
+            0.0,
+        )
+    }
+
+    #[test]
+    fn retained_slice_stays_when_new_split_is_inside_xy_and_depth() {
+        let corners = corners(-0.8, 0.8, 0.2, 0.9);
+        assert!(!invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-0.8, 0.8)),
+            Some(&hull(-0.9, 0.9)),
+        ));
+    }
+
+    #[test]
+    fn retained_slice_invalidates_when_new_split_leaves_xy() {
+        let corners = corners(-1.1, -0.9, 0.2, 0.9);
+        assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-1.1, -0.9)),
+            Some(&hull(-0.8, 0.8)),
+        ));
+    }
+
+    #[test]
+    fn retained_slice_invalidates_when_new_split_leaves_depth() {
+        let corners = corners(-0.8, 0.8, 0.2, 1.1);
+        assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-0.8, 0.8)),
+            Some(&hull(-0.9, 0.9)),
+        ));
+    }
+
+    #[test]
+    fn unculled_map_uses_clip_square_for_required_hull() {
+        let corners = corners(-0.8, 0.8, 0.2, 0.9);
+        assert!(!invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(-0.8, 0.8)),
+            None,
+        ));
+        assert!(invalidate_uncovered(
+            glam::Mat4::IDENTITY,
+            glam::Mat4::IDENTITY,
+            Some(&corners),
+            Some(&hull(1.1, 1.3)),
+            None,
+        ));
+    }
+
+    #[test]
+    fn depth_interval_allows_xy_snap_and_rejects_near_plane_motion() {
+        let direction = Vec3::new(0.3, -0.8, 0.5).normalize();
+        let light_rotation = glam::Quat::from_rotation_arc(Vec3::Z, direction);
+        let projection = glam::Mat4::from_scale(Vec3::new(1.0 / 250.0, 1.0 / 250.0, 1.0 / 1500.0));
+        let retained = projection * glam::Mat4::from_quat(light_rotation);
+        let mut retained = retained;
+        retained.w_axis.z = 0.5;
+        let mut snapped = retained;
+        snapped.w_axis.x += 8.0 / 2048.0;
+        snapped.w_axis.y -= 8.0 / 2048.0;
+        assert!(!depth_interval_outside(retained, snapped));
+
+        let mut nearer = retained;
+        nearer.z_axis.z *= 1.01;
+        nearer.w_axis.z += 0.01;
+        assert!(depth_interval_outside(retained, nearer));
+    }
+
+    #[test]
+    fn retained_depth_interval_contains_candidate_depth_range() {
+        let retained = glam::Mat4::IDENTITY;
+        let mut inside = glam::Mat4::IDENTITY;
+        inside.z_axis.z = 2.0;
+        inside.w_axis.z = -0.5;
+        assert!(!depth_interval_outside(retained, inside));
+        assert!(!depth_interval_outside(retained, retained));
+
+        let mut past_near = glam::Mat4::IDENTITY;
+        past_near.w_axis.z = 0.1;
+        assert!(depth_interval_outside(retained, past_near));
+
+        let mut past_far = glam::Mat4::IDENTITY;
+        past_far.w_axis.z = -0.1;
+        assert!(!depth_interval_outside(retained, past_far));
+
+        // A light turned within the threshold tilts the retained depth row: the
+        // candidate's axis spans 0.25..0.75 in both, but its corners reach +-tilt.
+        let mut tilted = glam::Mat4::IDENTITY;
+        tilted.x_axis.z = 0.2;
+        assert!(!depth_interval_outside(tilted, inside));
+        tilted.x_axis.z = 0.3;
+        assert!(depth_interval_outside(tilted, inside));
+    }
+
+    #[test]
+    fn map_layout_changes_remain_refresh_key_changes() {
+        let retained = key([1024, 1024], 4);
+        assert_ne!(retained, key([2048, 1024], 4));
+        assert_ne!(retained, key([1024, 1024], 3));
+    }
+
+    fn corners(low: f32, high: f32, near: f32, far: f32) -> [Vec3; 8] {
+        [
+            Vec3::new(low, low, near),
+            Vec3::new(high, low, near),
+            Vec3::new(high, high, near),
+            Vec3::new(low, high, near),
+            Vec3::new(low, low, far),
+            Vec3::new(high, low, far),
+            Vec3::new(high, high, far),
+            Vec3::new(low, high, far),
+        ]
     }
 }

@@ -82,10 +82,7 @@ fn gpu_selected_level_owns_its_billboard_policy() {
         geometry: SceneGeometry::new(
             vec![mesh],
             vec![SceneObject::new(
-                SceneTransform {
-                    rotation: turned_away(),
-                    ..identity()
-                },
+                SceneTransform::from_rotation_scale([0; 3], turned_away(), 1_000_000).unwrap(),
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )],

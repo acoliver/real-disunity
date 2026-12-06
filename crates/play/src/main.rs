@@ -11,6 +11,7 @@ use worldrunner_play::Game;
 use worldrunner_play::PlayerLaunch;
 use worldrunner_play::PlayerWindow;
 use worldrunner_play::ScheduledKey;
+use worldrunner_play::ScheduledPointer;
 use worldrunner_play::StandInLook;
 use worldrunner_play::SuppliedGlobal;
 use worldrunner_play::TargetRead;
@@ -21,6 +22,7 @@ use worldrunner_play::play_player_windowless;
 use worldrunner_play::prepare;
 use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
+use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
 /// The window a player opens in when `--size` is not given.
 const WINDOW_SIZE: [u32; 2] = [1920, 1080];
@@ -42,6 +44,7 @@ struct Arguments {
     frames: Option<u64>,
     fixed_dt: Option<Duration>,
     keys: Vec<ScheduledKey>,
+    pointer_events: Vec<ScheduledPointer>,
     captures: Vec<(u64, PathBuf)>,
     /// The frames of a windowless player run whose image is written, and the files.
     screens: Vec<(u64, PathBuf)>,
@@ -85,6 +88,45 @@ fn key(text: &str) -> Result<ScheduledKey, String> {
         frame: number(frame, "--key frame")?,
         code,
         pressed,
+    })
+}
+
+fn click(frame: u64, x: f64, y: f64) -> Result<[ScheduledPointer; 3], String> {
+    if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 {
+        return Err("--click coordinates must be finite nonnegative client pixels".into());
+    }
+    let release = frame
+        .checked_add(1)
+        .ok_or("--click frame is out of range")?;
+    Ok([
+        ScheduledPointer {
+            frame,
+            event: PointerEvent::Moved([x, y]),
+        },
+        ScheduledPointer {
+            frame,
+            event: PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: true,
+            },
+        },
+        ScheduledPointer {
+            frame: release,
+            event: PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: false,
+            },
+        },
+    ])
+}
+
+fn wheel(frame: u64, dx: f64, dy: f64) -> Result<ScheduledPointer, String> {
+    if !dx.is_finite() || !dy.is_finite() {
+        return Err("--wheel deltas must be finite line units".into());
+    }
+    Ok(ScheduledPointer {
+        frame,
+        event: PointerEvent::Wheel(worldrunner_world_simulation::PointerWheel::Lines([dx, dy])),
     })
 }
 
@@ -163,6 +205,28 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     while let Some(arg) = args.next() {
         if arg == "--report-each-frame" {
             arguments.report_each_frame = true;
+        } else if arg == "--click" {
+            let frame = number(
+                &args.next().ok_or("--click needs FRAME X Y")?,
+                "--click frame",
+            )?;
+            let x = number(&args.next().ok_or("--click needs FRAME X Y")?, "--click X")?;
+            let y = number(&args.next().ok_or("--click needs FRAME X Y")?, "--click Y")?;
+            arguments.pointer_events.extend(click(frame, x, y)?);
+        } else if arg == "--wheel" {
+            let frame = number(
+                &args.next().ok_or("--wheel needs FRAME DX DY")?,
+                "--wheel frame",
+            )?;
+            let dx = number(
+                &args.next().ok_or("--wheel needs FRAME DX DY")?,
+                "--wheel DX",
+            )?;
+            let dy = number(
+                &args.next().ok_or("--wheel needs FRAME DX DY")?,
+                "--wheel DY",
+            )?;
+            arguments.pointer_events.push(wheel(frame, dx, dy)?);
         } else if arg.starts_with("--") {
             let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
             option(&mut arguments, &arg, &value)?;
@@ -195,6 +259,7 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
         && !reading
         && (arguments.size.is_some()
             || !arguments.keys.is_empty()
+            || !arguments.pointer_events.is_empty()
             || !arguments.captures.is_empty());
     // The window opens at `--size`, else at `WINDOW_SIZE`; a windowless run that writes the
     // screen has the same size, which the player reads as its own screen.
@@ -220,6 +285,7 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
         capture_frames: BTreeSet::new(),
         capture_files: requested.to_vec(),
         keys: arguments.keys.clone(),
+        pointer_events: arguments.pointer_events.clone(),
     };
     if screens {
         let window = window(
@@ -255,6 +321,7 @@ fn play_game(
         capture_frames: BTreeSet::new(),
         capture_files: arguments.captures,
         keys: arguments.keys,
+        pointer_events: arguments.pointer_events,
     };
     play_game_window(prepared, &window)
         .map(drop)
@@ -269,9 +336,12 @@ fn check_screens(arguments: &Arguments) -> Result<(), String> {
     if arguments.player.is_none() {
         return Err("--screen applies only to --player".into());
     }
-    if !arguments.keys.is_empty() || !arguments.captures.is_empty() {
+    if !arguments.keys.is_empty()
+        || !arguments.pointer_events.is_empty()
+        || !arguments.captures.is_empty()
+    {
         return Err(
-            "--screen writes from a windowless run, which takes no --key or --capture".into(),
+            "--screen writes from a windowless run, which takes no --key, --click, --wheel or --capture".into(),
         );
     }
     Ok(())
@@ -302,10 +372,13 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
     if arguments.player.is_none() {
         return Err("--read-target applies only to --player".into());
     }
-    if !arguments.keys.is_empty() || !arguments.captures.is_empty() || !arguments.screens.is_empty()
+    if !arguments.keys.is_empty()
+        || !arguments.pointer_events.is_empty()
+        || !arguments.captures.is_empty()
+        || !arguments.screens.is_empty()
     {
         return Err(
-            "--read-target reads from a headless run, which takes no --screen, --key or --capture"
+            "--read-target reads from a headless run, which takes no --screen, --key, --click, --wheel or --capture"
                 .into(),
         );
     }
@@ -317,6 +390,7 @@ fn play(arguments: Arguments) -> Result<(), String> {
     check_screens(&arguments)?;
     check_reads(&arguments)?;
     check_globals(&arguments)?;
+    check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {
         return player(&data, &arguments);
     }
@@ -329,6 +403,32 @@ fn play(arguments: Arguments) -> Result<(), String> {
         [960, 540],
         arguments,
     )
+}
+
+fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
+    if let Some(frames) = arguments.frames
+        && let Some(event) = arguments
+            .pointer_events
+            .iter()
+            .find(|event| event.frame >= frames)
+    {
+        return Err(format!(
+            "pointer event at frame {} is outside --frames {frames}",
+            event.frame
+        ));
+    }
+    let size = arguments.size.unwrap_or(WINDOW_SIZE);
+    for event in &arguments.pointer_events {
+        if let PointerEvent::Moved([x, y]) = event.event
+            && (x >= f64::from(size[0]) || y >= f64::from(size[1]))
+        {
+            return Err(format!(
+                "pointer position ({x},{y}) is outside the {}x{} client",
+                size[0], size[1]
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `play shader-census <player data directory>`: loads every shader of the player through the
@@ -402,6 +502,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::parse;
+    use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
     fn parsed(args: &[&str]) -> Result<super::Arguments, String> {
         parse(args.iter().map(|arg| (*arg).to_owned()))
@@ -634,6 +735,54 @@ mod tests {
         super::check_screens(&parsed(args).expect("parses"))
     }
 
+    #[test]
+    fn click_expands_to_a_move_press_and_next_frame_release() {
+        let arguments = parsed(&["--click", "4", "23", "17", "--frames", "6"]).unwrap();
+        assert_eq!(arguments.pointer_events.len(), 3);
+        assert_eq!(arguments.pointer_events[0].frame, 4);
+        assert_eq!(
+            arguments.pointer_events[0].event,
+            PointerEvent::Moved([23., 17.])
+        );
+        assert_eq!(
+            arguments.pointer_events[1].event,
+            PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: true
+            }
+        );
+        assert_eq!(arguments.pointer_events[2].frame, 5);
+        assert_eq!(
+            arguments.pointer_events[2].event,
+            PointerEvent::Button {
+                button: PointerButton::Left,
+                pressed: false
+            }
+        );
+        assert!(super::check_pointer_scripts(&arguments).is_ok());
+    }
+
+    #[test]
+    fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
+        for args in [
+            &["--click", "0", "-1", "2"][..],
+            &["--click", "0", "NaN", "2"][..],
+            &["--wheel", "0", "Infinity", "1"][..],
+            &["--click", "2", "1", "1", "--frames", "3"][..],
+            &["--wheel", "0", "1", "1", "--read-target", "0:0:x.png"][..],
+            &["--click", "0", "1", "1", "--screen", "0:x.png"][..],
+        ] {
+            assert!(
+                parsed(args).is_err() || {
+                    let options = parsed(args).unwrap();
+                    super::check_pointer_scripts(&options).is_err()
+                        || super::check_screens(&options).is_err()
+                        || super::check_reads(&options).is_err()
+                },
+                "{args:?}"
+            );
+        }
+    }
     #[test]
     fn a_screen_belongs_to_a_windowless_player_run() {
         let screen = ["--player", "Game_Data", "--screen", "0:a.png"];

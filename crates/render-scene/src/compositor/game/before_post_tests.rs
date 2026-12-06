@@ -8,7 +8,7 @@ use super::{
 use crate::compositor::forward_order::forward_order;
 use std::sync::Arc;
 use wgpu::CompareFunction;
-use worldrunner_render_post::{FeatureDeclaration, FrameError, validate_frame};
+use worldrunner_render_post::{FeatureDeclaration, FrameError, PlanningViews, validate_frame};
 
 const BEFORE_POST: GamePlace = GamePlace::BeforePost;
 const SCENE_DEPTH: ResourceRef = ResourceRef::new("scene depth");
@@ -40,7 +40,8 @@ fn particles() -> GamePassSpec {
 fn a_pass_before_post_draws_over_every_colour_writer_and_tests_and_samples_the_depth() {
     let targets = ordinary_targets();
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0)), screen_space()];
-    let mut views = Vec::new();
+    let mut ordered = Vec::new();
+    let mut views = PlanningViews::new(&mut ordered);
     let reflections =
         GamePassSpec::new(GamePlace::AfterTransparent, 0).writing([ColorOutput::Frame]);
     let declared = [
@@ -109,7 +110,11 @@ fn a_pass_before_post_draws_over_every_colour_writer_and_tests_and_samples_the_d
 fn a_frame_without_opaque_has_no_place_before_post() {
     let mut passes = vec![prepass()];
     assert_eq!(
-        ordinary_targets().plan_pass(&particles(), &mut passes, &mut Vec::new()),
+        ordinary_targets().plan_pass(
+            &particles(),
+            &mut passes,
+            &mut PlanningViews::new(&mut Vec::new())
+        ),
         Err(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))
     );
     assert_eq!(passes.len(), 1, "nothing was planned");
@@ -120,7 +125,11 @@ fn the_depth_prefix_feature_cannot_plan_before_post() {
     let targets = GameTargets::for_depth_prefix(Arc::new(TargetStore::default()));
     let mut passes = vec![prepass(), opaque(AttachmentLoad::Load)];
     assert!(matches!(
-        targets.plan_pass(&particles(), &mut passes, &mut Vec::new()),
+        targets.plan_pass(
+            &particles(),
+            &mut passes,
+            &mut PlanningViews::new(&mut Vec::new())
+        ),
         Err(FrameError::UnsupportedEffect(_))
     ));
     assert_eq!(passes.len(), 2, "nothing was planned");
@@ -135,7 +144,11 @@ fn a_pass_that_writes_the_frame_depth_cannot_sample_it() {
         .sampling_frame([SCENE_DEPTH]);
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
     assert_eq!(
-        targets.plan_pass(&writer, &mut passes, &mut Vec::new()),
+        targets.plan_pass(
+            &writer,
+            &mut passes,
+            &mut PlanningViews::new(&mut Vec::new())
+        ),
         Err(FrameError::AttachmentHazard(SCENE_DEPTH))
     );
     assert_eq!(passes.len(), 1, "nothing was planned");
@@ -145,7 +158,11 @@ fn a_pass_that_writes_the_frame_depth_cannot_sample_it() {
         ..writer
     };
     let planned = targets
-        .plan_pass(&tester, &mut passes, &mut Vec::new())
+        .plan_pass(
+            &tester,
+            &mut passes,
+            &mut PlanningViews::new(&mut Vec::new()),
+        )
         .unwrap();
     assert_eq!(
         planned.reads,
@@ -162,7 +179,11 @@ fn only_a_pass_planned_to_sample_the_depth_reads_it() {
         .writing([ColorOutput::Frame])
         .with_depth(DepthAccess::ReadOnly);
     let planned = targets
-        .plan_pass(&tester, &mut passes, &mut Vec::new())
+        .plan_pass(
+            &tester,
+            &mut passes,
+            &mut PlanningViews::new(&mut Vec::new()),
+        )
         .unwrap();
     assert!(planned.reads.is_empty());
     assert!(passes[1].depth.as_ref().unwrap().read_only);

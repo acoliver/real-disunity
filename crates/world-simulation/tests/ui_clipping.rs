@@ -17,6 +17,7 @@ const VIEWPORT: [u32; 2] = [800, 600];
 fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
     UiVertex {
         position: [x, y, 0.],
+        normal: [0.; 3],
         uv: [u, v],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),
@@ -86,7 +87,12 @@ fn draw(world: &mut World, object: ObjectHandle, renderer: CanvasRenderer) {
 }
 
 fn graphics(world: &World) -> Vec<UiGraphic> {
-    let layout = world.ui_layout(UVec2::from(VIEWPORT)).unwrap();
+    let layout = world
+        .ui_layout(
+            UVec2::from(VIEWPORT),
+            &worldrunner_world_simulation::ui::UiLayoutRules::default(),
+        )
+        .unwrap();
     extract_graphics(world, &layout).unwrap()
 }
 

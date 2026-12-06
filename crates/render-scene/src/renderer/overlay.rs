@@ -1,5 +1,18 @@
 use crate::shader::rewrite::ShaderRewrite;
 
+#[derive(Clone, Copy)]
+enum OverlayVariant<'a> {
+    Ordinary {
+        material: &'a wgpu::BindGroupLayout,
+        depth: bool,
+    },
+    Blur {
+        material: &'a wgpu::BindGroupLayout,
+        source: &'a wgpu::BindGroupLayout,
+    },
+    Stream(&'a wgpu::BindGroupLayout),
+}
+
 pub(crate) fn build(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -7,25 +20,81 @@ pub(crate) fn build(
     material: &wgpu::BindGroupLayout,
     depth: bool,
 ) -> wgpu::RenderPipeline {
-    let depth_layout = depth.then(|| depth_layout(device));
-    let module = super::scene_shader(device, "native UI overlay", &source(depth));
+    build_overlay(
+        device,
+        format,
+        size,
+        OverlayVariant::Ordinary { material, depth },
+    )
+}
+
+pub(crate) fn build_blur(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    material: &wgpu::BindGroupLayout,
+    blur: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    build_overlay(
+        device,
+        format,
+        size,
+        OverlayVariant::Blur {
+            material,
+            source: blur,
+        },
+    )
+}
+
+pub(crate) fn build_stream(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    planes: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    build_overlay(device, format, size, OverlayVariant::Stream(planes))
+}
+
+fn build_overlay(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    variant: OverlayVariant<'_>,
+) -> wgpu::RenderPipeline {
+    let (material, extra, tested, shader, fragment) = match variant {
+        OverlayVariant::Ordinary { material, depth } => {
+            (Some(material), None, depth, source(depth), "fs_ui_overlay")
+        }
+        OverlayVariant::Blur { material, source } => (
+            Some(material),
+            Some(source),
+            false,
+            blur_source(),
+            "fs_ui_blur",
+        ),
+        OverlayVariant::Stream(planes) => {
+            (None, Some(planes), false, stream_source(), "fs_ui_stream")
+        }
+    };
+    let depth_layout = tested.then(|| depth_layout(device));
+    let module = super::scene_shader(device, "native UI overlay", &shader);
     let distance_layout = crate::dynamic::distance::layout(device);
+    let mut groups = vec![depth_layout.as_ref(), material, Some(&distance_layout)];
+    if let Some(extra) = extra {
+        groups.push(Some(extra));
+    }
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("native UI overlay"),
-        bind_group_layouts: &[
-            depth_layout.as_ref(),
-            Some(material),
-            Some(&distance_layout),
-        ],
+        bind_group_layouts: &groups,
         immediate_size: 0,
     });
     let vertices = crate::geometry::vertex_attributes();
-    let instances = crate::geometry::instance_attributes();
+    let instances = crate::geometry::draw_instance_attributes();
     let buffers = super::vertex_buffers(&vertices, &instances);
     let tint = [wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Float32x4,
         offset: 0,
-        shader_location: 9,
+        shader_location: crate::geometry::UNLIT_TINT_LOCATION,
     }];
     let buffers = super::unlit::alpha_buffers(&buffers, &tint);
     let corners = [wgpu::VertexAttribute {
@@ -43,7 +112,7 @@ pub(crate) fn build(
             attributes: &corners,
         }),
     ];
-    pipeline(device, &module, &layout, &buffers, format, size)
+    pipeline(device, &module, &layout, &buffers, format, size, fragment)
 }
 fn pipeline(
     device: &wgpu::Device,
@@ -52,26 +121,39 @@ fn pipeline(
     buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
     format: wgpu::TextureFormat,
     size: [u32; 2],
+    fragment: &str,
 ) -> wgpu::RenderPipeline {
+    let constants = [
+        ("UI_WIDTH", f64::from(size[0])),
+        ("UI_HEIGHT", f64::from(size[1])),
+    ];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("native UI overlay"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module,
-            entry_point: Some("vs_ui_overlay"),
+            entry_point: Some(if fragment == "fs_ui_blur" {
+                "vs_ui_blur"
+            } else {
+                "vs_ui_overlay"
+            }),
             buffers,
             compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &[
-                    ("UI_WIDTH", f64::from(size[0])),
-                    ("UI_HEIGHT", f64::from(size[1])),
-                ],
+                constants: &constants,
                 ..Default::default()
             },
         },
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some("fs_ui_overlay"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            entry_point: Some(fragment),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: if fragment == "fs_ui_blur" {
+                    &constants
+                } else {
+                    &[]
+                },
+                ..Default::default()
+            },
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(wgpu::BlendState::ALPHA_BLENDING),
@@ -117,8 +199,29 @@ pub(crate) fn depth_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+const STREAM_FRAGMENT: &str = "// UI_STREAM_FRAGMENT\n";
+
+fn overlay_parts() -> (&'static str, &'static str) {
+    include_str!("../shader/overlay.wgsl")
+        .split_once(STREAM_FRAGMENT)
+        .expect("overlay shader has a stream-only fragment section")
+}
+
+fn blur_source() -> String {
+    format!(
+        "{}\n{}",
+        source(false),
+        include_str!("../shader/overlay_blur.wgsl")
+    )
+}
+
+fn stream_source() -> String {
+    format!("{}\n{}", source(false), overlay_parts().1)
+}
+
 pub(crate) fn source(depth: bool) -> String {
-    let source = include_str!("../shader/overlay.wgsl")
+    let source = overlay_parts()
+        .0
         .anchored(
             "renderer::overlay::source",
             1,

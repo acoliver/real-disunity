@@ -60,6 +60,10 @@ pub enum SerializedError {
     },
     #[error("the avatar is not laid out as the reader understands, at byte {offset}: {reason}")]
     InvalidAvatar { offset: usize, reason: &'static str },
+    #[error("animator parameter {name_hash} is missing from the controller's name table")]
+    MissingAnimatorParameterName { name_hash: i32 },
+    #[error("animator parameter {name_hash} has out-of-range default index {index}")]
+    InvalidAnimatorParameterDefault { name_hash: i32, index: u32 },
     #[error("byte {value} at offset {offset} is not a boolean")]
     InvalidBool { offset: usize, value: u8 },
     #[error("the {what} is {value}, which is not a known value")]

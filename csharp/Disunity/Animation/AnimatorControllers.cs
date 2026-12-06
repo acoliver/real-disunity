@@ -1,16 +1,60 @@
 namespace UnityEngine;
 
-/// <summary>An Animator's controller. The base class has no clips; controllers built from a player's plan list theirs and
-/// have no state machine, since the engine plays no animation.</summary>
+/// <summary>An Animator's controller. Planned controllers carry clips and parameter defaults.
+/// The engine plays no animation and builds no state machines.</summary>
 public class RuntimeAnimatorController : Object
 {
     public virtual AnimationClip[] animationClips => [];
+    internal virtual ParameterTable Parameters => ParameterTable.Empty;
 }
 
-/// <summary>A controller built from a player's plan: the clips it lists, in order, and nothing else.</summary>
-internal sealed class PlannedAnimatorController(AnimationClip[] clips) : RuntimeAnimatorController
+/// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.</summary>
+internal sealed class PlannedAnimatorController(AnimationClip[] clips, AnimatorControllerParameter[] definitions) : RuntimeAnimatorController
 {
     public override AnimationClip[] animationClips => (AnimationClip[])clips.Clone();
+    internal override ParameterTable Parameters { get; } = new(definitions);
+}
+
+internal sealed class ParameterTable
+{
+    internal static readonly ParameterTable Empty = new([]);
+
+    private readonly AnimatorControllerParameter[] _definitions;
+    private readonly Dictionary<int, int> _byHash;
+    private readonly Dictionary<string, int> _byName;
+    private readonly Dictionary<(int FirstSlot, AnimatorControllerParameterType Type, bool ByName), int>? _otherTypes;
+
+    internal ParameterTable(AnimatorControllerParameter[] definitions)
+    {
+        _definitions = definitions;
+        _byHash = new(definitions.Length);
+        _byName = new(definitions.Length, StringComparer.Ordinal);
+        for (int slot = 0; slot < definitions.Length; slot++)
+        {
+            var definition = definitions[slot];
+            int firstHash = _byHash.TryAdd(definition.nameHash, slot) ? slot : _byHash[definition.nameHash];
+            int firstName = _byName.TryAdd(definition.name, slot) ? slot : _byName[definition.name];
+            // The first slot of each type wins, even if a different type has the same name or hash.
+            if (definition.type != definitions[firstHash].type)
+                (_otherTypes ??= new()).TryAdd((firstHash, definition.type, false), slot);
+            if (definition.type != definitions[firstName].type)
+                (_otherTypes ??= new()).TryAdd((firstName, definition.type, true), slot);
+        }
+    }
+
+    internal ReadOnlySpan<AnimatorControllerParameter> Definitions => _definitions;
+
+    internal int FindSlot<TKey>(TKey key, AnimatorControllerParameterType type)
+    {
+        int first = key switch
+        {
+            int hash => _byHash.GetValueOrDefault(hash, -1),
+            string name => _byName.GetValueOrDefault(name, -1),
+            _ => -1,
+        };
+        if (first < 0 || _definitions[first].type == type) return first;
+        return _otherTypes?.GetValueOrDefault((first, type, key is string), -1) ?? -1;
+    }
 }
 
 /// <summary>An original clip and the clip that replaces it, as the older <c>clips</c> property reports them.</summary>
@@ -25,6 +69,7 @@ public class AnimationClipPair
 /// A controller that replaces some clips of another. The overrides are data: the original clips are those
 /// the base controller lists, reading a clip gives its override or else the original, and an override of
 /// null removes it. Clips the base controller does not list are ignored with a warning.
+/// Parameters are inherited from the base controller.
 /// </summary>
 public sealed class AnimatorOverrideController : RuntimeAnimatorController
 {
@@ -82,6 +127,8 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
         foreach (var pair in overrides) this[pair.Key] = pair.Value;
     }
 
+    internal override ParameterTable Parameters => runtimeAnimatorController?.Parameters ?? ParameterTable.Empty;
+
     private AnimationClip[] Originals() => runtimeAnimatorController?.animationClips ?? [];
     private AnimationClip? Replacement(AnimationClip original) => _overrides.GetValueOrDefault(original);
     private AnimationClip Effective(AnimationClip original) => Replacement(original) ?? original;
@@ -93,25 +140,31 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     }
 }
 
-/// <summary>A parameter of an Animator's controller. The engine loads no controllers, so none has parameters.</summary>
+/// <summary>A controller parameter definition, with its name, hash, type and authored default.</summary>
 public class AnimatorControllerParameter
 {
-    private string _name = "";
 
     public AnimatorControllerParameter() { }
 
-    public string name => _name;
-    public int nameHash => Animator.StringToHash(_name);
+    public string name { get; } = "";
+    public int nameHash { get; }
     public AnimatorControllerParameterType type { get; set; }
     public float defaultFloat { get; set; }
     public int defaultInt { get; set; }
     public bool defaultBool { get; set; }
 
-    internal AnimatorControllerParameter(string name) => _name = name;
+    internal AnimatorControllerParameter(string name, int nameHash, AnimatorControllerParameterType type)
+    {
+        this.name = name;
+        this.nameHash = nameHash;
+        this.type = type;
+    }
+
+    internal AnimatorControllerParameter Copy() => (AnimatorControllerParameter)MemberwiseClone();
 
     public override bool Equals(object? o) => o is AnimatorControllerParameter other
-        && other._name == _name && other.type == type && other.defaultFloat.Equals(defaultFloat)
+        && other.name == name && other.nameHash == nameHash && other.type == type && other.defaultFloat.Equals(defaultFloat)
         && other.defaultInt == defaultInt && other.defaultBool == defaultBool;
 
-    public override int GetHashCode() => _name.GetHashCode();
+    public override int GetHashCode() => name.GetHashCode();
 }

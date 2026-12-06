@@ -76,15 +76,28 @@ fn plain(object: i64, controller: PPtr) -> AnimatorSpec {
     }
 }
 
-/// A controller with no layers, parameters or names that lists `clips`.
+/// A controller with four parameters and no layers that lists `clips`.
 fn controller(name: &str, clips: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.string(name).unwrap().align();
     w.u32(0).i32(0).i32(0);
-    for _ in 0..8 {
-        w.i32(0);
+    let entries = [
+        (-1_913_438_663, "Stride", 3, 0),
+        (-700_683_835, "Alert", 4, 1),
+        (-799_744_998, "Pace", 1, 0),
+        (-201_737_511, "Blink", 9, 0),
+    ];
+    w.i32(4);
+    for (hash, _, kind, index) in entries {
+        w.i32(hash).i32(kind).u32(index);
     }
-    w.i32(0);
+    w.i32(0).i32(0).i32(0);
+    w.i32(1).f32(0.625).i32(1).i32(-7);
+    w.i32(2).bytes(&[0, 1]).align().i32(0);
+    w.i32(4);
+    for (hash, name, _, _) in entries {
+        w.i32(hash).string(name).unwrap().align();
+    }
     w.pptrs(clips).unwrap();
     w.i32(0).i32(0).i32(0);
     w.u8(0).align();
@@ -263,8 +276,24 @@ fn an_override_controller_plans_its_base_and_the_clips_it_replaces() {
     );
     assert_eq!(
         base_json,
-        json!({"type": "AnimatorController", "name": "Base", "clips": [walk, idle]})
+        json!({"type": "AnimatorController", "name": "Base", "clips": [walk, idle], "parameters": expected_parameters()})
     );
+}
+
+fn expected_parameters() -> Json {
+    json!([
+        {"name": "Stride", "name_hash": -1_913_438_663, "type": "Int", "default": -7},
+        {"name": "Alert", "name_hash": -700_683_835, "type": "Bool", "default": true},
+        {"name": "Pace", "name_hash": -799_744_998, "type": "Float", "default": 0.625},
+        {"name": "Blink", "name_hash": -201_737_511, "type": "Trigger", "default": false},
+    ])
+}
+
+#[test]
+fn a_controller_plans_its_parameters_in_serialized_order() {
+    let (_dir, plan) = plan();
+    let (_, base) = named(&plan, "AnimatorController", "Base");
+    assert_eq!(base["parameters"], expected_parameters());
 }
 
 #[test]

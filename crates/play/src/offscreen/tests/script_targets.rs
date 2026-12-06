@@ -65,6 +65,7 @@ fn setup(
         projection: glam::Mat4::IDENTITY.to_cols_array(),
         target,
         buffers,
+        bind_targets: true,
     }
 }
 

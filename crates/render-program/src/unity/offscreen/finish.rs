@@ -11,6 +11,7 @@ use worldrunner_render_post::contracts::{
 
 use crate::draw::VertexInput;
 use crate::packet::{PipelineRequest, TargetSignature, VertexLayout, with_pipeline_descriptor};
+use crate::pipeline_key::Key;
 use crate::primitive::Primitive;
 use crate::program::GraphicsProgram;
 use crate::runtime::ProgramRuntime;
@@ -23,11 +24,18 @@ use super::resample::ResampleStep;
 use super::steps::{BufferReads, CameraDraw, Step, push_buffer_use};
 use super::tracker::Tracker;
 
+/// The offscreen pipeline cache keeps a prototype for camera draws to rebind. Fullscreen passes
+/// carry their checked bindings and geometry separately, so they retain just the GPU pipeline.
+pub(super) enum CachedPipeline {
+    Camera(Box<CheckedDraw>),
+    Fullscreen(wgpu::RenderPipeline),
+}
+
 /// The state turning steps into operations needs, borrowed from the offscreen state.
 pub(super) struct Finish<'a> {
     pub(super) runtime: &'a mut ProgramRuntime,
     pub(super) tracker: &'a mut Tracker,
-    pub(super) draws: &'a mut HashMap<blake3::Hash, CheckedDraw>,
+    pub(super) pipelines: &'a mut HashMap<blake3::Hash, CachedPipeline>,
     /// The constants buffers in the registry, one for each chunk of the frame's constants.
     pub(super) constants: Vec<AllocationKey>,
 }
@@ -212,7 +220,7 @@ impl Finish<'_> {
         bindings: Vec<CheckedBindings>,
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = request.program;
-        if let Some(prototype) = self.draws.get(&key) {
+        if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
             match prototype.rebind(bindings.clone(), draw.geometry.clone()) {
                 Ok(rebound) => return Ok(rebound),
                 Err(ContractError::Pipeline) => {}
@@ -227,7 +235,8 @@ impl Finish<'_> {
                     CheckedDraw::with_geometry(&device, descriptor, bindings, draw.geometry.clone())
                 })
             })??;
-        self.draws.insert(key, created.clone());
+        self.pipelines
+            .insert(key, CachedPipeline::Camera(Box::new(created.clone())));
         Ok(created)
     }
 
@@ -257,12 +266,6 @@ impl Finish<'_> {
         vertex_inputs: &[VertexInput],
         bindings: &[CheckedBindings],
     ) -> Result<wgpu::RenderPipeline, OffscreenError> {
-        let device = self.runtime.device().clone();
-        let layouts: Vec<_> = bindings.iter().map(|group| Some(group.layout())).collect();
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            bind_group_layouts: &layouts,
-            ..Default::default()
-        });
         let layouts = vertex_layouts(vertex_inputs);
         let colors = colors_of(signature, state)?;
         let request = PipelineRequest {
@@ -274,16 +277,26 @@ impl Finish<'_> {
             primitive: Primitive::TRIANGLE_LIST,
         };
         request.check_color_outputs()?;
+        let key = fullscreen_key(&request, bindings);
+        if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {
+            return Ok(pipeline.clone());
+        }
         let modules = self.runtime.program_modules(program)?;
-        Ok(with_pipeline_descriptor(
-            &request,
-            &modules,
-            &layout,
-            |descriptor| {
-                self.runtime
-                    .guarded(|| device.create_render_pipeline(descriptor))
-            },
-        )?)
+        let device = self.runtime.device();
+        let pipeline = self.runtime.guarded(|| {
+            let layouts: Vec<_> = bindings.iter().map(|group| Some(group.layout())).collect();
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                bind_group_layouts: &layouts,
+                ..Default::default()
+            });
+            with_pipeline_descriptor(&request, &modules, &layout, |descriptor| {
+                device.create_render_pipeline(descriptor)
+            })
+        })?;
+        self.runtime.counters.pipeline_built();
+        self.pipelines
+            .insert(key, CachedPipeline::Fullscreen(pipeline.clone()));
+        Ok(pipeline)
     }
 
     /// The draw of a resample: the source bound as a texture and a sampler, three vertices from
@@ -361,6 +374,18 @@ impl Finish<'_> {
         operation.buffers = buffers;
         Ok(operation)
     }
+}
+
+/// Extend the camera pipeline's request key with the actual layout of each checked group. The
+/// groups themselves are rebuilt with each pass, but compatible explicit layouts share a pipeline.
+fn fullscreen_key(request: &PipelineRequest<'_>, bindings: &[CheckedBindings]) -> blake3::Hash {
+    let mut key = Key::new("offscreen fullscreen");
+    key.hash(request.key());
+    key.value(&bindings.len());
+    for binding in bindings {
+        key.value(&binding.layout_entries());
+    }
+    key.finish()
 }
 
 /// How the pipeline reads each vertex buffer of a draw.

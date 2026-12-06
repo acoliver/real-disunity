@@ -26,6 +26,7 @@ fn setup_camera(world: &mut World, target: TargetRef) -> CanvasCamera {
             projection: Mat4::from_scale(glam::Vec3::new(0.5, 0.75, 0.25)).to_cols_array(),
             target,
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::SetViewport { rect: VIEWPORT },
         OffscreenWork::EnableScissor { rect: SCISSOR },

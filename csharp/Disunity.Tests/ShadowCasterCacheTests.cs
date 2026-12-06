@@ -40,8 +40,13 @@ internal static class ShadowCasterCacheTests
         Console.WriteLine("PASS: terrain-cell camera changes reuse the frame's shadow gather");
         InFreshWorld(GatherPinsCasterRecordsAndOrder);
         Console.WriteLine("PASS: shadow gathering preserves eligible caster bounds, modes, layers and order");
+        InFreshWorld(ShadowGatherParity.MatchManagedGather);
+        Console.WriteLine("PASS: batch parity for nested transforms and all renderer kinds");
         InFreshWorld(WorldChangesInvalidateTheSharedGather);
         Console.WriteLine("PASS: transform and renderer changes invalidate the shared shadow gather");
+#if DEBUG
+        InFreshWorld(ShadowGatherParity.CountCrossings);
+#endif
     }
 
     private static void InFreshWorld(Action test)

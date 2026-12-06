@@ -8,6 +8,7 @@ const POINT: u32 = 2;
 
 fn cube(centre: Vec3, half: f32, mode: u32) -> DisunityShadowCaster {
     DisunityShadowCaster {
+        renderer: 0,
         min_x: centre.x - half,
         min_y: centre.y - half,
         min_z: centre.z - half,

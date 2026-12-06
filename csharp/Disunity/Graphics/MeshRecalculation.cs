@@ -24,7 +24,7 @@ public partial class Mesh
         RequireReadable();
         if (_positions.Length == 0)
         {
-            _bounds = default;
+            SetBounds(default);
             return;
         }
         var min = _positions[0];
@@ -36,7 +36,7 @@ public partial class Mesh
         }
         var box = new Bounds();
         box.SetMinMax(min, max);
-        _bounds = box;
+        SetBounds(box);
     }
 
     /// <summary>

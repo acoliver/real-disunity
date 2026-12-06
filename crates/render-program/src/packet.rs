@@ -696,12 +696,12 @@ impl PipelineRequest<'_> {
     }
 
     /// The pipeline's content key: the program's identity (stage sources, layout and lent sets), the
-    /// whole state, the target signature, the vertex layouts and the primitive: topology and strip
-    /// index format.
+    /// whole state, the effective color targets, the target signature, the vertex layouts and the
+    /// primitive: topology and strip index format.
     pub(crate) fn key(&self) -> blake3::Hash {
         let mut key = Key::new("render");
         key.hash(self.program.identity);
-        key.value(&(self.state, self.signature));
+        key.value(&(self.state, self.signature, self.colors));
         for layout in self.layouts {
             key.value(&(layout.stride, layout.step, layout.attributes));
         }

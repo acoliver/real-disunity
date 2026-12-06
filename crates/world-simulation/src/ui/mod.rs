@@ -15,7 +15,7 @@ mod faces_render;
 mod font_data;
 mod fonts;
 use crate::ui_geometry as geometry;
-mod graphics;
+pub(crate) mod graphics;
 mod group;
 mod interaction;
 mod layers;

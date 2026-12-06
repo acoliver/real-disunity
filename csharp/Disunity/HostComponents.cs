@@ -5,18 +5,51 @@ namespace Disunity.Hosting;
 
 public static partial class DisunityHost
 {
-    private static readonly ComponentTable<Component> NativeComponents = new();
+    // The original world scan visited owners in creation order and cameras on an owner in attachment order.
+    private static readonly ComponentTable<Component> NativeComponents = new(
+        value => value is Camera,
+        (a, b) => b.gameObject.GetInstanceID().CompareTo(a.gameObject.GetInstanceID()));
+
+    internal static IReadOnlyList<Component> Cameras => NativeComponents.Roster;
 
     /// <summary>The live native components that are a <typeparamref name="TKind"/>, in the order they were built, found without
     /// visiting the world's other objects. Scripts are not native components, so a script class is not a kind.</summary>
     internal static IEnumerable<TKind> NativeComponentsOf<TKind>() where TKind : Component =>
         NativeComponents.OfKind<TKind>().Where(value => !value.gameObject.IsDestroyed && value.Life < ComponentLife.Hidden);
 
-    /// <summary>The scripts of the world that were not destroyed, active or not.</summary>
-    internal static IEnumerable<MonoBehaviour> LiveScripts() => Scripts.Values.Where(script => !script.Destroyed);
+    internal const string RenderObjectMessage = "OnRenderObject";
+    internal static IReadOnlyList<MonoBehaviour> RenderObjectReceivers => Scripts.Roster;
 
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> joins or leaves the native components.</summary>
     internal static int NativeComponentVersion<TKind>() where TKind : Component => NativeComponents.VersionOfKind<TKind>();
+
+    internal static DisunityShadowSource[] ShadowSources() => NativeComponents.OfKind<Renderer>()
+        .Where(value => !value.gameObject.IsMarkedDestroyed && value.Life < ComponentLife.Hidden)
+        .Select(ShadowSource).ToArray();
+
+    private static DisunityShadowSource ShadowSource(Renderer renderer)
+    {
+        var source = new DisunityShadowSource { renderer = renderer.Handle };
+        switch (renderer)
+        {
+            case MeshRenderer:
+                source.filter = renderer.GetComponent<MeshFilter>()?.Handle ?? 0;
+                break;
+            case SkinnedMeshRenderer skin:
+                source.skin_mesh = skin.sharedMesh?.ShadowMeshId ?? 0;
+                if (skin.ShadowBoundsOverride is { } bounds)
+                {
+                    source.has_skin_bounds = 1;
+                    (source.center_x, source.center_y, source.center_z) = (bounds.center.x, bounds.center.y, bounds.center.z);
+                    (source.extent_x, source.extent_y, source.extent_z) = (bounds.extents.x, bounds.extents.y, bounds.extents.z);
+                }
+                break;
+            case SpriteRenderer sprite:
+                source.sprite_mode = sprite.ShadowMode;
+                break;
+        }
+        return source;
+    }
 
     internal static Camera? ResolveCanvasCamera(ulong handle) => handle == 0 ? null : (Camera)NativeComponents[handle];
     internal static Collider2D ResolveCollider(ulong handle) => (Collider2D)NativeComponents[handle];

@@ -44,19 +44,11 @@
 //!   projection times the view. The projection is the engine layer's; the clip space is the one
 //!   `render-program`'s conventions tests measured, with depth reversed: near is w and far is 0
 //!   (see the module documentation of [`offscreen`](super) for the evidence).
-//! * `glstate_matrix_projection` is the projection with the same reversed depth but OpenGL's clip
-//!   Y: `unity_MatrixVP` without its Y negation, so this matrix times `unity_MatrixV` is
-//!   `unity_MatrixVP` with clip Y negated. Its words name the projection matrix. Old World's
-//!   `Mohawk/Projectors/FogOfWarProjectionShader` takes a full-screen quad through the inverse of
-//!   the camera's projection, which the game sets as `_GlobalCameraProjectionInverse`, multiplies
-//!   the view-space corner by this matrix for its clip position, and builds from that clip
-//!   position the screen coordinate at which it samples the depth and its screen masks, while
-//!   its view ray comes from the unprojected corner. Unset, the matrix was zero, every corner had
-//!   w = 0 and the pass rasterized nothing. With `unity_MatrixVP`'s negated Y the pass drew, but
-//!   each corner's screen coordinate pointed at the opposite rows from its ray, and its footprint
-//!   at `RomeTurn42` frame 119 was the original's upside down (an intersection over union of 0.25).
-//!   With OpenGL's Y the footprint covers 383,529 of the original's 383,535 pixels (board thread
-//!   396).
+//! * `glstate_matrix_projection` uses the same reversed depth as `unity_MatrixVP`. For a
+//!   camera rendering to a texture it also uses the same clip Y, so reprojecting a view ray
+//!   reaches the depth and grab rows for that ray. For a presenting camera it keeps OpenGL's
+//!   clip Y. Both destinations store rows bottom first; this only changes the standalone
+//!   shader matrix, not geometry rasterization or screen sampling.
 //! * `_WorldSpaceCameraPos` is the translation of the inverse of the view, with 0 in the fourth
 //!   component for a member of three floats to ignore.
 //! * `unity_MatrixInvV` is that inverse, left out when the view has none, as
@@ -274,7 +266,14 @@ pub fn blit_layer() -> PropertyLayer {
     layer
 }
 
-/// The values of a camera that draws into a target of `size` pixels.
+/// The camera's destination, independent of the intermediate attachments a pipeline binds.
+#[derive(Clone, Copy)]
+pub(super) enum ProjectionTarget {
+    Screen,
+    Texture,
+}
+
+/// The values of a native camera render into a render texture of `size` pixels.
 #[must_use]
 pub fn camera_layer(view: &CameraView, size: [u32; 2]) -> PropertyLayer {
     let aspect = pixels(size[0]) / pixels(size[1]);
@@ -283,6 +282,7 @@ pub fn camera_layer(view: &CameraView, size: [u32; 2]) -> PropertyLayer {
         &projection(&view.settings, aspect),
         Some(size),
         Some(view.settings.half_height),
+        ProjectionTarget::Texture,
     )
 }
 
@@ -291,15 +291,19 @@ pub fn camera_layer(view: &CameraView, size: [u32; 2]) -> PropertyLayer {
 /// bound. `camera_half_height` is the orthographic half height of the camera the view belongs to,
 /// which `unity_OrthoParams` keeps while the camera draws in perspective.
 #[must_use]
-pub fn view_layer(
+pub(super) fn view_layer(
     world_to_camera: &Mat4,
     projection: &Mat4,
     size: Option<[u32; 2]>,
     camera_half_height: Option<f32>,
+    destination: ProjectionTarget,
 ) -> PropertyLayer {
-    let view_projection = clip_from_gl() * *projection * *world_to_camera;
-    let gl_y_projection =
-        Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * clip_from_gl() * *projection;
+    let clip_projection = clip_from_gl() * *projection;
+    let view_projection = clip_projection * *world_to_camera;
+    let shader_projection = match destination {
+        ProjectionTarget::Screen => Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * clip_projection,
+        ProjectionTarget::Texture => clip_projection,
+    };
     let position: Vec4 = world_to_camera.inverse().w_axis;
     let mut layer = PropertyLayer::default();
     layer
@@ -311,7 +315,7 @@ pub fn view_layer(
     );
     layer.values.set(
         PROJECTION,
-        PropertyValue::Matrix(gl_y_projection.to_cols_array()),
+        PropertyValue::Matrix(shader_projection.to_cols_array()),
     );
     layer.values.set(
         CAMERA_POSITION,

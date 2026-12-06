@@ -68,7 +68,10 @@ fn overlapping_lights_store_finite_hdr_and_preserve_channel_ratios() {
     };
     let scene = floor(
         SceneAlphaMode::Opaque,
-        light_set(vec![lamp; worldrunner_render_plan::MAXIMUM_LOCAL_LIGHTS]),
+        light_set(std::iter::repeat_n(
+            lamp,
+            worldrunner_render_plan::MAXIMUM_LOCAL_LIGHTS,
+        )),
     );
     let image = linear_capture(&context, &scene);
     let [r, g, b, a] = center(&image);
@@ -113,7 +116,7 @@ fn unsaturated_hdr_sample_matches_authored_distance_attenuation() {
         );
         assert_eq!(
             [green, blue, alpha].map(f32::to_bits),
-            [0.0_f32, 0.0, 1.0].map(f32::to_bits)
+            [0.0, 0.0, 1.0].map(f32::to_bits)
         );
     }
 }

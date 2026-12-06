@@ -19,7 +19,7 @@ internal static class GraphicsSnapshotWorkTests
             Section("DEPS", 1, Dependencies(("BATC", "BLYR"), ("BATC", "BLST"), ("BATC", "BSPL"), ("BATC", "BFLG"))),
             Section("BFLG", 1, Column(4u, 5u)),
             Section("LIST", 1, ListTable()),
-            Section("WORK", 2, WorkTable()),
+            Section("WORK", 3, WorkTable()),
             Section("BSPL", 1, Column(3u, 4u)),
             Section("BATC", 1, BatchTable()),
             Section("BLST", 1, Column(0x1122334455667788UL, 0x8877665544332211UL)),
@@ -42,7 +42,7 @@ internal static class GraphicsSnapshotWorkTests
     {
         var frame = Frame(
             Section("DEPS", 1, Dependencies(("WORK", "FUTR"))),
-            Section("WORK", 2, new byte[4]), Section("FUTR", 1, []));
+            Section("WORK", 3, new byte[4]), Section("FUTR", 1, []));
         var error = Expect.Catch<SnapshotSectionException>(() => CommandWireReader.Work(frame), "unsupported required section");
         Require(error.Kind == SnapshotSectionError.UnsupportedRequiredSection && error.Tag == "FUTR",
             "unsupported required section identifies the dependency tag");
@@ -52,7 +52,7 @@ internal static class GraphicsSnapshotWorkTests
     {
         var frame = Frame(
             Section("DEPS", 1, Dependencies(("BATC", "BLYR"), ("BATC", "BLST"), ("BATC", "BSPL"), ("BATC", "BFLG"))),
-            Section("WORK", 2, WorkTable()),
+            Section("WORK", 3, WorkTable()),
             Section("BATC", 1, BatchTable()),
             Section("BLST", 1, Column(0x1122334455667788UL, 0UL)),
             Section("BSPL", 1, Column(3u, 0u)),
@@ -65,12 +65,12 @@ internal static class GraphicsSnapshotWorkTests
     private static void RejectsRetiredCameraUiWork()
     {
         var deps = Section("DEPS", 1, Dependencies());
-        var obsolete = Frame(deps, Section("WORK", 1, new byte[4]));
+        var obsolete = Frame(deps, Section("WORK", 2, new byte[4]));
         var error = Expect.Catch<SnapshotSectionException>(() => CommandWireReader.Work(obsolete), "obsolete work version");
-        Require(error.Kind == SnapshotSectionError.UnsupportedSectionVersion && error.Tag == "WORK" && error.FoundVersion == 1,
-            "WORK version 1 is rejected before replay");
+        Require(error.Kind == SnapshotSectionError.UnsupportedSectionVersion && error.Tag == "WORK" && error.FoundVersion == 2,
+            "WORK version 2 is rejected before replay");
 
-        var removed = Frame(deps, Section("WORK", 2, [1, 0, 0, 0, 24]));
+        var removed = Frame(deps, Section("WORK", 3, [1, 0, 0, 0, 24]));
         var opcodeError = Expect.Catch<InvalidOperationException>(() => CommandWireReader.Work(removed), "retired work opcode");
         Expect.Equal("no command has the tag 24", opcodeError.Message, "camera UI opcode is refused by name");
     }

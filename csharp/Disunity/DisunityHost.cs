@@ -13,7 +13,8 @@ public static partial class DisunityHost
     private static readonly List<NativeCommand> Pending = new();
     private static readonly List<GameObject> Tracked = new();
     private static readonly Dictionary<ulong, GameObject> TrackedByHandle = new();
-    private static readonly ComponentTable<MonoBehaviour> Scripts = new();
+    private static readonly ComponentTable<MonoBehaviour> Scripts = new(
+        script => ScriptMessages.Defines(script.GetType(), RenderObjectMessage));
     private static ulong _nextScript = 1;
     private static bool _faulted;
     public static ulong WorldHandle { get; private set; }
@@ -31,7 +32,6 @@ public static partial class DisunityHost
         ThrowIfError(NativeBindings.disunity_abi_version(&actualRevision));
         NativeAbi.VerifyRevision(actualRevision);
         if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
-        GameObject.InitializeLiveness();
         RenderingLayerMask.ClearNames();
         ulong world;
         ThrowIfError(NativeBindings.disunity_world_create(&world));
@@ -259,7 +259,7 @@ public static partial class DisunityHost
                 WorldHandle = 0;
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
-                UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+                UnityEngine.Rendering.ShadowCasterCache.Reset();
                 RenderSettings.Reset();
                 RenderingLayerMask.ClearNames();
                 global::UnityEngine.LowLevel.PlayerLoop.Reset();

@@ -1,6 +1,37 @@
 //! Native screen pixels are composed over the final display output, never the HDR scene.
 mod back_buffer;
 
+#[cfg(test)]
+pub(super) mod pass_counts {
+    use std::cell::Cell;
+
+    thread_local! {
+        static COUNTS: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
+    }
+
+    pub(in crate::compositor) fn take() -> [usize; 3] {
+        COUNTS.take()
+    }
+
+    pub(super) fn overlay() {
+        let mut counts = COUNTS.get();
+        counts[0] += 1;
+        COUNTS.set(counts);
+    }
+
+    pub(super) fn blur() {
+        let mut counts = COUNTS.get();
+        counts[1] += 1;
+        COUNTS.set(counts);
+    }
+
+    pub(super) fn filter() {
+        let mut counts = COUNTS.get();
+        counts[2] += 1;
+        COUNTS.set(counts);
+    }
+}
+
 use crate::draw::{DrawCount, SceneGpu, overlay::OverlayGpu, pass_statistics::PassCounter};
 use crate::dynamic::OverlayPipelines;
 use back_buffer::BackBuffer;
@@ -149,11 +180,7 @@ impl OverlayStage {
     fn prepare_back_buffer(&mut self, device: &wgpu::Device) {
         let geometry = self.geometry.as_ref().expect("prepared overlay geometry");
         let pipeline = self.pipeline.as_ref().expect("prepared overlay pipeline");
-        let mut filters = geometry
-            .geometry
-            .overlay_batches()
-            .filter_map(|(_, filter)| filter)
-            .peekable();
+        let mut filters = geometry.geometry.overlay_filters().peekable();
         if filters.peek().is_none() {
             self.back_buffer = None;
             return;
@@ -190,38 +217,34 @@ impl OverlayStage {
     ) -> EncodeResult<()> {
         let (mut count, mut tested) = (DrawCount::default(), DrawCount::default());
         if let Some(geometry) = &self.geometry {
-            if let Some(buffer) = &self.back_buffer {
-                for (range, filter) in geometry.geometry.overlay_batches() {
-                    let blurred = filter.map(|filter| (buffer, buffer.filter(encoder, filter)));
-                    let counts = self.encode_pass(
-                        encoder,
-                        &buffer.view,
-                        geometry,
-                        range,
-                        blurred,
-                        #[cfg(all(feature = "test-support", target_os = "linux"))]
-                        None,
-                    );
-                    #[cfg(all(feature = "test-support", target_os = "linux"))]
-                    let counts = counts?;
-                    let (calls, depth_calls) = counts;
-                    count.add(calls);
-                    tested.add(depth_calls);
-                }
-                buffer.present(encoder, output);
-            } else {
+            let buffer = self.back_buffer.as_ref();
+            let display = buffer.map_or(output, |buffer| &buffer.view);
+            let viewport = self
+                .pipeline
+                .as_ref()
+                .expect("prepared overlay pipeline")
+                .size;
+            for (range, filter) in geometry.geometry.overlay_passes(viewport) {
+                let blurred = filter.map(|filter| {
+                    let buffer = buffer.expect("prepared back buffer");
+                    (&buffer.composite, buffer.filter(encoder, filter))
+                });
                 let counts = self.encode_pass(
                     encoder,
-                    output,
+                    display,
                     geometry,
-                    geometry.geometry.overlay_range(),
-                    None,
+                    range,
+                    blurred,
                     #[cfg(all(feature = "test-support", target_os = "linux"))]
                     observation,
                 );
                 #[cfg(all(feature = "test-support", target_os = "linux"))]
                 let counts = counts?;
-                (count, tested) = counts;
+                count.add(counts.0);
+                tested.add(counts.1);
+            }
+            if let Some(buffer) = buffer {
+                buffer.present(encoder, output);
             }
         }
         if let Some(counter) = &self.counter {
@@ -240,7 +263,7 @@ impl OverlayStage {
         output: &wgpu::TextureView,
         geometry: &OverlayGpu,
         range: Range<usize>,
-        blurred: Option<(&BackBuffer, &wgpu::BindGroup)>,
+        blurred: Option<(&wgpu::RenderPipeline, &wgpu::BindGroup)>,
         #[cfg(all(feature = "test-support", target_os = "linux"))] observation: Option<
             &super::overlay_trace::Encoding,
         >,
@@ -259,27 +282,24 @@ impl OverlayStage {
             })],
             ..Default::default()
         };
-        let sampled_depth = self.depth.as_ref().filter(|_| blurred.is_none());
+        let sampled_depth = self.depth.as_ref();
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         let witness = observation
             .map(|observation| observation.pass(encoder, &descriptor, sampled_depth))
             .transpose()?;
+        #[cfg(test)]
+        pass_counts::overlay();
         let mut pass = encoder.begin_render_pass(&descriptor);
         if let Some(depth) = sampled_depth {
             pass.set_bind_group(0, depth, &[]);
         }
-        let pipeline = if let Some((buffer, group)) = blurred {
-            pass.set_bind_group(3, group, &[]);
-            &buffer.composite
-        } else {
-            &pipelines.always
-        };
         let counts = geometry.geometry.draw_overlay(
             &mut pass,
             OverlayPipelines {
-                ordinary: pipeline,
+                ordinary: &pipelines.always,
                 depth: pipelines.tested.as_ref(),
                 stream: pipelines.stream.as_ref().map(|(_, pipeline)| pipeline),
+                blur: blurred,
             },
             pipelines.size,
             range,

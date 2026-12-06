@@ -10,6 +10,7 @@ using static CommandBufferMeshRefreshTests;
 /// failure is not lost, and a filter or a buffer does not publish anything for an assignment or a draw it refuses.</summary>
 internal static class CommandBufferMeshFailureTests
 {
+    [ManagedTest("CommandBufferMeshFailureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 139)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

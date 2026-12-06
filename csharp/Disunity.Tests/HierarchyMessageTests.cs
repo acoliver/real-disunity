@@ -27,6 +27,8 @@ internal static class HierarchyMessageTests
         private void ReadParent() => Marker = transform.parent?.GetComponent<ParentMarker>();
     }
 
+    [ManagedTest("HierarchyMessageTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 25)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

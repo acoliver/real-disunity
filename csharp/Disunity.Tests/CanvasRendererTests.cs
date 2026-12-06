@@ -8,6 +8,7 @@ using EngineObject = UnityEngine.Object;
 /// material references, counts, inherited alpha, cloning, the loader and script fields.</summary>
 internal static class CanvasRendererTests
 {
+    [ManagedTest("CanvasRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 181)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -47,7 +48,7 @@ internal static class CanvasRendererTests
         Ensure(!renderer.hasRectClipping && renderer.clippingSoftness == Vector2.zero, "no clipping");
         Ensure(renderer.materialCount == 0 && renderer.popMaterialCount == 0, "no materials");
         Ensure(renderer.GetMesh() is null && renderer.GetMaterial() is null && renderer.GetMaterial(0) is null && renderer.GetPopMaterial(0) is null, "nothing assigned");
-        Ensure(renderer.absoluteDepth == -1 && renderer.relativeDepth == -1, "depths are -1 because nothing batches");
+        Ensure(renderer.absoluteDepth == -1 && renderer.relativeDepth == -1, "a renderer without a canvas has no depth");
         Ensure(renderer.gameObject.GetComponent<CanvasRenderer>() == renderer, "GetComponent finds it");
         var raised = 0;
         CanvasRenderer.OnRequestRebuild handler = () => raised++;

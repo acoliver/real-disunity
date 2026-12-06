@@ -8,6 +8,7 @@ using static GraphicsTestSupport;
 /// list the way a host takes it.</summary>
 internal static class CommandBufferExecutionTests
 {
+    [ManagedTest("CommandBufferExecutionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 134)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

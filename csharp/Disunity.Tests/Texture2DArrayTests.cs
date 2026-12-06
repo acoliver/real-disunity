@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// keep bytes only, and cloning.</summary>
 internal static class Texture2DArrayTests
 {
+    [ManagedTest("Texture2DArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 86)]
     public static void Run()
     {
         ConstructorsDescribeTheArray();

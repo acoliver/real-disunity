@@ -3,6 +3,7 @@ using UnityEngine;
 
 internal static class RectMatrixReadTests
 {
+    [ManagedTest("RectMatrixReadTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 24)]
     internal static void Run()
     {
         DisunityHost.LoadWorld();

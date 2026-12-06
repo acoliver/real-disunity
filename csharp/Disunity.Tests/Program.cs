@@ -3,28 +3,8 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using Disunity.Hosting;
 
-if (args is [var livenessLibrary, "object-liveness"])
+if (ManagedTestCatalog.TryRunArguments(args, early: true))
 {
-    DisunityHost.ConfigureNativeLibrary(livenessLibrary);
-    ObjectLivenessTests.Run();
-    ObjectModelTests.Run();
-    DeferredDestroyTests.Run();
-    ComponentDestroyTests.Run();
-    return;
-}
-
-if (args is [var shadowLibrary, "shadow-casters"])
-{
-    DisunityHost.ConfigureNativeLibrary(shadowLibrary);
-    ShadowCasterCacheTests.Run();
-    ShadowCasterTests.Run();
-    return;
-}
-
-if (args is ["graphics-snapshot-sections"])
-{
-    GraphicsSnapshotSectionTests.Run();
-    GraphicsSnapshotWorkTests.Run();
     return;
 }
 
@@ -154,6 +134,8 @@ CheckImport("disunity_physics_material_write", u64, u64, AbiType("DisunityPhysic
 CheckImport("disunity_shared_material_read", u64, u64, u64.MakePointerType());
 CheckImport("disunity_shared_material_write", u64, u64, u64);
 CheckImport("disunity_font_register", u64, bytes, u32, u64.MakePointerType());
+CheckImport("disunity_ui_camera_canvas_pose", u64, u64, u32, u32, AbiType("DisunityTransform").MakePointerType());
+CheckImport("disunity_ui_camera_rect_matrix", u64, u64, u32, u32, AbiType("DisunityMatrix").MakePointerType());
 CheckImport("disunity_ui_create", u64, u64, u32, u64, u64.MakePointerType());
 CheckImport("disunity_rect_write", u64, u64, AbiType("DisunityRect").MakePointerType());
 CheckImport("disunity_rect_read", u64, u64, AbiType("DisunityRect").MakePointerType());
@@ -173,6 +155,7 @@ CheckImport("disunity_tilemap_set_tile_shape", u64, u64, u32, f32.MakePointerTyp
 CheckImport("disunity_tilemap_set_cells", u64, u64, AbiType("DisunityTileCell").MakePointerType(), u32);
 CheckImport("disunity_tilemap_lighting_write", u64, u64, u32);
 CheckImport("disunity_tilemap_lighting_read", u64, u64, u32.MakePointerType());
+CheckImport("disunity_canvas_render_order", u64, u64, typeof(int).MakePointerType());
 CheckImport("disunity_canvas_read", u64, u64, AbiType("DisunityCanvas").MakePointerType());
 CheckImport("disunity_text_write", u64, u64, f32, bytes, u32);
 CheckImport("disunity_text_read", u64, u64, bytes, u32, u32.MakePointerType(), f32.MakePointerType());
@@ -232,6 +215,7 @@ CheckImport("disunity_sorting_group_write", u64, u64, AbiType("DisunitySortingGr
 CheckImport("disunity_mesh_filter_create", u64, u64, u64.MakePointerType());
 CheckImport("disunity_mesh_filter_read", u64, u64, u64.MakePointerType());
 CheckImport("disunity_mesh_filter_write", u64, u64, u64);
+CheckImport("disunity_canvas_renderer_depths", u64, u64, typeof(int).MakePointerType(), typeof(int).MakePointerType());
 CheckImport("disunity_canvas_renderer_inherited_alpha", u64, u64, f32.MakePointerType());
 CheckImport("disunity_camera_matrix_read", u64, u64, u32, f32.MakePointerType(), u32.MakePointerType());
 CheckImport("disunity_camera_matrix_write", u64, u64, u32, f32.MakePointerType());
@@ -392,7 +376,7 @@ CheckImport("disunity_graphics_snapshot", u64, bytes, u32, u32.MakePointerType()
 var unverified = bindings.GetMethods(Imports).Select(method => method.Name).Except(checkedImports).ToArray();
 Require(unverified.Length == 0, $"native imports without a signature check: {string.Join(", ", unverified)}");
 AbiType("NativeLayouts").GetMethod("Verify", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null);
-AbiRevisionTests.Run();
+ManagedTestCatalog.RunPrelude();
 
 CheckLayout(result, 16, ("code", typeof(int), 0), ("detail", u64, 8));
 CheckLayout(command, 24, ("object", u64, 0), ("kind", u32, 8),
@@ -405,307 +389,12 @@ CheckLayout(worldTime, 40, ("unscaled_delta", typeof(double), 0), ("unscaled_tim
     ("time_scale", typeof(double), 24), ("maximum_delta", typeof(double), 32));
 CheckLayout(buffer, 16, ("handle", u64, 0), ("length", u32, 8));
 Console.WriteLine($"PASS: all {checkedImports.Count} native import signatures and generated ABI layout expectations");
-if (args is ["compression-reads"])
+if (ManagedTestCatalog.TryRunArguments(args, early: false))
 {
-    CompressionReadTests.Run();
     return;
 }
-if (args is ["screen-identity"])
+if (args.Length != 1)
 {
-    DisunityHost.ConfigurePlayer(PlayerEnvironment.Default);
-    ScreenTests.Run();
-    return;
-}
-if (args is ["player-scene-sprites", var nativeLibrary])
-{
-    DisunityHost.ConfigureNativeLibrary(nativeLibrary);
-    PlayerSceneSpriteTests.Run();
-    return;
-}
-if (args.Length != 1 && args is not [_, "brg-split-visibility" or "camera-registry" or "render-object-roster"])
     throw new ArgumentException("explicit native library path required");
-DisunityHost.ConfigureNativeLibrary(args[0]);
-if (args is [_, "brg-split-visibility"])
-{
-    BatchRendererGroupDrawTests.Run();
-    return;
 }
-if (args is [_, "camera-registry"])
-{
-    CameraRegistryTests.Run();
-    return;
-}
-if (args is [_, "render-object-roster"])
-{
-    RenderObjectCallbackTests.Run();
-    return;
-}
-AbiRevisionTests.RunAgainstNative();
-MathTests.Run();
-MathGeometryTests.Run();
-ParticipantRegressionTests.Run();
-LifecycleTests.Run(args[0]);
-
-ReviewRegressionTests.Run();
-HostTests.Run();
-CloneTests.Run();
-ConstructionTests.Run();
-TemplateTests.Run();
-PresentationTests.Run();
-
-CoroutineInputTests.Run();
-ScriptMessageSetTests.Run();
-ScriptExecutionOrderTests.Run();
-
-PhysicsTests.Run();
-TilemapTests.Run();
-PhysicsMaterialTests.Run();
-
-UiTests.Run();
-PoolTests.Run();
-RectTransformMemberTests.Run();
-RectDimensionMessageTests.Run();
-RectDimensionCloneTests.Run();
-RectDimensionDeliveryTests.Run();
-RectDimensionQueueTests.Run();
-RectMatrixReadTests.Run();
-HierarchyMessageTests.Run();
-RectLayoutPositionTests.Run();
-DestroyedRectTests.Run();
-CanvasMemberTests.Run();
-SortingLayerTests.Run();
-CanvasCameraModeTests.Run();
-SpriteTests.Run();
-SpriteAtlasTests.Run();
-PlayerSpriteTests.Run();
-PlayerTextureStoreTests.Run();
-Texture2DArrayWorldTests.Run();
-CubemapWorldTests.Run();
-Texture3DWorldTests.Run();
-PlayerMeshStoreTests.Run();
-PlayerMeshLiveMaterialTests.Run();
-PlayerMeshChannelTests.Run();
-SkinnedMeshTests.Run();
-SkinnedPrefabTests.Run();
-PlayerSamplerTests.Run();
-
-EnabledTests.Run();
-PlayerServiceTests.Run();
-PlayerCommandLineTests.Run();
-PlayerScreenTests.Run();
-PlayerProjectGraphicsTests.Run();
-PlayerDeviceTests.Run();
-
-GameApiTests.Run();
-AssetSleepTests.Run();
-AssetCloneTests.Run();
-PlayerSceneAssetTests.Run();
-
-CameraLayerTests.Run();
-PendingCameraComponentTests.Run();
-Light2dTests.Run();
-CameraDataTests.Run();
-PendingCloneTests.Run();
-
-NamedAxisTests.Run();
-KeyCodeTests.Run();
-ObjectLivenessTests.Run();
-DeferredDestroyTests.Run();
-ComponentDestroyTests.Run();
-PlayerAssemblyTests.Run();
-PlayerApiReportTests.Run();
-NativeCallbackTests.Run();
-CompressionReadTests.Run();
-JobRegistrationTests.Run();
-PlayerNativePluginTests.Run();
-PlayerNativePluginTests.RunImport();
-RuntimeHookTests.Run();
-EngineEnumTests.Run();
-EngineEnumBoundaryTests.Run();
-UnityEventTests.Run();
-ScriptLayoutTests.Run();
-SynchronizationContextTests.Run();
-PlayerLoopTests.Run();
-ResourceTests.Run();
-PrefabResourceTests.Run();
-PlayerShaderTests.Run();
-PlayerMaterialTests.Run();
-PlayerSceneSpriteTests.Run();
-PlayerMeshTests.Run();
-PlayerAnimatorTests.Run();
-PlayerRenderTextureTests.Run();
-Texture2DArrayTests.Run();
-PlayerTextureArrayTests.Run();
-PlayerLayeredTextureTests.Run();
-TextCoreTests.Run();
-FontEngineTests.Run();
-FaceHandleTests.Run();
-FontMembersTests.Run();
-TouchScreenKeyboardTests.Run();
-DefaultCanvasMaterialTests.Run();
-StopCoroutineTests.Run();
-SpriteDataUtilityTests.Run();
-EventTests.Run();
-SingularReparentTests.Run();
-FieldBinderTests.Run();
-SerializedCollectionTests.Run();
-ManagedReferenceTests.Run();
-EnvironmentTests.Run();
-
-NativeArrayTests.Run();
-NativeMemoryTests.Run();
-GraphicsBufferTests.Run();
-BatchRendererGroupTests.Run();
-BatchCullingTests.Run();
-BatchRendererGroupDrawTests.Run();
-RenderSettingsTests.Run();
-RenderSettingsEnvironmentTests.Run();
-SceneRenderSettingsTests.Run();
-SetupCameraTests.Run();
-ReflectionProbeTests.Run();
-GuiContentTests.Run();
-AsyncReadTypeTests.Run();
-GlTests.Run();
-TransformJobTests.Run();
-PipelineTypeTests.Run();
-JobTests.Run();
-CustomYieldTests.Run();
-RenderingLayerMaskTests.Run();
-AnimationCurveTests.Run();
-CurveEditingTests.Run();
-GradientTests.Run();
-UnityAttributeTests.Run();
-RequireComponentTests.Run();
-SortingGroupTests.Run();
-
-AssetBundleTests.Run();
-WebRequestTests.Run();
-RenderTypeTests.Run();
-PlayablesTests.Run();
-JsonUtilityTests.Run();
-CommandBufferTests.Run();
-CommandBufferExecutionTests.Run();
-CommandBufferPersistentGlobalTests.Run();
-CommandBufferGlobalReviewTests.Run();
-CommandBufferMeshRefreshTests.Run();
-CommandBufferMeshLifecycleTests.Run();
-CommandBufferMeshFailureTests.Run();
-CommandBufferMeshBlockTests.Run();
-CommandBufferRendererTests.Run();
-CommandBufferWireframeTests.Run();
-CommandBufferInstancedIndirectTests.Run();
-MaterialBufferTests.Run();
-CommandBufferCameraTests.Run();
-CommandBufferProceduralTests.Run();
-GlobalArrayTests.Run();
-CommandBufferMeshArrayTests.Run();
-CommandBufferRenderPassTests.Run();
-SubPassDescriptorTests.Run();
-ObjectModelTests.Run();
-TransformMemberTests.Run();
-HierarchyQueryTests.Run();
-GameObjectMemberTests.Run();
-PrimitiveTests.Run();
-CoreMemberTests.Run();
-TextureTests.Run();
-MeshTests.Run();
-RenderTextureTests.Run();
-ShaderMaterialTests.Run();
-ColorSpacePropertyTests.Run();
-MaterialCrcTests.Run();
-ProfilingTests.Run();
-GeometryUtilityTests.Run();
-SystemInfoTests.Run();
-GraphicsSettingsTests.Run();
-StencilStateTests.Run();
-Physics3DComponentTests.Run();
-Physics3DQueryTests.Run();
-AnimationTests.Run();
-ScriptExceptionTests.Run();
-CameraProjectionTests.Run();
-CameraClampTests.Run();
-CameraSceneTests.Run();
-CameraRegistryTests.Run();
-PlayerCameraPlanTests.Run();
-LightTests.Run();
-DrivenTrackerTests.Run();
-CanvasGroupTests.Run();
-BehaviourTypeTests.Run();
-AdaptivePerformanceTests.Run();
-CanvasRendererTests.Run();
-CanvasRendererGraphicsTests.Run();
-SpriteMaterialTests.Run();
-SpriteDrawModeTests.Run();
-CanvasRendererStreamTests.Run();
-CanvasSecondaryTextureTests.Run();
-RendererTests.Run();
-MeshRendererTests.Run();
-ParticleSystemTests.Run();
-RectOffsetCloneTests.Run();
-CommandBufferAttachmentTests.Run();
-BaselibTests.Run();
-ScreenTests.Run();
-QualitySettingsTests.Run();
-PlayerPipelineTests.Run();
-PlayerInputTests.Run();
-GraphicsTargetTests.Run();
-Texture3DTests.Run();
-FontEventTests.Run();
-TextGeneratorTests.Run();
-TextLayoutTests.Run();
-TextRichTests.Run();
-TextFitTests.Run();
-TextKerningTests.Run();
-FontDynamicTests.Run();
-CursorTests.Run();
-PanelInputConfigurationTests.Run();
-UIElementsPanelTests.Run();
-ColorUtilityTests.Run();
-EndOfFrameTests.Run();
-RenderPipelineAssetTests.Run();
-RenderPipelineLifecycleTests.Run();
-PipelineRenderTests.Run();
-HdrOutputTests.Run();
-ScalableBufferTests.Run();
-FrameTimingTests.Run();
-ContextEmitTests.Run();
-CullingTests.Run();
-LightmappingTests.Run();
-Hash128Tests.Run();
-FilteringAndStateTests.Run();
-CullingDataTests.Run();
-VisibleLightTests.Run();
-ShadowCasterTests.Run();
-ShadowCasterCacheTests.Run();
-CommandBufferRasterStateTests.Run();
-TransformAccessArrayTests.Run();
-RenderEntryPointTests.Run();
-SceneManagerTests.Run();
-SceneHandleTests.Run();
-SceneSwitchTests.Run();
-SubsystemTests.Run();
-XRDisplayTests.Run();
-XRSettingsTests.Run();
-GraphicsTypeTests.Run();
-GraphicsTests.Run();
-CameraRenderTests.Run();
-GraphicsBlitTests.Run();
-ReadPixelsTests.Run();
-RendererListTests.Run();
-RenderObjectCallbackTests.Run();
-WorldGraphicsTests.Run();
-WhiteRendererTests.Run();
-UnsentTextureTests.Run();
-MaterialSetPassTests.Run();
-MaterialPassNameTests.Run();
-ShaderTagTests.Run();
-ComputeShaderTests.Run();
-ComputeBufferTests.Run();
-ComputeDispatchTests.Run();
-PlayerComputeShaderTests.Run();
-GraphicsCopyTests.Run();
-GraphicsFormatUtilityTests.Run();
-GraphicsFormatComponentTests.Run();
-ComponentTableTests.Run();
-TemplateSearchTests.Run();
-CurveCloneTests.Run();
+ManagedTestCatalog.RunFull(args[0]);

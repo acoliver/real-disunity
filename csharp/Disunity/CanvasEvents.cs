@@ -16,7 +16,7 @@ public sealed partial class Canvas
 
     internal static void RaiseWillRender()
     {
-        DriveOverlayRoots();
+        DriveScreenRoots();
         RectDimensionMessages.Flush();
         Raise(preWillRenderCanvases);
         Raise(willRenderCanvases);

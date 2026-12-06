@@ -36,6 +36,7 @@ internal static class DeferredDestroyTests
             other.transform.position = new(0, 0, 0);
         }
     }
+    [ManagedTest("DeferredDestroyTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 62)]
     public static void Run()
     {
         VisibilityAndNestedCleanup();

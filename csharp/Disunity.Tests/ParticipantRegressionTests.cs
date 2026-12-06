@@ -4,6 +4,7 @@ using UnityEngine.Rendering.Universal;
 
 internal static class ParticipantRegressionTests
 {
+    [ManagedTest("ParticipantRegressionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 3)]
     public static void Run()
     {
         var failures = new List<Exception>();

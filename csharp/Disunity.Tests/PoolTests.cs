@@ -4,6 +4,7 @@ using UnityEngine.Pool;
 /// <summary>The managed object pools and the UI vertex struct.</summary>
 internal static class PoolTests
 {
+    [ManagedTest("PoolTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 18)]
     public static void Run()
     {
         CountsAndHooks();

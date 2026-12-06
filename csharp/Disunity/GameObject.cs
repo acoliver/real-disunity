@@ -65,7 +65,7 @@ public sealed class GameObject : Object, IDisposable
         {
             if (value is < 0 or > 31) throw new ArgumentException("A layer is 0 to 31", nameof(value));
             DisunityHost.ThrowIfError(NativeBindings.disunity_object_layer_write(DisunityHost.WorldHandle, NativeHandle, (uint)value));
-            UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+            UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         }
     }
     public bool activeSelf => (DisunityHost.ObjectFlags(this) & 1) != 0;
@@ -101,7 +101,7 @@ public sealed class GameObject : Object, IDisposable
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
         RectDimensionMessages.MarkChanged();
-        UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+        UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         DisunityHost.Drain(work);
     }
 

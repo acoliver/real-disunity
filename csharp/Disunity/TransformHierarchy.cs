@@ -16,7 +16,7 @@ public partial class Transform
     internal void MarkChanged()
     {
         _changed = Interlocked.Increment(ref _stamps);
-        UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+        UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(gameObject);
     }
 
     /// <summary>

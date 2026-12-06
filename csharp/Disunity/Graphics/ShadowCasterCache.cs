@@ -35,6 +35,15 @@ internal static class ShadowCasterCache
     /// <summary>Forgets the gathered casters; the next shadow query gathers again.</summary>
     public static void Invalidate() => _casters = null;
 
+    /// <summary>
+    /// Invalidates only when a change can affect a renderer's gathered caster record. With nothing gathered there is nothing
+    /// to drop, so the subtree is not searched: a frame that moves many objects searches at most until its first invalidation.
+    /// </summary>
+    internal static void InvalidateForRendererSubtree(GameObject root)
+    {
+        if (_casters is not null && root.GetComponentInChildren<Renderer>(true) is not null) Invalidate();
+    }
+
     private static DisunityShadowCaster[] Gather()
     {
         Gathers++;

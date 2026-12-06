@@ -36,6 +36,8 @@ internal static class ShadowCasterCacheTests
         Console.WriteLine("PASS: a renderer added, and one destroyed, since the last gather changes the next gather");
         InFreshWorld(EachRenderedFrameGathersOnceAcrossItsCulls);
         Console.WriteLine("PASS: nested renders in one world frame reuse the gathered casters");
+        InFreshWorld(TerrainCellCameraChangesReuseTheGather);
+        Console.WriteLine("PASS: terrain-cell camera changes reuse the frame's shadow gather");
         InFreshWorld(GatherPinsCasterRecordsAndOrder);
         Console.WriteLine("PASS: shadow gathering preserves eligible caster bounds, modes, layers and order");
         InFreshWorld(WorldChangesInvalidateTheSharedGather);
@@ -143,6 +145,37 @@ internal static class ShadowCasterCacheTests
         DisunityHost.RenderFrame();
         DisunityHost.RenderFrame();
         Expect.Equal(1, ShadowCasterCache.Gathers - before, "gathers for nested renders in one world frame");
+    }
+
+    private static void TerrainCellCameraChangesReuseTheGather()
+    {
+        var camera = NewCamera();
+        NewSun();
+        var cube = NewCube(new Vector3(0f, 0f, 10f));
+        var unrelated = DisunityHost.CreateGameObject();
+        var before = ShadowCasterCache.Gathers;
+        camera.targetTexture = new RenderTexture(16, 16, 0);
+        GraphicsSettings.defaultRenderPipeline = new CullTwiceAsset();
+        DisunityHost.Step(0.016f);
+        camera.Render();
+        var firstRenderGathers = ShadowCasterCache.Gathers;
+
+        camera.transform.localPosition = new Vector3(12f, 8f, -4f);
+        camera.Render();
+        Expect.Equal(firstRenderGathers, ShadowCasterCache.Gathers, "camera movement does not invalidate the caster gather");
+
+        camera.orthographicSize = 32f;
+        camera.cullingMask = 1 << 6;
+        camera.gameObject.layer = 6;
+        unrelated.SetActive(false);
+        unrelated.layer = 4;
+        camera.Render();
+
+        Expect.Equal(1, ShadowCasterCache.Gathers - before, "gathers after terrain-cell camera changes");
+        cube.layer = 9;
+        Expect.Equal(9u, ShadowCasterCache.Get()[0].layer, "a caster layer change appears in the next gather");
+        cube.SetActive(false);
+        Expect.Equal(0, ShadowCasterCache.Get().Length, "an inactive caster disappears in the next gather");
     }
 
     private static void GatherPinsCasterRecordsAndOrder()

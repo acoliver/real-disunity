@@ -154,7 +154,15 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
 }
 
 fn apply_exposure(radiance: vec3<f32>) -> vec3<f32> {
-    return rd_post_exposure(radiance, frame.grading.x);
+    return scene_limit_hdr_colour(rd_post_exposure(radiance, frame.grading.x));
+}
+
+// Keep the scene-colour store within the largest finite binary16 value.
+const SCENE_HDR_MAX: f32 = 65504.0;
+
+fn scene_limit_hdr_colour(colour: vec3<f32>) -> vec3<f32> {
+    let peak = max(max(abs(colour.r), abs(colour.g)), abs(colour.b));
+    return colour * (SCENE_HDR_MAX / max(peak, SCENE_HDR_MAX));
 }
 
 // Builds a tangent frame from screen-space derivatives.

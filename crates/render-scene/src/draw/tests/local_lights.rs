@@ -185,6 +185,31 @@ fn sixty_four_lights_reach_the_second_candidate_word() {
 }
 
 #[test]
+fn light_255_is_the_only_light_reaching_the_sample() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut lights = vec![
+        SceneLocalLightParts {
+            layer_mask: 2,
+            ..local([0, 1_000_000, 0])
+        };
+        worldrunner_render_plan::MAXIMUM_LOCAL_LIGHTS - 1
+    ];
+    lights.push(SceneLocalLightParts {
+        layer_mask: 1,
+        ..local([1_000_000, 0, 0])
+    });
+    let scene = dark_scene(
+        SceneAlphaMode::Opaque,
+        vec![placement(SceneTransform::IDENTITY).with_light_layer_mask(1)],
+        light_set(lights),
+    );
+    let image = capture_scene(&context, &scene, &test_view()).unwrap();
+    assert_red(pixel(&image, 32, 32));
+    assert_eq!(pixel(&image, 47, 32), [0; 3]);
+}
+
+#[test]
 fn resident_light_set_changes_colour_and_can_be_cleared() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -217,4 +242,5 @@ fn resident_light_set_changes_colour_and_can_be_cleared() {
     assert_eq!(capture(&mut gpu), [0; 3]);
 }
 
+mod linear_hdr;
 mod room;

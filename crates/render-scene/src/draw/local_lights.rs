@@ -16,6 +16,15 @@ const RECORD_BYTES: usize = 64;
 pub(crate) const BYTES: u64 =
     (HEADER_BYTES + 3 * AXIS_WORDS * 4 + MAXIMUM_LOCAL_LIGHTS * RECORD_BYTES) as u64;
 
+pub(crate) fn zero_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("immutable zero local lights"),
+        size: BYTES,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    })
+}
+
 pub(super) fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("local light records and spatial bins"),
@@ -200,3 +209,6 @@ fn bin_light(bins: &mut [u32; AXIS_WORDS], index: usize, low: f32, high: f32) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

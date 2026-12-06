@@ -469,10 +469,25 @@ fn array_view(texture: &wgpu::Texture) -> wgpu::TextureView {
         ..Default::default()
     })
 }
+#[cfg(test)]
 pub(crate) fn empty_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     frame: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    empty_group_with_lights(
+        device,
+        layout,
+        frame,
+        &super::local_lights::zero_buffer(device),
+    )
+}
+
+pub(crate) fn empty_group_with_lights(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame: &wgpu::Buffer,
+    zero_lights: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
     empty_group_with(
         device,
@@ -481,7 +496,7 @@ pub(crate) fn empty_group(
             frame,
             decals: &empty_buffer(device),
             previous: &previous_buffer(device),
-            local_lights: &super::local_lights::buffer(device),
+            local_lights: zero_lights,
         },
     )
 }

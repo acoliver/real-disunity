@@ -102,6 +102,9 @@ pub(super) fn check_blended_reflections() {
         hits.len() >= 4,
         "SSR-on must brighten water under the pane: {hits:?}"
     );
+    // Disabling SSR also removes its environment from the pane shader. Measure the
+    // pane colour separately so its lighting does not count as a water reflection.
+    let covered_off = render_r(&make_scene(Some((1_000_000, false)), false));
     for depth_write in [false, true] {
         let on = render_r(&make_scene(Some((500_000, depth_write)), true));
         let off = render_r(&make_scene(Some((500_000, depth_write)), false));
@@ -113,9 +116,11 @@ pub(super) fn check_blended_reflections() {
                 on[i]
             );
             let reflection = 0.5 * (bare[i] - disabled[i]);
+            let pane_lighting = 0.5 * (covered[i] - covered_off[i]);
+            let observed = on[i] - off[i] - pane_lighting;
             assert!(
-                (on[i] - off[i] - reflection).abs() < 0.002,
-                "{i}: partial reflection"
+                (observed - reflection).abs() < 0.002,
+                "{i}, depth write {depth_write}: partial reflection {observed} != {reflection}"
             );
         }
     }

@@ -21,21 +21,9 @@ pub(super) fn chain(
     settings: &HdrPostSettings,
     size: [u32; 2],
 ) -> PostChain<ToneMapOutput> {
-    chain_with_config(
-        device,
-        settings,
-        FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
-    )
-}
-
-fn chain_with_config(
-    device: &wgpu::Device,
-    settings: &HdrPostSettings,
-    config: FrameConfig,
-) -> PostChain<ToneMapOutput> {
     PostChain::new(
         device,
-        config,
+        FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard)
             .unwrap()
@@ -444,6 +432,48 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
     }
 }
 
+// Use the production reader stages directly: the public tone map requires a half-float scene.
+struct OverflowReadback(crate::hdr_post::HdrPost);
+
+impl StageFactory for OverflowReadback {
+    fn build(
+        &self,
+        device: &wgpu::Device,
+        targets: &FrameTargets,
+        _: &Resources,
+    ) -> Result<StageSet, PostError> {
+        Ok(self.0.build(
+            device,
+            targets,
+            0,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            1.0,
+            ToneMap::Reinhard,
+        ))
+    }
+}
+
+impl OverflowReadback {
+    fn step(
+        chain: &PostChain<Self>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        body: &str,
+    ) -> wgpu::Texture {
+        let out = output(device, chain.targets().config().size);
+        crate::submit_frame(device, queue, |encoder| {
+            paint(device, encoder, chain.targets().resolved(), body);
+            chain.factory().0.prepare(encoder, 0, 0.031, true, 1.0)?;
+            chain.encode(
+                encoder,
+                &out.create_view(&wgpu::TextureViewDescriptor::default()),
+            );
+            Ok::<_, PostError>(())
+        });
+        out
+    }
+}
+
 #[test]
 fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -453,21 +483,25 @@ fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
         log_range: [-12.0, 18.0],
         ..adaptive()
     };
-    let c = chain_with_config(
+    let settings = HdrPostSettings {
+        adaptive: Some(a),
+        bloom: Some(Bloom {
+            policies: crate::BloomPolicies::default(),
+            threshold: 0.0,
+            knee: 0.5,
+            intensity: 1.0,
+            levels: 3,
+        }),
+        ..HdrPostSettings::default()
+    };
+    let c = PostChain::new(
         &device,
-        &HdrPostSettings {
-            adaptive: Some(a),
-            bloom: Some(Bloom {
-                policies: crate::BloomPolicies::default(),
-                threshold: 0.0,
-                knee: 0.5,
-                intensity: 1.0,
-                levels: 3,
-            }),
-            ..HdrPostSettings::default()
-        },
         config,
-    );
+        Resources::default(),
+        OverflowReadback(crate::hdr_post::HdrPost::new(&device, &settings).unwrap()),
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
     let center = 3 * 9 + 4;
     let mut reference = None;
     for radiance in [half_max, 2.0 * half_max, f32::INFINITY] {
@@ -476,7 +510,7 @@ fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
             "let v=select(0.0,bitcast<f32>({}u),u32(p.x)==4u && u32(p.y)==3u);return vec4<f32>(v,v,v,1.0);",
             radiance.to_bits()
         );
-        let display = step(&device, &queue, &c, 0, &body, true);
+        let display = OverflowReadback::step(&c, &device, &queue, &body);
         let scene = pixels(&device, &queue, c.targets().texture());
         assert_eq!(
             &scene[center * 16..center * 16 + 4],
@@ -516,7 +550,7 @@ fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
 fn assert_saturated_meter(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    c: &PostChain<ToneMapOutput>,
+    c: &PostChain<OverflowReadback>,
     log_range: [f32; 2],
 ) {
     let bins = buffer(device, queue, &c.configured[0].resources.buffers[0]);
@@ -528,7 +562,7 @@ fn assert_saturated_meter(
             .zip(expected)
             .all(|(actual, expected)| actual == expected.to_le_bytes())
     );
-    let history = buffer(device, queue, c.factory().exposure_buffer(0).unwrap());
+    let history = buffer(device, queue, &c.factory().0.exposure[0]);
     assert!(f32::from_le_bytes(history[..4].try_into().unwrap()).is_finite());
 }
 

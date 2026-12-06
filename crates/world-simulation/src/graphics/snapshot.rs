@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
-use super::draw_placement::DrawPlacement;
+use super::draw_placement;
 use super::render_sets::index_of;
 use super::{
     CameraBuffers, ComputeBufferId, ComputeShaderId, Environment, GlobalShaderState, MaterialId,
@@ -25,6 +25,8 @@ use super::{
     WorldComputeShader, WorldMaterial, WorldRenderTexture, WorldShader,
 };
 use crate::presentation::{Camera, LightSettings};
+#[cfg(feature = "ui")]
+use crate::ui::world_graphics::WorldGraphics;
 use crate::{ComponentDesc, ComponentHandle, MeshRenderer, World, WorldError};
 
 /// A camera a record names: its settings and its object's pose in the world, column-major.
@@ -368,7 +370,8 @@ struct RendererViews {
     /// The skinned renderers of the sets that have no placement, so no view.
     unplaced: BTreeSet<ComponentHandle>,
     unsupported_clips: u32,
-    placement: DrawPlacement,
+    #[cfg(feature = "ui")]
+    canvas: WorldGraphics,
 }
 
 /// The renderers of the `captured` sets, each listed once, and the sets as indices into them. A
@@ -384,7 +387,8 @@ fn renderer_views(
         sets: Vec::with_capacity(captured.len()),
         unplaced: BTreeSet::new(),
         unsupported_clips: 0,
-        placement: DrawPlacement::new(),
+        #[cfg(feature = "ui")]
+        canvas: WorldGraphics::default(),
     };
     let mut index = BTreeMap::new();
     for set in captured {
@@ -433,7 +437,13 @@ impl RendererViews {
                 let Some(mesh) = world.renderer_mesh(component.object, renderer) else {
                     return Ok(None);
                 };
-                let Some(placement) = self.placement.mesh(world, component.object, renderer)?
+                let Some(placement) = draw_placement::mesh(
+                    #[cfg(feature = "ui")]
+                    &mut self.canvas,
+                    world,
+                    component.object,
+                    renderer,
+                )?
                 else {
                     self.unplaced.insert(handle);
                     return Ok(None);
@@ -452,14 +462,19 @@ impl RendererViews {
                 {
                     return Ok(None);
                 }
-                let placement = self.placement.object(world, component.object)?;
+                let placement = draw_placement::object(
+                    #[cfg(feature = "ui")]
+                    &mut self.canvas,
+                    world,
+                    component.object,
+                )?;
                 let layer = world.object_layer(component.object)?;
                 let renderer = renderer.clone();
                 super::sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
             }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {
-                match self.placement.canvas.view(world, component, renderer) {
+                match self.canvas.view(world, component, renderer) {
                     Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
                         self.unsupported_clips += 1;
                         Ok(None)

@@ -3,12 +3,13 @@ use serde_json::{Value, json};
 use super::{hardening::edit_glb, *};
 
 fn textured(material: &Value) -> Vec<u8> {
-    quad(
+    let bytes = quad(
         5123,
         json!({"images":[{"mimeType":"image/png","bufferView":6}],
         "textures":[{"source":0}],"materials":[material]}),
         &png_fixture(),
-    )
+    );
+    edit_glb(&bytes, |_, bin| bin[128..144].fill(255))
 }
 
 #[test]
@@ -348,4 +349,171 @@ fn lossy_conversion_reports_dropped_extensions_after_taking_asset_parts() {
         .into_stock_lossy(&parts.materials[0], parts.white_texture)
         .unwrap();
     assert_eq!(dropped, ["KHR_materials_clearcoat", "KHR_materials_ior"]);
+}
+
+#[test]
+fn clearcoat_only_normal_uses_its_bound_uvs() {
+    let bytes = textured(&json!({"extensions":{"KHR_materials_clearcoat":{
+        "clearcoatFactor":1.0,"clearcoatNormalTexture":{"index":0,"texCoord":1}}}}));
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    assert!(
+        asset.meshes()[0].primitives[0].mesh.lods()[0]
+            .vertices()
+            .iter()
+            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, -1_000_000]))
+    );
+}
+
+#[test]
+fn tiny_uv_chart_retains_the_same_tangent_frame_as_a_unit_chart() {
+    let unit = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":0.7}}}}));
+    let tiny = edit_glb(&unit, |doc, _| {
+        doc["materials"][0]["normalTexture"]["extensions"]["KHR_texture_transform"]["scale"] =
+            json!([1e-25, 1e-25]);
+    });
+    let zero = edit_glb(&unit, |doc, _| {
+        doc["materials"][0]["normalTexture"]["extensions"]["KHR_texture_transform"]["scale"] =
+            json!([0, 0]);
+    });
+    let tangents = |bytes: &[u8]| {
+        let asset = load_glb(bytes, GltfOptions::default()).unwrap();
+        asset.meshes()[0].primitives[0].mesh.lods()[0]
+            .vertices()
+            .iter()
+            .map(|v| v.tangent_micro)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tangents(&tiny), tangents(&unit));
+    assert_ne!(tangents(&zero), tangents(&unit));
+}
+
+#[test]
+fn stock_authored_tangents_regenerate_on_anisotropic_charts_and_uv_overrides() {
+    let anisotropic = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":0.7,"scale":[2.0,3.0]}}}}));
+    let anisotropic = edit_glb(&anisotropic, |_, bin| {
+        bin[16..20].copy_from_slice(&3.0_f32.to_le_bytes());
+        bin[28..32].copy_from_slice(&3.0_f32.to_le_bytes());
+    });
+    let override_set = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"texCoord":1}}}}));
+    let override_set = edit_glb(&override_set, |_, bin| {
+        bin[124..128].copy_from_slice(&[0, 255, 0, 0]);
+    });
+    for generated in [anisotropic, override_set] {
+        let authored = with_tangents(&generated, [1., 0., 0., 1.]);
+        assert_eq!(stock_tangents(&authored), stock_tangents(&generated));
+    }
+}
+
+#[test]
+fn strict_stock_refuses_each_visible_loss_and_lossy_names_its_slot() {
+    let binding = json!({"index":0});
+    for (material, sampler, white, expected) in [
+        (
+            json!({}),
+            json!({}),
+            false,
+            StockLoss::VertexColors { slot: "COLOR_0" },
+        ),
+        (
+            json!({"normalTexture":binding}),
+            json!({"wrapS":33071}),
+            true,
+            StockLoss::Sampler {
+                slot: "normalTexture",
+            },
+        ),
+        (
+            json!({"normalTexture":binding}),
+            json!({"minFilter":9986}),
+            true,
+            StockLoss::Sampler {
+                slot: "normalTexture",
+            },
+        ),
+        (
+            json!({"emissiveFactor":[0.5,0.5,0.5]}),
+            json!({}),
+            true,
+            StockLoss::UntexturedEmission {
+                slot: "emissiveFactor",
+            },
+        ),
+        (
+            json!({"emissiveFactor":[0.5,0.25,0.5],"emissiveTexture":binding}),
+            json!({}),
+            true,
+            StockLoss::ColoredEmission {
+                slot: "emissiveFactor",
+            },
+        ),
+    ] {
+        let bytes = edit_glb(&textured(&material), |doc, bin| {
+            doc["samplers"] = json!([sampler]);
+            doc["textures"][0]["sampler"] = json!(0);
+            if !white {
+                bin[128] = 128;
+            }
+        });
+        let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+        let (_, p, mat) = asset.instances().next().unwrap();
+        assert_eq!(asset.validate_stock(p).unwrap_err().slot, expected.slot());
+        assert_eq!(
+            asset.stock_primitive(0, 0).unwrap_err().slot,
+            expected.slot()
+        );
+        assert_eq!(
+            p.clone()
+                .into_stock(mat, asset.white_texture)
+                .unwrap_err()
+                .slot,
+            expected.slot()
+        );
+        let (_, _, losses) = p
+            .clone()
+            .into_stock_with_losses(mat, asset.white_texture)
+            .unwrap();
+        assert_eq!(losses, [expected]);
+        assert!(p.clone().into_stock_lossy(mat, asset.white_texture).is_ok());
+    }
+}
+
+#[test]
+fn consumes_primitive_with_its_own_default_or_explicit_material() {
+    let bytes = edit_glb(
+        &textured(&json!({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})),
+        |doc, bin| {
+            bin[128..144].fill(255);
+            let mut default = doc["meshes"][0]["primitives"][0].clone();
+            default.as_object_mut().unwrap().remove("material");
+            doc["meshes"][0]["primitives"]
+                .as_array_mut()
+                .unwrap()
+                .push(default);
+        },
+    );
+    let mut parts = load_glb(&bytes, GltfOptions::default())
+        .unwrap()
+        .into_parts();
+    let base = parts.materials[0].base_color.unwrap().texture;
+    assert_ne!(Some(base), parts.white_texture);
+    assert_eq!(
+        parts.take_stock_primitive(0, 1).unwrap().1.albedo(),
+        parts.white_texture.unwrap()
+    );
+    assert_eq!(parts.take_stock_primitive(0, 0).unwrap().1.albedo(), base);
+    assert!(parts.take_stock_primitive(0, 0).is_err());
+}
+
+#[test]
+fn duplicate_required_extensions_are_invalid() {
+    let bytes = edit_glb(&triangle_glb(), |doc, _| {
+        doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
+        doc["extensionsRequired"] = json!(["KHR_texture_transform", "KHR_texture_transform"]);
+    });
+    assert!(
+        matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Invalid(message)) if message.contains("duplicate"))
+    );
 }

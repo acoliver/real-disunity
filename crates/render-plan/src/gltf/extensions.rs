@@ -233,3 +233,41 @@ impl RawSheen {
         })
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RequiredExtensions(u8);
+
+impl RequiredExtensions {
+    fn bit(name: &str) -> Option<u8> {
+        Some(
+            1 << match name {
+                "KHR_texture_transform" => 0,
+                "KHR_materials_clearcoat" => 1,
+                "KHR_materials_sheen" => 2,
+                "KHR_materials_emissive_strength" => 3,
+                "KHR_materials_specular" => 4,
+                "KHR_materials_ior" => 5,
+                "KHR_materials_transmission" => 6,
+                _ => return None,
+            },
+        )
+    }
+
+    pub(super) fn new(names: &[String]) -> Result<Self, GltfError> {
+        let mut bits = 0;
+        for name in names {
+            let bit = Self::bit(name).ok_or_else(|| GltfError::unsupported(name))?;
+            if bits & bit != 0 {
+                return Err(GltfError::Invalid(format!(
+                    "duplicate extensionsRequired name {name}"
+                )));
+            }
+            bits |= bit;
+        }
+        Ok(Self(bits))
+    }
+
+    pub(super) fn contains(self, name: &str) -> bool {
+        Self::bit(name).is_some_and(|bit| self.0 & bit != 0)
+    }
+}

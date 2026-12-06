@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec3;
 use gltf::mesh::{Mode, Primitive, Semantic};
@@ -10,20 +7,25 @@ use num_traits::ToPrimitive;
 use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
-    GltfError, GltfMaterial, GltfMesh, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    GltfTextureTransform,
+    GltfError, GltfMaterial, GltfMesh, GltfOptions, GltfPrimitive, GltfSpace, GltfTextureBinding,
+    GltfTextureTransform, RequiredExtensions,
     limits::{Budget, GeometryBudget},
     select_uv, tangents,
 };
 
+#[derive(Clone, Copy)]
+pub(super) struct PrimitiveContext {
+    pub options: GltfOptions,
+    pub required: RequiredExtensions,
+}
+
 pub(super) fn load(
     mesh: &gltf::Mesh<'_>,
     blob: &[u8],
-    space: GltfSpace,
     budget: &mut GeometryBudget,
     materials: &[GltfMaterial],
     default_material: Option<&GltfMaterial>,
-    required_extensions: &Arc<[String]>,
+    context: PrimitiveContext,
 ) -> Result<GltfMesh, GltfError> {
     let allocation = budget.primitives;
     let primitives = allocation.try_collect(
@@ -34,20 +36,21 @@ pub(super) fn load(
                 .index()
                 .map_or(default_material, |index| materials.get(index))
                 .ok_or_else(|| GltfError::invalid("missing primitive material"))?;
-            load_primitive(
-                &primitive,
-                blob,
-                space,
-                budget,
-                material,
-                required_extensions,
-            )
+            load_primitive(&primitive, blob, budget, material, context)
         }),
     )?;
     Ok(GltfMesh {
         name: mesh.name().map(str::to_owned),
         primitives,
     })
+}
+
+struct PrimitiveInfo {
+    material: Option<usize>,
+    context: PrimitiveContext,
+    authored_tangents: bool,
+    tangent_uv: u32,
+    generated_mapping: Option<super::stock::Mapping>,
 }
 
 struct Streams {
@@ -64,10 +67,9 @@ struct Streams {
 fn load_primitive(
     primitive: &Primitive<'_>,
     blob: &[u8],
-    space: GltfSpace,
     budget: &mut GeometryBudget,
     material: &GltfMaterial,
-    required_extensions: &Arc<[String]>,
+    context: PrimitiveContext,
 ) -> Result<GltfPrimitive, GltfError> {
     if primitive.mode() != Mode::Triangles {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
@@ -79,14 +81,22 @@ fn load_primitive(
     let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
     data.generate_flat_normals(budget)?;
     let authored_tangents = data.tangents.is_some();
-    if !authored_tangents && let Some(normal) = material.tangent_binding() {
+    let normal = material.tangent_binding();
+    let tangent_uv = normal.map_or(0, |binding| binding.tex_coord);
+    let generated_mapping = if let Some(normal) = normal.filter(|_| !authored_tangents) {
         data.generate_tangents(normal, budget)?;
-    }
+        Some(normal.into())
+    } else {
+        None
+    };
     data.into_primitive(
-        primitive.material().index(),
-        space,
-        authored_tangents,
-        Arc::clone(required_extensions),
+        PrimitiveInfo {
+            material: primitive.material().index(),
+            context,
+            authored_tangents,
+            tangent_uv,
+            generated_mapping,
+        },
         &budget.vertices,
     )
 }
@@ -376,12 +386,10 @@ impl Streams {
 
     fn into_primitive(
         self,
-        material: Option<usize>,
-        space: GltfSpace,
-        authored_tangents: bool,
-        required_extensions: Arc<[String]>,
+        info: PrimitiveInfo,
         budget: &Budget,
     ) -> Result<GltfPrimitive, GltfError> {
+        let space = info.context.options.space;
         let normals = self.normals.ok_or(GltfError::Missing("normals"))?;
         let positions = budget
             .collect(
@@ -432,7 +440,7 @@ impl Streams {
         Ok(GltfPrimitive {
             mesh: SceneMesh::new(vec![lod])?,
             positions,
-            material,
+            material: info.material,
             uv0: self.uv0.map(Vec::into_boxed_slice),
             uv1: self.uv1.map(Vec::into_boxed_slice),
             extra_uvs: self
@@ -442,8 +450,12 @@ impl Streams {
                 .collect(),
             colors: self.colors.map(Vec::into_boxed_slice),
             bounds: (min.to_array(), max.to_array()),
-            authored_tangents,
-            required_extensions,
+            authored_tangents: info.authored_tangents,
+            required_extensions: info.context.required,
+            vertex_limit: info.context.options.limits.max_vertices,
+            index_limit: info.context.options.limits.max_indices,
+            tangent_uv: info.tangent_uv,
+            generated_mapping: info.generated_mapping,
         })
     }
 }

@@ -256,10 +256,11 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
     assert_eq!(mat.alpha_mode, GltfAlphaMode::Mask { cutoff: 0.25 });
     assert_eq!(asset.materials()[1].alpha_mode, GltfAlphaMode::Blend);
     assert!(mat.double_sided);
-    let (_, scene) = primitive
+    let (_, scene, losses) = primitive
         .clone()
-        .into_stock(mat, asset.white_texture)
+        .into_stock_with_losses(mat, asset.white_texture)
         .unwrap();
+    assert_eq!(losses.len(), 2);
     let blend = primitive
         .clone()
         .into_stock(&asset.materials()[1], asset.white_texture)

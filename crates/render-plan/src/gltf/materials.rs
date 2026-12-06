@@ -153,6 +153,16 @@ pub(super) fn load(
 }
 
 impl GltfMaterial {
+    pub(super) fn effective_emissive(&self) -> [f32; 3] {
+        let strength = self.extensions.emissive_strength.unwrap_or(1.0);
+        self.emissive_factor.map(|channel| channel * strength)
+    }
+
+    pub(super) fn active_emissive(&self) -> Option<GltfTextureBinding> {
+        self.emissive
+            .filter(|_| self.effective_emissive().iter().any(|&c| c > 0.0))
+    }
+
     pub(super) fn tangent_binding(&self) -> Option<GltfTextureBinding> {
         self.normal
             .or_else(|| self.extensions.clearcoat.as_ref()?.normal_texture)

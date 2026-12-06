@@ -13,12 +13,14 @@ mod nodes;
 mod png_stream;
 mod shapes;
 mod stock;
+mod stock_frames;
+mod stock_losses;
 mod tangents;
 #[cfg(test)]
 mod tests;
 mod validation;
 
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path, sync::Arc};
+use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 use glam::{Mat4, Vec3};
 use thiserror::Error;
@@ -36,7 +38,9 @@ pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
 };
 
+use extensions::RequiredExtensions;
 pub use stock::StockConversionError;
+pub use stock_losses::StockLoss;
 
 #[derive(Debug, Error)]
 pub enum GltfError {
@@ -103,7 +107,7 @@ pub struct GltfOptions {
 #[derive(Clone, Debug)]
 pub struct GltfAsset {
     space: GltfSpace,
-    required_extensions: Arc<[String]>,
+    required_extensions: Vec<String>,
     white_texture: Option<TextureHandle>,
     nodes: Vec<GltfNode>,
     worlds: Vec<Mat4>,
@@ -155,7 +159,11 @@ pub struct GltfPrimitive {
     /// Minimum and maximum positions in the selected coordinate space.
     pub bounds: ([f32; 3], [f32; 3]),
     authored_tangents: bool,
-    required_extensions: Arc<[String]>,
+    required_extensions: RequiredExtensions,
+    vertex_limit: usize,
+    index_limit: usize,
+    tangent_uv: u32,
+    generated_mapping: Option<stock::Mapping>,
 }
 
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
@@ -167,6 +175,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     shapes::validate(&json, options.limits)?;
     metadata::preflight(&json)?;
     let root = serde_json::from_value(json).map_err(gltf::Error::Deserialize)?;
+    let required = RequiredExtensions::new(&root.extensions_required)?;
     let document = validate_document(root, options.limits)?;
     validate_buffers(&document, blob)?;
     let (nodes, worlds) = nodes::load(&document, options.space)?;
@@ -184,7 +193,6 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .find(|material| material.index().is_none())
         .map(|material| materials::load(&document, &material, &mut textures))
         .transpose()?;
-    let required_extensions = Arc::from(document.as_json().extensions_required.as_slice());
     let mut budget = limits::GeometryBudget::new(options.limits);
     let meshes = limits::Budget::new("meshes", options.limits.max_meshes).try_collect(
         document.meshes().len(),
@@ -192,11 +200,10 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
             geometry::load(
                 &mesh,
                 blob,
-                options.space,
                 &mut budget,
                 &materials,
                 default_material.as_ref(),
-                &required_extensions,
+                geometry::PrimitiveContext { required, options },
             )
         }),
     )?;
@@ -207,16 +214,17 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .any(|material| material.base_color.is_none())
         .then(|| textures.white())
         .transpose()?;
+    let textures = textures.table;
     Ok(GltfAsset {
         space: options.space,
-        required_extensions,
+        required_extensions: document.into_json().extensions_required,
         white_texture,
         nodes,
         worlds,
         meshes,
         materials,
         default_material,
-        textures: textures.table,
+        textures,
     })
 }
 
@@ -253,21 +261,6 @@ fn validate_document(
         .any(|accessor| accessor.sparse.is_some())
     {
         return Err(GltfError::unsupported("sparse accessors"));
-    }
-    // Validate the document with the upstream types after checking our extension set.
-    for name in &root.extensions_required {
-        if !matches!(
-            name.as_str(),
-            "KHR_texture_transform"
-                | "KHR_materials_clearcoat"
-                | "KHR_materials_sheen"
-                | "KHR_materials_emissive_strength"
-                | "KHR_materials_specular"
-                | "KHR_materials_ior"
-                | "KHR_materials_transmission"
-        ) {
-            return Err(GltfError::unsupported(name));
-        }
     }
     validation::validate(&root, limits)?;
     Ok(gltf::Document::from_json_without_validation(root))

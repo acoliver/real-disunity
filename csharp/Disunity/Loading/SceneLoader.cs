@@ -243,7 +243,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             var r = value.Floats("rotation");
             var s = value.Floats("scale");
             // The anchor supplies x and y only in a parent rectangle's layout space.
-            var xy = (created.transform as RectTransform)?.LayoutPosition();
+            var xy = (created.transform as RectTransform)?.LayoutPosition(created.transform.parent);
             created.transform.localPosition = new Vector3(xy?.x ?? p[0], xy?.y ?? p[1], p[2]);
             created.transform.localRotation = new Quaternion(r[0], r[1], r[2], r[3]);
             created.transform.localScale = new Vector3(s[0], s[1], s[2]);

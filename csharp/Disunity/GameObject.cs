@@ -115,7 +115,7 @@ public sealed class GameObject : Object, IDisposable
     {
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
-        RectDimensionMessages.MarkChanged();
+        if (value) RectDimensionMessages.MarkSubtree(this);
         UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         DisunityHost.Drain(work);
     }
@@ -319,11 +319,18 @@ public partial class Transform : Component, System.Collections.IEnumerable
         return state;
     }
 
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeParentQuery;
+#endif
+
     public unsafe Transform? parent
     {
         get
         {
             ulong handle;
+#if DEBUG
+            OnNativeParentQuery?.Invoke();
+#endif
             DisunityHost.ThrowIfError(NativeBindings.disunity_transform_get_parent(DisunityHost.WorldHandle, gameObject.NativeHandle, &handle));
             return handle == 0 ? null : DisunityHost.ResolveObject(handle).transform;
         }

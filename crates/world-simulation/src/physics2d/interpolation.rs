@@ -61,6 +61,10 @@ impl World {
         Ok(())
     }
 
+    pub(crate) fn has_step_poses(&self) -> bool {
+        !self.physics.step_poses.is_empty()
+    }
+
     /// The world matrix carried along with the presentation pose of the nearest body at or
     /// above `object`. A script edit since the last step takes precedence over presentation.
     pub fn presented_matrix(&self, object: ObjectHandle) -> Result<Mat4, WorldError> {

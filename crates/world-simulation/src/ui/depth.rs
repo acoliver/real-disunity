@@ -1,4 +1,5 @@
 //! Painter order and depth for component-based UI hit testing.
+pub(crate) use super::extraction_cache::CanvasOrders;
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
 
 type CanvasDrawKey = (i32, i32, Vec<ObjectHandle>);

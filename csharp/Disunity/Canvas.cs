@@ -15,7 +15,7 @@ public sealed partial class Canvas : Behaviour
     internal unsafe void Write(DisunityCanvas value)
     {
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_write(DisunityHost.WorldHandle, Handle, &value));
-        RectDimensionMessages.MarkChanged();
+        RectDimensionMessages.MarkSubtree(gameObject);
     }
     private protected override bool EnabledState { get => Read().enabled == 1; set { var c = Read(); c.enabled = value ? 1u : 0u; Write(c); } }
     public int sortingOrder { get => Read().sorting_order; set { var c = Read(); c.sorting_order = value; Write(c); } }
@@ -58,7 +58,7 @@ public sealed partial class Canvas : Behaviour
         {
             var scale = new DisunityCanvasScale { mode = 0, factor = value };
             DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_scale_write(DisunityHost.WorldHandle, Handle, &scale));
-            RectDimensionMessages.MarkChanged();
+            RectDimensionMessages.MarkSubtree(gameObject);
         }
     }
 }

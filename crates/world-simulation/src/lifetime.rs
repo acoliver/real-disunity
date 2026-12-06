@@ -75,7 +75,7 @@ impl World {
         let component = self.component(handle)?;
         let owner = component.object;
         let desc = component.desc.clone();
-        let layout_change = crate::presentation_revisions::layout_presence(&desc);
+        let layout_change = crate::presentation_revisions::pending_presence(&desc);
         #[cfg(feature = "ui")]
         let affects_canvas = desc.affects_canvas_membership();
         match desc {
@@ -176,6 +176,10 @@ impl World {
                         crate::presentation_revisions::layout_presence(&component.desc);
                 }
             } else {
+                if let Ok(component) = self.component(handle) {
+                    layout_change |=
+                        crate::presentation_revisions::pending_render_presence(&component.desc);
+                }
                 self.queue_script_cleanup(handle);
             }
         }

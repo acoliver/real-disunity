@@ -181,60 +181,34 @@ fn a_camera_setup_carries_the_buffers_it_is_given_with_the_camera_target() {
         name_id: 0,
         render: 0,
     };
-    unsafe {
-        assert_eq!(
-            disunity_offscreen_setup_camera(
-                world,
-                camera,
-                matrices.as_ptr(),
-                &camera_target,
-                ids.as_ptr(),
-                3,
-                ids[3]
-            )
-            .code,
-            0
-        );
-        assert_eq!(
-            disunity_offscreen_setup_camera(
-                world,
-                camera,
-                matrices.as_ptr(),
-                &camera_target,
-                std::ptr::null(),
-                0,
-                0
-            )
-            .code,
-            0
-        );
-        // Buffers go with the camera target alone, a depth needs a color, and nine are too many.
-        let texture = DisunityTargetRef {
-            kind: 0,
-            name_id: 0,
-            render: ids[0],
-        };
-        let nine = [ids[0]; 9];
-        for (target, colors, count, depth) in [
-            (&texture, ids.as_ptr(), 1, 0),
-            (&camera_target, std::ptr::null(), 0, ids[0]),
-            (&camera_target, nine.as_ptr(), 9, 0),
-            (&camera_target, std::ptr::null(), 1, 0),
-        ] {
-            assert_ne!(
-                disunity_offscreen_setup_camera(
-                    world,
-                    camera,
-                    matrices.as_ptr(),
-                    target,
-                    colors,
-                    count,
-                    depth
-                )
-                .code,
-                0
-            );
-        }
+    let record = |target, buffers, bind_targets| unsafe {
+        disunity_offscreen_setup_camera(
+            world,
+            camera,
+            matrices.as_ptr(),
+            target,
+            buffers,
+            bind_targets,
+        )
+        .code
+    };
+    let buffers = [3, ids[3], ids[0], ids[1], ids[2]];
+    assert_eq!(record(&camera_target, buffers.as_ptr(), 1), 0);
+    assert_eq!(record(&camera_target, std::ptr::null(), 0), 0);
+    let texture = DisunityTargetRef {
+        kind: 0,
+        name_id: 0,
+        render: ids[0],
+    };
+    let no_colors = [0, ids[0]];
+    let nine = [9];
+    for (target, buffers, bind_targets) in [
+        (&texture, buffers.as_ptr(), 1),
+        (&camera_target, no_colors.as_ptr(), 1),
+        (&camera_target, nine.as_ptr(), 1),
+        (&camera_target, std::ptr::null(), 2),
+    ] {
+        assert_ne!(record(target, buffers, bind_targets), 0);
     }
     let decoded = snapshot(world).work;
     assert_eq!(decoded.len(), 2, "only the two accepted calls recorded");
@@ -246,11 +220,21 @@ fn a_camera_setup_carries_the_buffers_it_is_given_with_the_camera_target() {
         Some(RenderTextureId::from_bits(ids[3])),
     )
     .unwrap();
-    let OffscreenWork::SetupCamera { buffers, .. } = &decoded[0] else {
+    let OffscreenWork::SetupCamera {
+        buffers,
+        bind_targets: true,
+        ..
+    } = &decoded[0]
+    else {
         panic!("a camera setup");
     };
     assert_eq!(*buffers, Some(want));
-    let OffscreenWork::SetupCamera { buffers, .. } = &decoded[1] else {
+    let OffscreenWork::SetupCamera {
+        buffers,
+        bind_targets: false,
+        ..
+    } = &decoded[1]
+    else {
         panic!("a camera setup");
     };
     assert_eq!(*buffers, None);

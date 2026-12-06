@@ -217,6 +217,7 @@ fn pipeline(world: &mut World, (map, out): (RenderTextureId, RenderTextureId)) {
                 projection: Mat4::IDENTITY.to_cols_array(),
                 target: TargetRef::Render(into),
                 buffers: None,
+                bind_targets: true,
             })
             .unwrap();
     };

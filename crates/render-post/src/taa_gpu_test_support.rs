@@ -142,10 +142,17 @@ pub(crate) fn passthrough_pipeline_with(
     })
 }
 
-pub(crate) fn read(
+pub(crate) fn read(gpu: (&wgpu::Device, &wgpu::Queue), texture: &wgpu::Texture) -> Vec<[f64; 4]> {
+    read_f32(gpu, texture)
+        .into_iter()
+        .map(|p| p.map(f64::from))
+        .collect()
+}
+
+pub(crate) fn read_f32(
     (device, queue): (&wgpu::Device, &wgpu::Queue),
     texture: &wgpu::Texture,
-) -> Vec<[f64; 4]> {
+) -> Vec<[f32; 4]> {
     let size = [texture.width(), texture.height()];
     let raw = Readback::new(
         device,
@@ -159,7 +166,7 @@ pub(crate) fn read(
         .map(|p| {
             std::array::from_fn(|c| {
                 let bits = u16::from_le_bytes([p[c * 2], p[c * 2 + 1]]);
-                f64::from(f16_to_f32(bits))
+                f16_to_f32(bits)
             })
         })
         .collect()

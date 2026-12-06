@@ -375,7 +375,7 @@ fn celestial_mesh_rejects_a_blend_material() {
         discs: vec![],
         meshes: vec![SceneCelestialMesh {
             direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
-            lighting: Default::default(),
+            lighting: SceneCelestialLighting::default(),
             tint: SceneTint::new([1_000_000; 3]).unwrap(),
             anchor_millimeters: None,
             angular_radius_millidegrees: 1000,

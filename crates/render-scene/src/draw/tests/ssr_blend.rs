@@ -1,59 +1,59 @@
 use super::*;
 
-pub(super) fn check_blended_reflections() {
+fn make_scene(pane: Option<(u32, bool)>, enabled: bool) -> RenderScene {
     use worldrunner_render_plan::{SceneBlend, SceneBlendKind};
+    let base = source(true, false);
+    let mut meshes = base.geometry().meshes().to_vec();
+    let mut objects = base.geometry().objects().to_vec();
+    let mut materials = base.resources().materials().to_vec();
+    if let Some((alpha, depth_write)) = pane {
+        meshes.push(quad());
+        materials.push(
+            SceneMaterial::new(SceneMaterialParts {
+                albedo: TextureHandle::from_raw(0),
+                normal: None,
+                roughness_metallic: None,
+                ambient_occlusion: None,
+                self_illumination: None,
+                roughness_micro: 800_000,
+                metalness_micro: 0,
+                alpha_mode: SceneAlphaMode::Blend(SceneBlend {
+                    depth_write,
+                    ..SceneBlend::new(SceneBlendKind::Straight)
+                }),
+                double_sided: true,
+            })
+            .unwrap()
+            .with_alpha_factor(alpha)
+            .unwrap(),
+        );
+        objects.push(SceneObject::new(
+            SceneTransform::from_uniform_scale([0, -300, 700], 4_000_000),
+            MeshHandle::from_raw(1),
+            MaterialHandle::from_raw(1),
+        ));
+    }
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
+        geometry: SceneGeometry::new(meshes, objects).unwrap(),
+        terrain: None,
+        effects: Some(
+            base.effects()
+                .unwrap()
+                .clone()
+                .with_ssr(SceneSsr {
+                    enabled,
+                    ..request()
+                })
+                .unwrap(),
+        ),
+    })
+    .unwrap()
+}
+
+pub(super) fn check_blended_reflections() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let make_scene = |pane: Option<(u32, bool)>, enabled: bool| {
-        let base = source(true, false);
-        let mut meshes = base.geometry().meshes().to_vec();
-        let mut objects = base.geometry().objects().to_vec();
-        let mut materials = base.resources().materials().to_vec();
-        if let Some((alpha, depth_write)) = pane {
-            meshes.push(quad());
-            materials.push(
-                SceneMaterial::new(SceneMaterialParts {
-                    albedo: TextureHandle::from_raw(0),
-                    normal: None,
-                    roughness_metallic: None,
-                    ambient_occlusion: None,
-                    self_illumination: None,
-                    roughness_micro: 800_000,
-                    metalness_micro: 0,
-                    alpha_mode: SceneAlphaMode::Blend(SceneBlend {
-                        depth_write,
-                        ..SceneBlend::new(SceneBlendKind::Straight)
-                    }),
-                    double_sided: true,
-                })
-                .unwrap()
-                .with_alpha_factor(alpha)
-                .unwrap(),
-            );
-            objects.push(SceneObject::new(
-                SceneTransform::from_uniform_scale([0, -300, 700], 4_000_000),
-                MeshHandle::from_raw(1),
-                MaterialHandle::from_raw(1),
-            ));
-        }
-        RenderScene::new(SceneParts {
-            resources: SceneResources::new(base.resources().textures().to_vec(), materials)
-                .unwrap(),
-            geometry: SceneGeometry::new(meshes, objects).unwrap(),
-            terrain: None,
-            effects: Some(
-                base.effects()
-                    .unwrap()
-                    .clone()
-                    .with_ssr(SceneSsr {
-                        enabled,
-                        ..request()
-                    })
-                    .unwrap(),
-            ),
-        })
-        .unwrap()
-    };
     let bare = make_scene(None, true);
     let covered = make_scene(Some((1_000_000, false)), true);
     let render_r = |source: &RenderScene| {

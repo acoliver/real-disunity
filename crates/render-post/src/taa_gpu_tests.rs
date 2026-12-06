@@ -302,7 +302,10 @@ fn uniform_buffer(device: &wgpu::Device, case: &Case) -> wgpu::Buffer {
 /// Runs the passes and returns the resolve output and the history afterwards.
 fn run(case: &Case) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
     let (output, history, _) = run_with_depth(case);
-    (output, history)
+    (
+        output,
+        history.into_iter().map(|p| p.map(f64::from)).collect(),
+    )
 }
 
 /// Reads an `R32Float` texture.
@@ -351,7 +354,7 @@ fn write_inputs(
 
 /// Like [`run`], also returning the linear-depth history afterwards. The depth history starts
 /// as `case.depth_history`, or zeros.
-fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f64; 4]>, Vec<f32>) {
+fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
     let (device, queue) = crate::gpu_tests::gpu();
     let size = case.size();
     let color = sampled(
@@ -398,7 +401,7 @@ fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f64; 4]>, Vec<f32>) {
     let gpu = (&device, &queue);
     (
         read(gpu, &targets.output),
-        read(gpu, &targets.history),
+        crate::taa_gpu_test_support::read_f32(gpu, &targets.history),
         read_depth(gpu, &targets.depth_history),
     )
 }
@@ -636,7 +639,7 @@ fn mixed_sign_taa_matches_previous_positive_reconstruction_across_two_frames() {
     };
     let mut first = Case::new(image(0.0), image(0.0));
     first.valid = false;
-    let (first_gpu, history) = run(&first);
+    let (first_gpu, history, _) = run_with_depth(&first);
     let prior = |image: &Image| Image {
         size,
         pixels: image.pixels.iter().map(|p| p.map(|v| v.max(0.0))).collect(),
@@ -644,13 +647,15 @@ fn mixed_sign_taa_matches_previous_positive_reconstruction_across_two_frames() {
     let mut previous = Case::new(prior(&first.color), prior(&first.history));
     previous.valid = false;
     assert_mixed_sign_reference(&first_gpu, &previous.expected());
-    let stored = |pixels: &[[f64; 4]]| Image {
-        size,
-        pixels: pixels.iter().map(|p| p.map(|v| v as f32)).collect(),
-    };
-    let second = Case::new(image(0.0625), stored(&history));
+    let second = Case::new(
+        image(0.0625),
+        Image {
+            size,
+            pixels: history,
+        },
+    );
     let (second_gpu, _) = run(&second);
-    previous = Case::new(prior(&second.color), stored(&previous.expected()));
+    previous = Case::new(prior(&second.color), second.history.clone());
     let expected = previous.expected();
     assert_mixed_sign_reference(&second_gpu, &expected);
     previous.valid = false;

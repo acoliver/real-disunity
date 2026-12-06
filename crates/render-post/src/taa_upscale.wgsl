@@ -76,7 +76,7 @@ fn lanczos2(x: f32) -> f32 {
 }
 fn load_color(p: vec2<i32>) -> vec4<f32> {
     let last = vec2<i32>(temporal.extents.xy) - 1;
-    return clean(textureLoad(color, clamp(p, vec2<i32>(0), last), 0));
+    return clean_hdr_sample(textureLoad(color, clamp(p, vec2<i32>(0), last), 0));
 }
 fn load_history(p: vec2<i32>) -> vec3<f32> {
     let last = vec2<i32>(temporal.extents.zw) - 1;

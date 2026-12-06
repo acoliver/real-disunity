@@ -60,7 +60,7 @@ fn fitted_center(context: &GpuContext, scene: &RenderScene) -> [f32; 4] {
             resolution: 512,
             depth_bias: 0.001,
             normal_bias_meters: 0.01,
-            refresh_policy: Default::default(),
+            refresh_policy: worldrunner_render_shadow::CascadeRefreshPolicy::default(),
         },
         ShadowedTarget::new(SCENE_FORMAT, 1),
     )
@@ -74,10 +74,10 @@ fn fitted_center(context: &GpuContext, scene: &RenderScene) -> [f32; 4] {
                     near_step: 0.1,
                     far_step: 0.5,
                     minimum_span: 0.5,
-                    minimum_span_policy: Default::default(),
+                    minimum_span_policy: worldrunner_render_shadow::MinimumSpanPolicy::default(),
                     active_maximum: None,
                     split_lambda: 0.5,
-                    split_policy: Default::default(),
+                    split_policy: worldrunner_render_shadow::SplitPolicy::default(),
                 },
             }),
         )

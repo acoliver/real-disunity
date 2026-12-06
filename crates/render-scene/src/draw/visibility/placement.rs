@@ -201,7 +201,7 @@ pub(super) fn refresh_all(instances: &Instances, meshes: &[MeshSelection]) {
 
 /// World bounds of a placement with stored `boxes`, one per relief scale in `reliefs`, for
 /// a view with this relief ray stretch.
-pub(super) fn placement(boxes: &[[Vec3; 2]], reliefs: &[u32], stretch: f32) -> Bounds {
+pub(in crate::draw) fn placement(boxes: &[[Vec3; 2]], reliefs: &[u32], stretch: f32) -> Bounds {
     boxes
         .iter()
         .zip(reliefs)

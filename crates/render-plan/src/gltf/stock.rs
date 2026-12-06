@@ -50,6 +50,48 @@ struct Prepared {
     frames: FramePlan,
 }
 
+impl Prepared {
+    fn frame_loss(&self, primitive: &GltfPrimitive, raw: &GltfMaterial) -> Option<StockLoss> {
+        (primitive.authored_tangents
+            && raw.normal.is_some()
+            && matches!(self.frames, FramePlan::Regenerate))
+        .then_some(StockLoss::RegeneratedTangents)
+    }
+}
+
+const MAX_NORMAL_SCALE: f32 = 4.0;
+
+#[derive(Clone, Copy)]
+struct FactorAdjustments {
+    normal_scale: Option<f32>,
+    fully_masked: bool,
+}
+
+impl FactorAdjustments {
+    const NONE: Self = Self {
+        normal_scale: None,
+        fully_masked: false,
+    };
+
+    fn for_lossy(raw: &GltfMaterial) -> Self {
+        let scale = raw.normal_scale;
+        Self {
+            normal_scale: (scale.is_finite() && !(0.0..=MAX_NORMAL_SCALE).contains(&scale))
+                .then(|| scale.clamp(0.0, MAX_NORMAL_SCALE)),
+            fully_masked: matches!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff } if cutoff.is_finite() && cutoff > 1.0),
+        }
+    }
+
+    fn losses(self) -> impl Iterator<Item = StockLoss> {
+        [
+            self.normal_scale.map(|_| StockLoss::ClampedNormalScale),
+            self.fully_masked.then_some(StockLoss::FullyMasked),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
 struct Conversion<'a> {
     index: Option<usize>,
     raw: &'a GltfMaterial,
@@ -220,9 +262,12 @@ impl GltfPrimitive {
             index: self.material,
             raw: material,
         };
-        let prep = conversion.prepare(&self, white_texture)?;
+        let adjustments = FactorAdjustments::for_lossy(material);
+        let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let losses = extension_losses(material)
             .chain(core_losses(material, &self))
+            .chain(adjustments.losses())
+            .chain(prep.frame_loss(&self, material))
             .collect();
         let regenerated = conversion.regeneration(&self, &prep)?;
         let (mesh, material) = self.bake(&conversion, &prep, regenerated)?;
@@ -265,8 +310,11 @@ impl Conversion<'_> {
         if let Some(loss) = extension_losses(self.raw).next() {
             return Err(self.loss_error(loss));
         }
-        let prep = self.prepare(primitive, white_texture)?;
-        if let Some(loss) = core_losses(self.raw, primitive).next() {
+        let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
+        if let Some(loss) = core_losses(self.raw, primitive)
+            .next()
+            .or_else(|| prep.frame_loss(primitive, self.raw))
+        {
             return Err(self.loss_error(loss));
         }
         Ok(prep)
@@ -349,9 +397,10 @@ impl Conversion<'_> {
         &self,
         primitive: &GltfPrimitive,
         white_texture: Option<TextureHandle>,
+        adjustments: FactorAdjustments,
     ) -> Result<Prepared, StockConversionError> {
         let emissive = self.raw.active_emissive();
-        let material = self.material(white_texture, emissive)?;
+        let material = self.material(white_texture, emissive, adjustments)?;
         let mut bindings = self.raw.stock_bindings();
         let Some((slot, first)) = bindings.next() else {
             return Ok(Prepared {
@@ -411,10 +460,16 @@ impl Conversion<'_> {
         &self,
         white_texture: Option<TextureHandle>,
         emissive: Option<GltfTextureBinding>,
+        adjustments: FactorAdjustments,
     ) -> Result<SceneMaterial, StockConversionError> {
         let raw = self.raw;
         let alpha_mode = match raw.alpha_mode {
             GltfAlphaMode::Opaque => SceneAlphaMode::Opaque,
+            // Stock keeps fragments with alpha equal to the cutoff, so clamping alone
+            // would leave fully opaque fragments visible.
+            GltfAlphaMode::Mask { .. } if adjustments.fully_masked => SceneAlphaMode::Mask {
+                cutoff_micro: 1_000_000,
+            },
             GltfAlphaMode::Mask { cutoff } => SceneAlphaMode::Mask {
                 cutoff_micro: self.scalar(cutoff, 1.0, "alphaCutoff")?,
             },
@@ -428,6 +483,7 @@ impl Conversion<'_> {
             .or(white_texture)
             .ok_or_else(|| self.error("baseColorTexture", "missing white albedo handle"))?;
         let [r, g, b, a] = raw.base_color_factor;
+        let normal_scale = adjustments.normal_scale.unwrap_or(raw.normal_scale);
         let tint = SceneTint::new([
             self.scalar(r, 1.0, "baseColorFactor")?,
             self.scalar(g, 1.0, "baseColorFactor")?,
@@ -447,9 +503,13 @@ impl Conversion<'_> {
         })
         .map_err(|e| self.error("material", &e))?
         .with_normal_encoding(SceneNormalEncoding::Rgb, SceneNormalY::Up)
-        .with_normal_scale(self.scalar(raw.normal_scale, 4.0, "normalTexture.scale")?)
+        .with_normal_scale(self.scalar(normal_scale, MAX_NORMAL_SCALE, "normalTexture.scale")?)
         .map_err(|e| self.error("normalTexture.scale", &e))?
-        .with_alpha_factor(self.scalar(a, 1.0, "baseColorFactor")?)
+        .with_alpha_factor(self.scalar(
+            if adjustments.fully_masked { 0.0 } else { a },
+            1.0,
+            "baseColorFactor",
+        )?)
         .map_err(|e| self.error("baseColorFactor", &e))?;
         if !(0.0..=1.0).contains(&raw.occlusion_strength) {
             return Err(self.error("occlusionTexture.strength", "strength is outside 0..=1"));

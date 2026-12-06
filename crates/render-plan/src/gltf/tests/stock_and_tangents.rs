@@ -256,6 +256,10 @@ fn stock_tangents(bytes: &[u8]) -> Vec<Option<[i64; 4]>> {
         .clone()
         .into_stock(mat, asset.white_texture)
         .unwrap();
+    mesh_frames(&mesh)
+}
+
+fn mesh_frames(mesh: &crate::SceneMesh) -> Vec<Option<[i64; 4]>> {
     mesh.lods()[0]
         .vertices()
         .iter()
@@ -268,7 +272,7 @@ fn authored_and_generated_stock_frames_match_under_rotated_mirrors() {
     let generated = textured(&json!({"normalTexture":{"index":0,"extensions":{
         "KHR_texture_transform":{"rotation":0.7,"scale":[-2.0,3.0]}}}}));
     let authored = with_tangents(&generated, [1., 0., 0., 1.]);
-    assert_eq!(stock_tangents(&authored), stock_tangents(&generated));
+    assert_regenerated_stock_frames(&authored, &generated);
 }
 
 #[test]
@@ -404,9 +408,49 @@ fn stock_authored_tangents_regenerate_on_anisotropic_charts_and_uv_overrides() {
         bin[124..128].copy_from_slice(&[0, 255, 0, 0]);
     });
     for generated in [anisotropic, override_set] {
-        let authored = with_tangents(&generated, [1., 0., 0., 1.]);
-        assert_eq!(stock_tangents(&authored), stock_tangents(&generated));
+        let authored = with_tangents(&generated, [0.6, 0.8, 0., -1.]);
+        assert_regenerated_stock_frames(&authored, &generated);
     }
+}
+
+fn assert_regenerated_stock_frames(authored: &[u8], generated: &[u8]) {
+    let asset = load_glb(authored, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let expected = stock_tangents(generated);
+    assert_ne!(mesh_frames(&primitive.mesh), expected);
+    assert_eq!(asset.validate_stock(primitive).unwrap_err().slot, "TANGENT");
+    assert_eq!(asset.stock_primitive(0, 0).unwrap_err().slot, "TANGENT");
+    assert_eq!(
+        primitive
+            .clone()
+            .into_stock(material, asset.white_texture)
+            .unwrap_err()
+            .slot,
+        "TANGENT"
+    );
+    let (mesh, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap();
+    assert_eq!(mesh_frames(&mesh), expected);
+    assert_eq!(losses, [StockLoss::RegeneratedTangents]);
+    let mut parts = asset.into_parts();
+    assert_eq!(
+        parts.take_stock_primitive(0, 0).unwrap_err().slot,
+        "TANGENT"
+    );
+    assert_eq!(parts.meshes[0].primitives.len(), 1);
+}
+
+#[test]
+fn uniform_scale_and_quarter_turn_transform_the_authored_basis() {
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":std::f32::consts::FRAC_PI_2,"scale":[2.0,2.0]}}}}));
+    let authored = with_tangents(&source, [0., 1., 0., 1.]);
+    assert_eq!(
+        stock_tangents(&authored),
+        [Some([1_000_000, 0, 0, 1_000_000]); 4]
+    );
 }
 
 #[test]

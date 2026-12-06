@@ -284,7 +284,7 @@ Authored material factors must be finite as `f32` and in range for their fields,
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
   Authored normals and tangents must form usable directions after quantization. A zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   Generated tangents average compatible corners by geometric triangle area and keep separate frames at handedness and tangent-direction seams.
-  Stock conversion regenerates authored frames for non-quarter-turn rotations, non-uniform scale and UV set changes.
+  For a normal-mapped primitive, strict stock conversion rejects non-quarter-turn rotations, non-uniform scale and UV set changes that would replace authored tangents. Lossy conversion regenerates the frames and reports `StockLoss::RegeneratedTangents`.
   Quarter turns and uniform scales or reflections keep the authored frame with the corresponding axis and handedness adjustment.
 - `stock_primitive(mesh_index, primitive_index)` resolves the material and white fallback inside the asset and returns a copied stock mesh and an owned material.
   The material's texture handles still index the asset's texture table. When combining different assets, rebase those handles to the combined table.
@@ -294,6 +294,7 @@ Authored material factors must be finite as `f32` and in range for their fields,
   Strict conversion also rejects non-white vertex colours, mismatched active samplers, nonzero emission without a texture, non-grey emission, any active emissive texture, and intermediate occlusion strength.
   An occlusion strength of zero omits the binding. A strength of one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
   `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`.
+  Strict conversion rejects normal scales outside `0..=4` and mask cutoffs above one. Lossy conversion clamps the scale and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
   Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
   `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Stock sampling uses repeat, linear magnification and trilinear minification.

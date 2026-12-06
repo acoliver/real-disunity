@@ -106,3 +106,48 @@ fn unrecognized_optional_material_extensions_are_reported_separately() {
         .collect();
     assert_eq!(names, ["VENDOR_alpha", "VENDOR_beta"]);
 }
+
+#[test]
+fn out_of_range_normal_scales_are_clamped_only_in_lossy_stock() {
+    for (scale, expected) in [(-1.0, 0), (5.0, 4_000_000)] {
+        let asset = load_glb(
+            &textured(&json!({"normalTexture":{"index":0,"scale":scale}})),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            asset.stock_primitive(0, 0).unwrap_err().slot,
+            "normalTexture.scale"
+        );
+        let (_, primitive, raw) = asset.instances().next().unwrap();
+        let (_, stock, losses) = primitive
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(stock.normal_scale_micro(), expected);
+        assert_eq!(losses, [StockLoss::ClampedNormalScale]);
+    }
+}
+
+#[test]
+fn mask_cutoff_above_one_hides_even_fully_opaque_texels_in_lossy_stock() {
+    let asset = load_glb(
+        &textured(&json!({"alphaMode":"MASK","alphaCutoff":2.0})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(asset.stock_primitive(0, 0).unwrap_err().slot, "alphaCutoff");
+    let (_, primitive, raw) = asset.instances().next().unwrap();
+    let (_, stock, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(stock.alpha_factor_micro(), 0);
+    assert_eq!(
+        stock.alpha_mode(),
+        crate::SceneAlphaMode::Mask {
+            cutoff_micro: 1_000_000
+        }
+    );
+    assert_eq!(losses, [StockLoss::FullyMasked]);
+}

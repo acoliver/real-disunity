@@ -23,6 +23,9 @@ pub enum StockLoss {
     OcclusionStrength {
         slot: &'static str,
     },
+    RegeneratedTangents,
+    ClampedNormalScale,
+    FullyMasked,
     Extension {
         slot: &'static str,
     },
@@ -56,6 +59,9 @@ impl StockLoss {
             }
             Self::ColoredEmission { .. } => "non-grey emissive factor",
             Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
+            Self::RegeneratedTangents => "stock UV mapping requires replacing authored tangents",
+            Self::ClampedNormalScale => "stock clamps normal scale to 0..=4",
+            Self::FullyMasked => "stock uses zero alpha for a cutoff above one",
             Self::Extension { .. } | Self::UnrecognizedExtension { .. } => {
                 "extension has no stock shading"
             }
@@ -71,6 +77,9 @@ impl StockLoss {
             | Self::ColoredEmission { slot }
             | Self::OcclusionStrength { slot }
             | Self::Extension { slot } => slot,
+            Self::RegeneratedTangents => "TANGENT",
+            Self::ClampedNormalScale => "normalTexture.scale",
+            Self::FullyMasked => "alphaCutoff",
             Self::UnrecognizedExtension { .. } => "extensions",
         }
     }

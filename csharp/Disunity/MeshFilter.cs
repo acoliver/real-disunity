@@ -42,6 +42,7 @@ public sealed class MeshFilter : NativeComponent
             DisunityHost.ThrowIfError(NativeBindings.disunity_mesh_filter_write(DisunityHost.WorldHandle, Handle, id));
             _mesh = value;
             DisunityHost.ThrowIfError(NativeBindings.disunity_mesh_filter_drawn_write(DisunityHost.WorldHandle, Handle, drawn));
+            UnityEngine.Rendering.ShadowCasterCache.Invalidate();
         }
     }
 

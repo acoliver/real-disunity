@@ -298,6 +298,21 @@ pub extern "C" fn disunity_rotation_write(
     })
 }
 
+/// Returns the address of the image's destruction epoch. Callers may only read it,
+/// with an atomic acquire load, while the library remains loaded.
+/// # Safety
+/// `output` must be writable for one pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_destruction_epoch_address(
+    output: *mut *const u64,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    unsafe { *output = crate::store::DESTRUCTION_EPOCH.as_ptr().cast_const() };
+    DisunityResult::ok()
+}
+
 /// # Safety
 /// `alive` is writable for one lifetime flag. Stale objects return false.
 #[unsafe(no_mangle)]

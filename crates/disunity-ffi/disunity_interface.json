@@ -981,6 +981,11 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_destruction_epoch_address",
+      "since": "31.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_object_alive",
       "since": "2.0.0",
       "rets": "DisunityResult"

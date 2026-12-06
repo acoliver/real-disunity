@@ -3,6 +3,16 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 using Disunity.Hosting;
 
+if (args is [var livenessLibrary, "object-liveness"])
+{
+    DisunityHost.ConfigureNativeLibrary(livenessLibrary);
+    ObjectLivenessTests.Run();
+    ObjectModelTests.Run();
+    DeferredDestroyTests.Run();
+    ComponentDestroyTests.Run();
+    return;
+}
+
 if (args is ["graphics-snapshot-sections"])
 {
     GraphicsSnapshotSectionTests.Run();
@@ -178,6 +188,7 @@ CheckImport("disunity_body_sleeping", u64, u64, u32.MakePointerType());
 CheckImport("disunity_body_interpolation_write", u64, u64, u32);
 CheckImport("disunity_body_interpolation_read", u64, u64, u32.MakePointerType());
 CheckImport("disunity_object_alive", u64, u64, u32.MakePointerType());
+CheckImport("disunity_destruction_epoch_address", u64.MakePointerType().MakePointerType());
 CheckImport("disunity_callback_check", u64, u64);
 CheckImport("disunity_script_retained", u64, u64, u32.MakePointerType());
 CheckImport("disunity_sprite_create", u64, u64, u64.MakePointerType());
@@ -479,6 +490,7 @@ PendingCloneTests.Run();
 
 NamedAxisTests.Run();
 KeyCodeTests.Run();
+ObjectLivenessTests.Run();
 DeferredDestroyTests.Run();
 ComponentDestroyTests.Run();
 PlayerAssemblyTests.Run();

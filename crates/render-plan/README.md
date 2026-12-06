@@ -301,4 +301,4 @@ Authored material factors must be finite as `f32` and in range for their fields,
   `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Stock sampling uses repeat, linear magnification and trilinear minification.
   Both conversions still reject incompatible core features, including blend and incompatible UV mappings across active stock slots.
-- `default_scene` returns the authored default index, if specified. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.
+- `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.

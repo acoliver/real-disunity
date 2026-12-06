@@ -438,4 +438,9 @@ fn scenes_keep_default_roots_and_instances_without_losing_orphans() {
     );
     assert_eq!(asset.scene_instances(0).unwrap().count(), 1);
     assert!(asset.scene_instances(2).is_none());
+    let parts = asset.into_parts();
+    assert_eq!(parts.default_scene(), Some(1));
+    assert_eq!(parts.scenes()[1].roots, [0]);
+    assert_eq!(parts.scene_nodes(1).unwrap().collect::<Vec<_>>(), [0, 2]);
+    assert!(parts.scene_nodes(2).is_none());
 }

@@ -133,8 +133,8 @@ fn scene_placements(parts: &GltfAssetParts) -> Vec<(usize, Mat4)> {
             .map(|mesh| (mesh, parts.worlds[index]))
     };
     match parts
-        .default_scene
-        .or_else(|| (!parts.scenes.is_empty()).then_some(0))
+        .default_scene()
+        .or_else(|| (!parts.scenes().is_empty()).then_some(0))
     {
         Some(scene) => parts
             .scene_nodes(scene)
@@ -304,8 +304,8 @@ mod tests {
         .unwrap();
         assert_eq!(asset.instances().count(), 3);
         let parts = asset.into_parts();
-        assert_eq!(parts.default_scene, Some(1));
-        assert_eq!(parts.scenes.len(), 2);
+        assert_eq!(parts.default_scene(), Some(1));
+        assert_eq!(parts.scenes().len(), 2);
         let selected = scene_placements(&parts);
         assert_eq!(selected.len(), 1);
         assert_eq!(

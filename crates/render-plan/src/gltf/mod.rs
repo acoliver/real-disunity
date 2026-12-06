@@ -144,10 +144,8 @@ pub struct GltfAssetParts {
     pub space: GltfSpace,
     pub nodes: Vec<GltfNode>,
     pub worlds: Vec<Mat4>,
-    /// Authored scenes in file order.
-    pub scenes: Vec<GltfScene>,
-    /// The authored default scene index, if specified.
-    pub default_scene: Option<usize>,
+    scenes: Vec<GltfScene>,
+    default_scene: Option<usize>,
     traversal: SceneTraversal,
     pub meshes: Vec<GltfMesh>,
     pub materials: Vec<GltfMaterial>,
@@ -582,8 +580,17 @@ impl SceneTraversal {
 }
 
 impl GltfAssetParts {
-    /// Node indices in scene-root and depth-first child order, including nodes without a mesh.
-    /// The scene roots and node hierarchy must remain as loaded.
+    /// Authored scenes in file order.
+    pub fn scenes(&self) -> &[GltfScene] {
+        &self.scenes
+    }
+
+    /// The authored default scene index, or `None` when it was omitted.
+    pub fn default_scene(&self) -> Option<usize> {
+        self.default_scene
+    }
+
+    /// Node indices in the authored scene's root and depth-first child order, including nodes without a mesh.
     pub fn scene_nodes(&self, scene: usize) -> Option<impl Iterator<Item = usize> + '_> {
         Some(self.traversal.nodes(self.scenes.get(scene)?))
     }

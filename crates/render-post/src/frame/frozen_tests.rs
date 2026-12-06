@@ -107,3 +107,26 @@ fn frozen_contour_after_all_opaque_entries_is_admitted() {
         assert_eq!(contour_order(3, prepass), Ok(()));
     }
 }
+
+#[test]
+fn frozen_alpha_roles_reject_swapped_pairs() {
+    for (first, second) in [
+        (PassSlot::BeforeAlphaDepth, PassSlot::TransparentAlpha),
+        (PassSlot::ReflectionResolve, PassSlot::TransparentAlpha),
+        (PassSlot::TransparentAlpha, PassSlot::AfterWaterDepth),
+    ] {
+        let mut passes = [
+            PassDeclaration::nth(first, 1),
+            PassDeclaration::nth(second, 2),
+        ];
+        assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
+        passes.swap(0, 1);
+        assert_eq!(
+            validate_stock_order(&passes, &[]),
+            Err(FrameError::StockOrder {
+                pass: passes[0].entry(),
+                needs: passes[1].entry(),
+            })
+        );
+    }
+}

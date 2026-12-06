@@ -38,6 +38,7 @@ The renderer combines texture alpha with the material's alpha factor and blends 
 `Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
 `Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
 Fog attenuates additive light without adding fog colour per layer.
+Celestial meshes reject blended materials at scene validation.
 The fixed-function blend sum can overflow the half-float scene target.
 The HDR post stages saturate positive overflow at the first read before filtering, metering or temporal accumulation.
 

@@ -378,6 +378,15 @@ impl RenderScene {
                 table_limit(self.geometry.meshes().len(), "meshes")?,
                 table_limit(self.resources.materials().len(), "materials")?,
             )?;
+            for mesh in &atmosphere.meshes {
+                let material = mesh.material;
+                if matches!(
+                    self.resources.materials()[material.raw() as usize].alpha_mode(),
+                    SceneAlphaMode::Blend(_)
+                ) {
+                    return Err(SceneValidationError::CelestialBlendMaterial { material });
+                }
+            }
         }
         let material_limit = table_limit(self.resources.materials().len(), "materials")?;
         let mesh_limit = table_limit(self.geometry.meshes().len(), "meshes")?;

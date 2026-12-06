@@ -359,3 +359,66 @@ fn contour_ids_require_styles_at_whole_scene_and_replacement_boundaries() {
             .is_ok()
     );
 }
+
+#[test]
+fn celestial_mesh_rejects_a_blend_material() {
+    let atmosphere = SceneAtmosphere {
+        celestial_composition: SceneCelestialComposition::Inherit,
+        celestial_exposure_micro: None,
+        background_depth_policy: SceneBackgroundDepthPolicy::ConstantDistance,
+        scattering: None,
+        horizon_radiance_micro: [0; 3],
+        zenith_radiance_micro: [0; 3],
+        gradient_exponent_micro: 1_000_000,
+        sun_angular_radius_millidegrees: 0,
+        fog: None,
+        discs: vec![],
+        meshes: vec![SceneCelestialMesh {
+            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+            lighting: Default::default(),
+            tint: SceneTint::new([1_000_000; 3]).unwrap(),
+            anchor_millimeters: None,
+            angular_radius_millidegrees: 1000,
+            distance_millimeters: 10_000,
+            model_radius_millimeters: 1000,
+            rotation: SceneRotation::IDENTITY,
+            mesh: MeshHandle::from_raw(0),
+            material: MaterialHandle::from_raw(0),
+        }],
+        background_distance_millimeters: 20_000,
+    };
+    let effects = effects().with_atmosphere(atmosphere).unwrap();
+    for alpha_mode in [
+        SceneAlphaMode::Opaque,
+        SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
+    ] {
+        let material = SceneMaterial::new(SceneMaterialParts {
+            albedo: TextureHandle::from_raw(0),
+            normal: None,
+            roughness_metallic: None,
+            ambient_occlusion: None,
+            self_illumination: None,
+            roughness_micro: 500_000,
+            metalness_micro: 0,
+            alpha_mode,
+            double_sided: false,
+        })
+        .unwrap();
+        let result = RenderScene::new(SceneParts {
+            resources: SceneResources::new(vec![texture()], vec![material]).unwrap(),
+            geometry: SceneGeometry::new(vec![mesh()], vec![]).unwrap(),
+            terrain: None,
+            effects: Some(effects.clone()),
+        });
+        if matches!(alpha_mode, SceneAlphaMode::Blend(_)) {
+            assert_eq!(
+                result.unwrap_err(),
+                SceneValidationError::CelestialBlendMaterial {
+                    material: MaterialHandle::from_raw(0)
+                }
+            );
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+}

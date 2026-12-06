@@ -59,6 +59,11 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         | PassSlot::Opaque => {
             matches!(earlier, PassSlot::Game(GamePlace::AfterDepthPrepass))
         }
+        PassSlot::TransparentAlpha => matches!(
+            earlier,
+            PassSlot::BeforeAlphaDepth | PassSlot::ReflectionResolve
+        ),
+        PassSlot::AfterWaterDepth => matches!(earlier, PassSlot::TransparentAlpha),
         PassSlot::ContourIds
         | PassSlot::ReflectionTrace
         | PassSlot::ReflectionResolve

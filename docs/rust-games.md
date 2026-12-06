@@ -272,7 +272,7 @@ Enable the `gltf` feature to load self-contained GLB assets directly. It does no
 use worldrunner::gltf::{GltfOptions, GltfSpace, load_glb_path};
 
 fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
-    let asset = load_glb_path(path, GltfOptions { space: GltfSpace::EngineScene })?;
+    let asset = load_glb_path(path, GltfOptions { space: GltfSpace::EngineScene, ..GltfOptions::default() })?;
     for (world, primitive, material) in asset.instances() {
         println!("{:?}: {} vertices at {:?}",
             material.name, primitive.positions.len(), world.w_axis.truncate());
@@ -283,7 +283,8 @@ fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
 
 - `load_glb` takes a byte slice. `load_glb_path` reads a file. The returned asset owns the node, mesh, material and texture tables. Use `node_named`, `mesh_named` and `world_transform` to select parts, or `instances` to iterate primitives for every mesh-bearing node in file order, including nodes outside the default glTF scene.
 - `GltfSpace::Authored` keeps the floating-point positions, bounds and node translations Y-up in metres. `GltfSpace::EngineScene` rotates them to right-handed Z-up and scales them to millimetres. Winding is unchanged. The `SceneMesh` payload always uses whole millimetres in the selected basis. For scene placement after loading with `EngineScene`, pass the world matrix to `SceneTransform::from_matrix(world, 1.0)`.
-- Textures are decoded from embedded PNG or JPEG into RGBA8 with a complete mip chain. Base colour and emissive use sRGB; data maps use linear. Identical decoded images share a texture handle within a colour space. Texture bindings expose their sampler, UV set and `KHR_texture_transform`. The loader preserves UV1 and vertex colour separately from the stock mesh's UV0 stream.
+- `GltfOptions::limits` bounds one load. Defaults are 256 MiB encoded input, 512 MiB of decoded RGBA8 textures including mips, four million vertices including generated splits, and twelve million indices. The texture budget charges each source image once per colour space before decoding, including images that deduplicate after decoding.
+- Textures are decoded from embedded PNG or JPEG into RGBA8 with a complete mip chain. Base colour, emissive, specular colour and sheen colour use sRGB; scalar and data maps use linear. Identical decoded images share a texture handle within a colour space. Texture bindings expose their sampler, UV set and `KHR_texture_transform`. The loader preserves UV1 and vertex colour separately from the stock mesh's UV0 stream.
 - The stock material mapping covers base colour, metallic-roughness, normals, occlusion and opaque or masked coverage. The richer glTF record retains alpha blend, emissive RGB factors and strength, and extension parameters for specular, clearcoat, sheen, transmission and IOR. The stock renderer has a scalar, albedo-tinted emission map and a single UV stream. It does not apply these extension parameters, per-slot UV transforms, or vertex colours automatically, and has no stock material for blend.
 - Draco, KTX2, meshopt, sparse accessors, skins, animations, morph targets, non-triangle modes and URI resources return `GltfError::Unsupported`. Missing or malformed mesh, buffer, or image data returns a typed load error.
 

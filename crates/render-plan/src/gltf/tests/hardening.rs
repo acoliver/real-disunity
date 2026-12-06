@@ -1,0 +1,287 @@
+use serde_json::{Value, json};
+
+use super::*;
+
+pub(super) fn edit_glb(bytes: &[u8], edit: impl FnOnce(&mut Value, &mut Vec<u8>)) -> Vec<u8> {
+    let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let mut json: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+    let mut bin = bytes[28 + json_len..].to_vec();
+    edit(&mut json, &mut bin);
+    glb(json.to_string().as_bytes(), &bin)
+}
+
+fn assert_invalid(bytes: &[u8], message: &str) {
+    let error = load_glb(bytes, GltfOptions::default()).unwrap_err();
+    assert!(
+        matches!(error, GltfError::Invalid(ref reason) if reason.contains(message)),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_short_declared_glb_length() {
+    let mut bytes = triangle_glb();
+    bytes[8..12].copy_from_slice(&11_u32.to_le_bytes());
+    assert_invalid(&bytes, "GLB length");
+}
+
+#[test]
+fn rejects_too_long_and_misaligned_chunk_lengths() {
+    for length in [u32::MAX - 3, 7] {
+        let mut bytes = triangle_glb();
+        bytes[12..16].copy_from_slice(&length.to_le_bytes());
+        assert_invalid(&bytes, "chunk length");
+    }
+}
+
+#[test]
+fn rejects_primitive_accessor_references_before_upstream_validation() {
+    for field in ["POSITION", "NORMAL", "indices"] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| {
+            let primitive = &mut doc["meshes"][0]["primitives"][0];
+            if field == "indices" {
+                primitive[field] = json!(99);
+            } else {
+                primitive["attributes"][field] = json!(99);
+            }
+        });
+        assert_invalid(&bytes, "accessor reference");
+    }
+}
+
+#[test]
+fn rejects_image_view_without_mime() {
+    let bytes = edit_glb(&triangle_glb(), |doc, _| {
+        doc["images"] = json!([{"bufferView":0}]);
+    });
+    assert_invalid(&bytes, "MIME type");
+}
+
+#[test]
+fn rejects_image_with_no_source_or_two_sources() {
+    for image in [
+        json!({}),
+        json!({"bufferView":0,"uri":"a.png","mimeType":"image/png"}),
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| doc["images"] = json!([image]));
+        assert_invalid(&bytes, "image source");
+    }
+}
+
+#[test]
+fn two_hundred_glb_mutations_do_not_panic() {
+    let source = quad(
+        5123,
+        json!({"images":[{"mimeType":"image/png","bufferView":6}],
+        "textures":[{"source":0}],"materials":[{"normalTexture":{"index":0}}]}),
+        &png_fixture(),
+    );
+    assert!(load_glb(&source, GltfOptions::default()).is_ok());
+    let mut state = 0x45f1_57cc_u32;
+    for i in 0..200 {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let index = (state >> 8) as usize % source.len();
+        let mut bytes = source.clone();
+        if i % 2 == 0 {
+            bytes.truncate(index);
+        } else {
+            bytes[index] ^= 1 << (state & 7);
+        }
+        assert!(
+            std::panic::catch_unwind(|| load_glb(&bytes, GltfOptions::default())).is_ok(),
+            "mutation {i} at byte {index} panicked"
+        );
+    }
+}
+
+#[test]
+fn limits_total_input_vertices_indices_and_mip_bytes() {
+    let png = png_fixture();
+    let bytes = quad(
+        5123,
+        json!({"images":[{"mimeType":"image/png","bufferView":6}],
+        "textures":[{"source":0}],"materials":[{"normalTexture":{"index":0},
+        "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}]}),
+        &png,
+    );
+    let bytes = edit_glb(&bytes, |doc, _| {
+        let first = doc["meshes"][0].clone();
+        doc["meshes"].as_array_mut().unwrap().push(first);
+    });
+    let exact = GltfLimits {
+        max_input_bytes: bytes.len(),
+        max_texture_bytes: 40,
+        max_vertices: 8,
+        max_indices: 12,
+    };
+    let load = |limits| {
+        load_glb(
+            &bytes,
+            GltfOptions {
+                limits,
+                ..GltfOptions::default()
+            },
+        )
+    };
+    assert!(load(exact).is_ok());
+    for (limits, label, max) in [
+        (
+            GltfLimits {
+                max_input_bytes: bytes.len() - 1,
+                ..exact
+            },
+            "input bytes",
+            bytes.len() - 1,
+        ),
+        (
+            GltfLimits {
+                max_texture_bytes: 39,
+                ..exact
+            },
+            "decoded texture bytes",
+            39,
+        ),
+        (
+            GltfLimits {
+                max_vertices: 7,
+                ..exact
+            },
+            "vertices",
+            7,
+        ),
+        (
+            GltfLimits {
+                max_indices: 11,
+                ..exact
+            },
+            "indices",
+            11,
+        ),
+    ] {
+        let error = load(limits).unwrap_err();
+        assert!(
+            matches!(error, GltfError::Limit { resource, limit } if resource == label && limit == max),
+            "{error}"
+        );
+    }
+}
+
+fn interleaved(stride: u32, size: u32) -> Vec<u8> {
+    edit_glb(&triangle_glb(), |doc, bin| {
+        let mut data = Vec::new();
+        for position in bin.chunks_exact(12) {
+            data.extend_from_slice(position);
+            data.extend([0_f32, 0.0, 1.0].into_iter().flat_map(f32::to_le_bytes));
+        }
+        *bin = data;
+        doc["buffers"][0]["byteLength"] = json!(72);
+        doc["bufferViews"][0]["byteLength"] = json!(size);
+        doc["bufferViews"][0]["byteStride"] = json!(stride);
+        doc["accessors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"bufferView":0,"byteOffset":12,
+            "componentType":5126,"count":3,"type":"VEC3"}));
+        doc["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = json!(1);
+    })
+}
+
+#[test]
+fn interleaved_accessors_allow_valid_stride_and_reject_bad_layouts() {
+    let asset = load_glb(&interleaved(24, 72), GltfOptions::default()).unwrap();
+    let lod = &asset.meshes()[0].primitives[0].mesh.lods()[0];
+    assert_eq!(lod.vertices()[1].position_millimeters, [1000, 0, 0]);
+    assert_eq!(lod.vertices()[1].normal_micro, [0, 0, 1_000_000]);
+    assert_invalid(&interleaved(22, 72), "stride");
+    assert_invalid(&interleaved(24, 71), "exceeds");
+    let misaligned = edit_glb(&interleaved(24, 72), |doc, _| {
+        doc["accessors"][1]["byteOffset"] = json!(10)
+    });
+    assert_invalid(&misaligned, "alignment");
+    let strided_indices = edit_glb(&quad(5123, json!({}), &[]), |doc, bin| {
+        bin.resize(168, 0);
+        doc["buffers"][0]["byteLength"] = json!(168);
+        doc["bufferViews"][5]["byteLength"] = json!(24);
+        doc["bufferViews"][5]["byteStride"] = json!(4);
+    });
+    assert_invalid(&strided_indices, "tightly packed");
+}
+
+#[test]
+fn reserved_all_ones_indices_are_rejected_even_when_in_bounds() {
+    for (ty, count, width) in [(5121, 256, 1), (5123, 65_536, 2)] {
+        let bytes = edit_glb(&triangle_glb(), |doc, bin| {
+            let offset = count * 12;
+            bin.resize(offset, 0);
+            bin.extend([255].repeat(width));
+            bin.extend([0].repeat(width * 2));
+            doc["buffers"][0]["byteLength"] = json!(bin.len());
+            doc["bufferViews"][0]["byteLength"] = json!(offset);
+            doc["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"buffer":0,"byteOffset":offset,"byteLength":width * 3}));
+            doc["accessors"][0]["count"] = json!(count);
+            doc["accessors"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"bufferView":1,"componentType":ty,"count":3,"type":"SCALAR"}));
+            doc["meshes"][0]["primitives"][0]["indices"] = json!(1);
+        });
+        assert_invalid(&bytes, "reserved index");
+    }
+}
+
+#[test]
+fn extension_color_textures_are_srgb_and_scalar_textures_are_linear() {
+    use crate::{SceneTexture, TextureColorSpace};
+    let bytes = quad(
+        5123,
+        json!({"images":[{"mimeType":"image/png","bufferView":6}],
+        "textures":[{"source":0}],"materials":[{"extensions":{
+        "KHR_materials_specular":{"specularColorTexture":{"index":0},"specularTexture":{"index":0}},
+        "KHR_materials_sheen":{"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}}}]}),
+        &png_fixture(),
+    );
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let ext = &asset.materials()[0].extensions;
+    let spec = ext.specular.as_ref().unwrap();
+    let sheen = ext.sheen.as_ref().unwrap();
+    for (binding, expected) in [
+        (spec.color_texture, TextureColorSpace::Srgb),
+        (sheen.color_texture, TextureColorSpace::Srgb),
+        (spec.texture, TextureColorSpace::Linear),
+        (sheen.roughness_texture, TextureColorSpace::Linear),
+    ] {
+        let texture = &asset.textures()[binding.unwrap().texture.raw() as usize];
+        assert!(
+            matches!(texture, SceneTexture::Texels { color_space, .. } if *color_space == expected)
+        );
+    }
+}
+
+#[test]
+fn odd_width_mip_preserves_texel_area() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 5, 1);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[255, 255, 0, 0, 0])
+        .unwrap();
+    let bytes = quad(
+        5123,
+        json!({"images":[{"mimeType":"image/png","bufferView":6}],
+        "textures":[{"source":0}],"materials":[{"occlusionTexture":{"index":0}}]}),
+        &png,
+    );
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let handle = asset.materials()[0].occlusion.unwrap().texture;
+    let crate::SceneTexture::Texels { mips, bytes, .. } = &asset.textures()[handle.raw() as usize]
+    else {
+        panic!("expected decoded texels");
+    };
+    assert_eq!(*mips, 3);
+    assert_eq!(&bytes[28..], [102, 102, 102, 255]);
+}

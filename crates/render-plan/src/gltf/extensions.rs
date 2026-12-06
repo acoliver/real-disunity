@@ -61,7 +61,7 @@ pub(super) fn load(
                 factor: s.specular_factor(),
                 color: s.specular_color_factor(),
                 texture: bind_info(s.specular_texture(), textures, false)?,
-                color_texture: bind_info(s.specular_color_texture(), textures, false)?,
+                color_texture: bind_info(s.specular_color_texture(), textures, true)?,
             })
         })
         .transpose()?;
@@ -119,6 +119,7 @@ fn resolve(
     info: Option<Binding>,
     document: &Document,
     textures: &mut Textures<'_>,
+    srgb: bool,
 ) -> Result<Option<GltfTextureBinding>, GltfError> {
     info.map(|v| {
         let texture = document.textures().nth(v.index).ok_or_else(|| {
@@ -132,7 +133,7 @@ fn resolve(
             v.tex_coord,
             v.extensions.and_then(|e| e.transform),
             textures,
-            false,
+            srgb,
         )
     })
     .transpose()
@@ -167,9 +168,9 @@ impl RawClearcoat {
         Ok(GltfClearcoat {
             factor: self.factor,
             roughness: self.roughness,
-            texture: resolve(self.texture, document, textures)?,
-            roughness_texture: resolve(self.roughness_texture, document, textures)?,
-            normal_texture: resolve(self.normal_texture, document, textures)?,
+            texture: resolve(self.texture, document, textures, false)?,
+            roughness_texture: resolve(self.roughness_texture, document, textures, false)?,
+            normal_texture: resolve(self.normal_texture, document, textures, false)?,
             normal_scale,
         })
     }
@@ -197,8 +198,8 @@ impl RawSheen {
         Ok(GltfSheen {
             color: self.color,
             roughness: self.roughness,
-            color_texture: resolve(self.color_texture, document, textures)?,
-            roughness_texture: resolve(self.roughness_texture, document, textures)?,
+            color_texture: resolve(self.color_texture, document, textures, true)?,
+            roughness_texture: resolve(self.roughness_texture, document, textures, false)?,
         })
     }
 }

@@ -2,6 +2,8 @@ use num_traits::ToPrimitive;
 
 use super::*;
 
+mod hardening;
+
 fn triangle_glb() -> Vec<u8> {
     let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let binary: Vec<u8> = positions.into_iter().flat_map(f32::to_le_bytes).collect();
@@ -47,6 +49,7 @@ fn engine_space_maps_glb_up_to_engine_up_and_preserves_winding() {
         &triangle_glb(),
         GltfOptions {
             space: GltfSpace::EngineScene,
+            ..GltfOptions::default()
         },
     )
     .expect("triangle loads");
@@ -75,7 +78,7 @@ fn engine_space_maps_glb_up_to_engine_up_and_preserves_winding() {
 
 #[test]
 fn indexed_quad_preserves_normalized_attributes_and_parent_placement() {
-    for index_type in [5123, 5125] {
+    for index_type in [5121, 5123, 5125] {
         let asset = load_glb(
             &quad(index_type, serde_json::json!({}), &[]),
             GltfOptions::default(),
@@ -95,7 +98,7 @@ fn indexed_quad_preserves_normalized_attributes_and_parent_placement() {
         assert_eq!(lod.vertices()[2].normal_micro, [0, 0, 1_000_000]);
         assert_eq!(
             primitive.uv1.as_deref().unwrap()[1].map(f32::to_bits),
-            [1.0, 0.0].map(f32::to_bits)
+            [0.0, 1.0].map(f32::to_bits)
         );
         assert_eq!(
             primitive.colors.as_deref().unwrap()[0].map(f32::to_bits),
@@ -106,6 +109,7 @@ fn indexed_quad_preserves_normalized_attributes_and_parent_placement() {
         &quad(5123, serde_json::json!({}), &[]),
         GltfOptions {
             space: GltfSpace::EngineScene,
+            ..GltfOptions::default()
         },
     )
     .unwrap();
@@ -132,10 +136,12 @@ fn quad(index_type: u32, mut extra: serde_json::Value, image: &[u8]) -> Vec<u8> 
             .into_iter()
             .flat_map(u16::to_le_bytes),
     );
-    binary.extend([0u8, 0, 255, 0, 255, 255, 0, 255]);
+    binary.extend([0u8, 0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0]);
     binary.extend([255u8, 128, 0, 255].repeat(4));
     let indices = [0u32, 1, 2, 0, 2, 3];
-    if index_type == 5123 {
+    if index_type == 5121 {
+        binary.extend(indices.map(|i| u8::try_from(i).unwrap()));
+    } else if index_type == 5123 {
         binary.extend(
             indices
                 .into_iter()
@@ -144,15 +150,15 @@ fn quad(index_type: u32, mut extra: serde_json::Value, image: &[u8]) -> Vec<u8> 
     } else {
         binary.extend(indices.into_iter().flat_map(u32::to_le_bytes));
     }
-    let index_len = binary.len() - 136;
+    let index_len = binary.len() - 144;
     let image_start = binary.len();
     binary.extend_from_slice(image);
     let mut document = json!({
         "asset":{"version":"2.0"}, "buffers":[{"byteLength":binary.len()}],
         "bufferViews":[
             {"buffer":0,"byteOffset":0,"byteLength":48}, {"buffer":0,"byteOffset":48,"byteLength":48},
-            {"buffer":0,"byteOffset":96,"byteLength":16}, {"buffer":0,"byteOffset":112,"byteLength":8},
-            {"buffer":0,"byteOffset":120,"byteLength":16}, {"buffer":0,"byteOffset":136,"byteLength":index_len}
+            {"buffer":0,"byteOffset":96,"byteLength":16}, {"buffer":0,"byteOffset":112,"byteLength":16,"byteStride":4},
+            {"buffer":0,"byteOffset":128,"byteLength":16}, {"buffer":0,"byteOffset":144,"byteLength":index_len}
         ],
         "accessors":[
             {"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
@@ -209,7 +215,7 @@ fn generates_tangents_for_the_normal_texture_uv_set() {
     assert!(
         vertices
             .iter()
-            .all(|v| v.tangent_micro == Some([1_000_000, 0, 0, 1_000_000]))
+            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, -1_000_000]))
     );
 }
 

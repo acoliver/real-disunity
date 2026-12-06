@@ -42,6 +42,7 @@ fn main() -> Result<(), Error> {
         input,
         GltfOptions {
             space: GltfSpace::EngineScene,
+            ..GltfOptions::default()
         },
     )?;
     let (scene, view) = prepare(&asset)?;

@@ -1,14 +1,16 @@
 //! CPU loading for self-contained glTF 2.0 assets.
 
+mod container;
 mod extensions;
 mod geometry;
 mod images;
+mod limits;
 mod materials;
 mod nodes;
 #[cfg(test)]
 mod tests;
 
-use std::path::Path;
+use std::{fs::File, io::Read, path::Path};
 
 use glam::{Mat4, Vec3};
 use thiserror::Error;
@@ -18,12 +20,21 @@ use crate::{SceneMesh, SceneTexture, SceneValidationError};
 pub use extensions::{
     GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission,
 };
+pub use limits::{
+    DEFAULT_MAX_INDICES, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_TEXTURE_BYTES, DEFAULT_MAX_VERTICES,
+    GltfLimits,
+};
 pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
 };
 
 #[derive(Debug, Error)]
 pub enum GltfError {
+    #[error("glTF asset exceeds its {resource} limit of {limit}")]
+    Limit {
+        resource: &'static str,
+        limit: usize,
+    },
     #[error("invalid glTF: {0}")]
     Parse(#[from] gltf::Error),
     #[error("unsupported glTF feature: {0}")]
@@ -76,6 +87,7 @@ impl GltfSpace {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GltfOptions {
     pub space: GltfSpace,
+    pub limits: GltfLimits,
 }
 
 #[derive(Clone, Debug)]
@@ -116,16 +128,17 @@ pub struct GltfPrimitive {
 }
 
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
-    let gltf = gltf::Gltf::from_slice_without_validation(bytes)?;
-    let document = validate_document(gltf.document)?;
-    let blob = gltf.blob.as_deref().unwrap_or_default();
+    check_input_size(bytes.len() as u64, options.limits)?;
+    let (root, blob) = container::parse(bytes)?;
+    let document = validate_document(root)?;
     validate_buffers(&document, blob)?;
     let (nodes, worlds) = nodes::load(&document, options.space)?;
+    let mut budget = limits::GeometryBudget::new(options.limits);
     let meshes = document
         .meshes()
-        .map(|mesh| geometry::load(&mesh, blob, options.space))
+        .map(|mesh| geometry::load(&mesh, blob, options.space, &mut budget))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut textures = images::Textures::new(blob);
+    let mut textures = images::Textures::new(blob, options.limits.max_texture_bytes);
     let materials = document
         .materials()
         .map(|material| materials::load(&document, &material, &mut textures))
@@ -148,8 +161,8 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     })
 }
 
-fn validate_document(document: gltf::Document) -> Result<gltf::Document, GltfError> {
-    for name in document.extensions_used() {
+fn validate_document(mut root: gltf::json::Root) -> Result<gltf::Document, GltfError> {
+    for name in root.extensions_used.iter().map(String::as_str) {
         if matches!(
             name,
             "KHR_draco_mesh_compression" | "KHR_texture_basisu" | "EXT_meshopt_compression"
@@ -157,7 +170,6 @@ fn validate_document(document: gltf::Document) -> Result<gltf::Document, GltfErr
             return Err(GltfError::unsupported(name));
         }
     }
-    let mut root = document.into_json();
     if root.asset.version != "2.0"
         || root
             .asset
@@ -195,6 +207,7 @@ fn validate_document(document: gltf::Document) -> Result<gltf::Document, GltfErr
             return Err(GltfError::unsupported(name));
         }
     }
+    container::preflight(&root)?;
     root.extensions_required.clear();
     Ok(gltf::Document::from_json(root)?)
 }
@@ -220,27 +233,70 @@ fn validate_buffers(document: &gltf::Document, blob: &[u8]) -> Result<(), GltfEr
         }
     }
     for accessor in document.accessors() {
-        let view = accessor
-            .view()
-            .ok_or(GltfError::unsupported("accessor without a buffer view"))?;
-        let stride = view.stride().unwrap_or(accessor.size());
-        let end = accessor
-            .count()
-            .checked_sub(1)
-            .and_then(|n| n.checked_mul(stride))
-            .and_then(|n| n.checked_add(accessor.offset()))
-            .and_then(|n| n.checked_add(accessor.size()));
-        if stride < accessor.size() || end.is_none_or(|end| end > view.length()) {
-            return Err(GltfError::invalid(
-                "accessor exceeds its buffer view or has an invalid stride",
-            ));
-        }
+        validate_accessor(&accessor)?;
+    }
+    Ok(())
+}
+
+fn validate_accessor(accessor: &gltf::Accessor<'_>) -> Result<(), GltfError> {
+    use gltf::accessor::Dimensions;
+    let view = accessor
+        .view()
+        .ok_or(GltfError::unsupported("accessor without a buffer view"))?;
+    let component = accessor.data_type().size();
+    let matrix_order: usize = match accessor.dimensions() {
+        Dimensions::Mat2 => 2,
+        Dimensions::Mat3 => 3,
+        Dimensions::Mat4 => 4,
+        _ => 0,
+    };
+    let element_size = if matrix_order == 0 {
+        accessor.size()
+    } else {
+        matrix_order * (matrix_order * component).next_multiple_of(4)
+    };
+    let absolute_offset = view.offset().checked_add(accessor.offset());
+    let alignment = if matrix_order == 0 { component } else { 4 };
+    if accessor.offset() % component != 0
+        || absolute_offset.is_none_or(|offset| offset % alignment != 0)
+    {
+        return Err(GltfError::invalid("invalid accessor alignment"));
+    }
+    let stride = view.stride().unwrap_or(element_size);
+    if stride < element_size || stride % alignment != 0 {
+        return Err(GltfError::invalid("invalid accessor stride"));
+    }
+    let end = accessor
+        .count()
+        .checked_sub(1)
+        .and_then(|n| n.checked_mul(stride))
+        .and_then(|n| n.checked_add(accessor.offset()))
+        .and_then(|n| n.checked_add(element_size));
+    if end.is_none_or(|end| end > view.length()) {
+        return Err(GltfError::invalid(
+            "accessor exceeds its buffer view or is empty",
+        ));
+    }
+    Ok(())
+}
+
+fn check_input_size(length: u64, limits: GltfLimits) -> Result<(), GltfError> {
+    if length > limits.max_input_bytes as u64 {
+        return Err(GltfError::Limit {
+            resource: limits::INPUT_BYTES,
+            limit: limits.max_input_bytes,
+        });
     }
     Ok(())
 }
 
 pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<GltfAsset, GltfError> {
-    load_glb(&std::fs::read(path)?, options)
+    let file = File::open(path)?;
+    check_input_size(file.metadata()?.len(), options.limits)?;
+    let mut bytes = Vec::new();
+    file.take((options.limits.max_input_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    load_glb(&bytes, options)
 }
 
 impl GltfAsset {

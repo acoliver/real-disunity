@@ -4,16 +4,17 @@ use num_traits::ToPrimitive;
 
 use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
-use super::{GltfError, GltfMesh, GltfPrimitive, GltfSpace};
+use super::{GltfError, GltfMesh, GltfPrimitive, GltfSpace, limits::GeometryBudget};
 
 pub(super) fn load(
     mesh: &gltf::Mesh<'_>,
     blob: &[u8],
     space: GltfSpace,
+    budget: &mut GeometryBudget,
 ) -> Result<GltfMesh, GltfError> {
     let primitives = mesh
         .primitives()
-        .map(|primitive| load_primitive(&primitive, blob, space))
+        .map(|primitive| load_primitive(&primitive, blob, space, budget))
         .collect::<Result<_, _>>()?;
     Ok(GltfMesh {
         name: mesh.name().map(str::to_owned),
@@ -35,6 +36,7 @@ fn load_primitive(
     primitive: &Primitive<'_>,
     blob: &[u8],
     space: GltfSpace,
+    budget: &mut GeometryBudget,
 ) -> Result<GltfPrimitive, GltfError> {
     if primitive.mode() != Mode::Triangles {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
@@ -42,8 +44,8 @@ fn load_primitive(
     if primitive.morph_targets().len() != 0 {
         return Err(GltfError::unsupported("morph targets"));
     }
-    let mut data = read_streams(primitive, blob)?;
-    data.generate_flat_normals()?;
+    let mut data = read_streams(primitive, blob, budget)?;
+    data.generate_flat_normals(budget)?;
     if data.tangents.is_none()
         && let Some(normal) = primitive.material().normal_texture()
     {
@@ -57,8 +59,16 @@ fn load_primitive(
     data.into_primitive(primitive.material().index(), space)
 }
 
-fn read_streams(primitive: &Primitive<'_>, blob: &[u8]) -> Result<Streams, GltfError> {
-    validate_streams(primitive)?;
+fn read_streams(
+    primitive: &Primitive<'_>,
+    blob: &[u8],
+    budget: &mut GeometryBudget,
+) -> Result<Streams, GltfError> {
+    let count = validate_streams(primitive)?;
+    budget.vertices.charge(count)?;
+    budget
+        .indices
+        .charge(primitive.indices().map_or(count, |a| a.count()))?;
     let reader = primitive.reader(|_| Some(blob));
     let positions = reader
         .read_positions()
@@ -83,12 +93,19 @@ fn read_streams(primitive: &Primitive<'_>, blob: &[u8]) -> Result<Streams, GltfE
     Ok(data)
 }
 
-fn validate_streams(primitive: &Primitive<'_>) -> Result<(), GltfError> {
+fn validate_streams(primitive: &Primitive<'_>) -> Result<usize, GltfError> {
     use gltf::accessor::{DataType, Dimensions};
     let position = primitive
         .get(&Semantic::Positions)
         .ok_or(GltfError::Missing("POSITION"))?;
     for (semantic, accessor) in primitive.attributes() {
+        let stride = accessor
+            .view()
+            .and_then(|v| v.stride())
+            .unwrap_or(accessor.size());
+        if accessor.offset() % 4 != 0 || stride % 4 != 0 {
+            return Err(GltfError::invalid("invalid vertex alignment or stride"));
+        }
         let ty = accessor.data_type();
         let dims = accessor.dimensions();
         let float = ty == DataType::F32 && !accessor.normalized();
@@ -106,7 +123,7 @@ fn validate_streams(primitive: &Primitive<'_>) -> Result<(), GltfError> {
             return Err(GltfError::Invalid(format!("invalid {semantic:?} accessor")));
         }
     }
-    Ok(())
+    Ok(position.count())
 }
 
 fn read_indices(
@@ -127,11 +144,26 @@ fn read_indices(
             {
                 return Err(GltfError::invalid("invalid index accessor"));
             }
-            reader
+            if accessor.view().and_then(|v| v.stride()).is_some() {
+                return Err(GltfError::invalid("index view must be tightly packed"));
+            }
+            let reserved = match accessor.data_type() {
+                DataType::U8 => u32::from(u8::MAX),
+                DataType::U16 => u32::from(u16::MAX),
+                _ => u32::MAX,
+            };
+            let indices = reader
                 .read_indices()
                 .ok_or(GltfError::Missing("indices"))?
-                .into_u32()
-                .collect::<Vec<_>>()
+                .into_u32();
+            let mut result = Vec::with_capacity(accessor.count());
+            for index in indices {
+                if index == reserved {
+                    return Err(GltfError::invalid("reserved index value"));
+                }
+                result.push(index);
+            }
+            result
         }
         None => (0..u32::try_from(vertex_count)
             .map_err(|_| GltfError::invalid("too many vertices"))?)
@@ -182,10 +214,14 @@ impl Streams {
         Ok(())
     }
 
-    fn generate_flat_normals(&mut self) -> Result<(), GltfError> {
+    fn generate_flat_normals(&mut self, budget: &mut GeometryBudget) -> Result<(), GltfError> {
         if self.normals.is_some() {
             return Ok(());
         }
+        let original = self.positions.len();
+        let corners = self.indices.len();
+        budget.vertices.charge(corners.saturating_sub(original))?;
+        budget.vertices.release(original.saturating_sub(corners));
         self.positions = reindex(&self.positions, &self.indices);
         self.uv0 = self.uv0.as_ref().map(|v| reindex(v, &self.indices));
         self.uv1 = self.uv1.as_ref().map(|v| reindex(v, &self.indices));

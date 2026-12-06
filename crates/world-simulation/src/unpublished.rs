@@ -3,7 +3,8 @@
 //! Every activity check asks whether an object is still unpublished, so the objects of all
 //! open constructions are also kept in one set; the question does not walk every batch.
 
-use std::collections::{BTreeMap, HashSet};
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 use crate::ObjectHandle;
 
@@ -12,7 +13,7 @@ use crate::ObjectHandle;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Unpublished {
     batches: BTreeMap<usize, Vec<ObjectHandle>>,
-    objects: HashSet<ObjectHandle>,
+    objects: FxHashSet<ObjectHandle>,
 }
 
 impl Unpublished {

@@ -10,6 +10,11 @@ thread_local! {
     static ARENA_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+pub(crate) fn arena_visits() -> usize {
+    ARENA_VISITS.with(|visits| visits.replace(0))
+}
+
 pub(crate) fn next_world() -> Result<u64, WorldError> {
     NEXT_WORLD
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
@@ -229,12 +234,12 @@ mod tests {
                 }
             })
             .collect();
-        ARENA_VISITS.with(|visits| visits.set(0));
+        arena_visits();
         for (&object, &renderer) in objects.iter().zip(&renderers) {
             assert_eq!(world.renderer(object).unwrap(), renderer);
         }
         assert_eq!(
-            ARENA_VISITS.with(std::cell::Cell::get),
+            arena_visits(),
             0,
             "renderer lookup must use owned handles, not arena scans"
         );

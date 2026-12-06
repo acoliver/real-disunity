@@ -1,4 +1,3 @@
-using System.Reflection;
 using Disunity.Hosting;
 using UnityEngine;
 
@@ -28,7 +27,7 @@ internal static class RectDimensionMessageTests
             Step();
             var initialDeliveries = watcher.Sizes.Count;
             DisunityHost.SetViewport(800, 600);
-            Expect.That(!HasPendingChange(), "setting the current viewport does not mark dimensions changed");
+            Expect.That(!RectDimensionMessages.HasPendingChange, "setting the current viewport does not mark dimensions changed");
             Expect.Equal(initialDeliveries, watcher.Sizes.Count, "setting the current viewport delivers nothing");
             Latest(watcher, new Vector2(800, 600), "the first frame reports the size laid out");
 
@@ -68,12 +67,6 @@ internal static class RectDimensionMessageTests
             Console.WriteLine("PASS: OnRectTransformDimensionsChange reaches a script when its rectangle's size changes");
         }
         finally { DisunityHost.UnloadWorld(); }
-    }
-
-    private static bool HasPendingChange()
-    {
-        var changed = typeof(RectDimensionMessages).GetField("_changed", BindingFlags.NonPublic | BindingFlags.Static);
-        return (bool)(changed?.GetValue(null) ?? throw new InvalidOperationException("dimension change state is absent"));
     }
 
     private static void Step() => DisunityHost.Step(0.05f);

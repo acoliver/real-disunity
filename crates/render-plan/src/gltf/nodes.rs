@@ -1,14 +1,25 @@
+use std::ops::Range;
+
 use glam::{Mat4, Vec3};
 
-use super::{GltfError, GltfNode, GltfSpace};
+use super::{GltfError, GltfLimits, GltfNode, GltfScene, GltfSpace, limits::Budget};
+
+pub(super) struct NodeTables {
+    pub nodes: Vec<GltfNode>,
+    pub worlds: Vec<Mat4>,
+    pub order: Vec<usize>,
+    pub root_ranges: Vec<Range<usize>>,
+}
 
 pub(super) fn load(
     document: &gltf::Document,
     space: GltfSpace,
-) -> Result<(Vec<GltfNode>, Vec<Mat4>), GltfError> {
-    let mut nodes = document
-        .nodes()
-        .map(|node| {
+    limits: GltfLimits,
+) -> Result<NodeTables, GltfError> {
+    let budget = Budget::new("nodes", limits.max_nodes);
+    let mut nodes = budget.try_collect(
+        document.nodes().len(),
+        document.nodes().map(|node| {
             let local = affine_transform(node.index(), node.transform().matrix())?;
             Ok(GltfNode {
                 name: node.name().map(str::to_owned),
@@ -16,50 +27,109 @@ pub(super) fn load(
                 local_transform: transform(local, space),
                 mesh: node.mesh().map(|mesh| mesh.index()),
             })
-        })
-        .collect::<Result<Vec<_>, GltfError>>()?;
-    for node in document.nodes() {
-        for child in node.children() {
-            if nodes[child.index()].parent.replace(node.index()).is_some() {
+        }),
+    )?;
+    for (index, node) in document.as_json().nodes.iter().enumerate() {
+        for child in node.children.iter().flatten() {
+            let child = nodes.get_mut(child.value()).ok_or_else(invalid_node)?;
+            if child.parent.replace(index).is_some() {
                 return Err(GltfError::invalid("node has multiple parents"));
             }
         }
     }
-    let worlds = world_transforms(document, &nodes)?;
-    Ok((nodes, worlds))
+    world_transforms(document, nodes, &budget)
 }
 
-fn world_transforms(document: &gltf::Document, nodes: &[GltfNode]) -> Result<Vec<Mat4>, GltfError> {
-    let mut pending = nodes
+fn invalid_node() -> GltfError {
+    GltfError::invalid("invalid node reference")
+}
+
+fn world_transforms(
+    document: &gltf::Document,
+    nodes: Vec<GltfNode>,
+    budget: &Budget,
+) -> Result<NodeTables, GltfError> {
+    let count = nodes.len();
+    let mut pending = budget.capacity(count)?;
+    let mut worlds = budget.capacity(count)?;
+    worlds.resize(count, Mat4::IDENTITY);
+    let mut order = budget.capacity(count)?;
+    let mut root_ranges = budget.capacity(count)?;
+    root_ranges.resize(count, 0..0);
+    for (root, node) in nodes
         .iter()
         .enumerate()
         .filter(|(_, node)| node.parent.is_none())
-        .map(|(index, _)| (index, Mat4::IDENTITY))
-        .collect::<Vec<_>>();
-    let mut worlds = vec![Mat4::IDENTITY; nodes.len()];
-    let mut visited = 0;
-    while let Some((index, parent)) = pending.pop() {
-        let world = parent * nodes[index].local_transform;
-        if !world.is_finite() {
-            return Err(GltfError::Invalid(format!(
-                "node {index} has a nonfinite world transform"
-            )));
+    {
+        let start = order.len();
+        pending.push((root, node.local_transform));
+        while let Some((index, world)) = pending.pop() {
+            if !world.is_finite() {
+                return Err(GltfError::Invalid(format!(
+                    "node {index} has a nonfinite world transform"
+                )));
+            }
+            *worlds.get_mut(index).ok_or_else(invalid_node)? = world;
+            order.push(index);
+            let source = document
+                .as_json()
+                .nodes
+                .get(index)
+                .ok_or_else(invalid_node)?;
+            for child in source.children.iter().flatten().rev() {
+                let i = child.value();
+                let child = nodes.get(i).ok_or_else(invalid_node)?;
+                pending.push((i, world * child.local_transform));
+            }
         }
-        worlds[index] = world;
-        visited += 1;
-        pending.extend(
-            document
-                .nodes()
-                .nth(index)
-                .expect("node index validated")
-                .children()
-                .map(|child| (child.index(), world)),
-        );
+        *root_ranges.get_mut(root).ok_or_else(invalid_node)? = start..order.len();
     }
-    if visited != nodes.len() {
+    if order.len() != count {
         return Err(GltfError::invalid("node hierarchy contains a cycle"));
     }
-    Ok(worlds)
+    Ok(NodeTables {
+        nodes,
+        worlds,
+        order,
+        root_ranges,
+    })
+}
+
+pub(super) fn scenes(
+    document: &gltf::Document,
+    nodes: &[GltfNode],
+    limits: GltfLimits,
+) -> Result<Vec<GltfScene>, GltfError> {
+    let budget = Budget::new("scenes", limits.max_scenes);
+    let root_budget = Budget::new("scene roots", limits.max_nodes);
+    let mut seen = root_budget.capacity(nodes.len())?;
+    seen.resize(nodes.len(), None);
+    let scenes = &document.as_json().scenes;
+    budget.try_collect(
+        scenes.len(),
+        scenes.iter().enumerate().map(|(index, scene)| {
+            let roots = root_budget.try_collect(
+                scene.nodes.len(),
+                scene.nodes.iter().map(|node| {
+                    let root = node.value();
+                    let entry = seen.get_mut(root).ok_or_else(invalid_node)?;
+                    if *entry == Some(index)
+                        || nodes.get(root).ok_or_else(invalid_node)?.parent.is_some()
+                    {
+                        return Err(GltfError::invalid(
+                            "scene roots must be distinct parentless nodes",
+                        ));
+                    }
+                    *entry = Some(index);
+                    Ok(root)
+                }),
+            )?;
+            Ok(GltfScene {
+                name: scene.name.clone(),
+                roots,
+            })
+        }),
+    )
 }
 
 fn affine_transform(index: usize, columns: [[f32; 4]; 4]) -> Result<Mat4, GltfError> {

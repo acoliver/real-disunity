@@ -393,3 +393,29 @@ fn embedded_grayscale_jpeg_loads_as_opaque_srgb_rgba() {
     };
     assert_eq!(bytes.as_ref(), [128, 128, 128, 255].repeat(5));
 }
+
+#[test]
+fn scenes_keep_default_roots_and_instances_without_losing_orphans() {
+    use serde_json::json;
+    let bytes = hardening::edit_glb(&triangle_glb(), |doc, _| {
+        doc["nodes"] = json!([{"children":[2]}, {"mesh":0,"translation":[4,0,0]},
+            {"mesh":0,"translation":[2,0,0]}, {"mesh":0,"translation":[8,0,0]}]);
+        doc["scenes"] = json!([{"name":"other","nodes":[1]}, {"name":"selected","nodes":[0]}]);
+        doc["scene"] = json!(1);
+    });
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    assert_eq!(asset.default_scene(), Some(1));
+    assert_eq!(asset.scenes()[1].name.as_deref(), Some("selected"));
+    assert_eq!(asset.scenes()[1].roots, [0]);
+    assert_eq!(asset.instances().count(), 3);
+    assert_eq!(
+        asset
+            .scene_instances(1)
+            .unwrap()
+            .map(|(world, _, _)| world.w_axis.truncate())
+            .collect::<Vec<_>>(),
+        [Vec3::X * 2.0]
+    );
+    assert_eq!(asset.scene_instances(0).unwrap().count(), 1);
+    assert!(asset.scene_instances(2).is_none());
+}

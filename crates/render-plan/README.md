@@ -254,9 +254,10 @@ rejects GPU dependencies anywhere in this crate's transitive closure.
 
 The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
-The returned asset owns its node, mesh, material and decoded texture tables. `into_parts` transfers those tables to the caller.
-`GltfLimits` sets independent ceilings for encoded input, JSON bytes, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
+The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers the node, mesh, material and texture tables to the caller.
+`GltfLimits` sets independent ceilings for encoded input, JSON bytes and nesting depth, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget.
+The loader passes only pixel-bearing PNG chunks and their structural metadata to the decoder.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
@@ -265,11 +266,16 @@ Embedded images support still PNG and 8-bit one- or three-component Huffman DCT 
   Transforms are affine; input last-row roundoff within `1e-6` is snapped to `(0, 0, 0, 1)`.
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
   Generated tangents average compatible corners by geometric triangle area and keep separate frames at handedness and tangent-direction seams.
-  When baking a rotated or mirrored mapping, stock conversion applies its inverse linear transform to the authored orthonormal tangent basis.
-  Authored frames do not encode relative derivative lengths, so the result assumes equal-length basis derivatives in the original UV set.
+  Stock conversion regenerates authored frames for non-quarter-turn rotations, non-uniform scale and UV set changes.
+  Quarter turns and uniform scales or reflections keep the authored frame with the corresponding axis and handedness adjustment.
 - `stock_primitive(mesh_index, primitive_index)` resolves the material and white fallback inside the asset and returns a copied stock mesh and an owned material.
   The material's texture handles still index the asset's texture table. When combining different assets, rebase those handles to the combined table.
-  To avoid copying the mesh, take the asset tables with `into_parts` and pass the matching material and white handle to `GltfPrimitive::into_stock`.
+  To move the mesh, use `into_parts` and `parts.take_stock_primitive(mesh_index, primitive_index)`.
+  `GltfPrimitive::into_stock` uses a caller-supplied material override.
 - `required_extensions()` returns the file's required extension list. Strict stock conversion and `validate_stock` reject a material that uses a required extension whose shading stock cannot represent.
-  `GltfPrimitive::into_stock_lossy` allows those extension losses and returns the names of the recognized material extensions whose shading is omitted, including optional ones.
+  Strict conversion also rejects non-white vertex colours, mismatched active samplers, untextured nonzero emission and non-grey emission.
+  `GltfPrimitive::into_stock_with_losses` permits those losses and reports each omitted feature and slot as `StockLoss`, including omitted optional extensions.
+  `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
+  Stock sampling uses repeat, linear magnification and trilinear minification.
   Both conversions still reject incompatible core features, including blend and incompatible UV mappings across active stock slots.
+- `default_scene` returns the authored default index, if specified. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.

@@ -76,9 +76,10 @@ impl Placement {
     fn convert_meshes(
         &mut self,
         asset: &mut GltfAssetParts,
+        placements: &[(usize, Mat4)],
     ) -> Result<Vec<Vec<PrimitiveHandles>>, Error> {
         let mut used = vec![false; asset.meshes.len()];
-        for index in asset.nodes.iter().filter_map(|node| node.mesh) {
+        for &(index, _) in placements {
             used[index] = true;
         }
         let mut handles = Vec::with_capacity(asset.meshes.len());
@@ -96,7 +97,7 @@ impl Placement {
                             .expect("primitive has a material"),
                     };
                     let (mesh, stock, dropped) =
-                        primitive.into_stock_lossy(material, asset.white_texture)?;
+                        primitive.into_stock_with_losses(material, asset.white_texture)?;
                     for name in dropped {
                         if reported.insert((index, name)) {
                             eprintln!(
@@ -125,29 +126,49 @@ impl Placement {
     }
 }
 
+fn scene_placements(asset: &GltfAsset) -> Result<Vec<(usize, Mat4)>, Error> {
+    let selected = asset
+        .default_scene()
+        .or_else(|| (!asset.scenes().is_empty()).then_some(0));
+    let (scene_nodes, all_nodes) = match selected {
+        Some(scene) => (asset.scene_nodes(scene), 0..0),
+        None => (None, 0..asset.nodes().len()),
+    };
+    scene_nodes
+        .into_iter()
+        .flatten()
+        .chain(all_nodes)
+        .filter_map(|index| {
+            asset.nodes().get(index)?.mesh.map(|mesh| {
+                asset
+                    .world_transform(index)
+                    .map(|world| (mesh, world))
+                    .ok_or("missing node transform".into())
+            })
+        })
+        .collect()
+}
+
 fn prepare(asset: GltfAsset) -> Result<(RenderScene, SceneView), Error> {
+    let instances = scene_placements(&asset)?;
     let count = placement_count(
-        asset
-            .nodes()
+        instances
             .iter()
-            .filter_map(|node| node.mesh)
-            .map(|index| asset.meshes()[index].primitives.len()),
+            .map(|&(index, _)| asset.meshes()[index].primitives.len()),
         MAX_PLACEMENTS,
     )?;
-    let view = frame_asset(&asset)?;
+    let view = frame_asset(&asset, &instances)?;
     let mut parts = asset.into_parts();
     let mut placement = Placement::default();
-    let handles = placement.convert_meshes(&mut parts)?;
+    let handles = placement.convert_meshes(&mut parts, &instances)?;
     let mut objects = Vec::with_capacity(count);
-    for (node, world) in parts.nodes.into_iter().zip(parts.worlds) {
-        if let Some(index) = node.mesh {
-            let transform = SceneTransform::from_matrix(world, 1.0)?;
-            objects.extend(
-                handles[index]
-                    .iter()
-                    .map(|&(mesh, material)| SceneObject::new(transform, mesh, material)),
-            );
-        }
+    for (index, world) in instances {
+        let transform = SceneTransform::from_matrix(world, 1.0)?;
+        objects.extend(
+            handles[index]
+                .iter()
+                .map(|&(mesh, material)| SceneObject::new(transform, mesh, material)),
+        );
     }
     let scene = RenderScene::new(SceneParts {
         resources: SceneResources::new(parts.textures, placement.materials)?,
@@ -169,13 +190,15 @@ fn placement_count(counts: impl IntoIterator<Item = usize>, limit: usize) -> Res
     })
 }
 
-fn frame_asset(asset: &GltfAsset) -> Result<SceneView, Error> {
+fn frame_asset(asset: &GltfAsset, placements: &[(usize, Mat4)]) -> Result<SceneView, Error> {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
-    for (world, primitive, _) in asset.instances() {
-        let (min, max) = world_bounds(world.as_dmat4(), primitive.bounds);
-        lo = lo.min(min);
-        hi = hi.max(max);
+    for &(mesh, world) in placements {
+        for primitive in &asset.meshes()[mesh].primitives {
+            let (min, max) = world_bounds(world.as_dmat4(), primitive.bounds);
+            lo = lo.min(min);
+            hi = hi.max(max);
+        }
     }
     if !lo.is_finite() || !hi.is_finite() {
         return Err("GLB has no mesh instances with finite bounds".into());
@@ -276,6 +299,24 @@ fn write_png(path: &Path, image: &RgbaImage) -> Result<(), Error> {
 mod tests {
     use super::*;
     use worldrunner::glam::DQuat;
+
+    #[test]
+    fn viewer_places_and_frames_only_default_scene_descendants() {
+        let asset = worldrunner::gltf::load_glb(
+            include_bytes!("gltf-viewer/default-scene.glb"),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(asset.instances().count(), 3);
+        let selected = scene_placements(&asset).unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(
+            selected[0].1.w_axis.truncate(),
+            worldrunner::glam::Vec3::X * 2.0
+        );
+        let (scene, _) = prepare(asset).unwrap();
+        assert_eq!(scene.geometry().objects().len(), 1);
+    }
 
     #[test]
     fn shared_mesh_placements_are_counted_for_every_instance() {

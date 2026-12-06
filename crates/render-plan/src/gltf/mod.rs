@@ -111,6 +111,10 @@ pub struct GltfAsset {
     white_texture: Option<TextureHandle>,
     nodes: Vec<GltfNode>,
     worlds: Vec<Mat4>,
+    scenes: Vec<GltfScene>,
+    default_scene: Option<usize>,
+    scene_order: Vec<usize>,
+    root_ranges: Vec<std::ops::Range<usize>>,
     meshes: Vec<GltfMesh>,
     materials: Vec<GltfMaterial>,
     default_material: Option<GltfMaterial>,
@@ -137,6 +141,13 @@ pub struct GltfNode {
     pub parent: Option<usize>,
     pub local_transform: Mat4,
     pub mesh: Option<usize>,
+}
+
+/// A glTF scene's authored root nodes, in file order.
+#[derive(Clone, Debug)]
+pub struct GltfScene {
+    pub name: Option<String>,
+    pub roots: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -178,7 +189,13 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let required = RequiredExtensions::new(&root.extensions_required)?;
     let document = validate_document(root, options.limits)?;
     validate_buffers(&document, blob)?;
-    let (nodes, worlds) = nodes::load(&document, options.space)?;
+    let node_tables = nodes::load(&document, options.space, options.limits)?;
+    let scenes = nodes::scenes(&document, &node_tables.nodes, options.limits)?;
+    let default_scene = document
+        .as_json()
+        .scene
+        .as_ref()
+        .map(gltf::json::Index::value);
     let mut textures = images::Textures::new(&document, blob, options.limits);
     let materials = limits::Budget::new("materials", options.limits.max_materials).try_collect(
         document.materials().len(),
@@ -219,8 +236,12 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         space: options.space,
         required_extensions: document.into_json().extensions_required,
         white_texture,
-        nodes,
-        worlds,
+        nodes: node_tables.nodes,
+        worlds: node_tables.worlds,
+        scene_order: node_tables.order,
+        root_ranges: node_tables.root_ranges,
+        scenes,
+        default_scene,
         meshes,
         materials,
         default_material,
@@ -459,21 +480,66 @@ impl GltfAsset {
         self.worlds.get(node_index).copied()
     }
 
+    pub fn scenes(&self) -> &[GltfScene] {
+        &self.scenes
+    }
+
+    /// The authored default scene index, or `None` when it was omitted.
+    pub fn default_scene(&self) -> Option<usize> {
+        self.default_scene
+    }
+
+    /// Node indices in scene-root and depth-first child order, including nodes without a mesh.
+    pub fn scene_nodes(&self, scene: usize) -> Option<impl Iterator<Item = usize> + '_> {
+        Some(self.scenes.get(scene)?.roots.iter().flat_map(|&root| {
+            let range = self.root_ranges.get(root).expect("validated scene root");
+            self.scene_order
+                .get(range.clone())
+                .expect("validated scene range")
+                .iter()
+                .copied()
+        }))
+    }
+
+    /// Mesh instances reachable from the given scene, or `None` for an unknown scene.
+    pub fn scene_instances(
+        &self,
+        scene: usize,
+    ) -> Option<impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> + '_> {
+        Some(self.instances_at(self.scene_nodes(scene)?))
+    }
+
+    /// Mesh instances from all nodes, including nodes outside every scene.
     pub fn instances(&self) -> impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> {
-        self.nodes
-            .iter()
-            .zip(self.worlds.iter().copied())
-            .flat_map(move |(node, world)| {
-                node.mesh.into_iter().flat_map(move |index| {
-                    self.meshes[index].primitives.iter().map(move |primitive| {
+        self.instances_at(0..self.nodes.len())
+    }
+
+    fn instances_at(
+        &self,
+        nodes: impl Iterator<Item = usize>,
+    ) -> impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> {
+        nodes.flat_map(move |index| {
+            let node = self.nodes.get(index).expect("validated node table");
+            let world = self
+                .worlds
+                .get(index)
+                .copied()
+                .expect("validated world table");
+            node.mesh.into_iter().flat_map(move |index| {
+                self.meshes
+                    .get(index)
+                    .expect("validated mesh reference")
+                    .primitives
+                    .iter()
+                    .map(move |primitive| {
                         (
                             world,
                             primitive,
                             self.material(primitive.material)
-                                .expect("primitive has a validated material"),
+                                .expect("validated material reference"),
                         )
                     })
-                })
             })
+        })
     }
 }

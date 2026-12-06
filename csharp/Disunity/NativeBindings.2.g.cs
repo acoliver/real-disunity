@@ -298,19 +298,14 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_rotation_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_rotation_write(ulong world, ulong @object, float x, float y, float z, float w);
         /// <summary>
-        ///  Returns the address of the image's destruction epoch. Callers may only read it,
-        ///  with an atomic acquire load, while the library remains loaded.
+        ///  Returns a stable stripe address and its sampled value for a live object, or a null address
+        ///  for a stale object. Callers may only read the address with atomic acquire loads while this
+        ///  library is loaded. A changed stripe requires another liveness query.
         ///  # Safety
-        ///  `output` must be writable for one pointer.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_destruction_epoch_address", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_destruction_epoch_address(ulong** output);
-        /// <summary>
-        ///  # Safety
-        ///  `alive` is writable for one lifetime flag. Stale objects return false.
+        ///  Both outputs must be writable for one value.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_object_alive", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_object_alive(ulong world, ulong @object, uint* alive);
+        internal static extern DisunityResult disunity_object_alive(ulong world, ulong @object, ulong** address, ulong* epoch);
         /// <summary>
         ///  # Safety
         ///  `retained` is writable for one native callback-retention flag.

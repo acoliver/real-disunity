@@ -88,7 +88,7 @@ impl ResourceRegistry {
             return Ok(entry.key);
         }
         let key = super::registry::next_key();
-        self.buffers.push(BufferAllocation {
+        self.push_buffer(BufferAllocation {
             key,
             buffer: buffer.clone(),
             lifetime,
@@ -101,11 +101,7 @@ impl ResourceRegistry {
         key: AllocationKey,
         lifetime: ResourceLifetime,
     ) -> Result<(), ContractError> {
-        let allocation = self
-            .buffers
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .ok_or(ContractError::StaleAllocation(key))?;
+        let allocation = &mut self.buffers[self.buffer_index.slot(key)?];
         if allocation.lifetime == ResourceLifetime::ImportedReadOnly
             && lifetime == ResourceLifetime::PersistentMutable
         {
@@ -120,7 +116,8 @@ impl ResourceRegistry {
         key: AllocationKey,
         buffer: &wgpu::Buffer,
     ) -> Result<AllocationKey, ContractError> {
-        if self.buffer_allocation(key)?.lifetime == ResourceLifetime::ImportedReadOnly {
+        let slot = self.buffer_index.slot(key)?;
+        if self.buffers[slot].lifetime == ResourceLifetime::ImportedReadOnly {
             return Err(ContractError::ReadOnlyReplacement(key));
         }
         if self.buffers.iter().any(|entry| entry.buffer == *buffer)
@@ -128,11 +125,7 @@ impl ResourceRegistry {
         {
             return Err(ContractError::Identity(key));
         }
-        let entry = self
-            .buffers
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .unwrap();
+        let entry = &mut self.buffers[slot];
         entry.key.generation = key
             .generation
             .checked_add(1)
@@ -140,16 +133,14 @@ impl ResourceRegistry {
         self.retired_buffers.push((key, entry.buffer.clone()));
         entry.buffer = buffer.clone();
         entry.initial = None;
+        self.buffer_index.replace(key, entry.key, slot);
         Ok(entry.key)
     }
     pub(super) fn buffer_allocation(
         &self,
         key: AllocationKey,
     ) -> Result<&BufferAllocation, ContractError> {
-        self.buffers
-            .iter()
-            .find(|entry| entry.key == key)
-            .ok_or(ContractError::StaleAllocation(key))
+        Ok(&self.buffers[self.buffer_index.slot(key)?])
     }
     pub fn buffer_view(
         &self,

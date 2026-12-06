@@ -60,6 +60,8 @@ impl World {
             .collect();
         for &object in &live {
             self.spatial_touch(object);
+            #[cfg(feature = "ui")]
+            self.ui_node_changed(object, crate::ui::extraction_cache::CONTEXT);
         }
         self.note_drawables_changed();
         self.mark_below_unsettled(&live);

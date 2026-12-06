@@ -38,7 +38,7 @@ impl World {
         parent: Option<ObjectHandle>,
     ) {
         #[cfg(feature = "ui")]
-        self.ui_canvas_orders.clear();
+        self.ui_hierarchy_changed(object, previous);
         if let Some(old) = previous.and_then(|old| self.objects.get_mut(old.0)) {
             old.children.remove(&object);
         }
@@ -140,6 +140,8 @@ impl World {
             .get_mut(object.0)
             .expect("validated object")
             .active = active;
+        #[cfg(feature = "ui")]
+        self.ui_node_changed(object, crate::ui::extraction_cache::LAYOUT);
         self.note_drawables_changed();
         self.record_change(crate::journal::Change::Properties(object));
         self.spatial_touch(object);

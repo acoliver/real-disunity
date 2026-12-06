@@ -69,6 +69,7 @@ fn setup(
         projection: std::array::from_fn(|index| if index % 5 == 0 { 1.0 } else { 0.0 }),
         target,
         buffers,
+        bind_targets: true,
     }
 }
 

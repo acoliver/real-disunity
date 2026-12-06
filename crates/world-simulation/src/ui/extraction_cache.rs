@@ -1,0 +1,223 @@
+//! The canvas order cache also owns default-layout presentation fragments.
+mod inputs;
+mod output;
+
+use super::contribution::clip::ClipContext;
+use super::contribution::{ExtractionRows, UiRenderPlan};
+use super::presentation::UiPresentation;
+use super::{CanvasGroup, FontBook, UiGraphic, UiLayout};
+use crate::graphics::{MaterialId, ShaderId};
+use crate::presentation::Camera;
+use crate::{ComponentHandle, ObjectHandle, World, WorldError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+pub(crate) const ROWS: u8 = 1;
+pub(crate) const LAYOUT: u8 = ROWS | 2;
+pub(crate) const GROUPS: u8 = ROWS | 4;
+pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | 8;
+pub(crate) const TOPOLOGY: u8 = CONTEXT | 16;
+const RANK: u8 = 32;
+
+/// A completed native UI observation. The detached presentation and the legacy inputs share
+/// extraction; legacy camera projection and texture allocation are still frame-local.
+#[derive(Clone, Debug)]
+pub struct PreparedUi {
+    pub presentation: Arc<UiPresentation>,
+    pub plan: UiRenderPlan,
+    pub graphics: Vec<UiGraphic>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct CanvasOrders {
+    partitions: BTreeMap<ObjectHandle, Partition>,
+    dirty: BTreeMap<ObjectHandle, u8>,
+    discover: BTreeSet<ObjectHandle>,
+    ancestors: Reverse<ObjectHandle>,
+    materials: Reverse<MaterialId>,
+    shaders: Reverse<ShaderId>,
+    cameras: Reverse<ComponentHandle>,
+    dimensions: [u32; 2],
+    font_book: u64,
+    mask: u32,
+    snapshot: Option<Arc<PreparedUi>>,
+}
+
+type Reverse<K> = BTreeMap<K, BTreeSet<ObjectHandle>>;
+type DrawKey = (i32, i32, Vec<ObjectHandle>);
+
+#[derive(Clone, Default)]
+struct Partition {
+    /// Empty while a click-only or newly discovered partition is waiting for extraction.
+    path: Vec<ObjectHandle>,
+    nodes: Vec<ObjectHandle>,
+    preorder: BTreeMap<ObjectHandle, i32>,
+    keys: Vec<Result<Option<DrawKey>, WorldError>>,
+    dependencies: Dependencies,
+    clips: Option<ClipContext>,
+    groups: BTreeMap<ObjectHandle, CanvasGroup>,
+    layout: Option<Result<UiLayout, WorldError>>,
+    rows: ExtractionRows,
+    uses_mask: bool,
+    legacy_order: bool,
+}
+
+#[derive(Clone, Default)]
+struct Dependencies {
+    ancestors: BTreeSet<ObjectHandle>,
+    cameras: BTreeSet<ComponentHandle>,
+    materials: BTreeSet<MaterialId>,
+    shaders: BTreeSet<ShaderId>,
+}
+
+impl CanvasOrders {
+    pub(crate) fn prepare(
+        &mut self,
+        world: &World,
+        fonts: &FontBook,
+        viewport: [u32; 2],
+        camera: Option<&Camera>,
+    ) -> Result<Arc<PreparedUi>, WorldError> {
+        super::layout::check_viewport(viewport.into())?;
+        self.discover(world)?;
+        self.note_frame_inputs(fonts, viewport, camera);
+        if self.dirty.is_empty()
+            && let Some(snapshot) = &self.snapshot
+        {
+            return Ok(snapshot.clone());
+        }
+        self.snapshot = None;
+        for root in self.dirty.keys().copied().collect::<Vec<_>>() {
+            self.refresh(world, fonts, viewport, camera, root)?;
+        }
+        let snapshot = Arc::new(output::assemble(
+            &self.partitions,
+            viewport,
+            fonts.limits(),
+        )?);
+        self.snapshot = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+
+    fn note_frame_inputs(&mut self, fonts: &FontBook, viewport: [u32; 2], camera: Option<&Camera>) {
+        let mask = camera.map_or(u32::MAX, |camera| camera.culling_mask);
+        if self.dimensions == viewport && self.font_book == fonts.identity() && self.mask == mask {
+            return;
+        }
+        for (&root, partition) in &self.partitions {
+            let flags = if self.dimensions != viewport {
+                LAYOUT
+            } else if self.font_book != fonts.identity()
+                || (self.mask != mask && partition.uses_mask)
+            {
+                ROWS
+            } else {
+                continue;
+            };
+            *self.dirty.entry(root).or_default() |= flags;
+        }
+        self.dimensions = viewport;
+        self.font_book = fonts.identity();
+        self.mask = mask;
+    }
+
+    fn refresh(
+        &mut self,
+        world: &World,
+        fonts: &FontBook,
+        viewport: [u32; 2],
+        camera: Option<&Camera>,
+        root: ObjectHandle,
+    ) -> Result<(), WorldError> {
+        let flags = self.dirty.remove(&root).unwrap_or_default();
+        let mut partition = self.partitions.remove(&root).unwrap_or_default();
+        self.remove_dependencies(root, &partition.dependencies);
+        if !world.ui_is_partition(root) {
+            return Ok(());
+        }
+        let result = partition.refresh(world, fonts, viewport, camera, root, flags);
+        self.add_dependencies(root, &partition.dependencies);
+        self.partitions.insert(root, partition);
+        if result.is_err() {
+            self.mark(root, flags);
+        }
+        result
+    }
+
+    pub(super) fn depths(
+        &mut self,
+        world: &World,
+        root: ObjectHandle,
+        nearest: ObjectHandle,
+        object: ObjectHandle,
+    ) -> Result<(i32, i32), WorldError> {
+        // A pending standalone canvas is ignored by click depth. Its nested canvas may be
+        // a click root even though the published draw walk still sees the outer canvas.
+        if world.ui_partition_key(root) != Some(root) {
+            let order = raw_order(&world.subtree(root)?);
+            return Ok(relative(&order, object, nearest));
+        }
+        let partition = self.partitions.entry(root).or_default();
+        let flags = self.dirty.entry(root).or_default();
+        if partition.nodes.is_empty() || *flags & 16 != 0 {
+            partition.build_topology(world, root)?;
+            *flags = (*flags & !16) | CONTEXT;
+        }
+        Ok(relative(&partition.preorder, object, nearest))
+    }
+
+    pub(super) fn rank(&mut self, world: &World, object: ObjectHandle) -> Result<i32, WorldError> {
+        let Some(key) = world.root_canvas_draw_key(object)? else {
+            return Ok(-1);
+        };
+        self.discover(world)?;
+        let mut rank = 0i32;
+        for (&root, partition) in &mut self.partitions {
+            let flags = self.dirty.entry(root).or_default();
+            if *flags & RANK != 0 || partition.path.is_empty() {
+                partition.keys = inputs::click_keys(world, root)?;
+                *flags &= !RANK;
+            }
+            for other in &partition.keys {
+                if other
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .as_ref()
+                    .is_some_and(|other| *other < key)
+                {
+                    rank = rank.checked_add(1).ok_or(super::UiError::HierarchyLimit)?;
+                }
+            }
+        }
+        self.dirty.retain(|_, flags| *flags != 0);
+        Ok(rank)
+    }
+
+    fn mark(&mut self, root: ObjectHandle, flags: u8) {
+        *self.dirty.entry(root).or_default() |= flags;
+    }
+}
+
+fn raw_order(nodes: &[ObjectHandle]) -> BTreeMap<ObjectHandle, i32> {
+    nodes.iter().copied().zip(0..).collect()
+}
+
+fn relative(
+    order: &BTreeMap<ObjectHandle, i32>,
+    object: ObjectHandle,
+    nearest: ObjectHandle,
+) -> (i32, i32) {
+    (order[&object], order[&object] - order[&nearest])
+}
+
+impl World {
+    pub(crate) fn with_ui_orders<T>(
+        &mut self,
+        run: impl FnOnce(&Self, &mut CanvasOrders) -> T,
+    ) -> T {
+        let mut orders = std::mem::take(&mut self.ui_canvas_orders);
+        let result = run(self, &mut orders);
+        self.ui_canvas_orders = orders;
+        result
+    }
+}

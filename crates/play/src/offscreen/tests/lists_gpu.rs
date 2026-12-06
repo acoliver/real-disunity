@@ -76,6 +76,7 @@ fn pipeline(
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(drawn),
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::Cull {
             id: 5,
@@ -249,6 +250,7 @@ fn clear_and_draw(
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(target),
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::Cull {
             id,

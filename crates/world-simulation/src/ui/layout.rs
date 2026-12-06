@@ -88,7 +88,7 @@ type UiParts = (
     BTreeMap<ObjectHandle, Resolved>,
 );
 
-fn check_viewport(viewport: UVec2) -> Result<(), WorldError> {
+pub(super) fn check_viewport(viewport: UVec2) -> Result<(), WorldError> {
     if viewport.min_element() == 0 || viewport.max_element() > 16384 {
         return Err(UiError::InvalidViewport.into());
     }
@@ -272,9 +272,54 @@ impl World {
         super::extraction_tests::count(super::extraction_tests::Work::Layout, None);
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
-        for (_, c) in self.components.iter(self.identity) {
-            #[cfg(test)]
-            super::extraction_tests::count(super::extraction_tests::Work::Arena, None);
+        self.collect_layout_inputs(
+            self.components.iter(self.identity).map(|(_, c)| {
+                #[cfg(test)]
+                super::extraction_tests::count(super::extraction_tests::Work::Arena, None);
+                c
+            }),
+            &mut rects,
+            &mut canvases,
+        );
+        self.resolve_layout_inputs(viewport, rules, rects, canvases)
+    }
+
+    pub(super) fn layout_partition(
+        &self,
+        root: ObjectHandle,
+        viewport: UVec2,
+        nodes: &[ObjectHandle],
+    ) -> Result<UiLayout, WorldError> {
+        #[cfg(test)]
+        super::extraction_tests::count(super::extraction_tests::Work::Layout, Some(root));
+        let mut chain = self.ancestry(root)?;
+        chain.pop();
+        chain.extend_from_slice(nodes);
+        let handles = self.owned_components(&chain);
+        let mut rects = BTreeMap::new();
+        let mut canvases = BTreeMap::new();
+        self.collect_layout_inputs(
+            handles
+                .into_iter()
+                .filter_map(|handle| self.components.get(handle.0)),
+            &mut rects,
+            &mut canvases,
+        );
+        let (mut rects, mut canvases, resolved) =
+            self.resolve_layout_inputs(viewport, &UiLayoutRules::default(), rects, canvases)?;
+        self.add_camera_canvases(&mut canvases)?;
+        rects.retain(|node, _| resolved[node].root_canvas.is_some());
+        let rects = self.ui_rects(&rects, &canvases, &resolved, viewport)?;
+        Ok(UiLayout { viewport, rects })
+    }
+
+    fn collect_layout_inputs<'a>(
+        &self,
+        components: impl Iterator<Item = &'a crate::ComponentSnapshot>,
+        rects: &mut BTreeMap<ObjectHandle, RectTransform>,
+        canvases: &mut BTreeMap<ObjectHandle, Canvas>,
+    ) {
+        for c in components {
             if self.lifetime.components.contains(&c.handle)
                 || self.lifetime.objects.contains(&c.object)
             {
@@ -290,6 +335,15 @@ impl World {
                 _ => {}
             }
         }
+    }
+
+    fn resolve_layout_inputs(
+        &self,
+        viewport: UVec2,
+        rules: &UiLayoutRules,
+        mut rects: BTreeMap<ObjectHandle, RectTransform>,
+        mut canvases: BTreeMap<ObjectHandle, Canvas>,
+    ) -> Result<UiParts, WorldError> {
         if canvases.keys().any(|o| !rects.contains_key(o)) {
             return Err(UiError::MissingLayout.into());
         }
@@ -304,6 +358,8 @@ impl World {
                 );
             }
         }
+        let mut projection_canvases = canvases.clone();
+        self.add_camera_canvases(&mut projection_canvases)?;
         let mut resolved = BTreeMap::new();
         for object in rects.keys().copied().collect::<Vec<_>>() {
             let mut chain = Vec::new();
@@ -317,7 +373,13 @@ impl World {
             }
             for node in chain.into_iter().rev() {
                 let parent = self.parent(node)?.and_then(|p| resolved.get(&p).copied());
-                let value = self.resolve_ui_node(node, parent, &rects, &canvases, viewport)?;
+                let value = self.resolve_ui_node_with_cameras(
+                    node,
+                    parent,
+                    &rects,
+                    (&canvases, &projection_canvases),
+                    viewport,
+                )?;
                 rules.arrange(self, node, value.placement.size, &mut rects)?;
                 resolved.insert(node, value);
             }
@@ -407,6 +469,20 @@ impl World {
         canvases: &BTreeMap<ObjectHandle, Canvas>,
         viewport: UVec2,
     ) -> Result<Resolved, WorldError> {
+        self.resolve_ui_node_with_cameras(object, parent, rects, (canvases, canvases), viewport)
+    }
+
+    fn resolve_ui_node_with_cameras(
+        &self,
+        object: ObjectHandle,
+        parent: Option<Resolved>,
+        rects: &BTreeMap<ObjectHandle, RectTransform>,
+        (canvases, projection_canvases): (
+            &BTreeMap<ObjectHandle, Canvas>,
+            &BTreeMap<ObjectHandle, Canvas>,
+        ),
+        viewport: UVec2,
+    ) -> Result<Resolved, WorldError> {
         let rect = rects.get(&object);
         let canvas = canvases.get(&object).copied();
         let mut placement = self.ui_placement(object, rect, parent.map(|p| p.placement))?;
@@ -433,8 +509,13 @@ impl World {
                 placement.size = viewport.as_vec2() / factor;
                 visible = visible && self.camera_canvas_visible(c.mode)?;
                 if visible || c.mode == CanvasMode::ScreenSpaceOverlay {
-                    placement.matrix =
-                        self.screen_matrix(c.mode, placement.pivot, viewport, factor, canvases)?;
+                    placement.matrix = self.screen_matrix(
+                        c.mode,
+                        placement.pivot,
+                        viewport,
+                        factor,
+                        projection_canvases,
+                    )?;
                 }
             }
         }

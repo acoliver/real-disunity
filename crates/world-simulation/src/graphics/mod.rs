@@ -317,6 +317,8 @@ impl World {
             .shaders
             .get_mut(id.0)
             .ok_or(GraphicsError::StaleShader)? = shader;
+        #[cfg(feature = "ui")]
+        self.ui_shader_changed(id);
         Ok(())
     }
 
@@ -326,7 +328,10 @@ impl World {
             .shaders
             .remove(id.0)
             .map(drop)
-            .ok_or(WorldError::Graphics(GraphicsError::StaleShader))
+            .ok_or(WorldError::Graphics(GraphicsError::StaleShader))?;
+        #[cfg(feature = "ui")]
+        self.ui_shader_changed(id);
+        Ok(())
     }
 
     pub fn shader(&self, id: ShaderId) -> Result<&WorldShader, WorldError> {

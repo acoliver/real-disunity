@@ -100,8 +100,8 @@ pub enum OffscreenWork {
     /// Releases the temporary render texture of a name id.
     ReleaseTemporary { name_id: i32 },
     /// Draws after this record use the camera's view and projection (column-major, as the world
-    /// holds them) and go to `target`, as the script's setup of the camera properties asked. The
-    /// camera supplies the viewport and clear settings when the host executes the record.
+    /// holds them). The setup-time destination selects the projection convention. Only a setup
+    /// with `bind_targets` also installs the camera target, viewport and attachments.
     ///
     /// `buffers` are the camera's target buffers as the script set them when it made the call,
     /// which the target is [`TargetRef::CameraTarget`] for: the camera's own target then is these
@@ -113,6 +113,7 @@ pub enum OffscreenWork {
         projection: [f32; 16],
         target: TargetRef,
         buffers: Option<CameraBuffers>,
+        bind_targets: bool,
     },
     /// A culling of the world's renderers for a camera. `id` names the result for later records of
     /// the frame (see [`World::record_offscreen`]); the host culls with the camera's `culling_mask`

@@ -114,6 +114,7 @@ fn rendering_layer_world() -> World {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(target),
             buffers: None,
+            bind_targets: true,
         })
         .unwrap();
     world

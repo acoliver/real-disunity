@@ -1,3 +1,4 @@
+using Disunity.Hosting;
 using Unity.Collections;
 
 namespace UnityEngine.Rendering;
@@ -80,9 +81,8 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     {
         ArgumentNullException.ThrowIfNull(camera);
         if (stereoSetup) throw new NotSupportedException("ScriptableRenderContext.SetupCameraProperties: stereo setup is not supported, the engine has no stereo rendering");
-        var (view, projection, target, buffers) = camera.SetupValues();
-        var handle = camera.Handle;
-        lock (Pending) Pending.Add(() => WorldGraphics.RecordSetupCamera(handle, view, projection, target, buffers));
+        var setup = WorldGraphics.CaptureCameraSetup(camera, bindTargets: true);
+        lock (Pending) Pending.Add(setup);
     }
     /// <summary>Checks that the camera is not null. Culling already considers built world-space CanvasRenderer geometry.</summary>
     public static void EmitGeometryForCamera(Camera camera) => ArgumentNullException.ThrowIfNull(camera);
@@ -93,20 +93,27 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     public void DrawWireOverlay(Camera camera) => throw Unsupported("DrawWireOverlay");
 
     /// <summary>Whether an active, enabled script defines <c>OnRenderObject</c>, so the pipeline has callbacks to run.</summary>
-    public bool HasInvokeOnRenderObjectCallbacks() => RenderObjectScripts().Any();
+    public bool HasInvokeOnRenderObjectCallbacks()
+    {
+        var receivers = DisunityHost.RenderObjectReceivers;
+        for (var i = 0; i < receivers.Count; i++)
+            if (CanInvokeRenderObject(receivers[i])) return true;
+        return false;
+    }
 
     /// <summary>Calls <c>OnRenderObject</c> on each active, enabled script that defines it, at once and in no set order (the
     /// engine's choice: nothing draws in between). An exception a script throws is logged against it.</summary>
     public void InvokeOnRenderObjectCallback()
     {
-        foreach (var script in RenderObjectScripts().ToList()) Disunity.Hosting.ScriptMessages.Invoke(script, "OnRenderObject");
+        var receivers = DisunityHost.RenderObjectReceivers;
+        var eligible = new List<MonoBehaviour>();
+        for (var i = 0; i < receivers.Count; i++)
+            if (CanInvokeRenderObject(receivers[i])) eligible.Add(receivers[i]);
+        // Take eligibility before invoking: a receiver can change the roster while it runs.
+        foreach (var script in eligible) ScriptMessages.Invoke(script, DisunityHost.RenderObjectMessage);
     }
 
-    /// <summary>The scripts that define the message are picked by type first, so a script that cannot answer costs no read of its
-    /// enabled state and the world's other objects are not visited: a pipeline asks once for each camera it renders.</summary>
-    private static IEnumerable<MonoBehaviour> RenderObjectScripts() =>
-        Disunity.Hosting.DisunityHost.LiveScripts()
-            .Where(script => Disunity.Hosting.ScriptMessages.Defines(script.GetType(), "OnRenderObject") && script.isActiveAndEnabled);
+    private static bool CanInvokeRenderObject(MonoBehaviour script) => !script.Destroyed && script.isActiveAndEnabled;
 
     public void DrawRenderers(CullingResults cullingResults, ref DrawingSettings drawingSettings, ref FilteringSettings filteringSettings) =>
         throw Unsupported("DrawRenderers");

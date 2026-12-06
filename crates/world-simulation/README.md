@@ -12,6 +12,11 @@ Instantiation, reparenting and activation changes return world-local mutation ID
 
 `take_cleanup` transfers cleanup work to the caller. `finish_phase` retires queued storage. Script cleanup records retain their identities independently of retired storage. The existing `destroy_object` and `remove_component` convenience operations retire only their requested subtree or component; unrelated deferred entries remain occupied until the phase owner calls `finish_phase`. Exact queued object and component identities coalesce duplicate destruction requests until retirement, then become stale. The C ABI's object destruction uses deferred invalidation, and a successful world step completes storage retirement.
 
+A host can observe object storage retirement through `ObjectRetirements`.
+The world increments the stripe for the retired object's slot after removing it.
+Component-only retirement leaves object stripes unchanged.
+A host that destroys the whole world invalidates all stripes.
+
 `track_changes` turns on an opt-in change journal; it is off by default and costs one flag test per mutation while off. `drain_changes` returns the coalesced `WorldChanges` since the previous drain, in object handle order, and starts a new interval. It reports created objects, destroyed objects (when storage retires, which matches when a handle becomes stale), local transform changes, parent changes, name, tag, layer and active changes, and component additions, removals and changes by `ComponentKind`. An object created and destroyed within one interval reports nothing, repeated changes report once, and a destroyed object reports only its destruction. Changes made before `track_changes` are never reported.
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
@@ -223,3 +228,13 @@ For UI hit testing, a `CanvasRenderer` on an active rectangle under enabled canv
 The world keeps one global shader state (`global_shader_state`) and one list of offscreen work for each frame. A direct write (`set_global_property`, `set_global_keyword`) changes the state at once, so reads see it. A host replays the frame's work in order, so a draw would see only the last value of a global that a script changed between two records. The world therefore keeps the names written directly since the previous record. When any record is appended (`record_offscreen`, a readback or renderer list request, or a command), the world first appends an `OffscreenWork::SetGlobal` for each noted value and an `OffscreenWork::SetGlobalKeyword` for each noted keyword, holding the state's value at that point; several writes to one name between two records give one record with the last value. A name set as two kinds, such as a float and a vector, is two values. A record refused for any reason leaves the noted names for the next one. `take_offscreen` appends the names written after the last record in the same way, so every write of a take is a record, and it returns, with the work and the material copies, the global state the records replay from: the state as it was before the take's first write, which the world copies when that write happens (`None` when the take wrote nothing and the state itself is the start; `GraphicsSnapshot::global` holds whichever applies). A draw before the first write of a name in the take therefore reads what the previous take left, and a draw before a trailing write reads the value it was recorded with. A take with no record has nothing to order its writes with: it drops them and the next take starts from the state that holds them, and a new frame (`begin_frame`) drops the work nobody took and the copy with it. The managed engine sets the globals of an executed command buffer with these direct writes, so they outlive the buffer and the take that ran it. The one global the ABI records instead of writing is a texture set to a temporary render texture, which has no identity beyond its take (`disunity_offscreen_set_global_texture`); that `OffscreenWork::SetGlobal` is not folded into the state and is gone when the work is taken.
 
 One limit remains. A `clear_global_properties` removes values from the state, and the work list has no record that removes one, so a cleared name is not ordered: the world removes it from the take's starting copy as well, and a host reads its absence from the first record of the take on.
+
+### Native UI frame extraction
+
+`presentation::frame::extract_frame` reuses the world's canvas order cache for
+its default layout. Native edits mark affected canvas partitions; a warm frame
+with the same viewport and effective screen camera mask borrows the same UI
+snapshot. Detached UI and legacy graphics share extracted rows; legacy projection
+and glyph texture numbering still belong to each frame. Callers supplying
+`UiLayoutRules`, and graphics drawn through an authored camera, keep their own
+layout paths.

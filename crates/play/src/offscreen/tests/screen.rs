@@ -75,6 +75,7 @@ fn set_up(world: &mut World, camera: ComponentHandle, target: TargetRef) {
             projection: Mat4::IDENTITY.to_cols_array(),
             target,
             buffers: None,
+            bind_targets: true,
         },
     );
 }

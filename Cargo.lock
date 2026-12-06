@@ -5083,6 +5083,7 @@ dependencies = [
  "glam",
  "half",
  "naga",
+ "png",
  "pollster",
  "thiserror 2.0.21",
  "wgpu",

@@ -7,7 +7,8 @@ use super::{
 };
 use glam::Vec3;
 use worldrunner_render_plan::{
-    BillboardPolicy, SceneMeshLod, SceneRotation, SceneTransform, SceneVertex,
+    BillboardPolicy, MaterialHandle, MeshHandle, SceneMeshLod, SceneObject, SceneRotation,
+    SceneTransform, SceneVertex,
 };
 
 /// Micro-units in one whole unit, matching the scene domain's scale.
@@ -122,18 +123,33 @@ fn the_declared_stride_matches_the_bytes_actually_written() {
 #[test]
 fn instance_attributes_tile_the_declared_instance_stride() {
     let attributes = super::draw_instance_attributes();
-    assert_eq!(attributes.len(), 6, "model matrix, tint and foliage shape");
+    assert_eq!(
+        attributes.len(),
+        6,
+        "model matrix, tint, wind and receiver mask"
+    );
     for (slot, attribute) in attributes.iter().take(5).enumerate() {
         assert_eq!(attribute.offset, slot as u64 * 16);
     }
     assert_eq!(attributes[4].shader_location, 10);
-    let foliage = attributes[5];
-    assert_eq!(foliage.shader_location, 9);
-    assert_eq!(foliage.offset, 80);
+    let wind_and_mask = attributes[5];
+    assert_eq!(wind_and_mask.shader_location, 9);
+    assert_eq!(wind_and_mask.offset, 80);
+    assert_eq!(wind_and_mask.format, wgpu::VertexFormat::Uint32x4);
     assert_eq!(
-        foliage.offset + foliage.format.size() + 4,
+        wind_and_mask.offset + wind_and_mask.format.size(),
         super::DRAW_INSTANCE_STRIDE
     );
+    let mask = 0x8040_2010u32;
+    let object = SceneObject::new(
+        SceneTransform::IDENTITY,
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(0),
+    );
+    let packed = super::pack_object(object.with_light_layer_mask(mask));
+    assert_eq!(packed.len(), super::INSTANCE_BYTES);
+    assert_eq!(&packed[80..92], &[0; 12]);
+    assert_eq!(&packed[92..96], &mask.to_le_bytes());
 }
 
 #[test]

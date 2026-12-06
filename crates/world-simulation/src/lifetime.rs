@@ -18,22 +18,47 @@ pub(crate) struct Lifetime {
     pub components: BTreeSet<ComponentHandle>,
     /// How many objects the world has removed, ever.
     pub removed: u64,
-    destruction_epoch: Option<&'static AtomicU64>,
+    object_retirements: Option<&'static ObjectRetirements>,
 }
 
-impl Lifetime {
-    fn publish_retirement(&self) {
-        if let Some(epoch) = self.destruction_epoch {
-            epoch.fetch_add(1, Ordering::Release);
+const RETIREMENT_STRIPES: usize = 2048;
+
+/// Host-owned, stable counters for object slots that share a stripe.
+pub struct ObjectRetirements([AtomicU64; RETIREMENT_STRIPES]);
+
+impl ObjectRetirements {
+    pub const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; RETIREMENT_STRIPES])
+    }
+
+    fn stripe(&self, object: ObjectHandle) -> &AtomicU64 {
+        &self.0[object.0.slot as usize % RETIREMENT_STRIPES]
+    }
+
+    /// Invalidate cached answers when a host removes an entire world at once.
+    pub fn invalidate_all(&self) {
+        for stripe in &self.0 {
+            stripe.fetch_add(1, Ordering::Release);
         }
     }
 }
 
+impl Default for ObjectRetirements {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl World {
-    /// Adds this world's object and component retirements to a host-owned epoch.
-    /// Scheduling destruction does not change the epoch until storage is actually removed.
-    pub fn observe_destruction(&mut self, epoch: &'static AtomicU64) {
-        self.lifetime.destruction_epoch = Some(epoch);
+    /// Publishes object storage retirements to host-owned counters.
+    pub fn observe_object_retirements(&mut self, counters: &'static ObjectRetirements) {
+        self.lifetime.object_retirements = Some(counters);
+    }
+
+    pub fn object_retirement_stripe(&self, object: ObjectHandle) -> Option<&'static AtomicU64> {
+        self.lifetime
+            .object_retirements
+            .map(|counters| counters.stripe(object))
     }
 
     /// How many objects this world has removed since it was made. An object handle that was
@@ -98,6 +123,8 @@ impl World {
         if affects_canvas {
             self.note_drawables_changed();
         }
+        #[cfg(feature = "ui")]
+        self.ui_component_changed(handle, false);
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
         Ok(())
@@ -140,6 +167,10 @@ impl World {
             if !self.lifetime.components.contains(&script) {
                 self.queue_script_cleanup(script);
             }
+        }
+        #[cfg(feature = "ui")]
+        for &node in &nodes {
+            self.ui_node_changed(node, crate::ui::extraction_cache::LAYOUT);
         }
         self.lifetime.objects.extend(nodes);
         self.lifetime.components.extend(components);
@@ -209,7 +240,6 @@ impl World {
         if let Some(stored) = self.components.get(component.0) {
             self.physics_population.note_retired(&stored.desc);
             self.components.remove(component.0);
-            self.lifetime.publish_retirement();
         }
     }
 
@@ -238,7 +268,9 @@ impl World {
         self.relink_child(object, parent, None);
         self.objects.remove(object.0);
         self.lifetime.removed += 1;
-        self.lifetime.publish_retirement();
+        if let Some(stripe) = self.object_retirement_stripe(object) {
+            stripe.fetch_add(1, Ordering::Release);
+        }
     }
 
     /// Removes `root` and everything below it. Children are read only from live objects, and a

@@ -403,6 +403,7 @@ fn a_camera_that_names_a_missing_screen_unbinds_the_target_so_a_later_clear_is_r
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::CameraTarget,
             buffers: None,
+            bind_targets: true,
         },
     );
     clear_screen(&mut world, [0.0, 0.0, 1.0, 1.0]);

@@ -170,42 +170,30 @@ pub unsafe extern "C" fn disunity_presentation_prepare(
     mutate(world, |s| {
         use worldrunner_world_simulation::{
             presentation::{
-                camera_data::presented_render_shadows,
-                extraction::{append_ui_from, extract_world},
-                light_views::extract_lights,
-                mesh_objects::extract_mesh_objects,
+                extraction::append_ui_from,
+                frame::{PresentationFrame, extract_frame},
             },
-            ui::{append_graphics, contribution::extract_ui_layout_with_graphics},
+            ui::append_graphics,
         };
 
-        let mut plan =
-            extract_world(&s.native, [width, height]).map_err(crate::errors::AbiError::from)?;
-        let layout = s
-            .native
-            .ui_layout(
-                [width, height].into(),
-                &worldrunner_world_simulation::ui::UiLayoutRules::default(),
-            )
+        let PresentationFrame {
+            mut plan,
+            ui,
+            mesh_objects,
+            lights,
+            render_shadows,
+        } = extract_frame(&mut s.native, &s.fonts, [width, height])
             .map_err(crate::errors::AbiError::from)?;
-        let (ui, graphics) = extract_ui_layout_with_graphics(&s.native, &s.fonts, layout)
-            .map_err(crate::errors::AbiError::from)?;
-        let ui_presentation =
-            worldrunner_world_simulation::ui::presentation::UiPresentation::from_plan(&ui);
-        let mesh_objects =
-            extract_mesh_objects(&s.native).map_err(crate::errors::AbiError::from)?;
-        let lights = extract_lights(&s.native).map_err(crate::errors::AbiError::from)?;
-        let render_shadows =
-            presented_render_shadows(&s.native).map_err(crate::errors::AbiError::from)?;
         // Graphics go in first, so the engine's own text of the same sorting key draws over them.
-        append_graphics(&mut plan, graphics)
+        append_graphics(&mut plan, &ui.graphics)
             .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
         let next =
             next_glyph_texture(&plan.quads, next_texture).ok_or("texture identity exhausted")?;
-        append_ui_from(&mut plan, ui, next)
+        append_ui_from(&mut plan, &ui.plan, next)
             .map_err(|e| crate::errors::AbiError::from(e.to_string()))?;
         let header = presentation_header(&plan, mesh_objects.len(), [width, height])?;
         s.presentation = Some(plan);
-        s.ui_presentation = Some(ui_presentation);
+        s.ui_presentation = Some(ui.presentation.clone());
         s.mesh_objects = mesh_objects;
         s.lights = lights;
         s.render_shadows = render_shadows;

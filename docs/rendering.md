@@ -23,12 +23,59 @@ A `RenderScene` holds meshes, materials, textures, object placements, optional t
 - **Materials** are metallic-roughness, opaque or alpha-masked, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
 - **Meshes** can have several LOD levels with distance ceilings, and any level can be a camera-facing billboard card. Objects can be added, moved, hidden and removed every frame without re-uploading the scene.
 - **Terrain** is a rectangular heightfield with blended materials. Large terrains can stream adaptive material pages based on screen-space detail.
+- **Local lights** are point and spot sources with linear RGB radiance, finite range, and 32-bit receiver masks.
 - **Shadows** come from one directional light with one to four cascades, as fixed coverage boxes or camera-distance splits. Far cascades can refresh less often than the near one to save GPU time.
 - **Water** bodies are rectangles, basin heightfields or authored meshes, with refraction, absorption, animated or texture-driven normals and flow, and environment reflections.
 - **Sky** can be a procedural gradient with a sun disc, or an equirectangular dome texture, plus textured discs and meshes for moons and planets. Height fog applies to geometry, sky and water.
 - **Image-based lighting** prefilters an environment cube map and a BRDF lookup table on the GPU for reflections.
 
 Contracts: [scene materials and water](../dev-docs/rendering/scene-materials.md), [terrain material pages](../dev-docs/rendering/terrain-pages.md), [atmosphere and fog](../dev-docs/rendering/atmosphere.md), and the [render-scene README](../crates/render-scene/README.md) for LOD, instance editing and shadows.
+
+### Local lights
+
+A lit `RenderScene` accepts up to 256 point and spot lights. Positions and ranges
+are authored in millimetres, and lighting is evaluated in metres. Local lights
+use the stock forward diffuse and GGX specular BRDF for opaque and alpha-masked
+meshes, including cards, skinned meshes and terrain. Each light scales its own
+specular lobe. Water, native 2D draws and custom shader programs do not receive
+these lights. Local lights cast no shadows. Foliage back-scattering and
+thin-surface transmission still use only the sun. Stock 3D materials are opaque
+or masked. The transparent slot schedules draws such as water and custom passes;
+there is no stock lit blended mesh path.
+
+Light and receiver positions use absolute `f32` metres. Each authored light
+position component must lie within ±8,000,000 mm (8 km), where adjacent `f32`
+values are at most 0.489 mm apart. A receiver within the maximum 1 km light
+range can be up to 9 km from the origin on each axis, where spacing reaches
+0.977 mm. These are coordinate spacing limits; transforms and interpolation
+also contribute error. Use coordinates close to the origin for sub-millimetre
+lighting detail.
+
+A mesh receives a light only when their 32-bit masks intersect. Meshes default
+to all bits, and terrain always receives all layers. A zero light mask or zero
+intensity disables the light. Zero sun and ambient irradiance are valid; use a
+black sky and no nonblack environment illumination for local lighting alone.
+
+Distance attenuation is `max(1 - (d / range)^4, 0)^2 * max(d, 0.0001)^(-decay)`.
+Spots also multiply by a cone weight that is 1 inside the inner half-angle and
+0 at and beyond the outer half-angle. Between them, the shader linearly blends
+in unit-vector chord distance (`2 * sin(angle / 2)`) and raises the result to
+the authored angular exponent. At the light's exact position the surface
+contribution is zero because the incoming direction is undefined.
+
+Before the stock mesh, card and terrain forward paths store scene colour, they
+cap the largest absolute RGB component at 65,504, the largest finite
+`Rgba16Float` channel value. The limit applies to the combined colour,
+including sun and local lights, after fog and any shader-side exposure. The
+shader scales all three channels by the same factor to preserve their ratios.
+Alpha is unchanged.
+
+The CPU bins light range bounds on each world axis into 32 slabs. A fragment
+intersects the three candidate bitsets for its world position, then checks
+mask, exact range and cone before evaluating the BRDF. The grid does not
+change as objects, skinning and the camera move. No intersecting light is
+silently dropped. If all 256 ranges overlap or slabs are very coarse, a
+fragment can still check all of them.
 
 ## Frame profiles and post-processing
 

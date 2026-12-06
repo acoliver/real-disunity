@@ -68,6 +68,12 @@ pub(crate) fn groups_by_object<'a>(
 ) -> BTreeMap<ObjectHandle, CanvasGroup> {
     #[cfg(test)]
     super::extraction_tests::count(super::extraction_tests::Work::Groups, None);
+    collect_groups(components)
+}
+
+pub(super) fn collect_groups<'a>(
+    components: impl IntoIterator<Item = &'a crate::ComponentSnapshot>,
+) -> BTreeMap<ObjectHandle, CanvasGroup> {
     components
         .into_iter()
         .filter_map(|c| match c.desc {

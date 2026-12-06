@@ -73,7 +73,7 @@ struct InstanceInput {
     @location(5) model_column_2: vec4<f32>,
     @location(6) model_column_3: vec4<f32>,
     @location(10) tint: vec4<f32>,
-    @location(9) foliage_shape: vec3<f32>,
+    @location(9) foliage_and_light_mask: vec4<u32>,
 }
 
 // Draw the authored geometry unturned. Crossed quads land here too: they earn
@@ -136,7 +136,7 @@ struct VertexOutput {
     @location(2) texcoord: vec2<f32>,
     @location(3) tint: vec4<f32>,
     @location(4) ambient_occlusion: f32,
-    @location(5) @interpolate(flat) coverage: u32,
+    @location(5) @interpolate(flat) coverage_and_mask: vec2<u32>,
     @location(6) world_tangent: vec4<f32>,
     @location(7) ground_fold: vec4<f32>,
     @location(8) @interpolate(flat) atlas_eye: vec4<f32>,
@@ -201,7 +201,7 @@ fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutpu
     out.texcoord = vertex.texcoord;
     out.tint = vec4<f32>(1.0);
     out.ambient_occlusion = 1.0;
-    out.coverage = vertex.lod_billboard_mode & 0xfffffffcu;
+    out.coverage_and_mask = vec2<u32>(vertex.lod_billboard_mode & 0xfffffffcu, instance.foliage_and_light_mask.w);
     return out;
 }
 
@@ -437,9 +437,9 @@ fn scene_contact_surface(surface: vec2<f32>, weight: f32) -> vec2<f32> {
 }
 
 fn scene_geometry_covered(input: VertexOutput) -> bool {
-    let coverage = 1.0 - f32((input.coverage & 0x7fffffffu) >> 2u) / 1000000.0;
+    let coverage = 1.0 - f32((input.coverage_and_mask.x & 0x7fffffffu) >> 2u) / 1000000.0;
     let covered = scene_card_covered(input.clip_position.xy, coverage);
-    if (input.coverage & 0x80000000u) != 0u { return !covered && scene_fade_covered(input.clip_position.xy, input.atlas_rotation.z); }
+    if (input.coverage_and_mask.x & 0x80000000u) != 0u { return !covered && scene_fade_covered(input.clip_position.xy, input.atlas_rotation.z); }
     return covered && scene_fade_covered(input.clip_position.xy, input.atlas_rotation.z);
 }
 

@@ -1,8 +1,9 @@
-use super::contribution::{UiRenderPlan, extract_ui_layout_with_graphics};
+use super::contribution::{UiRenderPlan, extract_ui_layout_in};
 use super::presentation::UiPresentation;
 use super::*;
 use crate::graphics::{MaterialEdit, ShaderSource, WorldShader};
 use crate::presentation::Camera;
+use crate::presentation::extraction::ScreenCamera;
 use crate::presentation::extraction::{WorldRenderPlan, append_ui_from, extract_world};
 use crate::{
     ComponentDesc, ComponentHandle, ObjectDesc, ObjectHandle, ParentSpace, World, WorldSettings,
@@ -12,8 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-#[path = "../../tests/ui_font/mod.rs"]
-mod ui_font;
+use crate::ui_font;
 
 const SIZE: [u32; 2] = [640, 480];
 
@@ -45,24 +45,29 @@ fn full(
     size: [u32; 2],
 ) -> Result<(UiRenderPlan, Vec<UiGraphic>), WorldError> {
     let layout = world.ui_layout(size.into(), &UiLayoutRules::default())?;
-    extract_ui_layout_with_graphics(world, fonts, layout)
+    extract_ui_layout_in(&ScreenCamera::new(world), fonts, layout)
 }
-
-type Snapshot = (UiPresentation, UiRenderPlan, Vec<UiGraphic>);
 
 fn prepare(
     world: &mut World,
     fonts: &FontBook,
     size: [u32; 2],
-) -> Result<Arc<Snapshot>, WorldError> {
-    let (plan, legacy) = full(world, fonts, size)?;
-    Ok(Arc::new((UiPresentation::from_plan(&plan), plan, legacy)))
+) -> Result<Arc<PreparedUi>, WorldError> {
+    world.with_ui_orders(|world, orders| {
+        let screen = ScreenCamera::new(world);
+        orders.prepare(
+            world,
+            fonts,
+            size,
+            screen.selected()?.map(|selected| selected.camera),
+        )
+    })
 }
 
 fn legacy(
     mut frame: WorldRenderPlan,
-    plan: UiRenderPlan,
-    graphics: Vec<UiGraphic>,
+    plan: &UiRenderPlan,
+    graphics: &[UiGraphic],
 ) -> WorldRenderPlan {
     append_graphics(&mut frame, graphics).unwrap();
     append_ui_from(&mut frame, plan, 100).unwrap();
@@ -74,11 +79,11 @@ fn equal(f: &mut Fixture, size: [u32; 2]) {
     let expected = full(&f.world, &f.fonts, size);
     match (actual, expected) {
         (Ok(actual), Ok((plan, graphics))) => {
-            assert_eq!(actual.0, UiPresentation::from_plan(&plan));
+            assert_eq!(*actual.presentation, UiPresentation::from_plan(&plan));
             let frame = extract_world(&f.world, size).unwrap();
             assert_eq!(
-                legacy(frame.clone(), actual.1.clone(), actual.2.clone()),
-                legacy(frame, plan, graphics)
+                legacy(frame.clone(), &actual.plan, &actual.graphics),
+                legacy(frame, &plan, &graphics)
             );
         }
         (Err(actual), Err(expected)) => assert_eq!(actual.to_string(), expected.to_string()),
@@ -191,7 +196,7 @@ fn fixture() -> Fixture {
         .unwrap();
     let roots = [Some(outer), None, None].map(|parent| object(&mut world, parent).0);
     let mut canvases: Vec<_> = roots.map(|root| canvas(&mut world, root)).into();
-    let branches = [(); 2].map(|_| object(&mut world, Some(roots[0])).0);
+    let branches = [(); 2].map(|()| object(&mut world, Some(roots[0])).0);
     canvases.push(canvas(&mut world, branches[1]));
     let (leaf, rect) = object(&mut world, Some(branches[0]));
     let group = world
@@ -231,9 +236,9 @@ fn retained_outputs_match_full_walk_after_edits() {
     let mut f = fixture();
     equal(&mut f, SIZE);
     let initial = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
-    assert!(!initial.0.coverage.is_empty());
-    assert!(!initial.2[0].quads.is_empty());
-    assert!(initial.2.iter().any(|g| !g.triangles.is_empty()));
+    assert!(!initial.presentation.coverage.is_empty());
+    assert!(!initial.graphics[0].quads.is_empty());
+    assert!(initial.graphics.iter().any(|g| !g.triangles.is_empty()));
     for parent in [f.branches[1], f.roots[1], f.branches[0]] {
         f.world
             .set_parent(f.leaf, Some(parent), ParentSpace::KeepLocal)
@@ -291,28 +296,7 @@ fn retained_outputs_match_full_walk_after_edits() {
     equal(&mut f, SIZE);
     resize(&mut f.world, f.rect, 62.);
     equal(&mut f, SIZE);
-    let original = f.renderers[0];
-    f.world
-        .set_component(
-            original,
-            ComponentDesc::CanvasRenderer(CanvasRenderer {
-                color: [0.1, 0.2, 0.3, 0.4],
-                clip_rect: None,
-                ..renderer(mesh(true))
-            }),
-        )
-        .unwrap();
-    equal(&mut f, SIZE);
-    f.world.destroy_component(original).unwrap();
-    equal(&mut f, SIZE);
-    let extra = f
-        .world
-        .add_component(f.leaf, ComponentDesc::CanvasRenderer(renderer(mesh(false))))
-        .unwrap();
-    f.renderers.push(extra);
-    equal(&mut f, SIZE);
-    f.world.remove_component(original).unwrap();
-    equal(&mut f, SIZE);
+    let extra = edit_renderers(&mut f);
     publication_and_material(&mut f, extra);
     equal(&mut f, [800, 600]);
     equal(&mut f, [0, 480]);
@@ -330,6 +314,32 @@ fn retained_outputs_match_full_walk_after_edits() {
         .set_parent(f.leaf, Some(f.roots[0]), ParentSpace::KeepLocal)
         .unwrap();
     equal(&mut f, SIZE);
+}
+
+fn edit_renderers(f: &mut Fixture) -> ComponentHandle {
+    let original = f.renderers[0];
+    f.world
+        .set_component(
+            original,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                color: [0.1, 0.2, 0.3, 0.4],
+                clip_rect: None,
+                ..renderer(mesh(true))
+            }),
+        )
+        .unwrap();
+    equal(f, SIZE);
+    f.world.destroy_component(original).unwrap();
+    equal(f, SIZE);
+    let extra = f
+        .world
+        .add_component(f.leaf, ComponentDesc::CanvasRenderer(renderer(mesh(false))))
+        .unwrap();
+    f.renderers.push(extra);
+    equal(f, SIZE);
+    f.world.remove_component(original).unwrap();
+    equal(f, SIZE);
+    extra
 }
 
 fn publication_and_material(f: &mut Fixture, extra: ComponentHandle) {
@@ -494,7 +504,7 @@ fn measure(name: &str, mut sample: impl FnMut(usize) -> f64) {
     println!(
         "{name}: n={} median={:.2} us p95={:.2} us",
         times.len(),
-        (times[499] + times[500]) / 2.,
+        f64::midpoint(times[499], times[500]),
         times[949]
     );
 }
@@ -516,14 +526,22 @@ fn extraction_timing() {
                 resize(&mut world, changed, if i % 2 == 0 { 75. } else { 76. });
             }
             let start = Instant::now();
-            std::hint::black_box(prepare(&mut world, &fonts, SIZE).unwrap());
+            std::hint::black_box(
+                world
+                    .with_ui_orders(|world, orders| orders.prepare(world, &fonts, SIZE, None))
+                    .unwrap(),
+            );
             start.elapsed().as_secs_f64() * 1e6
         });
     }
     let snapshot = prepare(&mut world, &fonts, SIZE).unwrap();
     measure("owned output copy", |_| {
         let start = Instant::now();
-        std::hint::black_box((*snapshot).clone());
+        std::hint::black_box((
+            (*snapshot.presentation).clone(),
+            snapshot.plan.clone(),
+            snapshot.graphics.clone(),
+        ));
         start.elapsed().as_secs_f64() * 1e6
     });
 }

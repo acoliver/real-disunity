@@ -1,0 +1,225 @@
+use std::sync::Arc;
+
+use super::{PresentationFrame, extract_frame};
+use crate::graphics::{CameraBuffers, RenderTextureId, WorldRenderTexture, WorldSampler};
+use crate::presentation::camera_data::UniversalAdditionalCameraData;
+use crate::presentation::{Camera, CameraClear, Sprite, SpritePlacement, SpriteRenderer};
+use crate::ui::{
+    Canvas, CanvasMode, CanvasRenderer, FontBook, FontId, RectTransform, TextRun, UiExtraUv,
+    UiGeometry, UiLimits, UiVertex,
+};
+use crate::{
+    ComponentDesc, ComponentHandle, MeshFilter, MeshRenderer, ObjectDesc, ObjectHandle, World,
+    WorldSettings,
+};
+
+use crate::ui_font;
+
+fn camera(world: &mut World, active: bool, settings: Camera) -> (ObjectHandle, ComponentHandle) {
+    let object = world
+        .create_object(ObjectDesc {
+            active,
+            ..Default::default()
+        })
+        .unwrap();
+    let handle = world
+        .add_component(object, ComponentDesc::Camera(settings))
+        .unwrap();
+    (object, handle)
+}
+
+fn target(world: &mut World) -> RenderTextureId {
+    world
+        .create_render_texture(WorldRenderTexture {
+            width: 8,
+            height: 8,
+            format: 8,
+            depth_bits: 0,
+            depth_stencil_format: 0,
+            mip_count: 1,
+            srgb: false,
+            dimension: 2,
+            volume_depth: 1,
+            auto_generate_mips: false,
+            sampler: WorldSampler::default(),
+            generation: 0,
+        })
+        .unwrap()
+}
+
+fn content(world: &mut World, layer: u8, font: FontId) -> ObjectHandle {
+    let object = world
+        .create_object(ObjectDesc {
+            layer,
+            ..Default::default()
+        })
+        .unwrap();
+    let sprite = Sprite {
+        identity: 0,
+        texture: u64::from(layer),
+        rect: [0., 0., 1., 1.],
+        pivot: [0.5, 0.5],
+        pixels_per_unit: 1.,
+        texture_size: [1, 1],
+        placement: SpritePlacement::FullRect,
+    }
+    .register()
+    .unwrap();
+    let geometry = UiGeometry::new(
+        [[0., 0., 0.], [0., 1., 0.], [1., 0., 0.]]
+            .map(|position| UiVertex {
+                position,
+                normal: [0.; 3],
+                uv: [0.; 2],
+                color: [1.; 4],
+                extra_uv: UiExtraUv::default(),
+            })
+            .to_vec(),
+        vec![0, 1, 2],
+    )
+    .unwrap();
+    for desc in [
+        ComponentDesc::Sprite(SpriteRenderer {
+            sprite: Some(sprite),
+            ..Default::default()
+        }),
+        ComponentDesc::MeshFilter(MeshFilter {
+            mesh: 1,
+            drawn_mesh: u64::from(layer),
+        }),
+        ComponentDesc::MeshRenderer(MeshRenderer::default()),
+        ComponentDesc::RectTransform(RectTransform::default()),
+        ComponentDesc::Canvas(Canvas {
+            mode: CanvasMode::WorldSpace,
+            ..Default::default()
+        }),
+        ComponentDesc::Text(TextRun {
+            text: "A".into(),
+            ..TextRun::new(font)
+        }),
+        ComponentDesc::CanvasRenderer(CanvasRenderer {
+            geometry: Some(Arc::new(geometry)),
+            ..Default::default()
+        }),
+    ] {
+        world.add_component(object, desc).unwrap();
+    }
+    object
+}
+
+fn assert_frame(
+    frame: &PresentationFrame,
+    object: ObjectHandle,
+    layer: u8,
+    clear: [f64; 4],
+    shadows: Option<bool>,
+) {
+    assert!(frame.plan.camera.is_some());
+    assert_eq!(frame.plan.clear.map(f64::to_bits), clear.map(f64::to_bits));
+    assert_eq!(frame.render_shadows, shadows);
+    assert!(
+        matches!(frame.plan.quads.as_slice(), [quad] if quad.texture == Some(u64::from(layer)))
+    );
+    assert!(matches!(frame.mesh_objects.as_slice(), [mesh] if mesh.object == object));
+    assert!(
+        matches!(frame.ui.plan.texts.as_slice(), [text] if text.object == object && !text.quads.is_empty())
+    );
+    assert!(
+        matches!(frame.ui.plan.graphics.as_slice(), [graphic] if graphic.graphic.object == object)
+    );
+    assert!(matches!(frame.ui.graphics.as_slice(), [graphic] if graphic.object == object));
+}
+
+#[test]
+fn presentation_consumers_share_one_screen_camera_scan_per_frame() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(ui_font::font()).unwrap();
+    let first_content = content(&mut world, 1, font);
+    let second_content = content(&mut world, 2, font);
+    let first = Camera {
+        depth: 6,
+        culling_mask: 1 << 1,
+        background: [0.25, 0., 0., 1.],
+        ..Default::default()
+    };
+    let second = Camera {
+        culling_mask: 1 << 2,
+        background: [0., 0.5, 0., 1.],
+        ..first
+    };
+    let challenger = Camera { depth: 9, ..second };
+    let target = target(&mut world);
+    camera(&mut world, true, Camera { depth: 5, ..second });
+    camera(
+        &mut world,
+        true,
+        Camera {
+            enabled: false,
+            ..challenger
+        },
+    );
+    camera(&mut world, false, challenger);
+    camera(
+        &mut world,
+        true,
+        Camera {
+            target_texture: Some(target),
+            ..challenger
+        },
+    );
+    camera(
+        &mut world,
+        true,
+        Camera {
+            target_display: 1,
+            ..challenger
+        },
+    );
+    let (_, buffers) = camera(&mut world, true, challenger);
+    world
+        .set_camera_buffers(buffers, Some(CameraBuffers::new(&[target], None).unwrap()))
+        .unwrap();
+    for clear in [CameraClear::DepthOnly, CameraClear::Nothing] {
+        camera(
+            &mut world,
+            true,
+            Camera {
+                clear,
+                ..challenger
+            },
+        );
+    }
+    let (winner, handle) = camera(&mut world, true, first);
+    camera(
+        &mut world,
+        true,
+        Camera {
+            clear: CameraClear::Skybox,
+            ..second
+        },
+    );
+    let mut data = UniversalAdditionalCameraData::default();
+    data.set(5, 0).unwrap();
+    world
+        .add_component(winner, ComponentDesc::UniversalAdditionalCameraData(data))
+        .unwrap();
+
+    let scans = &crate::presentation::extraction::CAMERA_SCANS;
+    scans.set(0);
+    let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
+    assert_frame(&frame, first_content, 1, [0.25, 0., 0., 1.], Some(false));
+    let first_scans = scans.get();
+    world
+        .set_component(
+            handle,
+            ComponentDesc::Camera(Camera {
+                enabled: false,
+                ..first
+            }),
+        )
+        .unwrap();
+    let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
+    assert_frame(&frame, second_content, 2, [0., 0.5, 0., 1.], None);
+    assert_eq!((first_scans, scans.get() - first_scans), (1, 1));
+}

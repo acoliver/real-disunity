@@ -116,12 +116,16 @@ impl World {
         };
         slot.desc = desc;
         let (owner, kind) = (slot.object, slot.desc.kind());
+        #[cfg(feature = "ui")]
+        self.ui_component_changed(handle, false);
         if kind == ComponentKind::Transform {
             self.spatial_touch(owner);
         }
     }
 
     fn unwind_added_component(&mut self, handle: ComponentHandle) {
+        #[cfg(feature = "ui")]
+        self.ui_component_changed(handle, true);
         let Some(component) = self.components.get(handle.0) else {
             return;
         };
@@ -150,6 +154,11 @@ impl World {
         handle: ComponentHandle,
         previous: ComponentDesc,
     ) {
+        #[cfg(feature = "ui")]
+        if !matches!(&previous, ComponentDesc::Transform(old) if self.components.get(handle.0).is_some_and(|c| matches!(c.desc, ComponentDesc::Transform(new) if new == *old)))
+        {
+            self.ui_component_changed(handle, false);
+        }
         if (self.journal.enabled() || self.spatial.is_some())
             && let Some(component) = self.components.get(handle.0)
         {
@@ -167,6 +176,8 @@ impl World {
     }
 
     pub(crate) fn note_component_added(&mut self, handle: ComponentHandle) {
+        #[cfg(feature = "ui")]
+        self.ui_component_changed(handle, true);
         self.note_component_presence(handle, ComponentChange::Added);
         if let Some(staging) = &mut self.staging {
             staging.undo.push(Undo::Added(handle));
@@ -174,6 +185,8 @@ impl World {
     }
 
     pub(crate) fn note_component_removed(&mut self, handle: ComponentHandle) {
+        #[cfg(feature = "ui")]
+        self.ui_component_changed(handle, true);
         self.note_component_presence(handle, ComponentChange::Removed);
     }
 

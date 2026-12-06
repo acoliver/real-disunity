@@ -148,6 +148,8 @@ impl World {
             }
         }
         material.generation += 1;
+        #[cfg(feature = "ui")]
+        self.ui_material_changed(id);
         Ok(())
     }
 
@@ -226,6 +228,8 @@ impl World {
             .map(drop)
             .ok_or(WorldError::Graphics(GraphicsError::StaleMaterial))?;
         self.clear_active_pass_of(id);
+        #[cfg(feature = "ui")]
+        self.ui_material_changed(id);
         Ok(())
     }
 

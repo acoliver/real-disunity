@@ -109,6 +109,7 @@ pub struct World {
     pub(crate) graphics: crate::graphics::GraphicsState,
     #[cfg(feature = "ui")]
     pub(crate) ui_canvas_orders: crate::ui::CanvasOrders,
+    pub(crate) shadow_mesh_bounds: std::collections::BTreeMap<u64, crate::shadows::LocalBounds>,
 }
 
 impl World {
@@ -124,6 +125,7 @@ impl World {
             physics_population: crate::physics2d::population::Population::default(),
             identity: next_world()?,
             lifetime: crate::lifetime::Lifetime::default(),
+            shadow_mesh_bounds: std::collections::BTreeMap::new(),
             lifecycle: crate::lifecycle::Lifecycle::default(),
             objects: Arena::new(settings.max_objects, LimitKind::Objects),
             components: Arena::new(settings.max_components, LimitKind::Components),
@@ -132,7 +134,7 @@ impl World {
             staging: None,
             graphics: crate::graphics::GraphicsState::new(),
             #[cfg(feature = "ui")]
-            ui_canvas_orders: crate::ui::CanvasOrders::new(),
+            ui_canvas_orders: crate::ui::CanvasOrders::default(),
         })
     }
 
@@ -215,6 +217,8 @@ impl World {
             .get_mut(handle.0)
             .expect("validated object")
             .layer = layer;
+        #[cfg(feature = "ui")]
+        self.ui_node_changed(handle, crate::ui::extraction_cache::LAYOUT);
         self.note_drawables_changed();
         self.record_change(Change::Properties(handle));
         Ok(())
@@ -458,9 +462,10 @@ impl World {
     /// the world instead of copied. A frame reads every component several times; this keeps
     /// that from copying the whole world each time.
     pub fn published_components(&self) -> impl Iterator<Item = &ComponentSnapshot> + '_ {
+        let has_unpublished = self.lifecycle.unpublished.has_objects();
         self.components
             .iter(self.identity)
             .map(|(_, value)| value)
-            .filter(|value| !self.is_unpublished(value.object))
+            .filter(move |value| !has_unpublished || !self.is_unpublished(value.object))
     }
 }

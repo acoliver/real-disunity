@@ -34,6 +34,7 @@ pollster.workspace = true
 # Only for tests: naga is the shader front end wgpu itself uses, so validating
 # the WGSL here fails a build rather than a frame on a machine with a GPU.
 [dev-dependencies]
+png = "0.18.1"
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-render-scene = { path = ".", features = ["test-support"] }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }

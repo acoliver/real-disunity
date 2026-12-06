@@ -1,29 +1,38 @@
 //! Painter order and depth for component-based UI hit testing.
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
-use std::collections::BTreeMap;
 
-pub(crate) type CanvasOrders = BTreeMap<ObjectHandle, BTreeMap<ObjectHandle, i32>>;
 type CanvasDrawKey = (i32, i32, Vec<ObjectHandle>);
 
 impl World {
     /// Zero-based painter rank of the active root canvas, or -1 outside the draw order.
     /// Nested canvases share the root rank; renderer depth orders graphics within it.
-    pub fn canvas_render_order(&self, handle: ComponentHandle) -> Result<i32, WorldError> {
-        self.uncached_canvas_render_order(handle)
+    pub fn canvas_render_order(&mut self, handle: ComponentHandle) -> Result<i32, WorldError> {
+        let Some(root) = self.canvas_rank_root(handle)? else {
+            return Ok(-1);
+        };
+        self.with_ui_orders(|world, orders| orders.rank(world, root))
     }
 
-    pub(super) fn uncached_canvas_render_order(
+    fn canvas_rank_root(
         &self,
         handle: ComponentHandle,
-    ) -> Result<i32, WorldError> {
+    ) -> Result<Option<ObjectHandle>, WorldError> {
         let component = self.component(handle)?;
         let ComponentDesc::Canvas(canvas) = component.desc else {
             return Err(super::UiError::InvalidCanvas.into());
         };
         if !canvas.enabled || !self.active_in_hierarchy(component.object)? {
-            return Ok(-1);
+            return Ok(None);
         }
-        let Some((root, _)) = self.depth_canvases(component.object)? else {
+        Ok(self.depth_canvases(component.object)?.map(|(root, _)| root))
+    }
+
+    #[cfg(test)]
+    pub(super) fn uncached_canvas_render_order(
+        &self,
+        handle: ComponentHandle,
+    ) -> Result<i32, WorldError> {
+        let Some(root) = self.canvas_rank_root(handle)? else {
             return Ok(-1);
         };
         let Some(key) = self.root_canvas_draw_key(root)? else {
@@ -44,7 +53,7 @@ impl World {
         Ok(rank)
     }
 
-    fn root_canvas_draw_key(
+    pub(super) fn root_canvas_draw_key(
         &self,
         object: ObjectHandle,
     ) -> Result<Option<CanvasDrawKey>, WorldError> {
@@ -84,16 +93,7 @@ impl World {
         let Some((root, nearest)) = self.depth_canvases(object)? else {
             return Ok((-1, -1));
         };
-        if let Some(order) = self.ui_canvas_orders.get(&root) {
-            return Ok((order[&object], order[&object] - order[&nearest]));
-        }
-        #[cfg(test)]
-        super::extraction_tests::count(super::extraction_tests::Work::Topology, Some(root));
-        let order: BTreeMap<_, _> = self.subtree(root)?.into_iter().zip(0..).collect();
-        let absolute = order[&object];
-        let relative = absolute - order[&nearest];
-        self.ui_canvas_orders.insert(root, order);
-        Ok((absolute, relative))
+        self.with_ui_orders(|world, orders| orders.depths(world, root, nearest, object))
     }
 
     #[cfg(test)]

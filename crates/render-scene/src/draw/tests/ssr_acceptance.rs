@@ -674,79 +674,10 @@ mod environment_intensity;
 #[path = "fog_policy_tests.rs"]
 mod fog_policy_tests;
 
+#[path = "ssr_blend.rs"]
+mod blend;
+
 #[test]
 fn scene_blend_alpha_one_covers_water_reflections() {
-    use worldrunner_render_plan::{SceneBlend, SceneBlendKind};
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let make_scene = |pane: bool, enabled: bool| {
-        let base = source(true, false);
-        let mut meshes = base.geometry().meshes().to_vec();
-        let mut objects = base.geometry().objects().to_vec();
-        let mut materials = base.resources().materials().to_vec();
-        if pane {
-            meshes.push(quad());
-            materials.push(
-                SceneMaterial::new(SceneMaterialParts {
-                    albedo: TextureHandle::from_raw(0),
-                    normal: None,
-                    roughness_metallic: None,
-                    ambient_occlusion: None,
-                    self_illumination: None,
-                    roughness_micro: 800_000,
-                    metalness_micro: 0,
-                    alpha_mode: SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
-                    double_sided: true,
-                })
-                .unwrap(),
-            );
-            objects.push(SceneObject::new(
-                SceneTransform::from_uniform_scale([0, -300, 700], 4_000_000),
-                MeshHandle::from_raw(1),
-                MaterialHandle::from_raw(1),
-            ));
-        }
-        RenderScene::new(SceneParts {
-            resources: SceneResources::new(base.resources().textures().to_vec(), materials)
-                .unwrap(),
-            geometry: SceneGeometry::new(meshes, objects).unwrap(),
-            terrain: None,
-            effects: Some(
-                base.effects()
-                    .unwrap()
-                    .clone()
-                    .with_ssr(SceneSsr {
-                        enabled,
-                        ..request()
-                    })
-                    .unwrap(),
-            ),
-        })
-        .unwrap()
-    };
-    // Retain SSR in both frames and compare a real hit against a scene with no hit. A pane at
-    // opacity one removes the water entirely, even when the trace has valid water reflections.
-    let bare = make_scene(false, true);
-    let covered = make_scene(true, true);
-    let render_r = |source: &RenderScene| {
-        let frame = render(&context, source, 1);
-        channel(&context, frame.targets().texture(), 0, 0)
-    };
-    let bare = render_r(&bare);
-    let covered = render_r(&covered);
-    let mut inside = 0;
-    for y in 12..20 {
-        for x in 12..20 {
-            let i = y * 32 + x;
-            if (covered[i] - covered[16 * 32 + 16]).abs() < 0.002
-                && (bare[i] - covered[i]).abs() > 0.02
-            {
-                inside += 1;
-            }
-        }
-    }
-    assert!(
-        inside > 30,
-        "water showed through the opaque pane on {inside} covered pixels"
-    );
+    blend::check_blended_reflections();
 }

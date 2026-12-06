@@ -32,8 +32,18 @@ fn encode_linear(
     renderer: &mut FrameRenderer,
     pipelines: &ScenePipelines,
 ) {
-    let view = view(overhead_pose(), TARGET);
     let mut gpu = upload_scene(context.device(), context.submission(), scene, pipelines).unwrap();
+    encode_retained(context, scene, renderer, pipelines, &mut gpu);
+}
+
+fn encode_retained(
+    context: &GpuContext,
+    scene: &RenderScene,
+    renderer: &mut FrameRenderer,
+    pipelines: &ScenePipelines,
+    gpu: &mut crate::draw::SceneGpu,
+) {
+    let view = view(overhead_pose(), TARGET);
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),
         renderer.targets().scene().texture(),
@@ -50,10 +60,7 @@ fn encode_linear(
         .encode_scene(
             context.device(),
             &mut encoder,
-            PrefixScene {
-                gpu: &mut gpu,
-                pipelines,
-            },
+            PrefixScene { gpu, pipelines },
             ColorDepth {
                 color: &color,
                 depth: &depth,
@@ -65,7 +72,7 @@ fn encode_linear(
     encoder.finish().submit().unwrap();
 }
 
-fn read_center(context: &GpuContext, texture: &wgpu::Texture) -> [f32; 4] {
+pub(super) fn read_center(context: &GpuContext, texture: &wgpu::Texture) -> [f32; 4] {
     read_linear(context, texture)[(TARGET * TARGET / 2 + TARGET / 2) as usize]
 }
 
@@ -190,8 +197,8 @@ fn additive_fog_attenuates_light_without_adding_fog_colour_per_layer() {
 
 #[test]
 fn skinned_blend_renders_alongside_a_velocity_pipeline() {
-    use crate::draw::tests::skinning::{ribbon, skeleton};
-    use worldrunner_render_plan::{SceneSkinPose, SkinPoseHandle};
+    use crate::draw::tests::skinning::{ribbon, shifted, skeleton};
+    use worldrunner_render_plan::{SceneAffineMatrix, SceneSkinPose, SkinPoseHandle};
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let base = fixture(
@@ -204,13 +211,14 @@ fn skinned_blend_renders_alongside_a_velocity_pipeline() {
         MaterialHandle::from_raw(1),
     )
     .with_skin_pose(SkinPoseHandle::from_raw(0));
+    let posed = vec![SceneAffineMatrix::IDENTITY, shifted(400)];
     let scene = RenderScene::new(SceneParts {
         resources: base.resources().clone(),
         geometry: SceneGeometry::new_with_skinning_resources(
             vec![quad(), ribbon()],
             vec![base.geometry().objects()[0], blend],
             vec![skeleton(2)],
-            vec![SceneSkinPose::rest_pose(2).unwrap()],
+            vec![SceneSkinPose::new(posed.clone(), posed).unwrap()],
         )
         .unwrap(),
         terrain: None,
@@ -223,8 +231,26 @@ fn skinned_blend_renders_alongside_a_velocity_pipeline() {
         ),
     })
     .unwrap();
+    let opaque = RenderScene::new(SceneParts {
+        resources: scene.resources().clone(),
+        geometry: SceneGeometry::new(vec![quad()], vec![scene.geometry().objects()[0]]).unwrap(),
+        terrain: None,
+        effects: scene.effects().cloned(),
+    })
+    .unwrap();
+    let a = moving_opaque_velocity(&context, &scene, true);
+    let b = moving_opaque_velocity(&context, &opaque, false);
+    assert!(b.iter().any(|v| v[0].abs() > 0.01));
+    assert_eq!(a, b, "blended draw changed opaque motion vectors");
+}
+
+fn moving_opaque_velocity(
+    context: &GpuContext,
+    scene: &RenderScene,
+    expect_blend: bool,
+) -> Vec<[f32; 2]> {
     let mut renderer = FrameRenderer::hdr(
-        &context,
+        context,
         [TARGET; 2],
         COLOR_FORMAT,
         1,
@@ -240,10 +266,23 @@ fn skinned_blend_renders_alongside_a_velocity_pipeline() {
         },
     )
     .unwrap();
-    assert!(renderer.targets().velocity().is_some());
-    encode_linear(&context, &scene, &mut renderer, &pipelines);
-    let pixels = read_linear(&context, renderer.targets().texture());
-    assert!(pixels.iter().any(|p| p[0] > 0.4 && p[2] > 0.4));
+    let mut gpu = upload_scene(context.device(), context.submission(), scene, &pipelines).unwrap();
+    let handle = gpu.instance_handles().next().unwrap();
+    encode_retained(context, scene, &mut renderer, &pipelines, &mut gpu);
+    gpu.set_instance_transform(
+        handle,
+        SceneTransform::from_uniform_scale([200, 0, 0], MICRO),
+    )
+    .unwrap();
+    encode_retained(context, scene, &mut renderer, &pipelines, &mut gpu);
+    if expect_blend {
+        let pixels = read_linear(context, renderer.targets().texture());
+        assert!(pixels.iter().any(|p| p[0] > 0.4 && p[2] > 0.4));
+    }
+    crate::draw::tests::velocity::read_velocity(
+        context,
+        renderer.targets().velocity_texture().unwrap(),
+    )
 }
 
 #[test]
@@ -303,20 +342,35 @@ fn opted_in_pane_writes_depth_without_entering_the_prepass() {
                 .unwrap(),
         );
         let renderer = render_linear(&context, &scene, 1);
-        let result = renderer.post_water_depth().unwrap();
-        let bytes = Readback::new(
-            context.device(),
-            FrameConfig::new([TARGET; 2], result.texture().format(), 1),
-            1_000_000,
-        )
-        .unwrap()
-        .read(context.device(), context.submission(), result.texture())
-        .unwrap();
+        let read = |texture: &wgpu::Texture| {
+            Readback::new(
+                context.device(),
+                FrameConfig::new([TARGET; 2], texture.format(), 1),
+                1_000_000,
+            )
+            .unwrap()
+            .read(context.device(), context.submission(), texture)
+            .unwrap()
+        };
+        let final_depth = read(renderer.post_water_depth().unwrap().texture());
+        let metadata = renderer.ssao.as_ref().unwrap();
+        let before_alpha = renderer.snapshots.as_ref().unwrap()[0]
+            .before_alpha
+            .as_ref()
+            .unwrap();
         let offset = ((TARGET * TARGET / 2 + TARGET / 2) * 4) as usize;
-        f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        (
+            f32::from_le_bytes(final_depth[offset..offset + 4].try_into().unwrap()),
+            read(metadata.passes.depth_levels()[0]),
+            read(&metadata.normals),
+            read(before_alpha),
+        )
     };
-    let without = depth(false);
-    let with = depth(true);
+    let (without, prepass, normals, before) = depth(false);
+    let (with, depth_write, normals_write, before_write) = depth(true);
+    assert_eq!(prepass, depth_write, "prepass depth");
+    assert_eq!(normals, normals_write, "prepass normals");
+    assert_eq!(before, before_write, "pre-alpha reflection depth");
     assert!(
         with.is_finite() && with > 0.0 && with < without - 0.5,
         "{with} vs {without}"

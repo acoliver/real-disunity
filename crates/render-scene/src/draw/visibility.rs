@@ -10,6 +10,7 @@ use crate::instances::{BatchKey, Instances};
 pub(super) use casters::caster_matrix;
 pub(super) use casters::{CasterScan, FitScratch, caster_placement};
 pub(super) use frustum::{Frustum, Region};
+pub(super) use placement::placement;
 pub(super) use select::{PlacementRows, with_placements};
 pub(super) use workers::available as selection_threads;
 

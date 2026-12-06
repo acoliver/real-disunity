@@ -1,3 +1,4 @@
+mod fitted_shadows;
 mod regressions;
 
 use super::*;

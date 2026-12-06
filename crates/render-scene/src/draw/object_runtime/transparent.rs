@@ -59,6 +59,55 @@ impl SceneGpu {
         scratch.blended_ranges = sorted;
     }
 
+    fn range_has_blend(&self, range: &SelectedRange) -> bool {
+        let (_, mesh, material) = range.key;
+        let selection = &self.mesh_selection[mesh];
+        let lod_has_blend = |lod: usize| match &selection.material_slots[lod] {
+            Some(slots) => slots
+                .iter()
+                .any(|slot| self.objects.blend(slot.material().raw() as usize).is_some()),
+            None => self.objects.blend(material).is_some(),
+        };
+        let lod = range.lod;
+        lod_has_blend(lod)
+            || self.meshes[mesh].lods[lod].transition.is_some() && lod_has_blend(lod - 1)
+    }
+
+    pub(crate) fn blended_receiver_depths(
+        &self,
+        frame: &FrameUniform,
+        clip: [f32; 2],
+    ) -> Option<[f32; 2]> {
+        use crate::draw::visibility::{placement, relief_ray_stretch};
+
+        self.blend_depth_write()?;
+        let camera = self.select_objects(None, frame);
+        let axis = -frame.view.row(2).truncate();
+        let stretch = relief_ray_stretch(frame.selection_view_projection());
+        // Reuse the camera selection and its deformation-aware bounds, without a caster filter.
+        let mut depth: Option<[f32; 2]> = None;
+        for range in camera
+            .ranges
+            .iter()
+            .filter(|range| self.range_has_blend(range))
+        {
+            let batch = &self.instances.batches[&range.key];
+            let bounds = batch.bounds.borrow();
+            for slot in range.slots.clone() {
+                let (center, half) =
+                    placement(bounds.boxes(slot as usize), bounds.reliefs(), stretch).center_half();
+                let middle = axis.dot(center - frame.camera_position);
+                let radius = axis.abs().dot(half);
+                let near = (middle - radius).max(clip[0]);
+                let far = (middle + radius).min(clip[1]);
+                if near <= far {
+                    depth = Some(depth.map_or([near, far], |[lo, hi]| [lo.min(near), hi.max(far)]));
+                }
+            }
+        }
+        depth
+    }
+
     fn sort_blends(
         &self,
         ranges: &[SelectedRange],
@@ -67,20 +116,12 @@ impl SceneGpu {
     ) {
         let forward = -frame.view.row(2).truncate();
         for range in ranges {
-            let (_, mesh, material) = range.key;
-            let selection = &self.mesh_selection[mesh];
-            let lod_has_blend = |lod: usize| match &selection.material_slots[lod] {
-                Some(slots) => slots
-                    .iter()
-                    .any(|slot| self.objects.blend(slot.material().raw() as usize).is_some()),
-                None => self.objects.blend(material).is_some(),
-            };
+            let mesh = range.key.1;
             let lod = range.lod;
-            if !(lod_has_blend(lod)
-                || self.meshes[mesh].lods[lod].transition.is_some() && lod_has_blend(lod - 1))
-            {
+            if !self.range_has_blend(range) {
                 continue;
             }
+            let selection = &self.mesh_selection[mesh];
             let batch = &self.instances.batches[&range.key];
             for slot in range.slots.clone() {
                 let (object, _) = batch.get(slot as usize);

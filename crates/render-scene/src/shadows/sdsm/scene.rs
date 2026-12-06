@@ -1,7 +1,7 @@
 //! Stock geometry uses the shared metadata shaders before depth-driven fitting.
 use super::{
-    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, HostFrame, PendingReduction,
-    ReductionSources, SdsmError, SdsmSettings,
+    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, DepthRange, HostFrame,
+    PendingReduction, ReductionSources, SdsmError, SdsmSettings,
 };
 use crate::{
     compositor::ColorDepth,
@@ -20,6 +20,7 @@ pub(crate) struct SceneDepthFitting {
     fitting: Option<DepthFitting>,
     pending: Vec<PendingReduction>,
     current: Option<AdoptedFit>,
+    opaque_current: Option<AdoptedFit>,
     pub next_frame: u64,
     last_time: Option<std::time::Duration>,
 }
@@ -66,6 +67,7 @@ impl ShadowedScene {
                 fitting: None,
                 pending: Vec::new(),
                 current: None,
+                opaque_current: None,
                 next_frame: 0,
                 last_time: None,
             });
@@ -132,6 +134,17 @@ impl ShadowedScene {
         self.prepare_sdsm_producers(context, attachments.depth, source_frame, state, scheduler)?;
         let metadata = state.bind(context, scheduler, attachments.color.size())?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(&self.effects))?)?;
+        let clip = view.clip_distances_meters();
+        let blend_depth = self
+            .gpu
+            .blended_receiver_depths(&frame, clip)
+            .map_or(Ok(DepthRange::EmptyDepth), |[near, far]| {
+                state
+                    .settings
+                    .range
+                    .fit(DepthRange::Receivers { near, far }, clip)
+            })
+            .map_err(SdsmError::from)?;
         let input = RenderInput {
             context,
             view,
@@ -139,6 +152,7 @@ impl ShadowedScene {
             source_frame,
             frame,
             metadata,
+            blend_depth,
             terms,
         };
         let mut fitting = state.fitting.take().expect("fitting installed");
@@ -158,6 +172,7 @@ impl ShadowedScene {
             fitting.invalidate();
             state.pending.clear();
             state.current = None;
+            state.opaque_current = None;
         }
         state.fitting = Some(fitting);
         if let Ok(fit) = &result {
@@ -294,7 +309,7 @@ impl ShadowedScene {
     fn render_capture(
         &mut self,
         input: &RenderInput<'_>,
-        state: &SceneDepthFitting,
+        state: &mut SceneDepthFitting,
         fitting: &DepthFitting,
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<Option<AdoptedFit>, ShadowError> {
@@ -324,8 +339,11 @@ impl ShadowedScene {
             .map_err(capture_error)?;
         let continuation = prefix.submit().map_err(capture_error)?;
         let mut adopted = None;
+        let mut opaque = None;
         let suffix = continuation
-            .resume(context.device(), |encoder, _, frozen, fit| {
+            .resume(context.device(), |encoder, _, frozen, mut fit| {
+                opaque = Some(fit);
+                fit.depth = receiver_union(fit.depth, input.blend_depth);
                 let fitted = FitInput {
                     scheduler: &mut *scheduler,
                     fitting: Some(CascadeFitting {
@@ -344,6 +362,7 @@ impl ShadowedScene {
             .map_err(capture_error)?
             .finish(context.device(), |_, _| Ok::<_, ShadowError>(()))
             .map_err(capture_error)?;
+        state.opaque_current = opaque;
         Ok(adopted)
     }
 
@@ -370,7 +389,19 @@ impl ShadowedScene {
         } else {
             fitting.adopt(input.source_frame, clip)?
         };
-        let current = adopted.or(state.current);
+        state.opaque_current = adopted.or(state.opaque_current);
+        let current = match (state.opaque_current, input.blend_depth) {
+            (Some(mut fit), blended) => {
+                fit.depth = receiver_union(fit.depth, blended);
+                Some(fit)
+            }
+            (None, DepthRange::EmptyDepth) => None,
+            (None, depth) => Some(AdoptedFit {
+                source_frame: input.source_frame,
+                adopted_frame: input.source_frame,
+                depth,
+            }),
+        };
         let mut pending = None;
         let prepared = context
             .submission()
@@ -415,8 +446,21 @@ struct RenderInput<'a> {
     source_frame: u64,
     frame: FrameUniform,
     metadata: crate::scene_metadata::SceneMetadata,
+    blend_depth: DepthRange,
     terms: &'a [crate::compositor::terms::TermCapture],
 }
+fn receiver_union(opaque: DepthRange, blended: DepthRange) -> DepthRange {
+    match (opaque, blended) {
+        (DepthRange::EmptyDepth, range) | (range, DepthRange::EmptyDepth) => range,
+        (DepthRange::Receivers { near, far }, DepthRange::Receivers { near: lo, far: hi }) => {
+            DepthRange::Receivers {
+                near: near.min(lo),
+                far: far.max(hi),
+            }
+        }
+    }
+}
+
 impl SceneDepthFitting {
     fn reset_history(&mut self) {
         if let Some(fitting) = &mut self.fitting {
@@ -424,6 +468,7 @@ impl SceneDepthFitting {
         }
         self.pending.clear();
         self.current = None;
+        self.opaque_current = None;
     }
 
     fn select_time(&mut self, time: Option<std::time::Duration>) {
@@ -473,6 +518,7 @@ impl SceneDepthFitting {
             )? {
                 self.pending.clear();
                 self.current = None;
+                self.opaque_current = None;
             }
         } else {
             self.fitting = Some(DepthFitting::new(

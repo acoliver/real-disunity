@@ -488,9 +488,92 @@ fn back_buffer_blur_captures_earlier_ui_and_resumes_painter_order() {
         &UiLayers::default(),
     )
     .unwrap();
+    super::overlay::pass_counts::take();
     let pixels = shown(&context, &std::sync::Arc::new(overlay), &[&[]]);
+    let counts = super::overlay::pass_counts::take();
+    println!("overlay/blur/filter passes: {counts:?}");
     assert_eq!(at(&pixels, 0, 0), [0, 255, 0, 255]);
     let pixel = at(&pixels, 1, 1);
     assert!(pixel[0].abs_diff(61) <= 1, "{pixel:?}");
     assert_eq!(pixel[1..], [0, 0, 255]);
+    assert_eq!(
+        counts,
+        [3, 2, 6],
+        "overlay passes, blur runs, filter passes"
+    );
+}
+
+#[test]
+fn back_buffer_blur_reuses_capture_when_no_draw_lands() {
+    assert_blur_passes(false, RED, [2, 1, 3]);
+}
+
+#[test]
+fn back_buffer_blur_recaptures_after_a_draw_between_panels() {
+    assert_blur_passes(true, [0, 255, 0, 255], [3, 2, 6]);
+}
+
+fn assert_blur_passes(draw_between: bool, background: [u8; 4], expected_counts: [usize; 3]) {
+    use glam::{UVec2, Vec2};
+    use worldrunner_world_simulation::ui::presentation::UiLayers;
+    use worldrunner_world_simulation::ui::{
+        FontBook, UiBackBuffer, UiDrawLimits, UiDrawList, UiInsets, UiLimits, UiOrder, UiRect,
+    };
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let mut list = UiDrawList::new(
+        UVec2::splat(SIDE),
+        &fonts,
+        UiOrder::default(),
+        UiDrawLimits::default(),
+    )
+    .unwrap();
+    let full = UiRect {
+        origin: Vec2::ZERO,
+        size: UVec2::splat(SIDE).as_vec2(),
+    };
+    let blur = UiBackBuffer {
+        source: UiRect::new(0., 0., 1., 1.),
+        radius_px: 10.,
+        tint: [1.; 4],
+        scale: Vec2::ONE,
+        insets: UiInsets::default(),
+        desaturation: 0.,
+        gamma: 1.0,
+    };
+    list.solid_rect(full, [1., 0., 1., 1.]).unwrap();
+    list.back_buffer_rect(full, None, blur).unwrap();
+    if draw_between {
+        list.solid_rect(full, [0., 1., 1., 1.]).unwrap();
+    }
+    list.back_buffer_rect(
+        full,
+        None,
+        UiBackBuffer {
+            tint: [1., 1., 0., 1.],
+            ..blur
+        },
+    )
+    .unwrap();
+    list.solid_rect(UiRect::new(0., 0., 1., 1.), [0., 0., 1., 1.])
+        .unwrap();
+    let mut presentation = list.finish().unwrap();
+    // Keep the first capture request in the draw list, but its composite cannot write.
+    presentation.draws[1].clip_rect = [SIDE, 0, SIDE, SIDE];
+    let overlay =
+        UiOverlay::from_presentation(&presentation, &BTreeMap::new(), &UiLayers::default())
+            .unwrap();
+    super::overlay::pass_counts::take();
+    let pixels = shown(&context, &std::sync::Arc::new(overlay), &[&[]]);
+    let counts = super::overlay::pass_counts::take();
+    println!("overlay/blur/filter passes: {counts:?}");
+    let mut expected = vec![background; usize::try_from(SIDE * SIDE).unwrap()];
+    expected[0] = BLUE;
+    assert_eq!(pixels, expected);
+    assert_eq!(
+        counts, expected_counts,
+        "overlay passes, blur runs, filter passes"
+    );
 }

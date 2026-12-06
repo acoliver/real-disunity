@@ -19,6 +19,17 @@ public sealed partial class Canvas : Behaviour
     }
     private protected override bool EnabledState { get => Read().enabled == 1; set { var c = Read(); c.enabled = value ? 1u : 0u; Write(c); } }
     public int sortingOrder { get => Read().sorting_order; set { var c = Read(); c.sorting_order = value; Write(c); } }
+    /// <summary>The zero-based draw order of this canvas's root, or -1 when inactive.
+    /// Graphics sharing a root are ordered by sorting and renderer depth.</summary>
+    public unsafe int renderOrder
+    {
+        get
+        {
+            int order;
+            DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_render_order(DisunityHost.WorldHandle, Handle, &order));
+            return order;
+        }
+    }
     /// <summary>On a screen-space canvas, moves each text so its first glyph starts on a whole
     /// screen pixel, as Unity's Text does. World-space canvases ignore it.</summary>
     public unsafe bool pixelPerfect

@@ -44,8 +44,11 @@ impl Default for GltfTextureTransform {
 
 impl GltfTextureTransform {
     pub fn transform_uv(self, uv: Vec2) -> Vec2 {
-        Vec2::from_array(self.offset)
-            + Mat2::from_angle(self.rotation) * (Vec2::from_array(self.scale) * uv)
+        Vec2::from_array(self.offset) + self.linear() * uv
+    }
+
+    pub(super) fn linear(self) -> Mat2 {
+        Mat2::from_angle(self.rotation) * Mat2::from_diagonal(Vec2::from_array(self.scale))
     }
 }
 

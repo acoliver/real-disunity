@@ -15,7 +15,7 @@ mod tangents;
 mod tests;
 mod validation;
 
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+use std::{collections::BTreeMap, fs::File, io::Read, path::Path, sync::Arc};
 
 use glam::{Mat4, Vec3};
 use thiserror::Error;
@@ -100,6 +100,7 @@ pub struct GltfOptions {
 #[derive(Clone, Debug)]
 pub struct GltfAsset {
     space: GltfSpace,
+    required_extensions: Arc<[String]>,
     white_texture: Option<TextureHandle>,
     nodes: Vec<GltfNode>,
     worlds: Vec<Mat4>,
@@ -150,6 +151,8 @@ pub struct GltfPrimitive {
     pub material: Option<usize>,
     /// Minimum and maximum positions in the selected coordinate space.
     pub bounds: ([f32; 3], [f32; 3]),
+    authored_tangents: bool,
+    required_extensions: Arc<[String]>,
 }
 
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
@@ -174,6 +177,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .find(|material| material.index().is_none())
         .map(|material| materials::load(&document, &material, &mut textures))
         .transpose()?;
+    let required_extensions = Arc::from(document.as_json().extensions_required.as_slice());
     let mut budget = limits::GeometryBudget::new(options.limits);
     let meshes = document
         .meshes()
@@ -185,6 +189,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
                 &mut budget,
                 &materials,
                 default_material.as_ref(),
+                &required_extensions,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -197,6 +202,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .transpose()?;
     Ok(GltfAsset {
         space: options.space,
+        required_extensions,
         white_texture,
         nodes,
         worlds,
@@ -381,6 +387,11 @@ impl GltfAsset {
             white_texture: self.white_texture,
             textures: self.textures,
         }
+    }
+
+    /// Extension names declared in the GLB `extensionsRequired` list.
+    pub fn required_extensions(&self) -> &[String] {
+        &self.required_extensions
     }
 
     pub fn nodes(&self) -> &[GltfNode] {

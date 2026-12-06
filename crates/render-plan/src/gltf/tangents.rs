@@ -1,9 +1,8 @@
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 
 use super::{GltfError, limits::Budget};
 
-// A group keeps its first frame as the reference so a run of small rotations
-// cannot merge two corners whose tangents point in different directions.
+// A fixed reference prevents chained small rotations from merging distinct seams.
 const FRAME_COS_THRESHOLD: f32 = 0.996_194_7; // cosine of five degrees
 
 struct Frame {
@@ -37,6 +36,7 @@ impl Frame {
 
 struct Group {
     frame: Frame,
+    sum: DVec3,
     next: Option<u32>,
 }
 
@@ -47,15 +47,27 @@ struct Groups {
 }
 
 impl Groups {
-    fn vertex(&mut self, source: u32, frame: Frame, budget: &mut Budget) -> Result<u32, GltfError> {
+    fn vertex(
+        &mut self,
+        source: u32,
+        frame: Frame,
+        area: f64,
+        budget: &mut Budget,
+    ) -> Result<u32, GltfError> {
+        let weighted = frame.direction.as_dvec3() * area;
         let mut current = source;
         loop {
             let slot = &mut self.frames[current as usize];
             let Some(group) = slot else {
-                *slot = Some(Group { frame, next: None });
+                *slot = Some(Group {
+                    frame,
+                    sum: weighted,
+                    next: None,
+                });
                 return Ok(current);
             };
             if group.frame.compatible(&frame) {
+                group.sum += weighted;
                 return Ok(current);
             }
             if let Some(next) = group.next {
@@ -71,7 +83,11 @@ impl Groups {
             .expect("visited group")
             .next = Some(next);
         self.splits.push(source as usize);
-        self.frames.push(Some(Group { frame, next: None }));
+        self.frames.push(Some(Group {
+            frame,
+            sum: weighted,
+            next: None,
+        }));
         Ok(next)
     }
 }
@@ -95,14 +111,20 @@ pub(super) fn generate(
             .collect(),
         splits: Vec::new(),
     };
-    for tri in indices.chunks_exact_mut(3) {
+    // Use source vertex triples to fix both seam assignment and summation order.
+    let mut order: Vec<_> = (0..indices.len()).step_by(3).collect();
+    order.sort_unstable_by_key(|&i| [indices[i], indices[i + 1], indices[i + 2]]);
+    for start in order {
+        let tri = &mut indices[start..start + 3];
         let corners = [tri[0], tri[1], tri[2]].map(|i| i as usize);
         let points = corners.map(|i| positions[i]);
         let uvs = corners.map(|i| map_uv(Vec2::from_array(uv[i])));
         let (t, b) = derivatives(points, uvs);
+        let [a, p, q] = points.map(|v| v.as_dvec3());
+        let area = (p - a).cross(q - a).length();
         for index in tri {
             let frame = Frame::at(normals[*index as usize], t, b);
-            *index = groups.vertex(*index, frame, budget)?;
+            *index = groups.vertex(*index, frame, area, budget)?;
         }
     }
     let frames = groups
@@ -113,7 +135,13 @@ pub(super) fn generate(
             group
                 .map_or_else(
                     || Frame::at(normals[i], Vec3::ZERO, Vec3::ZERO),
-                    |g| g.frame,
+                    |g| Frame {
+                        direction: g
+                            .sum
+                            .try_normalize()
+                            .map_or(g.frame.direction, |v| v.as_vec3()),
+                        negative: g.frame.negative,
+                    },
                 )
                 .xyzw()
         })

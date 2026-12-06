@@ -1,10 +1,11 @@
-use glam::Vec2;
+use glam::{DVec2, DVec3, Vec2};
 use num_traits::ToPrimitive;
 use thiserror::Error;
 
 use crate::{
     SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
-    SceneMaterialParts, SceneMesh, SceneNormalEncoding, SceneNormalY, SceneTint, TextureHandle,
+    SceneMaterialParts, SceneMesh, SceneNormalEncoding, SceneNormalY, SceneTint, SceneVertex,
+    TextureHandle,
 };
 
 use super::{
@@ -42,6 +43,7 @@ impl From<GltfTextureBinding> for Mapping {
 struct Prepared {
     material: SceneMaterial,
     mapping: Option<(&'static str, Mapping)>,
+    tangent: Option<TangentTransform>,
 }
 
 struct Conversion<'a> {
@@ -53,6 +55,52 @@ impl GltfAsset {
     /// Checks stock compatibility without consuming or cloning the mesh.
     /// Pass a primitive from this asset.
     pub fn validate_stock(&self, primitive: &GltfPrimitive) -> Result<(), StockConversionError> {
+        let conversion = self.stock_conversion(primitive)?;
+        let prep =
+            conversion.prepare_strict(primitive, self.white_texture, self.required_extensions())?;
+        if let Some((slot, mapping)) = prep.mapping {
+            let vertices = primitive.mesh.lods().iter().flat_map(|lod| lod.vertices());
+            for (vertex, &uv) in vertices.zip(
+                primitive
+                    .uv_set(mapping.set)
+                    .expect("stock mapping validated"),
+            ) {
+                conversion.bake_vertex(vertex, uv, slot, mapping, prep.tangent)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Converts one primitive and its material from this asset, cloning only the scene mesh.
+    /// Texture handles in the returned material still refer to this asset's texture table.
+    pub fn stock_primitive(
+        &self,
+        mesh_index: usize,
+        primitive_index: usize,
+    ) -> Result<(SceneMesh, SceneMaterial), StockConversionError> {
+        let primitive = self
+            .meshes
+            .get(mesh_index)
+            .and_then(|mesh| mesh.primitives.get(primitive_index))
+            .ok_or_else(|| StockConversionError {
+                material: None,
+                material_index: None,
+                slot: "primitive",
+                reason: format!("mesh {mesh_index} has no primitive {primitive_index}"),
+            })?;
+        let conversion = self.stock_conversion(primitive)?;
+        let prep =
+            conversion.prepare_strict(primitive, self.white_texture, self.required_extensions())?;
+        let uv = prep
+            .mapping
+            .and_then(|(_, mapping)| primitive.uv_set(mapping.set));
+        conversion.bake(prep, primitive.mesh.clone(), uv)
+    }
+
+    fn stock_conversion(
+        &self,
+        primitive: &GltfPrimitive,
+    ) -> Result<Conversion<'_>, StockConversionError> {
         let raw = self
             .material(primitive.material)
             .ok_or_else(|| StockConversionError {
@@ -61,20 +109,10 @@ impl GltfAsset {
                 slot: "material",
                 reason: "primitive material is not in this asset".to_owned(),
             })?;
-        let conversion = Conversion {
+        Ok(Conversion {
             index: primitive.material,
             raw,
-        };
-        let mapping = conversion.prepare(primitive, self.white_texture)?.mapping;
-        if let Some((slot, mapping)) = mapping {
-            let uv = primitive
-                .uv_set(mapping.set)
-                .expect("stock mapping validated");
-            for &uv in uv {
-                conversion.uv(mapping, uv, slot)?;
-            }
-        }
-        Ok(())
+        })
     }
 }
 
@@ -90,21 +128,90 @@ impl GltfPrimitive {
             index: self.material,
             raw: material,
         };
-        let Prepared { material, mapping } = conversion.prepare(&self, white_texture)?;
-        let mut mesh = self.mesh;
-        if let Some((slot, mapping)) = mapping {
-            let uv = select_uv(
+        let prep = conversion.prepare_strict(&self, white_texture, &self.required_extensions)?;
+        self.bake(&conversion, prep)
+    }
+
+    /// Converts as stock while allowing unrepresentable material extensions.
+    /// The last result lists the recognized material extensions whose shading is omitted.
+    /// Unrepresentable core features or incompatible UV mappings still return errors.
+    pub fn into_stock_lossy(
+        self,
+        material: &GltfMaterial,
+        white_texture: Option<TextureHandle>,
+    ) -> Result<(SceneMesh, SceneMaterial, Vec<&'static str>), StockConversionError> {
+        let conversion = Conversion {
+            index: self.material,
+            raw: material,
+        };
+        let prep = conversion.prepare(&self, white_texture)?;
+        let (mesh, material) = self.bake(&conversion, prep)?;
+        Ok((mesh, material, conversion.dropped_extensions().collect()))
+    }
+
+    fn bake(
+        self,
+        conversion: &Conversion<'_>,
+        prep: Prepared,
+    ) -> Result<(SceneMesh, SceneMaterial), StockConversionError> {
+        let uv = prep.mapping.and_then(|(_, mapping)| {
+            select_uv(
                 mapping.set,
                 self.uv0.as_ref(),
                 self.uv1.as_ref(),
                 &self.extra_uvs,
             )
-            .expect("stock mapping validated");
-            for (dst, &src) in mesh.texcoords_mut().zip(uv) {
-                *dst = conversion.uv(mapping, src, slot)?;
-            }
+        });
+        conversion.bake(prep, self.mesh, uv)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TangentTransform {
+    u: DVec2,
+    sign: f64,
+}
+
+impl TangentTransform {
+    fn from_uv(transform: GltfTextureTransform) -> Option<Self> {
+        let linear = transform.linear().as_dmat2();
+        let det = linear.determinant();
+        if det == 0.0 || !det.is_finite() {
+            return None;
         }
-        Ok((mesh, material))
+        // The first column of the inverse UV transform gives the new +U
+        // derivative in the original basis. Its length disappears on normalization.
+        Some(Self {
+            u: DVec2::new(linear.y_axis.y, -linear.x_axis.y) * det.signum(),
+            sign: det.signum(),
+        })
+    }
+
+    fn apply(self, vertex: &SceneVertex) -> Option<[i64; 4]> {
+        let [x, y, z, w] = vertex
+            .tangent_micro?
+            .map(|n| n.to_f64().expect("scene lanes fit f64"));
+        let normal = DVec3::from_array(
+            vertex
+                .normal_micro
+                .map(|n| n.to_f64().expect("scene lanes fit f64")),
+        )
+        .try_normalize()?;
+        let t = DVec3::new(x, y, z);
+        let t = (t - normal * normal.dot(t)).try_normalize()?;
+        let b = normal.cross(t) * w.signum();
+        let transformed = (self.u.x * t + self.u.y * b).try_normalize()?;
+        Some(
+            transformed
+                .extend(self.sign * w.signum())
+                .to_array()
+                .map(|v| {
+                    (v * 1_000_000.0)
+                        .round()
+                        .to_i64()
+                        .expect("unit vector fits scene precision")
+                }),
+        )
     }
 }
 
@@ -116,6 +223,80 @@ impl Conversion<'_> {
             slot,
             reason: reason.to_string(),
         }
+    }
+
+    fn dropped_extensions(&self) -> impl Iterator<Item = &'static str> {
+        let extensions = &self.raw.extensions;
+        [
+            ("KHR_materials_clearcoat", extensions.clearcoat.is_some()),
+            (
+                "KHR_materials_emissive_strength",
+                extensions.emissive_strength.is_some(),
+            ),
+            ("KHR_materials_ior", extensions.ior.is_some()),
+            ("KHR_materials_sheen", extensions.sheen.is_some()),
+            ("KHR_materials_specular", extensions.specular.is_some()),
+            (
+                "KHR_materials_transmission",
+                extensions.transmission.is_some(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+    }
+
+    fn prepare_strict(
+        &self,
+        primitive: &GltfPrimitive,
+        white_texture: Option<TextureHandle>,
+        required: &[String],
+    ) -> Result<Prepared, StockConversionError> {
+        if let Some(name) = self
+            .dropped_extensions()
+            .find(|name| required.iter().any(|ext| ext == name))
+        {
+            return Err(self.error(name, "required extension has no stock shading"));
+        }
+        self.prepare(primitive, white_texture)
+    }
+
+    fn bake(
+        &self,
+        prep: Prepared,
+        mut mesh: SceneMesh,
+        uv: Option<&[[f32; 2]]>,
+    ) -> Result<(SceneMesh, SceneMaterial), StockConversionError> {
+        if let Some((slot, mapping)) = prep.mapping {
+            for (vertex, &uv) in mesh
+                .vertices_mut()
+                .zip(uv.expect("stock mapping validated"))
+            {
+                let (coord, tangent) = self.bake_vertex(vertex, uv, slot, mapping, prep.tangent)?;
+                vertex.texcoord_micro = coord;
+                vertex.tangent_micro = tangent;
+            }
+        }
+        Ok((mesh, prep.material))
+    }
+
+    fn bake_vertex(
+        &self,
+        vertex: &SceneVertex,
+        uv: [f32; 2],
+        slot: &'static str,
+        mapping: Mapping,
+        tangent: Option<TangentTransform>,
+    ) -> Result<([i64; 2], Option<[i64; 4]>), StockConversionError> {
+        let coord = self.uv(mapping, uv, slot)?;
+        let frame = match tangent {
+            Some(tangent) if vertex.tangent_micro.is_some() => Some(
+                tangent
+                    .apply(vertex)
+                    .ok_or_else(|| self.error(slot, "invalid authored tangent frame"))?,
+            ),
+            _ => vertex.tangent_micro,
+        };
+        Ok((coord, frame))
     }
 
     fn prepare(
@@ -130,6 +311,7 @@ impl Conversion<'_> {
             return Ok(Prepared {
                 material,
                 mapping: None,
+                tangent: None,
             });
         };
         let mapping = Mapping::from(first);
@@ -154,9 +336,20 @@ impl Conversion<'_> {
         {
             return Err(self.error(slot, "UV count differs from vertex count"));
         }
+        let t = mapping.transform;
+        let tangent = if primitive.authored_tangents
+            && (t.rotation != 0.0 || t.scale.iter().any(|&s| s <= 0.0))
+        {
+            Some(TangentTransform::from_uv(t).ok_or_else(|| {
+                self.error(slot, "UV mapping has no inverse for authored tangents")
+            })?)
+        } else {
+            None
+        };
         Ok(Prepared {
             material,
             mapping: Some((slot, mapping)),
+            tangent,
         })
     }
 

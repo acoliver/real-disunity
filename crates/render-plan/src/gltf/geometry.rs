@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use glam::Vec3;
 use gltf::mesh::{Mode, Primitive, Semantic};
@@ -18,6 +21,7 @@ pub(super) fn load(
     budget: &mut GeometryBudget,
     materials: &[GltfMaterial],
     default_material: Option<&GltfMaterial>,
+    required_extensions: &Arc<[String]>,
 ) -> Result<GltfMesh, GltfError> {
     let primitives = mesh
         .primitives()
@@ -27,7 +31,14 @@ pub(super) fn load(
                 .index()
                 .map_or(default_material, |index| materials.get(index))
                 .expect("primitive material was resolved before geometry");
-            load_primitive(&primitive, blob, space, budget, material)
+            load_primitive(
+                &primitive,
+                blob,
+                space,
+                budget,
+                material,
+                required_extensions,
+            )
         })
         .collect::<Result<_, _>>()?;
     Ok(GltfMesh {
@@ -53,6 +64,7 @@ fn load_primitive(
     space: GltfSpace,
     budget: &mut GeometryBudget,
     material: &GltfMaterial,
+    required_extensions: &Arc<[String]>,
 ) -> Result<GltfPrimitive, GltfError> {
     if primitive.mode() != Mode::Triangles {
         return Err(GltfError::unsupported("non-triangle primitive mode"));
@@ -63,12 +75,16 @@ fn load_primitive(
     let extra_uvs = validate_material_uvs(primitive, material)?;
     let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
     data.generate_flat_normals(budget)?;
-    if data.tangents.is_none()
-        && let Some(normal) = material.normal
-    {
+    let authored_tangents = data.tangents.is_some();
+    if !authored_tangents && let Some(normal) = material.normal {
         data.generate_tangents(normal, budget)?;
     }
-    data.into_primitive(primitive.material().index(), space)
+    data.into_primitive(
+        primitive.material().index(),
+        space,
+        authored_tangents,
+        Arc::clone(required_extensions),
+    )
 }
 
 fn validate_material_uvs(
@@ -303,12 +319,15 @@ impl Streams {
             .normals
             .as_mut()
             .expect("normals prepared before tangents");
+        let linear = normal
+            .transform
+            .map_or(glam::Mat2::IDENTITY, |t| t.linear());
         let frames = tangents::generate(
             &self.positions,
             normals,
             uv,
             &mut self.indices,
-            |uv| normal.transform.map_or(uv, |t| t.transform_uv(uv)),
+            |uv| linear * uv,
             &mut budget.vertices,
         )?;
         extend_stream(&mut self.positions, &frames.splits);
@@ -332,6 +351,8 @@ impl Streams {
         self,
         material: Option<usize>,
         space: GltfSpace,
+        authored_tangents: bool,
+        required_extensions: Arc<[String]>,
     ) -> Result<GltfPrimitive, GltfError> {
         let normals = self
             .normals
@@ -388,6 +409,8 @@ impl Streams {
                 .collect(),
             colors: self.colors.map(Vec::into_boxed_slice),
             bounds: (min.to_array(), max.to_array()),
+            authored_tangents,
+            required_extensions,
         })
     }
 }

@@ -113,25 +113,7 @@ fn higher_normal_uv_set_and_reflected_mapping_survive_stock_conversion() {
 
 #[test]
 fn authored_negative_tangent_sign_survives_engine_rotation() {
-    let bytes = edit_glb(&quad(5123, json!({}), &[]), |doc, bin| {
-        let offset = bin.len();
-        bin.extend(
-            [0_f32, 1.0, 0.0, -1.0]
-                .repeat(4)
-                .into_iter()
-                .flat_map(f32::to_le_bytes),
-        );
-        doc["buffers"][0]["byteLength"] = json!(bin.len());
-        doc["bufferViews"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"buffer":0,"byteOffset":offset,"byteLength":64}));
-        doc["accessors"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"bufferView":6,"componentType":5126,"count":4,"type":"VEC4"}));
-        doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = json!(6);
-    });
+    let bytes = with_tangents(&quad(5123, json!({}), &[]), [0.0, 1.0, 0.0, -1.0]);
     let asset = load_glb(
         &bytes,
         GltfOptions {
@@ -249,4 +231,121 @@ fn zero_effective_emission_does_not_bind_or_constrain_uvs() {
         let (_, stock) = p.into_stock(raw, parts.white_texture).unwrap();
         assert_eq!(stock.self_illumination(), None);
     }
+}
+
+fn with_tangents(bytes: &[u8], tangent: [f32; 4]) -> Vec<u8> {
+    edit_glb(bytes, |doc, bin| {
+        let offset = bin.len();
+        bin.extend(tangent.repeat(4).into_iter().flat_map(f32::to_le_bytes));
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+        let views = doc["bufferViews"].as_array_mut().unwrap();
+        let view = views.len();
+        views.push(json!({"buffer":0,"byteOffset":offset,"byteLength":64}));
+        let accessors = doc["accessors"].as_array_mut().unwrap();
+        let accessor = accessors.len();
+        accessors.push(json!({"bufferView":view,"componentType":5126,"count":4,"type":"VEC4"}));
+        doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = json!(accessor);
+    })
+}
+
+fn stock_tangents(bytes: &[u8]) -> Vec<Option<[i64; 4]>> {
+    let asset = load_glb(bytes, GltfOptions::default()).unwrap();
+    let (_, primitive, mat) = asset.instances().next().unwrap();
+    let (mesh, _) = primitive
+        .clone()
+        .into_stock(mat, asset.white_texture)
+        .unwrap();
+    mesh.lods()[0]
+        .vertices()
+        .iter()
+        .map(|v| v.tangent_micro)
+        .collect()
+}
+
+#[test]
+fn authored_and_generated_stock_frames_match_under_rotated_mirrors() {
+    let generated = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":0.7,"scale":[-2.0,3.0]}}}}));
+    let authored = with_tangents(&generated, [1., 0., 0., 1.]);
+    assert_eq!(stock_tangents(&authored), stock_tangents(&generated));
+}
+
+#[test]
+fn compatible_tangent_corners_contribute_independently_of_triangle_order() {
+    let source = edit_glb(
+        &textured(&json!({"normalTexture":{"index":0}})),
+        |_, bin| {
+            bin[110..112].copy_from_slice(&62_535_u16.to_le_bytes());
+        },
+    );
+    let swapped = edit_glb(&source, |_, bin| bin[144..156].rotate_left(6));
+    let frames = stock_tangents(&source);
+    assert_eq!(frames, stock_tangents(&swapped));
+    let y = frames[0].unwrap()[1];
+    assert!(y < 0 && y > frames[3].unwrap()[1]);
+}
+
+#[test]
+fn stock_rejects_required_extensions_only_where_used() {
+    let source = textured(&json!({"extensions":{"KHR_materials_ior":{"ior":1.25}}}));
+    let required = edit_glb(&source, |doc, _| {
+        doc["extensionsUsed"] = json!(["KHR_materials_ior"]);
+        doc["extensionsRequired"] = doc["extensionsUsed"].clone();
+    });
+    let asset = load_glb(&required, GltfOptions::default()).unwrap();
+    let (_, p, mat) = asset.instances().next().unwrap();
+    assert_eq!(
+        asset.validate_stock(p).unwrap_err().slot,
+        "KHR_materials_ior"
+    );
+    assert_eq!(
+        p.clone()
+            .into_stock(mat, asset.white_texture)
+            .unwrap_err()
+            .slot,
+        "KHR_materials_ior"
+    );
+    let optional = load_glb(&source, GltfOptions::default()).unwrap();
+    assert!(
+        optional
+            .validate_stock(&optional.meshes()[0].primitives[0])
+            .is_ok()
+    );
+}
+
+#[test]
+fn stock_primitive_resolves_default_material_and_owns_only_the_converted_geometry() {
+    let asset = load_glb(&triangle_glb(), GltfOptions::default()).unwrap();
+    let (mesh, material) = asset.stock_primitive(0, 0).unwrap();
+    assert_eq!(mesh.lods()[0].indices(), [0, 1, 2]);
+    assert_eq!(material.albedo(), asset.white_texture.unwrap());
+    assert_eq!(asset.meshes().len(), 1);
+    assert!(asset.stock_primitive(1, 0).is_err());
+    assert!(asset.stock_primitive(0, 1).is_err());
+}
+
+#[test]
+fn lossy_conversion_reports_dropped_extensions_after_taking_asset_parts() {
+    let source = textured(&json!({"extensions":{"KHR_materials_ior":{"ior":1.25},
+        "KHR_materials_clearcoat":{"clearcoatFactor":1.0}}}));
+    let source = edit_glb(&source, |doc, _| {
+        doc["extensionsUsed"] = json!(["KHR_materials_ior", "KHR_materials_clearcoat"]);
+        doc["extensionsRequired"] = json!(["KHR_materials_ior"]);
+        doc["materials"].as_array_mut().unwrap().push(json!({}));
+        let mut plain = doc["meshes"][0]["primitives"][0].clone();
+        plain["material"] = json!(1);
+        doc["meshes"][0]["primitives"]
+            .as_array_mut()
+            .unwrap()
+            .push(plain);
+    });
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    assert_eq!(asset.required_extensions(), ["KHR_materials_ior"]);
+    assert!(asset.stock_primitive(0, 1).is_ok());
+    let mut parts = asset.into_parts();
+    let prim = parts.meshes[0].primitives.remove(0);
+    let (_, _, dropped) = prim
+        .into_stock_lossy(&parts.materials[0], parts.white_texture)
+        .unwrap();
+    assert_eq!(dropped, ["KHR_materials_clearcoat", "KHR_materials_ior"]);
 }

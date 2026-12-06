@@ -10,7 +10,8 @@ namespace Disunity.Hosting;
 /// such as Renderer or Light) that a caller asks for is indexed from then on, so finding every component of that kind costs
 /// the kind's own members instead of every component, and the kind's version tells whether its members changed.
 /// </summary>
-internal sealed class ComponentTable<T> : IEnumerable<KeyValuePair<ulong, T>> where T : Component
+internal sealed class ComponentTable<T>(Predicate<T>? includeInRoster = null, Comparison<T>? compareRosterOwners = null)
+    : IEnumerable<KeyValuePair<ulong, T>> where T : Component
 {
     private readonly Dictionary<ulong, T> _byKey = new();
     private readonly Dictionary<GameObject, List<T>> _byOwner = new(ReferenceEqualityComparer.Instance);
@@ -25,6 +26,10 @@ internal sealed class ComponentTable<T> : IEnumerable<KeyValuePair<ulong, T>> wh
 
     public T this[ulong key] => _byKey[key];
 
+    private readonly List<T> _roster = new();
+
+    public IReadOnlyList<T> Roster => _roster;
+
     public IEnumerable<T> Values => _byKey.Values;
 
     public int Count => _byKey.Count;
@@ -38,6 +43,7 @@ internal sealed class ComponentTable<T> : IEnumerable<KeyValuePair<ulong, T>> wh
         _keyOf.Add(value, key);
         if (!_byOwner.TryGetValue(owner, out var owned)) _byOwner[owner] = owned = new List<T>();
         owned.Add(value);
+        AddToRoster(value);
         foreach (var (kind, index) in _kinds)
             if (kind.IsInstanceOfType(value) && index.Members.Add(value)) index.Version++;
     }
@@ -46,6 +52,7 @@ internal sealed class ComponentTable<T> : IEnumerable<KeyValuePair<ulong, T>> wh
     {
         if (!_byKey.Remove(key, out var value)) return false;
         _keyOf.Remove(value);
+        HideFromRoster(value);
         foreach (var index in _kinds.Values)
             if (index.Members.Remove(value)) index.Version++;
         var owner = value.gameObject;
@@ -58,11 +65,33 @@ internal sealed class ComponentTable<T> : IEnumerable<KeyValuePair<ulong, T>> wh
         _byKey.Clear();
         _keyOf.Clear();
         _byOwner.Clear();
+        _roster.Clear();
         foreach (var index in _kinds.Values)
         {
             index.Members.Clear();
             index.Version++;
         }
+    }
+
+    private void AddToRoster(T value)
+    {
+        if (includeInRoster?.Invoke(value) != true) return;
+        var place = _roster.Count;
+        // When the roster groups by owner, a late addition to an older owner still goes with it.
+        if (compareRosterOwners is not null)
+            while (place > 0 && compareRosterOwners(_roster[place - 1], value) > 0) place--;
+        _roster.Insert(place, value);
+    }
+
+    // Immediately hidden components stay in the native-key table until cleanup retires them.
+    public void HideFromRoster(T value)
+    {
+        if (includeInRoster?.Invoke(value) == true) _roster.Remove(value);
+    }
+
+    public void HideOwnerFromRoster(GameObject owner)
+    {
+        foreach (var value in Of(owner)) HideFromRoster(value);
     }
 
     /// <summary>The components that are a <typeparamref name="TKind"/>, in the order they were built.</summary>

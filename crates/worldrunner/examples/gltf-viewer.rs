@@ -1,5 +1,11 @@
 //! Render one image of a GLB using the stock scene pipelines.
-use std::{collections::HashMap, env, fs::File, io::BufWriter, path::Path};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    env,
+    fs::File,
+    io::BufWriter,
+    path::Path,
+};
 
 use worldrunner::glam::{DVec3, Mat4};
 use worldrunner::gltf::{GltfAsset, GltfAssetParts, GltfOptions, GltfSpace, load_glb_path};
@@ -90,28 +96,21 @@ impl Placement {
                     let (mesh, material) = primitive.into_stock(material, asset.white_texture)?;
                     let mesh_handle = MeshHandle::from_raw(u32::try_from(self.meshes.len())?);
                     self.meshes.push(mesh);
-                    primitives.push((mesh_handle, self.material_handle(index, material)?));
+                    let material_handle = match self.material_indices.entry(index) {
+                        Entry::Occupied(entry) => *entry.get(),
+                        Entry::Vacant(entry) => {
+                            let handle =
+                                MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
+                            self.materials.push(material);
+                            *entry.insert(handle)
+                        }
+                    };
+                    primitives.push((mesh_handle, material_handle));
                 }
             }
             handles.push(primitives);
         }
         Ok(handles)
-    }
-
-    fn material_handle(
-        &mut self,
-        index: Option<usize>,
-        material: SceneMaterial,
-    ) -> Result<MaterialHandle, Error> {
-        use std::collections::hash_map::Entry;
-        Ok(match self.material_indices.entry(index) {
-            Entry::Occupied(entry) => *entry.get(),
-            Entry::Vacant(entry) => {
-                let handle = MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
-                self.materials.push(material);
-                *entry.insert(handle)
-            }
-        })
     }
 }
 

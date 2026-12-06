@@ -545,8 +545,142 @@ fn position_bounds_are_checked_and_only_one_validation_error_is_reported() {
     });
     assert_invalid(&malformed_bounds, "POSITION accessor 0");
     let invalid_records = edit_glb(&triangle_glb(), |doc, _| {
-        doc["samplers"] = json!([{"wrapS":0,"wrapT":0}, {"wrapS":0}]);
+        doc["materials"] = json!([{"alphaMode":"UNKNOWN"}, {"alphaMode":"ALSO_UNKNOWN"}]);
     });
     assert!(matches!(load_glb(&invalid_records, GltfOptions::default()),
         Err(GltfError::Parse(gltf::Error::Validation(errors))) if errors.len() == 1));
+}
+
+#[test]
+fn structured_json_mutations_are_rejected() {
+    let original = textured_quad("image/png", &png_fixture());
+    for path in [
+        "",
+        "/asset",
+        "/meshes/0",
+        "/meshes/0/primitives/0",
+        "/meshes/0/primitives/0/attributes",
+        "/materials/0/normalTexture",
+        "/materials/0/normalTexture/extensions",
+    ] {
+        let bytes = edit_glb(&original, |doc, _| {
+            if path.ends_with("/extensions") {
+                doc["materials"][0]["normalTexture"]["extensions"] = json!([]);
+            } else {
+                *doc.pointer_mut(path).unwrap() = json!([]);
+            }
+        });
+        assert_invalid(&bytes, "object");
+    }
+    let fixture = edit_glb(&original, |doc, _| doc["samplers"] = json!([{}]));
+    for (path, value) in [
+        ("/meshes/0/primitives/0/mode", 4),
+        ("/accessors/0/componentType", 5126),
+        ("/bufferViews/0/target", 34962),
+        ("/samplers/0/magFilter", 9729),
+        ("/samplers/0/minFilter", 9987),
+        ("/samplers/0/wrapS", 10497),
+        ("/samplers/0/wrapT", 10497),
+    ] {
+        let bytes = edit_glb(&fixture, |doc, _| {
+            let (parent, field) = path.rsplit_once('/').unwrap();
+            doc.pointer_mut(parent).unwrap()[field] = json!((1_u64 << 32) + value);
+        });
+        assert_invalid(&bytes, "numeric enum");
+    }
+    let bytes = edit_glb(&original, |doc, _| doc["nodes"] = json!([{}, {}, {}]));
+    let limits = GltfLimits {
+        max_nodes: 2,
+        ..GltfLimits::default()
+    };
+    assert!(matches!(
+        load_glb(
+            &bytes,
+            GltfOptions {
+                limits,
+                ..GltfOptions::default()
+            }
+        ),
+        Err(GltfError::Limit {
+            resource: "nodes",
+            limit: 2
+        })
+    ));
+}
+
+#[test]
+fn streaming_limits_stop_before_the_rest_of_the_document() {
+    for (json, resource) in [
+        (r#"{"n\u006fdes":[{}, {}, {}, INVALID"#, "nodes"),
+        (r#"{"extras":[[[[[[ INVALID"#, "JSON nesting depth"),
+        (
+            r#"{"meshes":[{"primitives":[{}, {}]},{"primitives":[{}, INVALID"#,
+            "primitives",
+        ),
+    ] {
+        let limits = GltfLimits {
+            max_nodes: 2,
+            max_primitives: 2,
+            max_json_depth: 5,
+            ..GltfLimits::default()
+        };
+        assert!(
+            matches!(load_glb(&glb(json.as_bytes(), &[]), GltfOptions {limits, ..GltfOptions::default()}),
+            Err(GltfError::Limit {resource: found, ..}) if found == resource)
+        );
+    }
+}
+
+#[test]
+fn png_exif_does_not_count_against_pixel_scratch() {
+    let mut png = png_fixture();
+    let mut exif = vec![0; 2 * 1024 * 1024];
+    exif[..8].copy_from_slice(b"II\x2a\0\x08\0\0\0");
+    let mut encoded = Vec::new();
+    let mut writer = png::Encoder::new(&mut encoded, 2, 2)
+        .write_header()
+        .unwrap();
+    writer.write_chunk(png::chunk::eXIf, &exif).unwrap();
+    writer.write_image_data(&[0; 4]).unwrap();
+    writer.finish().unwrap();
+    let end = 33 + 12 + exif.len();
+    png.splice(33..33, encoded[33..end].iter().copied());
+    let options = GltfOptions {
+        limits: GltfLimits {
+            max_image_scratch_bytes: 528 * 1024,
+            ..GltfLimits::default()
+        },
+        ..GltfOptions::default()
+    };
+    let clean = load_glb(&textured_quad("image/png", &png_fixture()), options).unwrap();
+    let with_exif = load_glb(&textured_quad("image/png", &png), options).unwrap();
+    assert_eq!(with_exif.textures(), clean.textures());
+}
+
+#[test]
+fn wide_single_mcu_row_jpeg_has_a_checked_scratch_boundary() {
+    let jpeg = include_bytes!("../test-wide.jpg");
+    // 8192x8 grayscale: output, padded samples, two live i16 rows, and a whole queued row.
+    let bound = 8 * 8192 * 8 + 4 * jpeg.len() + 128 * 1024 + 128;
+    let bytes = textured_quad("image/jpeg", jpeg);
+    let load = |max_image_scratch_bytes| {
+        load_glb(
+            &bytes,
+            GltfOptions {
+                limits: GltfLimits {
+                    max_image_scratch_bytes,
+                    ..GltfLimits::default()
+                },
+                ..GltfOptions::default()
+            },
+        )
+    };
+    assert!(matches!(
+        load(bound - 1),
+        Err(GltfError::Limit {
+            resource: "image scratch bytes",
+            ..
+        })
+    ));
+    assert!(load(bound + 1).is_ok());
 }

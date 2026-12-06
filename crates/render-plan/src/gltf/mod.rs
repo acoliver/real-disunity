@@ -5,10 +5,13 @@ mod extensions;
 mod geometry;
 mod image_headers;
 mod images;
+mod json_scan;
 mod limits;
 mod materials;
 mod metadata;
 mod nodes;
+mod png_stream;
+mod shapes;
 mod stock;
 mod tangents;
 #[cfg(test)]
@@ -159,17 +162,21 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     check_input_size(bytes.len() as u64, options.limits)?;
     let (json, blob) = container::parse(bytes)?;
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
+    json_scan::scan(json, options.limits)?;
     let json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
-    metadata::preflight(&json, options.limits)?;
+    shapes::validate(&json, options.limits)?;
+    metadata::preflight(&json)?;
     let root = serde_json::from_value(json).map_err(gltf::Error::Deserialize)?;
-    let document = validate_document(root)?;
+    let document = validate_document(root, options.limits)?;
     validate_buffers(&document, blob)?;
     let (nodes, worlds) = nodes::load(&document, options.space)?;
     let mut textures = images::Textures::new(&document, blob, options.limits);
-    let materials: Vec<_> = document
-        .materials()
-        .map(|material| materials::load(&document, &material, &mut textures))
-        .collect::<Result<_, _>>()?;
+    let materials = limits::Budget::new("materials", options.limits.max_materials).try_collect(
+        document.materials().len(),
+        document
+            .materials()
+            .map(|material| materials::load(&document, &material, &mut textures)),
+    )?;
     let default_material = document
         .meshes()
         .flat_map(|mesh| mesh.primitives())
@@ -179,9 +186,9 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .transpose()?;
     let required_extensions = Arc::from(document.as_json().extensions_required.as_slice());
     let mut budget = limits::GeometryBudget::new(options.limits);
-    let meshes = document
-        .meshes()
-        .map(|mesh| {
+    let meshes = limits::Budget::new("meshes", options.limits.max_meshes).try_collect(
+        document.meshes().len(),
+        document.meshes().map(|mesh| {
             geometry::load(
                 &mesh,
                 blob,
@@ -191,8 +198,8 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
                 default_material.as_ref(),
                 &required_extensions,
             )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        }),
+    )?;
     textures.finish_unused()?;
     let white_texture = materials
         .iter()
@@ -213,7 +220,10 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     })
 }
 
-fn validate_document(root: gltf::json::Root) -> Result<gltf::Document, GltfError> {
+fn validate_document(
+    root: gltf::json::Root,
+    limits: GltfLimits,
+) -> Result<gltf::Document, GltfError> {
     for name in root.extensions_used.iter().map(String::as_str) {
         if matches!(
             name,
@@ -259,7 +269,7 @@ fn validate_document(root: gltf::json::Root) -> Result<gltf::Document, GltfError
             return Err(GltfError::unsupported(name));
         }
     }
-    validation::validate(&root)?;
+    validation::validate(&root, limits)?;
     Ok(gltf::Document::from_json_without_validation(root))
 }
 
@@ -342,11 +352,32 @@ fn check_input_size(length: u64, limits: GltfLimits) -> Result<(), GltfError> {
 }
 
 pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<GltfAsset, GltfError> {
-    let file = File::open(path)?;
-    check_input_size(file.metadata()?.len(), options.limits)?;
-    let mut bytes = Vec::new();
-    file.take((options.limits.max_input_bytes as u64).saturating_add(1))
-        .read_to_end(&mut bytes)?;
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    check_input_size(length, options.limits)?;
+    let budget = limits::Budget::new(limits::INPUT_BYTES, options.limits.max_input_bytes);
+    let mut bytes = budget.capacity(usize::try_from(length).map_err(|_| budget.error())?)?;
+    let mut chunk = [0; 8192];
+    loop {
+        let read = match file.read(&mut chunk) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if read == 0 {
+            break;
+        }
+        let total = bytes
+            .len()
+            .checked_add(read)
+            .ok_or_else(|| budget.error())?;
+        check_input_size(total as u64, options.limits)?;
+        budget.reserve(&mut bytes, read)?;
+        bytes.extend_from_slice(
+            chunk
+                .get(..read)
+                .ok_or_else(|| GltfError::invalid("invalid file read count"))?,
+        );
+    }
     load_glb(&bytes, options)
 }
 

@@ -13,23 +13,41 @@ impl JpegFrame {
     pub(super) fn check_scratch(&self, encoded: usize, limit: usize) -> Result<(), GltfError> {
         let [w, h] = [self.width as usize, self.height as usize];
         let [mcu_w, mcu_h] = self.sampling.map(|n| n * 8);
-        let padded = checked_scratch(
-            w.checked_next_multiple_of(mcu_w)
-                .zip(h.checked_next_multiple_of(mcu_h))
-                .and_then(|(w, h)| w.checked_mul(h))
-                .and_then(|n| n.checked_mul(self.components)),
-            limit,
-        )?;
-        // Sample planes, pending 16-bit worker rows and, for progressive, resident coefficients.
-        let plane_factor = if self.progressive { 5 } else { 3 };
-        let scratch = w
-            .checked_mul(h)
-            .and_then(|n| n.checked_mul(self.components))
-            .zip(padded.checked_mul(plane_factor))
-            .and_then(|(a, b)| a.checked_add(b))
-            .zip(encoded.checked_mul(4))
-            .and_then(|(a, b)| a.checked_add(b))
-            .and_then(|n| n.checked_add(CODEC_OVERHEAD));
+        let scratch = (|| {
+            let padded_width = w.checked_next_multiple_of(mcu_w)?;
+            let mcu_rows = h.div_ceil(mcu_h);
+            // Every component is bounded by the largest sampling grid. Each sample plane
+            // holds u8s; coefficient planes and rows hold i16s. Sequential decoding can
+            // have the old row and its replacement live simultaneously. The MPSC worker
+            // can queue a whole scan, so charge all rows even when it runs synchronously.
+            let row = padded_width
+                .checked_mul(mcu_h)?
+                .checked_mul(self.components)?;
+            let planes = row.checked_mul(mcu_rows)?;
+            let coefficients = if self.progressive {
+                planes.checked_mul(2)?
+            } else {
+                row.checked_mul(4)?
+            };
+            let queued = planes
+                .checked_mul(2)?
+                .checked_add(mcu_rows.checked_mul(self.components)?.checked_mul(128)?)?;
+            let output = w.checked_mul(h)?.checked_mul(self.components)?;
+            let upsample = if self.components == 1 {
+                0
+            } else {
+                w.checked_mul(self.sampling[0])?
+                    .checked_mul(self.components)?
+            };
+            // Encoded segment copies and the retained ICC segment list also occupy scratch.
+            output
+                .checked_add(planes)?
+                .checked_add(coefficients)?
+                .checked_add(queued)?
+                .checked_add(upsample)?
+                .checked_add(encoded.checked_mul(4)?)?
+                .checked_add(CODEC_OVERHEAD)
+        })();
         checked_scratch(scratch, limit).map(|_| ())
     }
 }
@@ -38,10 +56,12 @@ impl JpegFrame {
 const CODEC_OVERHEAD: usize = 128 * 1024;
 
 fn checked_scratch(size: Option<usize>, limit: usize) -> Result<usize, GltfError> {
-    let size = size.ok_or(GltfError::Limit {
-        resource: IMAGE_SCRATCH_BYTES,
-        limit,
-    })?;
+    let size = size
+        .filter(|&n| isize::try_from(n).is_ok())
+        .ok_or(GltfError::Limit {
+            resource: IMAGE_SCRATCH_BYTES,
+            limit,
+        })?;
     check_limit(IMAGE_SCRATCH_BYTES, size, limit)?;
     Ok(size)
 }
@@ -138,29 +158,6 @@ impl ImageInput<'_> {
             depth,
             color,
         })
-    }
-
-    pub(super) fn reject_png_animation(&self) -> Result<(), GltfError> {
-        let mut chunks = self
-            .bytes
-            .get(8..)
-            .ok_or_else(|| self.error("truncated PNG signature"))?;
-        while let Some((header, rest)) = chunks.split_first_chunk::<8>() {
-            let (length, kind) = header.split_first_chunk::<4>().expect("PNG chunk header");
-            if matches!(kind, b"acTL" | b"fcTL" | b"fdAT") {
-                return Err(self.error("animated PNG is unsupported"));
-            }
-            if kind == b"IEND" {
-                break;
-            }
-            let size = (u32::from_be_bytes(*length) as usize)
-                .checked_add(4)
-                .ok_or_else(|| self.error("PNG chunk length overflow"))?;
-            chunks = rest
-                .get(size..)
-                .ok_or_else(|| self.error("truncated PNG chunk"))?;
-        }
-        Ok(())
     }
 }
 

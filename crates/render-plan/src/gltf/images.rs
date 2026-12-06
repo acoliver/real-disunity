@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
-    io::Cursor,
 };
 
 use num_traits::ToPrimitive;
@@ -11,6 +10,7 @@ use crate::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
 use super::{
     GltfError, GltfLimits,
     limits::{Budget, IMAGE_SCRATCH_BYTES, TEXTURE_BYTES},
+    png_stream::PixelPng,
 };
 
 pub(super) struct Textures<'a> {
@@ -80,20 +80,26 @@ impl<'a> Textures<'a> {
         if let Some(&handle) = self.image_handles.get(&key) {
             return Ok(handle);
         }
+        self.image_handles
+            .try_reserve(1)
+            .map_err(|_| self.budget.error())?;
         if let Some(&handle) = self.image_handles.get(&(key.0, !srgb)) {
             let SceneTexture::Texels {
                 width,
                 height,
                 bytes,
                 ..
-            } = &self.table[handle.raw() as usize]
+            } = self
+                .table
+                .get(handle.raw() as usize)
+                .ok_or_else(|| GltfError::invalid("missing decoded texture"))?
             else {
-                unreachable!("decoded table only contains texels");
+                return Err(GltfError::invalid("expected decoded texture texels"));
             };
             let size = charge_texture(&mut self.budget, *width, *height)?;
             let base = image_len(*width, *height, 4).ok_or_else(|| self.budget.error())?;
-            let mut base_bytes = Vec::with_capacity(size);
-            base_bytes.extend_from_slice(&bytes[..base]);
+            let mut base_bytes = self.budget.capacity(size)?;
+            base_bytes.extend_from_slice(bytes.get(..base).ok_or_else(|| self.budget.error())?);
             let decoded = Rgba {
                 width: *width,
                 height: *height,
@@ -133,6 +139,9 @@ impl<'a> Textures<'a> {
         rgba.width.hash(&mut hash);
         rgba.height.hash(&mut hash);
         rgba.bytes.hash(&mut hash);
+        self.content
+            .try_reserve(1)
+            .map_err(|_| self.budget.error())?;
         let bucket = self.content.entry(hash.finish()).or_default();
         let color_space = if srgb {
             TextureColorSpace::Srgb
@@ -140,7 +149,7 @@ impl<'a> Textures<'a> {
             TextureColorSpace::Linear
         };
         if let Some(&existing) = bucket.iter().find(|h| {
-            matches!(&self.table[h.raw() as usize], SceneTexture::Texels { width, height, bytes, color_space: space, .. }
+            matches!(self.table.get(h.raw() as usize), Some(SceneTexture::Texels { width, height, bytes, color_space: space, .. })
                 if *width == rgba.width && *height == rgba.height && *space == color_space && bytes.starts_with(&rgba.bytes))
         }) {
             return Ok(existing);
@@ -148,7 +157,9 @@ impl<'a> Textures<'a> {
         let handle = TextureHandle::from_raw(
             u32::try_from(self.table.len()).map_err(|_| GltfError::invalid("too many textures"))?,
         );
-        self.table.push(rgba.with_mips(color_space));
+        self.budget.reserve(&mut self.table, 1)?;
+        self.budget.reserve(bucket, 1)?;
+        self.table.push(rgba.with_mips(color_space, &self.budget)?);
         bucket.push(handle);
         Ok(handle)
     }
@@ -161,7 +172,11 @@ struct Rgba {
 }
 
 impl Rgba {
-    fn with_mips(self, color_space: TextureColorSpace) -> SceneTexture {
+    fn with_mips(
+        self,
+        color_space: TextureColorSpace,
+        budget: &Budget,
+    ) -> Result<SceneTexture, GltfError> {
         let Self {
             width,
             height,
@@ -186,7 +201,11 @@ impl Rgba {
                 for x in 0..nw {
                     let xs = Footprint::new(x, w, nw);
                     let ys = Footprint::new(y, h, nh);
-                    let pixel = average(&bytes[start..end], w, xs, ys, srgb.then_some(&linear));
+                    let source = bytes.get(start..end).ok_or_else(|| budget.error())?;
+                    let pixel = average(source, w, xs, ys, srgb.then_some(&linear))?;
+                    if bytes.capacity() - bytes.len() < pixel.len() {
+                        return Err(budget.error());
+                    }
                     bytes.extend(pixel);
                 }
             }
@@ -194,14 +213,14 @@ impl Rgba {
             [w, h] = [nw, nh];
             mips += 1;
         }
-        SceneTexture::Texels {
+        Ok(SceneTexture::Texels {
             width,
             height,
             mips,
             color_space,
             format: TexelFormat::Rgba8Unorm,
             bytes: bytes.into_boxed_slice(),
-        }
+        })
     }
 }
 
@@ -245,15 +264,17 @@ fn average(
     xs: Footprint,
     ys: Footprint,
     linear: Option<&[f32; 256]>,
-) -> [u8; 4] {
+) -> Result<[u8; 4], GltfError> {
     let mut sums = [0.0; 4];
     for (y, wy) in ys.weights() {
         for (x, wx) in xs.weights() {
             let offset = 4 * (y * width + x);
             for (c, sum) in sums.iter_mut().enumerate() {
-                let v = bytes[offset + c];
+                let v = *bytes
+                    .get(offset + c)
+                    .ok_or_else(|| GltfError::invalid("mip footprint exceeds its source"))?;
                 let value = if let Some(table) = linear.filter(|_| c < 3) {
-                    table[v as usize]
+                    table[usize::from(v)]
                 } else {
                     f32::from(v) / 255.0
                 };
@@ -261,7 +282,7 @@ fn average(
             }
         }
     }
-    std::array::from_fn(|c| {
+    Ok(std::array::from_fn(|c| {
         let value = sums[c];
         let encoded = if c == 3 || linear.is_none() {
             value
@@ -274,7 +295,7 @@ fn average(
             .round()
             .to_u8()
             .expect("mip filter stays in byte range")
-    })
+    }))
 }
 
 fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize, GltfError> {
@@ -316,11 +337,8 @@ impl ImageInput<'_> {
         let (width, height) = (header.width, header.height);
         let decoder_limit = header.decoder_limit(scratch_limit)?;
         let size = charge_texture(budget, width, height)?;
-        self.reject_png_animation()?;
-        let mut decoder = png::Decoder::new(Cursor::new(self.bytes));
+        let mut decoder = png::Decoder::new(std::io::BufReader::new(PixelPng::new(self)?));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
-        decoder.set_ignore_text_chunk(true);
-        decoder.set_ignore_iccp_chunk(true);
         decoder.set_limits(png::Limits {
             bytes: decoder_limit,
         });
@@ -330,7 +348,8 @@ impl ImageInput<'_> {
         let output_size = reader
             .output_buffer_size()
             .ok_or_else(|| self.error("PNG output size overflow"))?;
-        let mut output = vec![0; output_size];
+        let mut output = Budget::new(IMAGE_SCRATCH_BYTES, scratch_limit).capacity(output_size)?;
+        output.resize(output_size, 0);
         let frame = reader
             .next_frame(&mut output)
             .map_err(|e| self.png_error(e, scratch_limit))?;
@@ -352,7 +371,14 @@ impl ImageInput<'_> {
         Ok(Rgba {
             width,
             height,
-            bytes: rgba_bytes(&output[..length], channels, size),
+            bytes: rgba_bytes(
+                output
+                    .get(..length)
+                    .ok_or_else(|| self.error("truncated PNG output"))?,
+                channels,
+                size,
+                budget,
+            )?,
         })
     }
 
@@ -386,7 +412,7 @@ impl ImageInput<'_> {
         Ok(Rgba {
             width,
             height,
-            bytes: rgba_bytes(&pixels, channels, size),
+            bytes: rgba_bytes(&pixels, channels, size, budget)?,
         })
     }
 }
@@ -397,8 +423,13 @@ fn image_len(width: u32, height: u32, channels: usize) -> Option<usize> {
         .checked_mul(channels)
 }
 
-fn rgba_bytes(pixels: &[u8], channels: usize, chain_size: usize) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(chain_size);
+fn rgba_bytes(
+    pixels: &[u8],
+    channels: usize,
+    chain_size: usize,
+    budget: &Budget,
+) -> Result<Vec<u8>, GltfError> {
+    let mut bytes = budget.capacity(chain_size)?;
     match channels {
         1 => bytes.extend(pixels.iter().flat_map(|&v| [v, v, v, 255])),
         2 => bytes.extend(
@@ -418,5 +449,5 @@ fn rgba_bytes(pixels: &[u8], channels: usize, chain_size: usize) -> Vec<u8> {
         4 => bytes.extend_from_slice(pixels),
         _ => unreachable!("the decoder produces one to four channels"),
     }
-    bytes
+    Ok(bytes)
 }

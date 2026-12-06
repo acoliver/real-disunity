@@ -153,6 +153,11 @@ pub(super) fn load(
 }
 
 impl GltfMaterial {
+    pub(super) fn tangent_binding(&self) -> Option<GltfTextureBinding> {
+        self.normal
+            .or_else(|| self.extensions.clearcoat.as_ref()?.normal_texture)
+    }
+
     pub(super) fn core_bindings(
         &self,
         emissive: Option<GltfTextureBinding>,

@@ -19,6 +19,8 @@ pub struct GltfLimits {
     pub max_image_scratch_bytes: usize,
     /// Encoded JSON chunk, including padding (32 MiB).
     pub max_json_bytes: usize,
+    /// Nested JSON containers including the root (64, at most 127).
+    pub max_json_depth: usize,
     /// Top-level node records (100,000).
     pub max_nodes: usize,
     /// Top-level mesh records (50,000).
@@ -58,6 +60,7 @@ impl Default for GltfLimits {
             max_texture_bytes: DEFAULT_MAX_TEXTURE_BYTES,
             max_image_scratch_bytes: 256 * 1024 * 1024,
             max_json_bytes: 32 * 1024 * 1024,
+            max_json_depth: 64,
             max_nodes: 100_000,
             max_meshes: 50_000,
             max_primitives: 100_000,
@@ -93,6 +96,7 @@ pub(super) fn check_limit(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Budget {
     resource: &'static str,
     limit: usize,
@@ -121,6 +125,14 @@ impl Budget {
         self.used -= amount;
     }
 
+    pub(super) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    pub(super) fn remaining(&self) -> usize {
+        self.limit - self.used
+    }
+
     pub(super) fn error(&self) -> GltfError {
         GltfError::Limit {
             resource: self.resource,
@@ -132,6 +144,7 @@ impl Budget {
 pub(super) struct GeometryBudget {
     pub(super) vertices: Budget,
     pub(super) indices: Budget,
+    pub(super) primitives: Budget,
 }
 
 impl GeometryBudget {
@@ -139,6 +152,69 @@ impl GeometryBudget {
         Self {
             vertices: Budget::new("vertices", limits.max_vertices),
             indices: Budget::new("indices", limits.max_indices),
+            primitives: Budget::new("primitives", limits.max_primitives),
         }
+    }
+}
+
+pub(super) fn reserve<T>(
+    buffer: &mut Vec<T>,
+    additional: usize,
+    resource: &'static str,
+    limit: usize,
+) -> Result<(), GltfError> {
+    let error = || GltfError::Limit { resource, limit };
+    buffer
+        .len()
+        .checked_add(additional)
+        .and_then(|len| len.checked_mul(std::mem::size_of::<T>()))
+        .filter(|&bytes| isize::try_from(bytes).is_ok())
+        .ok_or_else(error)?;
+    buffer.try_reserve_exact(additional).map_err(|_| error())
+}
+
+impl Budget {
+    pub(super) fn capacity<T>(&self, count: usize) -> Result<Vec<T>, GltfError> {
+        let mut buffer = Vec::new();
+        self.reserve(&mut buffer, count)?;
+        Ok(buffer)
+    }
+
+    pub(super) fn reserve<T>(
+        &self,
+        buffer: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), GltfError> {
+        reserve(buffer, additional, self.resource, self.limit)
+    }
+
+    pub(super) fn collect<T>(
+        &self,
+        count: usize,
+        items: impl IntoIterator<Item = T>,
+    ) -> Result<Vec<T>, GltfError> {
+        let mut buffer = self.capacity(count)?;
+        for item in items {
+            if buffer.len() == count {
+                return Err(GltfError::invalid("stream exceeds its declared count"));
+            }
+            buffer.push(item);
+        }
+        Ok(buffer)
+    }
+
+    pub(super) fn try_collect<T>(
+        &self,
+        count: usize,
+        items: impl IntoIterator<Item = Result<T, GltfError>>,
+    ) -> Result<Vec<T>, GltfError> {
+        let mut buffer = self.capacity(count)?;
+        for item in items {
+            if buffer.len() == count {
+                return Err(GltfError::invalid("stream exceeds its declared count"));
+            }
+            buffer.push(item?);
+        }
+        Ok(buffer)
     }
 }

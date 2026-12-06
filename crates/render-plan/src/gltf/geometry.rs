@@ -11,7 +11,9 @@ use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
     GltfError, GltfMaterial, GltfMesh, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    GltfTextureTransform, limits::GeometryBudget, select_uv, tangents,
+    GltfTextureTransform,
+    limits::{Budget, GeometryBudget},
+    select_uv, tangents,
 };
 
 pub(super) fn load(
@@ -23,14 +25,15 @@ pub(super) fn load(
     default_material: Option<&GltfMaterial>,
     required_extensions: &Arc<[String]>,
 ) -> Result<GltfMesh, GltfError> {
-    let primitives = mesh
-        .primitives()
-        .map(|primitive| {
+    let allocation = budget.primitives;
+    let primitives = allocation.try_collect(
+        mesh.primitives().len(),
+        mesh.primitives().map(|primitive| {
             let material = primitive
                 .material()
                 .index()
                 .map_or(default_material, |index| materials.get(index))
-                .expect("primitive material was resolved before geometry");
+                .ok_or_else(|| GltfError::invalid("missing primitive material"))?;
             load_primitive(
                 &primitive,
                 blob,
@@ -39,8 +42,8 @@ pub(super) fn load(
                 material,
                 required_extensions,
             )
-        })
-        .collect::<Result<_, _>>()?;
+        }),
+    )?;
     Ok(GltfMesh {
         name: mesh.name().map(str::to_owned),
         primitives,
@@ -76,7 +79,7 @@ fn load_primitive(
     let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
     data.generate_flat_normals(budget)?;
     let authored_tangents = data.tangents.is_some();
-    if !authored_tangents && let Some(normal) = material.normal {
+    if !authored_tangents && let Some(normal) = material.tangent_binding() {
         data.generate_tangents(normal, budget)?;
     }
     data.into_primitive(
@@ -84,6 +87,7 @@ fn load_primitive(
         space,
         authored_tangents,
         Arc::clone(required_extensions),
+        &budget.vertices,
     )
 }
 
@@ -121,33 +125,39 @@ fn read_streams(
     let reader = primitive.reader(|_| Some(blob));
     let positions = reader
         .read_positions()
-        .ok_or(GltfError::Missing("POSITION"))?
-        .map(Vec3::from_array)
-        .collect::<Vec<_>>();
-    let indices = read_indices(primitive, blob, positions.len())?;
+        .ok_or(GltfError::Missing("POSITION"))?;
+    let vertices = &budget.vertices;
+    let positions = vertices.collect(count, positions.map(Vec3::from_array))?;
+    let indices = read_indices(primitive, blob, count, &budget.indices)?;
+    let read_uv = |set| {
+        reader
+            .read_tex_coords(set)
+            .map(|uv| vertices.collect(count, uv.into_f32()))
+            .transpose()
+    };
+    let mut extra = BTreeMap::new();
+    for set in extra_uvs {
+        let coords = read_uv(set)?.ok_or(GltfError::Missing("material UVs"))?;
+        extra.insert(set, coords);
+    }
     let data = Streams {
         positions,
         indices,
         normals: reader
             .read_normals()
-            .map(|n| n.map(Vec3::from_array).collect()),
-        uv0: reader.read_tex_coords(0).map(|uv| uv.into_f32().collect()),
-        uv1: reader.read_tex_coords(1).map(|uv| uv.into_f32().collect()),
-        extra_uvs: extra_uvs
-            .into_iter()
-            .map(|set| {
-                let coords = reader
-                    .read_tex_coords(set)
-                    .expect("referenced UV accessor validated before read")
-                    .into_f32()
-                    .collect();
-                (set, coords)
-            })
-            .collect(),
+            .map(|n| vertices.collect(count, n.map(Vec3::from_array)))
+            .transpose()?,
+        uv0: read_uv(0)?,
+        uv1: read_uv(1)?,
+        extra_uvs: extra,
         colors: reader
             .read_colors(0)
-            .map(|color| color.into_rgba_f32().collect()),
-        tangents: reader.read_tangents().map(Iterator::collect),
+            .map(|color| vertices.collect(count, color.into_rgba_f32()))
+            .transpose()?,
+        tangents: reader
+            .read_tangents()
+            .map(|t| vertices.collect(count, t))
+            .transpose()?,
     };
     data.validate_floats()?;
     Ok(data)
@@ -190,6 +200,7 @@ fn read_indices(
     primitive: &Primitive<'_>,
     blob: &[u8],
     vertex_count: usize,
+    budget: &Budget,
 ) -> Result<Vec<u32>, GltfError> {
     use gltf::accessor::{DataType, Dimensions};
     let reader = primitive.reader(|_| Some(blob));
@@ -216,8 +227,13 @@ fn read_indices(
                 .read_indices()
                 .ok_or(GltfError::Missing("indices"))?
                 .into_u32();
-            let mut result = Vec::with_capacity(accessor.count());
+            let mut result = budget.capacity(accessor.count())?;
             for index in indices {
+                if result.len() == accessor.count() {
+                    return Err(GltfError::invalid(
+                        "index stream exceeds its declared count",
+                    ));
+                }
                 if index == reserved {
                     return Err(GltfError::invalid("reserved index value"));
                 }
@@ -225,9 +241,7 @@ fn read_indices(
             }
             result
         }
-        None => (0..u32::try_from(vertex_count)
-            .map_err(|_| GltfError::invalid("too many vertices"))?)
-            .collect(),
+        None => generated_indices(vertex_count, budget)?,
     };
     if indices.is_empty()
         || !indices.len().is_multiple_of(3)
@@ -283,23 +297,38 @@ impl Streams {
         let corners = self.indices.len();
         budget.vertices.charge(corners.saturating_sub(original))?;
         budget.vertices.release(original.saturating_sub(corners));
-        self.positions = reindex(&self.positions, &self.indices);
-        self.uv0 = self.uv0.as_ref().map(|v| reindex(v, &self.indices));
-        self.uv1 = self.uv1.as_ref().map(|v| reindex(v, &self.indices));
-        self.colors = self.colors.as_ref().map(|v| reindex(v, &self.indices));
+        let vertices = &budget.vertices;
+        self.positions = reindex(&self.positions, &self.indices, vertices)?;
+        self.uv0 = self
+            .uv0
+            .as_ref()
+            .map(|v| reindex(v, &self.indices, vertices))
+            .transpose()?;
+        self.uv1 = self
+            .uv1
+            .as_ref()
+            .map(|v| reindex(v, &self.indices, vertices))
+            .transpose()?;
+        self.colors = self
+            .colors
+            .as_ref()
+            .map(|v| reindex(v, &self.indices, vertices))
+            .transpose()?;
         for uv in self.extra_uvs.values_mut() {
-            *uv = reindex(uv, &self.indices);
+            *uv = reindex(uv, &self.indices, vertices)?;
         }
         self.tangents = None;
-        self.indices = (0..u32::try_from(self.positions.len())
-            .map_err(|_| GltfError::invalid("too many triangle corners"))?)
-            .collect();
-        self.normals = Some(
-            self.positions
-                .chunks_exact(3)
-                .flat_map(|p| [(p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero(); 3])
-                .collect(),
-        );
+        self.indices = generated_indices(corners, &budget.indices)?;
+        self.normals = Some(vertices.collect(
+            corners,
+            self.positions.as_chunks::<3>().0.iter().flat_map(|p| {
+                let [a, b, c] = p.map(Vec3::as_dvec3);
+                [(b - a)
+                    .cross(c - a)
+                    .try_normalize()
+                    .map_or(Vec3::ZERO, glam::DVec3::as_vec3); 3]
+            }),
+        )?);
         Ok(())
     }
 
@@ -314,11 +343,8 @@ impl Streams {
             self.uv1.as_ref(),
             &self.extra_uvs,
         )
-        .expect("material UVs validated before read");
-        let normals = self
-            .normals
-            .as_mut()
-            .expect("normals prepared before tangents");
+        .ok_or(GltfError::Missing("material UVs"))?;
+        let normals = self.normals.as_mut().ok_or(GltfError::Missing("normals"))?;
         let linear = normal
             .transform
             .map_or(glam::Mat2::IDENTITY, GltfTextureTransform::linear);
@@ -327,21 +353,22 @@ impl Streams {
             normals,
             uv,
             &mut self.indices,
-            |uv| linear * uv,
+            linear.as_dmat2(),
             &mut budget.vertices,
+            &budget.indices,
         )?;
-        extend_stream(&mut self.positions, &frames.splits);
-        extend_stream(normals, &frames.splits);
+        extend_stream(&mut self.positions, &frames.splits, &budget.vertices)?;
+        extend_stream(normals, &frames.splits, &budget.vertices)?;
         for stream in self
             .uv0
             .iter_mut()
             .chain(&mut self.uv1)
             .chain(self.extra_uvs.values_mut())
         {
-            extend_stream(stream, &frames.splits);
+            extend_stream(stream, &frames.splits, &budget.vertices)?;
         }
         if let Some(colors) = &mut self.colors {
-            extend_stream(colors, &frames.splits);
+            extend_stream(colors, &frames.splits, &budget.vertices)?;
         }
         self.tangents = Some(frames.frames);
         Ok(())
@@ -353,15 +380,17 @@ impl Streams {
         space: GltfSpace,
         authored_tangents: bool,
         required_extensions: Arc<[String]>,
+        budget: &Budget,
     ) -> Result<GltfPrimitive, GltfError> {
-        let normals = self
-            .normals
-            .expect("normals prepared before scene conversion");
-        let positions = self
-            .positions
-            .into_iter()
-            .map(|v| space.position(v).to_array())
-            .collect::<Box<_>>();
+        let normals = self.normals.ok_or(GltfError::Missing("normals"))?;
+        let positions = budget
+            .collect(
+                self.positions.len(),
+                self.positions
+                    .into_iter()
+                    .map(|v| space.position(v).to_array()),
+            )?
+            .into_boxed_slice();
         let position_scale = if space == GltfSpace::Authored {
             1000.0
         } else {
@@ -369,7 +398,7 @@ impl Streams {
         };
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
-        let mut vertices = Vec::with_capacity(positions.len());
+        let mut vertices = budget.capacity(positions.len())?;
         for (index, (&position, normal)) in positions.iter().zip(normals).enumerate() {
             let point = Vec3::from_array(position);
             min = min.min(point);
@@ -378,7 +407,7 @@ impl Streams {
                 .tangents
                 .as_ref()
                 .map(|ts| {
-                    let [x, y, z, w] = ts[index];
+                    let &[x, y, z, w] = stream_element(ts, index)?;
                     quantize(
                         space.direction(Vec3::new(x, y, z)).extend(w).to_array(),
                         1_000_000.0,
@@ -390,7 +419,11 @@ impl Streams {
                 normal_micro: quantize(space.direction(normal).to_array(), 1_000_000.0)?,
                 tangent_micro: tangent,
                 texcoord_micro: quantize(
-                    self.uv0.as_ref().map_or([0.0; 2], |uv| uv[index]),
+                    self.uv0
+                        .as_ref()
+                        .map(|uv| stream_element(uv, index).copied())
+                        .transpose()?
+                        .unwrap_or([0.0; 2]),
                     1_000_000.0,
                 )?,
             });
@@ -415,15 +448,35 @@ impl Streams {
     }
 }
 
-fn reindex<T: Copy>(values: &[T], indices: &[u32]) -> Vec<T> {
-    indices.iter().map(|&i| values[i as usize]).collect()
+fn generated_indices(count: usize, budget: &Budget) -> Result<Vec<u32>, GltfError> {
+    budget.collect(count, 0..u32::try_from(count).map_err(|_| budget.error())?)
 }
 
-fn extend_stream<T: Copy>(values: &mut Vec<T>, source_indices: &[usize]) {
-    values.reserve_exact(source_indices.len());
+fn stream_element<T>(values: &[T], index: usize) -> Result<&T, GltfError> {
+    values
+        .get(index)
+        .ok_or_else(|| GltfError::invalid("vertex index exceeds its stream"))
+}
+
+fn reindex<T: Copy>(values: &[T], indices: &[u32], budget: &Budget) -> Result<Vec<T>, GltfError> {
+    budget.try_collect(
+        indices.len(),
+        indices
+            .iter()
+            .map(|&i| stream_element(values, i as usize).copied()),
+    )
+}
+
+pub(super) fn extend_stream<T: Copy>(
+    values: &mut Vec<T>,
+    source_indices: &[usize],
+    budget: &Budget,
+) -> Result<(), GltfError> {
+    budget.reserve(values, source_indices.len())?;
     for &index in source_indices {
-        values.push(values[index]);
+        values.push(*stream_element(values, index)?);
     }
+    Ok(())
 }
 
 pub(super) fn quantize<const N: usize>(

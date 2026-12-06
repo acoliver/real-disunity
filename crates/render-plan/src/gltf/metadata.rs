@@ -1,29 +1,8 @@
 use serde_json::Value;
 
-use super::{GltfError, GltfLimits, limits::check_limit};
+use super::GltfError;
 
-pub(super) fn preflight(doc: &Value, limits: GltfLimits) -> Result<(), GltfError> {
-    for (table, limit) in [
-        ("nodes", limits.max_nodes),
-        ("meshes", limits.max_meshes),
-        ("accessors", limits.max_accessors),
-        ("materials", limits.max_materials),
-        ("images", limits.max_images),
-        ("textures", limits.max_textures),
-        ("buffers", limits.max_buffers),
-        ("bufferViews", limits.max_buffer_views),
-        ("samplers", limits.max_samplers),
-        ("scenes", limits.max_scenes),
-        ("cameras", limits.max_cameras),
-        ("skins", limits.max_skins),
-        ("animations", limits.max_animations),
-    ] {
-        check_limit(table, records(&doc[table]).len(), limit)?;
-    }
-    let mut primitives = super::limits::Budget::new("primitives", limits.max_primitives);
-    for mesh in records(&doc["meshes"]) {
-        primitives.charge(records(&mesh["primitives"]).len())?;
-    }
+pub(super) fn preflight(doc: &Value) -> Result<(), GltfError> {
     References(doc).validate()
 }
 
@@ -134,37 +113,8 @@ impl References<'_> {
     }
 
     fn material(&self, material: &Value) -> Result<(), GltfError> {
-        let extensions = &material["extensions"];
-        for (record, slots) in [
-            (
-                material,
-                &["normalTexture", "occlusionTexture", "emissiveTexture"][..],
-            ),
-            (
-                &material["pbrMetallicRoughness"],
-                &["baseColorTexture", "metallicRoughnessTexture"],
-            ),
-            (
-                &extensions["KHR_materials_clearcoat"],
-                &[
-                    "clearcoatTexture",
-                    "clearcoatRoughnessTexture",
-                    "clearcoatNormalTexture",
-                ],
-            ),
-            (
-                &extensions["KHR_materials_sheen"],
-                &["sheenColorTexture", "sheenRoughnessTexture"],
-            ),
-            (
-                &extensions["KHR_materials_specular"],
-                &["specularTexture", "specularColorTexture"],
-            ),
-            (
-                &extensions["KHR_materials_transmission"],
-                &["transmissionTexture"],
-            ),
-        ] {
+        for &(key, slots) in super::shapes::TEXTURE_SLOTS {
+            let record = super::shapes::material_record(material, key);
             for &slot in slots {
                 if let Some(info) = record.get(slot).filter(|info| !info.is_null()) {
                     self.index(&info["index"], "textures", slot)?;

@@ -25,7 +25,8 @@ thiserror.workspace = true
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_emissive_strength", "KHR_materials_specular", "extensions", "KHR_materials_transmission", "KHR_materials_ior", "KHR_texture_transform"], optional = true }
 png = { workspace = true, optional = true }
 num-traits = { version = "0.2.19", default-features = false, optional = true }
-jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
+# The JPEG scratch bound in gltf/image_headers.rs is tied to this decoder.
+jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 
 [lints]
 workspace = true

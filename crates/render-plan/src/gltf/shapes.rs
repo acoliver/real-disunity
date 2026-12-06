@@ -1,0 +1,156 @@
+use serde_json::Value;
+
+use super::{GltfError, GltfLimits, json_scan};
+
+pub(super) fn validate(doc: &Value, limits: GltfLimits) -> Result<(), GltfError> {
+    record(doc, "root")?;
+    record(&doc["asset"], "asset")?;
+    for (name, _) in json_scan::tables(limits) {
+        for item in table(doc, name)? {
+            validate_entry(name, item)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_entry(name: &str, item: &Value) -> Result<(), GltfError> {
+    match name {
+        "accessors" => {
+            numeric(item, "componentType", &[5120, 5121, 5122, 5123, 5125, 5126])?;
+            if let Some(sparse) = child(item, "sparse")? {
+                child(sparse, "indices")?;
+                child(sparse, "values")?;
+            }
+        }
+        "bufferViews" => numeric(item, "target", &[34962, 34963])?,
+        "samplers" => {
+            numeric(item, "magFilter", &[9728, 9729])?;
+            numeric(item, "minFilter", &[9728, 9729, 9984, 9985, 9986, 9987])?;
+            for field in ["wrapS", "wrapT"] {
+                numeric(item, field, &[33071, 33648, 10497])?;
+            }
+        }
+        "meshes" => primitives(item)?,
+        "materials" => material(item)?,
+        "cameras" => {
+            child(item, "orthographic")?;
+            child(item, "perspective")?;
+        }
+        "animations" => {
+            table(item, "samplers")?;
+            for channel in table(item, "channels")? {
+                child(channel, "target")?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn primitives(mesh: &Value) -> Result<(), GltfError> {
+    for p in table(mesh, "primitives")? {
+        // Attribute semantics are arbitrary keys, not record field names.
+        object(&p["attributes"], "attributes")?;
+        table(p, "targets")?;
+        numeric(p, "mode", &[0, 1, 2, 3, 4, 5, 6])?;
+    }
+    Ok(())
+}
+
+pub(super) const TEXTURE_SLOTS: &[(&str, &[&str])] = &[
+    (
+        "",
+        &["normalTexture", "occlusionTexture", "emissiveTexture"],
+    ),
+    (
+        "pbrMetallicRoughness",
+        &["baseColorTexture", "metallicRoughnessTexture"],
+    ),
+    (
+        "KHR_materials_clearcoat",
+        &[
+            "clearcoatTexture",
+            "clearcoatRoughnessTexture",
+            "clearcoatNormalTexture",
+        ],
+    ),
+    (
+        "KHR_materials_sheen",
+        &["sheenColorTexture", "sheenRoughnessTexture"],
+    ),
+    (
+        "KHR_materials_specular",
+        &["specularTexture", "specularColorTexture"],
+    ),
+    ("KHR_materials_transmission", &["transmissionTexture"]),
+];
+
+pub(super) fn material_record<'a>(material: &'a Value, key: &str) -> &'a Value {
+    match key {
+        "" => material,
+        "pbrMetallicRoughness" => &material[key],
+        _ => &material["extensions"][key],
+    }
+}
+
+fn material(value: &Value) -> Result<(), GltfError> {
+    child(value, "pbrMetallicRoughness")?;
+    for &(key, slots) in TEXTURE_SLOTS {
+        for &slot in slots {
+            child(material_record(value, key), slot)?;
+        }
+    }
+    Ok(())
+}
+
+fn object(value: &Value, name: &str) -> Result<(), GltfError> {
+    if !value.is_object() {
+        return Err(GltfError::Invalid(format!("{name} must be a JSON object")));
+    }
+    Ok(())
+}
+
+fn record(value: &Value, name: &str) -> Result<(), GltfError> {
+    object(value, name)?;
+    if let Some(extensions) = value.get("extensions") {
+        let map = extensions
+            .as_object()
+            .ok_or_else(|| GltfError::invalid("extensions must be a JSON object"))?;
+        for (name, extension) in map {
+            object(extension, name)?;
+        }
+    }
+    Ok(())
+}
+
+fn child<'a>(record_value: &'a Value, name: &str) -> Result<Option<&'a Value>, GltfError> {
+    let value = record_value.get(name).filter(|v| !v.is_null());
+    if let Some(value) = value {
+        record(value, name)?;
+    }
+    Ok(value)
+}
+
+fn table<'a>(parent: &'a Value, name: &str) -> Result<&'a [Value], GltfError> {
+    let Some(value) = parent.get(name) else {
+        return Ok(&[]);
+    };
+    let records = value
+        .as_array()
+        .ok_or_else(|| GltfError::Invalid(format!("{name} must be a JSON array")))?;
+    for item in records {
+        record(item, name)?;
+    }
+    Ok(records)
+}
+
+fn numeric(record: &Value, field: &str, valid: &[u64]) -> Result<(), GltfError> {
+    if let Some(value) = record.get(field).filter(|v| !v.is_null())
+        && !value.as_u64().is_some_and(|n| valid.contains(&n))
+    {
+        return Err(GltfError::Invalid(format!(
+            "{field} has invalid numeric enum value"
+        )));
+    }
+    Ok(())
+}

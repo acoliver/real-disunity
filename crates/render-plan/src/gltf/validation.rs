@@ -5,9 +5,9 @@ use gltf::json::{
 };
 use serde::Deserialize;
 
-use super::GltfError;
+use super::{GltfError, GltfLimits, limits::Budget};
 
-pub(super) fn validate(root: &Root) -> Result<(), GltfError> {
+pub(super) fn validate(root: &Root, limits: GltfLimits) -> Result<(), GltfError> {
     macro_rules! tables {
         ($($field:ident => $name:literal),* $(,)?) => {$({
             for (index, record) in root.$field.iter().enumerate() {
@@ -20,7 +20,7 @@ pub(super) fn validate(root: &Root) -> Result<(), GltfError> {
     tables!(accessors => "accessors", buffers => "buffers", buffer_views => "bufferViews",
         cameras => "cameras", images => "images", materials => "materials", nodes => "nodes",
         samplers => "samplers", scenes => "scenes", textures => "textures");
-    validate_meshes(root)
+    validate_meshes(root, limits.max_accessors)
 }
 
 fn check(root: &Root, record: &impl Validate, path: impl Fn() -> Path) -> Result<(), GltfError> {
@@ -61,8 +61,9 @@ fn validate_sources(root: &Root) -> Result<(), GltfError> {
     Ok(())
 }
 
-fn validate_meshes(root: &Root) -> Result<(), GltfError> {
-    let mut positions = vec![false; root.accessors.len()];
+fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
+    let mut positions = Budget::new("accessors", limit).capacity(root.accessors.len())?;
+    positions.resize(root.accessors.len(), false);
     for (mesh_index, mesh) in root.meshes.iter().enumerate() {
         for (index, primitive) in mesh.primitives.iter().enumerate() {
             let path = || {
@@ -76,10 +77,14 @@ fn validate_meshes(root: &Root) -> Result<(), GltfError> {
             check(root, &primitive.mode, || path().field("mode"))?;
             for (semantic, accessor) in &primitive.attributes {
                 check(root, semantic, || path().field("attributes"))?;
-                if *semantic == Checked::Valid(Semantic::Positions) && !positions[accessor.value()]
-                {
-                    validate_bounds(&root.accessors[accessor.value()], accessor.value())?;
-                    positions[accessor.value()] = true;
+                if *semantic == Checked::Valid(Semantic::Positions) {
+                    let index = accessor.value();
+                    let invalid = || GltfError::invalid("invalid POSITION accessor reference");
+                    let checked = positions.get_mut(index).ok_or_else(invalid)?;
+                    if !*checked {
+                        validate_bounds(root.accessors.get(index).ok_or_else(invalid)?, index)?;
+                        *checked = true;
+                    }
                 }
             }
             if !primitive

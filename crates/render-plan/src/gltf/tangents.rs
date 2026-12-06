@@ -1,4 +1,4 @@
-use glam::{DVec3, Vec2, Vec3};
+use glam::{DMat2, DVec2, DVec3, Vec3};
 
 use super::{GltfError, limits::Budget};
 
@@ -11,13 +11,13 @@ struct Frame {
 }
 
 impl Frame {
-    fn at(normal: Vec3, tangent: Vec3, bitangent: Vec3) -> Self {
-        let n = normal.try_normalize().unwrap_or(Vec3::Z);
+    fn at(normal: Vec3, tangent: DVec3, bitangent: DVec3) -> Self {
+        let n = normal.as_dvec3().try_normalize().unwrap_or(DVec3::Z);
         let direction = (tangent - n * n.dot(tangent))
             .try_normalize()
             .unwrap_or_else(|| n.any_orthonormal_vector());
         Self {
-            direction,
+            direction: direction.as_vec3(),
             negative: n.cross(direction).dot(bitangent) < 0.0,
         }
     }
@@ -57,7 +57,10 @@ impl Groups {
         let weighted = frame.direction.as_dvec3() * area;
         let mut current = source;
         loop {
-            let slot = &mut self.frames[current as usize];
+            let slot = self
+                .frames
+                .get_mut(current as usize)
+                .ok_or_else(invalid_index)?;
             let Some(group) = slot else {
                 *slot = Some(Group {
                     frame,
@@ -78,10 +81,13 @@ impl Groups {
         }
         budget.charge(1)?;
         let next = u32::try_from(self.frames.len()).map_err(|_| budget.error())?;
-        self.frames[current as usize]
-            .as_mut()
-            .expect("visited group")
+        self.frames
+            .get_mut(current as usize)
+            .and_then(Option::as_mut)
+            .ok_or_else(invalid_index)?
             .next = Some(next);
+        reserve_split(&mut self.frames, budget)?;
+        reserve_split(&mut self.splits, budget)?;
         self.splits.push(source as usize);
         self.frames.push(Some(Group {
             frame,
@@ -97,70 +103,113 @@ pub(super) struct Tangents {
     pub splits: Vec<usize>,
 }
 
+fn invalid_index() -> GltfError {
+    GltfError::invalid("tangent index exceeds its vertex stream")
+}
+
+fn reserve_split<T>(values: &mut Vec<T>, budget: &Budget) -> Result<(), GltfError> {
+    if values.len() == values.capacity() {
+        let increment = values
+            .len()
+            .max(1)
+            .min(budget.remaining().saturating_add(1));
+        budget.reserve(values, increment)?;
+    }
+    Ok(())
+}
+
 pub(super) fn generate(
     positions: &[Vec3],
     normals: &[Vec3],
     uv: &[[f32; 2]],
     indices: &mut [u32],
-    map_uv: impl Fn(Vec2) -> Vec2,
-    budget: &mut Budget,
+    linear: DMat2,
+    vertices: &mut Budget,
+    index_budget: &Budget,
 ) -> Result<Tangents, GltfError> {
+    let count = positions.len();
+    if normals.len() != count || uv.len() != count || !linear.is_finite() {
+        return Err(GltfError::invalid("invalid tangent inputs"));
+    }
     let mut groups = Groups {
-        frames: std::iter::repeat_with(|| None)
-            .take(positions.len())
-            .collect(),
+        frames: vertices.collect(count, std::iter::repeat_with(|| None).take(count))?,
         splits: Vec::new(),
     };
     // Use source vertex triples to fix both seam assignment and summation order.
-    let mut order: Vec<_> = (0..indices.len()).step_by(3).collect();
-    order.sort_unstable_by_key(|&i| [indices[i], indices[i + 1], indices[i + 2]]);
-    for start in order {
-        let tri = &mut indices[start..start + 3];
-        let corners = [tri[0], tri[1], tri[2]].map(|i| i as usize);
-        let points = corners.map(|i| positions[i]);
-        let uvs = corners.map(|i| map_uv(Vec2::from_array(uv[i])));
-        let (tangent, bitangent) = derivatives(points, uvs);
-        let [origin, p1, p2] = points.map(Vec3::as_dvec3);
-        let area = (p1 - origin).cross(p2 - origin).length();
+    let (triangles, remainder) = indices.as_chunks_mut::<3>();
+    if !remainder.is_empty() {
+        return Err(GltfError::invalid("incomplete tangent triangle"));
+    }
+    let mut order =
+        index_budget.collect(triangles.len(), triangles.iter_mut().map(|tri| (*tri, tri)))?;
+    order.sort_unstable_by_key(|&(key, _)| key);
+    for (key, tri) in order {
+        let [a, b, c] = key.map(|i| i as usize);
+        let point = |i| {
+            positions
+                .get(i)
+                .copied()
+                .map(Vec3::as_dvec3)
+                .ok_or_else(invalid_index)
+        };
+        let tex = |i| {
+            uv.get(i)
+                .copied()
+                .map(|p: [f32; 2]| DVec2::from_array(p.map(f64::from)))
+                .ok_or_else(invalid_index)
+        };
+        let origin = point(a)?;
+        let e = [point(b)? - origin, point(c)? - origin];
+        let origin_uv = tex(a)?;
+        let d = [
+            linear * (tex(b)? - origin_uv),
+            linear * (tex(c)? - origin_uv),
+        ];
+        let (tangent, bitangent) = derivatives(e, d);
+        let area = e[0].cross(e[1]).length();
         for index in tri {
-            let frame = Frame::at(normals[*index as usize], tangent, bitangent);
-            *index = groups.vertex(*index, frame, area, budget)?;
+            let normal = *normals.get(*index as usize).ok_or_else(invalid_index)?;
+            *index = groups.vertex(
+                *index,
+                Frame::at(normal, tangent, bitangent),
+                area,
+                vertices,
+            )?;
         }
     }
-    let frames = groups
-        .frames
-        .into_iter()
-        .enumerate()
-        .map(|(i, group)| {
-            group
-                .map_or_else(
-                    || Frame::at(normals[i], Vec3::ZERO, Vec3::ZERO),
-                    |g| Frame {
-                        direction: g
-                            .sum
-                            .try_normalize()
-                            .map_or(g.frame.direction, DVec3::as_vec3),
-                        negative: g.frame.negative,
-                    },
-                )
-                .xyzw()
-        })
-        .collect();
+    let frames = vertices.try_collect(
+        groups.frames.len(),
+        groups.frames.into_iter().enumerate().map(|(i, group)| {
+            let frame = match group {
+                Some(g) => Frame {
+                    direction: g
+                        .sum
+                        .try_normalize()
+                        .map_or(g.frame.direction, DVec3::as_vec3),
+                    negative: g.frame.negative,
+                },
+                None => Frame::at(
+                    *normals.get(i).ok_or_else(invalid_index)?,
+                    DVec3::ZERO,
+                    DVec3::ZERO,
+                ),
+            };
+            Ok(frame.xyzw())
+        }),
+    )?;
     Ok(Tangents {
         frames,
         splits: groups.splits,
     })
 }
 
-fn derivatives([origin, p1, p2]: [Vec3; 3], [uv, uv1, uv2]: [Vec2; 3]) -> (Vec3, Vec3) {
-    let (d1, d2) = (uv1 - uv, uv2 - uv);
+fn derivatives([e1, e2]: [DVec3; 2], [d1, d2]: [DVec2; 2]) -> (DVec3, DVec3) {
     let det = d1.perp_dot(d2);
-    // Degenerate UVs have no directional derivative. Only the sign of the
-    // determinant matters once the projected directions are normalized.
+    // Degenerate UVs have no directional derivative. The magnitude of the
+    // determinant cancels when the projected directions are normalized.
     if det == 0.0 {
-        return (Vec3::ZERO, Vec3::ZERO);
+        return (DVec3::ZERO, DVec3::ZERO);
     }
-    let (e1, e2) = (p1 - origin, p2 - origin);
     (
         (e1 * d2.y - e2 * d1.y) * det.signum(),
         (e2 * d1.x - e1 * d2.x) * det.signum(),

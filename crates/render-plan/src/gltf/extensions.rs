@@ -1,7 +1,11 @@
 use gltf::{Document, Material};
 use serde::Deserialize;
 
-use super::{GltfError, GltfTextureBinding, GltfTextureTransform, images::Textures, materials::{bind, bind_info}};
+use super::{
+    GltfError, GltfTextureBinding, GltfTextureTransform,
+    images::Textures,
+    materials::{bind, bind_info},
+};
 
 #[derive(Clone, Debug)]
 pub struct GltfMaterialExtensions {
@@ -45,28 +49,54 @@ pub struct GltfSheen {
     pub roughness_texture: Option<GltfTextureBinding>,
 }
 
-pub(super) fn load(document: &Document, material: &Material<'_>, textures: &mut Textures<'_>) -> Result<GltfMaterialExtensions, GltfError> {
-    let specular = material.specular().map(|s| Ok::<_, GltfError>(GltfSpecular {
-        factor: s.specular_factor(),
-        color: s.specular_color_factor(),
-        texture: bind_info(s.specular_texture(), textures, false)?,
-        color_texture: bind_info(s.specular_color_texture(), textures, false)?,
-    })).transpose()?;
-    let transmission = material.transmission().map(|t| Ok::<_, GltfError>(GltfTransmission {
-        factor: t.transmission_factor(),
-        texture: bind_info(t.transmission_texture(), textures, false)?,
-    })).transpose()?;
+pub(super) fn load(
+    document: &Document,
+    material: &Material<'_>,
+    textures: &mut Textures<'_>,
+) -> Result<GltfMaterialExtensions, GltfError> {
+    let specular = material
+        .specular()
+        .map(|s| {
+            Ok::<_, GltfError>(GltfSpecular {
+                factor: s.specular_factor(),
+                color: s.specular_color_factor(),
+                texture: bind_info(s.specular_texture(), textures, false)?,
+                color_texture: bind_info(s.specular_color_texture(), textures, false)?,
+            })
+        })
+        .transpose()?;
+    let transmission = material
+        .transmission()
+        .map(|t| {
+            Ok::<_, GltfError>(GltfTransmission {
+                factor: t.transmission_factor(),
+                texture: bind_info(t.transmission_texture(), textures, false)?,
+            })
+        })
+        .transpose()?;
     let coat = read::<RawClearcoat>(material, "KHR_materials_clearcoat")?;
     let sheen = read::<RawSheen>(material, "KHR_materials_sheen")?;
     Ok(GltfMaterialExtensions {
-        emissive_strength: material.emissive_strength(), ior: material.ior(), specular, transmission,
+        emissive_strength: material.emissive_strength(),
+        ior: material.ior(),
+        specular,
+        transmission,
         clearcoat: coat.map(|c| c.resolve(document, textures)).transpose()?,
         sheen: sheen.map(|s| s.resolve(document, textures)).transpose()?,
     })
 }
 
-fn read<T: serde::de::DeserializeOwned>(material: &Material<'_>, name: &str) -> Result<Option<T>, GltfError> {
-    material.extension_value(name).map(|value| serde_json::from_value(value.clone()).map_err(|e| GltfError::Invalid(format!("{name}: {e}")))).transpose()
+fn read<T: serde::de::DeserializeOwned>(
+    material: &Material<'_>,
+    name: &str,
+) -> Result<Option<T>, GltfError> {
+    material
+        .extension_value(name)
+        .map(|value| {
+            serde_json::from_value(value.clone())
+                .map_err(|e| GltfError::Invalid(format!("{name}: {e}")))
+        })
+        .transpose()
 }
 
 #[derive(Deserialize)]
@@ -85,50 +115,90 @@ struct BindingExtensions {
     transform: Option<GltfTextureTransform>,
 }
 
-fn resolve(info: Option<Binding>, document: &Document, textures: &mut Textures<'_>) -> Result<Option<GltfTextureBinding>, GltfError> {
+fn resolve(
+    info: Option<Binding>,
+    document: &Document,
+    textures: &mut Textures<'_>,
+) -> Result<Option<GltfTextureBinding>, GltfError> {
     info.map(|v| {
-        let texture = document.textures().nth(v.index).ok_or_else(|| GltfError::Invalid(format!("extension texture index {} is out of range", v.index)))?;
-        bind(texture, v.tex_coord, v.extensions.and_then(|e| e.transform), textures, false)
-    }).transpose()
+        let texture = document.textures().nth(v.index).ok_or_else(|| {
+            GltfError::Invalid(format!(
+                "extension texture index {} is out of range",
+                v.index
+            ))
+        })?;
+        bind(
+            &texture,
+            v.tex_coord,
+            v.extensions.and_then(|e| e.transform),
+            textures,
+            false,
+        )
+    })
+    .transpose()
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct RawClearcoat {
-    clearcoat_factor: f32,
-    clearcoat_roughness_factor: f32,
-    clearcoat_texture: Option<Binding>,
-    clearcoat_roughness_texture: Option<Binding>,
-    clearcoat_normal_texture: Option<Binding>,
+    #[serde(rename = "clearcoatFactor")]
+    factor: f32,
+    #[serde(rename = "clearcoatRoughnessFactor")]
+    roughness: f32,
+    #[serde(rename = "clearcoatTexture")]
+    texture: Option<Binding>,
+    #[serde(rename = "clearcoatRoughnessTexture")]
+    roughness_texture: Option<Binding>,
+    #[serde(rename = "clearcoatNormalTexture")]
+    normal_texture: Option<Binding>,
 }
 
 impl RawClearcoat {
-    fn resolve(self, document: &Document, textures: &mut Textures<'_>) -> Result<GltfClearcoat, GltfError> {
-        let normal_scale = self.clearcoat_normal_texture.as_ref().and_then(|b| b.scale).unwrap_or(1.0);
+    fn resolve(
+        self,
+        document: &Document,
+        textures: &mut Textures<'_>,
+    ) -> Result<GltfClearcoat, GltfError> {
+        let normal_scale = self
+            .normal_texture
+            .as_ref()
+            .and_then(|b| b.scale)
+            .unwrap_or(1.0);
         Ok(GltfClearcoat {
-            factor: self.clearcoat_factor, roughness: self.clearcoat_roughness_factor,
-            texture: resolve(self.clearcoat_texture, document, textures)?,
-            roughness_texture: resolve(self.clearcoat_roughness_texture, document, textures)?,
-            normal_texture: resolve(self.clearcoat_normal_texture, document, textures)?, normal_scale,
+            factor: self.factor,
+            roughness: self.roughness,
+            texture: resolve(self.texture, document, textures)?,
+            roughness_texture: resolve(self.roughness_texture, document, textures)?,
+            normal_texture: resolve(self.normal_texture, document, textures)?,
+            normal_scale,
         })
     }
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default)]
 struct RawSheen {
-    sheen_color_factor: [f32; 3],
-    sheen_roughness_factor: f32,
-    sheen_color_texture: Option<Binding>,
-    sheen_roughness_texture: Option<Binding>,
+    #[serde(rename = "sheenColorFactor")]
+    color: [f32; 3],
+    #[serde(rename = "sheenRoughnessFactor")]
+    roughness: f32,
+    #[serde(rename = "sheenColorTexture")]
+    color_texture: Option<Binding>,
+    #[serde(rename = "sheenRoughnessTexture")]
+    roughness_texture: Option<Binding>,
 }
 
 impl RawSheen {
-    fn resolve(self, document: &Document, textures: &mut Textures<'_>) -> Result<GltfSheen, GltfError> {
+    fn resolve(
+        self,
+        document: &Document,
+        textures: &mut Textures<'_>,
+    ) -> Result<GltfSheen, GltfError> {
         Ok(GltfSheen {
-            color: self.sheen_color_factor, roughness: self.sheen_roughness_factor,
-            color_texture: resolve(self.sheen_color_texture, document, textures)?,
-            roughness_texture: resolve(self.sheen_roughness_texture, document, textures)?,
+            color: self.color,
+            roughness: self.roughness,
+            color_texture: resolve(self.color_texture, document, textures)?,
+            roughness_texture: resolve(self.roughness_texture, document, textures)?,
         })
     }
 }

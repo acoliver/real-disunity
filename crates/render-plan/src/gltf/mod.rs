@@ -15,8 +15,12 @@ use thiserror::Error;
 
 use crate::{SceneMesh, SceneTexture, SceneValidationError};
 
-pub use extensions::{GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission};
-pub use materials::{GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform};
+pub use extensions::{
+    GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission,
+};
+pub use materials::{
+    GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
+};
 
 #[derive(Debug, Error)]
 pub enum GltfError {
@@ -117,26 +121,50 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let blob = gltf.blob.as_deref().unwrap_or_default();
     validate_buffers(&document, blob)?;
     let (nodes, worlds) = nodes::load(&document, options.space)?;
-    let meshes = document.meshes().map(|mesh| geometry::load(mesh, blob, options.space))
+    let meshes = document
+        .meshes()
+        .map(|mesh| geometry::load(&mesh, blob, options.space))
         .collect::<Result<Vec<_>, _>>()?;
     let mut textures = images::Textures::new(blob);
-    let materials = document.materials().map(|material| materials::load(&document, material, &mut textures))
+    let materials = document
+        .materials()
+        .map(|material| materials::load(&document, &material, &mut textures))
         .collect::<Result<_, _>>()?;
-    let default_material = document.meshes().flat_map(|mesh| mesh.primitives())
-        .map(|primitive| primitive.material()).find(|material| material.index().is_none())
-        .map(|material| materials::load(&document, material, &mut textures)).transpose()?;
+    let default_material = document
+        .meshes()
+        .flat_map(|mesh| mesh.primitives())
+        .map(|primitive| primitive.material())
+        .find(|material| material.index().is_none())
+        .map(|material| materials::load(&document, &material, &mut textures))
+        .transpose()?;
     textures.finish_unused(&document)?;
-    Ok(GltfAsset { nodes, worlds, meshes, materials, default_material, textures: textures.table })
+    Ok(GltfAsset {
+        nodes,
+        worlds,
+        meshes,
+        materials,
+        default_material,
+        textures: textures.table,
+    })
 }
 
 fn validate_document(document: gltf::Document) -> Result<gltf::Document, GltfError> {
     for name in document.extensions_used() {
-        if matches!(name, "KHR_draco_mesh_compression" | "KHR_texture_basisu" | "EXT_meshopt_compression") {
+        if matches!(
+            name,
+            "KHR_draco_mesh_compression" | "KHR_texture_basisu" | "EXT_meshopt_compression"
+        ) {
             return Err(GltfError::unsupported(name));
         }
     }
     let mut root = document.into_json();
-    if root.asset.version != "2.0" || root.asset.min_version.as_deref().is_some_and(|v| v != "2.0") {
+    if root.asset.version != "2.0"
+        || root
+            .asset
+            .min_version
+            .as_deref()
+            .is_some_and(|v| v != "2.0")
+    {
         return Err(GltfError::unsupported("glTF version other than 2.0"));
     }
     if !root.skins.is_empty() {
@@ -145,12 +173,25 @@ fn validate_document(document: gltf::Document) -> Result<gltf::Document, GltfErr
     if !root.animations.is_empty() {
         return Err(GltfError::unsupported("animations"));
     }
-    if root.accessors.iter().any(|accessor| accessor.sparse.is_some()) {
+    if root
+        .accessors
+        .iter()
+        .any(|accessor| accessor.sparse.is_some())
+    {
         return Err(GltfError::unsupported("sparse accessors"));
     }
     // Validate the document with the upstream types after checking our extension set.
     for name in &root.extensions_required {
-        if !matches!(name.as_str(), "KHR_texture_transform" | "KHR_materials_clearcoat" | "KHR_materials_sheen" | "KHR_materials_emissive_strength" | "KHR_materials_specular" | "KHR_materials_ior" | "KHR_materials_transmission") {
+        if !matches!(
+            name.as_str(),
+            "KHR_texture_transform"
+                | "KHR_materials_clearcoat"
+                | "KHR_materials_sheen"
+                | "KHR_materials_emissive_strength"
+                | "KHR_materials_specular"
+                | "KHR_materials_ior"
+                | "KHR_materials_transmission"
+        ) {
             return Err(GltfError::unsupported(name));
         }
     }
@@ -164,22 +205,35 @@ fn validate_buffers(document: &gltf::Document, blob: &[u8]) -> Result<(), GltfEr
             return Err(GltfError::unsupported("URI buffers"));
         }
         if buffer.index() != 0 || buffer.length() > blob.len() || blob.len() - buffer.length() > 3 {
-            return Err(GltfError::invalid("BIN chunk does not match its buffer declaration"));
+            return Err(GltfError::invalid(
+                "BIN chunk does not match its buffer declaration",
+            ));
         }
     }
     for view in document.views() {
-        if view.offset().checked_add(view.length()).is_none_or(|end| end > view.buffer().length()) {
+        if view
+            .offset()
+            .checked_add(view.length())
+            .is_none_or(|end| end > view.buffer().length())
+        {
             return Err(GltfError::invalid("buffer view exceeds its buffer"));
         }
     }
     for accessor in document.accessors() {
-        let view = accessor.view().ok_or(GltfError::unsupported("accessor without a buffer view"))?;
+        let view = accessor
+            .view()
+            .ok_or(GltfError::unsupported("accessor without a buffer view"))?;
         let stride = view.stride().unwrap_or(accessor.size());
-        let end = accessor.count().checked_sub(1).and_then(|n| n.checked_mul(stride))
+        let end = accessor
+            .count()
+            .checked_sub(1)
+            .and_then(|n| n.checked_mul(stride))
             .and_then(|n| n.checked_add(accessor.offset()))
             .and_then(|n| n.checked_add(accessor.size()));
         if stride < accessor.size() || end.is_none_or(|end| end > view.length()) {
-            return Err(GltfError::invalid("accessor exceeds its buffer view or has an invalid stride"));
+            return Err(GltfError::invalid(
+                "accessor exceeds its buffer view or has an invalid stride",
+            ));
         }
     }
     Ok(())
@@ -214,11 +268,17 @@ impl GltfAsset {
     }
 
     pub fn node_named(&self, name: &str) -> Option<(usize, &GltfNode)> {
-        self.nodes.iter().enumerate().find(|(_, node)| node.name.as_deref() == Some(name))
+        self.nodes
+            .iter()
+            .enumerate()
+            .find(|(_, node)| node.name.as_deref() == Some(name))
     }
 
     pub fn mesh_named(&self, name: &str) -> Option<(usize, &GltfMesh)> {
-        self.meshes.iter().enumerate().find(|(_, mesh)| mesh.name.as_deref() == Some(name))
+        self.meshes
+            .iter()
+            .enumerate()
+            .find(|(_, mesh)| mesh.name.as_deref() == Some(name))
     }
 
     pub fn world_transform(&self, node_index: usize) -> Option<Mat4> {
@@ -226,10 +286,20 @@ impl GltfAsset {
     }
 
     pub fn instances(&self) -> impl Iterator<Item = (Mat4, &GltfPrimitive, &GltfMaterial)> {
-        self.nodes.iter().zip(self.worlds.iter().copied()).flat_map(move |(node, world)| {
-            node.mesh.into_iter().flat_map(move |index| {
-                self.meshes[index].primitives.iter().map(move |primitive| (world, primitive, self.material(primitive.material).expect("primitive has a validated material")))
+        self.nodes
+            .iter()
+            .zip(self.worlds.iter().copied())
+            .flat_map(move |(node, world)| {
+                node.mesh.into_iter().flat_map(move |index| {
+                    self.meshes[index].primitives.iter().map(move |primitive| {
+                        (
+                            world,
+                            primitive,
+                            self.material(primitive.material)
+                                .expect("primitive has a validated material"),
+                        )
+                    })
+                })
             })
-        })
     }
 }

@@ -19,6 +19,7 @@ worldrunner = { git = "https://github.com/acoliver/real-disunity", rev = "<commi
 | --- | --- |
 | `simulation` | `worldrunner::simulation`: the native world, physics and input. CPU only. |
 | `ui` | Canvas, RectTransform and text layout in `worldrunner::ui`. CPU only. |
+| `gltf` | `worldrunner::gltf`: CPU-only loading of self-contained glTF assets. |
 | `scene` | `worldrunner::scene`: render planning, the GPU renderer, post-processing and headless capture. |
 | `scene-viewer` | `worldrunner::scene::viewer`: a desktop window that presents a scene. Implies `scene`. |
 | `world` (default) | World documents, deterministic world generation and save files. |
@@ -265,18 +266,28 @@ The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a sce
 
 ## Loading glTF
 
-Enable the `gltf` facade feature to access the CPU-side glTF reader through `worldrunner::scene::gltf`. The returned asset keeps mesh and node tables. `GltfSpace::Authored` retains right-handed Y-up metre coordinates; `GltfSpace::EngineScene` converts positions to Z-up millimetres and preserves triangle winding.
+Enable the `gltf` feature to load self-contained GLB assets directly. It does not require a GPU or an import step. Enable `scene` as well to render the loaded data.
 
 ```rust
-use worldrunner::scene::gltf::{GltfOptions, GltfSpace, load_glb_path};
+use worldrunner::gltf::{GltfOptions, GltfSpace, load_glb_path};
 
-let asset = load_glb_path("assets/prop.glb", GltfOptions { space: GltfSpace::EngineScene })?;
-for (world_transform, primitive, material) in asset.instances() {
-    // Submit each primitive with its node placement and material index.
+fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
+    let asset = load_glb_path(path, GltfOptions { space: GltfSpace::EngineScene })?;
+    for (world, primitive, material) in asset.instances() {
+        println!("{:?}: {} vertices at {:?}",
+            material.name, primitive.positions.len(), world.w_axis.truncate());
+    }
+    Ok(())
 }
 ```
 
-Unsupported compression, skins and animations return a named `GltfError::Unsupported` rather than being ignored. The `worldrunner-render-plan` crate remains GPU-free; the loader feature does not add a renderer dependency.
+- `load_glb` takes a byte slice. `load_glb_path` reads a file. The returned asset owns the node, mesh, material and texture tables. Use `node_named`, `mesh_named` and `world_transform` to select parts, or `instances` to iterate primitives for every mesh-bearing node in file order, including nodes outside the default glTF scene.
+- `GltfSpace::Authored` keeps the floating-point positions, bounds and node translations Y-up in metres. `GltfSpace::EngineScene` rotates them to right-handed Z-up and scales them to millimetres. Winding is unchanged. The `SceneMesh` payload always uses whole millimetres in the selected basis. For scene placement after loading with `EngineScene`, pass the world matrix to `SceneTransform::from_matrix(world, 1.0)`.
+- Textures are decoded from embedded PNG or JPEG into RGBA8 with a complete mip chain. Base colour and emissive use sRGB; data maps use linear. Identical decoded images share a texture handle within a colour space. Texture bindings expose their sampler, UV set and `KHR_texture_transform`. The loader preserves UV1 and vertex colour separately from the stock mesh's UV0 stream.
+- The stock material mapping covers base colour, metallic-roughness, normals, occlusion and opaque or masked coverage. The richer glTF record retains alpha blend, emissive RGB factors and strength, and extension parameters for specular, clearcoat, sheen, transmission and IOR. The stock renderer has a scalar, albedo-tinted emission map and a single UV stream. It does not apply these extension parameters, per-slot UV transforms, or vertex colours automatically, and has no stock material for blend.
+- Draco, KTX2, meshopt, sparse accessors, skins, animations, morph targets, non-triangle modes and URI resources return `GltfError::Unsupported`. Missing or malformed mesh, buffer, or image data returns a typed load error.
+
+Use the [headless viewer example](../crates/worldrunner/examples/gltf-viewer.rs) to see how to submit meshes and material handles to the stock renderer: `cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png`.
 
 ## Next steps
 

@@ -1,8 +1,8 @@
 //! GPU-free, immutable, wholly owned CPU render scenes.
 //!
 //! [`RenderScene`] and its parts validate geometry, materials, textures, effects
-//! and terrain without a renderer or GPU dependency. This crate provides no
-//! dataset routes, defaults, path-based lookup or content sniffing.
+//! and terrain without a renderer or GPU dependency. Format-specific loading
+//! is opt-in via the `gltf` feature.
 
 #[cfg(feature = "gltf")]
 pub mod gltf;

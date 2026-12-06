@@ -5090,6 +5090,7 @@ dependencies = [
  "glam",
  "gltf",
  "jpeg-decoder",
+ "num-traits",
  "png",
  "serde",
  "serde_json",

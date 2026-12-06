@@ -47,6 +47,7 @@ pub struct OpenFile {
     pub path: PathBuf,
     pub file: SerializedFile,
     handle: File,
+    io: Option<crate::plan_io::PlanIo>,
 }
 
 impl OpenFile {
@@ -55,7 +56,18 @@ impl OpenFile {
     /// # Errors
     /// Fails if the file cannot be read or is not a supported serialized file.
     pub fn open(path: &Path) -> Result<Self, PlayerError> {
-        let file = read_metadata(path)?;
+        Self::open_with_io(path, None)
+    }
+
+    pub(crate) fn open_with_io(
+        path: &Path,
+        io: Option<crate::plan_io::PlanIo>,
+    ) -> Result<Self, PlayerError> {
+        let file = if let Some(io) = &io {
+            io.read(|| read_metadata(path))
+        } else {
+            read_metadata(path)
+        }?;
         let handle = File::open(path).map_err(|source| PlayerError::Io {
             path: path.to_owned(),
             source,
@@ -64,6 +76,7 @@ impl OpenFile {
             path: path.to_owned(),
             file,
             handle,
+            io,
         })
     }
 
@@ -72,6 +85,13 @@ impl OpenFile {
     /// # Errors
     /// Fails if the object's range cannot be read.
     pub fn bytes(&mut self, object: &ObjectInfo) -> Result<Vec<u8>, PlayerError> {
+        if let Some(io) = self.io.clone() {
+            return io.read(|| self.read_bytes(object));
+        }
+        self.read_bytes(object)
+    }
+
+    fn read_bytes(&mut self, object: &ObjectInfo) -> Result<Vec<u8>, PlayerError> {
         let io_error = |source| PlayerError::Io {
             path: self.path.clone(),
             source,
@@ -110,7 +130,16 @@ impl OpenFile {
                 path_id,
             })?;
         let bytes = self.bytes(&object)?;
-        decode(&bytes, &object, self.file.header.big_endian).map_err(|source| self.error(source))
+        self.measure_decode(|| decode(&bytes, &object, self.file.header.big_endian))
+            .map_err(|source| self.error(source))
+    }
+
+    pub(crate) fn measure_decode<T>(&self, work: impl FnOnce() -> T) -> T {
+        if let Some(io) = &self.io {
+            io.decode(work)
+        } else {
+            work()
+        }
     }
 
     pub(crate) fn error(&self, source: SerializedError) -> PlayerError {
@@ -216,7 +245,8 @@ fn decode_shader(open: &mut OpenFile, path_id: i64) -> Result<(Shader, Vec<u8>),
             path_id,
         })?;
     let bytes = open.bytes(&object)?;
-    let shader = decode::<Shader>(&bytes, &object, open.file.header.big_endian)
+    let shader = open
+        .measure_decode(|| decode::<Shader>(&bytes, &object, open.file.header.big_endian))
         .map_err(|source| open.error(source))?;
     Ok((shader, bytes))
 }

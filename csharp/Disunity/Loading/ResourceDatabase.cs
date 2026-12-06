@@ -1,3 +1,4 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Reflection;
 using System.Text.Json;
 using UnityEngine;
@@ -36,11 +37,14 @@ internal sealed partial class ResourceDatabase
     // Script assets created by the load in progress, in creation order, waiting to activate.
     private readonly List<(int Index, ScriptableObject Asset)> _binding = new();
 
-    public ResourceDatabase(string planPath, Func<string, Assembly> assemblies)
+    public ResourceDatabase(string planPath, Func<string, Assembly> assemblies, bool startup = false)
     {
         _directory = Path.GetDirectoryName(Path.GetFullPath(planPath))!;
         _assemblies = assemblies;
+        var start = Stopwatch.GetTimestamp();
         using var plan = JsonDocument.Parse(File.ReadAllBytes(planPath));
+        if (startup) HostingStartup.Report("resource_parse", start);
+        start = Stopwatch.GetTimestamp();
         foreach (var entry in plan.RootElement.GetProperty("entries").EnumerateArray())
         {
             var asset = entry.GetProperty("asset");
@@ -50,6 +54,7 @@ internal sealed partial class ResourceDatabase
         foreach (var asset in plan.RootElement.GetProperty("assets").EnumerateArray()) _assets.Add(asset.Clone());
         if (plan.RootElement.TryGetProperty("graphics", out var graphics)) _graphics = graphics.Clone();
         if (plan.RootElement.TryGetProperty("axes", out var axes)) _axes = axes.Clone();
+        if (startup) HostingStartup.Report("resource_build", start);
     }
 
     /// <summary>What the engine left out of the resources it built, one line each. Each is also logged as a

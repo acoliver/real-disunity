@@ -95,13 +95,32 @@ pub fn plan_player_resources(
     layouts: &ScriptLayouts,
     output: &Path,
 ) -> Result<ResourcesPlan, PlayerError> {
-    let mut files = PlayerFiles::new(data_dir);
+    plan_resources(data_dir, layouts, output, None)
+}
+
+/// Plans resources and accumulates serialized read, decode and sidecar write spans in `io`.
+pub fn plan_player_resources_with_io(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    io: &crate::plan_io::PlanIo,
+) -> Result<ResourcesPlan, PlayerError> {
+    plan_resources(data_dir, layouts, output, Some(io))
+}
+
+fn plan_resources(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    io: Option<&crate::plan_io::PlanIo>,
+) -> Result<ResourcesPlan, PlayerError> {
+    let mut files = PlayerFiles::with_io(data_dir, io);
     let managers = data_dir.join("globalgamemanagers");
     let container = resource_container(&mut files, &managers)?;
     let mut planner = ResourcePlanner {
         registry: Registry::new(files, layouts),
         output: output.to_owned(),
-        tags: tag_manager_names(data_dir)?.tags,
+        tags: tag_manager_names(data_dir, io)?.tags,
         assets: Vec::new(),
         differences: Vec::new(),
         unplanned_prefabs: 0,
@@ -586,7 +605,7 @@ impl ResourcePlanner {
         );
         let relative = format!("prefabs/{}.json", self.assets.len());
         let bytes = serde_json::to_vec(&scene).expect("plans serialize");
-        player_sprites::write_resource(&self.output, &relative, &bytes)?;
+        self.write_resource(&relative, &bytes)?;
         Ok(ResourceAsset::Prefab {
             name,
             plan: relative,
@@ -628,10 +647,19 @@ impl ResourcePlanner {
     }
 
     /// Writes the fields of the asset being planned and returns the file's relative path.
+    fn write_resource(&self, relative: &str, bytes: &[u8]) -> Result<(), PlayerError> {
+        let write = || player_sprites::write_resource(&self.output, relative, bytes);
+        if let Some(io) = &self.registry.files.io {
+            io.write(write)
+        } else {
+            write()
+        }
+    }
+
     fn write_fields(&self, fields: &Json) -> Result<String, PlayerError> {
         let relative = format!("resources/{}.json", self.assets.len());
         let bytes = serde_json::to_vec(fields).expect("JSON values serialize");
-        player_sprites::write_resource(&self.output, &relative, &bytes)?;
+        self.write_resource(&relative, &bytes)?;
         Ok(relative)
     }
 

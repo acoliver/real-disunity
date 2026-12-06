@@ -4,8 +4,8 @@ use thiserror::Error;
 
 use crate::{
     SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
-    SceneMaterialParts, SceneMesh, SceneNormalEncoding, SceneNormalY, SceneTint, SceneVertex,
-    TextureHandle,
+    SceneMaterialParts, SceneMesh, SceneMeshLod, SceneNormalEncoding, SceneNormalY, SceneTint,
+    SceneVertex, TextureHandle,
 };
 
 use super::{
@@ -59,7 +59,11 @@ impl GltfAsset {
         let prep =
             conversion.prepare_strict(primitive, self.white_texture, self.required_extensions())?;
         if let Some((slot, mapping)) = prep.mapping {
-            let vertices = primitive.mesh.lods().iter().flat_map(|lod| lod.vertices());
+            let vertices = primitive
+                .mesh
+                .lods()
+                .iter()
+                .flat_map(SceneMeshLod::vertices);
             for (vertex, &uv) in vertices.zip(
                 primitive
                     .uv_set(mapping.set)
@@ -94,7 +98,7 @@ impl GltfAsset {
         let uv = prep
             .mapping
             .and_then(|(_, mapping)| primitive.uv_set(mapping.set));
-        conversion.bake(prep, primitive.mesh.clone(), uv)
+        conversion.bake(&prep, primitive.mesh.clone(), uv)
     }
 
     fn stock_conversion(
@@ -129,7 +133,7 @@ impl GltfPrimitive {
             raw: material,
         };
         let prep = conversion.prepare_strict(&self, white_texture, &self.required_extensions)?;
-        self.bake(&conversion, prep)
+        self.bake(&conversion, &prep)
     }
 
     /// Converts as stock while allowing unrepresentable material extensions.
@@ -145,14 +149,14 @@ impl GltfPrimitive {
             raw: material,
         };
         let prep = conversion.prepare(&self, white_texture)?;
-        let (mesh, material) = self.bake(&conversion, prep)?;
+        let (mesh, material) = self.bake(&conversion, &prep)?;
         Ok((mesh, material, conversion.dropped_extensions().collect()))
     }
 
     fn bake(
         self,
         conversion: &Conversion<'_>,
-        prep: Prepared,
+        prep: &Prepared,
     ) -> Result<(SceneMesh, SceneMaterial), StockConversionError> {
         let uv = prep.mapping.and_then(|(_, mapping)| {
             select_uv(
@@ -188,7 +192,7 @@ impl TangentTransform {
     }
 
     fn apply(self, vertex: &SceneVertex) -> Option<[i64; 4]> {
-        let [x, y, z, w] = vertex
+        let [x, y, z, handedness] = vertex
             .tangent_micro?
             .map(|n| n.to_f64().expect("scene lanes fit f64"));
         let normal = DVec3::from_array(
@@ -197,13 +201,13 @@ impl TangentTransform {
                 .map(|n| n.to_f64().expect("scene lanes fit f64")),
         )
         .try_normalize()?;
-        let t = DVec3::new(x, y, z);
-        let t = (t - normal * normal.dot(t)).try_normalize()?;
-        let b = normal.cross(t) * w.signum();
-        let transformed = (self.u.x * t + self.u.y * b).try_normalize()?;
+        let tangent = DVec3::new(x, y, z);
+        let tangent = (tangent - normal * normal.dot(tangent)).try_normalize()?;
+        let bitangent = normal.cross(tangent) * handedness.signum();
+        let transformed = (self.u.x * tangent + self.u.y * bitangent).try_normalize()?;
         Some(
             transformed
-                .extend(self.sign * w.signum())
+                .extend(self.sign * handedness.signum())
                 .to_array()
                 .map(|v| {
                     (v * 1_000_000.0)
@@ -262,7 +266,7 @@ impl Conversion<'_> {
 
     fn bake(
         &self,
-        prep: Prepared,
+        prep: &Prepared,
         mut mesh: SceneMesh,
         uv: Option<&[[f32; 2]]>,
     ) -> Result<(SceneMesh, SceneMaterial), StockConversionError> {

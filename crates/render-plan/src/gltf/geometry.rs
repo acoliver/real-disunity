@@ -11,7 +11,7 @@ use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
     GltfError, GltfMaterial, GltfMesh, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    limits::GeometryBudget, select_uv, tangents,
+    GltfTextureTransform, limits::GeometryBudget, select_uv, tangents,
 };
 
 pub(super) fn load(
@@ -321,7 +321,7 @@ impl Streams {
             .expect("normals prepared before tangents");
         let linear = normal
             .transform
-            .map_or(glam::Mat2::IDENTITY, |t| t.linear());
+            .map_or(glam::Mat2::IDENTITY, GltfTextureTransform::linear);
         let frames = tangents::generate(
             &self.positions,
             normals,

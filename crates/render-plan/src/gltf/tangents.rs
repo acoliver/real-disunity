@@ -119,11 +119,11 @@ pub(super) fn generate(
         let corners = [tri[0], tri[1], tri[2]].map(|i| i as usize);
         let points = corners.map(|i| positions[i]);
         let uvs = corners.map(|i| map_uv(Vec2::from_array(uv[i])));
-        let (t, b) = derivatives(points, uvs);
-        let [a, p, q] = points.map(|v| v.as_dvec3());
-        let area = (p - a).cross(q - a).length();
+        let (tangent, bitangent) = derivatives(points, uvs);
+        let [origin, p1, p2] = points.map(Vec3::as_dvec3);
+        let area = (p1 - origin).cross(p2 - origin).length();
         for index in tri {
-            let frame = Frame::at(normals[*index as usize], t, b);
+            let frame = Frame::at(normals[*index as usize], tangent, bitangent);
             *index = groups.vertex(*index, frame, area, budget)?;
         }
     }
@@ -139,7 +139,7 @@ pub(super) fn generate(
                         direction: g
                             .sum
                             .try_normalize()
-                            .map_or(g.frame.direction, |v| v.as_vec3()),
+                            .map_or(g.frame.direction, DVec3::as_vec3),
                         negative: g.frame.negative,
                     },
                 )

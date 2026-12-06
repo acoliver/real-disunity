@@ -449,6 +449,27 @@ fn png_and_jpeg_scratch_limits_apply_before_pixel_decode() {
 }
 
 #[test]
+fn progressive_jpeg_budget_accounts_for_resident_coefficient_planes() {
+    let options = GltfOptions {
+        limits: GltfLimits {
+            max_image_scratch_bytes: 133_500,
+            ..GltfLimits::default()
+        },
+        ..GltfOptions::default()
+    };
+    let progressive = include_bytes!("../test-progressive.jpg");
+    let fixture = textured_quad("image/jpeg", progressive);
+    assert!(matches!(
+        load_glb(&fixture, options),
+        Err(GltfError::Limit {
+            resource: "image scratch bytes",
+            ..
+        })
+    ));
+    assert!(load_glb(&textured_quad("image/jpeg", JPEG), options).is_ok());
+}
+
+#[test]
 fn json_bytes_and_record_limits_precede_typed_document_validation() {
     let fixture = textured_quad("image/jpeg", JPEG);
     let limits = GltfLimits::default();

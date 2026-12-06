@@ -115,6 +115,31 @@ impl ImageInput<'_> {
         })
     }
 
+    pub(super) fn png_header(&self) -> Result<PngHeader, GltfError> {
+        const IHDR: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+        let data = self
+            .bytes
+            .strip_prefix(IHDR)
+            .and_then(|bytes| bytes.first_chunk::<13>())
+            .ok_or_else(|| self.error("missing PNG IHDR"))?;
+        let &[w0, w1, w2, w3, h0, h1, h2, h3, depth, color, ..] = data;
+        let width = u32::from_be_bytes([w0, w1, w2, w3]);
+        let height = u32::from_be_bytes([h0, h1, h2, h3]);
+        if !(1..=i32::MAX as u32).contains(&width) || !(1..=i32::MAX as u32).contains(&height) {
+            return Err(self.error("invalid PNG dimensions"));
+        }
+        let depth =
+            png::BitDepth::from_u8(depth).ok_or_else(|| self.error("invalid PNG bit depth"))?;
+        let color =
+            png::ColorType::from_u8(color).ok_or_else(|| self.error("invalid PNG colour type"))?;
+        Ok(PngHeader {
+            width,
+            height,
+            depth,
+            color,
+        })
+    }
+
     pub(super) fn reject_png_animation(&self) -> Result<(), GltfError> {
         let mut chunks = self
             .bytes
@@ -139,37 +164,38 @@ impl ImageInput<'_> {
     }
 }
 
-pub(super) fn png_scratch(info: &png::Info<'_>, limit: usize) -> Result<usize, GltfError> {
-    let width = info.width as usize;
-    let channels = info.color_type.samples();
-    let output_channels = match info.color_type {
-        png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => 2,
-        _ => 4,
-    };
-    let output = width
-        .checked_mul(info.height as usize)
-        .and_then(|n| n.checked_mul(output_channels));
-    let packed_row = width
-        .checked_mul(channels)
-        .and_then(|n| n.checked_mul(info.bit_depth as usize))
-        .map(|bits| bits.div_ceil(8))
-        .and_then(|n| n.checked_add(1));
-    let internal = packed_row
-        .zip(width.checked_mul(output_channels))
-        .and_then(|(raw, output)| raw.checked_mul(4)?.checked_add(output))
-        .and_then(|n| n.checked_add(CODEC_OVERHEAD));
-    checked_scratch(
-        output.zip(internal).and_then(|(a, b)| a.checked_add(b)),
-        limit,
-    )?;
-    // Limit allocations the PNG library charges independently of the output buffer.
-    limit
-        .checked_sub(output.ok_or(GltfError::Limit {
-            resource: IMAGE_SCRATCH_BYTES,
+pub(super) struct PngHeader {
+    pub width: u32,
+    pub height: u32,
+    depth: png::BitDepth,
+    color: png::ColorType,
+}
+
+impl PngHeader {
+    pub(super) fn decoder_limit(&self, limit: usize) -> Result<usize, GltfError> {
+        const PNG_STREAM_OVERHEAD: usize = 512 * 1024;
+        let width = self.width as usize;
+        let channels = self.color.samples();
+        let output_channels = match self.color {
+            png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha => 2,
+            _ => 4,
+        };
+        let row = width.checked_mul(output_channels);
+        let output = row.and_then(|n| n.checked_mul(self.height as usize));
+        let packed_row = width
+            .checked_mul(channels)
+            .and_then(|n| n.checked_mul(self.depth as usize))
+            .map(|bits| bits.div_ceil(8))
+            .and_then(|n| n.checked_add(1));
+        // The unfiltering buffer grows in steps and retains prior rows and inflate history.
+        let unmetered = packed_row
+            .and_then(|n| n.checked_mul(16))
+            .and_then(|n| n.checked_add(PNG_STREAM_OVERHEAD));
+        let reserved = checked_scratch(
+            output.zip(unmetered).and_then(|(a, b)| a.checked_add(b)),
             limit,
-        })?)
-        .ok_or(GltfError::Limit {
-            resource: IMAGE_SCRATCH_BYTES,
-            limit,
-        })
+        )?;
+        checked_scratch(row.and_then(|n| n.checked_add(reserved)), limit)?;
+        Ok(limit - reserved)
+    }
 }

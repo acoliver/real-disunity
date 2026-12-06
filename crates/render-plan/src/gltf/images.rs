@@ -10,7 +10,6 @@ use crate::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
 
 use super::{
     GltfError, GltfLimits,
-    image_headers::png_scratch,
     limits::{Budget, IMAGE_SCRATCH_BYTES, TEXTURE_BYTES},
 };
 
@@ -289,6 +288,7 @@ fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize,
             .checked_mul(h)
             .and_then(|n| n.checked_mul(4))
             .and_then(|n| n.checked_add(total))
+            .filter(|&n| n <= isize::MAX as usize)
             .ok_or_else(|| budget.error())?;
         if w == 1 && h == 1 {
             budget.charge(total)?;
@@ -312,15 +312,15 @@ impl ImageInput<'_> {
     }
 
     fn decode_png(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {
+        let header = self.png_header()?;
+        let (width, height) = (header.width, header.height);
+        let decoder_limit = header.decoder_limit(scratch_limit)?;
+        let size = charge_texture(budget, width, height)?;
+        self.reject_png_animation()?;
         let mut decoder = png::Decoder::new(Cursor::new(self.bytes));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         decoder.set_ignore_text_chunk(true);
         decoder.set_ignore_iccp_chunk(true);
-        let header = decoder.read_header_info().map_err(|e| self.error(&e))?;
-        let (width, height) = (header.width, header.height);
-        let decoder_limit = png_scratch(header, scratch_limit)?;
-        let size = charge_texture(budget, width, height)?;
-        self.reject_png_animation()?;
         decoder.set_limits(png::Limits {
             bytes: decoder_limit,
         });

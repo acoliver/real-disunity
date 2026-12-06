@@ -1,46 +1,70 @@
-use std::{env, fs, path::Path, time::Instant};
+use std::{env, fs, path::{Path, PathBuf}, time::Instant};
 
-use worldrunner_render_plan::gltf::{GltfOptions, load_glb};
+use worldrunner_render_plan::gltf::{GltfAsset, GltfOptions, load_glb_path};
+
+#[derive(Default)]
+struct Counts {
+    primitives: usize,
+    vertices: usize,
+    textures: usize,
+}
+
+impl Counts {
+    fn from_asset(asset: &GltfAsset) -> Self {
+        let mut counts = Self { textures: asset.textures().len(), ..Self::default() };
+        for primitive in asset.meshes().iter().flat_map(|m| &m.primitives) {
+            counts.primitives += 1;
+            counts.vertices += primitive.positions.len();
+        }
+        counts
+    }
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let root = env::args_os().nth(1).ok_or("usage: gltf-check <directory>")?;
+    let mut args = env::args_os().skip(1);
+    let root = PathBuf::from(args.next().ok_or("usage: gltf-check <directory>")?);
+    if args.next().is_some() {
+        return Err("usage: gltf-check <directory>".into());
+    }
     let mut paths = Vec::new();
-    collect_glbs(Path::new(&root), &mut paths)?;
+    collect_glbs(&root, &mut paths)?;
     paths.sort();
-    let mut loaded = 0_usize;
-    let mut failures = 0_usize;
-    let mut primitives = 0_usize;
-    let mut vertices = 0_usize;
-    for path in paths {
-        let start = Instant::now();
-        match fs::read(&path).and_then(|bytes| load_glb(&bytes, GltfOptions::default()).map_err(std::io::Error::other)) {
+    let start = Instant::now();
+    let mut loaded = 0;
+    let mut totals = Counts::default();
+    for path in &paths {
+        let file_start = Instant::now();
+        let name = path.strip_prefix(&root)?.display();
+        match load_glb_path(path, GltfOptions::default()) {
             Ok(asset) => {
-                let file_primitives: usize = asset.meshes().iter().map(|mesh| mesh.primitives.len()).sum();
-                let file_vertices: usize = asset.meshes().iter().flat_map(|mesh| &mesh.primitives).map(|primitive| primitive.positions.len()).sum();
+                let Counts { primitives, vertices, textures } = Counts::from_asset(&asset);
+                totals.primitives += primitives;
+                totals.vertices += vertices;
+                totals.textures += textures;
                 loaded += 1;
-                primitives += file_primitives;
-                vertices += file_vertices;
-                println!("{}: primitives={file_primitives} vertices={file_vertices} textures={} elapsed_ms={}", path.display(), asset.textures().len(), start.elapsed().as_millis());
+                println!("{name}: primitives={primitives} vertices={vertices} textures={textures} elapsed_ms={}", file_start.elapsed().as_millis());
             }
-            Err(error) => {
-                failures += 1;
-                println!("{}: ERROR {error}", path.display());
-            }
+            Err(error) => eprintln!("{name}: ERROR {error}"),
         }
     }
-    println!("total: files={} loaded={loaded} failed={failures} primitives={primitives} vertices={vertices}", loaded + failures);
-    if failures != 0 {
-        return Err(format!("{failures} glTF files failed").into());
+    let files = paths.len();
+    let failed = files - loaded;
+    let Counts { primitives, vertices, textures } = totals;
+    println!("total: files={files} loaded={loaded} failed={failed} primitives={primitives} vertices={vertices} textures={textures} elapsed_ms={}", start.elapsed().as_millis());
+    if files == 0 || failed != 0 {
+        return Err(format!("loaded {loaded} of {files} GLB files").into());
     }
     Ok(())
 }
 
-fn collect_glbs(directory: &Path, paths: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
+fn collect_glbs(directory: &Path, paths: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
             collect_glbs(&path, paths)?;
-        } else if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("glb")) {
+        } else if file_type.is_file() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("glb")) {
             paths.push(path);
         }
     }

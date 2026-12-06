@@ -11,7 +11,7 @@ pub(super) fn validate(
     }
     let entries: Vec<_> = groups
         .iter()
-        .flat_map(|group| &group.layout_entries)
+        .flat_map(|group| group.layout_entries())
         .collect();
     let dynamic = |uniform| {
         entries

@@ -31,6 +31,7 @@ pub(super) fn allocate_frame_slots(
     queue: &Queue,
     layout: &BindGroupLayout,
 ) -> Vec<(Buffer, BindGroup)> {
+    let zero_lights = super::local_lights::zero_buffer(device);
     (0..3)
         .map(|_| {
             let buffer = upload_buffer(
@@ -40,14 +41,11 @@ pub(super) fn allocate_frame_slots(
                 BufferUsages::UNIFORM | BufferUsages::COPY_SRC,
                 &[0u8; FRAME_UNIFORM_BYTES],
             );
-            let group = frame_group(device, layout, &buffer);
+            let group =
+                super::decals::empty_group_with_lights(device, layout, &buffer, &zero_lights);
             (buffer, group)
         })
         .collect()
-}
-
-pub(super) fn frame_group(device: &Device, layout: &BindGroupLayout, buffer: &Buffer) -> BindGroup {
-    super::decals::empty_group(device, layout, buffer)
 }
 
 /// Resolves one validated handle to its table index.

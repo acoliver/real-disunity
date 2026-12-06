@@ -199,7 +199,7 @@ impl CheckedDraw {
             || bindings
                 .iter()
                 .zip(&self.bindings)
-                .any(|(new, old)| new.layout_entries != old.layout_entries)
+                .any(|(new, old)| new.layout_entries() != old.layout_entries())
             || strip_format_mismatch(&self.primitive, &geometry)
         {
             return Err(ContractError::Pipeline);

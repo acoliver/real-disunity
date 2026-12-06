@@ -96,8 +96,8 @@ pub(crate) fn probe_source(source: &str) -> String {
         source
     } else {
         source.replace(
-            "let colour = lighting.color;",
-            "let colour = lighting.color + scene_probe_dx * 0.25 + scene_probe_dy * 0.5;",
+            "var colour = lighting.color;",
+            "var colour = lighting.color + scene_probe_dx * 0.25 + scene_probe_dy * 0.5;",
         )
     };
     format!(

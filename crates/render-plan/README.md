@@ -39,6 +39,16 @@ sprites draw with. Sprite, tile, camera and UI extraction lives in
   A scene sun points from a surface toward the light in right-handed Z-up
   coordinates: `[east, north, elevation]`. The direction type performs no basis
   conversion. JSON directions contain three integers, never a quaternion.
+- `SceneLocalLight` validates an authored point source or spot cone. Position
+  components are within ±8,000,000 mm for millimetre resolution in absolute
+  `f32` metres. Range is 1 to 1,000,000 mm.
+  Intensity, distance decay and specular scale are nonnegative, with maxima
+  of 1000, 4 and 16 respectively (authored in millionths). Linear colour uses
+  `SceneTint` (0 to 4 per channel). A spot points away from the emitter. Its
+  inner and outer half-angles are strictly ordered within 0 to 90 degrees and
+  its angular exponent is 0.000001 to 16. A set of up to 256 lights can be
+  attached to a scene with effects. The scene plan does not extract simulation
+  light components or load local lights from an external document.
 - `world_schema::scene_vector_from_world`, `SceneTransform::from_world_schema`,
   and `SceneVertex::from_world_schema` share the checked basis change from schema
   Y-up XYZ to scene Z-up `(x, -z, y)`. Producers quantize units before crossing

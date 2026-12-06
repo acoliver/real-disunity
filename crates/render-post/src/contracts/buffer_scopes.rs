@@ -11,8 +11,8 @@ use super::{AccessMode, BufferUse, BufferUseKind, ContractError, TypedOperation}
 pub(super) fn validate(operation: &TypedOperation) -> Result<(), ContractError> {
     let mut seen = BTreeMap::new();
     for group in operation.bindings() {
-        for entry in &group.buffers {
-            note(&mut seen, &entry.usage()?)?;
+        for usage in &group.0.buffers {
+            note(&mut seen, usage)?;
         }
     }
     for usage in operation

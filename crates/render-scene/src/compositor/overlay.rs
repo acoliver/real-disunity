@@ -3,14 +3,32 @@ mod back_buffer;
 
 #[cfg(test)]
 pub(super) mod pass_counts {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
+        static OUTPUT: RefCell<Option<wgpu::TextureView>> = const { RefCell::new(None) };
+        static PRESENT: Cell<Option<wgpu::Operations<wgpu::Color>>> = const { Cell::new(None) };
         static COUNTS: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
     }
 
     pub(in crate::compositor) fn take() -> [usize; 3] {
         COUNTS.take()
+    }
+
+    pub(in crate::compositor) fn watch_output(view: &wgpu::TextureView) {
+        OUTPUT.replace(Some(view.clone()));
+        PRESENT.set(None);
+    }
+
+    pub(in crate::compositor) fn take_present() -> Option<wgpu::Operations<wgpu::Color>> {
+        OUTPUT.take();
+        PRESENT.take()
+    }
+
+    pub(super) fn observe_fullscreen_color(attachment: &wgpu::RenderPassColorAttachment<'_>) {
+        if OUTPUT.with_borrow(|output| output.as_ref() == Some(attachment.view)) {
+            PRESENT.set(Some(attachment.ops));
+        }
     }
 
     pub(super) fn overlay() {

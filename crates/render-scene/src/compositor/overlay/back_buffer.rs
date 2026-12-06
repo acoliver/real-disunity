@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use wgpu::{self as gpu, util::DeviceExt};
 use worldrunner_world_simulation::ui::presentation::UiBlur;
 
+const FILTER_PASS_LABEL: &str = "UI back-buffer filter";
 const FILTER_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
 const STRIDE_CACHE_LIMIT: usize = 32;
 
@@ -20,7 +21,8 @@ pub(super) struct BackBuffer {
     sampler: gpu::Sampler,
     reduced: BTreeMap<u32, Reduced>,
     strides: BTreeMap<u32, [gpu::BindGroup; 2]>,
-    blitter: gpu::util::TextureBlitter,
+    present_pipeline: gpu::RenderPipeline,
+    present_source: gpu::BindGroup,
 }
 
 struct Reduced {
@@ -53,8 +55,13 @@ impl BackBuffer {
             min_filter: gpu::FilterMode::Linear,
             ..Default::default()
         });
-        let display_layout = image_layout(device, false);
-        let linear_layout = image_layout(device, true);
+        let display_layout = image_layout(device, None);
+        let linear_layout = image_layout(device, Some(gpu::SamplerBindingType::Filtering));
+        let present_layout = image_layout(device, Some(gpu::SamplerBindingType::NonFiltering));
+        let nearest = device.create_sampler(&gpu::SamplerDescriptor::default());
+        let present_source = image_group(device, &present_layout, &view, Some(&nearest));
+        let present_pipeline =
+            fullscreen_pipeline(device, &module, "present", &[Some(&present_layout)], format);
         let stride_layout = device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
             label: Some("UI blur stride"),
             entries: &[entry(
@@ -67,12 +74,19 @@ impl BackBuffer {
             )],
         });
         let display_source = image_group(device, &display_layout, &view, None);
-        let downsample = filter_pipeline(device, &module, "downsample", &[Some(&display_layout)]);
-        let gaussian = filter_pipeline(
+        let downsample = fullscreen_pipeline(
+            device,
+            &module,
+            "downsample",
+            &[Some(&display_layout)],
+            FILTER_FORMAT,
+        );
+        let gaussian = fullscreen_pipeline(
             device,
             &module,
             "gaussian",
             &[Some(&linear_layout), Some(&stride_layout)],
+            FILTER_FORMAT,
         );
         let composite =
             crate::renderer::overlay::build_blur(device, format, size, material, &linear_layout);
@@ -90,7 +104,8 @@ impl BackBuffer {
             sampler,
             reduced: BTreeMap::new(),
             strides: BTreeMap::new(),
-            blitter: gpu::util::TextureBlitter::new(device, format),
+            present_pipeline,
+            present_source,
         }
     }
 
@@ -150,18 +165,21 @@ impl BackBuffer {
         let [horizontal, vertical] = &self.strides[&filter.radius_px.to_bits()];
         fullscreen(
             encoder,
+            FILTER_PASS_LABEL,
             &reduced.views[0],
             &self.downsample,
             &[&self.display_source],
         );
         fullscreen(
             encoder,
+            FILTER_PASS_LABEL,
             &reduced.views[1],
             &self.gaussian,
             &[&reduced.sources[0], horizontal],
         );
         fullscreen(
             encoder,
+            FILTER_PASS_LABEL,
             &reduced.views[0],
             &self.gaussian,
             &[&reduced.sources[1], vertical],
@@ -171,7 +189,13 @@ impl BackBuffer {
 
     pub(super) fn present(&self, encoder: &mut gpu::CommandEncoder, output: &gpu::TextureView) {
         // The output contract only promises a render attachment, including for swapchains.
-        self.blitter.copy(&self.device, encoder, &self.view, output);
+        fullscreen(
+            encoder,
+            "UI back-buffer present",
+            output,
+            &self.present_pipeline,
+            &[&self.present_source],
+        );
     }
 }
 
@@ -242,20 +266,22 @@ fn entry(binding: u32, ty: gpu::BindingType) -> gpu::BindGroupLayoutEntry {
     }
 }
 
-fn image_layout(device: &gpu::Device, linear: bool) -> gpu::BindGroupLayout {
+fn image_layout(
+    device: &gpu::Device,
+    sampler: Option<gpu::SamplerBindingType>,
+) -> gpu::BindGroupLayout {
     let mut entries = vec![entry(
         0,
         gpu::BindingType::Texture {
-            sample_type: gpu::TextureSampleType::Float { filterable: linear },
+            sample_type: gpu::TextureSampleType::Float {
+                filterable: sampler == Some(gpu::SamplerBindingType::Filtering),
+            },
             view_dimension: gpu::TextureViewDimension::D2,
             multisampled: false,
         },
     )];
-    if linear {
-        entries.push(entry(
-            1,
-            gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
-        ));
+    if let Some(sampler) = sampler {
+        entries.push(entry(1, gpu::BindingType::Sampler(sampler)));
     }
     device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
         label: Some("UI blur input"),
@@ -286,11 +312,12 @@ fn image_group(
     })
 }
 
-fn filter_pipeline(
+fn fullscreen_pipeline(
     device: &gpu::Device,
     module: &gpu::ShaderModule,
     fragment: &str,
     layouts: &[Option<&gpu::BindGroupLayout>],
+    format: gpu::TextureFormat,
 ) -> gpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
         label: Some(fragment),
@@ -311,7 +338,7 @@ fn filter_pipeline(
             entry_point: Some(fragment),
             compilation_options: gpu::PipelineCompilationOptions::default(),
             targets: &[Some(gpu::ColorTargetState {
-                format: FILTER_FORMAT,
+                format,
                 blend: None,
                 write_mask: gpu::ColorWrites::ALL,
             })],
@@ -326,29 +353,35 @@ fn filter_pipeline(
 
 fn fullscreen(
     encoder: &mut gpu::CommandEncoder,
+    label: &str,
     output: &gpu::TextureView,
     pipeline: &gpu::RenderPipeline,
     groups: &[&gpu::BindGroup],
 ) {
     #[cfg(test)]
-    super::pass_counts::filter();
+    if label == FILTER_PASS_LABEL {
+        super::pass_counts::filter();
+    }
+    let attachment = gpu::RenderPassColorAttachment {
+        view: output,
+        resolve_target: None,
+        depth_slice: None,
+        ops: gpu::Operations {
+            load: gpu::LoadOp::Clear(gpu::Color::TRANSPARENT),
+            store: gpu::StoreOp::Store,
+        },
+    };
+    #[cfg(test)]
+    super::pass_counts::observe_fullscreen_color(&attachment);
     let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
-        label: Some("UI back-buffer filter"),
-        color_attachments: &[Some(gpu::RenderPassColorAttachment {
-            view: output,
-            resolve_target: None,
-            depth_slice: None,
-            ops: gpu::Operations {
-                load: gpu::LoadOp::Clear(gpu::Color::TRANSPARENT),
-                store: gpu::StoreOp::Store,
-            },
-        })],
+        label: Some(label),
+        color_attachments: &[Some(attachment)],
         ..Default::default()
     });
     pass.set_pipeline(pipeline);
     for (index, group) in groups.iter().enumerate() {
         pass.set_bind_group(
-            u32::try_from(index).expect("UI filter group count"),
+            u32::try_from(index).expect("UI fullscreen group count"),
             *group,
             &[],
         );

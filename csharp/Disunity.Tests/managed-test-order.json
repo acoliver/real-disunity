@@ -260,7 +260,8 @@
     {"entry":"GraphicsFormatComponentTests.Run","arguments":""},
     {"entry":"ComponentTableTests.Run","arguments":""},
     {"entry":"TemplateSearchTests.Run","arguments":""},
-    {"entry":"CurveCloneTests.Run","arguments":""}
+    {"entry":"CurveCloneTests.Run","arguments":""},
+    {"entry":"PresentationReadCacheTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

@@ -24,7 +24,7 @@ impl World {
         &self,
     ) -> Result<Vec<(ComponentHandle, ObjectHandle, Mat4)>, WorldError> {
         let mut bodies = Vec::new();
-        for (_, c) in self.components.iter(self.identity) {
+        for (_, c) in self.component_store().iter(self.identity) {
             let ComponentDesc::Body2d(b) = &c.desc else {
                 continue;
             };

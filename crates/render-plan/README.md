@@ -276,15 +276,23 @@ The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the C
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
-The JSON preflight counts each value, array entry and object member, including ignored extras and extensions. It rejects reserved `serde_json` object keys after unescaping.
-JSON limits above 64 MiB, 700,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing. The default byte limit is 32 MiB.
-The JSON allocation ceiling estimates memory for the value tree, object and array overhead, typed records and string data. No 32-bit target is built or tested here.
+The JSON preflight counts each value, array entry and object member, including extras and extensions.
+It rejects reserved `serde_json` object keys after unescaping.
+The loader discards `extras` of every JSON type before the typed parse.
+JSON limits above 64 MiB, 1,800,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing.
+The default byte limit is 32 MiB and the default item limit is 1,800,000.
+A node with all three TRS fields takes 28 items before any names, links or other fields, so 60,000 such nodes fit with default options.
+The scanner also enforces a combined 104 MiB estimate for object overhead and typed record storage; object-heavy files can hit that limit before reaching the item ceiling.
+The JSON allocation estimate also counts the value tree, container capacity and string data. No 32-bit target is built or tested here.
+These ceilings do not make allocation failure recoverable: the JSON tree, typed records and decoder buffers allocate infallibly, so running out of memory inside the limits can abort the process.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling estimates temporary decoder memory from the pinned decoder sources, separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
 Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and the CRCs of chunks it keeps. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
 Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
+PNG decoder panics are not contained.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis. Other image MIME types return `GltfError::Unsupported`.
 The JPEG preflight checks component selectors and table availability through the end marker and returns typed errors before decoding.
+Progressive JPEGs with more than 128 scans return `GltfError::Unsupported`.
 `catch_unwind` contains JPEG decoder panics in builds with `panic = "unwind"` and reports `GltfError::JpegDecoderPanic`.
 A unit test drives the decode path with a panicking closure and checks the typed error.
 The panic hook still runs and the default hook prints the panic; that is how `catch_unwind` behaves, and no test observes the hook itself.
@@ -296,7 +304,8 @@ Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit 
 A 12-bit baseline JPEG is malformed and returns `GltfError::Image`.
 Optional Draco, meshopt and Basis Universal are unsupported even with fallbacks.
 The loader accepts `asset.version` of `2.<minor>` when `asset.minVersion` is absent or `2.0`.
-Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
+Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
+Both stock conversions also check the current values they use, including caller edits, and name invalid factors in `StockConversionError`. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
 - `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.

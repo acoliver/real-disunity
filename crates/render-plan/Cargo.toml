@@ -10,6 +10,7 @@ publish.workspace = true
 [features]
 default = []
 simulation = ["dep:worldrunner-world-simulation"]
+# Stock conversion uses the parsed f64 factors at quantization and alpha coverage boundaries.
 gltf = ["dep:gltf", "dep:png", "dep:miniz_oxide", "dep:crc32fast", "dep:jpeg-decoder", "dep:num-traits", "dep:num-bigint", "serde_json/float_roundtrip"]
 
 [dependencies]

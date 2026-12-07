@@ -42,7 +42,7 @@
 //!     target.encode_readback(encoder)?;
 //!     Ok::<_, ShadowError>(())
 //! }).map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-//! let image = target.read_encoded(context, prepared.submit()?)?;
+//! let image = target.read_encoded(context, prepared.submit()?.index()?)?;
 //! # Ok(())
 //! # }
 //! ```

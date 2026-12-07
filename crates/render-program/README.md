@@ -439,7 +439,7 @@ let mut frame = authority.begin(&device)?;      // SubmitError::Busy or DeviceLo
 runtime.clear_target(&mut frame, target, [0.0; 4], 1.0)?;
 runtime.draw(&mut frame, &request)?;
 let pending = runtime.read_target(&mut frame, target)?;
-let submission = frame.finish().submit()?;       // the one submission
+let submission = frame.finish().submit()?.index()?; // the one submission, once on the queue
 let image = pending.resolve(submission)?;        // waits for that submission, bounded
 ```
 

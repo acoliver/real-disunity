@@ -45,12 +45,12 @@ for frame in frames {
     )?;
     target.encode_readback_slot(slot, &mut encoder)?;
     tickets.push((slot, flight.submit(
-        admission, context.queue(), [encoder.finish()], || {},
+        admission, context.submission(), [encoder.finish()], || {},
     )));
     context.device().poll(wgpu::PollType::Poll)?;
 }
 for (slot, ticket) in tickets {
-    let image = target.read_encoded_slot(&context, slot, ticket.submission())?;
+    let image = target.read_encoded_slot(&context, slot, ticket.submission()?)?;
     consume(image);
 }
 flight.retire();

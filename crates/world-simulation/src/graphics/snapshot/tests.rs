@@ -190,6 +190,106 @@ fn material_property_change_rebuilds_only_materials() {
     assert_eq!(scene.world.graphics.snapshot_rebuilds, ["materials"]);
 }
 
+#[cfg(feature = "ui")]
+#[test]
+fn unrelated_rect_animation_keeps_idle_offscreen_sections() {
+    let mut scene = Scene::new();
+    let drawn = object(&mut scene.world);
+    renderer(&mut scene.world, drawn, scene.material);
+    let ui = object(&mut scene.world);
+    let rect = scene
+        .world
+        .add_component(
+            ui,
+            ComponentDesc::RectTransform(crate::ui::RectTransform::default()),
+        )
+        .unwrap();
+    let first = scene.frame();
+    for x in [1.0, 2.0] {
+        scene
+            .world
+            .set_component(
+                rect,
+                ComponentDesc::RectTransform(crate::ui::RectTransform {
+                    anchored_position: glam::Vec2::new(x, 0.0),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        assert_eq!(scene.frame(), first);
+        assert!(
+            scene.world.graphics.snapshot_rebuilds.is_empty(),
+            "{:?}",
+            scene.world.graphics.snapshot_rebuilds
+        );
+    }
+}
+
+#[test]
+fn moving_one_captured_renderer_refreshes_only_its_view() {
+    let mut scene = Scene::new();
+    let stationary = object(&mut scene.world);
+    renderer(&mut scene.world, stationary, scene.material);
+    let moving = object(&mut scene.world);
+    renderer(&mut scene.world, moving, scene.material);
+    let first = scene.frame();
+    move_to(&mut scene.world, moving, Vec3::X);
+    let updated = scene.frame();
+    assert_eq!(updated.renderers[0], first.renderers[0]);
+    assert_eq!(
+        updated.renderers[1].local_to_world[12].to_bits(),
+        1.0_f32.to_bits()
+    );
+    assert_eq!(updated.renderer_sets, first.renderer_sets);
+    assert!(
+        !scene
+            .world
+            .graphics
+            .snapshot_rebuilds
+            .contains(&"renderers")
+    );
+}
+
+#[test]
+fn frame_local_material_versions_do_not_invalidate_live_materials() {
+    let mut scene = Scene::new();
+    let drawn = object(&mut scene.world);
+    renderer(&mut scene.world, drawn, scene.material);
+    let shader = scene.world.material(scene.material).unwrap().shader;
+    let blit = scene.world.create_material(shader).unwrap();
+    scene.frame();
+    for strength in [1.0, 2.0] {
+        scene
+            .world
+            .record_offscreen(OffscreenWork::Blit {
+                source: TextureRef::Render(scene.target),
+                target: TargetRef::Render(scene.target),
+                material: Some(blit),
+                pass: -1,
+            })
+            .unwrap();
+        scene
+            .world
+            .edit_material(
+                blit,
+                MaterialEdit::Property(PropertyValue::Float("_Strength".into(), strength)),
+            )
+            .unwrap();
+        let snapshot = scene.frame();
+        let version = material_names(&snapshot.work).next().unwrap();
+        assert_ne!(version, blit);
+        assert!(snapshot.materials.contains_key(&scene.material));
+        assert!(snapshot.materials.contains_key(&version));
+        assert!(
+            !scene
+                .world
+                .graphics
+                .snapshot_rebuilds
+                .contains(&"materials")
+        );
+    }
+}
+
 #[test]
 fn scripted_scene_matches_fresh_after_each_change() {
     let mut scene = Scene::new();

@@ -229,9 +229,10 @@ impl Budget {
     ) -> Result<Vec<T>, GltfError> {
         let mut buffer = self.capacity(count)?;
         for item in items {
-            if buffer.len() == count {
-                return Err(GltfError::invalid("stream exceeds its declared count"));
-            }
+            assert!(
+                buffer.len() < count,
+                "validated and loader-generated streams yield at most their declared count"
+            );
             buffer.push(item);
         }
         Ok(buffer)
@@ -244,9 +245,10 @@ impl Budget {
     ) -> Result<Vec<T>, GltfError> {
         let mut buffer = self.capacity(count)?;
         for item in items {
-            if buffer.len() == count {
-                return Err(GltfError::invalid("stream exceeds its declared count"));
-            }
+            assert!(
+                buffer.len() < count,
+                "validated and loader-generated streams yield at most their declared count"
+            );
             buffer.push(item?);
         }
         Ok(buffer)

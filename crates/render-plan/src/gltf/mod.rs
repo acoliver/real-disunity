@@ -452,7 +452,7 @@ pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<Glt
         bytes.extend_from_slice(
             chunk
                 .get(..read)
-                .ok_or_else(|| GltfError::invalid("invalid file read count"))?,
+                .expect("File::read returns at most the length of its buffer"),
         );
     }
     load_glb(&bytes, options)

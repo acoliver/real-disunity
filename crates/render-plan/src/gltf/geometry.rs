@@ -295,11 +295,10 @@ fn read_indices(
                 .into_u32();
             let mut result = budget.capacity(accessor.count())?;
             for index in indices {
-                if result.len() == accessor.count() {
-                    return Err(GltfError::invalid(
-                        "index stream exceeds its declared count",
-                    ));
-                }
+                assert!(
+                    result.len() < accessor.count(),
+                    "the validated index iterator is bounded by its accessor count"
+                );
                 if index == reserved {
                     return Err(GltfError::invalid("reserved index value"));
                 }

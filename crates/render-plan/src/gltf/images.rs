@@ -95,14 +95,19 @@ impl<'a> Textures<'a> {
             } = self
                 .table
                 .get(handle.raw() as usize)
-                .ok_or_else(|| GltfError::invalid("missing decoded texture"))?
+                .expect("cached image handle indexes the decoded texture table")
             else {
-                return Err(GltfError::invalid("expected decoded texture texels"));
+                unreachable!("cached images are inserted as decoded texels");
             };
             let size = charge_texture(&mut self.budget, *width, *height)?;
-            let base = image_len(*width, *height, 4).ok_or_else(|| self.budget.error())?;
+            let base = image_len(*width, *height, 4)
+                .expect("charged mip chain includes a representable base level");
             let mut base_bytes = self.budget.capacity(size)?;
-            base_bytes.extend_from_slice(bytes.get(..base).ok_or_else(|| self.budget.error())?);
+            base_bytes.extend_from_slice(
+                bytes
+                    .get(..base)
+                    .expect("cached mip chain contains its base level"),
+            );
             let decoded = Rgba {
                 width: *width,
                 height: *height,
@@ -156,14 +161,12 @@ impl<'a> Textures<'a> {
         }) {
             return Ok(existing);
         }
-        // A texture table that cannot hold one more handle is the record
-        // budget's ceiling, which is set from the image count.
         let handle = TextureHandle::from_raw(
-            u32::try_from(self.table.len()).map_err(|_| self.record_budget.error())?,
+            u32::try_from(self.table.len()).expect("each admitted JSON image yields at most two texture records plus one shared white texture"),
         );
         self.record_budget.reserve(&mut self.table, 1)?;
         self.record_budget.reserve(bucket, 1)?;
-        self.table.push(rgba.with_mips(color_space, &self.budget)?);
+        self.table.push(rgba.with_mips(color_space));
         bucket.push(handle);
         Ok(handle)
     }
@@ -198,11 +201,7 @@ struct Rgba {
 }
 
 impl Rgba {
-    fn with_mips(
-        self,
-        color_space: TextureColorSpace,
-        budget: &Budget,
-    ) -> Result<SceneTexture, GltfError> {
+    fn with_mips(self, color_space: TextureColorSpace) -> SceneTexture {
         let Self {
             width,
             height,
@@ -227,11 +226,14 @@ impl Rgba {
                 for x in 0..nw {
                     let xs = Footprint::new(x, w, nw);
                     let ys = Footprint::new(y, h, nh);
-                    let source = bytes.get(start..end).ok_or_else(|| budget.error())?;
-                    let pixel = average(source, w, xs, ys, srgb.then_some(&linear))?;
-                    if bytes.capacity() - bytes.len() < pixel.len() {
-                        return Err(budget.error());
-                    }
+                    let source = bytes
+                        .get(start..end)
+                        .expect("mip source is the previous level already in the chain");
+                    let pixel = average(source, w, xs, ys, srgb.then_some(&linear));
+                    assert!(
+                        bytes.capacity() - bytes.len() >= pixel.len(),
+                        "the full mip chain was reserved before decode"
+                    );
                     bytes.extend(pixel);
                 }
             }
@@ -239,14 +241,14 @@ impl Rgba {
             [w, h] = [nw, nh];
             mips += 1;
         }
-        Ok(SceneTexture::Texels {
+        SceneTexture::Texels {
             width,
             height,
             mips,
             color_space,
             format: TexelFormat::Rgba8Unorm,
             bytes: bytes.into_boxed_slice(),
-        })
+        }
     }
 }
 
@@ -290,7 +292,7 @@ fn average(
     xs: Footprint,
     ys: Footprint,
     linear: Option<&[f32; 256]>,
-) -> Result<[u8; 4], GltfError> {
+) -> [u8; 4] {
     let mut sums = [0.0; 4];
     for (y, wy) in ys.weights() {
         for (x, wx) in xs.weights() {
@@ -298,7 +300,7 @@ fn average(
             for (c, sum) in sums.iter_mut().enumerate() {
                 let v = *bytes
                     .get(offset + c)
-                    .ok_or_else(|| GltfError::invalid("mip footprint exceeds its source"))?;
+                    .expect("mip footprint samples inside the previous RGBA level");
                 let value = if let Some(table) = linear.filter(|_| c < 3) {
                     table[usize::from(v)]
                 } else {
@@ -308,7 +310,7 @@ fn average(
             }
         }
     }
-    Ok(std::array::from_fn(|c| {
+    std::array::from_fn(|c| {
         let value = sums[c];
         let encoded = if c == 3 || linear.is_none() {
             value
@@ -321,7 +323,7 @@ fn average(
             .round()
             .to_u8()
             .expect("mip filter stays in byte range")
-    }))
+    })
 }
 
 fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize, GltfError> {

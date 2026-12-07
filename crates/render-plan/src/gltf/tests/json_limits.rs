@@ -1,26 +1,19 @@
 use super::*;
 
 #[test]
-fn node_reference_lists_are_bounded_by_admitted_nodes_during_preflight() {
-    for (json, resource) in [
-        (
-            br#"{"scenes":[{"n\u006fdes":[0,0]}],"n\u006fdes":[{}]}"#.as_slice(),
-            "scene roots",
-        ),
-        (
-            br#"{"nodes":[{}],"scenes":[{"nodes":[0,0]}]}"#,
-            "scene roots",
-        ),
-        (br#"{"scenes":[{"nodes":[0]}]}"#, "scene roots"),
-        (br#"{"nodes":[{"children":[0,0]}]}"#, "node children"),
+fn node_reference_lists_longer_than_the_node_table_are_invalid() {
+    for json in [
+        br#"{"scenes":[{"n\u006fdes":[0,0]}],"n\u006fdes":[{}]}"#.as_slice(),
+        br#"{"nodes":[{}],"scenes":[{"nodes":[0,0]}]}"#,
+        br#"{"scenes":[{"nodes":[0]}]}"#,
+        br#"{"nodes":[{"children":[0,0]}]}"#,
     ] {
-        assert!(
-            matches!(
-                json_scan::scan(json, GltfLimits::default()),
-                Err(GltfError::Limit { resource: actual, .. }) if actual == resource
-            ),
-            "{resource}: {json:?}"
-        );
+        let error = json_scan::scan(json, GltfLimits::default()).unwrap_err();
+        let message = match error {
+            GltfError::Invalid(reason) => reason,
+            other => panic!("{json:?}: {other}"),
+        };
+        assert!(message.contains("list exceeds the node table"), "{json:?}: {message}");
     }
     let json = br#"{"scenes":[{"nodes":[0]}],"nodes":[{}]}"#;
     json_scan::scan(json, GltfLimits::default()).unwrap();

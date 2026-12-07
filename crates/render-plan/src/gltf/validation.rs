@@ -24,6 +24,53 @@ pub(super) fn validate(root: &Root, limits: GltfLimits) -> Result<(), GltfError>
     validate_meshes(root, limits.max_accessors)
 }
 
+/// Runs on the raw JSON before the shape checks, so a document that names an
+/// unsupported version or an unsupported image MIME type reports that error
+/// even when its shape is otherwise acceptable.
+pub(super) fn preflight(json: &serde_json::Value) -> Result<(), GltfError> {
+    let version = json
+        .get("asset")
+        .and_then(|asset| asset.get("version"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("2.0");
+    let supported = version.strip_prefix("2.").is_some_and(|minor| {
+        !minor.is_empty() && minor.bytes().all(|digit| digit.is_ascii_digit())
+    });
+    let min_version = json
+        .get("asset")
+        .and_then(|asset| asset.get("minVersion"))
+        .and_then(serde_json::Value::as_str);
+    if !supported || min_version.is_some_and(|min| min != "2.0") {
+        return Err(GltfError::unsupported(
+            "glTF version or minimum version incompatible with 2.0",
+        ));
+    }
+    if let Some(images) = json.get("images").and_then(serde_json::Value::as_array) {
+        for (index, image) in images.iter().enumerate() {
+            let source = image.get("bufferView").is_some();
+            let uri = image.get("uri").is_some();
+            let mime = image.get("mimeType").and_then(serde_json::Value::as_str);
+            if source && !uri {
+                match mime {
+                    Some("image/png") | Some("image/jpeg") => {}
+                    Some("image/ktx2") => {
+                        return Err(GltfError::unsupported("KTX2 images"));
+                    }
+                    Some(mime) => {
+                        return Err(GltfError::Unsupported(format!("image type {mime}")));
+                    }
+                    None => {
+                        return Err(GltfError::Invalid(format!(
+                            "image {index} buffer view requires a MIME type"
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check(root: &Root, record: &impl Validate, path: impl Fn() -> Path) -> Result<(), GltfError> {
     let mut first = None;
     record.validate(root, path, &mut |path, error| {

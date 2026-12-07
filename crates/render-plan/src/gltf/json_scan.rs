@@ -42,9 +42,17 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
     if !scan.bytes.is_empty() {
         return Err(syntax());
     }
-    // Scenes can precede nodes, so check the largest lists after counting the node table.
-    check_limit("scene roots", scan.scene_roots, scan.nodes)?;
-    check_limit("node children", scan.children, scan.nodes)
+    // Scenes can precede nodes, so compare the largest lists against the
+    // admitted node table after counting it. A list longer than the node
+    // table names references no node can satisfy, so it is malformed data,
+    // not a size limit.
+    if scan.scene_roots > scan.nodes {
+        return Err(GltfError::invalid("scene root list exceeds the node table"));
+    }
+    if scan.children > scan.nodes {
+        return Err(GltfError::invalid("node child list exceeds the node table"));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

@@ -192,6 +192,12 @@ impl Budget {
         self.limit - self.used
     }
 
+    pub(super) fn allocation_error(&self) -> GltfError {
+        GltfError::Allocation {
+            resource: self.resource,
+        }
+    }
+
     pub(super) fn error(&self) -> GltfError {
         GltfError::Limit {
             resource: self.resource,
@@ -230,7 +236,9 @@ fn reserve<T>(
         .and_then(|len| len.checked_mul(std::mem::size_of::<T>()))
         .filter(|&bytes| isize::try_from(bytes).is_ok())
         .ok_or_else(error)?;
-    buffer.try_reserve_exact(additional).map_err(|_| error())
+    buffer
+        .try_reserve_exact(additional)
+        .map_err(|_| GltfError::Allocation { resource })
 }
 
 impl Budget {

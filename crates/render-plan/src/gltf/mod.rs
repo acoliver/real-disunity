@@ -48,6 +48,8 @@ pub use stock_losses::StockLoss;
 
 #[derive(Debug, Error)]
 pub enum GltfError {
+    #[error("could not allocate glTF {resource}")]
+    Allocation { resource: &'static str },
     #[error("glTF asset exceeds its {resource} limit of {limit}")]
     Limit {
         resource: &'static str,

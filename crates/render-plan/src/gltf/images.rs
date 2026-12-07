@@ -85,7 +85,7 @@ impl<'a> Textures<'a> {
         }
         self.image_handles
             .try_reserve(1)
-            .map_err(|_| self.record_budget.error())?;
+            .map_err(|_| self.record_budget.allocation_error())?;
         if let Some(&handle) = self.image_handles.get(&(key.0, !srgb)) {
             let SceneTexture::Texels {
                 width,
@@ -143,7 +143,7 @@ impl<'a> Textures<'a> {
         rgba.bytes.hash(&mut hash);
         self.content
             .try_reserve(1)
-            .map_err(|_| self.budget.error())?;
+            .map_err(|_| self.record_budget.allocation_error())?;
         let bucket = self.content.entry(hash.finish()).or_default();
         let color_space = if srgb {
             TextureColorSpace::Srgb

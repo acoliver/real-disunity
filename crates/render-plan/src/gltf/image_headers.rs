@@ -1,9 +1,6 @@
 use super::limits::{IMAGE_SCRATCH_BYTES, check_limit};
 use super::{GltfError, images::ImageInput};
 
-// Fixed decoder tables, stream buffers, and PNG's inflater history.
-const CODEC_OVERHEAD: usize = 128 * 1024;
-
 pub(super) fn checked_scratch(size: Option<usize>, limit: usize) -> Result<usize, GltfError> {
     let size = size
         .filter(|&n| isize::try_from(n).is_ok())

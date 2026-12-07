@@ -1,5 +1,8 @@
 use super::{GltfError, image_headers::checked_scratch, images::ImageInput};
 
+// Fixed tables and stream buffers in the decoder.
+const CODEC_OVERHEAD: usize = 128 * 1024;
+
 pub(super) struct JpegFrame {
     pub width: u32,
     pub height: u32,

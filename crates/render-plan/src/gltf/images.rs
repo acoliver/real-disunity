@@ -333,7 +333,7 @@ impl ImageInput<'_> {
     }
 
     pub(super) fn unsupported(&self, coding: &str) -> GltfError {
-        GltfError::unsupported(format!("image {}: {coding}", self.index))
+        GltfError::Unsupported(format!("image {}: {coding}", self.index))
     }
 
     fn decode_png(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {

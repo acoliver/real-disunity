@@ -123,11 +123,22 @@ fn depth_fitted_recipe_then_ordinary_frame_and_plain_capture_keep_frame_identity
 
 #[test]
 fn retained_hdr_reserves_recipe_storage_at_startup_and_preserves_it_across_resize() {
-    let (mut host, _) = setup();
-    host.options.frame_profile = crate::FrameProfile::Hdr {
-        samples: 1,
-        tone_map: crate::ToneMap::Reinhard,
-    };
+    // A windowless renderer starts from its own host: renderer creation consumes the
+    // generation-zero snapshot, so a second renderer cannot be built from the first's host.
+    let mut host = RetainedHost::new(
+        crate::renderer::retained_tests::source(),
+        crate::ViewerOptions {
+            size: [64, 64],
+            render_clock: RenderClock::Fixed(Duration::ZERO),
+            game: crate::GameRendering::default(),
+            frame_profile: crate::FrameProfile::Hdr {
+                samples: 1,
+                tone_map: crate::ToneMap::Reinhard,
+            },
+            ..crate::tests::options()
+        },
+    )
+    .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     let inventory = |renderer: &Renderer| {
         renderer
@@ -383,16 +394,27 @@ fn subframe_clock_is_fixed_or_advances_at_declared_sixty_hertz() {
 
 #[test]
 fn hdr_upscaled_accumulation_uses_full_resolution_and_restores_plain_render_scale() {
-    let (mut host, _) = setup();
-    host.options.frame_profile = crate::FrameProfile::HdrUpscaled {
-        samples: 4,
-        tone_map: crate::ToneMap::Reinhard,
-        scale: worldrunner_render_plan::post::RenderScale::new(500_000).unwrap(),
-        upscale: worldrunner_render_plan::post::UpscaleSettings {
-            mode: worldrunner_render_plan::post::UpscaleMode::Easu,
-            sharpness: None,
+    // A windowless renderer starts from its own host: renderer creation consumes the
+    // generation-zero snapshot, so a second renderer cannot be built from the first's host.
+    let mut host = RetainedHost::new(
+        crate::renderer::retained_tests::source(),
+        crate::ViewerOptions {
+            size: [64, 64],
+            render_clock: RenderClock::Fixed(Duration::ZERO),
+            game: crate::GameRendering::default(),
+            frame_profile: crate::FrameProfile::HdrUpscaled {
+                samples: 4,
+                tone_map: crate::ToneMap::Reinhard,
+                scale: worldrunner_render_plan::post::RenderScale::new(500_000).unwrap(),
+                upscale: worldrunner_render_plan::post::UpscaleSettings {
+                    mode: worldrunner_render_plan::post::UpscaleMode::Easu,
+                    sharpness: None,
+                },
+            },
+            ..crate::tests::options()
         },
-    };
+    )
+    .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     renderer.set_clock(RenderClock::Fixed(Duration::ZERO));
     let recipe = RetainedCaptureRecipe::new(

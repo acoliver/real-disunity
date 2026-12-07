@@ -347,6 +347,52 @@ fn gpu_a_resolve_refused_for_good_is_reported_and_releases_its_slot() {
     }
 }
 
+/// A GPU-bound host with the most frames in flight the admission allows times every frame. Such a
+/// host takes timings at the start of each frame, as the viewer does, and learns that a frame
+/// completed only when its admission waits for the oldest frame in flight. Here the "GPU" is a
+/// queue of finished encoders: the oldest reaches the device (a no-op device, so this runs without
+/// a GPU) only when the admission waits for it. A sampled frame then holds its slot from its own
+/// begin until the frame `in_flight + 2` later begins. With a ring of three, two of every five
+/// frames were declined (the lake flight with three frames in flight carried timings on 3 of 5
+/// rows).
+#[test]
+fn a_gpu_bound_host_with_the_most_frames_in_flight_times_every_frame() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_features: wgpu::Features::TIMESTAMP_QUERY,
+        ..wgpu::DeviceDescriptor::default()
+    });
+    let authority = crate::test_authority(&queue);
+    let mut timer = PassTimer::new(&device, &authority, TimingMode::Required).unwrap();
+    let in_flight = worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT;
+    let mut on_gpu = std::collections::VecDeque::new();
+    let mut timed_frames = Vec::new();
+    let frame_count = 40;
+    for frame in 0..frame_count {
+        timed_frames.extend(timer.take_ready().unwrap().iter().map(|t| t.frame_id));
+        if on_gpu.len() == in_flight {
+            queue.submit([on_gpu.pop_front().unwrap()]);
+            authority.wait_submitted().unwrap();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        timer.begin_frame(frame);
+        let stamp = timer.stamp(PassId::Resolve);
+        drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("sampled pass"),
+            timestamp_writes: stamp.as_ref().map(Stamp::compute),
+        }));
+        timer.finish_frame(&mut encoder);
+        on_gpu.push_back(encoder.finish());
+    }
+    assert_eq!(
+        timer.dropped_frames(),
+        0,
+        "frames declined by a full ring; timed: {timed_frames:?}"
+    );
+    let settled = frame_count - u64::try_from(in_flight).unwrap() - 2;
+    assert_eq!(timed_frames, (0..settled).collect::<Vec<_>>());
+}
+
 fn device(features: wgpu::Features) -> (wgpu::Device, wgpu::Queue) {
     crate::gpu_tests::gpu_with_optional_features(features)
 }
@@ -619,7 +665,8 @@ fn render_frames(
     output_view: &wgpu::TextureView,
 ) {
     let mut submission = None;
-    for frame_id in 10..18 {
+    // Five frames more than the ring holds: the unread ring declines them and rendering goes on.
+    for frame_id in 10..10 + TIMING_RING_SIZE as u64 + 5 {
         let mut encoder =
             worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone())
                 .begin(device)
@@ -663,7 +710,7 @@ fn assert_results(
         assert_eq!(chain.dropped_timing_frames(), 5);
         assert_eq!(
             frames.iter().map(|f| f.frame_id).collect::<Vec<_>>(),
-            [10, 11, 12]
+            (10..10 + TIMING_RING_SIZE as u64).collect::<Vec<_>>()
         );
         let expected: Vec<_> = passes
             .iter()

@@ -6,7 +6,13 @@
 use std::sync::mpsc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
-pub const TIMING_RING_SIZE: usize = 3;
+/// Timing slots, one per frame whose timestamps are not yet read back. A sampled frame holds its
+/// slot until its resolve has completed and been read. On a GPU-bound host up to
+/// [`MAX_FRAMES_IN_FLIGHT`](worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT) later frames
+/// begin before the frame completes (admission waits for the oldest frame in flight), and its
+/// resolve, a later submission, completes behind up to as many frames already on the queue. The
+/// last slot is for the frame that begins before the take that reads the resolve.
+pub const TIMING_RING_SIZE: usize = 2 * worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT + 1;
 const MAX_PASSES: u32 = 1024;
 const BUFFER_BYTES: u64 = MAX_PASSES as u64 * 16;
 
@@ -194,8 +200,8 @@ impl Stamp {
     }
 }
 
-/// Three unread frames are retained. When full, new timing samples are declined,
-/// not rendering. Frames exceeding 1024 passes are dropped whole with the same counter.
+/// [`TIMING_RING_SIZE`] unread frames are retained, enough for a GPU-bound host with the most
+/// frames in flight to time every frame. When full, new timing samples are declined, not rendering. Frames exceeding 1024 passes are dropped whole with the same counter.
 /// All-zero and reversed query pairs retain their IDs but have no duration and
 /// increment `unavailable_passes`. Counter width is not exposed by wgpu,
 /// so wrap cannot be resolved portably. Valid pairs require end >= begin, at least

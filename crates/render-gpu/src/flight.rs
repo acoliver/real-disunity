@@ -7,6 +7,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// The most frames a [`FrameAdmission`] lets be in flight at once.
+pub const MAX_FRAMES_IN_FLIGHT: usize = 3;
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AdmissionError {
     #[error("frames in flight must be in 1..=3")]
@@ -104,7 +107,7 @@ fn same_completion_callback_owner(left: &Arc<AtomicBool>, right: &Arc<AtomicBool
 
 impl FrameAdmission {
     pub fn new(capacity: usize) -> Result<Self, AdmissionError> {
-        if !(1..=3).contains(&capacity) {
+        if !(1..=MAX_FRAMES_IN_FLIGHT).contains(&capacity) {
             return Err(AdmissionError::Capacity);
         }
         Ok(Self {
@@ -293,7 +296,7 @@ mod tests {
 
     #[test]
     fn reservations_are_bounded_and_cancellation_releases_only_its_slot() {
-        for capacity in 1..=3 {
+        for capacity in 1..=MAX_FRAMES_IN_FLIGHT {
             let flight = FrameAdmission::new(capacity).unwrap();
             let mut reservations: Vec<_> = (0..capacity)
                 .map(|_| flight.try_acquire().unwrap())

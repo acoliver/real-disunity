@@ -208,7 +208,7 @@ impl Renderer {
     ) -> Result<bool, ViewerError> {
         let mut image = Products::new(
             self.context.device(),
-            &ready.frame.texture,
+            crate::renderer::execution::OutputShape::of(&ready.frame.texture),
             self.presentation.scheduler.targets().texture(),
             outputs,
             None,

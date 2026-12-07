@@ -56,7 +56,8 @@ pub(super) struct SubmitJob<T: LaneTarget> {
     pub(super) submitted: Arc<SubmittedCell<T::Index>>,
 }
 
-/// One job's outcome: the submission index once the lane has submitted, or the loss message.
+/// One job's outcome: the submission index once the lane has submitted the job and presented its
+/// drawable, or the loss message.
 pub(crate) struct SubmittedCell<I> {
     state: Mutex<Option<Result<I, String>>>,
     ready: Condvar,
@@ -202,10 +203,12 @@ fn execute<T: LaneTarget>(target: &mut T, job: Job<T>) {
             let staged = target.unmap(job.transaction);
             let index = target.submit(finished, job.completion);
             target.remap(staged);
-            job.submitted.complete(Ok(index));
+            // Completed only after the present: the surface allows one acquired drawable, so the
+            // recording thread acquires the next one once this job's outcome is known.
             if let Some(present) = job.present {
                 target.present(present);
             }
+            job.submitted.complete(Ok(index));
         }
         Job::Flush(cell) => cell.complete(Ok(())),
         #[cfg(test)]

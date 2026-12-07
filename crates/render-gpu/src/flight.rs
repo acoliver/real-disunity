@@ -71,7 +71,8 @@ impl CompletionTicket {
     pub fn submitted(&self) -> &crate::submission::Submitted {
         &self.submission
     }
-    /// The queue's index for this submission; blocks until the lane has submitted it.
+    /// The queue's index for this submission; blocks until the lane has submitted it and
+    /// presented its drawable, if it carried one.
     ///
     /// # Errors
     /// `DeviceLost` when the device was lost before the lane submitted it.

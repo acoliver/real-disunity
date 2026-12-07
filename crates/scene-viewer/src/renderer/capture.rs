@@ -82,7 +82,7 @@ impl Renderer {
         &mut self,
         host: Option<&mut RetainedHost>,
         view: &worldrunner_render_scene::SceneView,
-        output: &wgpu::Texture,
+        output: super::execution::OutputShape,
     ) -> Result<HostCapture, ViewerError> {
         let Some(host) = host else {
             return Ok(HostCapture::default());
@@ -135,7 +135,7 @@ impl Captures {
         &mut self,
         device: &wgpu::Device,
         host: &mut RetainedHost,
-        texture: &wgpu::Texture,
+        output: super::execution::OutputShape,
         scheduler: &worldrunner_render_scene::compositor::ConfiguredFrameRenderer,
         pages_ready: bool,
     ) -> Result<Option<(u64, Products)>, ViewerError> {
@@ -158,8 +158,8 @@ impl Captures {
             .resize_reservation(
                 id,
                 [
-                    texture.width().max(scene.width()),
-                    texture.height().max(scene.height()),
+                    output.size[0].max(scene.width()),
+                    output.size[1].max(scene.height()),
                 ],
                 pool,
             )
@@ -171,7 +171,7 @@ impl Captures {
             .map_or(&[crate::CaptureOutput::Srgb8][..], |recipe| {
                 recipe.outputs()
             });
-        let mut image = Products::new(device, texture, scene, outputs, self.spare.pop())?;
+        let mut image = Products::new(device, output, scene, outputs, self.spare.pop())?;
         image.features(device, scheduler, outputs)?;
         Ok(Some((id, image)))
     }

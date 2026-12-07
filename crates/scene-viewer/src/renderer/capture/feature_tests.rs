@@ -234,7 +234,14 @@ fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
         let device = renderer.context.device();
         let scene = scheduler.targets().texture();
         let outputs = &[CaptureOutput::SsrConfidence];
-        let mut readback = Products::new(device, scene, scene, outputs, None).unwrap();
+        let mut readback = Products::new(
+            device,
+            crate::renderer::execution::OutputShape::of(scene),
+            scene,
+            outputs,
+            None,
+        )
+        .unwrap();
         readback.features(device, scheduler, outputs).unwrap();
         let mut encoder = renderer.context.submission().begin(device).unwrap();
         readback.encode(&mut encoder, scene, scene).unwrap();

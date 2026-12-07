@@ -349,7 +349,7 @@ impl Harness {
             .prepare(
                 self.context.device(),
                 &mut self.host,
-                &self.output,
+                crate::renderer::execution::OutputShape::of(&self.output),
                 &self.presentation.scheduler,
                 false,
             )

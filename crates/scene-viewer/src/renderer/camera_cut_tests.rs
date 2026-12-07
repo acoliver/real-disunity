@@ -73,11 +73,18 @@ fn submit(renderer: &mut Renderer, host: &mut RetainedHost) {
 
 fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, execution::ReadyFrame) {
     renderer.drain().unwrap();
-    let ready = renderer
+    let admitted = renderer
         .execution
         .acquire(&renderer.context, super::execution::SurfaceOutput::Drawable)
         .unwrap()
         .unwrap();
+    let execution::Output::Now(frame) = admitted.output else {
+        panic!("a windowless renderer admits frames with their output texture");
+    };
+    let ready = execution::ReadyFrame {
+        admission: admitted.admission,
+        frame,
+    };
     renderer.publish_retained(host).unwrap();
     let view = host.view().unwrap().unwrap();
     renderer

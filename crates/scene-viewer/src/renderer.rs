@@ -251,12 +251,12 @@ impl Renderer {
         if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
-        let output = match (host.keep_drawing_while_occluded, host.occluded) {
-            (false, _) => SurfaceOutput::Drawable,
-            (true, false) => SurfaceOutput::DrawableOrOffscreen,
-            (true, true) => SurfaceOutput::Offscreen,
+        let output = if host.keep_drawing_while_occluded && host.occluded {
+            SurfaceOutput::Offscreen
+        } else {
+            SurfaceOutput::Drawable
         };
-        let Some(ready) = self.acquire_render_frame(output)? else {
+        let Some(admitted) = self.acquire_render_frame(output)? else {
             return Ok(None);
         };
         if host.offscreen.is_none() {
@@ -264,34 +264,32 @@ impl Renderer {
         }
         self.apply_retained_shadow_policy(host)?;
         let view = host.view()?.expect("admitted retained extent");
-        self.draw_admitted(ready, &view, Some(host), dispatch)
+        self.draw_admitted(admitted, &view, Some(host), dispatch)
             .map(Some)
     }
 
+    /// Records the admitted frame. A surface frame acquires its drawable while encoding, after
+    /// every pass that does not draw into it: only then does it wait for the lane to present the
+    /// previous drawable.
     fn draw_admitted(
         &mut self,
-        ready: execution::ReadyFrame,
+        admitted: execution::AdmittedFrame,
         view: &SceneView,
         mut host: Option<&mut crate::RetainedHost>,
         dispatch: HostDispatch<'_>,
     ) -> Result<FrameOutput, ViewerError> {
-        let frame_output = if self.window.is_some() && ready.frame.surface.is_none() {
-            FrameOutput::Offscreen
-        } else {
-            FrameOutput::Presented
-        };
+        let execution::AdmittedFrame { admission, output } = admitted;
         let _ = &dispatch;
         if let Some(host) = host.as_deref() {
             self.reject_offscreen_depth_fitting(host)?;
         }
-        self.prepare_frame(view, ready.admission.slot())?;
+        self.prepare_frame(view, admission.slot())?;
         if let Some(host) = host.as_deref() {
             self.prepare_camera_history(host);
         }
-        let output = ready
-            .frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let (shape, frame) = output.into_parts();
+        let output = frame.as_ref().map(execution::OutputFrame::view);
+        let mut drawable = None;
         // The offer comes first: capture preparation refuses what a screen frame cannot supply,
         // and it does so before the frame takes the host's queued operations.
         if let Some(host) = host.as_deref() {
@@ -309,14 +307,19 @@ impl Renderer {
         let capture::HostCapture {
             request: mut retained_capture,
             misses,
-        } = self.prepare_host_capture(host.as_deref_mut(), view, &ready.frame.texture)?;
+        } = self.prepare_host_capture(host.as_deref_mut(), view, shape)?;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let pre_take = match dispatch {
             HostDispatch::Guarded(guarded) => {
-                self.validate_paired_output_geometry(view, &ready, &output, guarded)?;
+                let (Some(frame), Some(output)) = (frame.as_ref(), output.as_ref()) else {
+                    return Err(ViewerError::Driver(
+                        "paired delivery draws into an offscreen output".into(),
+                    ));
+                };
+                self.validate_paired_output_geometry(view, frame, output, guarded)?;
                 Some(self.pre_take(
-                    &ready,
-                    &output,
+                    frame,
+                    output,
                     host.as_deref(),
                     retained_capture.as_ref(),
                     guarded,
@@ -338,7 +341,7 @@ impl Renderer {
         let prepared = (|| {
             let prepared = self.encode_frame_preparation(
                 view,
-                &output,
+                target::FrameTarget::new(output.as_ref(), &mut drawable),
                 image,
                 game_screen::ScreenWork {
                     operations: offscreen,
@@ -365,10 +368,15 @@ impl Renderer {
             }
             Ok(prepared)
         })();
-        let ticket = Settlement::finish(
-            settlement,
-            prepared.and_then(|prepared| self.execution.submit_prepared(ready, prepared)),
-        )?;
+        let windowed = self.window.is_some();
+        let submitted = prepared.and_then(|prepared| {
+            self.execution
+                .submit_frame(windowed, admission, frame.or(drawable), prepared)
+        });
+        let frame_output = submitted
+            .as_ref()
+            .map_or(FrameOutput::Presented, |(_, output)| *output);
+        let ticket = Settlement::finish(settlement, submitted.map(|(ticket, _)| ticket))?;
         self.game_screen.submitted();
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
         Ok(frame_output)
@@ -378,12 +386,12 @@ impl Renderer {
     fn validate_paired_output_geometry(
         &self,
         view: &SceneView,
-        ready: &execution::ReadyFrame,
+        frame: &execution::OutputFrame,
         output: &wgpu::TextureView,
         guarded: &dyn paired_preparation::GuardedCapture,
     ) -> Result<(), ViewerError> {
         let configuration = self.presentation.scheduler.configuration();
-        let backing = &ready.frame.texture;
+        let backing = &frame.texture;
         let original = guarded.original().ok_or_else(|| {
             ViewerError::Driver("paired delivery lock has no original preparation guard".into())
         })?;
@@ -405,7 +413,7 @@ impl Renderer {
             expected_format: crate::presentation::COLOR,
             exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
             original_view_backing: output.texture() == backing,
-            no_surface_frame: ready.frame.surface.is_none(),
+            no_surface_frame: frame.surface.is_none(),
         })
         .map_err(|reason| {
             ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
@@ -455,7 +463,7 @@ impl Renderer {
     fn acquire_render_frame(
         &mut self,
         output: execution::SurfaceOutput,
-    ) -> Result<Option<execution::ReadyFrame>, ViewerError> {
+    ) -> Result<Option<execution::AdmittedFrame>, ViewerError> {
         self.poll()?;
         self.execution.acquire(&self.context, output)
     }
@@ -470,7 +478,7 @@ impl Renderer {
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
         self.encode_frame_preparation(
             view,
-            output,
+            target::FrameTarget::View(output),
             retained,
             game_screen::ScreenWork {
                 operations: offscreen,
@@ -486,7 +494,7 @@ impl Renderer {
     fn encode_frame_preparation(
         &mut self,
         view: &SceneView,
-        output: &wgpu::TextureView,
+        target: target::FrameTarget<'_>,
         retained: Option<&mut capture::Products>,
         work: game_screen::ScreenWork,
         #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
@@ -552,6 +560,8 @@ impl Renderer {
                 #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
                 render(encoder)?;
             }
+            let mut drawable = None;
+            let output = target.view(&mut self.execution, &self.context, &mut drawable)?;
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             let owner_snapshot = Self::paired_owner_snapshot(
                 &mut self.presentation,

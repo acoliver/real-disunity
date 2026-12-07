@@ -22,7 +22,7 @@ use worldrunner_render_scene::compositor::{
 use super::{
     ExpectedPending, Renderer, Viewport,
     capture::{Encoding, Products},
-    execution::ReadyFrame,
+    execution::OutputFrame,
     game_screen::ScreenRoute,
     paired_overlay_roles::{ExpectedRoute, OwnerSnapshot},
     readback::CAPTURE_READBACK_REQUEST_BYTES,
@@ -399,7 +399,7 @@ impl PreTake<'_> {
 impl Renderer {
     pub(super) fn pre_take<'a>(
         &self,
-        ready: &'a ReadyFrame,
+        frame: &'a OutputFrame,
         output: &'a wgpu::TextureView,
         host: Option<&crate::RetainedHost>,
         selected: Option<&(u64, Products)>,
@@ -457,7 +457,7 @@ impl Renderer {
             .configuration()
             .frame
             .output_extent();
-        let backing = &ready.frame.texture;
+        let backing = &frame.texture;
         let terminal_staging = products
             .pre_take_display(
                 backing,
@@ -468,7 +468,7 @@ impl Renderer {
                     format: crate::presentation::COLOR,
                 },
                 self.execution.owns_offscreen_texture(backing),
-                ready.frame.surface.is_some(),
+                frame.surface.is_some(),
             )
             .map_err(|reason| {
                 ViewerError::Driver(format!("paired ordinary display: {reason:?}"))

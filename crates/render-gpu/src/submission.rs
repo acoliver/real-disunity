@@ -260,14 +260,16 @@ impl Submitted {
     pub fn serial(&self) -> u64 {
         self.serial
     }
-    /// Blocks until the lane has called `queue.submit` for this job.
+    /// Blocks until the lane has called `queue.submit` for this job and presented its drawable,
+    /// if it carried one.
     ///
     /// # Errors
     /// `DeviceLost` when the device was lost or the lane failed before submitting it.
     pub fn index(&self) -> Result<wgpu::SubmissionIndex, SubmitError> {
         self.cell.wait().map_err(SubmitError::DeviceLost)
     }
-    /// Whether the lane has submitted this job (or failed it), without blocking.
+    /// Whether the lane has submitted this job and presented its drawable (or failed it), without
+    /// blocking.
     pub fn is_submitted(&self) -> bool {
         self.cell.get().is_some()
     }

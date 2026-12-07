@@ -23,6 +23,9 @@ struct Recorder {
     pool: Arc<Mutex<Pool<u32>>>,
     /// Each submit waits here first, so a test can hold the lane before a submission.
     hold: Option<Arc<Barrier>>,
+    /// Each present waits here twice before it is recorded, so a test can look at the lane while
+    /// it is presenting.
+    present_hold: Option<Arc<Barrier>>,
     panic_on: Option<u32>,
 }
 impl LaneTarget for Recorder {
@@ -63,6 +66,10 @@ impl LaneTarget for Recorder {
         self.events.lock().unwrap().push(Remap(transaction));
     }
     fn present(&mut self, present: u32) {
+        if let Some(hold) = &self.present_hold {
+            hold.wait();
+            hold.wait();
+        }
         self.events.lock().unwrap().push(Present(present));
     }
 }
@@ -77,6 +84,13 @@ struct Rig {
 }
 impl Rig {
     fn new(hold: Option<Arc<Barrier>>, panic_on: Option<u32>) -> Self {
+        Self::spawn(hold, None, panic_on)
+    }
+    fn spawn(
+        hold: Option<Arc<Barrier>>,
+        present_hold: Option<Arc<Barrier>>,
+        panic_on: Option<u32>,
+    ) -> Self {
         let events = Arc::default();
         let pool = Arc::default();
         let lost = Arc::default();
@@ -85,6 +99,7 @@ impl Rig {
             events: Arc::clone(&events),
             pool: Arc::clone(&pool),
             hold,
+            present_hold,
             panic_on,
         };
         Self {
@@ -174,6 +189,28 @@ fn a_present_follows_its_own_submit_and_precedes_the_next_job() {
     assert_eq!(at(Write(2)), at(Present(10)) + 1);
     assert_eq!(*events.last().unwrap(), Present(20));
     assert!(at(Submit(2)) < at(Present(20)));
+}
+
+/// The surface allows one acquired drawable: a caller that waits on a presenting job before it
+/// acquires the next drawable must find the previous one presented.
+#[test]
+fn a_presenting_job_reports_its_outcome_only_after_its_present() {
+    let presenting = Arc::new(Barrier::new(2));
+    let rig = Rig::spawn(None, Some(Arc::clone(&presenting)), None);
+    let submitted = rig.submit(1, 0, Some(10));
+    // The lane is inside the present, after the submit. Observe, then release it before
+    // asserting, so a failure does not leave the lane held.
+    presenting.wait();
+    let submitted_first = rig.events().contains(&Submit(1));
+    let reported_while_presenting = submitted.get().is_some();
+    presenting.wait();
+    assert!(submitted_first);
+    assert!(
+        !reported_while_presenting,
+        "the job reported its outcome before its drawable was presented"
+    );
+    assert_eq!(submitted.wait(), Ok(1));
+    assert_eq!(rig.events().last(), Some(&Present(10)));
 }
 
 #[test]

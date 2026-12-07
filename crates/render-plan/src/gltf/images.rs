@@ -85,7 +85,7 @@ impl<'a> Textures<'a> {
         }
         self.image_handles
             .try_reserve(1)
-            .map_err(|_| self.budget.error())?;
+            .map_err(|_| self.record_budget.error())?;
         if let Some(&handle) = self.image_handles.get(&(key.0, !srgb)) {
             let SceneTexture::Texels {
                 width,

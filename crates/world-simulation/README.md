@@ -217,7 +217,12 @@ A counter gives each set its validity. `set_active`, a parent or layer change an
 Editing a component advances it only when what the component contributes to drawing changes: a renderer's enabled, forced-off or kind setting, or a filter gaining or losing its drawn mesh. A new material, property block or mesh id keeps the set.
 
 `GraphicsSnapshot::take` lists the renderers the sets name, each once, and gives each camera render and each cull its set as indices into `renderers` (`renderer_sets`, `record_sets`, `record_renderers`).
-The world retains derived snapshot sections between takes and invalidates them from presentation revisions, captured handles and graphics resource generations. A take still drains work, record indices and retired textures; the returned snapshot owns its data. In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
+The world retains derived snapshot sections between takes and invalidates them from presentation changes, captured handles and graphics resource generations.
+Named cameras depend on their own and their ancestors' changes.
+When a captured renderer list and its structure stay the same, placement changes refresh only the views that depend on the changed objects.
+Material versions created for individual draws are copied into that take without invalidating the live material cache.
+A take still drains work, record indices and retired textures; the returned snapshot owns its data.
+In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.
 The world makes a set for every cull and for every camera render whose camera it can read; a record with none draws nothing.

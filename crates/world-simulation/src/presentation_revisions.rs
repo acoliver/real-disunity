@@ -23,8 +23,6 @@ pub struct PresentationKinds(u8);
 impl PresentationKinds {
     pub const ALL: Self = Self((1 << 6) - 1);
     pub const RENDER: Self = Self(1 << PresentationKind::Render as u8);
-    pub(crate) const TRANSFORM_AND_RENDER: Self =
-        Self(Self::RENDER.0 | (1 << PresentationKind::Transform as u8));
 
     pub const fn from_kind(kind: PresentationKind) -> Self {
         Self(1 << kind as u8)

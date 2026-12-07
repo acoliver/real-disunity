@@ -521,3 +521,19 @@ fn assert_snapshot_budget(error: &worldrunner_render_post::FrameError) {
         .into()
     );
 }
+
+#[test]
+fn configured_mesh_alpha_is_charged_before_any_scene() {
+    use crate::compositor::ConfiguredFrameRenderer;
+    use worldrunner_render_gpu::configuration::{AllocationBudget, ConfigurationError};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (opaque, budget) = at_opaque_budget(&context);
+    let mut settings = opaque.configuration().clone();
+    settings.mesh_alpha = true;
+    let required = budget + u64::from(TARGET).pow(2) * 4 * 3;
+    assert!(matches!(
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(budget)),
+        Err(ConfigurationError::Budget { required: r, budget: b }) if (r, b) == (required, budget)
+    ));
+}

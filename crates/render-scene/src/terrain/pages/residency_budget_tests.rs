@@ -63,7 +63,9 @@ fn terrain_pages_foreign_authority_cannot_reserve() {
     let context = context();
     let device = context.device();
     let owner = context.submission().clone();
-    let foreign = context.submission().clone();
+    // Another authority, of a queue the test never submits to.
+    let (_, foreign_queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let foreign = worldrunner_render_gpu::submission::SubmissionAuthority::new(foreign_queue);
     let cache =
         ResidentPages::new(device, &owner, settings(), 2, AllocationBudget(100_000)).unwrap();
     let frame = foreign.begin(device).unwrap();
@@ -80,7 +82,7 @@ fn terrain_page_arrays_count_in_the_census_until_the_cache_drops() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    // A private authority, so no other test's pages enter its tally.
+    // The test session keeps other tests' pages out of the context authority's tally.
     let authority = context.submission().clone();
     let cache =
         ResidentPages::new(device, &authority, settings(), 2, AllocationBudget(100_000)).unwrap();

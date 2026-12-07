@@ -332,6 +332,10 @@ impl ImageInput<'_> {
         }
     }
 
+    pub(super) fn unsupported(&self, coding: &str) -> GltfError {
+        GltfError::unsupported(format!("image {}: {coding}", self.index))
+    }
+
     fn decode_png(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {
         let header = self.png_header()?;
         let (width, height) = (header.width, header.height);

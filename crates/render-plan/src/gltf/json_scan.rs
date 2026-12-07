@@ -24,8 +24,7 @@ pub(super) fn tables(l: GltfLimits) -> [(&'static str, usize); 13] {
 pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
     let mut scan = Scan {
         bytes,
-        // Keep this walk within serde_json's own recursion ceiling even if the caller raises it.
-        depth_limit: limits.max_json_depth.min(127),
+        depth_limit: limits.max_json_depth,
         tables: tables(limits),
         primitives: Budget::new("primitives", limits.max_primitives),
         items: Budget::new("JSON items", limits.max_json_items),
@@ -216,6 +215,9 @@ impl<'a> Scan<'a> {
 
     fn array_entry(&mut self, context: Context, count: usize) -> Result<Context, GltfError> {
         let child = match context {
+            Context::Table("buffers", _) if count > 1 => {
+                return Err(GltfError::unsupported("multiple buffers"));
+            }
             Context::Table(name, limit) => {
                 check_limit(name, count, limit)?;
                 match name {

@@ -6,6 +6,8 @@ use super::GltfError;
 pub const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
 /// Hard ceiling for the JSON tree and typed records: 500,000 counted items.
 pub const MAX_JSON_ITEMS: usize = 500_000;
+/// Hard ceiling for JSON containers, within the JSON parser recursion limit.
+pub const MAX_JSON_DEPTH: usize = 127;
 
 // Leave room for allocator growth on 32-bit targets, even for the largest typed record.
 const JSON_RECORD_BYTES: usize = 1_024;
@@ -42,7 +44,8 @@ check_json_record_sizes!(
 
 pub(super) fn check_json_ceilings(limits: GltfLimits) -> Result<(), GltfError> {
     check_limit("JSON bytes", limits.max_json_bytes, MAX_JSON_BYTES)?;
-    check_limit("JSON items", limits.max_json_items, MAX_JSON_ITEMS)
+    check_limit("JSON items", limits.max_json_items, MAX_JSON_ITEMS)?;
+    check_limit("JSON nesting depth", limits.max_json_depth, MAX_JSON_DEPTH)
 }
 
 /// Default maximum encoded GLB size: 256 MiB.
@@ -65,7 +68,7 @@ pub struct GltfLimits {
     pub max_image_scratch_bytes: usize,
     /// Encoded JSON chunk, including padding (32 MiB by default, at most [`MAX_JSON_BYTES`]).
     pub max_json_bytes: usize,
-    /// Nested JSON containers including the root (64, at most 127).
+    /// Nested JSON containers including the root (64, at most [`MAX_JSON_DEPTH`]).
     pub max_json_depth: usize,
     /// Total JSON values plus array entries and object members (at most [`MAX_JSON_ITEMS`], the default).
     pub max_json_items: usize,
@@ -83,7 +86,7 @@ pub struct GltfLimits {
     pub max_images: usize,
     /// Top-level texture records (16,384).
     pub max_textures: usize,
-    /// Top-level buffer records (one self-contained BIN buffer).
+    /// Top-level buffer records (default one). Multiple buffers are unsupported.
     pub max_buffers: usize,
     /// Top-level buffer view records (500,000).
     pub max_buffer_views: usize,

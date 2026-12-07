@@ -11,6 +11,30 @@ fn records(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
+pub(super) fn strip_custom_attributes(doc: &mut Value) {
+    let Some(meshes) = doc.get_mut("meshes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for mesh in meshes {
+        let Some(primitives) = mesh.get_mut("primitives").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for primitive in primitives {
+            if let Some(attributes) = primitive
+                .get_mut("attributes")
+                .and_then(Value::as_object_mut)
+            {
+                attributes.retain(|name, _| !name.starts_with('_'));
+            }
+            if let Some(targets) = primitive.get_mut("targets").and_then(Value::as_array_mut) {
+                for target in targets.iter_mut().filter_map(Value::as_object_mut) {
+                    target.retain(|name, _| !name.starts_with('_'));
+                }
+            }
+        }
+    }
+}
+
 struct References<'a>(&'a Value);
 
 impl References<'_> {
@@ -88,6 +112,13 @@ impl References<'_> {
                     ("TANGENT", "accessors"),
                 ],
             )?;
+            if let Some(attributes) = target.as_object() {
+                for (semantic, accessor) in
+                    attributes.iter().filter(|(name, _)| name.starts_with('_'))
+                {
+                    self.index(accessor, "accessors", semantic)?;
+                }
+            }
         }
         Ok(())
     }

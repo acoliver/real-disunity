@@ -267,14 +267,19 @@ The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the C
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables the authored default scene index and required extension list to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The JSON preflight counts each value, array entry and object member, including ignored extras and extensions. It rejects reserved `serde_json` object keys after unescaping.
-JSON limits above 64 MiB or 500,000 items return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
+JSON limits above 64 MiB, 500,000 items or 127 nested containers return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
 These ceilings bound allocation sizes; running out of memory within the configured limits is outside the loader guarantee.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
-Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and CRCs. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
+Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and the CRCs of chunks it keeps. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
 Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
+The JPEG preflight checks component selectors and table availability through the end marker.
+Containment of any remaining JPEG decoder panic requires `panic = "unwind"`.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
+Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
+Multiple buffers, animated PNG, and lossless, arithmetic-coded, 12-bit or four-component JPEG return `GltfError::Unsupported`.
+Optional Draco and Basis Universal are unsupported even with fallbacks.
 Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.

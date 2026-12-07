@@ -80,12 +80,16 @@ pub(super) fn textured_quad(mime: &str, image: &[u8]) -> Vec<u8> {
 const MUTATIONS: usize = 2_000;
 const JPEG: &[u8] = include_bytes!("../test-gray.jpg");
 
-fn fixtures() -> [(Vec<u8>, usize); 3] {
+fn fixtures() -> [(Vec<u8>, usize); 5] {
     let png = png_fixture();
+    let color = include_bytes!("../test-color.jpg");
+    let progressive = include_bytes!("../test-progressive.jpg");
     [
         (triangle_glb(), 0),
         (textured_quad("image/png", &png), png.len()),
         (textured_quad("image/jpeg", JPEG), JPEG.len()),
+        (textured_quad("image/jpeg", color), color.len()),
+        (textured_quad("image/jpeg", progressive), progressive.len()),
     ]
 }
 
@@ -97,7 +101,7 @@ fn mutate(source: &[u8], range: std::ops::Range<usize>, truncate: bool) {
         let index = range.start + (state >> 8) as usize % range.len();
         let mut bytes = source.to_vec();
         if truncate && i % 2 == 0 {
-            bytes.truncate(index);
+            truncate_glb(&mut bytes, index);
         } else {
             bytes[index] ^= 1 << (state & 7);
         }
@@ -105,6 +109,19 @@ fn mutate(source: &[u8], range: std::ops::Range<usize>, truncate: bool) {
             std::panic::catch_unwind(|| load_glb(&bytes, GltfOptions::default())).is_ok(),
             "mutation {i} at byte {index} panicked"
         );
+    }
+}
+
+fn truncate_glb(bytes: &mut Vec<u8>, index: usize) {
+    let json_end = json_end(bytes);
+    let cut = index & !3;
+    bytes.truncate(cut);
+    if cut >= 12 {
+        bytes[8..12].copy_from_slice(&u32::try_from(cut).unwrap().to_le_bytes());
+    }
+    let chunk = if cut > json_end { json_end } else { 12 };
+    if let Some(length) = cut.checked_sub(chunk + 8) {
+        bytes[chunk..chunk + 4].copy_from_slice(&u32::try_from(length).unwrap().to_le_bytes());
     }
 }
 
@@ -129,7 +146,11 @@ fn json_chunk_mutations_do_not_panic() {
 #[test]
 fn embedded_image_mutations_do_not_panic() {
     for (source, len) in fixtures().into_iter().skip(1) {
-        let start = json_end(&source) + 8 + 156;
+        let json_end = json_end(&source);
+        let doc: Value = serde_json::from_slice(&source[20..json_end]).unwrap();
+        let view = doc["images"][0]["bufferView"].as_u64().unwrap() as usize;
+        let offset = doc["bufferViews"][view]["byteOffset"].as_u64().unwrap() as usize;
+        let start = json_end + 8 + offset;
         mutate(&source, start..start + len, false);
     }
 }
@@ -200,22 +221,27 @@ fn png_requires_complete_iend_and_disallows_animation() {
     writer.finish().unwrap();
     let bytes = textured_quad("image/png", &animated);
     assert!(
-        matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Image {index: 0, reason}) if reason.contains("animated"))
+        matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Unsupported(reason)) if reason.contains("animated PNG"))
     );
 }
 
 #[test]
-fn unsupported_jpeg_frames_return_image_errors_before_decode() {
+fn unsupported_jpeg_frames_return_unsupported_before_decode() {
     let sof = JPEG
         .windows(2)
         .position(|pair| pair == [0xff, 0xc0])
         .unwrap();
-    for (offset, value) in [(1, 0xc3), (1, 0xc9), (4, 12), (9, 4)] {
+    for (offset, value, coding) in [
+        (1, 0xc3, "lossless"),
+        (1, 0xc9, "arithmetic-coded"),
+        (4, 12, "12-bit"),
+        (9, 4, "four-component"),
+    ] {
         let mut jpeg = JPEG.to_vec();
         jpeg[sof + offset] = value;
         let bytes = textured_quad("image/jpeg", &jpeg);
         assert!(
-            matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Image {index: 0, reason}) if reason.contains("8-bit DCT"))
+            matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Unsupported(reason)) if reason.contains(coding))
         );
     }
 }

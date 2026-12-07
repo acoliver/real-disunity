@@ -5,6 +5,7 @@ mod extensions;
 mod geometry;
 mod image_headers;
 mod images;
+mod jpeg_header;
 mod json_scan;
 mod limits;
 mod material_factors;
@@ -34,7 +35,7 @@ pub use extensions::{
 };
 pub use limits::{
     DEFAULT_MAX_INDICES, DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_TEXTURE_BYTES, DEFAULT_MAX_VERTICES,
-    GltfLimits, MAX_JSON_BYTES, MAX_JSON_ITEMS,
+    GltfLimits, MAX_JSON_BYTES, MAX_JSON_DEPTH, MAX_JSON_ITEMS,
 };
 pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
@@ -216,6 +217,8 @@ pub struct GltfPrimitive {
     scope: FrameScope,
 }
 
+/// Loads self-contained binary glTF. Containment of any remaining JPEG decoder
+/// panic requires a build with `panic = "unwind"`.
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
     limits::check_json_ceilings(options.limits)?;
     check_input_size(bytes.len() as u64, options.limits)?;
@@ -225,6 +228,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let mut json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
     shapes::validate(&json, options.limits)?;
     metadata::preflight(&json)?;
+    metadata::strip_custom_attributes(&mut json);
     material_factors::preserve_cutoff_boundaries(&mut json);
     let root =
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
@@ -336,7 +340,7 @@ fn validate_buffers(document: &gltf::Document, blob: &[u8]) -> Result<(), GltfEr
         if let gltf::buffer::Source::Uri(_) = buffer.source() {
             return Err(GltfError::unsupported("URI buffers"));
         }
-        if buffer.index() != 0 || buffer.length() > blob.len() || blob.len() - buffer.length() > 3 {
+        if buffer.length() > blob.len() || blob.len() - buffer.length() > 3 {
             return Err(GltfError::invalid(
                 "BIN chunk does not match its buffer declaration",
             ));

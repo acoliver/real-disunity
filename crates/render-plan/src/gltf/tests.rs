@@ -2,6 +2,7 @@ use num_traits::ToPrimitive;
 
 use super::*;
 
+mod file_contracts;
 mod hardening;
 mod image_budgets;
 mod json_limits;

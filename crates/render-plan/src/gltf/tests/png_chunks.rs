@@ -220,12 +220,19 @@ fn png_chunk_mutations_do_not_panic() {
             rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let range = ranges[(rng >> 8) as usize % ranges.len()].clone();
             let mut bad = source.clone();
-            match trial % 5 {
+            match trial % 6 {
                 0 => bad[range.start..range.start + 4]
                     .copy_from_slice(&(rng >> (rng & 31)).to_be_bytes()),
                 1 => bad[range.start + 4 + (rng as usize & 3)] ^= 1 << (rng >> 2 & 7),
                 2 => bad.truncate(range.start + 1 + rng as usize % (range.len() - 1)),
                 3 => bad[range.end - 1 - (rng as usize & 3)] ^= 1 << (rng >> 2 & 7),
+                4 if range.len() > 12 => {
+                    let payload = range.start + 8..range.end - 4;
+                    let byte = payload.start + (rng as usize >> 8) % payload.len();
+                    bad[byte] ^= 1 << (rng & 7);
+                    let crc = crc32fast::hash(&bad[range.start + 4..range.end - 4]);
+                    bad[range.end - 4..range.end].copy_from_slice(&crc.to_be_bytes());
+                }
                 _ => {
                     let mut parts = chunks(&source);
                     parts

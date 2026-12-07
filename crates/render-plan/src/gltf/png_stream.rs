@@ -114,6 +114,9 @@ fn validate_chunks(
             }
             return Err(input.error("invalid PNG end chunk or missing IDAT"));
         }
+        if matches!(&chunk.kind, b"acTL" | b"fcTL" | b"fdAT") {
+            return Err(input.unsupported("animated PNG"));
+        }
         phase = advance(phase, &chunk, header).map_err(|reason| input.error(reason))?;
         if &chunk.kind == b"IDAT" {
             scanlines
@@ -160,7 +163,6 @@ fn advance(phase: Phase, chunk: &Chunk<'_>, header: &PngHeader) -> Result<Phase,
         }
         (AfterData, b"IDAT") => Err("nonconsecutive PNG IDAT chunks"),
         (_, b"IDAT") => Ok(Data),
-        (_, b"acTL" | b"fcTL" | b"fdAT") => Err("animated PNG is unsupported"),
         (_, kind) if !kind[0].is_ascii_lowercase() => Err("unrecognized critical PNG chunk"),
         (Data, _) => Ok(AfterData),
         _ => Ok(phase),

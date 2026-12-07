@@ -477,10 +477,13 @@ impl World {
 
     fn replace_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
         let after = desc.draw_input();
-        let changes = crate::presentation_revisions::component_changes(
-            Some(&self.component(handle).expect("validated component").desc),
-            Some(&desc),
-        );
+        let before = &self.component(handle).expect("validated component").desc;
+        let changes = crate::presentation_revisions::component_changes(Some(before), Some(&desc));
+        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, &desc)
+            && old.settings != new.settings
+        {
+            self.note_light_settings_changed();
+        }
         let previous = self
             .components
             .replace_desc(handle.0, desc)

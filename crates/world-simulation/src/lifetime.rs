@@ -80,7 +80,7 @@ impl World {
         let component = self.component(handle)?;
         let owner = component.object;
         let desc = component.desc.clone();
-        let layout_change = crate::presentation_revisions::layout_presence(&desc);
+        let presentation_changes = crate::presentation_revisions::pending_presence(&desc);
         #[cfg(feature = "ui")]
         let affects_canvas = desc.affects_canvas_membership();
         match desc {
@@ -133,7 +133,7 @@ impl World {
         }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
-        self.note_presentation_components(owner, layout_change, true);
+        self.note_presentation_components(owner, presentation_changes, true);
         Ok(())
     }
 
@@ -170,22 +170,20 @@ impl World {
         }) {
             self.note_drawables_changed();
         }
-        let mut layout_change = 0;
+        let mut presentation_changes = 0;
         for &handle in &components {
             if self.lifetime.components.contains(&handle) {
                 // Pending owners expose their stored rects and canvases until retirement.
                 if let Ok(component) = self.component(handle)
                     && !self.lifetime.objects.contains(&component.object)
                 {
-                    layout_change |=
+                    presentation_changes |=
                         crate::presentation_revisions::layout_presence(&component.desc);
                 }
             } else {
-                if self
-                    .component(handle)
-                    .is_ok_and(|c| matches!(c.desc, ComponentDesc::Camera(_)))
-                {
-                    layout_change |= crate::presentation_revisions::CAMERA_CHANGE;
+                if let Ok(component) = self.component(handle) {
+                    presentation_changes |=
+                        crate::presentation_revisions::pending_subtree_presence(&component.desc);
                 }
                 self.queue_script_cleanup(handle);
             }
@@ -193,10 +191,10 @@ impl World {
         self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
         if let Some(&root) = nodes.first() {
-            if layout_change != 0 {
+            if presentation_changes != 0 {
                 self.note_managed_change(root, crate::managed_revisions::ReadKind::Extent);
             }
-            self.note_presentation_components(root, layout_change, true);
+            self.note_presentation_components(root, presentation_changes, true);
         }
         Ok(())
     }

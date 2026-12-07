@@ -26,6 +26,7 @@ Local transform changes advance Transform.
 An edit transaction publishes its affected categories on commit; rollback leaves every counter unchanged.
 A host can attach a process-lifetime `PresentationRevisions` observer, which mirrors changes with atomic release stores and invalidates all categories on attachment.
 These counters support invalidation; they do not enumerate changed handles.
+Pending removal invalidates managed camera and canvas reads and publishes a Render change for sprite, canvas renderer and canvas group presence before storage retirement.
 
 `track_changes` turns on an opt-in change journal; it is off by default and costs one flag test per mutation while off. `drain_changes` returns the coalesced `WorldChanges` since the previous drain, in object handle order, and starts a new interval. It reports created objects, destroyed objects (when storage retires, which matches when a handle becomes stale), local transform changes, parent changes, name, tag, layer and active changes, and component additions, removals and changes by `ComponentKind`. An object created and destroyed within one interval reports nothing, repeated changes report once, and a destroyed object reports only its destruction. Changes made before `track_changes` are never reported.
 
@@ -217,6 +218,7 @@ A counter gives each set its validity. `set_active`, a parent or layer change an
 Editing a component advances it only when what the component contributes to drawing changes: a renderer's enabled, forced-off or kind setting, or a filter gaining or losing its drawn mesh. A new material, property block or mesh id keeps the set.
 
 `GraphicsSnapshot::take` lists the renderers the sets name, each once, and gives each camera render and each cull its set as indices into `renderers` (`renderer_sets`, `record_sets`, `record_renderers`).
+The world retains derived snapshot sections between takes and invalidates them from presentation revisions, captured handles and graphics resource generations. A take still drains work, record indices and retired textures; the returned snapshot owns its data. In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.
 The world makes a set for every cull and for every camera render whose camera it can read; a record with none draws nothing.

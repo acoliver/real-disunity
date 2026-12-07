@@ -24,6 +24,8 @@ pub struct PresentationKinds(u8);
 impl PresentationKinds {
     pub const ALL: Self = Self((1 << 6) - 1);
     pub const RENDER: Self = Self(1 << PresentationKind::Render as u8);
+    pub(crate) const TRANSFORM_AND_RENDER: Self =
+        Self(Self::RENDER.0 | (1 << PresentationKind::Transform as u8));
 
     pub const fn from_kind(kind: PresentationKind) -> Self {
         Self(1 << kind as u8)
@@ -145,11 +147,11 @@ impl World {
 pub(crate) const HIERARCHY: usize = 0;
 pub(crate) const ACTIVITY: usize = 1;
 pub(crate) const ENABLED: usize = 2;
-const RECT: usize = 3;
-const TRANSFORM: usize = 4;
+pub(crate) const RECT: usize = 3;
+pub(crate) const TRANSFORM: usize = 4;
 const REVISION_KINDS: usize = 5;
 const RAW_RECT: u16 = 1 << 6;
-pub(crate) const CAMERA_CHANGE: u16 = 1 << 7;
+const CAMERA_CHANGE: u16 = 1 << 7;
 const CANVAS_CHANGE: u16 = 1 << 8;
 const CANVAS_RENDERER_CHANGE: u16 = 1 << 9;
 
@@ -184,12 +186,20 @@ pub(crate) fn component_changes(
 }
 
 fn render_component(desc: &ComponentDesc) -> bool {
+    #[cfg(feature = "ui")]
+    if matches!(
+        desc,
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+    ) {
+        return true;
+    }
     matches!(
         desc,
         ComponentDesc::MeshRenderer(_)
             | ComponentDesc::MeshFilter(_)
             | ComponentDesc::Renderer { .. }
             | ComponentDesc::MeshInstance(_)
+            | ComponentDesc::Sprite(_)
     )
 }
 
@@ -200,6 +210,34 @@ pub(crate) fn layout_presence(desc: &ComponentDesc) -> u16 {
         ComponentDesc::Camera(_) => (1 << RECT) | CAMERA_CHANGE,
         _ => 0,
     }
+}
+
+pub(crate) fn pending_presence(desc: &ComponentDesc) -> u16 {
+    layout_presence(desc) | pending_subtree_presence(desc)
+}
+
+pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
+    let read_changes = match desc {
+        ComponentDesc::Camera(_) => CAMERA_CHANGE,
+        #[cfg(feature = "ui")]
+        ComponentDesc::Canvas(_) => CANVAS_CHANGE,
+        #[cfg(feature = "ui")]
+        ComponentDesc::CanvasRenderer(_) => CANVAS_RENDERER_CHANGE,
+        _ => 0,
+    };
+    read_changes | pending_render_presence(desc)
+}
+
+fn pending_render_presence(desc: &ComponentDesc) -> u16 {
+    // Sprite and canvas views omit pending leaves. A pending canvas group can also change tint.
+    #[cfg(feature = "ui")]
+    if matches!(
+        desc,
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+    ) {
+        return 1 << PresentationKind::Render as u8;
+    }
+    u16::from(matches!(desc, ComponentDesc::Sprite(_))) << PresentationKind::Render as u8
 }
 
 fn enabled(desc: &ComponentDesc) -> Option<bool> {

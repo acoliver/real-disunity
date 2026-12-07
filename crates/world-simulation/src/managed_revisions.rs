@@ -168,3 +168,79 @@ impl World {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DestroyWhen, ObjectDesc, PresentationRevisions, WorldSettings};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn pending_subtree_destruction_invalidates_the_camera_and_reports_render_changes() {
+        use crate::{PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds};
+
+        let mut world = World::new(WorldSettings::default()).unwrap();
+        let revisions = Box::leak(Box::new(PresentationRevisions::new()));
+        world.observe_presentation_revisions(revisions);
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .add_component(
+                object,
+                ComponentDesc::Camera(crate::presentation::Camera::default()),
+            )
+            .unwrap();
+        world
+            .add_component(
+                object,
+                ComponentDesc::Sprite(crate::presentation::SpriteRenderer::default()),
+            )
+            .unwrap();
+        let PresentationChanges::Changes { cursor, .. } =
+            world.changes_since(PresentationCursor::default(), PresentationKinds::ALL)
+        else {
+            panic!("new world should return incremental changes");
+        };
+        let camera =
+            &revisions.managed.rows.row(object_stripe_index(object))[ReadKind::Camera as usize];
+        let before = camera.load(Ordering::Acquire);
+        world.destroy(object, DestroyWhen::EndOfFrame).unwrap();
+        assert!(camera.load(Ordering::Acquire) > before);
+        let PresentationChanges::Changes { changes, .. } =
+            world.changes_since(cursor, PresentationKinds::RENDER)
+        else {
+            panic!("pending destruction should return incremental changes");
+        };
+        assert!(changes.iter().any(|change| change.object == object
+            && change.kind == PresentationKind::Render
+            && change.deleted));
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn pending_canvas_component_destruction_invalidates_each_read() {
+        let mut world = World::new(WorldSettings::default()).unwrap();
+        let revisions = Box::leak(Box::new(PresentationRevisions::new()));
+        world.observe_presentation_revisions(revisions);
+        for (desc, kind) in [
+            (
+                ComponentDesc::Canvas(crate::ui::Canvas::default()),
+                ReadKind::Canvas,
+            ),
+            (
+                ComponentDesc::CanvasRenderer(crate::ui::CanvasRenderer::default()),
+                ReadKind::CanvasRenderer,
+            ),
+        ] {
+            let object = world.create_object(ObjectDesc::default()).unwrap();
+            let component = world.add_component(object, desc).unwrap();
+            let counter = &revisions.managed.rows.row(object_stripe_index(object))[kind as usize];
+            let before = counter.load(Ordering::Acquire);
+            world.destroy_component(component).unwrap();
+            assert!(
+                counter.load(Ordering::Acquire) > before,
+                "revision kind {}",
+                kind as usize
+            );
+        }
+    }
+}

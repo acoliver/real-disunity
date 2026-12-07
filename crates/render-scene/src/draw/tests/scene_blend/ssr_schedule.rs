@@ -317,10 +317,18 @@ fn ssr_blend_frozen_plan_rejects_a_misplaced_colour_only_writer() {
 
 #[test]
 fn ssr_blend_opaque_configuration_fits_the_main_budget_boundary() {
-    use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
-    use worldrunner_render_gpu::configuration::AllocationBudget;
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
+    let (renderer, budget) = at_opaque_budget(&context);
+    assert_eq!(
+        renderer.resident_bytes(&context.device().limits()).unwrap(),
+        budget
+    );
+}
+
+fn at_opaque_budget(context: &GpuContext) -> (crate::compositor::ConfiguredFrameRenderer, u64) {
+    use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
+    use worldrunner_render_gpu::configuration::AllocationBudget;
     let mut settings = RendererConfiguration::new([TARGET; 2], COLOR_FORMAT, ToneMap::Reinhard);
     settings.ssr = Some(SceneSsr {
         enabled: true,
@@ -330,10 +338,86 @@ fn ssr_blend_opaque_configuration_fits_the_main_budget_boundary() {
     let inventory = settings.allocations();
     assert!(!format!("{inventory:?}").contains("reflection depth before mesh alpha"));
     let probe =
-        ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(u64::MAX / 2))
+        ConfiguredFrameRenderer::new(context, settings.clone(), AllocationBudget(u64::MAX / 2))
             .unwrap();
     let budget = probe.resident_bytes(&limits).unwrap();
     let renderer =
-        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(budget)).unwrap();
-    assert_eq!(renderer.resident_bytes(&limits).unwrap(), budget);
+        ConfiguredFrameRenderer::new(context, settings, AllocationBudget(budget)).unwrap();
+    (renderer, budget)
+}
+
+fn configured_attachments(
+    frame: &crate::compositor::ConfiguredFrameRenderer,
+) -> [AttachmentView; 2] {
+    [
+        AttachmentView::new(
+            ResourceRef::new("scene color"),
+            frame.targets().scene().texture(),
+        )
+        .unwrap(),
+        AttachmentView::new(
+            ResourceRef::new("scene depth"),
+            frame.targets().depth().texture(),
+        )
+        .unwrap(),
+    ]
+}
+
+#[test]
+fn ssr_blend_configured_encoding_requires_snapshot_budget() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (mut frame, _) = at_opaque_budget(&context);
+    let scene = ssr_scene(&[opaque(BLUE, 0), blend(RED, 1_000, SceneBlendKind::Straight)]);
+    let [color, depth] = configured_attachments(&frame);
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    let result = frame.encoding().encode_scene(
+        context.device(),
+        &mut encoder,
+        PrefixScene {
+            gpu: &mut gpu,
+            pipelines: &pipelines,
+        },
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
+    );
+    encoder.finish().cancel();
+    let error = result.expect_err("configured encoding allocated an unreserved alpha depth");
+    assert!(error.to_string().contains("budget"), "{error:?}");
+}
+
+#[test]
+fn ssr_blend_configured_fitted_capture_requires_snapshot_budget() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (mut frame, _) = at_opaque_budget(&context);
+    let [color, depth] = configured_attachments(&frame);
+    let scene = super::fitted_shadows::source(true, true, true);
+    let mut shadow = super::fitted_shadows::fitted_scene(&context, &scene);
+    let pose = CameraPose {
+        eye_millimeters: [0, -1000, 6000],
+        target_millimeters: [0, 0, 0],
+    };
+    let result = frame.encoding().render_depth_fitted(
+        &context,
+        &view(pose, TARGET),
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        crate::shadows::sdsm::HostFrame {
+            source_frame: Some(0),
+            same_frame_capture: true,
+            terms: &[],
+        },
+        &mut shadow,
+    );
+    let error = result.expect_err("configured fitted capture allocated an unreserved alpha depth");
+    assert!(error.to_string().contains("budget"), "{error:?}");
 }

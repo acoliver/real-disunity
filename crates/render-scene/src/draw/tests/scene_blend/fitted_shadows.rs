@@ -6,7 +6,7 @@ use crate::shadows::{DirectionalShadowSettings, ShadowedScene, ShadowedTarget};
 use worldrunner_render_plan::SceneSsr;
 use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
 
-fn source(depth_write: bool, caster: bool, reflections: bool) -> RenderScene {
+pub(super) fn source(depth_write: bool, caster: bool, reflections: bool) -> RenderScene {
     let pane = Surface {
         mode: SceneAlphaMode::Blend(SceneBlend {
             depth_write,
@@ -49,16 +49,7 @@ fn source(depth_write: bool, caster: bool, reflections: bool) -> RenderScene {
     .unwrap()
 }
 
-fn fitted_center(context: &GpuContext, scene: &RenderScene) -> [f32; 4] {
-    let mut frame = FrameRenderer::hdr(
-        context,
-        [TARGET; 2],
-        COLOR_FORMAT,
-        1,
-        ToneMap::Reinhard,
-        scene.effects(),
-    )
-    .unwrap();
+pub(super) fn fitted_scene(context: &GpuContext, scene: &RenderScene) -> ShadowedScene {
     let mut shadow = ShadowedScene::new(
         context,
         PreparedScene::new(scene).unwrap(),
@@ -91,6 +82,20 @@ fn fitted_center(context: &GpuContext, scene: &RenderScene) -> [f32; 4] {
             }),
         )
         .unwrap();
+    shadow
+}
+
+fn fitted_center(context: &GpuContext, scene: &RenderScene) -> [f32; 4] {
+    let mut frame = FrameRenderer::hdr(
+        context,
+        [TARGET; 2],
+        COLOR_FORMAT,
+        1,
+        ToneMap::Reinhard,
+        scene.effects(),
+    )
+    .unwrap();
+    let mut shadow = fitted_scene(context, scene);
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),
         frame.targets().scene().texture(),

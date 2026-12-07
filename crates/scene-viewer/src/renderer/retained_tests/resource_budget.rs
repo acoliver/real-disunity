@@ -277,14 +277,15 @@ fn first_blend_reserves_reflection_depth_before_publishing_objects() {
         let reserved = fixture.reserved();
         let ready = fixture.host.ready_generation();
         let id = crate::ObjectId(100);
-        let result = fixture.apply(RetainedUpdate::Add {
+        let update = RetainedUpdate::Add {
             id,
             object: SceneObject::new(
                 SceneTransform::IDENTITY,
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(1),
             ),
-        });
+        };
+        let result = fixture.apply(update.clone());
         if headroom == 0 {
             let error = result.unwrap_err();
             assert!(
@@ -292,6 +293,12 @@ fn first_blend_reserves_reflection_depth_before_publishing_objects() {
                 if required == budget + SNAPSHOT_BYTES),
                 "{error}"
             );
+            assert_eq!(
+                fixture.host.object(id),
+                None,
+                "refused placement leaked to host"
+            );
+            assert_same_budget(fixture.apply(update), &error);
             let gpu = fixture.resident.scene_mut();
             assert_eq!(
                 gpu.instance_handles()
@@ -301,6 +308,21 @@ fn first_blend_reserves_reflection_depth_before_publishing_objects() {
             );
             assert_eq!(fixture.host.ready_generation(), ready);
             assert_eq!(fixture.reserved(), reserved);
+            fixture
+                .apply(RetainedUpdate::Add {
+                    id,
+                    object: SceneObject::new(
+                        SceneTransform::IDENTITY,
+                        MeshHandle::from_raw(0),
+                        MaterialHandle::from_raw(0),
+                    ),
+                })
+                .unwrap();
+            assert_eq!(fixture.host.ready_generation(), ready + 1);
+            assert_eq!(
+                fixture.host.object(id).unwrap().material(),
+                MaterialHandle::from_raw(0)
+            );
         } else {
             result.unwrap();
             assert!(fixture.resident.scene_mut().uses_stock_mesh_alpha());
@@ -331,10 +353,13 @@ fn slotted_mesh_replacement_admits_blend_depth_before_upload() {
         let mut fixture = Budgeted::with_source(scene.clone(), headroom + 4096);
         let reserved = fixture.reserved();
         let original = fixture.resident();
-        let result = fixture.apply(RetainedUpdate::ReplaceMesh {
+        let (id, object) = fixture.host.objects().next().unwrap();
+        let ready = fixture.host.ready_generation();
+        let update = RetainedUpdate::ReplaceMesh {
             handle,
             mesh: mesh.clone(),
-        });
+        };
+        let result = fixture.apply(update.clone());
         if headroom == 0 {
             let error = result.unwrap_err();
             assert!(
@@ -344,13 +369,39 @@ fn slotted_mesh_replacement_admits_blend_depth_before_upload() {
                 ),
                 "{error}"
             );
+            assert_eq!(fixture.host.object(id), Some(object));
+            assert_eq!(
+                fixture.host.scene().geometry().meshes(),
+                scene.geometry().meshes(),
+                "refused replacement leaked to host"
+            );
+            assert_same_budget(fixture.apply(update), &error);
             assert_eq!(fixture.resident(), original);
             assert_eq!(fixture.reserved(), reserved);
             assert!(!fixture.resident.scene_mut().uses_stock_mesh_alpha());
+            fixture
+                .apply(RetainedUpdate::ReplaceMesh {
+                    handle,
+                    mesh: scene.geometry().meshes()[0].clone(),
+                })
+                .unwrap();
+            assert_eq!(fixture.host.ready_generation(), ready + 1);
         } else {
             result.unwrap();
             assert!(fixture.resident.scene_mut().uses_stock_mesh_alpha());
             assert!(fixture.reserved() >= reserved + SNAPSHOT_BYTES);
         }
     }
+}
+
+fn assert_same_budget(result: Result<(), ViewerError>, previous: &ViewerError) {
+    use worldrunner_render_gpu::configuration::ConfigurationError::Budget;
+    let ViewerError::Configuration(Budget { required, budget }) = previous else {
+        panic!("expected budget refusal: {previous}");
+    };
+    assert!(
+        matches!(result, Err(ViewerError::Configuration(Budget { required: r, budget: b }))
+        if (r, b) == (*required, *budget)),
+        "{result:?}"
+    );
 }

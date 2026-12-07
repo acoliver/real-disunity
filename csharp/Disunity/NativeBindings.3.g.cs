@@ -11,6 +11,15 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Sets where a shader's programs are: the serialized file the shader object lives in and its
+        ///  path id there. A zero `length` removes the source.
+        ///
+        ///  # Safety
+        ///  `file` spans `length` readable bytes when `length` is not zero.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_source_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_source_write(ulong world, ulong shader, byte* file, uint length, long path_id);
+        /// <summary>
         ///  Reads a shader. With null `text` only `info` is filled in, to size the text; otherwise the
         ///  capacity in `info` must hold the name and then the file, which are written to `text`.
         ///

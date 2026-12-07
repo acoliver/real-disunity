@@ -38,7 +38,6 @@ pub fn extract_frame(
             lights: extract_lights(world)?,
             render_shadows: presented_render_shadows_in(&screen)?,
         })
-    })
 }
 
 #[cfg(test)]

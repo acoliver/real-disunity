@@ -273,7 +273,7 @@ impl World {
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
         self.collect_layout_inputs(
-            self.components.iter(self.identity).map(|(_, c)| {
+            self.component_store().iter(self.identity).map(|(_, c)| {
                 #[cfg(test)]
                 super::extraction_tests::count(super::extraction_tests::Work::Arena, None);
                 c
@@ -301,7 +301,7 @@ impl World {
         self.collect_layout_inputs(
             handles
                 .into_iter()
-                .filter_map(|handle| self.components.get(handle.0)),
+                .filter_map(|handle| self.component_store().get(handle.0)),
             &mut rects,
             &mut canvases,
         );

@@ -16,6 +16,7 @@ internal static class PhysicsTests
         private void OnTriggerStay2D(Collider2D collider) => Calls.Add("trigger-stay");
         private void OnTriggerExit2D(Collider2D collider) => Calls.Add("trigger-exit");
     }
+    [ManagedTest("PhysicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 14)]
     public static void Run()
     {
         RunContacts(false);

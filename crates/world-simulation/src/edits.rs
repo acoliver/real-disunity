@@ -74,6 +74,8 @@ impl World {
         if result.is_ok() {
             self.staging = None;
             self.journal.commit_stage();
+            self.publish_staged_presentation_changes();
+            self.publish_staged_presentation_events();
         } else {
             self.roll_back();
         }
@@ -85,6 +87,8 @@ impl World {
         let Some(staging) = self.staging.take() else {
             return;
         };
+        self.pending_presentation_revisions = [false; 5];
+        self.pending_presentation_events.clear();
         for undo in staging.undo.into_iter().rev() {
             match undo {
                 Undo::Replaced(handle, desc) => self.restore_component(handle, *desc),
@@ -160,7 +164,7 @@ impl World {
             self.ui_component_changed(handle, false);
         }
         if (self.journal.enabled() || self.spatial.is_some())
-            && let Some(component) = self.components.get(handle.0)
+            && let Some(component) = self.component_store().get(handle.0)
         {
             let object = component.object;
             self.record_change(match previous.kind() {
@@ -194,7 +198,7 @@ impl World {
         if !self.journal.enabled() {
             return;
         }
-        let Some(component) = self.components.get(handle.0) else {
+        let Some(component) = self.component_store().get(handle.0) else {
             return;
         };
         let (object, kind) = (component.object, component.desc.kind());
@@ -265,7 +269,7 @@ impl World {
                 }
             }
         }
-        self.components.check_additional(renderers.len())
+        self.component_store().check_additional(renderers.len())
     }
 }
 

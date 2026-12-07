@@ -9,6 +9,7 @@ pub mod guid;
 pub mod input;
 pub mod package;
 pub mod plan;
+pub mod plan_io;
 pub mod player;
 pub mod player_animators;
 pub mod player_builtins;

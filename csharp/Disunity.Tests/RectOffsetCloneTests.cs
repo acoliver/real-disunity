@@ -10,6 +10,8 @@ internal static class RectOffsetCloneTests
         public RectOffset? none = null;
     }
 
+    [ManagedTest("RectOffsetCloneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 191)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -345,3 +345,34 @@ fn stock_major_default_limits_load_twenty_thousand_trs_nodes() {
     assert_eq!(asset.nodes().len(), 20_000);
     assert_eq!(asset.json_item_count(), 560_007);
 }
+
+#[test]
+fn followup_flat_normals_keep_extreme_nondegenerate_triangles_in_both_spaces() {
+    let extent = 2.0_f32.powi(52);
+    let bytes = super::hardening::edit_glb(&triangle_glb(), |json, bin| {
+        json["accessors"][0]["max"] = serde_json::json!([extent, extent, 0]);
+        let points = [extent, extent, 0., 0., 0., 0., 0.125, 0., 0.];
+        for (dst, value) in bin.chunks_exact_mut(4).zip(points) {
+            dst.copy_from_slice(&value.to_le_bytes());
+        }
+    });
+    for (space, normal) in [
+        (GltfSpace::Authored, [0, 0, 1_000_000]),
+        (GltfSpace::EngineScene, [0, -1_000_000, 0]),
+    ] {
+        let asset = load_glb(
+            &bytes,
+            GltfOptions {
+                space,
+                ..GltfOptions::default()
+            },
+        )
+        .unwrap();
+        let primitive = &asset.meshes()[0].primitives[0];
+        assert_eq!(primitive.collapsed_after_rounding(), 0);
+        assert_eq!(primitive.reversed_after_rounding(), 0);
+        for vertex in primitive.mesh().lods()[0].vertices() {
+            assert_eq!(vertex.normal_micro, normal);
+        }
+    }
+}

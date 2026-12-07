@@ -1,5 +1,6 @@
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use num_bigint::BigInt;
+use num_traits::ToPrimitive;
 
 pub(super) enum Change {
     None,
@@ -8,6 +9,21 @@ pub(super) enum Change {
 }
 
 pub(super) fn classify(source: [Vec3; 3], packed: [[i64; 3]; 3]) -> Change {
+    let (aligned, _) = align(source);
+    classify_small(aligned, packed).unwrap_or_else(|| classify_wide(aligned, packed))
+}
+
+pub(in crate::gltf) fn source_cross(source: [Vec3; 3]) -> DVec3 {
+    let (aligned, exponent) = align(source);
+    let cross = if let Some(small) = small_cross(aligned) {
+        small.map(|n| n as f64)
+    } else {
+        wide_cross(aligned).map(|n| n.to_f64().expect("aligned f32 cross products fit in f64"))
+    };
+    DVec3::from_array(cross) * 2.0_f64.powi(2 * exponent)
+}
+
+fn align(source: [Vec3; 3]) -> ([[(i32, i32); 3]; 3], i32) {
     let source = source.map(|p| p.to_array().map(dyadic));
     let exponent = source
         .iter()
@@ -16,8 +32,10 @@ pub(super) fn classify(source: [Vec3; 3], packed: [[i64; 3]; 3]) -> Change {
         .map(|&(_, e)| e)
         .min()
         .unwrap_or(0);
-    let aligned = source.map(|p| p.map(|(m, e)| (m, (e - exponent).max(0))));
-    classify_small(aligned, packed).unwrap_or_else(|| classify_wide(aligned, packed))
+    (
+        source.map(|p| p.map(|(m, e)| (m, (e - exponent).max(0)))),
+        exponent,
+    )
 }
 
 fn dyadic(value: f32) -> (i32, i32) {
@@ -37,7 +55,7 @@ fn dyadic(value: f32) -> (i32, i32) {
     (signed, biased.max(1) - 127 - 23)
 }
 
-fn classify_small(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Option<Change> {
+fn small_cross(source: [[(i32, i32); 3]; 3]) -> Option<[i128; 3]> {
     // Coordinates with at most 61 magnitude bits leave room for edge subtraction
     // and a difference of two edge products. The packed range is wider.
     if source.iter().flatten().any(|&(m, shift)| {
@@ -48,7 +66,11 @@ fn classify_small(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Option
     let source =
         source.map(|p| p.map(|(m, shift)| if m == 0 { 0 } else { i128::from(m) << shift }));
     let (first, second) = edges(source);
-    let before = cross(&first, &second, |a, b, c, d| a * b - c * d);
+    Some(cross(&first, &second, |a, b, c, d| a * b - c * d))
+}
+
+fn classify_small(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Option<Change> {
+    let before = small_cross(source)?;
     if before == [0; 3] {
         return Some(Change::None);
     }
@@ -72,10 +94,14 @@ fn classify_small(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Option
     })
 }
 
-fn classify_wide(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Change {
+fn wide_cross(source: [[(i32, i32); 3]; 3]) -> [BigInt; 3] {
     let source = source.map(|p| p.map(|(m, shift)| BigInt::from(m) << shift));
     let (first, second) = edges(source);
-    let before = cross(&first, &second, |a, b, c, d| a * b - c * d);
+    cross(&first, &second, |a, b, c, d| a * b - c * d)
+}
+
+fn classify_wide(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Change {
+    let before = wide_cross(source);
     if before.iter().all(|n| n.sign() == num_bigint::Sign::NoSign) {
         return Change::None;
     }

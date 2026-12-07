@@ -4,7 +4,7 @@ use crate::SceneVertex;
 
 use super::{
     GltfError, GltfSpace,
-    geometry::{quantize, quantized_normal},
+    geometry::{position_predicate::source_cross, quantize, quantized_normal},
     limits::Budget,
 };
 
@@ -208,28 +208,23 @@ pub(super) fn generate(
     order.sort_unstable_by_key(|&(key, i, _)| (key, i));
     for (key, triangle, tri) in order {
         let [a, b, c] = key.map(|i| i as usize);
-        let point = |i| {
-            positions
-                .get(i)
-                .copied()
-                .map(Vec3::as_dvec3)
-                .ok_or_else(invalid_index)
-        };
+        let point = |i| positions.get(i).copied().ok_or_else(invalid_index);
         let tex = |i| {
             uv.get(i)
                 .copied()
                 .map(|p: [f32; 2]| DVec2::from_array(p.map(f64::from)))
                 .ok_or_else(invalid_index)
         };
-        let origin = point(a)?;
-        let edges = [point(b)? - origin, point(c)? - origin];
+        let points = [point(a)?, point(b)?, point(c)?];
+        let [pa, pb, pc] = points.map(Vec3::as_dvec3);
+        let edges = [pb - pa, pc - pa];
         let origin_uv = tex(a)?;
         let uv_edges = [
             linear * (tex(b)? - origin_uv),
             linear * (tex(c)? - origin_uv),
         ];
         let (tangent, bitangent) = derivatives(edges, uv_edges);
-        let area = edges[0].cross(edges[1]).length();
+        let area = source_cross(points).length();
         for index in tri {
             let normal = normals.direction(*index as usize);
             *index = groups.vertex(

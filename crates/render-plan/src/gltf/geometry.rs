@@ -1,4 +1,4 @@
-mod position_predicate;
+pub(super) mod position_predicate;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -392,16 +392,13 @@ impl Streams {
         self.packed_positions = reindex(&self.packed_positions, &self.indices, vertices)?;
         let mut normals = vertices.capacity(corners)?;
         for (triangle, points) in self.positions.as_chunks::<3>().0.iter().enumerate() {
-            let [a, b, c] = points.map(Vec3::as_dvec3);
-            let normal =
-                (b - a)
-                    .cross(c - a)
-                    .try_normalize()
-                    .ok_or(GltfError::DegenerateTriangle {
-                        mesh,
-                        primitive,
-                        triangle,
-                    })?;
+            let normal = position_predicate::source_cross(*points)
+                .try_normalize()
+                .ok_or(GltfError::DegenerateTriangle {
+                    mesh,
+                    primitive,
+                    triangle,
+                })?;
             normals.extend([normal.as_vec3(); 3]);
         }
         self.uv0 = self

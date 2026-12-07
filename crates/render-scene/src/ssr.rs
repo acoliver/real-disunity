@@ -325,6 +325,14 @@ pub(crate) struct ReflectionFeature<'a> {
     before_alpha: bool,
     groups: Vec<wgpu::BindGroup>,
 }
+pub(crate) fn receiver_depth(before_alpha: bool, samples: u32) -> ResourceRef {
+    if before_alpha {
+        ResourceRef::new(crate::water::snapshots::BEFORE_ALPHA_DEPTH)
+    } else {
+        FrameProduct::final_depth(samples).resource()
+    }
+}
+
 impl ReflectionFeature<'_> {
     fn resolve_slot(&self) -> PassSlot {
         if self.before_alpha {
@@ -335,11 +343,7 @@ impl ReflectionFeature<'_> {
     }
 
     fn receiver_depth(&self) -> ResourceRef {
-        if self.before_alpha {
-            ResourceRef::new(crate::water::snapshots::BEFORE_ALPHA_DEPTH)
-        } else {
-            FrameProduct::final_depth(self.color.texture().sample_count()).resource()
-        }
+        receiver_depth(self.before_alpha, self.color.texture().sample_count())
     }
 
     fn prepare_trace(&mut self, context: &PrepareContext<'_>) -> Result<(), FrameError> {

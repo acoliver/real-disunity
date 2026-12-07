@@ -3,9 +3,10 @@ use crate::compositor::{ColorDepth, FrameRenderer};
 use crate::draw::PreparedScene;
 use crate::shadows::sdsm::{AdoptionPolicy, DepthRange, HostFrame, RangeFit, SdsmSettings};
 use crate::shadows::{DirectionalShadowSettings, ShadowedScene, ShadowedTarget};
+use worldrunner_render_plan::SceneSsr;
 use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
 
-fn source(depth_write: bool, caster: bool) -> RenderScene {
+fn source(depth_write: bool, caster: bool, reflections: bool) -> RenderScene {
     let pane = Surface {
         mode: SceneAlphaMode::Blend(SceneBlend {
             depth_write,
@@ -35,7 +36,15 @@ fn source(depth_write: bool, caster: bool) -> RenderScene {
         resources: base.resources().clone(),
         geometry: SceneGeometry::new(base.geometry().meshes().to_vec(), objects).unwrap(),
         terrain: None,
-        effects: Some(SceneEffects::new(effects).unwrap()),
+        effects: Some(
+            SceneEffects::new(effects)
+                .unwrap()
+                .with_ssr(SceneSsr {
+                    enabled: reflections,
+                    ..Default::default()
+                })
+                .unwrap(),
+        ),
     })
     .unwrap()
 }
@@ -125,11 +134,20 @@ fn sdsm_off_camera_caster_shadows_the_only_visible_receiver_a_blended_pane() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     for depth_write in [false, true] {
-        let lit = fitted_center(&context, &source(depth_write, false));
-        let shaded = fitted_center(&context, &source(depth_write, true));
+        let lit = fitted_center(&context, &source(depth_write, false, false));
+        let shaded = fitted_center(&context, &source(depth_write, true, false));
         assert!(
             lit[0] > shaded[0] + 0.06,
             "{lit:?} vs {shaded:?}, depth write={depth_write}"
         );
     }
+}
+
+#[test]
+fn sdsm_with_reflections_captures_the_first_blended_frame() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let lit = fitted_center(&context, &source(true, false, true));
+    let shaded = fitted_center(&context, &source(true, true, true));
+    assert!(lit[0] > shaded[0] + 0.06, "{lit:?} vs {shaded:?}");
 }

@@ -141,6 +141,16 @@ fn sources(
     Ok((color, depth))
 }
 
+pub(crate) fn ensure_before_alpha_depth(
+    device: &wgpu::Device,
+    config: FrameConfig,
+    snapshot: &mut Snapshots,
+) -> &wgpu::Texture {
+    snapshot.before_alpha.get_or_insert_with(|| {
+        crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
+    })
+}
+
 /// The executor of the frame slot's snapshots, which allocates the banks on first use.
 fn executor(
     device: &wgpu::Device,
@@ -164,12 +174,8 @@ fn executor(
         );
     }
     let snapshot = &mut snapshots[slot];
-    if request.before_alpha && snapshot.before_alpha.is_none() {
-        snapshot.before_alpha = Some(crate::ssao::passes::texture(
-            device,
-            config.size,
-            wgpu::TextureFormat::R32Float,
-        ));
+    if request.before_alpha {
+        ensure_before_alpha_depth(device, config, snapshot);
     }
     SnapshotFeature {
         snapshots: snapshot.clone(),

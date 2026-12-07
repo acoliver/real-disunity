@@ -101,7 +101,8 @@ pub struct World {
     pub(crate) physics_population: crate::physics2d::population::Population,
     pub(crate) identity: u64,
     presentation_versions: [u64; 5],
-    presentation_revisions: Option<&'static crate::PresentationRevisions>,
+    pub(crate) presentation_revisions: Option<&'static crate::PresentationRevisions>,
+    pub(crate) pending_managed_revisions: Vec<(ObjectHandle, crate::managed_revisions::ReadKind)>,
     pub(crate) pending_presentation_revisions: [bool; 5],
     pub(crate) pending_presentation_events:
         Vec<crate::presentation_revisions::PendingPresentationEvent>,
@@ -129,6 +130,8 @@ impl World {
     ) {
         counters.invalidate_all();
         self.presentation_revisions = Some(counters);
+        self.coroutines
+            .observe_cancellations(&counters.managed.shared[1]);
     }
 
     /// Revisions of committed mutations, in the order of `PresentationRevisions::counters`.
@@ -177,6 +180,7 @@ impl World {
             identity: next_world()?,
             presentation_versions: [0; 5],
             presentation_revisions: None,
+            pending_managed_revisions: Vec::new(),
             pending_presentation_revisions: [false; 5],
             pending_presentation_events: Vec::new(),
             presentation_change_log: std::collections::VecDeque::new(),

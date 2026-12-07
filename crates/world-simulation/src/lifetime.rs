@@ -21,18 +21,23 @@ pub(crate) struct Lifetime {
     object_retirements: Option<&'static ObjectRetirements>,
 }
 
-const RETIREMENT_STRIPES: usize = 2048;
+pub(crate) const OBJECT_STRIPES: usize = 2048;
+
+pub(crate) fn object_stripe_index(object: ObjectHandle) -> usize {
+    object.0.slot as usize % OBJECT_STRIPES
+}
 
 /// Host-owned, stable counters for object slots that share a stripe.
-pub struct ObjectRetirements([AtomicU64; RETIREMENT_STRIPES]);
+#[repr(transparent)]
+pub struct ObjectRetirements([AtomicU64; OBJECT_STRIPES]);
 
 impl ObjectRetirements {
     pub const fn new() -> Self {
-        Self([const { AtomicU64::new(0) }; RETIREMENT_STRIPES])
+        Self([const { AtomicU64::new(0) }; OBJECT_STRIPES])
     }
 
     fn stripe(&self, object: ObjectHandle) -> &AtomicU64 {
-        &self.0[object.0.slot as usize % RETIREMENT_STRIPES]
+        &self.0[object_stripe_index(object)]
     }
 
     /// Invalidate cached answers when a host removes an entire world at once.
@@ -176,12 +181,21 @@ impl World {
                         crate::presentation_revisions::layout_presence(&component.desc);
                 }
             } else {
+                if self
+                    .component(handle)
+                    .is_ok_and(|c| matches!(c.desc, ComponentDesc::Camera(_)))
+                {
+                    layout_change |= crate::presentation_revisions::CAMERA_CHANGE;
+                }
                 self.queue_script_cleanup(handle);
             }
         }
         self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
         if let Some(&root) = nodes.first() {
+            if layout_change != 0 {
+                self.note_managed_change(root, crate::managed_revisions::ReadKind::Extent);
+            }
             self.note_presentation_components(root, layout_change, true);
         }
         Ok(())

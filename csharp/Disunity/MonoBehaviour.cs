@@ -12,7 +12,7 @@ public abstract class MonoBehaviour : Behaviour
         get
         {
             var identity = Disunity.Hosting.DisunityHost.ScriptIdentity(this);
-            var stamp = PresentationReadCache.Current(PresentationRevisionMask.Enabled);
+            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Enabled);
             return _enabledObservation.TryRead(stamp, out var enabled, identity) ? enabled : _enabledObservation.Store(stamp, ReadEnabled(identity), identity);
         }
         set

@@ -29,7 +29,7 @@ pub enum StockLoss {
     /// (T, -B, -N) frame instead of the (-T, -B, -N) frame glTF requires.
     BackFaceTangents,
     /// The file has no authored tangents for a normal-mapped primitive, so
-    /// the loader generated an area-weighted basis that is not MikkTSpace.
+    /// the loader generated an area-weighted basis that is not `MikkTSpace`.
     GeneratedTangents,
     ClampedNormalScale,
     FullyMasked,
@@ -96,12 +96,10 @@ impl StockLoss {
             | Self::ColoredEmission { slot }
             | Self::OcclusionStrength { slot }
             | Self::Extension { slot } => slot,
-            Self::RegeneratedTangents => "TANGENT",
+            Self::RegeneratedTangents | Self::GeneratedTangents => "TANGENT",
             Self::BackFaceTangents => "normalTexture",
-            Self::GeneratedTangents => "TANGENT",
             Self::ClampedNormalScale => "normalTexture.scale",
-            Self::FullyMasked => "alphaCutoff",
-            Self::CutoffRoundsToZero => "alphaCutoff",
+            Self::FullyMasked | Self::CutoffRoundsToZero => "alphaCutoff",
             Self::UnrecognizedExtension { .. } => "extensions",
         }
     }

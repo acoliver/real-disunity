@@ -137,8 +137,8 @@ pub(super) fn preserve_cutoff_boundaries(doc: &mut Value) {
             continue;
         };
         let original = value.as_f64().expect("validated alphaCutoff");
-        let narrowed = original as f32;
-        if original > 1.0 && narrowed == 1.0 {
+        let narrowed = original.to_f32().expect("validated alphaCutoff");
+        if original > 1.0 && narrowed.to_bits() == 1.0_f32.to_bits() {
             *value = Value::from(f64::from(1.0_f32.next_up()));
         } else if original > 0.0 && narrowed == 0.0 {
             *value = Value::from(f64::from(0.0_f32.next_up()));

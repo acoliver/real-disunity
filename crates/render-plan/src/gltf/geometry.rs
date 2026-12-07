@@ -104,7 +104,7 @@ fn load_primitive(
         None
     };
     data.into_primitive(
-        PrimitiveInfo {
+        &PrimitiveInfo {
             material: primitive.material().index(),
             options,
             authored_tangents,
@@ -122,7 +122,7 @@ fn rounding_losses(space: GltfSpace, positions: &[Vec3], indices: &[u32]) -> Rou
     let mut losses = RoundingLosses::default();
     for triangle in indices.as_chunks::<3>().0 {
         let points = triangle.map(|i| space.position(positions[i as usize]));
-        let [a, b, c] = points.map(|p| p.as_dvec3());
+        let [a, b, c] = points.map(Vec3::as_dvec3);
         let before = (b - a).cross(c - a);
         if !before.is_finite() || before == DVec3::ZERO {
             continue;
@@ -133,7 +133,9 @@ fn rounding_losses(space: GltfSpace, positions: &[Vec3], indices: &[u32]) -> Rou
         };
         let edge = |end: [i64; 3]| {
             DVec3::from_array(std::array::from_fn(|i| {
-                (i128::from(end[i]) - i128::from(a[i])) as f64
+                (i128::from(end[i]) - i128::from(a[i]))
+                    .to_f64()
+                    .expect("i128 fits f64 range")
             }))
         };
         let after = edge(b).cross(edge(c));
@@ -478,7 +480,7 @@ impl Streams {
 
     fn into_primitive(
         self,
-        info: PrimitiveInfo,
+        info: &PrimitiveInfo,
         budget: &Budget,
     ) -> Result<GltfPrimitive, GltfError> {
         let space = info.options.space;

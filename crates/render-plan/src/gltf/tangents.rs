@@ -11,6 +11,7 @@ use super::{
 // A fixed reference prevents chained small rotations from merging distinct seams.
 const FRAME_COS_THRESHOLD: f32 = 0.996_194_7; // cosine of five degrees
 
+#[derive(Clone, Copy)]
 struct Frame {
     direction: Vec3,
     negative: bool,

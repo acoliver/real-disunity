@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{stock_and_tangents::textured, *};
+use super::{hardening::edit_glb, stock_and_tangents::textured, *};
 
 #[test]
 fn tiny_positive_alpha_cutoff_is_a_strict_error_and_a_lossy_loss() {

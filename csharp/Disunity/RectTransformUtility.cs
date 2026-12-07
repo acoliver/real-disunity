@@ -1,7 +1,10 @@
+using Disunity.Hosting;
+using Disunity.Native;
+
 namespace UnityEngine;
 
-/// <summary>Conversions between screen points and rectangles. The managed transform's matrix places the
-/// rectangle, so a rectangle whose position comes only from native anchor layout is not offset by it.</summary>
+/// <summary>Conversions between screen points and rectangles. Camera canvases use the native
+/// layout matrix; other rectangles use the managed transform.</summary>
 public static class RectTransformUtility
 {
     /// <summary>The ray through a screen point. With no camera (a screen-space overlay) it starts at (x, y, -100)
@@ -11,10 +14,16 @@ public static class RectTransformUtility
 
     /// <summary>Intersects the screen ray with the plane of the rectangle (through its position, facing against its forward axis).</summary>
     public static bool ScreenPointToWorldPointInRectangle(RectTransform rect, Vector2 screenPoint, Camera? cam, out Vector3 worldPoint)
+        => ScreenPointToWorld(rect, screenPoint, cam, CameraLayoutMatrix(rect), out worldPoint);
+
+    private static bool ScreenPointToWorld(RectTransform rect, Vector2 point, Camera? cam, Matrix4x4? layout, out Vector3 worldPoint)
     {
         worldPoint = Vector3.zero;
-        var ray = ScreenPointToRay(cam, screenPoint);
-        var plane = new Plane(rect.rotation * Vector3.back, rect.position);
+        var ray = ScreenPointToRay(cam, point);
+        var plane = layout is { } matrix
+            ? new Plane(Vector3.Cross(matrix.MultiplyVector(Vector3.up).normalized,
+                matrix.MultiplyVector(Vector3.right).normalized), matrix.GetPosition())
+            : new Plane(rect.rotation * Vector3.back, rect.position);
         var enter = 0f;
         if (!plane.Raycast(ray, ref enter)) { return false; }
         worldPoint = ray.GetPoint(enter);
@@ -25,10 +34,22 @@ public static class RectTransformUtility
     public static bool ScreenPointToLocalPointInRectangle(RectTransform rect, Vector2 screenPoint, Camera? cam, out Vector2 localPoint)
     {
         localPoint = Vector2.zero;
-        if (!ScreenPointToWorldPointInRectangle(rect, screenPoint, cam, out var world)) { return false; }
-        var local = rect.InverseTransformPoint(world);
+        var layout = CameraLayoutMatrix(rect);
+        if (!ScreenPointToWorld(rect, screenPoint, cam, layout, out var world)) { return false; }
+        var local = (layout?.inverse ?? rect.worldToLocalMatrix).MultiplyPoint3x4(world);
         localPoint = new Vector2(local.x, local.y);
         return true;
+    }
+
+    private static unsafe Matrix4x4? CameraLayoutMatrix(RectTransform rect)
+    {
+        DisunityMatrix matrix;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_ui_camera_rect_matrix(DisunityHost.WorldHandle,
+            rect.gameObject.NativeHandle, DisunityHost.ViewportWidth, DisunityHost.ViewportHeight, &matrix));
+        if (matrix.m15 == 0) return null;
+        return new Matrix4x4(new Vector4(matrix.m0, matrix.m1, matrix.m2, matrix.m3),
+            new Vector4(matrix.m4, matrix.m5, matrix.m6, matrix.m7), new Vector4(matrix.m8, matrix.m9, matrix.m10, matrix.m11),
+            new Vector4(matrix.m12, matrix.m13, matrix.m14, matrix.m15));
     }
 
     public static bool RectangleContainsScreenPoint(RectTransform rect, Vector2 screenPoint, Camera? cam) =>

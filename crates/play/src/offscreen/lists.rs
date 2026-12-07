@@ -263,6 +263,7 @@ impl<'a> Mapper<'a> {
                     &setup.projection,
                     self.target_size(),
                     setup.half_height,
+                    setup.destination,
                 );
                 Ok((values, setup.view.inverse().w_axis.truncate()))
             }

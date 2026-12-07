@@ -41,7 +41,7 @@ public sealed partial class Camera
     {
         get
         {
-            foreach (var camera in EnabledCameras())
+            foreach (var (camera, _) in EnabledCameras())
                 if (camera.gameObject.CompareTag("MainCamera")) return camera;
             return null;
         }
@@ -52,7 +52,7 @@ public sealed partial class Camera
 
     public static int allCamerasCount => EnabledCameras().Count();
 
-    public static Camera[] allCameras => EnabledCameras().ToArray();
+    public static Camera[] allCameras => EnabledCameras().Select(entry => entry.Camera).ToArray();
 
     /// <summary>Fills the array with the enabled cameras and returns how many there are; it must be at least that long.</summary>
     public static int GetAllCameras(Camera[] cameras)
@@ -65,12 +65,32 @@ public sealed partial class Camera
     }
 
     /// <summary>The enabled cameras on active objects in the order a pipeline renders them: ascending <see cref="depth"/>,
-    /// cameras of equal depth in creation order.</summary>
-    internal static List<Camera> RenderOrder() => EnabledCameras().OrderBy(camera => camera.depth).ToList();
+    /// cameras of equal depth in discovery order (owner creation, then attachment).</summary>
+    internal static List<Camera> RenderOrder()
+    {
+        var ordered = new List<(Camera Camera, float Depth, int Order)>();
+        foreach (var (camera, depth) in EnabledCameras()) ordered.Add((camera, depth, ordered.Count));
+        ordered.Sort(static (a, b) =>
+        {
+            var depthOrder = a.Depth.CompareTo(b.Depth);
+            return depthOrder == 0 ? a.Order.CompareTo(b.Order) : depthOrder;
+        });
+        var cameras = new List<Camera>(ordered.Count);
+        foreach (var entry in ordered) cameras.Add(entry.Camera);
+        return cameras;
+    }
 
-    private static IEnumerable<Camera> EnabledCameras() => DisunityHost.ActiveObjects()
-        .SelectMany(owner => DisunityHost.Components(owner).OfType<Camera>())
-        .Where(camera => camera.enabled);
+    private static IEnumerable<(Camera Camera, float Depth)> EnabledCameras()
+    {
+        var cameras = DisunityHost.Cameras;
+        for (var i = 0; i < cameras.Count; i++)
+        {
+            var camera = (Camera)cameras[i];
+            if (camera.Destroyed || !camera.gameObject.activeInHierarchy) continue;
+            var state = camera.Read();
+            if (state.enabled == 1) yield return (camera, state.depth);
+        }
+    }
 
     /// <summary>
     /// Makes this camera's settings match <paramref name="other"/>: lens, clear mode, depth, culling,

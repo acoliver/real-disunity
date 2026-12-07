@@ -81,7 +81,8 @@ Stock rendering supports material and instance tint, baked and optional vertex A
 The placement supplies positive axial and radial extents in world-space millimetres and a strength multiplier in millionths.
 The material still supplies the wind mode, axis, hinge, bands and phase, and supplies all wind values when no placement shape is set.
 Stock color and shadow passes read the same placement shape.
-Stock scene draws use a 96-byte instance record with a 16-byte wind and padding suffix, zeroed when no placement shape is supplied.
+Stock scene draws use a 96-byte instance record whose last 16 bytes hold three `f32` wind values and one `u32` light receiver mask.
+The wind values are zero when no placement shape is supplied, and the mask defaults to all bits set.
 Standalone transform and tint records remain 80 bytes.
 
 Transition draws compare one coverage fraction against a shared integer hash of fragment pixel coordinates. Mesh and card acceptance is exclusive and complete wherever their rasterized silhouettes overlap, independently of their UV interpolation. Outside that overlap each representation retains its own silhouette and alpha cutouts. Every pass uses the same function; shadow pixels belong to the shadow view's raster grid.

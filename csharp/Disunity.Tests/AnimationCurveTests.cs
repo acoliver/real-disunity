@@ -5,6 +5,7 @@ using UnityEngine;
 /// worked by hand from the cubic Hermite basis and the cubic Bezier form.</summary>
 internal static class AnimationCurveTests
 {
+    [ManagedTest("AnimationCurveTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 122)]
     public static void Run()
     {
         InterpolatesWithHermiteSegments();

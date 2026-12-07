@@ -10,6 +10,8 @@ internal static class CameraRenderTests
 {
     private const string Note = "draws nothing yet: the engine has no draw surface";
 
+    [ManagedTest("CameraRenderTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 238)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

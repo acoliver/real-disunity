@@ -82,6 +82,9 @@ pub fn export_object_states(
     let store = lock_store();
     let session = store.session(handle)?;
     *written = u32::try_from(session.objects.len()).map_err(|_| "object count overflow")?;
+    if out.is_empty() {
+        return Ok(());
+    }
     for ((&encoded, &object), destination) in session.objects.iter().zip(out.iter_mut()) {
         let value = observe(session, object)?;
         *destination = DisunityObjectState {

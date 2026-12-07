@@ -179,6 +179,9 @@ macro_rules! symbol {
 /// and run any number of slice lifecycles through it.
 pub struct DisunityHost {
     _library: Library,
+    boot_times: [std::time::Duration; 2],
+    first_dispatch: Option<std::time::Duration>,
+    measure_dispatch: bool,
     advance: unsafe extern "C" fn(u64, u64, u64, *mut DisunityAdvance) -> DisunityResult,
     resume:
         unsafe extern "C" fn(u64, u64, u32, *const u8, u32, *mut DisunityAdvance) -> DisunityResult,
@@ -227,8 +230,10 @@ impl DisunityHost {
             return Err(HostError::Abi(result.code));
         }
         check_revision(revision)?;
-        let bridge = ManagedBridge::load(config)?;
+        let start = std::time::Instant::now();
+        let (bridge, hostfxr) = ManagedBridge::load(config)?;
         bridge.configure(config)?;
+        let boot_times = [hostfxr, start.elapsed().saturating_sub(hostfxr)];
         let file_reads = file_reads_bridge::FileReadBridge::attach(config)?;
 
         Ok(Self {
@@ -240,6 +245,9 @@ impl DisunityHost {
             callback_check: symbol!(library, b"disunity_callback_check\0"),
             set_position: symbol!(library, b"disunity_transform_set_position\0"),
             _library: library,
+            boot_times,
+            first_dispatch: None,
+            measure_dispatch: true,
             export_objects,
             store_statistics,
             bridge,
@@ -251,6 +259,16 @@ impl DisunityHost {
             _claim: claim,
             _thread_affinity: std::marker::PhantomData,
         })
+    }
+
+    /// Wall durations for hostfxr initialization and managed bridge binding/configuration.
+    pub fn boot_times(&self) -> [std::time::Duration; 2] {
+        self.boot_times
+    }
+
+    /// Wall duration of the first scheduler/managed callback batch, before rendering.
+    pub fn first_dispatch_time(&self) -> Option<std::time::Duration> {
+        self.first_dispatch
     }
 
     /// Loads a world and builds the slice from `fixture`; the world stays
@@ -279,6 +297,8 @@ impl DisunityHost {
         }
         self.world = Some(unsafe { (self.bridge.world_handle)() });
         self.last_mesh_objects = 0;
+        self.first_dispatch = None;
+        self.measure_dispatch = true;
         Ok(())
     }
 
@@ -294,6 +314,7 @@ impl DisunityHost {
         denominator: u64,
         render_span: impl FnOnce() -> T,
     ) -> Result<(), HostError> {
+        let start = std::mem::take(&mut self.measure_dispatch).then(std::time::Instant::now);
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut work = DisunityAdvance::default();
         let mut result = unsafe { (self.advance)(world, numerator, denominator, &mut work) };
@@ -322,6 +343,9 @@ impl DisunityHost {
                     &mut work,
                 )
             };
+        }
+        if let Some(start) = start {
+            self.first_dispatch = Some(start.elapsed());
         }
         if let Some(message) = failure {
             return Err(HostError::Managed(message));

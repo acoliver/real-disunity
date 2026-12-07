@@ -3,7 +3,7 @@
 //! native world points otherwise.
 use crate::presentation::SpriteLighting;
 use crate::presentation::extraction::{
-    SpriteQuad, WorldRenderPlan, camera_admits, selected_camera, ui_corners,
+    ScreenCamera, SpriteQuad, WorldRenderPlan, camera_admits, ui_corners,
 };
 use crate::ui::clip::{CanvasClip, Clipped};
 use crate::ui::group::{effective_alpha, groups_by_object};
@@ -47,8 +47,16 @@ pub struct UiGraphic {
 /// has a rectangle in `layout` (so it is active under an enabled canvas), it is not culled, it
 /// has a mesh, and the alpha it inherits is above zero.
 pub fn extract_graphics(world: &World, layout: &UiLayout) -> Result<Vec<UiGraphic>, WorldError> {
+    extract_graphics_in(&ScreenCamera::new(world), layout)
+}
+
+pub(crate) fn extract_graphics_in(
+    screen: &ScreenCamera<'_>,
+    layout: &UiLayout,
+) -> Result<Vec<UiGraphic>, WorldError> {
+    let world = screen.world;
     let groups = groups_by_object(world.published_components());
-    let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
+    let camera = screen.selected()?.map(|selected| selected.camera);
     let rects: BTreeMap<ObjectHandle, &RectLayout> =
         layout.rects.iter().map(|r| (r.object, r)).collect();
     let order = hierarchy_order(world)?;

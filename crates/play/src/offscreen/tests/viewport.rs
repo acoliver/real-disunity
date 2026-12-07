@@ -70,6 +70,7 @@ impl Rig {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(self.target),
             buffers: None,
+            bind_targets: true,
         });
     }
 
@@ -424,6 +425,7 @@ fn buffers_that_cannot_be_bound_leave_nothing_bound_under_a_viewport() {
         projection: Mat4::IDENTITY.to_cols_array(),
         target: TargetRef::CameraTarget,
         buffers: Some(buffers),
+        bind_targets: true,
     });
     rig.clear();
     let adapted = rig.run();
@@ -431,4 +433,61 @@ fn buffers_that_cannot_be_bound_leave_nothing_bound_under_a_viewport() {
     assert_eq!(adapted.report.skipped[&Skip::ColorSizeMismatch], 1);
     assert_eq!(adapted.report.skipped[&Skip::UnboundTarget], 1);
     assert_eq!(adapted.report.skipped.get(&Skip::PartialViewport), None);
+}
+
+#[test]
+fn command_camera_destination_selects_projection_independently_of_attachments() {
+    use super::super::builtins::{PROJECTION, VIEW_PROJECTION};
+    use super::support::matrix;
+
+    let mut rig = rig();
+    let destination = render_texture(&mut rig.world, [4, 4]);
+    let original = rig.target;
+    rig.bind();
+    rig.target = render_texture(&mut rig.world, [8, 8]);
+    for target in [TargetRef::Render(destination), TargetRef::CameraTarget] {
+        rig.record(OffscreenWork::SetupCamera {
+            camera: rig.camera,
+            view: Mat4::IDENTITY.to_cols_array(),
+            projection: Mat4::IDENTITY.to_cols_array(),
+            target,
+            buffers: None,
+            bind_targets: false,
+        });
+        rig.draw_procedural();
+        rig.bind();
+        rig.draw_procedural();
+    }
+    let adapted = rig.run();
+    let draws: Vec<_> = adapted
+        .frame
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Procedural(draw) => Some(draw),
+            _ => None,
+        })
+        .collect();
+    let targets: Vec<_> = draws
+        .iter()
+        .map(|draw| draw.target.colors[0].texture)
+        .collect();
+    assert_eq!(
+        targets,
+        [original, rig.target, rig.target, rig.target].map(super::super::ids::render_texture)
+    );
+    let projection_y: Vec<_> = draws
+        .iter()
+        .map(|draw| matrix(&draw.values, PROJECTION)[5])
+        .collect();
+    assert_eq!(
+        projection_y,
+        [-1.0, -1.0, 1.0, 1.0],
+        "RT camera then screen camera"
+    );
+    let view_projection_y: Vec<_> = draws
+        .iter()
+        .map(|draw| matrix(&draw.values, VIEW_PROJECTION)[5])
+        .collect();
+    assert_eq!(view_projection_y, [-1.0; 4]);
 }

@@ -81,14 +81,15 @@ impl ResourceRegistry {
         if let Some((key, _)) = self.retired_buffers.iter().find(|(_, old)| old == buffer) {
             return Err(ContractError::StaleAllocation(*key));
         }
-        if let Some(entry) = self.buffers.iter().find(|entry| entry.buffer == *buffer) {
+        if let Some(&slot) = self.buffer_handles.get(buffer) {
+            let entry = &self.buffers[slot];
             if (entry.lifetime, entry.initial) != (lifetime, initial) {
                 return Err(ContractError::Identity(entry.key));
             }
             return Ok(entry.key);
         }
         let key = super::registry::next_key();
-        self.buffers.push(BufferAllocation {
+        self.push_buffer(BufferAllocation {
             key,
             buffer: buffer.clone(),
             lifetime,
@@ -101,11 +102,7 @@ impl ResourceRegistry {
         key: AllocationKey,
         lifetime: ResourceLifetime,
     ) -> Result<(), ContractError> {
-        let allocation = self
-            .buffers
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .ok_or(ContractError::StaleAllocation(key))?;
+        let allocation = &mut self.buffers[self.buffer_index.slot(key)?];
         if allocation.lifetime == ResourceLifetime::ImportedReadOnly
             && lifetime == ResourceLifetime::PersistentMutable
         {
@@ -120,36 +117,32 @@ impl ResourceRegistry {
         key: AllocationKey,
         buffer: &wgpu::Buffer,
     ) -> Result<AllocationKey, ContractError> {
-        if self.buffer_allocation(key)?.lifetime == ResourceLifetime::ImportedReadOnly {
+        let slot = self.buffer_index.slot(key)?;
+        if self.buffers[slot].lifetime == ResourceLifetime::ImportedReadOnly {
             return Err(ContractError::ReadOnlyReplacement(key));
         }
-        if self.buffers.iter().any(|entry| entry.buffer == *buffer)
+        if self.buffer_handles.contains_key(buffer)
             || self.retired_buffers.iter().any(|(_, old)| old == buffer)
         {
             return Err(ContractError::Identity(key));
         }
-        let entry = self
-            .buffers
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .unwrap();
+        let entry = &mut self.buffers[slot];
         entry.key.generation = key
             .generation
             .checked_add(1)
             .ok_or(ContractError::Identity(key))?;
         self.retired_buffers.push((key, entry.buffer.clone()));
+        super::registry::replace_handle(&mut self.buffer_handles, &entry.buffer, buffer, slot);
         entry.buffer = buffer.clone();
         entry.initial = None;
+        self.buffer_index.replace(key, entry.key, slot);
         Ok(entry.key)
     }
     pub(super) fn buffer_allocation(
         &self,
         key: AllocationKey,
     ) -> Result<&BufferAllocation, ContractError> {
-        self.buffers
-            .iter()
-            .find(|entry| entry.key == key)
-            .ok_or(ContractError::StaleAllocation(key))
+        Ok(&self.buffers[self.buffer_index.slot(key)?])
     }
     pub fn buffer_view(
         &self,
@@ -169,6 +162,9 @@ impl ResourceRegistry {
         })
     }
     pub fn check_buffer(&self, view: &BufferView) -> Result<(), ContractError> {
+        self.checked_buffer(view).map(|_| ())
+    }
+    fn checked_buffer(&self, view: &BufferView) -> Result<&BufferAllocation, ContractError> {
         let entry = self.buffer_allocation(view.allocation)?;
         if entry.buffer != view.buffer {
             return Err(ContractError::Identity(view.allocation));
@@ -176,7 +172,7 @@ impl ResourceRegistry {
         if view.range.start >= view.range.end || view.range.end > entry.buffer.size() {
             return Err(ContractError::Range(view.allocation));
         }
-        Ok(())
+        Ok(entry)
     }
 }
 
@@ -190,31 +186,24 @@ struct BufferCell {
     version: u32,
 }
 #[derive(Default)]
-pub(super) struct BufferVersions(Vec<BufferCell>);
+pub(super) struct BufferVersions {
+    writes: Vec<BufferCell>,
+    boundaries: Vec<u64>,
+}
 impl BufferVersions {
     pub fn validate(
         &mut self,
         registry: &ResourceRegistry,
         usage: &BufferUse,
     ) -> Result<(), ContractError> {
-        registry.check_buffer(&usage.view)?;
-        let allocation = registry.buffer_allocation(usage.view.allocation)?;
+        let allocation = registry.checked_buffer(&usage.view)?;
         validate_usage(allocation, usage)?;
-        let mut boundaries = vec![usage.view.range.start, usage.view.range.end];
-        for cell in &self.0 {
-            if cell.allocation == allocation.key && overlaps(&cell.range, &usage.view.range) {
-                boundaries.extend([
-                    cell.range.start.max(usage.view.range.start),
-                    cell.range.end.min(usage.view.range.end),
-                ]);
-            }
-        }
-        boundaries.sort_unstable();
-        boundaries.dedup();
+        let endpoints = [usage.view.range.start, usage.view.range.end];
+        let boundaries = version_boundaries(&self.writes, usage, &mut self.boundaries, &endpoints);
         for pair in boundaries.windows(2) {
             let range = pair[0]..pair[1];
             let current = self
-                .0
+                .writes
                 .iter()
                 .rev()
                 .find(|cell| {
@@ -223,18 +212,9 @@ impl BufferVersions {
                         && cell.range.end >= range.end
                 })
                 .map_or(allocation.initial, |cell| Some(cell.version));
-            if usage.access != AccessMode::Write && (current.is_none() || current != usage.before) {
-                return Err(ContractError::Producer(allocation.key));
-            }
-            if usage.access == AccessMode::Read {
-                if usage.before != Some(usage.view.version) {
-                    return Err(ContractError::Producer(allocation.key));
-                }
-            } else {
-                if current.is_some_and(|version| usage.view.version <= version) {
-                    return Err(ContractError::Producer(allocation.key));
-                }
-                self.0.push(BufferCell {
+            validate_version(usage, current)?;
+            if usage.access != AccessMode::Read {
+                self.writes.push(BufferCell {
                     allocation: allocation.key,
                     range,
                     version: usage.view.version,
@@ -244,6 +224,52 @@ impl BufferVersions {
         Ok(())
     }
 }
+
+fn version_boundaries<'a>(
+    writes: &[BufferCell],
+    usage: &BufferUse,
+    scratch: &'a mut Vec<u64>,
+    endpoints: &'a [u64; 2],
+) -> &'a [u64] {
+    scratch.clear();
+    let range = &usage.view.range;
+    for cell in writes {
+        if cell.allocation == usage.view.allocation && overlaps(&cell.range, range) {
+            if scratch.is_empty() {
+                extend_boundaries(scratch, *endpoints);
+            }
+            extend_boundaries(
+                scratch,
+                [
+                    cell.range.start.max(range.start),
+                    cell.range.end.min(range.end),
+                ],
+            );
+        }
+    }
+    if scratch.is_empty() {
+        return endpoints;
+    }
+    scratch.sort_unstable();
+    scratch.dedup();
+    scratch
+}
+
+fn validate_version(usage: &BufferUse, current: Option<u32>) -> Result<(), ContractError> {
+    let version = usage.view.version;
+    let reads = usage.access != AccessMode::Write;
+    let valid_read = !reads || (current.is_some() && current == usage.before);
+    let valid_version = if usage.access == AccessMode::Read {
+        usage.before == Some(version)
+    } else {
+        current.is_none_or(|current| version > current)
+    };
+    if !valid_read || !valid_version {
+        return Err(ContractError::Producer(usage.view.allocation));
+    }
+    Ok(())
+}
+
 fn validate_usage(allocation: &BufferAllocation, usage: &BufferUse) -> Result<(), ContractError> {
     let writes = usage.access != AccessMode::Read;
     if writes && allocation.lifetime == ResourceLifetime::ImportedReadOnly {
@@ -264,4 +290,14 @@ fn validate_usage(allocation: &BufferAllocation, usage: &BufferUse) -> Result<()
         return Err(ContractError::Binding(allocation.key));
     }
     Ok(())
+}
+
+fn extend_boundaries(boundaries: &mut Vec<u64>, pair: [u64; 2]) {
+    #[cfg(test)]
+    let capacity = boundaries.capacity();
+    boundaries.extend(pair);
+    #[cfg(test)]
+    if boundaries.capacity() != capacity {
+        super::binding_cost_tests::version_range_growth();
+    }
 }

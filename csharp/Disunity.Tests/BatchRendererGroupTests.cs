@@ -24,6 +24,8 @@ internal static class BatchRendererGroupTests
 
     private static BatchRendererGroup NewGroup() => new((_, _, _, _) => default, IntPtr.Zero);
 
+    [ManagedTest("BatchRendererGroupTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 106)]
+
     public static void Run()
     {
         KeepsTheCallbackAndContext();

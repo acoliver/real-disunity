@@ -51,6 +51,7 @@ fn the_viewer_starts_with_plays_presentation_budget() {
         capture_frames: BTreeSet::new(),
         capture_files: Vec::new(),
         keys: Vec::new(),
+        pointer_events: Vec::new(),
     });
     assert_eq!(options.presentation_budget, PRESENTATION_BUDGET);
 }

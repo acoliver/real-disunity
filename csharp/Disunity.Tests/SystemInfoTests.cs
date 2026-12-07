@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 /// <summary>SystemInfo host values, the null graphics device and a registered device.</summary>
 internal static class SystemInfoTests
 {
+    [ManagedTest("SystemInfoTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 165)]
     public static void Run()
     {
         HostValues();

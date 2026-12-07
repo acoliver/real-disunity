@@ -8,6 +8,7 @@ using UnityEngine;
 /// </summary>
 internal static class TextFitTests
 {
+    [ManagedTest("TextFitTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 204)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

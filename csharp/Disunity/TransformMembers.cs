@@ -11,9 +11,9 @@ public partial class Transform
     public Vector3 eulerAngles { get => rotation.eulerAngles; set => rotation = Quaternion.Euler(value); }
     public Vector3 localEulerAngles { get => localRotation.eulerAngles; set => localRotation = Quaternion.Euler(value); }
 
-    private Matrix4x4 LocalMatrix()
+    private Matrix4x4 LocalMatrix(Transform? ancestor)
     {
-        var local = ReadLocal();
+        var local = ReadLocal(ancestor);
         return Matrix4x4.TRS(new Vector3(local.x, local.y, local.z), new Quaternion(local.qx, local.qy, local.qz, local.qw),
             new Vector3(local.sx, local.sy, local.sz));
     }
@@ -23,8 +23,14 @@ public partial class Transform
     {
         get
         {
-            var matrix = LocalMatrix();
-            for (var ancestor = parent; ancestor is not null; ancestor = ancestor.parent) matrix = ancestor.LocalMatrix() * matrix;
+            var ancestor = parent;
+            var matrix = LocalMatrix(ancestor);
+            while (ancestor is not null)
+            {
+                var next = ancestor.parent;
+                matrix = ancestor.LocalMatrix(next) * matrix;
+                ancestor = next;
+            }
             return matrix;
         }
     }

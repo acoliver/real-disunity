@@ -2,7 +2,9 @@
 use crate::{
     DisunityResult,
     callbacks::mutate,
+    object_api::DisunityTransform,
     physics::{component, create},
+    presentation::DisunityMatrix,
 };
 use glam::{UVec2, Vec2};
 use worldrunner_world_simulation::{
@@ -388,12 +390,14 @@ pub unsafe extern "C" fn disunity_ui_rect(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
-        let r = s
+    let mut camera_bound = false;
+    let mut result = mutate(world, |s| {
+        let (r, uses_camera) = s
             .native
-            .ui_extent(UVec2::new(width, height), s.object(object)?)
+            .ui_extent_for_read(UVec2::new(width, height), s.object(object)?)
             .map_err(crate::errors::AbiError::from)?
             .ok_or("UI rectangle needs a RectTransform")?;
+        camera_bound = uses_camera;
         unsafe {
             *output = DisunityRect {
                 size_x: r.size.x,
@@ -403,6 +407,77 @@ pub unsafe extern "C" fn disunity_ui_rect(
                 ..Default::default()
             }
         };
+        Ok(())
+    });
+    if camera_bound {
+        result.detail = 1;
+    }
+    result
+}
+
+/// Reads the draw rank of the canvas's root. Inactive canvases have rank -1.
+/// # Safety
+/// Output is writable for one integer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_canvas_render_order(
+    world: u64,
+    handle: u64,
+    output: *mut i32,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let rank = s.native.canvas_render_order(component(s, handle)?)?;
+        unsafe { *output = rank };
+        Ok(())
+    })
+}
+
+/// Reads the native layout pose of a root camera canvas. Zero scale means no camera plane.
+/// # Safety
+/// Output is writable for one transform record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_camera_canvas_pose(
+    world: u64,
+    object: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityTransform,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let pose = s
+            .native
+            .ui_camera_canvas_pose(UVec2::new(width, height), s.object(object)?)?;
+        let value = pose.map_or_else(DisunityTransform::default, DisunityTransform::from);
+        unsafe { *output = value };
+        Ok(())
+    })
+}
+
+/// Reads the layout matrix for a rectangle on an active camera canvas. A zero matrix means absent.
+/// # Safety
+/// Output is writable for one matrix record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_camera_rect_matrix(
+    world: u64,
+    object: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityMatrix,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let matrix = s
+            .native
+            .ui_camera_rect_matrix(UVec2::new(width, height), s.object(object)?)?;
+        let value = matrix.map_or_else(DisunityMatrix::default, |m| m.to_cols_array().into());
+        unsafe { *output = value };
         Ok(())
     })
 }

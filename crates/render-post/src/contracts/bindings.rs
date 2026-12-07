@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{
     AccessMode, CheckedView, ContractError, RasterPass, ResourceLifetime, ResourceRegistry,
     ResourceUse, Semantic, TextureRange, UseKind,
@@ -18,13 +20,16 @@ pub struct TextureBinding {
     pub kind: TextureBindingKind,
 }
 
-/// Owns the actual layout, bind group and entries used to create them.
+/// Shares the layout, bind group and immutable descriptors across compiled work.
 #[derive(Clone, Debug)]
-pub struct CheckedBindings {
+pub struct CheckedBindings(pub(super) Arc<BindingMetadata>);
+
+#[derive(Debug)]
+pub(super) struct BindingMetadata {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) group: wgpu::BindGroup,
     pub(super) entries: Vec<TextureBinding>,
-    pub(super) buffers: Vec<super::BufferBinding>,
+    pub(super) buffers: Vec<super::BufferUse>,
     pub(super) offsets: Vec<u32>,
     pub(super) samplers: Vec<super::SamplerBinding>,
     pub(super) layout_entries: Vec<wgpu::BindGroupLayoutEntry>,
@@ -38,25 +43,25 @@ impl CheckedBindings {
         Self::build_with_buffers(device, registry, entries, &[])
     }
     pub fn samplers(&self) -> &[super::SamplerBinding] {
-        &self.samplers
+        &self.0.samplers
     }
     pub fn layout(&self) -> &wgpu::BindGroupLayout {
-        &self.layout
+        &self.0.layout
     }
     /// The entries the layout was created from. Equal entries make one layout object, so a
     /// pipeline built against these accepts every group whose layout has the same entries.
     pub fn layout_entries(&self) -> &[wgpu::BindGroupLayoutEntry] {
-        &self.layout_entries
+        &self.0.layout_entries
     }
     pub fn group(&self) -> &wgpu::BindGroup {
-        &self.group
+        &self.0.group
     }
     pub fn validate(
         &self,
         registry: &ResourceRegistry,
         pass: &RasterPass,
     ) -> Result<(), ContractError> {
-        for entry in &self.entries {
+        for entry in &self.0.entries {
             registry.check_view(&entry.view)?;
             let (kind, access) = match entry.kind {
                 TextureBindingKind::Sampled(_) => (UseKind::Sampled, AccessMode::Read),

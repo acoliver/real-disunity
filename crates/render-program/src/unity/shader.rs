@@ -6,13 +6,13 @@
 //! their own and its vertex input table in the tail of the program record.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use worldrunner_unity_serialized::shader::{ParsedShader, Pass, Shader};
 use worldrunner_unity_serialized::shader_parameters::{
     VariantParameters, read_bind_channels, read_parameters,
 };
-use worldrunner_unity_serialized::shader_program::BindChannels;
+use worldrunner_unity_serialized::shader_program::{BindChannels, Program};
 use worldrunner_unity_serialized::shader_records::{
     ProgramEntry, SPIRV_PROGRAM, program_table, read_record, vulkan_stages,
 };
@@ -22,7 +22,7 @@ use worldrunner_unity_serialized::{SerializedError, smolv};
 
 use crate::module::entry_point_names;
 use crate::unity::module::{ModuleError, StageKind, StageModule, StageProgram};
-use crate::unity::variant::{declared_player_keywords, select_variant};
+use crate::unity::variant::{VariantTable, declared_player_keywords};
 
 /// Unity's `ShaderPropertyType` of a texture property.
 const TEXTURE_PROPERTY: i32 = 4;
@@ -98,13 +98,17 @@ pub struct Resolved {
     pub variant: Arc<Variant>,
 }
 
-/// A decoded shader and the decompressed chunks of its Vulkan platform. Variants are decoded and
-/// prepared when first resolved, then kept.
+type PlayerVariants = VariantTable<(u32, u32)>;
+
+/// A decoded shader and the decompressed chunks of its Vulkan platform. Each pass pairs its
+/// variant records and computes keyword groups on first use. Shader stages are prepared on
+/// first use of each selected variant.
 pub struct ProgramShader {
     shader: ParsedShader,
     chunks: Vec<Vec<u8>>,
     table: Vec<ProgramEntry>,
     states: Vec<Arc<ShaderState>>,
+    player_variants: Vec<OnceLock<Result<PlayerVariants, String>>>,
     built_in_variant: Option<Arc<Variant>>,
     variants: HashMap<(usize, u32), Arc<Variant>>,
 }
@@ -131,11 +135,20 @@ impl ProgramShader {
             .flat_map(|sub| &sub.passes)
             .map(|pass| Arc::new(pass.state.clone()))
             .collect();
+        let player_variants = shader
+            .parsed
+            .sub_shaders
+            .first()
+            .into_iter()
+            .flat_map(|sub| &sub.passes)
+            .map(|_| OnceLock::new())
+            .collect();
         Ok(Self {
             shader: shader.parsed,
             chunks,
             table,
             states,
+            player_variants,
             built_in_variant: None,
             variants: HashMap::new(),
         })
@@ -149,6 +162,7 @@ impl ProgramShader {
             chunks: Vec::new(),
             table: Vec::new(),
             states: vec![state],
+            player_variants: Vec::new(),
             built_in_variant: Some(Arc::new(variant)),
             variants: HashMap::new(),
         }
@@ -294,26 +308,20 @@ impl ProgramShader {
             keywords: keywords.iter().map(|&k| k.to_owned()).collect(),
             reason,
         };
+        let variants = self.player_variants[pass]
+            .get_or_init(|| player_variants(program).map_err(|error| error.to_string()))
+            .as_ref()
+            .map_err(|reason| no_variant(reason.clone()))?;
         let names = &self.shader.keyword_names;
         let enabled: BTreeSet<u16> = keywords
             .iter()
             .filter_map(|keyword| names.iter().position(|name| name == keyword))
             .filter_map(|index| u16::try_from(index).ok())
             .collect();
-        let pairs: Vec<_> = program
-            .variant_blobs()
-            .map_err(|error| no_variant(error.to_string()))?
-            .into_iter()
-            .filter(|(variant, _)| variant.gpu_program_type == SPIRV_PROGRAM)
-            .collect();
-        let (variant, parameters) = select_variant(
-            &pairs,
-            |(variant, _)| variant.keyword_indices.as_slice(),
-            &declared_player_keywords(pairs.iter().map(|(variant, _)| *variant)),
-            &enabled,
-        )
-        .map_err(|error| no_variant(error.to_string()))?;
-        Ok((variant.blob_index, *parameters))
+        variants
+            .select(&enabled)
+            .copied()
+            .map_err(|error| no_variant(error.to_string()))
     }
 
     fn entry(&self, index: u32) -> Option<&[u8]> {
@@ -375,6 +383,21 @@ impl ProgramShader {
             parameters,
         })
     }
+}
+
+fn player_variants(program: &Program) -> Result<PlayerVariants, SerializedError> {
+    let pairs = program
+        .variant_blobs()?
+        .into_iter()
+        .filter(|(variant, _)| variant.gpu_program_type == SPIRV_PROGRAM);
+    let declared = declared_player_keywords(pairs.clone().map(|(variant, _)| variant));
+    let entries = pairs.map(|(variant, parameters)| {
+        (
+            variant.keyword_indices.as_slice(),
+            (variant.blob_index, parameters),
+        )
+    });
+    Ok(VariantTable::new(entries, declared))
 }
 
 fn tag<'a>(pass: &'a Pass, key: &str) -> Option<&'a str> {

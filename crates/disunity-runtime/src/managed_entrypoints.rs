@@ -1,5 +1,6 @@
 use std::ffi::{CString, OsStr, c_char};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use netcorehost::hostfxr::{AssemblyDelegateLoader, Hostfxr};
 use netcorehost::pdcstring::PdCString;
@@ -45,12 +46,22 @@ pub(crate) struct ManagedBridge {
     pub token_live: unsafe extern "system" fn() -> i32,
     /// Renders the frame just advanced; a bridge without the export renders nothing.
     pub render_frame: Option<unsafe extern "system" fn() -> i32>,
+    pub set_screen: Option<unsafe extern "system" fn(u32, u32) -> i32>,
     configure: unsafe extern "system" fn(*const c_char) -> i32,
 }
 
 impl ManagedBridge {
-    pub fn load(config: &ManagedHostConfig) -> Result<Self, HostError> {
+    pub fn load(config: &ManagedHostConfig) -> Result<(Self, Duration), HostError> {
+        let start = Instant::now();
         let loader = managed_loader(config)?;
+        let hostfxr = start.elapsed();
+        Ok((Self::bind(config, &loader)?, hostfxr))
+    }
+
+    fn bind(
+        config: &ManagedHostConfig,
+        loader: &AssemblyDelegateLoader,
+    ) -> Result<Self, HostError> {
         let bridge_type = pdcstring(OsStr::new(&config.bridge_type))?;
         macro_rules! bind {
             ($name:literal, $signature:ty) => {
@@ -82,6 +93,13 @@ impl ManagedBridge {
                 .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn() -> i32>(
                     &bridge_type,
                     &pdcstring(OsStr::new("RenderFrame"))?,
+                )
+                .ok()
+                .map(|function| *function),
+            set_screen: loader
+                .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(u32, u32) -> i32>(
+                    &bridge_type,
+                    &pdcstring(OsStr::new("SetScreen"))?,
                 )
                 .ok()
                 .map(|function| *function),

@@ -15,6 +15,8 @@ mod capture_offer;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/display_capture.rs"]
 pub(crate) mod display_capture;
+#[path = "retained_driver/step.rs"]
+mod step;
 #[cfg(feature = "test-support")]
 pub use display_capture::{
     DisplayCaptureEvidence, DisplayCompositeReceipt, DisplayDeliveredEvidence,
@@ -75,7 +77,7 @@ use crate::{
     scene_light::{CameraPublication, SceneLighting},
     scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
     scene_transform::orbit_limits,
-    window_script::{CaptureCheck, CheckedCapture, Turn, WindowScript},
+    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, Turn, WindowScript},
 };
 
 const LEFT_HANDED: ViewConvention = ViewConvention {
@@ -107,6 +109,7 @@ pub struct PlayerWindow {
     /// well, and the run fails when one of these files was not written.
     pub capture_files: Vec<(u64, PathBuf)>,
     pub keys: Vec<ScheduledKey>,
+    pub pointer_events: Vec<ScheduledPointer>,
 }
 
 impl PlayerWindow {
@@ -115,6 +118,8 @@ impl PlayerWindow {
     /// # Errors
     /// Fails naming the first capture frame that `max_frames` does not reach.
     pub fn validate(&self) -> Result<(), PlayError> {
+        crate::window_script::validate_pointer_events(&self.pointer_events, self.max_frames)
+            .map_err(PlayError::Invalid)?;
         match (self.max_frames, self.captured_frames().last()) {
             (Some(max), Some(frame)) if *frame >= max => Err(PlayError::Invalid(format!(
                 "screen frame {frame} is not among the {max} frames the run plays"
@@ -173,20 +178,35 @@ pub fn play_player_window(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
 ) -> Result<Vec<Capture>, PlayError> {
+    play_player_window_from(prepared, window, Instant::now())
+}
+
+/// Runs the built player and measures startup relative to `origin`.
+///
+/// # Errors
+/// As [`play_player_window`].
+pub fn play_player_window_from(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+    origin: Instant,
+) -> Result<Vec<Capture>, PlayError> {
     window.validate()?;
-    let mut start = ViewerStart::new()
+    let mut start = crate::startup::measure("viewer_start", ViewerStart::new)
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
     let options = viewer_options(window);
-    let gpu = window_gpu(
-        &prepared.data,
-        &prepared.gpu,
-        &mut SharedDevice {
-            gpu: start.gpu(),
-            options: &options,
-        },
-    )?;
+    let gpu = crate::startup::measure("window_gpu", || {
+        window_gpu(
+            &prepared.data,
+            &prepared.gpu,
+            &mut SharedDevice {
+                gpu: start.gpu(),
+                options: &options,
+            },
+        )
+    })?;
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
     CpuProfile::start_updates();
+    driver.launch_start = Some(origin);
     let ran = viewer
         .run(start, &mut driver)
         .map_err(|error| PlayError::Invalid(error.to_string()));
@@ -420,16 +440,19 @@ fn start_window(
     mut options: ViewerOptions,
     gpu: PlayerGpu,
 ) -> Result<(RetainedHost, PlayerRetainedDriver), PlayError> {
-    let mut host = DisunityHost::boot(&prepared.config)?;
+    let mut host = crate::startup::boot(&prepared.config)?;
     // Installed before the scene loads: a script may read a render texture back while it does.
     // The screen is the window's size from the start, so a script that draws into it while the
     // scene loads draws into a screen of that size.
     gpu.install(&mut host, true)?;
     gpu.set_screen(Some(window.size));
-    host.run_slice(&prepared.request)?;
+    crate::startup::measure("run_slice", || host.run_slice(&prepared.request))?;
     // The first frame's lights decide whether the viewer starts with shadows, which it cannot
     // add later.
-    host.export_presentation(window.size, FIRST_COVERAGE_TEXTURE)?;
+    crate::startup::measure("initial_export", || {
+        host.export_presentation(window.size, FIRST_COVERAGE_TEXTURE)
+    })?;
+    let viewer_started = Instant::now();
     let (lighting, shadows) = SceneLighting::start(&host.presentation_lights()?, options.camera)
         .map_err(PlayError::Invalid)?;
     options.shadows = shadows;
@@ -437,8 +460,9 @@ fn start_window(
         .map_err(|error| scene_error("the initial scene", &error))?;
     let viewer = RetainedHost::new(scene, options)
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
-    let driver =
+    let mut driver =
         PlayerRetainedDriver::new(host, window, lighting, gpu, prepared.gpu.report_each_frame)?;
+    driver.viewer_started = Some(viewer_started);
     Ok((viewer, driver))
 }
 
@@ -533,6 +557,8 @@ struct ScreenOffer {
 
 struct PlayerRetainedDriver {
     host: DisunityHost,
+    launch_start: Option<Instant>,
+    viewer_started: Option<Instant>,
     /// The device the window's offscreen work runs on. Declared after `host` so the host is
     /// dropped first.
     gpu: PlayerGpu,
@@ -579,6 +605,8 @@ impl PlayerRetainedDriver {
             .map_err(|error| PlayError::Invalid(error.to_string()))?;
         Ok(Self {
             host,
+            launch_start: None,
+            viewer_started: None,
             gpu,
             tables: SceneTables::new().map_err(|error| scene_error("the tables", &error))?,
             meshes: PlayerMeshes::default(),
@@ -618,36 +646,6 @@ impl PlayerRetainedDriver {
         };
         self.gpu.note_retained(census);
         self.gpu.report().print(None);
-    }
-
-    /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
-    /// capture is outstanding, which holds the game, the lights, the UI and the camera as they
-    /// were so the capture shows the frame that asked for it.
-    fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
-        let turn = self.script.next(tick);
-        let Turn::Advance { frame, .. } = turn else {
-            return self.check_waiting();
-        };
-        CpuProfile::start_update(frame);
-        self.resize_screen(viewer.size());
-        {
-            let _span = CpuProfile::span("game_loop");
-            self.script.advance(&mut self.host, &turn)?;
-        }
-        let stand_ins = self
-            .report_each_frame
-            .then(|| self.gpu.report().stand_ins.clone());
-        let shown = {
-            let _span = CpuProfile::span("play_scene");
-            self.show_frame(viewer, frame)
-        };
-        // A run that dies in a later frame still leaves the counts of the frames before it.
-        if let Some(before) = stand_ins {
-            eprintln!("[gpu] report after frame {frame}");
-            self.gpu.report().print(Some(&before));
-        }
-        let check = shown?;
-        self.capture(viewer, frame, check)
     }
 
     /// A refused transaction cannot publish the viewer's screen or UI layers.

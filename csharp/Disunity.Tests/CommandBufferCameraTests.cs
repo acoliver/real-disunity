@@ -8,6 +8,7 @@ using static GraphicsTestSupport;
 /// and the indexed DrawProcedural members name themselves and record nothing, through a real world and the public execution paths.</summary>
 internal static class CommandBufferCameraTests
 {
+    [ManagedTest("CommandBufferCameraTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 145)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -16,7 +17,7 @@ internal static class CommandBufferCameraTests
             CameraSetupRecordsViewAndProjectionAsTheyAreNow();
             Console.WriteLine("PASS: CommandBuffer.SetupCameraProperties records the camera's view and projection as they are when it is called");
             CameraSetupLeavesTheBoundTargetAndDefersToSubmit();
-            Console.WriteLine("PASS: CommandBuffer.SetupCameraProperties keeps the bound target, ignores the camera's own, and the context sends it at Submit");
+            Console.WriteLine("PASS: CommandBuffer.SetupCameraProperties keeps the bound target, records the camera destination, and the context sends it at Submit");
             CameraSetupRefusesWhatItCannotRecord();
             Console.WriteLine("PASS: CommandBuffer.SetupCameraProperties refuses a null or destroyed camera and a released buffer");
             GlobalArraysNameThemselvesAndRecordNothing();
@@ -71,7 +72,7 @@ internal static class CommandBufferCameraTests
         Ensure(CommandWireReader.Take().Length == 0, "nothing reaches the world before the buffer runs");
         Graphics.ExecuteCommandBuffer(buffer);
         var taken = CommandWireReader.Take();
-        Ensure(taken.Length == 1 && taken[0].StartsWith("ViewProjection ", StringComparison.Ordinal), $"one view and projection record: {string.Join(" | ", taken)}");
+        Ensure(taken.Length == 1 && taken[0].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal), $"one view and projection record: {string.Join(" | ", taken)}");
         Ensure(Recorded(taken[0], "view").SequenceEqual(Columns(view)), $"the view as it was when called: {taken[0]}");
         Ensure(Recorded(taken[0], "projection").SequenceEqual(Columns(projection)), $"the projection as it was when called: {taken[0]}");
         Ensure(!Columns(camera.worldToCameraMatrix).SequenceEqual(Columns(view)), "the camera did move after the call");
@@ -106,9 +107,9 @@ internal static class CommandBufferCameraTests
         var direct = CommandWireReader.Take();
         Ensure(direct.Length == 2, $"two records: {string.Join(" | ", direct)}");
         Ensure(direct[0] == $"SetRenderTarget colors=[Render:{bound.WorldId}] depth=- mip=0 face=-1 slice=0", $"the bound target: {direct[0]}");
-        Ensure(direct[1].StartsWith("ViewProjection ", StringComparison.Ordinal), $"the camera matrices only: {direct[1]}");
-        Ensure(!direct.Any(record => record.StartsWith("SetupCamera", StringComparison.Ordinal) || record.Contains($"Render:{cameraTarget.WorldId}")),
-            "the camera's own target is never bound");
+        Ensure(direct[1].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal), $"the setup must preserve attachments: {direct[1]}");
+        Ensure(direct[1].EndsWith($"target=Render:{cameraTarget.WorldId} buffers=-", StringComparison.Ordinal),
+            "the camera's own target is recorded as destination metadata");
         var context = new ScriptableRenderContext();
         context.ExecuteCommandBuffer(buffer);
         Ensure(ScriptableRenderContext.PendingCount == 2 && CommandWireReader.Take().Length == 0, "the context holds both commands until Submit");

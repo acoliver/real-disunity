@@ -10,6 +10,8 @@ namespace Disunity.Hosting;
 /// Texture <c>i</c> of the plan gets identity <see cref="FirstTextureIdentity"/> + i.</summary>
 public sealed record SceneLoadOptions(Assembly Scripts, Func<string, byte[]> Font)
 {
+    internal bool Startup { get; init; }
+
     public ulong FirstTextureIdentity { get; init; } = 1;
 
     /// <summary>The assembly with a given name, for scripts a player's plan names by assembly
@@ -68,7 +70,7 @@ public static partial class DisunityHost
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(options);
-        _sceneOptions = options;
+        _sceneOptions = options with { Startup = false };
         return LoadPlan(plan, options, null, LoadSceneMode.Single);
     }
 

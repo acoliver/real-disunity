@@ -3,7 +3,8 @@
 //! Every activity check asks whether an object is still unpublished, so the objects of all
 //! open constructions are also kept in one set; the question does not walk every batch.
 
-use std::collections::{BTreeMap, HashSet};
+use rustc_hash::FxHashSet;
+use std::collections::BTreeMap;
 
 use crate::ObjectHandle;
 
@@ -12,7 +13,12 @@ use crate::ObjectHandle;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Unpublished {
     batches: BTreeMap<usize, Vec<ObjectHandle>>,
-    objects: HashSet<ObjectHandle>,
+    objects: FxHashSet<ObjectHandle>,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static PUBLICATION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Unpublished {
@@ -51,7 +57,14 @@ impl Unpublished {
 
     /// Whether an open construction created `object`.
     pub fn contains_object(&self, object: ObjectHandle) -> bool {
+        #[cfg(test)]
+        PUBLICATION_PROBES.set(PUBLICATION_PROBES.get() + 1);
         self.objects.contains(&object)
+    }
+
+    /// Whether an owner probe can find any unpublished object, even if a batch is open.
+    pub fn has_objects(&self) -> bool {
+        !self.objects.is_empty()
     }
 
     #[cfg(test)]

@@ -42,6 +42,8 @@ internal static class GameObjectMemberTests
         {"name":"Prefab","tag":"Untagged","layer":0,"active":true,"parent":null,"template":true,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"rect":null,"components":[]}]}
         """;
 
+    [ManagedTest("GameObjectMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 154)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

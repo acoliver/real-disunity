@@ -180,9 +180,9 @@ fn default_direction_keeps_uniform_storage_instance_and_render_bytes() {
         .chain([1.0; 4])
         .flat_map(f32::to_le_bytes)
         .collect();
-    let (transform_and_tint, wind_and_padding) = packed.split_at(80);
-    assert_eq!(transform_and_tint, expected);
-    assert_eq!(wind_and_padding, [0; 16]);
+    assert_eq!(packed[..80], expected);
+    assert_eq!(packed[80..92], [0; 12]);
+    assert_eq!(packed[92..96], u32::MAX.to_le_bytes());
     assert_eq!(crate::geometry::pack_instance(object.transform()), expected);
     let mut storage = Vec::new();
     super::super::fade::append(&base, &mut storage);

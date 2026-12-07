@@ -3,6 +3,7 @@ use crate::{
     World, WorldError,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestroyWhen {
@@ -17,9 +18,54 @@ pub(crate) struct Lifetime {
     pub components: BTreeSet<ComponentHandle>,
     /// How many objects the world has removed, ever.
     pub removed: u64,
+    object_retirements: Option<&'static ObjectRetirements>,
+}
+
+pub(crate) const OBJECT_STRIPES: usize = 2048;
+
+pub(crate) fn object_stripe_index(object: ObjectHandle) -> usize {
+    object.0.slot as usize % OBJECT_STRIPES
+}
+
+/// Host-owned, stable counters for object slots that share a stripe.
+#[repr(transparent)]
+pub struct ObjectRetirements([AtomicU64; OBJECT_STRIPES]);
+
+impl ObjectRetirements {
+    pub const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; OBJECT_STRIPES])
+    }
+
+    fn stripe(&self, object: ObjectHandle) -> &AtomicU64 {
+        &self.0[object_stripe_index(object)]
+    }
+
+    /// Invalidate cached answers when a host removes an entire world at once.
+    pub fn invalidate_all(&self) {
+        for stripe in &self.0 {
+            stripe.fetch_add(1, Ordering::Release);
+        }
+    }
+}
+
+impl Default for ObjectRetirements {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl World {
+    /// Publishes object storage retirements to host-owned counters.
+    pub fn observe_object_retirements(&mut self, counters: &'static ObjectRetirements) {
+        self.lifetime.object_retirements = Some(counters);
+    }
+
+    pub fn object_retirement_stripe(&self, object: ObjectHandle) -> Option<&'static AtomicU64> {
+        self.lifetime
+            .object_retirements
+            .map(|counters| counters.stripe(object))
+    }
+
     /// How many objects this world has removed since it was made. An object handle that was
     /// live stays live until this count changes, so a caller that keeps handles can skip
     /// checking them while it holds still.
@@ -32,9 +78,12 @@ impl World {
             return Ok(());
         }
         let component = self.component(handle)?;
+        let owner = component.object;
+        let desc = component.desc.clone();
+        let presentation_changes = crate::presentation_revisions::pending_presence(&desc);
         #[cfg(feature = "ui")]
-        let affects_canvas = component.desc.affects_canvas_membership();
-        match component.desc {
+        let affects_canvas = desc.affects_canvas_membership();
+        match desc {
             ComponentDesc::Transform(_) => {
                 return Err(WorldError::InvalidComponent(
                     ComponentError::RequiredTransform,
@@ -42,13 +91,13 @@ impl World {
             }
             ComponentDesc::Renderer { .. } => {
                 self.objects
-                    .get_mut(component.object.0)
+                    .get_mut(owner.0)
                     .expect("live component owner")
                     .renderer = None;
             }
             ComponentDesc::MeshInstance(_) => {
                 self.objects
-                    .get_mut(component.object.0)
+                    .get_mut(owner.0)
                     .expect("live component owner")
                     .mesh_instance = None;
             }
@@ -84,6 +133,7 @@ impl World {
         }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
+        self.note_presentation_components(owner, presentation_changes, true);
         Ok(())
     }
 
@@ -91,7 +141,7 @@ impl World {
     pub fn storage_counts(&self) -> (usize, usize) {
         (
             self.objects.iter(self.identity).count(),
-            self.components.iter(self.identity).count(),
+            self.component_store().iter(self.identity).count(),
         )
     }
 
@@ -120,19 +170,38 @@ impl World {
         }) {
             self.note_drawables_changed();
         }
-        for &script in &components {
-            if !self.lifetime.components.contains(&script) {
-                self.queue_script_cleanup(script);
+        let mut presentation_changes = 0;
+        for &handle in &components {
+            if self.lifetime.components.contains(&handle) {
+                // Pending owners expose their stored rects and canvases until retirement.
+                if let Ok(component) = self.component(handle)
+                    && !self.lifetime.objects.contains(&component.object)
+                {
+                    presentation_changes |=
+                        crate::presentation_revisions::layout_presence(&component.desc);
+                }
+            } else {
+                if let Ok(component) = self.component(handle) {
+                    presentation_changes |=
+                        crate::presentation_revisions::pending_subtree_presence(&component.desc);
+                }
+                self.queue_script_cleanup(handle);
             }
         }
-        self.lifetime.objects.extend(nodes);
+        self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
+        if let Some(&root) = nodes.first() {
+            if presentation_changes != 0 {
+                self.note_managed_change(root, crate::managed_revisions::ReadKind::Extent);
+            }
+            self.note_presentation_components(root, presentation_changes, true);
+        }
         Ok(())
     }
 
     fn queue_script_cleanup(&mut self, script: ComponentHandle) {
         if self
-            .components
+            .component_store()
             .get(script.0)
             .is_some_and(|component| self.is_unpublished(component.object))
         {
@@ -172,30 +241,6 @@ impl World {
         Ok(())
     }
 
-    /// Removes a stored component. A handle whose component is already gone only drops its
-    /// pending retirement mark: every other step reads the component by handle first, and the
-    /// arena removes only the slot's current occupant.
-    pub(crate) fn retire_component(&mut self, component: ComponentHandle) {
-        self.lifetime.components.remove(&component);
-        self.lifecycle.remove_script(component);
-        self.physics.targets.remove(&component);
-        self.note_component_removed(component);
-        let held = self
-            .components
-            .get(component.0)
-            .and_then(|stored| stored.desc.draw_input());
-        self.note_drawable_edit(held, None);
-        if let Some(owner) = self.components.get(component.0).map(|c| c.object)
-            && let Some(object) = self.objects.get_mut(owner.0)
-        {
-            object.components.retain(|owned| *owned != component);
-        }
-        if let Some(stored) = self.components.get(component.0) {
-            self.physics_population.note_retired(&stored.desc);
-        }
-        self.components.remove(component.0);
-    }
-
     /// Handles of every stored component owned by `nodes`, in slot order.
     pub(crate) fn owned_components(&self, nodes: &[ObjectHandle]) -> Vec<ComponentHandle> {
         let mut owned: Vec<_> = nodes
@@ -216,11 +261,26 @@ impl World {
             return;
         }
         self.note_object_removed(object);
+        self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
+        self.note_presentation_change(crate::presentation_revisions::ACTIVITY);
+        self.note_presentation_event(
+            object,
+            crate::presentation_revisions::PresentationKind::Hierarchy,
+            true,
+        );
+        self.note_presentation_event(
+            object,
+            crate::presentation_revisions::PresentationKind::Activity,
+            true,
+        );
         self.clear_follow_links(object);
         let parent = self.objects.get(object.0).and_then(|stored| stored.parent);
         self.relink_child(object, parent, None);
         self.objects.remove(object.0);
         self.lifetime.removed += 1;
+        if let Some(stripe) = self.object_retirement_stripe(object) {
+            stripe.fetch_add(1, Ordering::Release);
+        }
     }
 
     /// Removes `root` and everything below it. Children are read only from live objects, and a
@@ -285,7 +345,10 @@ mod tests {
         let current = scripted(&mut world);
         assert_eq!(current.0.0.slot, stale.0.0.slot);
         assert_eq!(current.1.0.slot, stale.1.0.slot);
-        assert_ne!(current.0, stale.0);
+        assert_ne!(current.0.0.generation, stale.0.0.generation);
+        assert_ne!(current.1.0.generation, stale.1.0.generation);
+        assert!(!world.object_alive(stale.0));
+        assert!(world.component(stale.1).is_err());
         Reuse {
             world,
             stale,

@@ -29,6 +29,10 @@ mod managed_array_tests;
 pub mod offscreen;
 mod plan_differences;
 mod player;
+#[doc(hidden)]
+pub mod startup;
+#[doc(hidden)]
+pub use retained_driver::play_player_window_from;
 mod player_meshes;
 mod player_textures;
 mod player_ui;
@@ -73,6 +77,7 @@ pub use retained_driver::{
     play_player_windowless_terminal,
 };
 pub use target_read::TargetRead;
+pub use window_script::ScheduledPointer;
 pub use worldrunner_original_games::Game;
 
 use std::path::PathBuf;

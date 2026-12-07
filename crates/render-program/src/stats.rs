@@ -36,6 +36,8 @@ pub struct RuntimeStats {
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
     modules: AtomicU64,
+    module_nanos: AtomicU64,
+    pipeline_nanos: AtomicU64,
     pipelines: AtomicU64,
     pipeline_keys: AtomicU64,
     bind_groups: AtomicU64,
@@ -45,11 +47,13 @@ pub(crate) struct Counters {
 }
 
 impl Counters {
-    pub(crate) fn module_built(&self) {
+    pub(crate) fn module_built(&self, elapsed: std::time::Duration) {
+        add_time(&self.module_nanos, elapsed);
         self.modules.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn pipeline_built(&self) {
+    pub(crate) fn pipeline_built(&self, elapsed: std::time::Duration) {
+        add_time(&self.pipeline_nanos, elapsed);
         self.pipelines.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -73,6 +77,11 @@ impl Counters {
         self.transfer_buffers.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(crate) fn build_times(&self) -> [std::time::Duration; 2] {
+        [&self.module_nanos, &self.pipeline_nanos]
+            .map(|nanos| std::time::Duration::from_nanos(nanos.load(Ordering::Relaxed)))
+    }
+
     pub(crate) fn snapshot(&self) -> RuntimeStats {
         RuntimeStats {
             modules_built: self.modules.load(Ordering::Relaxed),
@@ -84,4 +93,11 @@ impl Counters {
             transfer_buffers_built: self.transfer_buffers.load(Ordering::Relaxed),
         }
     }
+}
+
+fn add_time(counter: &AtomicU64, elapsed: std::time::Duration) {
+    counter.fetch_add(
+        u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
+        Ordering::Relaxed,
+    );
 }

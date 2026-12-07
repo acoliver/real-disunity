@@ -4,12 +4,9 @@ using Disunity.Hosting;
 namespace UnityEngine;
 
 /// <summary>
-/// Unity's animation component. An Animator attaches to a GameObject and keeps its settings and its
-/// <see cref="runtimeAnimatorController"/>, but the engine has no animation playback (the engine's choice, until
-/// something plays clips): every animator, attached or made with <c>new</c>, is an
-/// animator with no controller state machine: it has no layers, parameters or states, reads zero, empty
-/// or null for them, and ignores commands that need a controller with a warning when
-/// <see cref="logWarnings"/> is set, as Unity does for a parameter or state that does not exist.
+/// Unity's animation component. Each Animator keeps its own parameter values, initialized from
+/// its controller's defaults. Missing or mismatched parameters are ignored with a warning when
+/// <see cref="logWarnings"/> is set. There is no playback, so layers, states and transitions are empty.
 /// An attached animator's <c>enabled</c> flag lives in the world; the rest of its state is managed.
 /// Members that would evaluate or record animation throw <see cref="NotSupportedException"/>.
 /// The <c>playableGraph</c> property is not defined, because the playable types are not.
@@ -18,7 +15,6 @@ public partial class Animator : Behaviour
 {
     public Animator() { }
 
-    public RuntimeAnimatorController? runtimeAnimatorController { get; set; }
     public Avatar? avatar { get; set; }
     public float speed { get; set; } = 1f;
     public AnimatorCullingMode cullingMode { get; set; }
@@ -72,12 +68,6 @@ public partial class Animator : Behaviour
     public Transform? avatarRoot => null;
     public AnimatorRecorderMode recorderMode => AnimatorRecorderMode.Offline;
     public int layerCount => 0;
-    public int parameterCount => 0;
-    public AnimatorControllerParameter[] parameters => [];
-
-    public AnimatorControllerParameter GetParameter(int index) =>
-        throw new IndexOutOfRangeException($"Animator.GetParameter: index {index} is out of range; the animator has no parameters");
-
     /// <summary>The hash Unity gives names of states, layers and parameters: the CRC-32 (IEEE 802.3, as in zlib) of the name's UTF-8 bytes, as a signed int.</summary>
     public static int StringToHash(string name)
     {

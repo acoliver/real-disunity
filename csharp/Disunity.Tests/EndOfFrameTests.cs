@@ -5,6 +5,7 @@ using UnityEngine;
 /// <summary>A coroutine that yields WaitForEndOfFrame resumes once, after every LateUpdate of the frame.</summary>
 internal static class EndOfFrameTests
 {
+    [ManagedTest("EndOfFrameTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 211)]
     public static void Run()
     {
         ResumesAfterLateUpdateOfTheSameFrame();

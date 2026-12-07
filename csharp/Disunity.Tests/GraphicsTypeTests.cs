@@ -5,6 +5,7 @@ using UnityEngine.Rendering;
 /// <summary>The value types that the static Graphics API takes and returns.</summary>
 internal static class GraphicsTypeTests
 {
+    [ManagedTest("GraphicsTypeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 236)]
     public static void Run()
     {
         Params();

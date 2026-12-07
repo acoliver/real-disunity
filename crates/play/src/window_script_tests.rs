@@ -23,6 +23,7 @@ fn window(max_frames: u64, captures: &[u64], keys: &[ScheduledKey]) -> PlayerWin
         capture_frames: captures.iter().copied().collect::<BTreeSet<_>>(),
         capture_files: Vec::new(),
         keys: keys.to_vec(),
+        pointer_events: Vec::new(),
     }
 }
 
@@ -101,6 +102,7 @@ fn a_scheduled_key_arrives_at_its_game_frame_however_many_updates_were_held() {
         Turn::Advance {
             frame: 2,
             keys: vec![(KEY, true)],
+            pointer_events: vec![],
             step: Duration::from_millis(10),
         }
     );

@@ -15,7 +15,13 @@ namespace UnityEngine;
 /// </summary>
 public sealed class GameObject : Object, IDisposable
 {
+    internal PresentationCache<ulong> ParentObservation;
+    internal PresentationCache<ulong[]> ChildrenObservation;
+    internal PresentationCache<uint> FlagsObservation;
+    internal PresentationCache<DisunityTransform> LocalObservation;
+    private nint _retirementStripe;
     private readonly ulong _handle;
+    private ulong _aliveAtEpoch;
     private bool _destroyed;
     private readonly ulong _world = DisunityHost.WorldHandle;
 
@@ -29,6 +35,11 @@ public sealed class GameObject : Object, IDisposable
     internal long SiblingKey { get; set; } = DisunityHost.NextSiblingKey();
 
     internal ulong RawHandle => _handle;
+
+    internal nint RetirementStripe
+    {
+        get { ThrowIfDestroyed(); return Volatile.Read(ref _retirementStripe); }
+    }
 
     internal ulong NativeHandle
     {
@@ -65,6 +76,7 @@ public sealed class GameObject : Object, IDisposable
         {
             if (value is < 0 or > 31) throw new ArgumentException("A layer is 0 to 31", nameof(value));
             DisunityHost.ThrowIfError(NativeBindings.disunity_object_layer_write(DisunityHost.WorldHandle, NativeHandle, (uint)value));
+            UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         }
     }
     public bool activeSelf => (DisunityHost.ObjectFlags(this) & 1) != 0;
@@ -72,15 +84,28 @@ public sealed class GameObject : Object, IDisposable
     public bool CompareTag(string value) => tag == value;
     public static GameObject? FindGameObjectWithTag(string tag) => DisunityHost.ActiveObjects().FirstOrDefault(value => value.tag == tag);
 
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeAliveQuery;
+#endif
+
     internal unsafe bool IsDestroyed
     {
         get
         {
             if (_destroyed) return true;
             if (_world != DisunityHost.WorldHandle) return _destroyed = true;
-            uint alive;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &alive));
-            return _destroyed = alive == 0;
+            var stripe = (ulong*)Volatile.Read(ref _retirementStripe);
+            if (stripe != null && Volatile.Read(ref _aliveAtEpoch) == Volatile.Read(ref *stripe)) return false;
+            ulong* address;
+            ulong epoch;
+#if DEBUG
+            OnNativeAliveQuery?.Invoke();
+#endif
+            DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &address, &epoch));
+            if (address == null) return _destroyed = true;
+            Volatile.Write(ref _aliveAtEpoch, epoch);
+            Volatile.Write(ref _retirementStripe, (nint)address);
+            return false;
         }
     }
 
@@ -99,11 +124,14 @@ public sealed class GameObject : Object, IDisposable
     {
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
-        RectDimensionMessages.MarkChanged();
+        if (value) RectDimensionMessages.MarkSubtree(this);
+        UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         DisunityHost.Drain(work);
     }
 
     public void Dispose() => Destroy();
+
+    internal bool IsMarkedDestroyed => _destroyed;
 
     internal void MarkDestroyed() => _destroyed = true;
 
@@ -300,12 +328,15 @@ public partial class Transform : Component, System.Collections.IEnumerable
         return state;
     }
 
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeParentQuery;
+#endif
+
     public unsafe Transform? parent
     {
         get
         {
-            ulong handle;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_transform_get_parent(DisunityHost.WorldHandle, gameObject.NativeHandle, &handle));
+            var handle = DisunityHost.ParentHandle(gameObject);
             return handle == 0 ? null : DisunityHost.ResolveObject(handle).transform;
         }
         set => SetParent(value);

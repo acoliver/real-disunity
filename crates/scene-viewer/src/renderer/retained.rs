@@ -81,6 +81,7 @@ impl Objects {
                     }
                 }
                 RetainedUpdate::Settings(settings) => effects = Some(*settings),
+                RetainedUpdate::LocalLights(lights) => gpu.set_local_lights(&lights),
                 RetainedUpdate::Camera { .. }
                 | RetainedUpdate::CameraWithContinuity { .. }
                 | RetainedUpdate::CameraWithShadowPolicy { .. } => {}

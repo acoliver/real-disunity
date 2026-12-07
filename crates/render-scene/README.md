@@ -250,8 +250,12 @@ The overlay also draws render textures a host owns. `UiOverlay::from_presentatio
 position. A frame with one of these draws composites into an internal display-format
 texture. Each blur downsamples that texture and applies a separable Gaussian into reduced
 scratch textures, then composites the result using the tint, clip and optional nine-slice
-mask alpha. All slices share one capture. Later draws see earlier composites, and a final
-fullscreen blit writes the completed frame to the provided output. Without a blur draw the
+mask alpha. All slices share one capture. A later blur reuses that capture only if its
+filter parameters match and no draw has been recorded to the display since the capture.
+Fully clipped draws do not invalidate it. The overlay records draws in one render pass
+until a fresh capture is needed, including any ordinary draws after a blur. A final
+fullscreen pass clears the provided output to transparent, copies the completed frame
+with nearest sampling and stores it. Without a blur draw the
 post chain and overlay write directly to the output. The Linux single-pass overlay trace
 covers only those direct-output frames.
 Each back buffer reuses horizontal and vertical Gaussian stride bindings by exact blur radius.

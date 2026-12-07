@@ -24,6 +24,7 @@ internal static class CoroutineInputTests
         }
         private void Update() => Keys.Add((Input.GetKey(KeyCode.Space), Input.GetKeyDown(KeyCode.Space), Input.GetKeyUp(KeyCode.Space)));
     }
+    [ManagedTest("CoroutineInputTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 11)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

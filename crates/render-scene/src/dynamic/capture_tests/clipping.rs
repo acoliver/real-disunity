@@ -239,9 +239,13 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
                     ordinary: &pipeline,
                     depth: None,
                     stream: None,
+                    blur: None,
                 },
                 [SIZE, SIZE],
-                staged.overlay_range(),
+                staged
+                    .overlay_passes([SIZE, SIZE])
+                    .next()
+                    .map_or(0..0, |(range, _)| range),
                 #[cfg(all(feature = "test-support", target_os = "linux"))]
                 None,
             )

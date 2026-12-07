@@ -1,31 +1,49 @@
 using Disunity.Hosting;
+using Disunity.Native;
 
 namespace UnityEngine;
 
 public sealed partial class Canvas
 {
-    /// <summary>
-    /// Gives the transform of each enabled root overlay canvas the pose layout draws it at: its pivot at
-    /// <c>pivot * screen</c>, no rotation and the canvas's scale factor on every axis. A scene stores
-    /// such a root with whatever transform the editor last saw, often a zero scale, because the
-    /// canvas drives it. Layout places the canvas itself, so this changes nothing on screen; it makes
-    /// the transform that scripts read (<c>lossyScale</c>, <c>TransformPoint</c>) agree with it. Text
-    /// that sizes its glyph outlines from its <c>lossyScale</c> draws nothing while the root is zero.
-    /// </summary>
-    internal static void DriveOverlayRoots()
+    /// <summary>Updates the script-visible screen-space plane before UI callbacks. Camera canvases
+    /// keep the authored scale used by graphics that build their meshes in canvas units.</summary>
+    internal static void DriveScreenRoots()
     {
-        var screen = new Vector2(DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
         foreach (var canvas in DisunityHost.NativeComponentsOf<Canvas>())
         {
-            if (!canvas.isActiveAndEnabled || !canvas.isRootCanvas || canvas.renderMode != RenderMode.ScreenSpaceOverlay) continue;
-            if (canvas.transform is not RectTransform rect) continue;
-            var factor = canvas.scaleFactor;
-            var pivot = rect.pivot;
-            var position = new Vector3(pivot.x * screen.x, pivot.y * screen.y, 0f);
-            var scale = new Vector3(factor, factor, factor);
-            if (rect.localPosition != position) rect.localPosition = position;
-            if (rect.localRotation != Quaternion.identity) rect.localRotation = Quaternion.identity;
-            if (rect.localScale != scale) rect.localScale = scale;
+            if (!canvas.isActiveAndEnabled || !canvas.isRootCanvas || canvas.transform is not RectTransform rect) continue;
+            if (canvas.worldCamera != null && canvas.renderMode == RenderMode.ScreenSpaceCamera)
+            {
+                canvas.DriveCameraRoot(rect);
+            }
+            else if (canvas.renderMode != RenderMode.WorldSpace)
+            {
+                var pivot = rect.pivot;
+                var factor = canvas.scaleFactor;
+                Drive(rect, new Vector3(pivot.x * DisunityHost.ViewportWidth, pivot.y * DisunityHost.ViewportHeight, 0f),
+                    Quaternion.identity, new Vector3(factor, factor, factor));
+            }
         }
+    }
+
+    private unsafe void DriveCameraRoot(RectTransform rect)
+    {
+        DisunityTransform pose;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_ui_camera_canvas_pose(DisunityHost.WorldHandle, gameObject.NativeHandle,
+            DisunityHost.ViewportWidth, DisunityHost.ViewportHeight, &pose));
+        if (pose.sx != 0f)
+            Place(rect, new Vector3(pose.x, pose.y, pose.z), new Quaternion(pose.qx, pose.qy, pose.qz, pose.qw));
+    }
+
+    private static void Drive(RectTransform rect, Vector3 position, Quaternion rotation, Vector3 scale)
+    {
+        Place(rect, position, rotation);
+        if (rect.localScale != scale) rect.localScale = scale;
+    }
+
+    private static void Place(RectTransform rect, Vector3 position, Quaternion rotation)
+    {
+        if (rect.localPosition != position) rect.localPosition = position;
+        if (rect.localRotation != rotation) rect.localRotation = rotation;
     }
 }

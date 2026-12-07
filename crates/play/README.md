@@ -26,9 +26,15 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
+- `--move FRAME X Y`: move to top-left client physical pixels `(X,Y)` before game update FRAME, without pressing a button.
+- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. FRAME+1 must be within `--frames` when specified.
+- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts require a windowed run; they are rejected with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
 
-Keyboard input from the window works the same way as scheduled keys.
+With `--key`, `--move`, `--click` or `--wheel`, the script supplies all game input. Desktop
+keyboard, pointer and focus events do not affect the game during that run. An
+interactive run without those flags takes input from the window and cancels held
+input on focus loss. Both use the same world input queue.
 Pong's left paddle uses W and S, and Breakout's paddle uses A and D.
 
 The engine library is found through `DISUNITY_FFI_LIBRARY` or beside the `play` executable, where `cargo build -p worldrunner-disunity-ffi` puts it.
@@ -53,6 +59,11 @@ Each `--arg VALUE` (repeatable; each value is one argument, in order) is part of
 The executable path is the engine's choice: the data directory's parent joined with the data directory's name without its `_Data` suffix, plus `.exe` for a Windows player.
 The run logs it as `command line: ...`.
 Each step prints a `[player]` line, along with what the plan or the loader leaves out, so the last line before an error is the step that failed, and the error names the hook, component or frame.
+A built player also logs `[startup] <stage> <ms> ms` wall-clock durations measured with monotonic clocks.
+In a window `pre_first_update` spans from CLI entry to the first update; `first_dispatch` covers that update's scheduler and managed callbacks, excluding the render call.
+After game update 30 completes (frame 30 in `--capture` numbering), `[startup] f30 <ms> ms` reports elapsed time from CLI entry; runs with fewer than 31 frames have no `f30` line.
+Substages are inclusive where nested: import reads and decodes are part of planning, managed load stages are part of `run_slice`, and player shader totals cover work before the first update.
+Player scripts reuse field names from their decoded layouts during planning, including in arrays of records. Resource plans and their sidecar JSON keep the same format.
 Once the scene and resource plans exist, each distinct plan difference that concerns a shader (a material that names no shader, a material whose shader reference did not resolve, or a shader that did not plan) is printed as a `[player] shader:` line, up to 40, followed by a count of the rest.
 These are the causes of the materials that load with the fallback `Hidden/InternalErrorShader`.
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).
@@ -130,7 +141,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` is the projection with the reversed depth of `unity_MatrixVP` but OpenGL's clip Y (see `builtins` for the evidence).
+`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y for a camera whose destination is a render texture or explicit target buffers, and keeps OpenGL's clip Y for a presenting camera. Intermediate attachments do not change the camera's convention. Both context and command-buffer camera setup capture the destination when called. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Both destinations store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 
@@ -647,6 +658,7 @@ text, clipping and unchanged-frame UI update counts without opening a window.
 It checks every pixel of the first and fourth window captures and that the update with the script's clears numbered the screen.
 A separate managed readback fixture checks that the first update after a resize flushes into the new screen allocation before any viewer submission.
 `offscreen/tests/reclaim/pending_completion.rs` holds completion bookkeeping after GPU execution and checks that an evicted texture remains charged until completion is recorded, then releases exactly its bytes and admits the next upload.
+`offscreen/adapter/reclaim_targets_test.rs` checks that render textures held by global, material, and per-draw properties stay named while an unreferenced texture does not.
 Viewer and compositor tests cover row order, UI ordering, dropped writers and resize.
 `screen_run_tests.rs` runs the fixtures through `play_player_windowless`.
 The first fixture checks every pixel of frames 0 and 2.

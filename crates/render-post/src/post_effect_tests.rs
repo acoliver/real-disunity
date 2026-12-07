@@ -440,7 +440,7 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
 }
 
 // Use the production reader stages directly: the public tone map requires a half-float scene.
-struct OverflowReadback(crate::hdr_post::HdrPost);
+pub(super) struct OverflowReadback(crate::hdr_post::HdrPost);
 
 impl StageFactory for OverflowReadback {
     fn build(
@@ -461,7 +461,22 @@ impl StageFactory for OverflowReadback {
 }
 
 impl OverflowReadback {
-    fn step(
+    pub(super) fn chain(
+        device: &wgpu::Device,
+        settings: &HdrPostSettings,
+        size: [u32; 2],
+    ) -> PostChain<Self> {
+        PostChain::new(
+            device,
+            FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1),
+            Resources::default(),
+            Self(crate::hdr_post::HdrPost::new(device, settings).unwrap()),
+            crate::SceneDepth::Independent,
+        )
+        .unwrap()
+    }
+
+    pub(super) fn step(
         chain: &PostChain<Self>,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -484,7 +499,6 @@ impl OverflowReadback {
 #[test]
 fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
     let (device, queue) = crate::gpu_tests::gpu();
-    let config = FrameConfig::new([9, 7], wgpu::TextureFormat::Rgba32Float, 1);
     let half_max = crate::bloom_policy::HALF_MAX;
     let a = AdaptiveExposure {
         log_range: [-12.0, 18.0],
@@ -501,14 +515,7 @@ fn gpu_bloom_and_histogram_saturate_explicit_hdr_overflow() {
         }),
         ..HdrPostSettings::default()
     };
-    let c = PostChain::new(
-        &device,
-        config,
-        Resources::default(),
-        OverflowReadback(crate::hdr_post::HdrPost::new(&device, &settings).unwrap()),
-        crate::SceneDepth::Independent,
-    )
-    .unwrap();
+    let c = OverflowReadback::chain(&device, &settings, [9, 7]);
     let center = 3 * 9 + 4;
     let mut reference = None;
     for radiance in [half_max, 2.0 * half_max, f32::INFINITY] {

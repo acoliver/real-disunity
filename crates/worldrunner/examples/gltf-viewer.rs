@@ -102,12 +102,7 @@ impl Placement {
                         let description = match loss {
                             worldrunner_render_plan::gltf::StockLoss::UnrecognizedExtension {
                                 index,
-                            } => material
-                                .extensions
-                                .unrecognized
-                                .get(index)
-                                .cloned()
-                                .unwrap_or_else(|| "unrecognized extension".to_owned()),
+                            } => material.extensions.unrecognized[index].clone(),
                             _ => loss.to_string(),
                         };
                         if reported.insert((index, description.clone())) {

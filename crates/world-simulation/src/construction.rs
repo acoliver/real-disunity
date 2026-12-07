@@ -60,8 +60,6 @@ impl World {
             .collect();
         for &object in &live {
             self.spatial_touch(object);
-            #[cfg(feature = "ui")]
-            self.ui_node_changed(object, crate::ui::extraction_cache::CONTEXT);
         }
         for &object in &live {
             self.note_presentation_change(crate::presentation_revisions::ACTIVITY);

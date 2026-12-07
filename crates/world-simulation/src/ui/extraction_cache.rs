@@ -6,8 +6,10 @@ use super::contribution::clip::ClipContext;
 use super::contribution::{ExtractionRows, UiRenderPlan};
 use super::presentation::UiPresentation;
 use super::{CanvasGroup, FontBook, UiGraphic, UiLayout};
-use crate::graphics::{MaterialId, ShaderId};
 use crate::presentation::Camera;
+use crate::presentation_revisions::{
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+};
 use crate::{ComponentHandle, ObjectHandle, World, WorldError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -17,7 +19,6 @@ pub(crate) const LAYOUT: u8 = ROWS | 2;
 pub(crate) const GROUPS: u8 = ROWS | 4;
 pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | 8;
 pub(crate) const TOPOLOGY: u8 = CONTEXT | 16;
-const RANK: u8 = 32;
 
 /// A completed native UI observation. The detached presentation and the legacy inputs share
 /// extraction; legacy camera projection and texture allocation are still frame-local.
@@ -34,31 +35,21 @@ pub(crate) struct CanvasOrders {
     dirty: BTreeMap<ObjectHandle, u8>,
     discover: BTreeSet<ObjectHandle>,
     ancestors: Reverse<ObjectHandle>,
-    materials: Reverse<MaterialId>,
-    shaders: Reverse<ShaderId>,
     cameras: Reverse<ComponentHandle>,
     dimensions: [u32; 2],
     font_book: u64,
     mask: u32,
+    cursor: PresentationCursor,
     snapshot: Option<Arc<PreparedUi>>,
 }
 
 type Reverse<K> = BTreeMap<K, BTreeSet<ObjectHandle>>;
-type DrawKey = (i32, i32, Vec<ObjectHandle>);
-
-#[derive(Clone)]
-struct ClickKey {
-    handle: ComponentHandle,
-    key: Result<Option<DrawKey>, WorldError>,
-}
 
 #[derive(Clone, Default)]
 struct Partition {
-    /// Empty while a click-only or newly discovered partition is waiting for extraction.
     path: Vec<ObjectHandle>,
     nodes: Vec<ObjectHandle>,
     preorder: BTreeMap<ObjectHandle, i32>,
-    keys: Vec<ClickKey>,
     dependencies: Dependencies,
     clips: Option<ClipContext>,
     groups: BTreeMap<ObjectHandle, CanvasGroup>,
@@ -72,8 +63,6 @@ struct Partition {
 struct Dependencies {
     ancestors: BTreeSet<ObjectHandle>,
     cameras: BTreeSet<ComponentHandle>,
-    materials: BTreeSet<MaterialId>,
-    shaders: BTreeSet<ShaderId>,
 }
 
 impl CanvasOrders {
@@ -85,6 +74,7 @@ impl CanvasOrders {
         camera: Option<&Camera>,
     ) -> Result<Arc<PreparedUi>, WorldError> {
         super::layout::check_viewport(viewport.into())?;
+        self.sync_changes(world);
         self.discover(world)?;
         self.note_frame_inputs(fonts, viewport, camera);
         if self.dirty.is_empty()
@@ -103,6 +93,47 @@ impl CanvasOrders {
         )?);
         self.snapshot = Some(snapshot.clone());
         Ok(snapshot)
+    }
+
+    fn sync_changes(&mut self, world: &World) {
+        match world.changes_since(self.cursor, PresentationKinds::ALL) {
+            PresentationChanges::FullResync { cursor } => {
+                self.cursor = cursor;
+                for root in self.partitions.keys().copied().collect::<Vec<_>>() {
+                    self.mark(root, TOPOLOGY);
+                }
+                self.discover.extend(world.ui_partition_handles());
+            }
+            PresentationChanges::Changes { cursor, changes } => {
+                self.cursor = cursor;
+                for change in changes {
+                    let flags = match change.kind {
+                        PresentationKind::Hierarchy => TOPOLOGY,
+                        PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
+                        PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
+                        PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
+                        PresentationKind::Render => GROUPS | ROWS,
+                    };
+                    let old_roots = self
+                        .ancestors
+                        .get(&change.object)
+                        .cloned()
+                        .unwrap_or_default();
+                    for root in old_roots {
+                        self.mark(root, flags);
+                    }
+                    if !world.object_alive(change.object) {
+                        self.partitions.remove(&change.object);
+                        self.dirty.remove(&change.object);
+                    } else if let Some(root) = world.ui_partition_key(change.object) {
+                        self.mark(root, flags);
+                    }
+                    if change.kind == PresentationKind::Hierarchy || change.deleted {
+                        self.discover.insert(change.object);
+                    }
+                }
+            }
+        }
     }
 
     fn note_frame_inputs(&mut self, fonts: &FontBook, viewport: [u32; 2], camera: Option<&Camera>) {
@@ -157,6 +188,8 @@ impl CanvasOrders {
         nearest: ObjectHandle,
         object: ObjectHandle,
     ) -> Result<(i32, i32), WorldError> {
+        self.sync_changes(world);
+        self.discover(world)?;
         // A pending standalone canvas is ignored by click depth. Its nested canvas may be
         // a click root even though the published draw walk still sees the outer canvas.
         if world.ui_partition_key(root) != Some(root) {
@@ -170,35 +203,6 @@ impl CanvasOrders {
             *flags = (*flags & !16) | CONTEXT;
         }
         Ok(relative(&partition.preorder, object, nearest))
-    }
-
-    pub(super) fn rank(&mut self, world: &World, object: ObjectHandle) -> Result<i32, WorldError> {
-        let Some(key) = world.root_canvas_draw_key(object)? else {
-            return Ok(-1);
-        };
-        self.discover(world)?;
-        let mut rank = 0i32;
-        let mut first_error = None;
-        for (&root, partition) in &mut self.partitions {
-            let flags = self.dirty.entry(root).or_default();
-            if *flags & RANK != 0 || partition.path.is_empty() {
-                partition.keys = inputs::click_keys(world, root)?;
-                *flags &= !RANK;
-            }
-            for ClickKey { handle, key: other } in &partition.keys {
-                match other {
-                    Ok(Some(other)) if *other < key => {
-                        rank = rank.checked_add(1).ok_or(super::UiError::HierarchyLimit)?;
-                    }
-                    Err(error) if first_error.as_ref().is_none_or(|(slot, _)| handle < slot) => {
-                        first_error = Some((*handle, error.clone()));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        self.dirty.retain(|_, flags| *flags != 0);
-        first_error.map_or(Ok(rank), |(_, error)| Err(error))
     }
 
     fn mark(&mut self, root: ObjectHandle, flags: u8) {

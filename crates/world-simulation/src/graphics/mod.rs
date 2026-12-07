@@ -336,6 +336,7 @@ impl World {
             .get_mut(id.0)
             .ok_or(GraphicsError::StaleShader)? = shader;
         self.graphics.shader_revision += 1;
+        self.note_ui_shader_change(id);
         Ok(())
     }
 
@@ -347,6 +348,7 @@ impl World {
             .map(drop)
             .ok_or(WorldError::Graphics(GraphicsError::StaleShader))?;
         self.graphics.shader_revision += 1;
+        self.note_ui_shader_change(id);
         Ok(())
     }
 

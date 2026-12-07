@@ -58,8 +58,6 @@ impl World {
         previous: Option<ObjectHandle>,
         parent: Option<ObjectHandle>,
     ) {
-        #[cfg(feature = "ui")]
-        self.ui_hierarchy_changed(object, previous);
         if let Some(old) = previous.and_then(|old| self.objects.get_mut(old.0)) {
             old.children.remove(&object);
         }

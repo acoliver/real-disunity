@@ -167,11 +167,13 @@ fn renderer(geometry: Arc<UiGeometry>) -> CanvasRenderer {
 struct Fixture {
     world: World,
     fonts: FontBook,
+    font: FontId,
     roots: [ObjectHandle; 3],
     branches: [ObjectHandle; 2],
     leaf: ObjectHandle,
     rect: ComponentHandle,
     group: ComponentHandle,
+    text: ComponentHandle,
     canvases: Vec<ComponentHandle>,
     renderers: Vec<ComponentHandle>,
 }
@@ -205,7 +207,7 @@ fn fixture() -> Fixture {
     let mut text = TextRun::new(font);
     text.text = "AAA".into();
     text.color = [0.4, 0.5, 0.6, 0.7];
-    world
+    let text = world
         .add_component(leaf, ComponentDesc::Text(text))
         .unwrap();
     let renderers = [leaf, branches[1], roots[1], roots[2]]
@@ -221,11 +223,13 @@ fn fixture() -> Fixture {
     Fixture {
         world,
         fonts,
+        font,
         roots,
         branches,
         leaf,
         rect,
         group,
+        text,
         canvases,
         renderers,
     }
@@ -239,6 +243,13 @@ fn retained_outputs_match_full_walk_after_edits() {
     assert!(!initial.presentation.coverage.is_empty());
     assert!(!initial.graphics[0].quads.is_empty());
     assert!(initial.graphics.iter().any(|g| !g.triangles.is_empty()));
+    let mut revised_text = TextRun::new(f.font);
+    revised_text.text = "BBB".into();
+    revised_text.color = [0.4, 0.5, 0.6, 0.7];
+    f.world
+        .set_component(f.text, ComponentDesc::Text(revised_text))
+        .unwrap();
+    equal(&mut f, SIZE);
     for parent in [f.branches[1], f.roots[1], f.branches[0]] {
         f.world
             .set_parent(f.leaf, Some(parent), ParentSpace::KeepLocal)
@@ -387,6 +398,16 @@ fn publication_and_material(f: &mut Fixture, extra: ComponentHandle) {
                 world_material: Some(material),
                 ..renderer(mesh(false))
             }),
+        )
+        .unwrap();
+    equal(f, SIZE);
+    f.world
+        .update_shader(
+            shader,
+            WorldShader {
+                name: "Game/Ink Revised".into(),
+                source: None,
+            },
         )
         .unwrap();
     equal(f, SIZE);
@@ -557,4 +578,33 @@ fn pending_canvas_replacement_preserves_published_slot_rank() {
     equal(&mut f, SIZE);
     f.world.remove_component(f.canvases[0]).unwrap();
     equal(&mut f, SIZE);
+}
+
+#[test]
+fn full_resync_rebuilds_every_partition_and_matches_full_extraction() {
+    let mut f = fixture();
+    let unrelated = f.world.create_object(ObjectDesc::default()).unwrap();
+    prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    counts();
+    for index in 1..=4097 {
+        f.world
+            .set_layer(unrelated, u8::from(index % 2 != 0))
+            .unwrap();
+    }
+    let actual = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    let work = counts();
+    let (expected_plan, expected_graphics) = full(&f.world, &f.fonts, SIZE).unwrap();
+    assert_eq!(
+        *actual.presentation,
+        UiPresentation::from_plan(&expected_plan)
+    );
+    let frame = extract_world(&f.world, SIZE).unwrap();
+    assert_eq!(
+        legacy(frame.clone(), &actual.plan, &actual.graphics),
+        legacy(frame, &expected_plan, &expected_graphics)
+    );
+    assert_eq!(
+        touched(&work),
+        [Some(f.roots[0]), Some(f.roots[1]), Some(f.roots[2])].into()
+    );
 }

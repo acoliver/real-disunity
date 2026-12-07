@@ -243,11 +243,14 @@ One limit remains. A `clear_global_properties` removes values from the state, an
 ### Native UI frame extraction
 
 `presentation::frame::extract_frame` reuses the world's canvas order cache for
-its default layout. Native edits mark affected canvas partitions; a warm frame
-snapshot. Detached UI and legacy graphics share extracted rows; legacy projection
-and glyph texture numbering still belong to each frame. Callers supplying
-`UiLayoutRules`, and graphics drawn through an authored camera, keep their own
-layout paths.
+its default layout. It consumes `World::changes_since` for hierarchy, activity,
+enabled, rectangle, transform and render changes, mapping changed objects to the
+affected canvas partitions. Text, canvas renderer/group, and referenced material or
+shader edits publish render changes. A history gap triggers a full rebuild.
+Unchanged warm frames reuse the snapshot. Detached UI and legacy graphics share extracted rows;
+legacy projection and glyph texture numbering still belong to each frame. Callers
+supplying `UiLayoutRules`, and graphics drawn through an authored camera, keep
+their own layout paths.
 
 ## Mesh presentation extraction
 

@@ -1,8 +1,7 @@
 use super::{
-    CONTEXT, CanvasOrders, ClickKey, Dependencies, GROUPS, LAYOUT, Partition, RANK, ROWS, Reverse,
-    TOPOLOGY, raw_order,
+    CONTEXT, CanvasOrders, Dependencies, GROUPS, LAYOUT, Partition, ROWS, Reverse, TOPOLOGY,
+    raw_order,
 };
-use crate::graphics::{MaterialId, ShaderId};
 use crate::presentation::Camera;
 use crate::ui::{FontBook, contribution::clip::ClipContext};
 use crate::{ComponentDesc, ComponentKind, ComponentSnapshot};
@@ -20,8 +19,22 @@ impl World {
         })
     }
 
-    fn ui_has_canvas(&self, object: ObjectHandle) -> bool {
+    pub(super) fn ui_has_canvas(&self, object: ObjectHandle) -> bool {
         self.ui_has(object, |kind| kind == ComponentKind::Canvas)
+    }
+
+    pub(super) fn ui_partition_handles(&self) -> BTreeSet<ObjectHandle> {
+        self.component_store()
+            .iter(self.identity)
+            .filter_map(|(_, component)| {
+                matches!(
+                    component.desc.kind(),
+                    ComponentKind::Canvas | ComponentKind::RectTransform | ComponentKind::Text
+                )
+                .then_some(component.object)
+            })
+            .filter(|&object| self.ui_is_partition(object))
+            .collect()
     }
 
     // Storage membership is independent of the different pending/publication filters used by
@@ -50,98 +63,6 @@ impl World {
     pub(in crate::ui) fn ui_is_partition(&self, object: ObjectHandle) -> bool {
         self.ui_partition_key(object) == Some(object)
     }
-
-    pub(crate) fn ui_node_changed(&mut self, object: ObjectHandle, flags: u8) {
-        let roots = self.ui_canvas_orders.ancestors.get(&object).cloned();
-        for root in roots.into_iter().flatten() {
-            self.ui_canvas_orders.mark(root, flags | RANK);
-        }
-        if let Some(root) = self.ui_partition_key(object) {
-            self.ui_canvas_orders.mark(root, flags | RANK);
-        }
-    }
-
-    pub(crate) fn ui_hierarchy_changed(
-        &mut self,
-        object: ObjectHandle,
-        previous: Option<ObjectHandle>,
-    ) {
-        let before = previous.and_then(|parent| self.ui_storage_root(parent));
-        let after = self.ui_storage_root(object);
-        if let Some(root) = before {
-            self.ui_canvas_orders.mark(root, TOPOLOGY | RANK);
-        }
-        self.ui_node_changed(object, TOPOLOGY);
-        if before != after
-            || (before.is_none() && self.ui_canvas_orders.ancestors.contains_key(&object))
-        {
-            self.ui_canvas_orders.discover.insert(object);
-        }
-    }
-
-    pub(crate) fn ui_component_changed(&mut self, handle: ComponentHandle, presence: bool) {
-        let Some(component) = self.components.get(handle.0) else {
-            return;
-        };
-        let object = component.object;
-        let flags = match component.desc.kind() {
-            ComponentKind::Canvas if presence => TOPOLOGY,
-            ComponentKind::Canvas => CONTEXT,
-            ComponentKind::Camera => {
-                for root in self
-                    .ui_canvas_orders
-                    .cameras
-                    .get(&handle)
-                    .cloned()
-                    .into_iter()
-                    .flatten()
-                {
-                    self.ui_canvas_orders.mark(root, LAYOUT | RANK);
-                }
-                LAYOUT
-            }
-            ComponentKind::Transform | ComponentKind::RectTransform => LAYOUT,
-            ComponentKind::CanvasGroup => GROUPS,
-            ComponentKind::CanvasRenderer => ROWS | 8,
-            ComponentKind::Text => ROWS,
-            _ => return,
-        };
-        self.ui_node_changed(object, flags);
-        if presence
-            && matches!(
-                self.component(handle).map(|c| c.desc.kind()),
-                Ok(ComponentKind::Canvas)
-            )
-        {
-            self.ui_canvas_orders.discover.insert(object);
-        }
-    }
-
-    pub(crate) fn ui_material_changed(&mut self, material: MaterialId) {
-        for root in self
-            .ui_canvas_orders
-            .materials
-            .get(&material)
-            .cloned()
-            .into_iter()
-            .flatten()
-        {
-            self.ui_canvas_orders.mark(root, ROWS);
-        }
-    }
-
-    pub(crate) fn ui_shader_changed(&mut self, shader: ShaderId) {
-        for root in self
-            .ui_canvas_orders
-            .shaders
-            .get(&shader)
-            .cloned()
-            .into_iter()
-            .flatten()
-        {
-            self.ui_canvas_orders.mark(root, ROWS);
-        }
-    }
 }
 
 impl CanvasOrders {
@@ -152,7 +73,7 @@ impl CanvasOrders {
             }
             let root = world.ui_storage_root(node);
             if let Some(root) = root.filter(|root| !self.partitions.contains_key(root)) {
-                self.mark(root, TOPOLOGY | RANK);
+                self.mark(root, TOPOLOGY)
             }
             // Existing ancestor dependencies identify partitions that were swallowed by a
             // canvas. Walk the new partition boundary to discover newly exposed canvases/rects.
@@ -172,7 +93,7 @@ impl CanvasOrders {
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
             if world.ui_is_partition(node) {
-                self.mark(node, TOPOLOGY | RANK);
+                self.mark(node, TOPOLOGY)
             }
             if !world.ui_has_canvas(node) {
                 pending.extend(world.children(node)?);
@@ -184,15 +105,11 @@ impl CanvasOrders {
     pub(super) fn remove_dependencies(&mut self, root: ObjectHandle, deps: &Dependencies) {
         remove(&mut self.ancestors, &deps.ancestors, root);
         remove(&mut self.cameras, &deps.cameras, root);
-        remove(&mut self.materials, &deps.materials, root);
-        remove(&mut self.shaders, &deps.shaders, root);
     }
 
     pub(super) fn add_dependencies(&mut self, root: ObjectHandle, deps: &Dependencies) {
         add(&mut self.ancestors, &deps.ancestors, root);
         add(&mut self.cameras, &deps.cameras, root);
-        add(&mut self.materials, &deps.materials, root);
-        add(&mut self.shaders, &deps.shaders, root);
     }
 }
 
@@ -211,35 +128,6 @@ fn add<K: Copy + Ord>(index: &mut Reverse<K>, keys: &BTreeSet<K>, root: ObjectHa
     for &key in keys {
         index.entry(key).or_default().insert(root);
     }
-}
-
-pub(super) fn click_keys(world: &World, root: ObjectHandle) -> Result<Vec<ClickKey>, WorldError> {
-    if !world.ui_has_canvas(root) {
-        return Ok(vec![]);
-    }
-    // Pending Canvas components can expose an otherwise nested click root.
-    let nodes = if world.ui_parts_at(root)?.canvas.is_some() {
-        vec![root]
-    } else {
-        world.subtree(root)?
-    };
-    let mut keys = Vec::new();
-    for node in nodes {
-        if world.is_unpublished(node) {
-            continue;
-        }
-        // The old rank scan contributes once per published slot, even while a replacement
-        // coexists with a retiring Canvas on the same object.
-        for &handle in &world.live_object(node)?.components {
-            if matches!(world.component(handle)?.desc, ComponentDesc::Canvas(_)) {
-                keys.push(ClickKey {
-                    handle,
-                    key: world.root_canvas_draw_key(node),
-                });
-            }
-        }
-    }
-    Ok(keys)
 }
 
 impl Partition {
@@ -274,9 +162,6 @@ impl Partition {
         }
         self.path = world.ancestry(root)?;
         self.legacy_order = !world.is_unpublished(self.path[0]);
-        if cold || flags & RANK != 0 {
-            self.keys = click_keys(world, root)?;
-        }
         let components = world.owned_components(&self.nodes);
         let components: Vec<_> = components
             .into_iter()
@@ -325,7 +210,6 @@ impl Partition {
                 .rects
                 .iter()
                 .any(|rect| rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay);
-            self.material_dependencies(world, &published);
         }
         Ok(())
     }
@@ -372,7 +256,7 @@ impl Partition {
     }
 
     fn layout_dependencies(&mut self, world: &World, components: &[&ComponentSnapshot]) {
-        self.dependencies.ancestors = self.path.iter().copied().collect();
+        self.dependencies.ancestors = self.path.iter().chain(&self.nodes).copied().collect();
         self.dependencies.cameras.clear();
         for component in components {
             let ComponentDesc::Canvas(crate::ui::Canvas {
@@ -387,21 +271,6 @@ impl Partition {
                 && let Ok(chain) = world.ancestry(c.object)
             {
                 self.dependencies.ancestors.extend(chain);
-            }
-        }
-    }
-
-    fn material_dependencies(&mut self, world: &World, components: &[&ComponentSnapshot]) {
-        self.dependencies.materials.clear();
-        self.dependencies.shaders.clear();
-        for c in components {
-            if let ComponentDesc::CanvasRenderer(renderer) = &c.desc
-                && let Some(id) = renderer.world_material
-            {
-                self.dependencies.materials.insert(id);
-                if let Ok(material) = world.material(id) {
-                    self.dependencies.shaders.insert(material.shader);
-                }
             }
         }
     }

@@ -7,33 +7,15 @@ type CanvasDrawKey = (i32, i32, Vec<ObjectHandle>);
 impl World {
     /// Zero-based painter rank of the active root canvas, or -1 outside the draw order.
     /// Nested canvases share the root rank; renderer depth orders graphics within it.
-    pub fn canvas_render_order(&mut self, handle: ComponentHandle) -> Result<i32, WorldError> {
-        let Some(root) = self.canvas_rank_root(handle)? else {
-            return Ok(-1);
-        };
-        self.with_ui_orders(|world, orders| orders.rank(world, root))
-    }
-
-    fn canvas_rank_root(
-        &self,
-        handle: ComponentHandle,
-    ) -> Result<Option<ObjectHandle>, WorldError> {
+    pub fn canvas_render_order(&self, handle: ComponentHandle) -> Result<i32, WorldError> {
         let component = self.component(handle)?;
         let ComponentDesc::Canvas(canvas) = component.desc else {
             return Err(super::UiError::InvalidCanvas.into());
         };
         if !canvas.enabled || !self.active_in_hierarchy(component.object)? {
-            return Ok(None);
+            return Ok(-1);
         }
-        Ok(self.depth_canvases(component.object)?.map(|(root, _)| root))
-    }
-
-    #[cfg(test)]
-    pub(super) fn uncached_canvas_render_order(
-        &self,
-        handle: ComponentHandle,
-    ) -> Result<i32, WorldError> {
-        let Some(root) = self.canvas_rank_root(handle)? else {
+        let Some((root, _)) = self.depth_canvases(component.object)? else {
             return Ok(-1);
         };
         let Some(key) = self.root_canvas_draw_key(root)? else {
@@ -54,7 +36,7 @@ impl World {
         Ok(rank)
     }
 
-    pub(super) fn root_canvas_draw_key(
+    fn root_canvas_draw_key(
         &self,
         object: ObjectHandle,
     ) -> Result<Option<CanvasDrawKey>, WorldError> {

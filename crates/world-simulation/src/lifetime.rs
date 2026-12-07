@@ -126,8 +126,6 @@ impl World {
         if affects_canvas {
             self.note_drawables_changed();
         }
-        #[cfg(feature = "ui")]
-        self.ui_component_changed(handle, false);
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
         self.note_presentation_components(owner, layout_change, true);

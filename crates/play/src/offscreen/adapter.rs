@@ -268,7 +268,8 @@ impl OffscreenAdapter {
             .keys()
             .map(|id| ids::render_texture(*id))
             .collect();
-        live_targets.extend(temporary_ids(&snapshot.work));
+        let temporaries = temporary_ids(&snapshot.work);
+        live_targets.extend(temporaries.iter().copied());
         let prior_textures: BTreeSet<_> = work
             .batch
             .progress()
@@ -289,6 +290,7 @@ impl OffscreenAdapter {
         self.stamp_targets(
             reclaim::named_targets(snapshot)
                 .into_iter()
+                .chain(temporaries)
                 .chain(screen)
                 .chain(frozen)
                 .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),

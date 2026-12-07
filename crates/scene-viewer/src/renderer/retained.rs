@@ -331,10 +331,6 @@ pub(super) fn configure_effects(
             "depth fitting requires directional shadows",
         ));
     }
-    let mesh_alpha = resident.scene_mut().uses_stock_mesh_alpha();
-    presentation
-        .scheduler
-        .reconfigure_with_mesh_alpha(context, settings, mesh_alpha)?;
     resident.set_retained_effects(effects)?;
     match resident {
         Resident::Shadowed(scene) => {
@@ -342,6 +338,10 @@ pub(super) fn configure_effects(
         }
         Resident::Plain(_) => {}
     }
+    let mesh_alpha = resident.scene_mut().uses_stock_mesh_alpha();
+    presentation
+        .scheduler
+        .reconfigure_with_mesh_alpha(context, settings, mesh_alpha)?;
     super::environment::install(context, resident, presentation, Some(effects), true)?;
     presentation.refresh_targets();
     Ok(())

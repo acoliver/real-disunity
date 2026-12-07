@@ -37,15 +37,38 @@ impl StockPrecision {
         mask_cutoff: 0.5,
         normal_scale: 1.0,
     };
+}
 
-    pub(super) fn mask_alpha_threshold(self) -> f64 {
-        // Multiplying the already-rounded texel fraction can lose a tie.
-        match (self.base_color_alpha, self.mask_cutoff) {
-            (_, 0.0) => 0.0,
-            (0.0, _) => f64::INFINITY,
-            (factor, cutoff) => cutoff / factor,
-        }
+/// Compares the exact products without rounding either side of the cutoff.
+pub(super) fn keeps_texel(alpha_byte: u8, factor: f64, cutoff: f64) -> bool {
+    let (lhs, lhs_exp) = scaled_significand(factor, alpha_byte);
+    let (rhs, rhs_exp) = scaled_significand(cutoff, 255);
+    if lhs == 0 || rhs == 0 {
+        return lhs >= rhs;
     }
+    let lhs_top = lhs.ilog2().cast_signed() + lhs_exp;
+    let rhs_top = rhs.ilog2().cast_signed() + rhs_exp;
+    if lhs_top != rhs_top {
+        return lhs_top > rhs_top;
+    }
+    // Equal top bits bound the alignment shift by the significand width.
+    let low_exp = lhs_exp.min(rhs_exp);
+    lhs << (lhs_exp - low_exp) >= rhs << (rhs_exp - low_exp)
+}
+
+fn scaled_significand(value: f64, scale: u8) -> (u128, i32) {
+    let bits = value.to_bits();
+    let biased = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1 << 52) - 1);
+    let significand = if biased == 0 {
+        fraction
+    } else {
+        (1 << 52) | fraction
+    };
+    (
+        u128::from(significand) * u128::from(scale),
+        biased.max(1) - 1023 - 52,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

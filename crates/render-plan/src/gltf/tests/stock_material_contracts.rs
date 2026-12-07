@@ -356,23 +356,105 @@ fn two_active_maps_on_different_uv_sets_still_fail_strict() {
 }
 
 #[test]
-fn textured_mask_keeps_the_exact_millionth_tie() {
-    // At alpha 17, both sides keep the texel: 17 * 100005 == 255 * 6667
-    // in stock units, and the authored product also reaches the cutoff.
-    let asset = load_glb(
-        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.006_667,
-            "pbrMetallicRoughness":{"baseColorTexture":{"index":0},
-                                   "baseColorFactor":[1,1,1,0.100_005]}})),
-        GltfOptions::default(),
-    )
-    .unwrap();
-    asset.stock_primitive(0, 0).unwrap();
-    let (_, p, raw) = asset.instances().next().unwrap();
-    let (_, _, losses) = p
-        .clone()
-        .into_stock_with_losses(raw, asset.white_texture)
+fn stock_blocker_mask_compares_exact_binary_products() {
+    for (factor, cutoff, changes_coverage) in [
+        (0.00204, 8.000000000000001e-6, true),
+        (0.75, 0.25_f64.next_down(), false),
+        (0.75, 0.25, false),
+        (0.75, 0.25_f64.next_up(), true),
+    ] {
+        let asset = load_glb(
+            &textured(&json!({"alphaMode":"MASK","alphaCutoff":cutoff,
+                "pbrMetallicRoughness":{"baseColorTexture":{"index":0},
+                                       "baseColorFactor":[1,1,1,factor]}})),
+            GltfOptions::default(),
+        )
         .unwrap();
-    assert!(losses.is_empty(), "{losses:?}");
+        let strict = asset.stock_primitive(0, 0);
+        if changes_coverage {
+            assert_eq!(strict.unwrap_err().slot, "alphaCutoff");
+        } else {
+            strict.unwrap();
+        }
+        let (_, p, raw) = asset.instances().next().unwrap();
+        let (_, _, losses) = p
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(losses.contains(&StockLoss::MaskCoverage), changes_coverage);
+        assert_eq!(losses.len(), usize::from(changes_coverage));
+    }
+}
+
+#[test]
+fn stock_blocker_edited_normal_scale_matches_authored_scale() {
+    let load = |scale| {
+        load_glb(
+            &textured(&json!({"normalTexture":{"index":0,"scale":scale}})),
+            GltfOptions::default(),
+        )
+        .unwrap()
+    };
+    let expected = load(1.0).stock_primitive(0, 0).unwrap_err().slot;
+    let asset = load(0.0);
+    asset.stock_primitive(0, 0).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let mut edited = material.clone();
+    edited.normal_scale = 1.0;
+    assert_eq!(
+        primitive
+            .clone()
+            .into_stock(&edited, asset.white_texture)
+            .unwrap_err()
+            .slot,
+        expected
+    );
+    let mut parts = asset.into_parts();
+    parts.materials[0] = edited;
+    assert_eq!(parts.take_stock_primitive(0, 0).unwrap_err().slot, expected);
+}
+
+#[test]
+fn stock_blocker_edited_mask_factors_match_authored_values() {
+    for edit_cutoff in [false, true] {
+        // Both edited factors still round to 0.25 or 0.75 respectively, so
+        // stock keeps byte 85 while the edited material discards it.
+        let asset = load_glb(
+            &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.25,
+                "pbrMetallicRoughness":{"baseColorTexture":{"index":0},
+                                       "baseColorFactor":[1,1,1,0.75]}})),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        asset.stock_primitive(0, 0).unwrap();
+        let (_, p, raw) = asset.instances().next().unwrap();
+        let mut edited = raw.clone();
+        if edit_cutoff {
+            edited.alpha_mode = GltfAlphaMode::Mask {
+                cutoff: 0.25_f32.next_up(),
+            };
+        } else {
+            edited.base_color_factor[3] = 0.75_f32.next_down();
+        }
+        assert_eq!(
+            p.clone()
+                .into_stock(&edited, asset.white_texture)
+                .unwrap_err()
+                .slot,
+            "alphaCutoff"
+        );
+        let (_, _, losses) = p
+            .clone()
+            .into_stock_with_losses(&edited, asset.white_texture)
+            .unwrap();
+        assert_eq!(losses, [StockLoss::MaskCoverage]);
+        let mut parts = asset.into_parts();
+        parts.materials[0] = edited;
+        assert_eq!(
+            parts.take_stock_primitive(0, 0).unwrap_err().slot,
+            "alphaCutoff"
+        );
+    }
 }
 
 #[test]

@@ -11,7 +11,7 @@ use super::{
     GltfAlphaMode, GltfAsset, GltfAssetParts, GltfError, GltfMaterial, GltfPrimitive,
     GltfTextureBinding, GltfTextureTransform, StockLoss,
     geometry::quantize,
-    materials::millionths,
+    materials::{keeps_texel, millionths},
     select_uv,
     stock_frames::{FramePlan, Regenerated},
     stock_losses::{core_losses, extension_losses},
@@ -75,15 +75,13 @@ impl Prepared {
         else {
             return None;
         };
-        let threshold = raw.precision.mask_alpha_threshold();
         let stock_factor = i64::from(self.material.alpha_factor_micro());
         let stock_cutoff = i64::from(cutoff_micro);
         let first = if raw.base_color.is_some() { 0 } else { 255 };
         (first..=255)
             .any(|k| {
-                let alpha = f64::from(k) / 255.0;
                 let stock = i64::from(k) * stock_factor >= 255 * stock_cutoff;
-                (alpha >= threshold) != stock
+                keeps_texel(k, raw.precision.base_color_alpha, raw.precision.mask_cutoff) != stock
             })
             .then_some(StockLoss::MaskCoverage)
     }

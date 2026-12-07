@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 default = []
 simulation = ["dep:worldrunner-world-simulation"]
-gltf = ["dep:gltf", "dep:png", "dep:miniz_oxide", "dep:crc32fast", "dep:jpeg-decoder", "dep:num-traits"]
+gltf = ["dep:gltf", "dep:png", "dep:miniz_oxide", "dep:crc32fast", "dep:jpeg-decoder", "dep:num-traits", "serde_json/float_roundtrip"]
 
 [dependencies]
 worldrunner-camera = { path = "../camera" }

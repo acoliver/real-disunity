@@ -8,7 +8,10 @@ fn node_reference_lists_longer_than_the_node_table_are_invalid() {
         br#"{"scenes":[{"nodes":[0]}]}"#,
         br#"{"nodes":[{"children":[0,0]}]}"#,
     ] {
-        let error = json_scan::scan(json, GltfLimits::default()).unwrap_err();
+        let error = json_scan::scan(json, GltfLimits::default())
+            .unwrap()
+            .finish(json)
+            .unwrap_err();
         let message = match error {
             GltfError::Invalid(reason) => reason,
             other => panic!("{json:?}: {other}"),
@@ -19,7 +22,10 @@ fn node_reference_lists_longer_than_the_node_table_are_invalid() {
         );
     }
     let json = br#"{"scenes":[{"nodes":[0]}],"nodes":[{}]}"#;
-    json_scan::scan(json, GltfLimits::default()).unwrap();
+    json_scan::scan(json, GltfLimits::default())
+        .unwrap()
+        .finish(json)
+        .unwrap();
 }
 
 #[test]
@@ -115,5 +121,17 @@ fn loader_rejects_json_limits_above_the_hard_ceilings() {
             load_glb(&bytes, GltfOptions { limits, ..GltfOptions::default() }),
             Err(GltfError::Limit { resource, limit }) if resource == label && limit < usize::MAX
         ));
+    }
+}
+
+#[test]
+fn stock_minor_unsupported_version_precedes_2x_structure_errors() {
+    for json in [
+        br#"{"buffers":[{},{}],"asset":{"version":"3.0"}}"#.as_slice(),
+        br#"{"scenes":[{"nodes":[0]}],"asset":{"version":"3.0"}}"#,
+        br#"{"nodes":[{"children":[0,0]}],"asset":{"version":"3.0"}}"#,
+        br#"{"$serde_json::private::RawValue":null,"asset":{"version":"3.0"}}"#,
+    ] {
+        assert_unsupported(load_glb(&glb(json, &[]), GltfOptions::default()), "version");
     }
 }

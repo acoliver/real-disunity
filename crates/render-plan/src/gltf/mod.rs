@@ -232,7 +232,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     check_input_size(bytes.len() as u64, options.limits)?;
     let (json, blob) = container::parse(bytes)?;
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
-    let json_item_count = json_scan::scan(json, options.limits)?;
+    let json_item_count = json_scan::scan(json, options.limits)?.finish(json)?;
     let mut json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
     // Report an unsupported version before validating glTF 2.0 shapes.
     validation::preflight(&json)?;

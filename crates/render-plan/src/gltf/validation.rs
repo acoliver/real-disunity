@@ -31,19 +31,34 @@ pub(super) fn preflight(json: &serde_json::Value) -> Result<(), GltfError> {
         .and_then(|asset| asset.get("version"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or("2.0");
-    let supported = version.strip_prefix("2.").is_some_and(|minor| {
-        !minor.is_empty() && minor.bytes().all(|digit| digit.is_ascii_digit())
-    });
     let min_version = json
         .get("asset")
         .and_then(|asset| asset.get("minVersion"))
         .and_then(serde_json::Value::as_str);
-    if !supported || min_version.is_some_and(|min| min != "2.0") {
-        return Err(GltfError::unsupported(
-            "glTF version or minimum version incompatible with 2.0",
-        ));
-    }
-    Ok(())
+    check_version(version, min_version)
+}
+
+#[derive(Deserialize)]
+struct VersionProbe {
+    asset: Option<VersionFields>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionFields {
+    version: Option<String>,
+    min_version: Option<String>,
+}
+
+pub(super) fn preflight_version_only(bytes: &[u8]) -> Result<(), GltfError> {
+    // Decode the asset record and ignore everything else, without building a Value tree.
+    let probe: VersionProbe = serde_json::from_slice(bytes).map_err(gltf::Error::Deserialize)?;
+    probe.asset.as_ref().map_or(Ok(()), |asset| {
+        check_version(
+            asset.version.as_deref().unwrap_or("2.0"),
+            asset.min_version.as_deref(),
+        )
+    })
 }
 
 fn check(root: &Root, record: &impl Validate, path: impl Fn() -> Path) -> Result<(), GltfError> {
@@ -59,10 +74,14 @@ fn check(root: &Root, record: &impl Validate, path: impl Fn() -> Path) -> Result
 }
 
 fn validate_version(asset: &gltf::json::Asset) -> Result<(), GltfError> {
-    let supported = asset.version.strip_prefix("2.").is_some_and(|minor| {
+    check_version(&asset.version, asset.min_version.as_deref())
+}
+
+fn check_version(version: &str, min_version: Option<&str>) -> Result<(), GltfError> {
+    let supported = version.strip_prefix("2.").is_some_and(|minor| {
         !minor.is_empty() && minor.bytes().all(|digit| digit.is_ascii_digit())
     });
-    if !supported || asset.min_version.as_deref().is_some_and(|min| min != "2.0") {
+    if !supported || min_version.is_some_and(|min| min != "2.0") {
         return Err(GltfError::unsupported(
             "glTF version or minimum version incompatible with 2.0",
         ));

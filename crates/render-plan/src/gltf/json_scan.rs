@@ -21,7 +21,25 @@ pub(super) fn tables(l: GltfLimits) -> [(&'static str, usize); 13] {
     ]
 }
 
-pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<usize, GltfError> {
+#[derive(Debug)]
+pub(super) struct Scanned {
+    items: usize,
+    deferred: Option<GltfError>,
+}
+
+impl Scanned {
+    pub(super) fn finish(self, bytes: &[u8]) -> Result<usize, GltfError> {
+        if let Some(error) = self.deferred {
+            // Probe only the version before rejecting. Reserved keys must never
+            // reach the Value visitor, where some have special meaning.
+            super::validation::preflight_version_only(bytes)?;
+            return Err(error);
+        }
+        Ok(self.items)
+    }
+}
+
+pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<Scanned, GltfError> {
     let mut scan = Scan {
         bytes,
         depth_limit: limits.max_json_depth,
@@ -32,6 +50,7 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<usize, GltfError>
         nodes: 0,
         scene_roots: 0,
         children: 0,
+        deferred: None,
     };
     scan.whitespace();
     if scan.bytes.first() != Some(&b'{') {
@@ -47,12 +66,17 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<usize, GltfError>
     // table names references no node can satisfy, so it is malformed data,
     // not a size limit.
     if scan.scene_roots > scan.nodes {
-        return Err(GltfError::invalid("scene root list exceeds the node table"));
+        scan.deferred
+            .get_or_insert_with(|| GltfError::invalid("scene root list exceeds the node table"));
     }
     if scan.children > scan.nodes {
-        return Err(GltfError::invalid("node child list exceeds the node table"));
+        scan.deferred
+            .get_or_insert_with(|| GltfError::invalid("node child list exceeds the node table"));
     }
-    Ok(limits.max_json_items - scan.items.remaining())
+    Ok(Scanned {
+        items: limits.max_json_items - scan.items.remaining(),
+        deferred: scan.deferred,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +102,7 @@ struct Scan<'a> {
     nodes: usize,
     scene_roots: usize,
     children: usize,
+    deferred: Option<GltfError>,
 }
 
 fn syntax() -> GltfError {
@@ -156,7 +181,8 @@ impl<'a> Scan<'a> {
         loop {
             let key = self.string()?;
             if reserved_key(key) {
-                return Err(GltfError::invalid("reserved JSON object key prefix"));
+                self.deferred
+                    .get_or_insert_with(|| GltfError::invalid("reserved JSON object key prefix"));
             }
             if !self.take(b':') {
                 return Err(syntax());
@@ -224,7 +250,9 @@ impl<'a> Scan<'a> {
     fn array_entry(&mut self, context: Context, count: usize) -> Result<Context, GltfError> {
         let child = match context {
             Context::Table("buffers", _) if count > 1 => {
-                return Err(GltfError::unsupported("multiple buffers"));
+                self.deferred
+                    .get_or_insert_with(|| GltfError::unsupported("multiple buffers"));
+                Context::Other
             }
             Context::Table(name, limit) => {
                 check_limit(name, count, limit)?;
@@ -239,12 +267,16 @@ impl<'a> Scan<'a> {
                 }
             }
             Context::SceneRoots => {
-                check_limit("scene roots", count, self.node_limit)?;
+                if let Err(error) = check_limit("scene roots", count, self.node_limit) {
+                    self.deferred.get_or_insert(error);
+                }
                 self.scene_roots = self.scene_roots.max(count);
                 Context::Other
             }
             Context::Children => {
-                check_limit("node children", count, self.node_limit)?;
+                if let Err(error) = check_limit("node children", count, self.node_limit) {
+                    self.deferred.get_or_insert(error);
+                }
                 self.children = self.children.max(count);
                 Context::Other
             }

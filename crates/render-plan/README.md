@@ -320,11 +320,11 @@ Authored material factors must be finite as `f32` and in range for their fields,
   `GltfPrimitive::into_stock` uses a caller-supplied material override.
   Read the unconverted mesh and vertex streams with `mesh()`, `positions()`, `uv0()`, `uv1()`, `uv_set()` and `colors()`. Use `into_mesh()` to take the mesh without material conversion.
 - `required_extensions()` returns the file’s required extension list, including after `into_parts`.
-- An occlusion strength of zero omits the binding. A strength of one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
+- An occlusion strength that rounds to zero millionths omits the binding. A strength that rounds to one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
 - `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`. `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Lossy conversion clamps out-of-range normal scales and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
   Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
-  Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry.
+  Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
 - `nodes()` and `worlds()` return read-only slices after `into_parts`. `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.
@@ -355,7 +355,6 @@ The strict entry points return `StockConversionError` for these conditions, wher
 - The selected UV stream count differs from the mesh vertex count.
 - A transformed UV is non-finite or cannot be stored in stock micro-units.
 - A mirrored tangent cannot be stored in stock micro-units.
-- Tangent regeneration or application fails (the conversion error carries the typed loader error).
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
 - A bound occlusion texture has strength strictly between zero and one.

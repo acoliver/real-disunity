@@ -177,6 +177,7 @@ macro_rules! strict_stock_errors {
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
 Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported.
+Omitted sampler filters select stock defaults. The mask coverage comparison covers texel alpha values and excludes filtered samples.
 
 # Errors
 
@@ -199,7 +200,6 @@ Returns `StockConversionError` for these conditions, where applicable:
 - The selected UV stream count differs from the mesh vertex count.
 - A transformed UV is non-finite or cannot be stored in stock micro-units.
 - A mirrored tangent cannot be stored in stock micro-units.
-- Tangent regeneration or application fails (the conversion error carries the typed loader error).
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
 - A bound occlusion texture has strength strictly between zero and one.
@@ -207,7 +207,7 @@ Returns `StockConversionError` for these conditions, where applicable:
 - Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
-- A normal texture would use a generated tangent basis instead of authored `MikkTSpace` tangents.
+- A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
 - `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
@@ -380,6 +380,7 @@ impl GltfPrimitive {
 
     /// Converts with a caller-supplied material and reports each omitted or approximated feature and its glTF slot.
     /// Blend, incompatible UV mappings and invalid geometry remain errors.
+    /// If tangent regeneration or application fails, the conversion error carries the typed loader error.
     pub fn into_stock_with_losses(
         self,
         material: &GltfMaterial,

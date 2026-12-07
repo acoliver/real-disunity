@@ -262,6 +262,7 @@ fn assert_only_producer(
         plan,
         &[ResourceRef::new(name)],
         false,
+        false,
     )
     .unwrap();
     let declaration = plan.drawing.unwrap().declaration;

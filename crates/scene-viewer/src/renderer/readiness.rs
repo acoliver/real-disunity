@@ -197,22 +197,11 @@ impl Streaming {
             self.retired.push_back((serial, old_resident));
             self.tiers.chosen = chosen;
         } else {
-            match self.apply_in_place(context, resident, presentation, front) {
-                Ok(super::retained::UiPublication::Applied) => {}
-                Ok(super::retained::UiPublication::Deferred) => return Ok(()),
-                Err(error) => {
-                    if front.has_alpha_checkpoint()
-                        && matches!(
-                            error,
-                            ViewerError::Configuration(
-                                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-                            )
-                        )
-                    {
-                        host.reject_alpha_edit();
-                    }
-                    return Err(error);
-                }
+            if matches!(
+                self.apply_in_place(context, resident, presentation, front)?,
+                super::retained::UiPublication::Deferred
+            ) {
+                return Ok(());
             }
         }
         host.publish_front();
@@ -247,17 +236,7 @@ impl Streaming {
                 update,
             )?;
         } else {
-            let gpu = resident.scene_mut();
-            let edits_placements = super::retained::edits_placements(update);
-            if edits_placements && super::retained::introduces_mesh_alpha(gpu, update) {
-                presentation.scheduler.set_scene_mesh_alpha(context, true)?;
-            }
-            let effects = self.objects.apply_updates(gpu, [update.clone()])?;
-            if edits_placements {
-                presentation
-                    .scheduler
-                    .set_scene_mesh_alpha(context, gpu.uses_stock_mesh_alpha())?;
-            }
+            let effects = self.objects.apply_updates(resident.scene_mut(), [update.clone()])?;
             if let Some(effects) = effects {
                 super::retained::configure_effects(context, resident, presentation, &effects)?;
             }

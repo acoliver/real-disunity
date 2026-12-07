@@ -47,14 +47,9 @@ pub(crate) struct Preparation {
     pub(super) dependencies: Dependencies,
     /// The prepared bytes of an in-place resource edit, until publication uploads them.
     pub edit: Option<super::resource_edits::PreparedEdit>,
-    pub(super) before_alpha_edit: Option<super::alpha_edit::BeforeEdit>,
 }
 
 impl Preparation {
-    pub(crate) fn has_alpha_checkpoint(&self) -> bool {
-        self.before_alpha_edit.is_some()
-    }
-
     pub(crate) fn poll_scene(&self) -> Poll<Result<Option<PreparedScene>, ViewerError>> {
         let Some(receive) = &self.scene else {
             return Poll::Ready(Ok(None));
@@ -269,12 +264,10 @@ impl RetainedHost {
         };
         dependencies.validate_pages(terrain, &self.options)?;
         let accepted = self.accepted_generation();
-        let before_alpha_edit = self.before_alpha_edit(&update);
         self.apply_edit(update)?;
         if self.accepted_generation() != accepted {
             let back = self.readiness.queue.back_mut().expect("accepted update");
             back.dependencies = dependencies;
-            back.before_alpha_edit = before_alpha_edit;
         }
         Ok(())
     }
@@ -377,7 +370,6 @@ impl RetainedHost {
             ids,
             decal_ids,
             edit: None,
-            before_alpha_edit: None,
         });
         self.readiness.accepted = generation;
     }
@@ -419,7 +411,8 @@ pub(super) fn stock_pages_enabled(
 pub(super) fn resource_settings_changed(a: Option<&SceneEffects>, b: &SceneEffects) -> bool {
     use worldrunner_render_scene::draw::reflections_enabled;
     a.is_none_or(|a| {
-        a.ssao() != b.ssao()
+        a.mesh_alpha() != b.mesh_alpha()
+            || a.ssao() != b.ssao()
             || reflections_enabled(a.ssr()) != reflections_enabled(b.ssr())
             || a.water_bodies() != b.water_bodies()
             || a.atmosphere() != b.atmosphere()

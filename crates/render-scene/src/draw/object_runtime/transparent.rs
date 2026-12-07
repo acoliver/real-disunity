@@ -24,30 +24,6 @@ impl SceneGpu {
         self.blend_depth_write().is_some()
     }
 
-    /// Whether a proposed placement uses stock mesh alpha at any LOD.
-    pub fn instance_uses_stock_mesh_alpha(
-        &self,
-        object: worldrunner_render_plan::SceneObject,
-    ) -> bool {
-        let Some(mesh) = self.mesh_selection.get(object.mesh().raw() as usize) else {
-            return false;
-        };
-        self.selection_uses_stock_mesh_alpha(mesh, object.material().raw() as usize)
-    }
-
-    pub(in crate::draw) fn selection_uses_stock_mesh_alpha(
-        &self,
-        mesh: &crate::draw::visibility::MeshSelection,
-        base: usize,
-    ) -> bool {
-        mesh.material_slots.iter().any(|slots| match slots {
-            None => self.objects.blend(base).is_some(),
-            Some(slots) => slots
-                .iter()
-                .any(|slot| self.objects.blend(slot.material().raw() as usize).is_some()),
-        })
-    }
-
     pub(crate) fn prepare_blends(
         &self,
         pipelines: &ScenePipelines,

@@ -43,17 +43,8 @@ pub(super) fn publish(
     update: &RetainedUpdate,
 ) -> Result<(), ViewerError> {
     let edit = pending.as_ref().expect("prepared resource edit");
-    let gpu = resident.scene_mut();
-    let first_blend = matches!(edit, PreparedEdit::Mesh(mesh)
-        if !gpu.uses_stock_mesh_alpha() && gpu.replacement_uses_stock_mesh_alpha(mesh));
-    let admission = admit(context, presentation, edit);
-    let (edit, reservation) = if first_blend {
-        let reservation = admission?;
-        presentation.scheduler.set_scene_mesh_alpha(context, true)?;
-        (pending.take().expect("admitted resource edit"), reservation)
-    } else {
-        (pending.take().expect("prepared resource edit"), admission?)
-    };
+    let reservation = admit(context, presentation, edit)?;
+    let edit = pending.take().expect("admitted resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {
@@ -64,11 +55,7 @@ pub(super) fn publish(
             gpu.replace_texture_prepared(device, authority, pipelines, &replacement)?;
         }
         (PreparedEdit::Mesh(replacement), _) => {
-            let result = gpu.replace_mesh_prepared(device, replacement);
-            presentation
-                .scheduler
-                .set_scene_mesh_alpha(context, gpu.uses_stock_mesh_alpha())?;
-            result?;
+            gpu.replace_mesh_prepared(device, replacement)?;
         }
         (PreparedEdit::Append(_), _) => {
             return Err(ViewerError::Driver(

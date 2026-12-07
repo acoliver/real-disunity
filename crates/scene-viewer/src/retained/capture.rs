@@ -380,20 +380,6 @@ impl Captures {
         }
         Some(event)
     }
-    pub(super) fn cancel_from(&mut self, first: u64) {
-        self.waiting.retain(|&(id, generation, _)| {
-            if generation < first {
-                return true;
-            }
-            self.events.push_back(RetainedEvent::Capture {
-                id,
-                generation,
-                outcome: RetainedCaptureOutcome::Cancelled,
-            });
-            false
-        });
-    }
-
     pub(crate) fn cancel(&mut self) {
         #[cfg(all(test, feature = "test-support"))]
         self.paired_plain.clear();

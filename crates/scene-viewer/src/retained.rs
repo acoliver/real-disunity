@@ -49,7 +49,6 @@ pub use statistics::{
 };
 mod decals;
 pub use decals::DecalUpdate;
-mod alpha_edit;
 mod event_host;
 mod objects;
 pub(crate) mod resource_edits;
@@ -490,7 +489,10 @@ impl RetainedHost {
         let edited = match &update {
             RetainedUpdate::Objects(edits) => {
                 Some(self.edit_objects(edits).map_err(|(index, error)| {
-                    ViewerError::Driver(format!("object edit {index}: {error}"))
+                    match error {
+                        ViewerError::Schedule(worldrunner_render_post::FrameError::MeshAlphaNotConfigured) => error,
+                        _ => ViewerError::Driver(format!("object edit {index}: {error}")),
+                    }
                 }))
             }
             RetainedUpdate::Add { id, object } => Some(
@@ -562,9 +564,11 @@ impl RetainedHost {
             crate::validate(&scene, &self.options)?;
             Ok(scene)
         } else {
-            self.scene()
+            let scene = self.scene()
                 .with_objects_and_effects(objects.values().copied().collect(), effects)
-                .map_err(|error| ViewerError::Driver(error.to_string()))
+                .map_err(|error| ViewerError::Driver(error.to_string()))?;
+            crate::scene_content::validate_scene_mesh_alpha(&scene)?;
+            Ok(scene)
         }
     }
 
@@ -599,6 +603,10 @@ impl RetainedHost {
         }
         worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
             .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
+        crate::scene_content::validate_mesh_alpha(
+            self.scene(),
+            std::iter::once(object),
+        )?;
         Ok(())
     }
 

@@ -146,13 +146,29 @@ public static partial class DisunityHost
         catch { DisposeRoutine(routine); throw; }
     }
 
+    private static ulong _drainedCancellationRevision;
+    private static bool _moreCancellations;
+
+    private static void ResetCancellationDrain()
+    {
+        _drainedCancellationRevision = PresentationReadCache.CancellationRevision;
+        _moreCancellations = false;
+    }
+
     internal static unsafe void DrainCancelled()
     {
         while (true)
         {
+            var revision = PresentationReadCache.CancellationRevision;
+            if (!_moreCancellations && revision == _drainedCancellationRevision) return;
             ulong id;
-            ThrowIfError(NativeBindings.disunity_coroutine_cancelled(WorldHandle, &id));
-            if (id == 0) break;
+            PresentationReadInstrumentation.Record(PresentationReadKind.Cancellation);
+            var result = NativeBindings.disunity_coroutine_cancelled(WorldHandle, &id);
+            ThrowIfError(result);
+            // Publish before disposing: a finally block can cancel or drain more coroutines.
+            _moreCancellations = result.detail != 0;
+            _drainedCancellationRevision = revision;
+            if (id == 0) return;
             if (Routines.Remove(id, out var routine)) DisposeRoutine(routine);
         }
     }

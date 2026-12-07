@@ -1,3 +1,5 @@
+use crate::managed_revisions::ReadKind;
+use crate::presentation_revisions::{ACTIVITY, HIERARCHY};
 use crate::{LocalTransform, MutationId, ObjectHandle, World, WorldError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +14,10 @@ impl World {
         object: ObjectHandle,
         parent: Option<ObjectHandle>,
     ) -> Result<(), WorldError> {
+        let previous_parent = self.parent(object)?;
+        let previous_active = (previous_parent != parent)
+            .then(|| self.active_in_hierarchy(object))
+            .transpose()?;
         let previous = std::mem::replace(
             &mut self
                 .objects
@@ -21,6 +27,24 @@ impl World {
             parent,
         );
         self.relink_child(object, previous, parent);
+        if previous != parent {
+            self.note_managed_change(object, ReadKind::Parent);
+            self.note_managed_change(object, ReadKind::Flags);
+            self.note_presentation_change(HIERARCHY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Hierarchy,
+                false,
+            );
+            if previous_active != Some(self.active_in_hierarchy(object)?) {
+                self.note_presentation_change(ACTIVITY);
+                self.note_presentation_event(
+                    object,
+                    crate::presentation_revisions::PresentationKind::Activity,
+                    false,
+                );
+            }
+        }
         self.note_drawables_changed();
         self.record_change(crate::journal::Change::Parent(object));
         if parent.is_some_and(|parent| self.lifetime.objects.contains(&parent)) {
@@ -37,14 +61,26 @@ impl World {
         previous: Option<ObjectHandle>,
         parent: Option<ObjectHandle>,
     ) {
-        #[cfg(feature = "ui")]
-        self.ui_canvas_orders.clear();
+        if previous != parent {
+            for owner in previous.into_iter().chain(parent) {
+                self.note_managed_change(owner, ReadKind::Children);
+            }
+        }
         if let Some(old) = previous.and_then(|old| self.objects.get_mut(old.0)) {
             old.children.remove(&object);
         }
         if let Some(new) = parent.and_then(|new| self.objects.get_mut(new.0)) {
             new.children.insert(object);
         }
+    }
+
+    /// Signals a host-only sibling reorder without changing native child-set order.
+    pub fn notify_sibling_order(&mut self, object: ObjectHandle) -> Result<(), WorldError> {
+        if let Some(parent) = self.parent(object)? {
+            self.note_managed_change(parent, ReadKind::Children);
+        }
+        self.note_presentation_change(HIERARCHY);
+        Ok(())
     }
 
     pub fn parent(&self, object: ObjectHandle) -> Result<Option<ObjectHandle>, WorldError> {
@@ -135,11 +171,21 @@ impl World {
         active: bool,
     ) -> Result<MutationId, WorldError> {
         let nodes = self.subtree(object)?;
+        let changed = self.live_object(object)?.active != active;
         let mutation = self.reserve_mutation()?;
         self.objects
             .get_mut(object.0)
             .expect("validated object")
             .active = active;
+        if changed {
+            self.note_managed_change(object, ReadKind::Flags);
+            self.note_presentation_change(ACTIVITY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Activity,
+                false,
+            );
+        }
         self.note_drawables_changed();
         self.record_change(crate::journal::Change::Properties(object));
         self.spatial_touch(object);

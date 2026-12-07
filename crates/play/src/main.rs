@@ -17,12 +17,13 @@ use worldrunner_play::SuppliedGlobal;
 use worldrunner_play::TargetRead;
 use worldrunner_play::key_code;
 use worldrunner_play::play_game_window;
-use worldrunner_play::play_player_window;
 use worldrunner_play::play_player_windowless;
 use worldrunner_play::prepare;
 use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
+
+mod update_timings;
 
 /// The window a player opens in when `--size` is not given.
 const WINDOW_SIZE: [u32; 2] = [1920, 1080];
@@ -36,7 +37,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
-            [--report-each-frame] [--global NAME=v0,v1,v2,v3]...
+            [--report-each-frame] [--update-phase-timers] [--global NAME=v0,v1,v2,v3]...
             [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
@@ -64,8 +65,24 @@ struct Arguments {
     stand_ins: StandInLook,
     /// Whether `--report-each-frame` was given.
     report_each_frame: bool,
+    update_phase_timers: bool,
     /// The player's command line after its executable path, in the order given.
     command_line: Vec<String>,
+}
+
+impl Arguments {
+    fn player_windowed(&self) -> bool {
+        self.screens.is_empty()
+            && self.reads.is_empty()
+            && (self.size.is_some() || !self.keys.is_empty() || !self.captures.is_empty())
+    }
+
+    fn check_update_timings(&self) -> Result<(), String> {
+        if self.update_phase_timers && (self.player.is_none() || !self.player_windowed()) {
+            return Err("--update-phase-timers requires a windowed --player run".into());
+        }
+        Ok(())
+    }
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
@@ -240,6 +257,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     while let Some(arg) = args.next() {
         if arg == "--report-each-frame" {
             arguments.report_each_frame = true;
+        } else if arg == "--update-phase-timers" {
+            arguments.update_phase_timers = true;
         } else if matches!(arg.as_str(), "--move" | "--click" | "--wheel") {
             parse_pointer(&arg, &mut args, &mut arguments.pointer_events)?;
         } else if arg.starts_with("--") {
@@ -263,7 +282,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
 /// `--frames` frames of the same step, which is also how `--read-target` writes its reads, at
 /// `--size` (else the window's default). Each `--arg` is one argument of the player's command line,
 /// after its executable path.
-fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
+fn player(
+    data: &std::path::Path,
+    arguments: &Arguments,
+    origin: std::time::Instant,
+) -> Result<(), String> {
     if arguments.game.is_some() || arguments.font.is_some() || arguments.seed.is_some() {
         return Err("--player takes no game name, --font or --seed".into());
     }
@@ -288,7 +311,9 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
         report_each_frame: arguments.report_each_frame,
         read_targets: &arguments.reads,
     };
-    let prepared = prepare_player(data, scene, launch).map_err(|error| error.to_string())?;
+    let prepared = worldrunner_play::startup::measure("prepare_player", || {
+        prepare_player(data, scene, launch).map_err(|error| error.to_string())
+    })?;
     let dt = arguments
         .fixed_dt
         .unwrap_or(Duration::from_nanos(1_000_000_000 / 60));
@@ -313,8 +338,9 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
             .map_err(|error| error.to_string());
     }
     if windowed {
+        let _profile = arguments.update_phase_timers.then(update_timings::begin);
         let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
-        return play_player_window(&prepared, &window)
+        return worldrunner_play::play_player_window_from(&prepared, &window, origin)
             .map(drop)
             .map_err(|error| error.to_string());
     }
@@ -400,14 +426,15 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
     TargetRead::check_frames(&arguments.reads, arguments.frames.unwrap_or(1))
 }
 
-fn play(arguments: Arguments) -> Result<(), String> {
+fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> {
+    arguments.check_update_timings()?;
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;
     check_globals(&arguments)?;
     check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {
-        return player(&data, &arguments);
+        return player(&data, &arguments, origin);
     }
     let game = arguments.game.ok_or("name a game")?;
     let prepared = prepare(game, arguments.font.as_deref(), arguments.seed)
@@ -494,6 +521,7 @@ fn compute_census(directory: &str) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    let origin = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [command, directory] = args.as_slice()
         && command == "compute-census"
@@ -505,7 +533,7 @@ fn main() -> ExitCode {
     {
         return shader_census(directory, properties);
     }
-    match parse(std::env::args().skip(1)).and_then(play) {
+    match parse(std::env::args().skip(1)).and_then(|arguments| play(arguments, origin)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}\n{USAGE}");
@@ -669,7 +697,12 @@ mod tests {
         .expect("parses");
         // The run goes on to read the player's data, which does not exist here; the refusal of
         // `--global` is not what stops it.
-        let error = super::player(std::path::Path::new("Game_Data"), &arguments).unwrap_err();
+        let error = super::player(
+            std::path::Path::new("Game_Data"),
+            &arguments,
+            std::time::Instant::now(),
+        )
+        .unwrap_err();
         assert!(!error.contains("--global"), "{error}");
     }
 
@@ -683,7 +716,8 @@ mod tests {
             let arguments = parsed(args).expect("parses");
             let error = super::check_globals(&arguments).unwrap_err();
             assert_eq!(error, "--global applies only to --player", "{args:?}");
-            let error = super::play(parsed(args).expect("parses")).unwrap_err();
+            let error =
+                super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
             assert_eq!(error, "--global applies only to --player", "{args:?}");
         }
         let plain = parsed(&["snake", "--size", "64x64"]).expect("parses");

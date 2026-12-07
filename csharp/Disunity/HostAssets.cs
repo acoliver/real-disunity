@@ -18,6 +18,9 @@ public static partial class DisunityHost
     public static void LoadResources(string planPath, Func<string, System.Reflection.Assembly> assemblies) =>
         Resources = new ResourceDatabase(planPath, assemblies);
 
+    internal static void LoadPlayerResources(string planPath, Func<string, System.Reflection.Assembly> assemblies) =>
+        Resources = new ResourceDatabase(planPath, assemblies, startup: true);
+
     /// <summary>
     /// Builds the render pipeline assets the loaded resource plan names and sets them in
     /// <see cref="UnityEngine.Rendering.GraphicsSettings"/> and <see cref="UnityEngine.QualitySettings"/>, for a player

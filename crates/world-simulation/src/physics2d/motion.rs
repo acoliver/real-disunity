@@ -29,7 +29,7 @@ impl World {
         colliders: &[Collider],
     ) -> Result<Motions, WorldError> {
         let mut motions = Motions::new();
-        for (_, c) in self.components.iter(self.identity) {
+        for (_, c) in self.component_store().iter(self.identity) {
             let ComponentDesc::Body2d(b) = &c.desc else {
                 continue;
             };

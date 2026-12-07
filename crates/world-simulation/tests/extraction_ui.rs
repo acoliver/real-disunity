@@ -60,7 +60,7 @@ fn glyphs(object: worldrunner_world_simulation::ObjectHandle, viewport: [u32; 2]
 fn glyph_coverage_tint_and_overlay_pixels_survive_shared_quad_conversion() {
     let (world, object) = fixture();
     let mut plan = extract_world(&world, [80, 40]).unwrap();
-    append_ui(&mut plan, glyphs(object, [80, 40])).unwrap();
+    append_ui(&mut plan, &glyphs(object, [80, 40])).unwrap();
     assert_eq!(
         &*plan.textures[&0].bytes,
         &[255, 255, 255, 0, 255, 255, 255, 128]
@@ -80,6 +80,6 @@ fn resize_rejects_stale_layout_without_mutating_the_previous_plan() {
     let (world, object) = fixture();
     let mut plan = extract_world(&world, [160, 80]).unwrap();
     let previous = plan.clone();
-    assert!(append_ui(&mut plan, glyphs(object, [80, 40])).is_err());
+    assert!(append_ui(&mut plan, &glyphs(object, [80, 40])).is_err());
     assert_eq!(plan, previous);
 }

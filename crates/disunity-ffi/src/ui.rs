@@ -390,12 +390,14 @@ pub unsafe extern "C" fn disunity_ui_rect(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
-        let r = s
+    let mut camera_bound = false;
+    let mut result = mutate(world, |s| {
+        let (r, uses_camera) = s
             .native
-            .ui_extent(UVec2::new(width, height), s.object(object)?)
+            .ui_extent_for_read(UVec2::new(width, height), s.object(object)?)
             .map_err(crate::errors::AbiError::from)?
             .ok_or("UI rectangle needs a RectTransform")?;
+        camera_bound = uses_camera;
         unsafe {
             *output = DisunityRect {
                 size_x: r.size.x,
@@ -406,7 +408,11 @@ pub unsafe extern "C" fn disunity_ui_rect(
             }
         };
         Ok(())
-    })
+    });
+    if camera_bound {
+        result.detail = 1;
+    }
+    result
 }
 
 /// Reads the draw rank of the canvas's root. Inactive canvases have rank -1.

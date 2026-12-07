@@ -2,9 +2,11 @@
 use super::ordered_globals::ValueKey;
 use super::properties::{check_name, upsert};
 use super::{
-    ComputeBufferId, GraphicsError, MaterialId, PropertyValue, ShaderId, ShaderProperties,
-    TextureRef, TextureSlot,
+    BASE_COLOR, ComputeBufferId, GraphicsError, MAIN_COLOR, MAIN_TEXTURE, MaterialId,
+    PropertyValue, ShaderId, ShaderProperties, TextureRef, TextureSlot,
 };
+#[cfg(feature = "ui")]
+use crate::ComponentDesc;
 use crate::{World, WorldError};
 
 /// Most keywords, or disabled passes, that a material or the global state holds.
@@ -98,6 +100,17 @@ fn switch_name(list: &mut Vec<String>, name: &str, present: bool) -> Result<(), 
     Ok(())
 }
 
+// Keep both colour inputs: a renderer block can override one name while still reading the other.
+fn mesh_inputs(properties: &ShaderProperties) -> ([Option<[u32; 4]>; 2], Option<u64>) {
+    let colors = [MAIN_COLOR, BASE_COLOR]
+        .map(|name| properties.vector(name).map(|color| color.map(f32::to_bits)));
+    let asset = match properties.texture(MAIN_TEXTURE).map(|slot| slot.texture) {
+        Some(TextureRef::Asset(id)) => Some(id),
+        _ => None,
+    };
+    (colors, asset)
+}
+
 impl World {
     /// Creates a material of a live shader with the render queue left to the shader, no keywords
     /// and no values.
@@ -112,7 +125,11 @@ impl World {
             buffers: Vec::new(),
             generation: 1,
         };
-        Ok(MaterialId(self.graphics.materials.insert(material)?))
+        let id = MaterialId(self.graphics.materials.insert(material)?);
+        self.graphics.material_membership += 1;
+        self.note_ui_material_change(id);
+        self.note_mesh_material_change();
+        Ok(id)
     }
 
     /// Applies one change to a material and raises its generation. A rejected change leaves the
@@ -125,6 +142,7 @@ impl World {
             .materials
             .get_mut(id.0)
             .ok_or(GraphicsError::StaleMaterial)?;
+        let before = mesh_inputs(&material.properties);
         match edit {
             MaterialEdit::Shader(shader) => material.shader = shader,
             MaterialEdit::RenderQueue(queue) => material.render_queue = queue,
@@ -148,6 +166,11 @@ impl World {
             }
         }
         material.generation += 1;
+        let mesh_changed = mesh_inputs(&material.properties) != before;
+        self.note_ui_material_change(id);
+        if mesh_changed {
+            self.note_mesh_material_change();
+        }
         Ok(())
     }
 
@@ -225,8 +248,62 @@ impl World {
             .remove(id.0)
             .map(drop)
             .ok_or(WorldError::Graphics(GraphicsError::StaleMaterial))?;
+        self.graphics.material_membership += 1;
         self.clear_active_pass_of(id);
+        self.note_ui_material_change(id);
+        self.note_mesh_material_change();
         Ok(())
+    }
+
+    pub(crate) fn mesh_material_epoch(&self) -> u64 {
+        self.graphics.mesh_material_epoch
+    }
+
+    fn note_mesh_material_change(&mut self) {
+        self.graphics.mesh_material_epoch = self
+            .graphics
+            .mesh_material_epoch
+            .checked_add(1)
+            .expect("mesh material epoch overflow");
+    }
+
+    pub(crate) fn note_ui_shader_change(&mut self, shader: ShaderId) {
+        let materials = self
+            .graphics
+            .materials
+            .iter()
+            .filter_map(|(id, material)| (material.shader == shader).then_some(MaterialId(id)))
+            .collect::<Vec<_>>();
+        for material in materials {
+            self.note_ui_material_change(material);
+        }
+    }
+
+    fn note_ui_material_change(&mut self, id: MaterialId) {
+        #[cfg(feature = "ui")]
+        {
+            let owners = self
+                .component_store()
+                .iter(self.identity)
+                .filter_map(|(_, component)| {
+                    matches!(
+                        &component.desc,
+                        ComponentDesc::CanvasRenderer(renderer)
+                            if renderer.world_material == Some(id)
+                    )
+                    .then_some(component.object)
+                })
+                .collect::<Vec<_>>();
+            for owner in owners {
+                self.note_presentation_event(
+                    owner,
+                    crate::presentation_revisions::PresentationKind::Render,
+                    false,
+                );
+            }
+        }
+        #[cfg(not(feature = "ui"))]
+        let _ = id;
     }
 
     pub fn material(&self, id: MaterialId) -> Result<&WorldMaterial, WorldError> {

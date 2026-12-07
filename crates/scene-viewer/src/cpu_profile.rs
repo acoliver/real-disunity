@@ -15,6 +15,25 @@ struct Records {
     rows: Vec<CpuSpan>,
     frame: u64,
     dropped: u64,
+    covered: Duration,
+    updates: Option<Updates>,
+}
+
+struct Updates {
+    emit: Box<dyn FnMut(UpdateSpans<'_>)>,
+    start: Option<Instant>,
+    previous: Option<Instant>,
+    gap: Option<Duration>,
+}
+
+/// Measurements between successive submissions, beginning at window-loop startup.
+pub struct UpdateSpans<'a> {
+    pub frame: u64,
+    pub elapsed: Duration,
+    pub total: Duration,
+    pub gap: Duration,
+    pub rows: &'a [CpuSpan],
+    pub dropped: u64,
 }
 
 /// One CPU wall measurement. Nested spans overlap and must not be summed.
@@ -26,6 +45,8 @@ pub struct CpuSpan {
     pub stage: &'static str,
     /// Monotonic CPU wall duration, including waits inside the boundary.
     pub duration: Duration,
+    /// Wall duration excluding nested spans on this thread.
+    pub exclusive: Duration,
     /// Optional counts or actual adapter identity.
     pub detail: Option<String>,
 }
@@ -44,9 +65,80 @@ impl CpuProfile {
                 rows: Vec::new(),
                 frame: 0,
                 dropped: 0,
+                covered: Duration::ZERO,
+                updates: None,
             });
             Some(Self(PhantomData))
         })
+    }
+
+    /// Stream each completed update to `emit`. Its rows are reused on the next update.
+    pub fn begin_updates(emit: impl FnMut(UpdateSpans<'_>) + 'static) -> Option<Self> {
+        let profile = Self::begin()?;
+        ACTIVE.with_borrow_mut(|active| {
+            active.as_mut().expect("owned CPU recorder").updates = Some(Updates {
+                emit: Box::new(emit),
+                start: None,
+                previous: None,
+                gap: None,
+            });
+        });
+        Some(profile)
+    }
+
+    /// Establish the time origin just before entering the window loop.
+    pub fn start_updates() {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active.as_mut()
+                && let Some(updates) = &mut records.updates
+            {
+                let now = Instant::now();
+                updates.start = Some(now);
+                updates.previous = Some(now);
+                records.clear_rows();
+            }
+        });
+    }
+
+    /// Mark the start of a game update, excluding redraws that hold the game for capture.
+    pub fn start_update(frame: u64) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active.as_mut()
+                && let Some(updates) = &mut records.updates
+                && let Some(previous) = updates.previous
+            {
+                records.frame = frame;
+                updates.gap = Some(previous.elapsed());
+            }
+        });
+    }
+
+    /// Deliver and clear the active update after its submission.
+    pub fn complete_update() {
+        ACTIVE.with_borrow_mut(|active| {
+            let Some(records) = active.as_mut() else {
+                return;
+            };
+            let Some(updates) = &mut records.updates else {
+                return;
+            };
+            let (Some(start), Some(previous), Some(gap)) =
+                (updates.start, updates.previous, updates.gap.take())
+            else {
+                return;
+            };
+            let now = Instant::now();
+            (updates.emit)(UpdateSpans {
+                frame: records.frame,
+                elapsed: now - start,
+                total: now - previous,
+                gap,
+                rows: &records.rows,
+                dropped: records.dropped,
+            });
+            updates.previous = Some(now);
+            records.clear_rows();
+        });
     }
 
     /// Correlate subsequent spans with the supplied update identity.
@@ -63,7 +155,7 @@ impl CpuProfile {
         let start = ACTIVE.with_borrow(|active| {
             active
                 .as_ref()
-                .map(|records| (Instant::now(), records.frame))
+                .map(|records| (Instant::now(), records.frame, records.covered))
         });
         Span {
             stage,
@@ -80,6 +172,7 @@ impl CpuProfile {
                     frame: records.frame,
                     stage,
                     duration: Duration::ZERO,
+                    exclusive: Duration::ZERO,
                     detail: Some(detail()),
                 });
             }
@@ -97,13 +190,17 @@ impl CpuProfile {
 
 impl Drop for CpuProfile {
     fn drop(&mut self) {
-        ACTIVE.with_borrow_mut(|active| {
-            active.take();
-        });
+        drop(ACTIVE.with_borrow_mut(Option::take));
     }
 }
 
 impl Records {
+    fn clear_rows(&mut self) {
+        self.rows.clear();
+        self.dropped = 0;
+        self.covered = Duration::ZERO;
+    }
+
     fn push(&mut self, row: CpuSpan) {
         if self.rows.len() < 4096 {
             self.rows.push(row);
@@ -116,20 +213,24 @@ impl Records {
 /// Records the measured boundary on drop, including error exits.
 pub struct Span {
     stage: &'static str,
-    start: Option<(Instant, u64)>,
+    start: Option<(Instant, u64, Duration)>,
     thread: PhantomData<Rc<()>>,
 }
 
 impl Drop for Span {
     fn drop(&mut self) {
-        if let Some((start, frame)) = self.start {
+        if let Some((start, frame, covered)) = self.start {
             let duration = start.elapsed();
             ACTIVE.with_borrow_mut(|active| {
                 if let Some(records) = active {
+                    let exclusive =
+                        duration.saturating_sub(records.covered.saturating_sub(covered));
+                    records.covered += exclusive;
                     records.push(CpuSpan {
                         frame,
                         stage: self.stage,
                         duration,
+                        exclusive,
                         detail: None,
                     });
                 }

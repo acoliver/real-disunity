@@ -339,6 +339,12 @@ impl ProgramRuntime {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Total wall time spent building shader modules and pipelines for this runtime.
+    #[must_use]
+    pub fn shader_build_times(&self) -> [std::time::Duration; 2] {
+        self.counters.build_times()
+    }
+
     /// The compiled module for the source of a stage, built from the parsed naga module on first
     /// use. Every entry point of the source is in it.
     ///
@@ -351,6 +357,7 @@ impl ProgramRuntime {
         if let Some(module) = self.modules.get(&stage.module_key()) {
             return Ok(module.clone());
         }
+        let started = std::time::Instant::now();
         let module = self.guarded(|| {
             self.device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -358,7 +365,7 @@ impl ProgramRuntime {
                     source: wgpu::ShaderSource::Naga(Cow::Owned(stage.naga_module().clone())),
                 })
         })?;
-        self.counters.module_built();
+        self.counters.module_built(started.elapsed());
         self.modules.insert(stage.module_key(), module.clone());
         Ok(module)
     }

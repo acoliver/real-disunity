@@ -90,6 +90,7 @@ impl SurfaceExecution {
             .submit_prepared(ready.admission, prepared)
             .map_err(|error| ViewerError::Gpu(error.to_string()))?;
         if let Some(frame) = ready.frame.surface {
+            let _span = crate::cpu_profile::CpuProfile::span("present");
             self.window().pre_present_notify();
             context.queue().present(frame);
         }
@@ -114,6 +115,7 @@ impl SurfaceExecution {
         context: &GpuContext,
         output: SurfaceOutput,
     ) -> Result<Option<ReadyFrame>, ViewerError> {
+        let _span = crate::cpu_profile::CpuProfile::span("surface_acquire");
         let _configuration = if self.presenter.has_pending_transition() {
             match context.submission().try_configuration() {
                 Ok(guard) => Some(guard),

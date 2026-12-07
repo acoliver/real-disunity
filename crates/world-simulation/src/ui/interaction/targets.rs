@@ -40,7 +40,7 @@ impl<'a> Targets<'a> {
             .rev()
             .find(|(_, _, r)| router.modals.contains(&r.object))
             .map(|(_, _, r)| r.object);
-        let clip_context = crate::ui::contribution::clip::ClipContext::new(world)?;
+        let clip_context = crate::ui::contribution::clip::ClipContext::new(world);
         let text_runs: BTreeMap<_, _> = world
             .published_components()
             .filter_map(|component| match &component.desc {

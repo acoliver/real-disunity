@@ -64,6 +64,7 @@ pub(crate) use terminal::{BuiltOperations, ProducerDiagnostic, build_terminal};
 /// What the adapter keeps between frames.
 pub struct OffscreenAdapter {
     supply: Box<dyn ShaderSupply>,
+    pub(super) shader_decode: std::time::Duration,
     settings: Settings,
     shaders: BTreeMap<WorldShaderId, (WorldShader, ShaderInfo)>,
     meshes: BTreeMap<u64, Stored>,
@@ -116,6 +117,7 @@ impl OffscreenAdapter {
     pub fn with_supply(supply: impl ShaderSupply + 'static, settings: Settings) -> Self {
         Self {
             supply: Box::new(supply),
+            shader_decode: std::time::Duration::ZERO,
             settings,
             shaders: BTreeMap::new(),
             meshes: BTreeMap::new(),
@@ -205,6 +207,7 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         inputs: AdaptInputs<'_>,
     ) -> Adapted {
+        let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("adapt");
         let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
@@ -337,7 +340,10 @@ impl OffscreenAdapter {
                 available.shaders.insert(*id, info.clone());
                 continue;
             }
-            let Some(loaded) = load_world_shader(&mut *self.supply, shader) else {
+            let start = Instant::now();
+            let loaded = load_world_shader(&mut *self.supply, shader);
+            self.shader_decode += start.elapsed();
+            let Some(loaded) = loaded else {
                 notes.count("shader:NoSource");
                 continue;
             };

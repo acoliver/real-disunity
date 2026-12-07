@@ -113,6 +113,7 @@ impl Renderer {
     /// (a scene still preparing, a page or geometry wait) and at one a capture holds, so a
     /// requested capture still sees its own generation.
     pub(crate) fn publish_retained(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
+        let _span = crate::cpu_profile::CpuProfile::span("viewer_scene");
         loop {
             let queued = host.readiness.queue.len();
             self.streaming.publish(

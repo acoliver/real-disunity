@@ -56,6 +56,10 @@ impl OffscreenHost {
         work: FrameWork<'_>,
         assets: &dyn Assets,
     ) -> Result<FlushOutcome, FlushError> {
+        let metrics = crate::update_timing::Profile::enabled().then(|| {
+            self.runtime.profile_pipeline_cache(true);
+            self.runtime.stats()
+        });
         let snapshot = work.snapshot;
         let live_before = self.runtime.live_bytes();
         let started = Instant::now();
@@ -65,7 +69,10 @@ impl OffscreenHost {
         // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
         // of them finds it held.
         let mut buffers = GpuBuffers::default();
-        let uploaded = buffers.upload_material_buffers(&mut self.runtime, snapshot);
+        let uploaded = {
+            let _span = crate::update_timing::Profile::span("material_uploads");
+            buffers.upload_material_buffers(&mut self.runtime, snapshot)
+        };
         let mut gpu = Gpu {
             state: &mut self.state,
             runtime: &mut self.runtime,
@@ -103,6 +110,19 @@ impl OffscreenHost {
             let _ = self.runtime.release_buffer(handle);
         }
         self.settle();
+        crate::update_timing::Profile::detail("sync_build_counts", || {
+            let prior = metrics.expect("recording active at drain start");
+            let now = self.runtime.stats();
+            format!(
+                "pipeline_hits={} pipelines_built={} bind_groups={}",
+                now.pipeline_hits - prior.pipeline_hits,
+                now.pipelines_built - prior.pipelines_built,
+                now.bind_groups_built - prior.bind_groups_built
+            )
+        });
+        if metrics.is_some() {
+            self.runtime.profile_pipeline_cache(false);
+        }
         self.note("flush", live_before, &adapted.report, error);
         result.map(|produced| FlushOutcome {
             writes: produced.writes,
@@ -159,6 +179,7 @@ impl OffscreenHost {
             )?;
             adapted.report.phases.submit += submitted.elapsed();
             self.note_screen_written(wrote_screen);
+            let _span = crate::update_timing::Profile::span("read_resolve");
             result.resolve(
                 self.runtime.device(),
                 &mut adapted.report,

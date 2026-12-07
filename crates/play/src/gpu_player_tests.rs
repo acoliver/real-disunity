@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "gpu_player_tests/terrain_fill.rs"]
+mod terrain_fill;
+
 use crate::gpu_device::device_requirements;
 use crate::gpu_device::{DeviceSource, PlayerStartupInputs, SharedDevice, headless};
 use crate::offscreen::Settling;

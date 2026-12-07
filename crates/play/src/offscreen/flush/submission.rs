@@ -39,13 +39,19 @@ impl OffscreenHost {
         &self,
         operations: OffscreenOperations,
     ) -> Result<wgpu::SubmissionIndex, FlushError> {
+        let admission = crate::update_timing::Profile::span("admission");
         let frame = self
             .runtime
             .authority()
             .begin(self.runtime.device())
             .map_err(ProgramError::from)?;
         let admitted = operations.admit(&frame)?;
-        let prepared = admitted.prepare_authored(frame)?;
+        drop(admission);
+        let prepared = {
+            let _span = crate::update_timing::Profile::span("encode");
+            admitted.prepare_authored(frame)?
+        };
+        let _span = crate::update_timing::Profile::span("gpu_submit");
         Ok(prepared
             .submit()
             .and_then(|submitted| submitted.index())
@@ -95,7 +101,10 @@ impl OffscreenHost {
         let submission = self.enqueue(operations)?;
         let mut writes = Vec::new();
         for (id, original, read) in pending {
-            let bytes = read.resolve(submission.clone())?;
+            let bytes = {
+                let _span = crate::update_timing::Profile::span("compute_read_resolve");
+                read.resolve(submission.clone())?
+            };
             for trace in traces.iter_mut().filter(|trace| trace.outcome == "ran") {
                 for buffer in trace
                     .buffers

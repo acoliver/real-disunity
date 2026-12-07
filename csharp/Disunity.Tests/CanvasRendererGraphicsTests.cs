@@ -37,7 +37,7 @@ internal static class CanvasRendererGraphicsTests
 
     private static CanvasRenderer NewRenderer() => DisunityHost.CreateGameObject().AddComponent<CanvasRenderer>();
 
-    private static unsafe (DisunityUiGraphicInfo Info, DisunityUiVertex[] Vertices) Read(CanvasRenderer renderer)
+    internal static unsafe (DisunityUiGraphicInfo Info, DisunityUiVertex[] Vertices) Read(CanvasRenderer renderer)
     {
         var info = new DisunityUiGraphicInfo();
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_geometry_read(DisunityHost.WorldHandle, renderer.Handle, &info, null, 0));

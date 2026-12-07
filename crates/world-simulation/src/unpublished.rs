@@ -1,24 +1,22 @@
 //! The open constructions of a world and the objects each has created.
 //!
-//! Every activity check asks whether an object is still unpublished, so the objects of all
-//! open constructions are also kept in one set; the question does not walk every batch.
+//! An object is unpublished while its generation is marked in the slot-indexed visibility table.
 
-use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 
 use crate::ObjectHandle;
 
-/// Open constructions by mutation sequence, each with the objects it created in creation
-/// order, and the set of all those objects.
+/// Open constructions by mutation sequence and the generation marked unpublished in each slot.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Unpublished {
     batches: BTreeMap<usize, Vec<ObjectHandle>>,
-    objects: FxHashSet<ObjectHandle>,
+    generations: Vec<u32>,
+    count: usize,
 }
 
 #[cfg(test)]
 std::thread_local! {
-    pub(crate) static PUBLICATION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static PUBLICATION_SLOT_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Unpublished {
@@ -35,7 +33,17 @@ impl Unpublished {
             return false;
         };
         nodes.push(object);
-        self.objects.insert(object);
+        let slot = object.0.slot as usize;
+        if self.generations.len() <= slot {
+            self.generations.resize(slot + 1, 0);
+        }
+        if self.generations[slot] == object.0.generation {
+            return true;
+        }
+        if self.generations[slot] == 0 {
+            self.count += 1;
+        }
+        self.generations[slot] = object.0.generation;
         true
     }
 
@@ -58,13 +66,15 @@ impl Unpublished {
     /// Whether an open construction created `object`.
     pub fn contains_object(&self, object: ObjectHandle) -> bool {
         #[cfg(test)]
-        PUBLICATION_PROBES.set(PUBLICATION_PROBES.get() + 1);
-        self.objects.contains(&object)
+        PUBLICATION_SLOT_PROBES.set(PUBLICATION_SLOT_PROBES.get() + 1);
+        self.generations
+            .get(object.0.slot as usize)
+            .is_some_and(|&generation| generation == object.0.generation)
     }
 
     /// Whether an owner probe can find any unpublished object, even if a batch is open.
     pub fn has_objects(&self) -> bool {
-        !self.objects.is_empty()
+        self.count != 0
     }
 
     #[cfg(test)]
@@ -74,7 +84,11 @@ impl Unpublished {
 
     fn forget(&mut self, nodes: &[ObjectHandle]) {
         for object in nodes {
-            self.objects.remove(object);
+            let slot = object.0.slot as usize;
+            if self.generations.get(slot) == Some(&object.0.generation) {
+                self.generations[slot] = 0;
+                self.count -= 1;
+            }
         }
     }
 }

@@ -528,6 +528,7 @@ impl ProgramRuntime {
             request.key()
         });
         if let Some(pipeline) = self.render_pipelines.get(&key) {
+            self.counters.pipeline_hit();
             return Ok(pipeline.clone());
         }
         let modules = self.program_modules(request.program)?;

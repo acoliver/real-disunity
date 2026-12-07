@@ -207,7 +207,8 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         inputs: AdaptInputs<'_>,
     ) -> Adapted {
-        let _span = crate::update_timing::Profile::span("adapter_mapping");
+        let _phase = crate::update_timing::Profile::span("adapter_mapping");
+        let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("adapt");
         let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();

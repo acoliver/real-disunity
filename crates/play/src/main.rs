@@ -23,6 +23,8 @@ use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
+mod update_timings;
+
 /// The window a player opens in when `--size` is not given.
 const WINDOW_SIZE: [u32; 2] = [1920, 1080];
 
@@ -66,6 +68,21 @@ struct Arguments {
     update_phase_timers: bool,
     /// The player's command line after its executable path, in the order given.
     command_line: Vec<String>,
+}
+
+impl Arguments {
+    fn player_windowed(&self) -> bool {
+        self.screens.is_empty()
+            && self.reads.is_empty()
+            && (self.size.is_some() || !self.keys.is_empty() || !self.captures.is_empty())
+    }
+
+    fn check_update_timings(&self) -> Result<(), String> {
+        if self.update_phase_timers && (self.player.is_none() || !self.player_windowed()) {
+            return Err("--update-phase-timers requires a windowed --player run".into());
+        }
+        Ok(())
+    }
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
@@ -325,6 +342,7 @@ fn player(
             .map_err(|error| error.to_string());
     }
     if windowed {
+        let _profile = arguments.update_phase_timers.then(update_timings::begin);
         let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
         return worldrunner_play::play_player_window_from(&prepared, &window, origin)
             .map(drop)
@@ -413,6 +431,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
 }
 
 fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> {
+    arguments.check_update_timings()?;
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;

@@ -17,7 +17,8 @@ pub(crate) struct Session {
     pub native: World,
     pub presentation:
         Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
-    pub ui_presentation: Option<worldrunner_world_simulation::ui::presentation::UiPresentation>,
+    pub ui_presentation:
+        Option<std::sync::Arc<worldrunner_world_simulation::ui::presentation::UiPresentation>>,
     pub physics_materials:
         BTreeMap<u64, worldrunner_world_simulation::physics2d::PhysicsMaterialHandle>,
     pub fonts: worldrunner_world_simulation::ui::FontBook,

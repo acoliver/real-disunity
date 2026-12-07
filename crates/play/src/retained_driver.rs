@@ -15,6 +15,7 @@ mod capture_offer;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/display_capture.rs"]
 pub(crate) mod display_capture;
+#[path = "retained_driver/step.rs"]
 mod step;
 #[cfg(feature = "test-support")]
 pub use display_capture::{
@@ -51,6 +52,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_program::unity::offscreen::producer::{CheckedProducer, ProducerRefusal};
 use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::PendingImage};
 use worldrunner_render_scene::CameraPose;
+use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
     PresentationBudgetPolicy, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
@@ -203,6 +205,7 @@ pub fn play_player_window_from(
         )
     })?;
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    CpuProfile::start_updates();
     driver.launch_start = Some(origin);
     let ran = viewer
         .run(start, &mut driver)
@@ -782,6 +785,7 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
+        let _span = CpuProfile::span("offscreen_offer");
         self.check_refusal(frame)?;
         let offer = self.screen_offer(frame);
         self.check_refusal(frame)?;
@@ -957,6 +961,12 @@ impl RetainedDriver for PlayerRetainedDriver {
         viewer: &mut RetainedEventHost<'_>,
         event: &RetainedEvent,
     ) -> Result<(), String> {
+        if matches!(
+            event,
+            RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
+        ) {
+            CpuProfile::complete_update();
+        }
         if let RetainedEvent::Input(input) = event {
             self.navigation.accept(input, self.size);
         }

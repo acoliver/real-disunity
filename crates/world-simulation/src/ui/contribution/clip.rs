@@ -1,9 +1,10 @@
 use crate::ui::{RectLayout, UiLayout};
-use crate::{ComponentDesc, ObjectHandle, World, WorldError};
+use crate::{ComponentDesc, ObjectHandle, World};
 use glam::Vec2;
 use std::collections::BTreeMap;
 
 /// The first renderer clip, including an explicit no-clip value, for each object.
+#[derive(Clone)]
 pub(in crate::ui) struct CanvasClips(BTreeMap<ObjectHandle, Option<[f32; 4]>>);
 
 impl CanvasClips {
@@ -25,17 +26,28 @@ impl CanvasClips {
 }
 
 /// Shared clip lookup and root-canvas map for one UI extraction.
+#[derive(Clone)]
 pub(in crate::ui) struct ClipContext {
     clips: CanvasClips,
     roots: BTreeMap<ObjectHandle, ObjectHandle>,
 }
 
 impl ClipContext {
-    pub(in crate::ui) fn new(world: &World) -> Result<Self, WorldError> {
-        Ok(Self {
+    pub(in crate::ui) fn new(world: &World) -> Self {
+        Self {
             clips: CanvasClips::from_components(world.published_components()),
-            roots: super::super::graphics::root_canvases(world)?,
-        })
+            roots: super::super::graphics::root_canvases(world),
+        }
+    }
+
+    pub(in crate::ui) fn from_parts<'a>(
+        components: impl Iterator<Item = &'a crate::ComponentSnapshot>,
+        roots: BTreeMap<ObjectHandle, ObjectHandle>,
+    ) -> Self {
+        Self {
+            clips: CanvasClips::from_components(components),
+            roots,
+        }
     }
 
     /// Root canvas of each canvas, built once for the extraction.
@@ -50,13 +62,25 @@ pub(in crate::ui) fn screen_clip(
     rect: &RectLayout,
     context: &ClipContext,
 ) -> [u32; 4] {
-    let viewport = layout.viewport.as_vec2();
+    screen_clip_with(layout.viewport, rect, context, |object| layout.rect(object))
+}
+
+pub(in crate::ui) fn screen_clip_with<'a>(
+    viewport: glam::UVec2,
+    rect: &RectLayout,
+    context: &ClipContext,
+    lookup: impl FnOnce(ObjectHandle) -> Option<&'a RectLayout>,
+) -> [u32; 4] {
+    let viewport = viewport.as_vec2();
     let mut low = Vec2::ZERO;
     let mut high = viewport;
     let clip = context.clips.get(rect.object);
-    if let Some([x, y, width, height]) = clip.filter(|c| c.iter().all(|v| v.is_finite())) {
-        let root = context.roots[&rect.canvas];
-        let canvas = layout.rect(root).expect("resolved canvas rectangle");
+    if let Some([x, y, width, height]) = clip.filter(|c| c.iter().all(|v| v.is_finite()))
+        && let Some(canvas) = context
+            .roots
+            .get(&rect.canvas)
+            .and_then(|&root| lookup(root))
+    {
         let min = canvas.drawn_point(glam::Vec3::new(x, y, 0.)).truncate();
         let max = canvas
             .drawn_point(glam::Vec3::new(x + width, y + height, 0.))

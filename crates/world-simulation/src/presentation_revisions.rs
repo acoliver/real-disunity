@@ -187,7 +187,7 @@ fn render_component(desc: &ComponentDesc) -> bool {
     #[cfg(feature = "ui")]
     if matches!(
         desc,
-        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_) | ComponentDesc::Text(_)
     ) {
         return true;
     }
@@ -231,7 +231,7 @@ fn pending_render_presence(desc: &ComponentDesc) -> u16 {
     #[cfg(feature = "ui")]
     if matches!(
         desc,
-        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_) | ComponentDesc::Text(_)
     ) {
         return 1 << PresentationKind::Render as u8;
     }
@@ -663,6 +663,29 @@ mod tests {
         assert!(matches!(
             world.changes_since(cursor, PresentationKinds::ALL),
             PresentationChanges::FullResync { .. }
+        ));
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn text_content_changes_publish_render_events() {
+        let mut world = world();
+        let object = world.create_object(ObjectDesc::default()).unwrap();
+        let mut fonts = crate::ui::FontBook::new(crate::ui::UiLimits::default()).unwrap();
+        let font = fonts.register(crate::ui_font::font()).unwrap();
+        let mut text = crate::ui::TextRun::new(font);
+        let handle = world
+            .add_component(object, ComponentDesc::Text(text.clone()))
+            .unwrap();
+        let cursor = PresentationCursor(world.next_presentation_change);
+        text.text = "updated".into();
+        world
+            .set_component(handle, ComponentDesc::Text(text))
+            .unwrap();
+        assert!(matches!(
+            world.changes_since(cursor, PresentationKinds::RENDER),
+            PresentationChanges::Changes { changes, .. }
+                if changes.iter().any(|change| change.kind == PresentationKind::Render)
         ));
     }
 }

@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut strict_failed = 0;
     let mut lossy_failed = 0;
     let mut loss_counts = BTreeMap::new();
+    let mut unrecognized_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut primary_counts = BTreeMap::new();
     let mut totals = Counts::default();
     for path in &paths {
@@ -78,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     asset,
                     &name.to_string(),
                     &mut loss_counts,
+                    &mut unrecognized_counts,
                     &mut primary_counts,
                 )?;
                 strict_failed += strict;
@@ -111,6 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (loss, count) in loss_counts {
         println!("lossy converted: {count} {loss}");
     }
+    for (extension, count) in unrecognized_counts {
+        println!("lossy unrecognized extension: {count} {extension}");
+    }
     if files == 0 || failed != 0 {
         return Err(format!("loaded {loaded} of {files} GLB files").into());
     }
@@ -128,6 +133,7 @@ fn report_stock(
     asset: GltfAsset,
     file: &str,
     loss_counts: &mut BTreeMap<StockLoss, usize>,
+    unrecognized_counts: &mut BTreeMap<String, usize>,
     primary_counts: &mut BTreeMap<String, usize>,
 ) -> Result<(usize, usize), Box<dyn std::error::Error>> {
     let mut strict_failed = 0;
@@ -153,6 +159,11 @@ fn report_stock(
         match primitive.into_stock_with_losses(material, parts.white_texture) {
             Ok((_, _, dropped)) => {
                 for loss in dropped {
+                    if let StockLoss::UnrecognizedExtension { index } = loss {
+                        if let Some(name) = material.extensions.unrecognized.get(index) {
+                            *unrecognized_counts.entry(name.clone()).or_insert(0) += 1;
+                        }
+                    }
                     *loss_counts.entry(loss).or_insert(0) += 1;
                     losses.insert((index, loss));
                 }

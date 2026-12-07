@@ -98,10 +98,21 @@ impl Placement {
                     };
                     let (mesh, stock, dropped) =
                         primitive.into_stock_with_losses(material, asset.white_texture)?;
-                    for name in dropped {
-                        if reported.insert((index, name)) {
+                    for loss in dropped {
+                        let description = match loss {
+                            worldrunner_render_plan::gltf::StockLoss::UnrecognizedExtension {
+                                index,
+                            } => material
+                                .extensions
+                                .unrecognized
+                                .get(index)
+                                .cloned()
+                                .unwrap_or_else(|| "unrecognized extension".to_owned()),
+                            _ => loss.to_string(),
+                        };
+                        if reported.insert((index, description.clone())) {
                             eprintln!(
-                                "material {:?} (index {index:?}): stock viewer omits {name}",
+                                "material {:?} (index {index:?}): stock viewer omits {description}",
                                 material.name
                             );
                         }

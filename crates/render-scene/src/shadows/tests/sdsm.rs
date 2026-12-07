@@ -319,6 +319,7 @@ fn adopted_stock_fit(
         first.unwrap()
     } else {
         assert!(first.is_none());
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {

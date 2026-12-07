@@ -514,6 +514,7 @@ impl Rig {
         staging
             .slice(..)
             .map_async(wgpu::MapMode::Read, |mapped| mapped.unwrap());
+        self.context.submission().wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

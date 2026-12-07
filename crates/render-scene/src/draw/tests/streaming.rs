@@ -70,6 +70,7 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     base.set_frame(context.submission(), frame);
     let default = target.render(&context, &mut base, &pipelines).unwrap();
     assert_eq!(streamed, default);
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -122,6 +123,7 @@ fn streaming_admits_contact_pages_and_capture_publications() {
         )
         .unwrap();
     assert!(crate::draw::PreparedScene::new(&contacted).is_ok());
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -374,6 +376,7 @@ fn target(context: &GpuContext) -> OffscreenTarget {
 }
 
 fn wait(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

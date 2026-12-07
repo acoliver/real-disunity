@@ -108,6 +108,7 @@ fn gpu_metadata_coverage_clear_resolve_and_cancellation_at_1x_and_4x() {
             .index()
             .unwrap();
         encode_clear(&context, target, resolve, 0.75).cancel();
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

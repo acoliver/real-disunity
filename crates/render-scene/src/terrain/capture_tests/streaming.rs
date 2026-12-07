@@ -26,6 +26,7 @@ pub(in crate::terrain) fn settle(
         gpu.prepare_terrain_geometry(device, encoder, frame, [SIZE; 2])
             .unwrap();
         transaction.finish().submit().unwrap().index().unwrap();
+        authority.wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

@@ -111,6 +111,7 @@ impl Frame {
     /// Waits for every submission and capture to finish, so the next frame is admitted.
     fn settle(&self) {
         let device = self.context.device();
+        self.context.submission().wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

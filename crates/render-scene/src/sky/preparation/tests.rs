@@ -182,6 +182,7 @@ fn cancellation_does_not_publish_environment_resources() {
     prepared.submit().unwrap().index().unwrap();
     let maps = maps.unwrap();
     assert!(maps.views().is_ok());
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -296,6 +297,7 @@ fn read_texture(
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = send.send(result);
         });
+    authority.wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -476,6 +478,7 @@ fn selected_environment_conventions_match_reference_integrals() {
                 .index()
                 .unwrap();
             let maps = maps.unwrap();
+            context.submission().wait_submitted().unwrap();
             context
                 .device()
                 .poll(wgpu::PollType::Wait {

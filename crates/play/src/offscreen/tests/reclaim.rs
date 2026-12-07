@@ -131,6 +131,7 @@ impl Room {
             .build(&mut self.runtime, &self.device.2, &adapted.frame)
             .map(drop)
             .map_err(|refusal| refusal.error);
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()
@@ -195,6 +196,7 @@ impl Room {
 
     /// Waits until the GPU has finished every submission, as the viewer's later frames find it.
     fn finish_gpu(&mut self) {
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()

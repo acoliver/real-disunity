@@ -102,6 +102,7 @@ fn device_loss_callback_still_rejects_submissions() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     context.device().destroy();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

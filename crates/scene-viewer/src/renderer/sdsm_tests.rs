@@ -276,6 +276,7 @@ fn render_frame(
             )
             .unwrap()
     );
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

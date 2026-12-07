@@ -460,6 +460,7 @@ fn run(replaces: StockReplacement) -> Outcome {
             )
             .expect("the frame renders without refusal")
             .expect("the capture fitted");
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {

@@ -478,6 +478,7 @@ fn an_immediate_draws_bytes_stay_counted_through_its_frame_after_the_runtime_is_
 
     frame.submit().unwrap().index().unwrap();
     assert_eq!(renderer.held(), ARENA, "submitted, not yet completed");
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -528,6 +529,7 @@ fn the_target_of_an_immediate_draw_stays_counted_through_its_frame_after_the_run
     );
 
     frame.submit().unwrap().index().unwrap();
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -630,6 +632,7 @@ fn record_write(gpu: &Gpu, runtime: &mut ProgramRuntime) -> Recorded {
 }
 
 fn completes(gpu: &Gpu) {
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();

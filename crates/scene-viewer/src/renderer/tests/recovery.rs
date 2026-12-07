@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn assert_production_recovery(renderer: &mut Renderer) {
     let device = renderer.context.device().clone();
+    renderer.context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

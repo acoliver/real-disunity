@@ -520,6 +520,7 @@ fn read_f32(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     staging
         .slice(..)
         .map_async(wgpu::MapMode::Read, |mapped| mapped.unwrap());
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

@@ -133,6 +133,7 @@ fn ordinary_shadowed_frame_refines_multilevel_terrain_once_per_frame() {
     });
     assert_eq!(first.len(), 1);
     assert_one_selection(&first, 4);
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -170,6 +171,7 @@ fn streamed_shadow_depth_matches_forward_surface_and_default_shadow() {
     );
     let baseline = capture_scene(&context, &streamed, &view()).unwrap();
     assert_shadow(&actual, &baseline, Vec3::new(-0.9, 0.0, 0.0));
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -300,6 +302,7 @@ fn depth_bytes(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
 }
 
 fn wait(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

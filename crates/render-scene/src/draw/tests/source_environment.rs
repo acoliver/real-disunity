@@ -204,6 +204,7 @@ fn map_read(context: &crate::device::GpuContext, buffer: &wgpu::Buffer, side: u3
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = send.send(result);
         });
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

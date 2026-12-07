@@ -600,6 +600,7 @@ fn stages_that_source_one_binding_from_different_semantics_conflict_by_name() {
 
 /// Waits until the device has finished everything submitted.
 fn completes(gpu: &Gpu) {
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();

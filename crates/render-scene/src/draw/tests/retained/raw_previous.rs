@@ -547,6 +547,7 @@ fn raw_colour_requires_its_history_key_in_the_capture_write_contract() {
     let serial = fixture.authority.submitted_serial();
     let timeout = std::time::Duration::from_secs(30);
     let deadline = std::time::Instant::now() + timeout;
+    fixture.context.submission().wait_submitted().unwrap();
     fixture
         .context
         .device()

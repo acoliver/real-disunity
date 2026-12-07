@@ -317,6 +317,7 @@ fn scene_policy_installs_layered_pages_and_enforces_allocation_budget() {
         gpu.prepare_terrain_pages(context.device(), &mut transaction, &frame, [TARGET; 2])
             .unwrap();
         transaction.finish().submit().unwrap().index().unwrap();
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

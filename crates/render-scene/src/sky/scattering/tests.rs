@@ -329,6 +329,7 @@ fn read_lookup(lookup: &Lookup) -> Vec<u8> {
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
+    context.submission().wait_submitted().unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receiver.recv().unwrap().unwrap();
     let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();

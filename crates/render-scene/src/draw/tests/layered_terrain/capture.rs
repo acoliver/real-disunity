@@ -27,6 +27,7 @@ fn layered_production_capture_bakes_cold_and_invalidated_pages() {
         },
     )
     .unwrap();
+    context.submission().wait_submitted().unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     for invalidated in [false, true] {
         if invalidated {

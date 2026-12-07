@@ -515,6 +515,7 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
             .unwrap();
         encoder.finish().submit().unwrap().index().unwrap();
     }
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

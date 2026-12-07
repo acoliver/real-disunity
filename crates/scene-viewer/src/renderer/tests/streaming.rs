@@ -63,6 +63,7 @@ pub(super) fn streaming_present(event_loop: &EventLoop<()>, window: &Arc<Window>
     // running, so whether it is still held here depends on how fast the GPU finished. Once
     // that work completes, collection releases it.
     assert!(renderer.streaming.retired.len() <= 1);
+    renderer.context.submission().wait_submitted().unwrap();
     renderer
         .context
         .device()

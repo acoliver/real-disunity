@@ -568,6 +568,7 @@ fn frame_targets_count_as_render_targets_through_a_resize_until_the_renderer_dro
     assert!(small <= renderer.resident_bytes(&limits).unwrap());
     settings.frame.size = [128, 64];
     renderer.reconfigure(&context, settings).unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

@@ -44,6 +44,7 @@ fn gpu_sdsm_capture_interval_matches_cascade_construction() {
         SceneShadowCascades::new(vec![1_000, 2_000, 3_000], 100_000).unwrap(),
     );
     let renderer = shadowed(&context, &source, settings()).unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -131,6 +132,7 @@ fn gpu_sdsm_interactive_reuses_cold_and_invalidated_pages() {
             let serial = context.submission().submitted_serial();
             render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
             assert!(context.submission().submitted_serial() > serial);
+            context.submission().wait_submitted().unwrap();
             context
                 .device()
                 .poll(wgpu::PollType::wait_indefinitely())

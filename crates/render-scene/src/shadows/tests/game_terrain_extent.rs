@@ -54,6 +54,7 @@ fn render_prefix_then_suffix(
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
     prepared.submit()?.index()?;
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

@@ -394,6 +394,7 @@ fn gpu_full_pyramid_runs_in_the_existing_frame_schedule() {
         )
         .unwrap();
     encoder.finish().submit().unwrap().index().unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

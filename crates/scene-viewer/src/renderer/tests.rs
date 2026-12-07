@@ -34,6 +34,7 @@ fn device_error_observer_reports_loss_to_the_host_and_submission_authority() {
     let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
     let errors = super::device_errors(context.device(), context.submission());
     context.device().destroy();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

@@ -130,6 +130,7 @@ fn a_submitted_frame_holds_the_quads_until_the_gpu_has_completed_it() {
     staged.gpu.clear_dynamic();
     frame.finish().submit().unwrap().index().unwrap();
     assert!(alive(&probes), "submitted and not yet observed complete");
+    staged.context.submission().wait_submitted().unwrap();
     staged
         .context
         .device()

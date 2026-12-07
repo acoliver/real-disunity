@@ -137,6 +137,7 @@ impl Room {
             &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()

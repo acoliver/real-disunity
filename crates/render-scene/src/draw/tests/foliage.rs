@@ -568,6 +568,7 @@ fn foliage_resources_retire_after_scene_drop() {
         let [source, ..] = geometry_sources();
         let _ = pass_depth(&context, &gpu, &pipelines, &source, "fs_masked", true);
         drop(gpu);
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

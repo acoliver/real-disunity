@@ -209,6 +209,7 @@ fn read_ids(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     slice.map_async(wgpu::MapMode::Read, |result| {
         result.expect("the readback buffer maps");
     });
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

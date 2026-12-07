@@ -307,6 +307,7 @@ fn encoded_bytes_reach_the_gpu_unchanged() {
     slice.map_async(wgpu::MapMode::Read, |result| {
         result.expect("the readback buffer maps");
     });
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

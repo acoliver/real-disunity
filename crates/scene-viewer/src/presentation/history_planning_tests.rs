@@ -87,6 +87,7 @@ fn fresh_peak(context: &GpuContext, options: &crate::ViewerOptions, next: Viewpo
 }
 
 fn collect(context: &GpuContext, presentation: &mut Presentation) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

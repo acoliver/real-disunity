@@ -118,6 +118,7 @@ fn multiple_heights_order_independently_of_body_order_at_every_supported_sample_
             );
             renderer.resize(context.device(), [16, 16]).unwrap();
             assert_eq!(renderer.water.as_ref().unwrap().settings.len(), 2);
+            context.submission().wait_submitted().unwrap();
             context
                 .device()
                 .poll(wgpu::PollType::wait_indefinitely())

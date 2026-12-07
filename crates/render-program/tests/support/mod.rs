@@ -177,13 +177,13 @@ impl Gpu {
             },
             texture.size(),
         );
-        let index = frame.finish().submit().unwrap();
+        let index = frame.finish().submit().unwrap().index().unwrap();
         staging
             .slice(..)
             .map_async(wgpu::MapMode::Read, |result| result.unwrap());
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(index.index().unwrap()),
+                submission_index: Some(index),
                 timeout: None,
             })
             .unwrap();

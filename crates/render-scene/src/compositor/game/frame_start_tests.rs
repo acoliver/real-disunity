@@ -78,6 +78,7 @@ impl Rig {
 
     /// Waits for the submitted work, which a following capture needs.
     fn settle(&self) {
+        self.context.submission().wait_submitted().unwrap();
         self.context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

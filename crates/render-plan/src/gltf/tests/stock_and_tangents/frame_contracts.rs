@@ -137,12 +137,21 @@ fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
     // Every duplicated stream carries a distinct value per source vertex,
     // so the split copies the right corner's position, both UV sets and
     // colour instead of an arbitrary one.
+    let expected_colors = [
+        [1, 2, 3, 4],
+        [7, 8, 9, 10],
+        [11, 12, 13, 14],
+        [15, 16, 17, 18],
+    ];
     let bytes = edit_glb(
         &textured(&json!({"normalTexture":{"index":0}})),
         |_, bin| {
             // Fold the second triangle's first UV corner onto the first
             // triangle's, mirroring the w lane so the frames split.
             bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+            for (dst, rgba) in bin[128..144].chunks_exact_mut(4).zip(expected_colors) {
+                dst.copy_from_slice(&rgba);
+            }
         },
     );
     let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
@@ -153,9 +162,19 @@ fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
     // The seam vertex appears in both triangles with opposite handedness.
     let seam = [idx[0], idx[3]];
     assert_ne!(seam[0], seam[1]);
-    for &i in &seam {
-        let frame = lod.vertices()[i].tangent_micro.unwrap();
-        assert!(frame[2].abs() <= 1_000_000);
+    for (triangle, expected) in [[1_000_000, 0, 0, 1_000_000], [0, 1_000_000, 0, -1_000_000]]
+        .into_iter()
+        .enumerate()
+    {
+        for &i in &idx[triangle * 3..triangle * 3 + 3] {
+            assert_eq!(lod.vertices()[i].tangent_micro, Some(expected));
+        }
+    }
+    for (&i, source) in idx.iter().zip([0, 1, 2, 0, 2, 3]) {
+        assert_eq!(
+            p.colors().unwrap()[i].map(f32::to_bits),
+            expected_colors[source].map(|c| (f32::from(c) * 255.0_f32.recip()).to_bits())
+        );
     }
     assert_ne!(
         lod.vertices()[seam[0]].tangent_micro.unwrap()[3],

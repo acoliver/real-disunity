@@ -31,7 +31,7 @@ pub(in crate::draw) fn caster_placement(
     let shape = if caster_materials(mesh, key.2).all(eligible) {
         BatchShape::new(mesh, instances, key.2)
     } else {
-        let mut materials: Vec<_> = caster_materials(mesh, key.2)
+        let materials: Vec<_> = caster_materials(mesh, key.2)
             .filter(|&material| eligible(material))
             .collect();
         if materials.is_empty() {

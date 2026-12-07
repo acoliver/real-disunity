@@ -114,8 +114,8 @@ fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 
     let depth = renderer.post_water_depth().unwrap();
     let final_depth = depth_at_center(context, depth.texture());
     assert_eq!(
-        depth_at_center(context, &renderer.taa_depth_history()),
-        final_depth,
+        depth_at_center(context, &renderer.taa_depth_history()).to_bits(),
+        final_depth.to_bits(),
         "native TAA history must contain final depth (depth_write={depth_write})"
     );
     (

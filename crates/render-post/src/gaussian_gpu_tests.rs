@@ -394,7 +394,7 @@ fn gpu_gaussian_multilevel_fold_preserves_native_intermediate_overflow() {
         } else {
             assert!((red - 42_752.0).abs() <= 32.0, "{red}");
         }
-        assert_eq!(half(&pixel[2..4]), 20_000.0);
-        assert_eq!(half(&pixel[4..6]), 0.0);
+        assert_eq!(half(&pixel[2..4]).to_bits(), 20_000.0_f64.to_bits());
+        assert_eq!(half(&pixel[4..6]).to_bits(), 0.0_f64.to_bits());
     }
 }

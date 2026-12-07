@@ -219,7 +219,8 @@ Editing a component advances it only when what the component contributes to draw
 
 `GraphicsSnapshot::take` lists the renderers the sets name, each once, and gives each camera render and each cull its set as indices into `renderers` (`renderer_sets`, `record_sets`, `record_renderers`).
 The world retains derived snapshot sections between takes and invalidates them from presentation changes, captured handles and graphics resource generations.
-Named cameras depend on their own and their ancestors' changes.
+The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
+Render-only camera settings refresh the snapshot without invalidating rectangle layout.
 When a captured renderer list and its structure stay the same, placement changes refresh only the views that depend on the changed objects.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
 A take still drains work, record indices and retired textures; the returned snapshot owns its data.

@@ -17,12 +17,19 @@ fn validate_entry(name: &str, index: usize, item: &Value) -> Result<(), GltfErro
     match name {
         "accessors" => {
             numeric(item, "componentType", &[5120, 5121, 5122, 5123, 5125, 5126])?;
+            within_u32(item, "byteOffset", "accessor", index)?;
+            within_u32(item, "count", "accessor", index)?;
             if let Some(sparse) = child(item, "sparse")? {
                 child(sparse, "indices")?;
                 child(sparse, "values")?;
             }
         }
-        "bufferViews" => numeric(item, "target", &[34962, 34963])?,
+        "buffers" => within_u32(item, "byteLength", "buffer", index)?,
+        "bufferViews" => {
+            numeric(item, "target", &[34962, 34963])?;
+            within_u32(item, "byteOffset", "buffer view", index)?;
+            within_u32(item, "byteLength", "buffer view", index)?;
+        }
         "samplers" => {
             numeric(item, "magFilter", &[9728, 9729])?;
             numeric(item, "minFilter", &[9728, 9729, 9984, 9985, 9986, 9987])?;
@@ -143,6 +150,23 @@ fn table<'a>(parent: &'a Value, name: &str) -> Result<&'a [Value], GltfError> {
         record(item, name)?;
     }
     Ok(records)
+}
+
+/// The `gltf` crate casts these 64-bit sizes to `usize`, which truncates on a
+/// 32-bit target. A GLB cannot be longer than `u32::MAX`, so any larger
+/// declaration is malformed and is rejected before that cast can run.
+fn within_u32(record: &Value, field: &str, name: &str, index: usize) -> Result<(), GltfError> {
+    if let Some(size) = record
+        .get(field)
+        .filter(|value| !value.is_null())
+        .and_then(Value::as_u64)
+        .filter(|size| *size > u32::MAX as u64)
+    {
+        return Err(GltfError::Invalid(format!(
+            "{name} {index} {field} {size} exceeds u32::MAX"
+        )));
+    }
+    Ok(())
 }
 
 fn numeric(record: &Value, field: &str, valid: &[u64]) -> Result<(), GltfError> {

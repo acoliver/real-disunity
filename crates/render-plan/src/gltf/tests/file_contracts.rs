@@ -297,6 +297,28 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
             .push(json!({"uri":"another.png"}));
     });
     assert_unsupported(load_glb(&bytes, GltfOptions::default()), "URI images");
+    // Every unsupported kind, paired with the damaged PNG, still reports the
+    // unsupported feature rather than the image error.
+    for (field, value, feature) in [
+        ("skins", json!([{"joints":[0]}]), "skins"),
+        ("animations", json!([{"channels":[],"samplers":[]}]), "animations"),
+        ("extensionsUsed", json!(["KHR_draco_mesh_compression"]), "KHR_draco_mesh_compression"),
+        ("extensionsUsed", json!(["EXT_meshopt_compression"]), "EXT_meshopt_compression"),
+        ("extensionsUsed", json!(["KHR_texture_basisu"]), "KHR_texture_basisu"),
+    ] {
+        let bytes = edit_glb(&source, |doc, _| doc[field] = value.clone());
+        assert_unsupported(load_glb(&bytes, GltfOptions::default()), feature);
+    }
+    let sparse = edit_glb(&source, |doc, _| {
+        doc["accessors"][0]["sparse"] = json!({
+            "count": 1,
+            "indices": {"bufferView": 0, "componentType": 5123},
+            "values": {"bufferView": 0}
+        });
+    });
+    assert_unsupported(load_glb(&sparse, GltfOptions::default()), "sparse accessors");
+    let webp = edit_glb(&source, |doc, _| doc["images"][0]["mimeType"] = json!("image/webp"));
+    assert_unsupported(load_glb(&webp, GltfOptions::default()), "image type image/webp");
 }
 
 #[test]
@@ -320,6 +342,13 @@ fn accepts_gltf_2_minor_versions_only_with_a_compatible_minimum() {
             assert_unsupported(result, "version");
         }
     }
+    // A version 3.0 document that is also invalid as 2.0 reports the version
+    // error, which runs before the shape checks.
+    let bytes = edit_glb(&triangle_glb(), |doc, _| {
+        doc["asset"] = json!({"version":"3.0"});
+        doc["buffers"][0]["byteLength"] = json!("not a number");
+    });
+    assert_unsupported(load_glb(&bytes, GltfOptions::default()), "version");
 }
 
 #[test]
@@ -395,6 +424,49 @@ fn null_node_transform_fields_are_absent() {
         assert_eq!(
             asset.nodes()[0].local_transform,
             glam::Mat4::from_translation(translation.into())
+        );
+    }
+}
+
+#[test]
+fn oversized_sizes_are_invalid_before_the_usize_cast() {
+    // The gltf crate casts these 64-bit sizes to usize, which truncates on a
+    // 32-bit target. A GLB cannot be longer than u32::MAX, so a declaration
+    // above it is malformed and must be rejected with the specific message.
+    const OVER: u64 = 4_294_967_297;
+    for (edit, message) in [
+        (
+            "buffer byteLength",
+            "buffer 0 byteLength 4294967297 exceeds u32::MAX",
+        ),
+        (
+            "bufferView byteOffset",
+            "buffer view 0 byteOffset 4294967297 exceeds u32::MAX",
+        ),
+        (
+            "bufferView byteLength",
+            "buffer view 0 byteLength 4294967297 exceeds u32::MAX",
+        ),
+        (
+            "accessor byteOffset",
+            "accessor 0 byteOffset 4294967297 exceeds u32::MAX",
+        ),
+        (
+            "accessor count",
+            "accessor 0 count 4294967297 exceeds u32::MAX",
+        ),
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| match edit {
+            "buffer byteLength" => doc["buffers"][0]["byteLength"] = json!(OVER),
+            "bufferView byteOffset" => doc["bufferViews"][0]["byteOffset"] = json!(OVER),
+            "bufferView byteLength" => doc["bufferViews"][0]["byteLength"] = json!(OVER),
+            "accessor byteOffset" => doc["accessors"][0]["byteOffset"] = json!(OVER),
+            _ => doc["accessors"][0]["count"] = json!(OVER),
+        });
+        let error = load_glb(&bytes, GltfOptions::default()).unwrap_err();
+        assert!(
+            matches!(error, GltfError::Invalid(ref reason) if reason.contains(message)),
+            "{edit}: {error}"
         );
     }
 }

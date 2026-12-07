@@ -157,32 +157,22 @@ impl Streaming {
         if !self.advance_preparation(context, Some(resident), presentation, front)? {
             return Ok(());
         }
-        if let Some(PreparedResident {
-            resident: mut next_resident,
-            scene,
-            transient: _reservation,
-            chosen,
-        }) = self.preparing.take()
-        {
-            next_resident.apply_shadow_policy(self.shadow_policy())?;
-            next_resident.scene_mut().finish_retained_terrain();
-            let decals = next_resident.scene_mut().decal_placements();
-            next_resident.scene_mut().set_decal_placements(
-                front
-                    .decal_ids
-                    .iter()
-                    .copied()
-                    .zip(decals.into_iter().map(|(_, decal)| decal))
-                    .collect(),
+        let shadow_policy = self.shadow_policy();
+        if let Some(pending) = self.preparing.as_mut() {
+            let next = &mut pending.resident;
+            next.apply_shadow_policy(shadow_policy)?;
+            let gpu = next.scene_mut();
+            gpu.finish_retained_terrain();
+            let decals = gpu.decal_placements();
+            gpu.set_decal_placements(
+                front.decal_ids.iter().copied()
+                    .zip(decals.into_iter().map(|(_, decal)| decal)).collect(),
             )?;
-            if let Some(effects) = scene.effects() {
-                super::retained::configure_effects(
-                    context,
-                    &mut next_resident,
-                    presentation,
-                    effects,
-                )?;
+            if let Some(effects) = pending.scene.effects() {
+                super::retained::configure_effects(context, next, presentation, effects)?;
             }
+            let PreparedResident { resident: mut next_resident, chosen, .. } =
+                self.preparing.take().expect("prepared resident");
             self.objects.handles = Some(
                 front
                     .ids

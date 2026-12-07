@@ -15,6 +15,48 @@ pub struct SceneFrameConfiguration {
     pub environment: Option<EnvironmentBindings>,
 }
 
+pub(super) enum Replacement {
+    Retain,
+    Rebind(Option<EnvironmentBindings>),
+    NewScene(SceneFrameConfiguration),
+}
+
+impl Replacement {
+    pub(super) fn keeps_scene(&self) -> bool {
+        !matches!(self, Self::NewScene(_))
+    }
+
+    pub(super) fn budget(&self) -> Option<AllocationBudgetPolicy> {
+        match self {
+            Self::NewScene(scene) => Some(scene.budget),
+            _ => None,
+        }
+    }
+
+    pub(super) fn install(
+        self,
+        device: &wgpu::Device,
+        next: &mut FrameRenderer,
+        settings: &super::RendererConfiguration,
+    ) -> Result<(), PostError> {
+        let bindings = match self {
+            Self::Retain => return Ok(()),
+            Self::Rebind(bindings) => {
+                next.clear_environment(device);
+                if let Some(ssr) = settings.ssr.filter(|ssr| ssr.enabled) {
+                    next.set_reflection_composition(crate::ssr::composition(ssr.composition));
+                }
+                bindings
+            }
+            Self::NewScene(scene) => scene.environment,
+        };
+        if let Some(bindings) = bindings {
+            bindings.install(device, next)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct EnvironmentBindings {
     pub maps: crate::sky::preparation::PreparedEnvironmentMaps,
     pub consumers: SceneEnvironmentConsumers,

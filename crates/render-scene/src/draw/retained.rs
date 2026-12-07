@@ -39,15 +39,24 @@ impl SceneGpu {
         &mut self,
         ssr: Option<worldrunner_render_plan::SceneSsr>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        if let Some(settings) = &ssr {
+        self.validate_ssr_settings(ssr.as_ref())?;
+        self.ssr = ssr;
+        Ok(())
+    }
+
+    /// Checks whether the resident pipelines can accept the proposed reflection settings.
+    pub fn validate_ssr_settings(
+        &self,
+        ssr: Option<&worldrunner_render_plan::SceneSsr>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if let Some(settings) = ssr {
             crate::ssr::validate_settings(settings)?;
         }
-        if reflections_enabled(self.ssr.as_ref()) != reflections_enabled(ssr.as_ref()) {
+        if reflections_enabled(self.ssr.as_ref()) != reflections_enabled(ssr) {
             return Err(worldrunner_render_post::FrameError::SsrSettings(
                 "enabling or disabling reflections changes pipelines; rebuild the resident",
             ));
         }
-        self.ssr = ssr;
         Ok(())
     }
 

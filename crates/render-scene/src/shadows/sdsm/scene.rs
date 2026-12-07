@@ -41,14 +41,30 @@ impl ShadowedScene {
         context: &GpuContext,
         settings: Option<&worldrunner_render_plan::SceneDepthFitting>,
     ) -> Result<(), ShadowError> {
-        if let Some(settings) = settings {
-            settings
-                .validate()
-                .map_err(|_| ShadowError::InvalidSettings)?;
-        }
-        let settings = settings.map(SdsmSettings::from);
+        let settings = authored_fitting(settings)?;
         if settings != self.depth_fitting_settings() {
             self.set_depth_fitting(context, settings)?;
+        }
+        Ok(())
+    }
+
+    /// Commits effects and depth fitting only after the host replaces its scheduler.
+    /// The callback runs once, after resident checks and before any resident change.
+    pub fn reconfigure_effects<E: From<ShadowError>>(
+        &mut self,
+        effects: &worldrunner_render_plan::SceneEffects,
+        replace_scheduler: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.validate_effects_update(effects)?;
+        let settings = authored_fitting(effects.depth_fitting())?;
+        let change = (settings != self.depth_fitting_settings())
+            .then(|| settings.map(SceneDepthFitting::new).transpose())
+            .transpose()
+            .map_err(ShadowError::from)?;
+        replace_scheduler()?;
+        self.install_effects(effects);
+        if let Some(next) = change {
+            self.depth_fitting = next;
         }
         Ok(())
     }
@@ -59,21 +75,7 @@ impl ShadowedScene {
         _context: &GpuContext,
         settings: Option<SdsmSettings>,
     ) -> Result<(), ShadowError> {
-        if let Some(settings) = settings {
-            super::AdoptionState::new(settings)?;
-            self.depth_fitting = Some(SceneDepthFitting {
-                settings,
-                metadata: None,
-                fitting: None,
-                pending: Vec::new(),
-                current: None,
-                opaque_current: None,
-                next_frame: 0,
-                last_time: None,
-            });
-        } else {
-            self.depth_fitting = None;
-        }
+        self.depth_fitting = settings.map(SceneDepthFitting::new).transpose()?;
         Ok(())
     }
 
@@ -461,7 +463,30 @@ fn receiver_union(opaque: DepthRange, blended: DepthRange) -> DepthRange {
     }
 }
 
+fn authored_fitting(
+    settings: Option<&worldrunner_render_plan::SceneDepthFitting>,
+) -> Result<Option<SdsmSettings>, ShadowError> {
+    if let Some(settings) = settings {
+        settings.validate().map_err(|_| ShadowError::InvalidSettings)?;
+    }
+    Ok(settings.map(SdsmSettings::from))
+}
+
 impl SceneDepthFitting {
+    fn new(settings: SdsmSettings) -> Result<Self, SdsmError> {
+        super::AdoptionState::new(settings)?;
+        Ok(Self {
+            settings,
+            metadata: None,
+            fitting: None,
+            pending: Vec::new(),
+            current: None,
+            opaque_current: None,
+            next_frame: 0,
+            last_time: None,
+        })
+    }
+
     fn reset_history(&mut self) {
         if let Some(fitting) = &mut self.fitting {
             fitting.invalidate();

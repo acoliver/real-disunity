@@ -109,3 +109,23 @@ fn jpeg_precision_twelve_is_malformed_for_baseline_but_unsupported_for_extended(
     jpeg[sof + 1] = 0xc1;
     assert_unsupported(load_jpeg(&jpeg), "12-bit");
 }
+
+#[test]
+fn jpeg_second_frame_header_is_unsupported_hierarchical() {
+    // A second baseline SOF after the first frame header names a second
+    // (differential or hierarchical) frame, which the pinned decoder rejects.
+    let mut jpeg = gray_jpeg_header(1, None);
+    let mut dc = [0; 18];
+    dc[8] = 1;
+    dc[17] = 8;
+    segment(&mut jpeg, 0xc4, &dc);
+    let mut ac = [0; 18];
+    ac[0] = 0x10;
+    ac[1] = 1;
+    segment(&mut jpeg, 0xc4, &ac);
+    segment(&mut jpeg, 0xda, &[1, 1, 0, 0, 63, 0]);
+    // A second baseline frame header before any scan data names a second
+    // (hierarchical) frame, which the pinned decoder rejects.
+    segment(&mut jpeg, 0xc0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+    assert_unsupported(load_jpeg(&jpeg), "Hierarchical");
+}

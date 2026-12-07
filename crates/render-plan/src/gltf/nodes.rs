@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use serde_json::Value;
 
 use super::{GltfError, GltfLimits, GltfNode, GltfScene, GltfSpace, limits::Budget};
@@ -53,7 +53,7 @@ pub(super) fn load(
     let mut nodes = budget.try_collect(
         document.nodes().len(),
         document.nodes().map(|node| {
-            let local = affine_transform(node.index(), node.transform().matrix())?;
+            let local = node_transform(node.index(), node.transform())?;
             Ok(GltfNode {
                 name: node.name().map(str::to_owned),
                 parent: None,
@@ -163,6 +163,28 @@ pub(super) fn scenes(
             })
         }),
     )
+}
+
+/// Builds one local transform. A TRS rotation may carry up to `1e-4` of
+/// length roundoff, which the shape check accepts; building the basis from the
+/// unnormalized quaternion would leave the basis vectors off unit length.
+/// The multiplication order matches the crate's own decomposed matrix,
+/// translation times rotation times scale.
+fn node_transform(index: usize, transform: gltf::scene::Transform) -> Result<Mat4, GltfError> {
+    match transform {
+        gltf::scene::Transform::Decomposed {
+            translation,
+            rotation,
+            scale,
+        } => {
+            let rotation =
+                Quat::from_xyzw(rotation[0], rotation[1], rotation[2], rotation[3]).normalize();
+            let columns = Mat4::from_rotation_translation(rotation, Vec3::from(translation))
+                * Mat4::from_scale(Vec3::from(scale));
+            affine_transform(index, columns.to_cols_array_2d())
+        }
+        gltf::scene::Transform::Matrix { matrix } => affine_transform(index, matrix),
+    }
 }
 
 fn affine_transform(index: usize, columns: [[f32; 4]; 4]) -> Result<Mat4, GltfError> {

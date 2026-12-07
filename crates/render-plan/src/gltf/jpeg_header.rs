@@ -225,11 +225,17 @@ impl ImageInput<'_> {
             if matches!(marker, 0x01 | 0xd0..=0xd8) {
                 return Err(self.error("unexpected JPEG standalone marker"));
             }
+            if matches!(marker, 0xde | 0xdf) {
+                return Err(self.unsupported("JPEG Hierarchical mode"));
+            }
             let (payload, next) = segment(rest).map_err(|reason| self.error(reason))?;
             match marker {
+                // The pinned decoder rejects a second or differential frame
+                // as Hierarchical; surface it as an unsupported feature here
+                // so the header walk reports it before decoding.
                 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
                     if frame.is_some() {
-                        return Err(self.error("multiple JPEG frames"));
+                        return Err(self.unsupported("JPEG Hierarchical frames"));
                     }
                     frame = Some(self.jpeg_frame(marker, payload)?);
                 }
@@ -247,6 +253,7 @@ impl ImageInput<'_> {
                         .scan(frame, payload)
                         .map_err(|reason| self.error(reason))?;
                 }
+                0xdc => return Err(self.unsupported("JPEG DNL height marker")),
                 0xe0 if payload.starts_with(b"AVI1\0") => scans.avi1 = true,
                 _ => {}
             }

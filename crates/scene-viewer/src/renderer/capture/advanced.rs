@@ -176,6 +176,10 @@ impl Renderer {
         else {
             return Ok(false);
         };
+        self.presentation
+            .scheduler
+            .encoding()
+            .set_world_procedural_frame(host.world_procedural.clone());
         self.apply_retained_shadow_policy(host)?;
         let readiness = self.retained_pages_ready(host, &view)?;
         let waits_pages =

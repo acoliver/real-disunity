@@ -262,3 +262,10 @@ finite sharpness in `0..=2` stops. The Gaussian support radius bound is 64 texel
 Admission failures use `UnsupportedProfile(&'static str)` or `EmptyExtent`.
 The CPU-consumer integration tests cover the contracts, and `cargo xtask policy`
 rejects GPU dependencies anywhere in this crate's transitive closure.
+
+## World-space procedural triangles
+
+- `world_procedural::WorldProceduralFrame::submit` appends a non-indexed triangle list and a material. Positions are right-handed, Z-up scene metres; convert authoring units and apply object transforms before submission.
+  Each vertex carries straight RGBA8 (sRGB for RGB, linear for alpha) and two normalized `u16` UVs. The current untextured materials do not sample UVs.
+  The list preserves submission order. Submit back to front when overlapping meshes need ordered alpha blending.
+- A frame holds at most 262,144 vertices and 4,096 draws. Empty and incomplete triangle lists, non-finite positions, and non-positive or non-finite soft fade distances are rejected without changing the list.

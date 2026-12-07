@@ -145,13 +145,14 @@ fn accepts_valid_factors_outside_the_unit_interval() {
 #[test]
 fn followup_edited_stock_factors_report_the_invalid_field() {
     use super::stock_and_tangents::{textured, with_tangents};
+
+    type Edit = fn(&mut GltfMaterial, f32);
     let source = with_tangents(
         &textured(&serde_json::json!({
             "alphaMode":"MASK", "normalTexture":{"index":0}, "emissiveFactor":[1,1,1],
         })),
         [1., 0., 0., 1.],
     );
-    type Edit = fn(&mut GltfMaterial, f32);
     let edits: [(&str, f32, Edit); 4] = [
         ("emissiveStrength", -1.0, |m, v| {
             m.extensions.emissive_strength = Some(v);

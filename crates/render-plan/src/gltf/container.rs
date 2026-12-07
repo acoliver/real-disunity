@@ -101,17 +101,3 @@ pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<Glt
     }
     load_glb(&bytes, options)
 }
-
-fn select_uv<'a, T: AsRef<[[f32; 2]]>>(
-    set: u32,
-    uv0: Option<&'a T>,
-    uv1: Option<&'a T>,
-    extra_uvs: &'a BTreeMap<u32, T>,
-) -> Option<&'a [[f32; 2]]> {
-    match set {
-        0 => uv0,
-        1 => uv1,
-        n => extra_uvs.get(&n),
-    }
-    .map(AsRef::as_ref)
-}

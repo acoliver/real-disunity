@@ -216,3 +216,31 @@ fn jpeg_walk_skips_a_trailing_restart_marker() {
         load_jpeg(source).unwrap().textures()
     );
 }
+
+#[test]
+fn progressive_jpeg_marker_walk_limits_scan_count() {
+    let mut jpeg = gray_jpeg_header(1, Some(b"AVI1\0"));
+    let sof = gray_sof(&jpeg);
+    jpeg[sof + 1] = 0xc2;
+    let prefix = jpeg.len();
+    for count in [127, 128, 129] {
+        jpeg.truncate(prefix);
+        for _ in 0..count {
+            segment(&mut jpeg, 0xda, &[1, 1, 0, 0, 0, 0]);
+            jpeg.push(0b0011_1111);
+        }
+        jpeg.extend([0xff, 0xd9]);
+        let header = images::ImageInput {
+            index: 0,
+            bytes: &jpeg,
+        }
+        .jpeg_header();
+        if count <= 128 {
+            assert!(header.is_ok(), "{count}: {:?}", header.err());
+        } else {
+            assert!(
+                matches!(header, Err(GltfError::Unsupported(reason)) if reason.contains("scan count"))
+            );
+        }
+    }
+}

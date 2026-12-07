@@ -346,7 +346,7 @@ fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize,
 }
 
 pub(super) struct ImageInput<'a> {
-    index: usize,
+    pub(super) index: usize,
     pub(super) bytes: &'a [u8],
 }
 

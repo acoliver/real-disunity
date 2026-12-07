@@ -129,3 +129,90 @@ fn jpeg_second_frame_header_is_unsupported_hierarchical() {
     segment(&mut jpeg, 0xc0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
     assert_unsupported(load_jpeg(&jpeg), "Hierarchical");
 }
+
+#[test]
+fn jpeg_segment_length_past_the_data_is_a_segment_error() {
+    // A DQT segment whose declared length runs past the bytes that follow is
+    // malformed; the walk reports the segment length, not a panic.
+    let mut jpeg = vec![0xff, 0xd8];
+    segment(&mut jpeg, 0xdb, &[1; 8]);
+    // Rewrite the DQT length to exceed the remaining bytes.
+    let length_offset = jpeg.len() - 8 - 2;
+    jpeg[length_offset..length_offset + 2].copy_from_slice(&0xffff_u16.to_be_bytes());
+    let error = load_jpeg(&jpeg).unwrap_err();
+    assert!(
+        matches!(&error, GltfError::Image { index: 0, reason } if reason.contains("segment length")),
+        "{error}"
+    );
+}
+
+#[test]
+fn jpeg_avi1_scan_selecting_table_two_is_undefined() {
+    // AVI1 supplies default tables 0 and 1 only. A scan that selects table 2
+    // names a table the decoder never defines, so the walk rejects it.
+    let mut jpeg = gray_jpeg_header(1, Some(b"AVI1\0"));
+    segment(&mut jpeg, 0xda, &[1, 1, 0x20, 0x00, 63, 0]);
+    let error = load_jpeg(&jpeg).unwrap_err();
+    assert!(
+        matches!(&error, GltfError::Image { index: 0, reason } if reason.contains("Huffman")),
+        "{error}"
+    );
+}
+
+#[test]
+fn jpeg_walk_consumes_two_tables_in_one_dht_and_one_dqt() {
+    let mut jpeg = vec![0xff, 0xd8];
+    segment(&mut jpeg, 0xc0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 1]);
+    // Both second entries are required: the scan uses AC table 0 and the
+    // frame uses quantization table 1. The DC zero and AC EOB codes are both 0.
+    let mut dht = Vec::new();
+    for id in [0x00, 0x10] {
+        let mut table = [0; 18];
+        table[0] = id;
+        table[1] = 1;
+        dht.extend(table);
+    }
+    segment(&mut jpeg, 0xc4, &dht);
+    let mut dqt = vec![1; 130];
+    dqt[0] = 0;
+    segment(&mut jpeg, 0xdb, &dqt);
+    segment(&mut jpeg, 0xda, &[1, 1, 0, 0, 63, 0]);
+    jpeg.extend([0b0011_1111, 0xff, 0xd9]);
+    assert_jpeg_row(&jpeg, 1, 128);
+}
+
+#[test]
+fn jpeg_progressive_ac_scan_needs_no_dc_table() {
+    let mut jpeg = gray_jpeg_header(1, None);
+    jpeg[3] = 0xc2;
+    let mut ac = [0; 18];
+    ac[0] = 0x10;
+    ac[1] = 1;
+    segment(&mut jpeg, 0xc4, &ac);
+    segment(&mut jpeg, 0xda, &[1, 1, 0, 1, 63, 0]);
+    jpeg.extend([0b0111_1111, 0xff, 0xd9]);
+    assert_jpeg_row(&jpeg, 1, 128);
+}
+
+#[test]
+fn jpeg_walk_skips_fill_bytes_before_a_marker() {
+    let source = include_bytes!("../test-gray.jpg");
+    let mut jpeg = source.to_vec();
+    let sof = gray_sof(source);
+    jpeg.splice(sof..sof, [0xff, 0xff]);
+    assert_eq!(
+        load_jpeg(&jpeg).unwrap().textures(),
+        load_jpeg(source).unwrap().textures()
+    );
+}
+
+#[test]
+fn jpeg_walk_skips_a_trailing_restart_marker() {
+    let source = include_bytes!("../test-gray.jpg");
+    let mut jpeg = source.to_vec();
+    jpeg.splice(source.len() - 2..source.len() - 2, [0xff, 0xd0]);
+    assert_eq!(
+        load_jpeg(&jpeg).unwrap().textures(),
+        load_jpeg(source).unwrap().textures()
+    );
+}

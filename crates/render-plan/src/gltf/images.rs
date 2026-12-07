@@ -156,14 +156,39 @@ impl<'a> Textures<'a> {
         }) {
             return Ok(existing);
         }
+        // A texture table that cannot hold one more handle is the record
+        // budget's ceiling, which is set from the image count.
         let handle = TextureHandle::from_raw(
-            u32::try_from(self.table.len()).map_err(|_| GltfError::invalid("too many textures"))?,
+            u32::try_from(self.table.len()).map_err(|_| self.record_budget.error())?,
         );
         self.record_budget.reserve(&mut self.table, 1)?;
         self.record_budget.reserve(bucket, 1)?;
         self.table.push(rgba.with_mips(color_space, &self.budget)?);
         bucket.push(handle);
         Ok(handle)
+    }
+}
+
+/// Contains a panic inside the pinned JPEG decoder, which can panic on
+/// malformed input. `catch_unwind` lets the process's panic hook run; this
+/// helper only turns the payload into a typed loader error.
+fn contain_decoder_panic<T>(
+    index: usize,
+    decode: impl FnOnce() -> Result<T, jpeg_decoder::Error>,
+) -> Result<Result<T, jpeg_decoder::Error>, GltfError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
+        .map_err(|_| GltfError::JpegDecoderPanic { index })
+}
+
+#[cfg(test)]
+mod decoder_panic_tests {
+    use super::*;
+
+    #[test]
+    fn contain_decoder_panic_turns_a_decoder_panic_into_a_typed_error() {
+        let error: Result<Result<(), jpeg_decoder::Error>, GltfError> =
+            contain_decoder_panic(3, || panic!("simulated decoder panic"));
+        assert!(matches!(error, Err(GltfError::JpegDecoderPanic { index: 3 })));
     }
 }
 
@@ -452,13 +477,11 @@ impl ImageInput<'_> {
         let size = charge_texture(budget, width, height)?;
         let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
         decoder.set_max_decoding_buffer_size(length);
-        let pixels =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || decoder.decode()))
-                .map_err(|_| GltfError::JpegDecoderPanic { index: self.index })?
-                .map_err(|error| match error {
-                    jpeg_decoder::Error::Unsupported(_) => self.unsupported(&error.to_string()),
-                    other => self.error(&other),
-                })?;
+        let decoded = contain_decoder_panic(self.index, move || decoder.decode())?;
+        let pixels = decoded.map_err(|error| match error {
+            jpeg_decoder::Error::Unsupported(_) => self.unsupported(&error.to_string()),
+            other => self.error(&other),
+        })?;
         if pixels.len() != length {
             return Err(self.error("JPEG output byte count does not match its frame header"));
         }

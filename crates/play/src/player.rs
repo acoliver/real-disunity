@@ -1,4 +1,6 @@
 //! Runs a built Unity player's scene headless in the managed host.
+mod resource_cache;
+
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -70,7 +72,7 @@ pub struct PlayerLaunch<'a> {
 }
 
 /// Writes the script layouts of the player in `data` (its `<Game>_Data` directory), plans
-/// scene file `scene` and the player's resources with them, and builds the managed bridge,
+/// scene file `scene`, reuses or plans the player's resources, and builds the managed bridge,
 /// all into `<target>/play/player`. `launch` says how the player starts.
 pub fn prepare_player(
     data: &Path,
@@ -80,7 +82,7 @@ pub fn prepare_player(
     let root = workspace_root()?;
     let output = target(&root).join("play").join("player");
     std::fs::create_dir_all(&output).map_err(|error| PlayError::Io(output.clone(), error))?;
-    let layouts = script_layouts(&root, &output, data)?;
+    let (layout_json, layouts) = script_layouts(&root, &output, data)?;
     let io = PlanIo::default();
     let started = Instant::now();
     let plan = plan_player_scene_with_io(data, scene, &layouts, &io)?;
@@ -110,20 +112,8 @@ pub fn prepare_player(
         &io,
         (boot_span + started.elapsed()).saturating_sub(writes.saturating_sub(writes_before)),
     );
-    let io = PlanIo::default();
-    let started = Instant::now();
-    let resources = plan_player_resources_with_io(data, &layouts, &output, &io)?;
-    report_import(
-        "resource",
-        &io,
-        started.elapsed().saturating_sub(io.writes()),
-    );
-    eprintln!(
-        "[player] planned resources: {} entries, {} assets",
-        resources.entries.len(),
-        resources.assets.len()
-    );
-    let differences: Vec<String> = [&plan.differences, &resources.differences]
+    let resources = resource_catalog(data, &layout_json, &layouts, &output, &mut writes)?;
+    let differences: Vec<String> = [&plan.differences, &resources.summary.differences]
         .into_iter()
         .flatten()
         .cloned()
@@ -131,19 +121,17 @@ pub fn prepare_player(
     for line in shader_difference_lines(&differences) {
         eprintln!("{line}");
     }
-    let resources_path = output.join("resources.json");
-    write_plan(&resources_path, &resources, &mut writes)?;
     let project = player_project_graphics(data)?;
     let started = Instant::now();
     let request = write_request(
         &output,
         data,
-        [&plan_path, &resources_path],
+        [&plan_path, &resources.path],
         &scenes,
         launch,
         project,
     )?;
-    crate::startup::report("plan_writes", writes + started.elapsed() + io.writes());
+    crate::startup::report("plan_writes", writes + started.elapsed());
     Ok(PreparedPlayer {
         config: crate::startup::measure("bridge_build", || bridge_config(&root, &output))?,
         request,
@@ -151,6 +139,44 @@ pub fn prepare_player(
         screen: launch.screen,
         gpu: gpu_launch(launch, project),
     })
+}
+
+fn resource_catalog(
+    data: &Path,
+    layout_json: &str,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    writes: &mut Duration,
+) -> Result<resource_cache::Catalog, PlayError> {
+    use resource_cache::{CATALOG, IMPORTER_REVISION, Input, Summary};
+
+    let io = PlanIo::default();
+    let mut elapsed = Duration::ZERO;
+    let input = Input {
+        data,
+        layout: layout_json.as_bytes(),
+        revision: IMPORTER_REVISION,
+    };
+    let catalog = resource_cache::reuse(&output.join("resource-cache"), &input, |directory| {
+        let started = Instant::now();
+        let resources = plan_player_resources_with_io(data, layouts, directory, &io)?;
+        elapsed = started.elapsed().saturating_sub(io.writes());
+        write_plan(&directory.join(CATALOG), &resources, writes)?;
+        Ok(Summary {
+            entries: resources.entries.len(),
+            assets: resources.assets.len(),
+            differences: resources.differences,
+        })
+    })?;
+    *writes += io.writes();
+    report_import("resource", &io, elapsed);
+    let status = if catalog.hit { "hit" } else { "miss" };
+    eprintln!("[startup] resource_cache {status}");
+    eprintln!(
+        "[player] planned resources: {} entries, {} assets",
+        catalog.summary.entries, catalog.summary.assets
+    );
+    Ok(catalog)
 }
 
 fn write_plan(
@@ -184,7 +210,11 @@ fn gpu_launch(launch: PlayerLaunch, project: Option<ProjectGraphics>) -> GpuLaun
 }
 
 /// Builds the layouts tool, has it write the player's script layouts and reads them.
-fn script_layouts(root: &Path, output: &Path, data: &Path) -> Result<ScriptLayouts, PlayError> {
+fn script_layouts(
+    root: &Path,
+    output: &Path,
+    data: &Path,
+) -> Result<(String, ScriptLayouts), PlayError> {
     let tool = output.join("layouts-tool");
     crate::startup::measure("layout_build", || {
         dotnet(&[
@@ -198,7 +228,11 @@ fn script_layouts(root: &Path, output: &Path, data: &Path) -> Result<ScriptLayou
     crate::startup::measure("layout_run", || run_layouts(&tool, data, &layouts_path))
 }
 
-fn run_layouts(tool: &Path, data: &Path, layouts_path: &Path) -> Result<ScriptLayouts, PlayError> {
+fn run_layouts(
+    tool: &Path,
+    data: &Path,
+    layouts_path: &Path,
+) -> Result<(String, ScriptLayouts), PlayError> {
     let summary = run(Command::new(crate::prepare::dotnet_host())
         .arg(tool.join("Disunity.Layouts.dll"))
         .arg(data)
@@ -206,7 +240,8 @@ fn run_layouts(tool: &Path, data: &Path, layouts_path: &Path) -> Result<ScriptLa
     eprintln!("[player] script layouts: {}", summary.trim());
     let json = std::fs::read_to_string(layouts_path)
         .map_err(|error| PlayError::Io(layouts_path.to_owned(), error))?;
-    Ok(parse_script_layouts(&json)?)
+    let layouts = parse_script_layouts(&json)?;
+    Ok((json, layouts))
 }
 
 /// The file name a scene path is known by: its last component without `.unity`.

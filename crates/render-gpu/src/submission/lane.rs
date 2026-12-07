@@ -41,6 +41,9 @@ pub(super) enum Job<T: LaneTarget> {
     Submit(SubmitJob<T>),
     /// Completes once every job pushed before it has run.
     Flush(Arc<SubmittedCell<()>>),
+    /// Holds the lane until its sender sends or is dropped, so a test can queue work behind it.
+    #[cfg(test)]
+    Hold(mpsc::Receiver<()>),
 }
 
 pub(super) struct SubmitJob<T: LaneTarget> {
@@ -167,11 +170,11 @@ fn run<T: LaneTarget>(mut target: T, jobs: &mpsc::Receiver<Job<T>>, lost: &Mutex
         }
         let submitted = match &job {
             Job::Submit(submit) => Some(Arc::clone(&submit.submitted)),
-            Job::Write(_) | Job::Flush(_) => None,
+            _ => None,
         };
         let flushed = match &job {
             Job::Flush(cell) => Some(Arc::clone(cell)),
-            Job::Write(_) | Job::Submit(_) => None,
+            _ => None,
         };
         if let Err(payload) = catch_unwind(AssertUnwindSafe(|| execute(&mut target, job))) {
             let message = format!(
@@ -205,6 +208,10 @@ fn execute<T: LaneTarget>(target: &mut T, job: Job<T>) {
             }
         }
         Job::Flush(cell) => cell.complete(Ok(())),
+        #[cfg(test)]
+        Job::Hold(release) => {
+            let _ = release.recv();
+        }
     }
 }
 
@@ -214,6 +221,8 @@ fn fail<T: LaneTarget>(job: Job<T>, message: &str) {
         Job::Write(_) => {}
         Job::Submit(job) => job.submitted.complete(Err(message.to_owned())),
         Job::Flush(cell) => cell.complete(Err(message.to_owned())),
+        #[cfg(test)]
+        Job::Hold(_) => {}
     }
 }
 

@@ -341,6 +341,14 @@ impl SubmissionAuthority {
         self.0.lane.push(lane::Job::Flush(Arc::clone(&flushed)));
         flushed.wait().map_err(SubmitError::DeviceLost)
     }
+    /// Holds the lane until the returned sender sends or is dropped; jobs pushed meanwhile
+    /// queue behind the hold.
+    #[cfg(test)]
+    pub(crate) fn hold_lane(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, held) = std::sync::mpsc::channel();
+        self.0.lane.push(lane::Job::Hold(held));
+        release
+    }
     pub fn report_device_loss(&self, message: String) {
         *self.0.lost.lock().unwrap() = Some(message);
     }

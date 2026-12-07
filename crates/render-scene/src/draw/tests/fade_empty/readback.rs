@@ -233,12 +233,8 @@ pub(super) fn capture(
         .chain([&depth])
         .map(|texture| copy(device, &mut encoder, texture))
         .collect();
-    context
-        .submission()
-        .submit_commands([encoder.finish()])
-        .unwrap()
-        .index()
-        .unwrap();
+    let submitted = context.submission().submit_commands([encoder.finish()]);
+    submitted.unwrap().index().unwrap();
     (
         buffers
             .iter()

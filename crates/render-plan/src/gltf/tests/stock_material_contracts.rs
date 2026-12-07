@@ -255,3 +255,93 @@ fn nonzero_normal_scale_that_packs_to_zero_is_a_stock_loss() {
     assert_eq!(material.normal_scale_micro(), 0);
     assert_eq!(losses, [StockLoss::NormalScaleRoundsToZero]);
 }
+
+#[test]
+fn normal_scale_below_one_billionth_is_rejected_strictly_and_reported_lossily() {
+    // f32(4.99999999e-7) is nonzero, so the narrowed binding stays active, but
+    // the stock rounds the scale to zero and the map is effectively absent.
+    let asset = load_glb(
+        &textured(&json!({"normalTexture":{"index":0,"scale":4.99999999e-7}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let error = asset.stock_primitive(0, 0).unwrap_err();
+    assert_eq!(error.slot, "normalTexture.scale");
+    let (_, p, m) = asset.instances().next().unwrap();
+    let (_, stock, losses) = p.clone().into_stock_with_losses(m, asset.white_texture).unwrap();
+    assert!(losses.contains(&StockLoss::NormalScaleRoundsToZero));
+    assert_eq!(stock.normal(), None);
+}
+
+#[test]
+fn normal_scale_underflowing_f32_is_rejected_strictly_and_reported_lossily() {
+    // 1e-46 is nonzero in f64 but underflows f32 to zero.
+    let asset = load_glb(
+        &textured(&json!({"normalTexture":{"index":0,"scale":1e-46}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let error = asset.stock_primitive(0, 0).unwrap_err();
+    assert_eq!(error.slot, "normalTexture.scale");
+    let (_, p, m) = asset.instances().next().unwrap();
+    let (_, stock, losses) = p.clone().into_stock_with_losses(m, asset.white_texture).unwrap();
+    assert!(losses.contains(&StockLoss::NormalScaleRoundsToZero));
+    assert_eq!(stock.normal(), None);
+}
+
+#[test]
+fn zero_normal_scale_drops_the_map_without_a_rounding_loss() {
+    // An exactly zero scale is absent by authoring, not by rounding.
+    let asset = load_glb(
+        &textured(&json!({"normalTexture":{"index":0,"scale":0.0}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    asset.stock_primitive(0, 0).unwrap();
+    let (_, p, m) = asset.instances().next().unwrap();
+    let (_, stock, losses) = p.clone().into_stock_with_losses(m, asset.white_texture).unwrap();
+    assert!(!losses.contains(&StockLoss::NormalScaleRoundsToZero));
+    assert_eq!(stock.normal(), None);
+}
+
+#[test]
+fn clamped_negative_scale_drops_the_uv_mapping_and_its_frame_losses() {
+    // Base colour on UV0, normal map on UV1 with scale -1: the clamp to zero
+    // makes the map absent, so the UV-set check never sees the second set and
+    // only the clamp is reported.
+    let source = super::stock_and_tangents::with_tangents(
+        &textured(&json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":0}},
+            "normalTexture":{"index":0,"texCoord":1,"scale":-1}
+        })),
+        [1., 0., 0., 1.],
+    );
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let (_, primitive, raw) = asset.instances().next().unwrap();
+    let (_, stock, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(losses, [StockLoss::ClampedNormalScale]);
+    assert_eq!(stock.normal(), None);
+    assert_eq!(stock.normal_scale_micro(), 0);
+}
+
+#[test]
+fn two_active_maps_on_different_uv_sets_still_fail_strict() {
+    // Both scales are in range, so both maps are active and the UV-set check
+    // still rejects the split.
+    let asset = load_glb(
+        &textured(&json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":0}},
+            "normalTexture":{"index":0,"texCoord":1}
+        })),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let (_, primitive, _) = asset.instances().next().unwrap();
+    assert_eq!(
+        asset.validate_stock(primitive).unwrap_err().slot,
+        "normalTexture"
+    );
+}

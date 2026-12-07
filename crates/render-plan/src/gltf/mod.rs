@@ -39,6 +39,7 @@ pub use limits::{
 };
 pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
+    MagFilter, MinFilter, WrappingMode,
 };
 
 use stock::Mapping;
@@ -230,7 +231,15 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
     json_scan::scan(json, options.limits)?;
     let mut json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
+    // The version and image source checks run before the shape checks, so a
+    // document that names an unsupported version reports that error first.
+    validation::preflight(&json)?;
     shapes::validate(&json, options.limits)?;
+    // Capture the mask and normal-scale factors after the cutoff-boundary
+    // rewrite (which keeps the meaning of a boundary value) and before the
+    // typed parse narrows them to f32: the stock checks compare the exact f64
+    // the parser produced.
+    let precision = material_factors::capture_precision(&json);
     metadata::preflight(&json)?;
     metadata::strip_custom_attributes(&mut json);
     material_factors::preserve_cutoff_boundaries(&mut json);
@@ -251,14 +260,24 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         document.materials().len(),
         document
             .materials()
-            .map(|material| materials::load(&document, &material, &mut textures)),
+            .enumerate()
+            .map(|(index, material)| {
+                materials::load(
+                    &document,
+                    &material,
+                    precision.get(index).copied(),
+                    &mut textures,
+                )
+            }),
     )?;
     let default_material = document
         .meshes()
         .flat_map(|mesh| mesh.primitives())
         .map(|primitive| primitive.material())
         .find(|material| material.index().is_none())
-        .map(|material| materials::load(&document, &material, &mut textures))
+        .map(|material| {
+            materials::load(&document, &material, None, &mut textures)
+        })
         .transpose()?;
     let mut budget = limits::GeometryBudget::new(options.limits);
     let meshes = limits::Budget::new("meshes", options.limits.max_meshes).try_collect(

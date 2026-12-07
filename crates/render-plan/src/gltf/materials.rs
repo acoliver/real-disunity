@@ -2,7 +2,7 @@ use glam::{Mat2, Vec2};
 use gltf::{
     Document, Material,
     material::AlphaMode,
-    texture::{Info, MagFilter, MinFilter, Texture, WrappingMode},
+    texture::{Info, Texture},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,6 +14,30 @@ use super::{
     extensions::{self, GltfMaterialExtensions},
     images::Textures,
 };
+
+/// Sampler enumeration re-exported for the public `GltfSampler` fields, so a
+/// program that reads a binding can name its types without depending on the
+/// loader's own `gltf` version.
+pub use gltf::texture::{MagFilter, MinFilter, WrappingMode};
+
+/// The mask factors and normal scale kept as the `f64` values parsed from the
+/// JSON. The `f32` copies in `GltfMaterial` narrow values that change mask
+/// coverage or that round a nonzero scale to zero, so the stock checks use
+/// these exact values.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StockPrecision {
+    pub base_color_alpha: f64,
+    pub mask_cutoff: f64,
+    pub normal_scale: f64,
+}
+
+impl StockPrecision {
+    const DEFAULT: Self = Self {
+        base_color_alpha: 1.0,
+        mask_cutoff: 0.5,
+        normal_scale: 1.0,
+    };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GltfAlphaMode {
@@ -98,16 +122,21 @@ pub struct GltfMaterial {
     pub alpha_mode: GltfAlphaMode,
     pub double_sided: bool,
     pub extensions: GltfMaterialExtensions,
+    pub(super) precision: StockPrecision,
 }
 
 pub(super) fn load(
     document: &Document,
     material: &Material<'_>,
+    precision: Option<StockPrecision>,
     textures: &mut Textures<'_>,
 ) -> Result<GltfMaterial, GltfError> {
     let pbr = material.pbr_metallic_roughness();
     let normal = material.normal_texture();
     let occlusion = material.occlusion_texture();
+    // A primitive without `material` reads the crate's default, which has no
+    // JSON record, so its factors take the glTF defaults.
+    let precision = precision.unwrap_or(StockPrecision::DEFAULT);
     Ok(GltfMaterial {
         name: material.name().map(str::to_owned),
         base_color_factor: pbr.base_color_factor(),
@@ -154,7 +183,18 @@ pub(super) fn load(
         },
         double_sided: material.double_sided(),
         extensions: extensions::load(document, material, textures)?,
+        precision,
     })
+}
+
+/// Rounds an authored factor to millionths, the precision the stock material
+/// stores, from the exact f64 the JSON parser produced. Compare the rounded
+/// values, not the bits, so a difference the stock cannot represent is not
+/// reported as a loss.
+pub(super) fn millionths(value: f64) -> i64 {
+    let scaled = (value * 1_000_000.0).round();
+    debug_assert!(scaled.is_finite() && scaled.abs() < i64::MAX as f64);
+    scaled as i64
 }
 
 impl GltfMaterial {
@@ -168,13 +208,22 @@ impl GltfMaterial {
             .filter(|_| self.effective_emissive().iter().any(|&c| c > 0.0))
     }
 
+    /// The authored scale, judged on the exact f64 the JSON parser produced,
+    /// so a nonzero scale that underflows `f32` or rounds to zero millionths
+    /// still reports the rounding as a loss instead of reading as absent.
     pub(super) fn active_normal(&self) -> Option<GltfTextureBinding> {
-        self.normal.filter(|_| self.normal_scale != 0.0)
+        self.normal.filter(|_| self.precision.normal_scale != 0.0)
     }
 
-    pub(super) fn tangent_binding(&self) -> Option<GltfTextureBinding> {
-        self.active_normal()
-            .or_else(|| self.extensions.clearcoat.as_ref()?.normal_texture)
+    /// The binding the loader builds a tangent basis for: the active normal
+    /// map, else a clearcoat normal map. `active` is the stock-effective
+    /// normal binding, so a scale that rounds to zero or clamps to zero
+    /// supplies no basis.
+    pub(super) fn tangent_binding(
+        &self,
+        active: Option<GltfTextureBinding>,
+    ) -> Option<GltfTextureBinding> {
+        active.or_else(|| self.extensions.clearcoat.as_ref()?.normal_texture)
     }
 
     pub(super) fn active_occlusion(&self) -> Option<GltfTextureBinding> {
@@ -198,11 +247,15 @@ impl GltfMaterial {
         .filter_map(|(slot, binding)| Some((slot, binding?)))
     }
 
-    pub(super) fn stock_bindings(
+    /// The stock slots and bindings with `normal` decided by the caller. The
+    /// lossy path clamps and rounds the scale before deciding, so it passes
+    /// the effective binding here instead of the authored one.
+    pub(super) fn stock_bindings_with(
         &self,
+        normal: Option<GltfTextureBinding>,
     ) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
         self.core_bindings(
-            self.active_normal(),
+            normal,
             self.active_occlusion(),
             self.active_emissive(),
         )

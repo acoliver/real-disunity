@@ -126,6 +126,39 @@ fn invalid(field: &str) -> GltfError {
     ))
 }
 
+/// Captures the mask and normal-scale factors as the exact f64 the JSON
+/// parser produced, before `preserve_cutoff_boundaries` rewrites a boundary
+/// value and before the typed parse narrows them to f32. The stock checks
+/// compare these values, not the narrowed copies.
+pub(super) fn capture_precision(json: &Value) -> Vec<super::materials::StockPrecision> {
+    json.get("materials")
+        .and_then(Value::as_array)
+        .map(|materials| {
+            materials
+                .iter()
+                .map(|material| super::materials::StockPrecision {
+                    base_color_alpha: material
+                        .get("pbrMetallicRoughness")
+                        .and_then(|pbr| pbr.get("baseColorFactor"))
+                        .and_then(|factor| factor.as_array())
+                        .and_then(|factor| factor.get(3))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0),
+                    mask_cutoff: material
+                        .get("alphaCutoff")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.5),
+                    normal_scale: material
+                        .get("normalTexture")
+                        .and_then(|normal| normal.get("scale"))
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 // gltf-json deserializes alphaCutoff into f32. Preserve the boundaries that
 // change coverage even when the source value rounds to exactly zero or one.
 pub(super) fn preserve_cutoff_boundaries(doc: &mut Value) {

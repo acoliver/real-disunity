@@ -1,6 +1,9 @@
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
-use super::{GltfMaterial, GltfPrimitive, GltfSampler};
+use super::{
+    GltfMaterial, GltfPrimitive, GltfSampler, GltfTextureBinding,
+    materials::millionths,
+};
 
 /// A feature omitted or approximated by lossy stock conversion. The slot is a glTF field or semantic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -104,14 +107,24 @@ impl StockLoss {
     }
 }
 
+/// The stock stores factors in millionths, so a difference below that
+/// precision is not reported: compare the rounded values, not the bits.
+fn differs_in_millionths(value: f64, canonical: f64) -> bool {
+    millionths(value) != millionths(canonical)
+}
+
+/// `normal` is the stock-effective normal binding: the lossy path decides it
+/// after clamping and rounding the scale, so a clamped-to-zero map is absent
+/// here too and carries no back-face or generated-tangent loss.
 pub(super) fn core_losses<'a>(
     raw: &'a GltfMaterial,
     primitive: &GltfPrimitive,
+    normal: Option<GltfTextureBinding>,
 ) -> impl Iterator<Item = StockLoss> + 'a {
     let back_face =
-        (raw.double_sided && raw.active_normal().is_some()).then_some(StockLoss::BackFaceTangents);
+        (raw.double_sided && normal.is_some()).then_some(StockLoss::BackFaceTangents);
     let generated = (!primitive.authored_tangents
-        && raw.active_normal().is_some()
+        && normal.is_some()
         && primitive.generated_mapping.is_some())
     .then_some(StockLoss::GeneratedTangents);
     let colors = primitive.colors.as_ref().is_some_and(|colors| {
@@ -122,15 +135,16 @@ pub(super) fn core_losses<'a>(
     let emissive = raw.active_emissive();
     let factor = raw.effective_emissive();
     let active = factor.iter().any(|&c| c > 0.0);
-    let [r, g, b] = factor;
-    let non_grey = r.to_bits() != g.to_bits() || g.to_bits() != b.to_bits();
+    let [r, g, b] = factor.map(|c| f64::from(c));
+    let grey = [millionths(r), millionths(g), millionths(b)];
+    let non_grey = grey[0].abs_diff(grey[1]) != 0 || grey[1].abs_diff(grey[2]) != 0;
+    let occlusion = raw.active_occlusion().is_some()
+        && differs_in_millionths(f64::from(raw.occlusion_strength), 1.0);
     [
         back_face,
-        (raw.active_occlusion().is_some() && raw.occlusion_strength < 1.0).then_some(
-            StockLoss::OcclusionStrength {
-                slot: "occlusionTexture.strength",
-            },
-        ),
+        occlusion.then_some(StockLoss::OcclusionStrength {
+            slot: "occlusionTexture.strength",
+        }),
         colors.then_some(StockLoss::VertexColors { slot: "COLOR_0" }),
         (active && emissive.is_none()).then_some(StockLoss::UntexturedEmission {
             slot: "emissiveFactor",
@@ -144,7 +158,7 @@ pub(super) fn core_losses<'a>(
     ]
     .into_iter()
     .flatten()
-    .chain(raw.stock_bindings().filter_map(|(slot, binding)| {
+    .chain(raw.stock_bindings_with(normal).filter_map(|(slot, binding)| {
         (!stock_sampler(binding.sampler)).then_some(StockLoss::Sampler { slot })
     }))
     .chain(generated)
@@ -174,7 +188,7 @@ pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = Stock
         (
             "KHR_materials_ior",
             ext.ior
-                .is_some_and(|ior| ior.to_bits() != 1.5_f32.to_bits()),
+                .is_some_and(|ior| differs_in_millionths(f64::from(ior), 1.5)),
         ),
         (
             "KHR_materials_sheen",

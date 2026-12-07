@@ -11,6 +11,7 @@ use super::{
     GltfAlphaMode, GltfAsset, GltfAssetParts, GltfError, GltfMaterial, GltfPrimitive,
     GltfTextureBinding, GltfTextureTransform, StockLoss,
     geometry::quantize,
+    materials::millionths,
     select_uv,
     stock_frames::{FramePlan, Regenerated},
     stock_losses::{core_losses, extension_losses},
@@ -69,20 +70,25 @@ struct Prepared {
 
 impl Prepared {
     fn mask_loss(&self, raw: &GltfMaterial) -> Option<StockLoss> {
-        let (GltfAlphaMode::Mask { cutoff }, SceneAlphaMode::Mask { cutoff_micro }) =
+        let (GltfAlphaMode::Mask { .. }, SceneAlphaMode::Mask { cutoff_micro }) =
             (raw.alpha_mode, self.material.alpha_mode())
         else {
             return None;
         };
-        let factor = f64::from(raw.base_color_factor[3]);
-        let cutoff = f64::from(cutoff);
-        let stock_factor = f64::from(self.material.alpha_factor_micro()) / 1_000_000.0;
-        let stock_cutoff = f64::from(cutoff_micro) / 1_000_000.0;
+        // The authored side uses the exact f64 factors the JSON parser
+        // produced, so a cutoff above the f32 narrowing still moves a texel.
+        // The stock side compares in integers, so an exact tie in millionths
+        // survives instead of being lost to f64 division.
+        let factor = raw.precision.base_color_alpha;
+        let cutoff = raw.precision.mask_cutoff;
+        let stock_factor = i64::from(self.material.alpha_factor_micro());
+        let stock_cutoff = i64::from(cutoff_micro);
         let first = if raw.base_color.is_some() { 0 } else { 255 };
         (first..=255)
             .any(|k| {
                 let alpha = f64::from(k) / 255.0;
-                (alpha * factor >= cutoff) != (alpha * stock_factor >= stock_cutoff)
+                let stock = i64::from(k) * stock_factor >= 255 * stock_cutoff;
+                (alpha * factor >= cutoff) != stock
             })
             .then_some(StockLoss::MaskCoverage)
     }
@@ -94,8 +100,12 @@ impl Prepared {
             .then_some(StockLoss::NormalScaleRoundsToZero)
     }
 
-    fn frame_loss(&self, primitive: &GltfPrimitive, raw: &GltfMaterial) -> Option<StockLoss> {
-        if !matches!(self.frames, FramePlan::Regenerate) || raw.active_normal().is_none() {
+    fn frame_loss(
+        &self,
+        primitive: &GltfPrimitive,
+        normal: Option<GltfTextureBinding>,
+    ) -> Option<StockLoss> {
+        if !matches!(self.frames, FramePlan::Regenerate) || normal.is_none() {
             return None;
         }
         if primitive.authored_tangents {
@@ -128,6 +138,25 @@ impl FactorAdjustments {
             normal_scale: (scale.is_finite() && !(0.0..=MAX_NORMAL_SCALE).contains(&scale))
                 .then(|| scale.clamp(0.0, MAX_NORMAL_SCALE)),
             fully_masked: matches!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff } if cutoff.is_finite() && cutoff > 1.0),
+        }
+    }
+
+    /// The normal binding the stock material actually uses: the raw binding
+    /// when the scale survives clamping and rounding, otherwise none. The
+    /// lossy path decides this once, after clamping, and uses it for the UV
+    /// compatibility check, the tangent plan and the back-face loss.
+    fn effective_normal(self, raw: &GltfMaterial) -> Option<GltfTextureBinding> {
+        let binding = raw.active_normal()?;
+        match self.normal_scale {
+            // Clamped to zero: the stock drops the map.
+            Some(scale) if scale == 0.0 => None,
+            // Clamped to a positive value: the stock keeps the map.
+            Some(_) => Some(binding),
+            // Unclamped: the stock keeps the binding when the scale rounds
+            // to a nonzero millionth. A scale that rounds to zero drops it.
+            None => {
+                (millionths(f64::from(raw.normal_scale)) != 0).then_some(binding)
+            }
         }
     }
 
@@ -369,12 +398,13 @@ impl GltfPrimitive {
         };
         let adjustments = FactorAdjustments::for_lossy(material);
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
+        let normal = adjustments.effective_normal(material);
         let losses = extension_losses(material)
             .chain(prep.mask_loss(material))
             .chain(prep.normal_scale_loss(material))
-            .chain(core_losses(material, &self))
+            .chain(core_losses(material, &self, normal))
             .chain(adjustments.losses())
-            .chain(prep.frame_loss(&self, material))
+            .chain(prep.frame_loss(&self, normal))
             .collect();
         let regenerated = conversion.regeneration(&self, &prep)?;
         let (mesh, material) = self.bake(&conversion, &prep, regenerated)?;
@@ -429,11 +459,12 @@ impl Conversion<'_> {
             return Err(self.loss_error(loss));
         }
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
+        let normal = self.raw.active_normal();
         if let Some(loss) = prep
             .mask_loss(self.raw)
             .or_else(|| prep.normal_scale_loss(self.raw))
-            .or_else(|| core_losses(self.raw, primitive).next())
-            .or_else(|| prep.frame_loss(primitive, self.raw))
+            .or_else(|| core_losses(self.raw, primitive, normal).next())
+            .or_else(|| prep.frame_loss(primitive, normal))
         {
             return Err(self.loss_error(loss));
         }
@@ -522,8 +553,9 @@ impl Conversion<'_> {
         adjustments: FactorAdjustments,
     ) -> Result<Prepared, StockConversionError> {
         let emissive = self.raw.active_emissive();
-        let material = self.material(white_texture, emissive, adjustments)?;
-        let mut bindings = self.raw.stock_bindings();
+        let normal = adjustments.effective_normal(self.raw);
+        let material = self.material(white_texture, emissive, adjustments, normal)?;
+        let mut bindings = self.raw.stock_bindings_with(normal);
         let Some((slot, first)) = bindings.next() else {
             return Ok(Prepared {
                 material,
@@ -553,7 +585,7 @@ impl Conversion<'_> {
         {
             return Err(self.error(slot, "UV count differs from vertex count"));
         }
-        let frames = FramePlan::new(primitive, material.normal().is_some(), mapping);
+        let frames = FramePlan::new(primitive, normal.is_some(), mapping);
         Ok(Prepared {
             material,
             mapping: Some((slot, mapping)),
@@ -582,6 +614,7 @@ impl Conversion<'_> {
         white_texture: Option<TextureHandle>,
         emissive: Option<GltfTextureBinding>,
         adjustments: FactorAdjustments,
+        normal: Option<GltfTextureBinding>,
     ) -> Result<SceneMaterial, StockConversionError> {
         let raw = self.raw;
         let alpha_mode = match raw.alpha_mode {
@@ -613,7 +646,7 @@ impl Conversion<'_> {
         .map_err(|e| self.error("baseColorFactor", &e))?;
         let mat = SceneMaterial::new(SceneMaterialParts {
             albedo,
-            normal: raw.active_normal().map(|v| v.texture),
+            normal: normal.map(|v| v.texture),
             roughness_metallic: raw.metallic_roughness.map(|v| v.texture),
             ambient_occlusion: raw.active_occlusion().map(|v| v.texture),
             self_illumination: emissive.map(|v| v.texture),
@@ -657,7 +690,9 @@ impl Conversion<'_> {
                 &format!("value {value} is outside stock range 0..={max}"),
             ));
         }
-        Ok((value * 1_000_000.0)
+        // Multiply in f64 before rounding: an f32 product can land exactly on
+        // 0.5 and round up, which would hide a scale that should round to zero.
+        Ok((f64::from(value) * 1_000_000.0)
             .round()
             .to_u32()
             .expect("validated material scalar fits u32"))

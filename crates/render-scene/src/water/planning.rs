@@ -141,11 +141,11 @@ fn sources(
     Ok((color, depth))
 }
 
-pub(crate) fn ensure_before_alpha_depth(
+pub(crate) fn ensure_before_alpha_depth<'a>(
     device: &wgpu::Device,
     config: FrameConfig,
-    snapshot: &mut Snapshots,
-) -> &wgpu::Texture {
+    snapshot: &'a mut Snapshots,
+) -> &'a wgpu::Texture {
     snapshot.before_alpha.get_or_insert_with(|| {
         crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
     })

@@ -1,5 +1,6 @@
 use super::{
     GltfError, GltfLimits,
+    json_memory::{self, Record},
     limits::{Budget, check_limit},
 };
 
@@ -48,6 +49,8 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<Scanned, GltfErro
         items: Budget::new("JSON items", limits.max_json_items),
         node_limit: limits.max_nodes,
         nodes: 0,
+        objects: 0,
+        typed_bytes: Record::ROOT_BYTES,
         scene_roots: 0,
         children: 0,
         deferred: None,
@@ -73,6 +76,7 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<Scanned, GltfErro
         scan.deferred
             .get_or_insert_with(|| GltfError::invalid("node child list exceeds the node table"));
     }
+    json_memory::check(scan.objects, scan.typed_bytes)?;
     Ok(Scanned {
         items: limits.max_json_items - scan.items.remaining(),
         deferred: scan.deferred,
@@ -85,6 +89,9 @@ enum Context {
     Table(&'static str, usize),
     Mesh,
     Primitives,
+    Primitive,
+    Animation,
+    Records(Record),
     Scene,
     Node,
     SceneRoots,
@@ -100,6 +107,8 @@ struct Scan<'a> {
     items: Budget,
     node_limit: usize,
     nodes: usize,
+    objects: usize,
+    typed_bytes: u64,
     scene_roots: usize,
     children: usize,
     deferred: Option<GltfError>,
@@ -174,6 +183,7 @@ impl<'a> Scan<'a> {
     }
 
     fn object(&mut self, context: Context, depth: usize) -> Result<(), GltfError> {
+        self.objects += 1;
         self.take(b'{');
         if self.take(b'}') {
             return Ok(());
@@ -206,7 +216,12 @@ impl<'a> Scan<'a> {
     fn field(&self, context: Context, key: &[u8]) -> Context {
         if !matches!(
             context,
-            Context::Root | Context::Mesh | Context::Scene | Context::Node
+            Context::Root
+                | Context::Mesh
+                | Context::Scene
+                | Context::Node
+                | Context::Primitive
+                | Context::Animation
         ) {
             return Context::Other;
         }
@@ -221,6 +236,9 @@ impl<'a> Scan<'a> {
                 .find(|&&(name, _)| name.as_bytes() == key)
                 .map_or(Context::Other, |&(name, limit)| Context::Table(name, limit)),
             (Context::Mesh, b"primitives") => Context::Primitives,
+            (Context::Primitive, b"targets") => Context::Records(Record::Targets),
+            (Context::Animation, b"channels") => Context::Records(Record::Channels),
+            (Context::Animation, b"samplers") => Context::Records(Record::AnimationSamplers),
             (Context::Scene, b"nodes") => Context::SceneRoots,
             (Context::Node, b"children") => Context::Children,
             _ => Context::Other,
@@ -256,12 +274,14 @@ impl<'a> Scan<'a> {
             }
             Context::Table(name, limit) => {
                 check_limit(name, count, limit)?;
+                self.typed_bytes += Record::table(name).bytes();
                 match name {
                     "nodes" => {
                         self.nodes = count;
                         Context::Node
                     }
                     "meshes" => Context::Mesh,
+                    "animations" => Context::Animation,
                     "scenes" => Context::Scene,
                     _ => Context::Other,
                 }
@@ -282,6 +302,11 @@ impl<'a> Scan<'a> {
             }
             Context::Primitives => {
                 self.primitives.charge(1)?;
+                self.typed_bytes += Record::Primitives.bytes();
+                Context::Primitive
+            }
+            Context::Records(record) => {
+                self.typed_bytes += record.bytes();
                 Context::Other
             }
             _ => Context::Other,

@@ -6,6 +6,7 @@ mod geometry;
 mod image_headers;
 mod images;
 mod jpeg_header;
+mod json_memory;
 mod json_scan;
 mod limits;
 mod material_factors;

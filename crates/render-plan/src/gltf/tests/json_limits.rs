@@ -145,3 +145,68 @@ fn stock_minor_unsupported_version_precedes_2x_structure_errors() {
         assert_unsupported(load_glb(&glb(json, &[]), GltfOptions::default()), "version");
     }
 }
+
+#[test]
+fn default_json_limits_admit_sixty_thousand_trs_nodes() {
+    let mut json = String::from(r#"{"asset":{"version":"2.0"},"nodes":["#);
+    for index in 0..60_000 {
+        if index != 0 {
+            json.push(',');
+        }
+        json.push_str(r#"{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}"#);
+    }
+    json.push_str("]}");
+    let asset = load_glb(&glb(json.as_bytes(), &[]), GltfOptions::default()).unwrap();
+    assert_eq!(asset.nodes().len(), 60_000);
+}
+
+#[test]
+fn json_limit_options_accept_exact_ceilings() {
+    let limits = GltfLimits {
+        max_json_bytes: MAX_JSON_BYTES,
+        max_json_items: MAX_JSON_ITEMS,
+        max_json_depth: MAX_JSON_DEPTH,
+        ..GltfLimits::default()
+    };
+    let bytes = triangle_glb();
+    let load = |limits| {
+        load_glb(
+            &bytes,
+            GltfOptions {
+                limits,
+                ..GltfOptions::default()
+            },
+        )
+    };
+    load(limits).unwrap();
+    for (limits, expected, cap) in [
+        (
+            GltfLimits {
+                max_json_bytes: MAX_JSON_BYTES + 1,
+                ..limits
+            },
+            "JSON bytes",
+            MAX_JSON_BYTES,
+        ),
+        (
+            GltfLimits {
+                max_json_items: MAX_JSON_ITEMS + 1,
+                ..limits
+            },
+            "JSON items",
+            MAX_JSON_ITEMS,
+        ),
+        (
+            GltfLimits {
+                max_json_depth: MAX_JSON_DEPTH + 1,
+                ..limits
+            },
+            "JSON nesting depth",
+            MAX_JSON_DEPTH,
+        ),
+    ] {
+        assert!(
+            matches!(load(limits), Err(GltfError::InvalidLimits { resource, requested, ceiling }) if resource == expected && requested == cap + 1 && ceiling == cap)
+        );
+    }
+}

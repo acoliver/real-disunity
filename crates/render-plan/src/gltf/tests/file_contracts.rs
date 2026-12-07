@@ -297,6 +297,13 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
             .push(json!({"uri":"another.png"}));
     });
     assert_unsupported(load_glb(&bytes, GltfOptions::default()), "URI images");
+    let bytes = edit_glb(&source, |doc, _| {
+        doc["buffers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"byteLength": 36}));
+    });
+    assert_unsupported(load_glb(&bytes, GltfOptions::default()), "multiple buffers");
     // Every unsupported kind, paired with the damaged PNG, still reports the
     // unsupported feature rather than the image error.
     for (field, value, feature) in [

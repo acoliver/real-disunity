@@ -205,6 +205,8 @@ pub struct GltfPrimitive {
     mesh: SceneMesh,
     /// Full-precision positions in the selected coordinate space.
     positions: Box<[[f32; 3]]>,
+    /// Engine-space primitives retain metre positions for frame regeneration.
+    authored_positions: Option<Box<[Vec3]>>,
     uv0: Option<Box<[[f32; 2]]>>,
     uv1: Option<Box<[[f32; 2]]>>,
     extra_uvs: BTreeMap<u32, Box<[[f32; 2]]>>,

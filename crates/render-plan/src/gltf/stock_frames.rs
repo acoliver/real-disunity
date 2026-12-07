@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use glam::Vec3;
 
 use crate::{SceneMesh, SceneMeshLod, SceneVertex};
@@ -62,10 +64,16 @@ impl Regenerated {
         };
         let mut vertices = Budget::new("vertices", primitive.vertex_limit);
         vertices.charge(lod.vertices().len())?;
-        let positions = vertices.collect(
-            primitive.positions.len(),
-            primitive.positions.iter().copied().map(Vec3::from_array),
-        )?;
+        let (space, positions) = match &primitive.authored_positions {
+            Some(positions) => (GltfSpace::EngineScene, Cow::Borrowed(positions.as_ref())),
+            None => (
+                GltfSpace::Authored,
+                Cow::Owned(vertices.collect(
+                    primitive.positions.len(),
+                    primitive.positions.iter().copied().map(Vec3::from_array),
+                )?),
+            ),
+        };
         let mut index_budget = Budget::new("indices", primitive.index_limit);
         index_budget.charge(lod.indices().len())?;
         let mut indices =
@@ -73,11 +81,11 @@ impl Regenerated {
         let frames = tangents::generate(
             tangents::Inputs {
                 positions: &positions,
-                normals: tangents::Normals::Packed(lod.vertices()),
+                normals: tangents::Normals::Packed(lod.vertices(), space),
                 uv,
                 linear: mapping.transform.linear().as_dmat2(),
                 scope: primitive.frame_scope(),
-                space: GltfSpace::Authored,
+                space,
             },
             &mut indices,
             &mut vertices,

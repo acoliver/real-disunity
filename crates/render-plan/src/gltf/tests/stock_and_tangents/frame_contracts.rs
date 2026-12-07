@@ -178,3 +178,47 @@ fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
         assert_eq!(colors[a].map(f32::to_bits), colors[b].map(f32::to_bits));
     }
 }
+
+#[test]
+fn stock_major_regeneration_uses_authored_position_deltas() {
+    use glam::Vec3;
+
+    let x = 99_999_232.0_f32;
+    let points = [
+        [x, 0.0, 0.0],
+        [x + 8.0, 0.0, 0.0],
+        [x + 8.0, 8.0, 0.0],
+        [x, 8.0, 0.0],
+    ];
+    assert_eq!((x * 1000.0).to_bits(), ((x + 8.0) * 1000.0).to_bits());
+    let angle = 0.5_f32;
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":angle}}}}));
+    let source = with_tangents(&source, [1.0, 0.0, 0.0, 1.0]);
+    let source = edit_glb(&source, |_, bin| {
+        for (dst, lane) in bin.chunks_exact_mut(4).zip(points.into_iter().flatten()) {
+            dst.copy_from_slice(&lane.to_le_bytes());
+        }
+    });
+    let asset = load_glb(
+        &source,
+        GltfOptions {
+            space: GltfSpace::EngineScene,
+            ..GltfOptions::default()
+        },
+    )
+    .unwrap();
+    let (_, p, raw) = asset.instances().next().unwrap();
+    let (mesh, _, losses) = p
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(losses, [StockLoss::RegeneratedTangents]);
+    let [a, b, _, d] = points.map(Vec3::from_array);
+    let u = ((b - a) * angle.cos() - (d - a) * angle.sin()).normalize();
+    let expected =
+        [u.x, -u.z, u.y, 1.0].map(|v| (f64::from(v) * 1_000_000.0).round().to_i64().unwrap());
+    for vertex in mesh.lods()[0].vertices() {
+        assert_eq!(vertex.tangent_micro, Some(expected));
+    }
+}

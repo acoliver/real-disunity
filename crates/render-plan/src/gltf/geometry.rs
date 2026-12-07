@@ -486,9 +486,7 @@ impl Streams {
         let positions = budget
             .collect(
                 self.positions.len(),
-                self.positions
-                    .into_iter()
-                    .map(|v| space.position(v).to_array()),
+                self.positions.iter().map(|&v| space.position(v).to_array()),
             )?
             .into_boxed_slice();
         let mut min = Vec3::splat(f32::INFINITY);
@@ -521,6 +519,8 @@ impl Streams {
         Ok(GltfPrimitive {
             mesh: SceneMesh::new(vec![lod])?,
             positions,
+            authored_positions: (space == GltfSpace::EngineScene)
+                .then(|| self.positions.into_boxed_slice()),
             material: info.material,
             uv0: self.uv0.map(Vec::into_boxed_slice),
             uv1: self.uv1.map(Vec::into_boxed_slice),

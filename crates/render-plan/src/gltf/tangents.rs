@@ -129,22 +129,27 @@ fn reserve_split<T>(values: &mut Vec<T>, budget: &Budget) -> Result<(), GltfErro
 
 pub(super) enum Normals<'a> {
     Raw(&'a [Vec3]),
-    Packed(&'a [SceneVertex]),
+    Packed(&'a [SceneVertex], GltfSpace),
 }
 
 impl Normals<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Raw(v) => v.len(),
-            Self::Packed(v) => v.len(),
+            Self::Packed(v, _) => v.len(),
         }
     }
 
     fn direction(&self, i: usize) -> Vec3 {
         match self {
             Self::Raw(v) => v[i],
-            Self::Packed(v) => {
-                (glam::I64Vec3::from_array(v[i].normal_micro).as_dvec3() / 1_000_000.0).as_vec3()
+            Self::Packed(v, space) => {
+                let n = (glam::I64Vec3::from_array(v[i].normal_micro).as_dvec3() / 1_000_000.0)
+                    .as_vec3();
+                match space {
+                    GltfSpace::Authored => n,
+                    GltfSpace::EngineScene => Vec3::new(n.x, n.z, -n.y),
+                }
             }
         }
     }
@@ -152,7 +157,7 @@ impl Normals<'_> {
     fn packed(&self, i: usize, space: GltfSpace) -> Result<[i64; 3], GltfError> {
         match self {
             Self::Raw(v) => quantized_normal(space, v[i]),
-            Self::Packed(v) => Ok(v[i].normal_micro),
+            Self::Packed(v, _) => Ok(v[i].normal_micro),
         }
     }
 }

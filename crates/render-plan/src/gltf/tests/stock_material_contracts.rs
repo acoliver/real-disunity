@@ -543,3 +543,73 @@ fn check_stock_precision(inside: serde_json::Value, outside: serde_json::Value, 
         assert_eq!(losses, expected, "{material}");
     }
 }
+
+#[test]
+fn stock_major_normal_scale_rounds_and_checks_range_before_narrowing() {
+    for (scale, expected) in [
+        (4.99999999e-7, 0),
+        (5.00000001e-7, 1),
+        (4.00000001, 4_000_000),
+    ] {
+        let source = super::stock_and_tangents::with_tangents(
+            &textured(&json!({"normalTexture":{"index":0,"scale":scale}})),
+            [1.0, 0.0, 0.0, 1.0],
+        );
+        let asset = load_glb(&source, GltfOptions::default()).unwrap();
+        let strict = asset.stock_primitive(0, 0);
+        if expected == 1 {
+            assert_eq!(strict.unwrap().1.normal_scale_micro(), 1);
+        } else {
+            assert_eq!(strict.unwrap_err().slot, "normalTexture.scale");
+        }
+        let (_, p, raw) = asset.instances().next().unwrap();
+        let (_, stock, losses) = p
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(stock.normal_scale_micro(), expected);
+        let expected_loss = match expected {
+            0 => &[StockLoss::NormalScaleRoundsToZero][..],
+            1 => &[],
+            _ => &[StockLoss::ClampedNormalScale],
+        };
+        assert_eq!(losses, expected_loss);
+    }
+}
+
+#[test]
+fn stock_major_default_equivalence_rounds_authored_factors() {
+    check_stock_precision(
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.50000049}}}),
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.50000051}}}),
+        StockLoss::Extension {
+            slot: "KHR_materials_ior",
+        },
+    );
+    check_stock_precision(
+        json!({"occlusionTexture":{"index":0,"strength":0.99999951}}),
+        json!({"occlusionTexture":{"index":0,"strength":0.99999949}}),
+        StockLoss::OcclusionStrength {
+            slot: "occlusionTexture.strength",
+        },
+    );
+    check_stock_precision(
+        json!({"extensions":{"KHR_materials_transmission":{"transmissionFactor":4.99999999e-7}}}),
+        json!({"extensions":{"KHR_materials_transmission":{"transmissionFactor":5.00000001e-7}}}),
+        StockLoss::Extension {
+            slot: "KHR_materials_transmission",
+        },
+    );
+}
+
+#[test]
+fn stock_major_occlusion_rounded_to_zero_disables_binding() {
+    for strength in [1e-7, 4.99999999e-7] {
+        let source = textured(&json!({"occlusionTexture":{"index":0,"strength":strength}}));
+        let asset = load_glb(&source, GltfOptions::default()).unwrap();
+        assert_eq!(
+            asset.stock_primitive(0, 0).unwrap().1.ambient_occlusion(),
+            None
+        );
+    }
+}

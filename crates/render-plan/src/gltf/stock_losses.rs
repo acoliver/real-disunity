@@ -130,10 +130,10 @@ pub(super) fn core_losses<'a>(
     let emissive = raw.active_emissive();
     let factor = raw.effective_emissive();
     let active = factor.iter().any(|&c| c > 0.0);
-    let [red, green, blue] = factor.map(|channel| millionths(f64::from(channel)).to_bits());
+    let [red, green, blue] = factor.map(f64::to_bits);
     let non_grey = red != green || green != blue;
-    let occlusion = raw.active_occlusion().is_some()
-        && differs_in_millionths(f64::from(raw.occlusion_strength), 1.0);
+    let occlusion =
+        raw.active_occlusion().is_some() && differs_in_millionths(raw.occlusion_strength(), 1.0);
     [
         back_face,
         occlusion.then_some(StockLoss::OcclusionStrength {
@@ -170,41 +170,51 @@ fn stock_sampler(s: GltfSampler) -> bool {
 
 pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = StockLoss> + '_ {
     let ext = &raw.extensions;
-    let nonunit = |factor: f32| factor.to_bits() != 1.0_f32.to_bits();
+    let factors = &raw.precision.extension;
+    let nonunit = |factor: f64| differs_in_millionths(factor, 1.0);
     [
         (
             "KHR_materials_clearcoat",
-            ext.clearcoat.as_ref().is_some_and(|c| c.factor > 0.0),
+            ext.clearcoat
+                .as_ref()
+                .is_some_and(|c| differs_in_millionths(factors.clearcoat.current(c.factor), 0.0)),
         ),
         // Zero effective emission is represented by omitting emission entirely.
         (
             "KHR_materials_emissive_strength",
-            ext.emissive_strength.is_some_and(nonunit)
-                && raw.effective_emissive().iter().any(|&c| c > 0.0),
+            nonunit(raw.emissive_strength()) && raw.effective_emissive().iter().any(|&c| c > 0.0),
         ),
         (
             "KHR_materials_ior",
             ext.ior
-                .is_some_and(|ior| differs_in_millionths(f64::from(ior), 1.5)),
+                .is_some_and(|ior| differs_in_millionths(factors.ior.current(ior), 1.5)),
         ),
         (
             "KHR_materials_sheen",
-            ext.sheen
-                .as_ref()
-                .is_some_and(|s| s.color.iter().any(|&c| c > 0.0)),
+            ext.sheen.as_ref().is_some_and(|s| {
+                s.color
+                    .into_iter()
+                    .zip(factors.sheen_color)
+                    .any(|(value, f)| differs_in_millionths(f.current(value), 0.0))
+            }),
         ),
         (
             "KHR_materials_specular",
             ext.specular.as_ref().is_some_and(|s| {
-                nonunit(s.factor)
-                    || s.color.into_iter().any(nonunit)
+                nonunit(factors.specular.current(s.factor))
+                    || s.color
+                        .into_iter()
+                        .zip(factors.specular_color)
+                        .any(|(value, f)| nonunit(f.current(value)))
                     || s.texture.is_some()
                     || s.color_texture.is_some()
             }),
         ),
         (
             "KHR_materials_transmission",
-            ext.transmission.as_ref().is_some_and(|t| t.factor > 0.0),
+            ext.transmission.as_ref().is_some_and(|t| {
+                differs_in_millionths(factors.transmission.current(t.factor), 0.0)
+            }),
         ),
     ]
     .into_iter()

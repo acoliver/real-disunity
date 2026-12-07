@@ -1,7 +1,7 @@
 use num_traits::ToPrimitive;
 use serde_json::Value;
 
-use super::{GltfError, shapes};
+use super::{GltfError, GltfMaterialExtensions, shapes};
 
 pub(super) fn validate(material: &Value) -> Result<(), GltfError> {
     let pbr = &material["pbrMetallicRoughness"];
@@ -126,37 +126,119 @@ fn invalid(field: &str) -> GltfError {
     ))
 }
 
-/// Captures the mask and normal-scale factors as the exact f64 the JSON
-/// parser produced, before `preserve_cutoff_boundaries` rewrites a boundary
-/// value and before the typed parse narrows them to f32. The stock checks
-/// compare these values, not the narrowed copies.
-pub(super) fn capture_precision(json: &Value) -> Vec<super::materials::StockPrecision<f64>> {
-    json.get("materials")
-        .and_then(Value::as_array)
-        .map(|materials| {
-            materials
-                .iter()
-                .map(|material| super::materials::StockPrecision {
-                    base_color_alpha: material
-                        .get("pbrMetallicRoughness")
-                        .and_then(|pbr| pbr.get("baseColorFactor"))
-                        .and_then(|factor| factor.as_array())
-                        .and_then(|factor| factor.get(3))
-                        .and_then(Value::as_f64)
-                        .unwrap_or(1.0),
-                    mask_cutoff: material
-                        .get("alphaCutoff")
-                        .and_then(Value::as_f64)
-                        .unwrap_or(0.5),
-                    normal_scale: material
-                        .get("normalTexture")
-                        .and_then(|normal| normal.get("scale"))
-                        .and_then(Value::as_f64)
-                        .unwrap_or(1.0),
-                })
-                .collect()
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct StockPrecision<T> {
+    pub base_color: [T; 4],
+    pub metallic: T,
+    pub roughness: T,
+    pub mask_cutoff: T,
+    pub normal_scale: T,
+    pub occlusion: T,
+    pub emissive: [T; 3],
+    pub extension: ExtensionPrecision<T>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ExtensionPrecision<T> {
+    pub emissive_strength: T,
+    pub ior: T,
+    pub specular: T,
+    pub specular_color: [T; 3],
+    pub transmission: T,
+    pub clearcoat: T,
+    pub sheen_color: [T; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AuthoredFactor {
+    authored: f64,
+    published: u32,
+}
+
+impl AuthoredFactor {
+    pub(super) fn new(authored: Option<f64>, published: f32) -> Self {
+        Self {
+            authored: authored.unwrap_or_else(|| f64::from(published)),
+            published: published.to_bits(),
+        }
+    }
+
+    pub(super) fn current(self, value: f32) -> f64 {
+        if value.to_bits() == self.published {
+            self.authored
+        } else {
+            f64::from(value)
+        }
+    }
+}
+
+impl ExtensionPrecision<Option<f64>> {
+    fn capture(ext: &Value) -> Self {
+        let specular = &ext["KHR_materials_specular"];
+        Self {
+            emissive_strength: ext["KHR_materials_emissive_strength"]["emissiveStrength"].as_f64(),
+            ior: ext["KHR_materials_ior"]["ior"].as_f64(),
+            specular: specular["specularFactor"].as_f64(),
+            specular_color: channels(&specular["specularColorFactor"]),
+            transmission: ext["KHR_materials_transmission"]["transmissionFactor"].as_f64(),
+            clearcoat: ext["KHR_materials_clearcoat"]["clearcoatFactor"].as_f64(),
+            sheen_color: channels(&ext["KHR_materials_sheen"]["sheenColorFactor"]),
+        }
+    }
+
+    pub(super) fn publish(
+        self,
+        ext: &GltfMaterialExtensions,
+    ) -> ExtensionPrecision<AuthoredFactor> {
+        let pair = AuthoredFactor::new;
+        let specular = ext.specular.as_ref();
+        let sheen = ext.sheen.as_ref();
+        ExtensionPrecision {
+            emissive_strength: pair(self.emissive_strength, ext.emissive_strength.unwrap_or(1.0)),
+            ior: pair(self.ior, ext.ior.unwrap_or(1.5)),
+            specular: pair(self.specular, specular.map_or(1.0, |s| s.factor)),
+            specular_color: std::array::from_fn(|i| {
+                pair(self.specular_color[i], specular.map_or(1.0, |s| s.color[i]))
+            }),
+            transmission: pair(
+                self.transmission,
+                ext.transmission.as_ref().map_or(0.0, |t| t.factor),
+            ),
+            clearcoat: pair(
+                self.clearcoat,
+                ext.clearcoat.as_ref().map_or(0.0, |c| c.factor),
+            ),
+            sheen_color: std::array::from_fn(|i| {
+                pair(self.sheen_color[i], sheen.map_or(0.0, |s| s.color[i]))
+            }),
+        }
+    }
+}
+
+fn channels<const N: usize>(value: &Value) -> [Option<f64>; N] {
+    std::array::from_fn(|i| value.get(i).and_then(Value::as_f64))
+}
+
+/// Captures validated factors before the cutoff rewrite and the f32 typed parse.
+pub(super) fn capture_precision(json: &Value) -> Vec<StockPrecision<Option<f64>>> {
+    json["materials"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|material| {
+            let pbr = &material["pbrMetallicRoughness"];
+            StockPrecision {
+                base_color: channels(&pbr["baseColorFactor"]),
+                metallic: pbr["metallicFactor"].as_f64(),
+                roughness: pbr["roughnessFactor"].as_f64(),
+                mask_cutoff: material["alphaCutoff"].as_f64(),
+                normal_scale: material["normalTexture"]["scale"].as_f64(),
+                occlusion: material["occlusionTexture"]["strength"].as_f64(),
+                emissive: channels(&material["emissiveFactor"]),
+                extension: ExtensionPrecision::capture(&material["extensions"]),
+            }
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 // gltf-json deserializes alphaCutoff into f32. Preserve the boundaries that

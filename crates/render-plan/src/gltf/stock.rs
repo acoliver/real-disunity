@@ -90,7 +90,7 @@ impl Prepared {
 
     fn normal_scale_loss(&self, raw: &GltfMaterial) -> Option<StockLoss> {
         (raw.active_normal().is_some()
-            && (0.0..=MAX_NORMAL_SCALE).contains(&raw.normal_scale)
+            && (0.0..=MAX_NORMAL_SCALE).contains(&raw.normal_scale())
             && self.material.normal_scale_micro() == 0)
             .then_some(StockLoss::NormalScaleRoundsToZero)
     }
@@ -113,11 +113,11 @@ impl Prepared {
     }
 }
 
-const MAX_NORMAL_SCALE: f32 = 4.0;
+const MAX_NORMAL_SCALE: f64 = 4.0;
 
 #[derive(Clone, Copy)]
 struct FactorAdjustments {
-    normal_scale: Option<f32>,
+    normal_scale: Option<f64>,
     fully_masked: bool,
 }
 
@@ -128,7 +128,7 @@ impl FactorAdjustments {
     };
 
     fn for_lossy(raw: &GltfMaterial) -> Self {
-        let scale = raw.normal_scale;
+        let scale = raw.normal_scale();
         Self {
             normal_scale: (scale.is_finite() && !(0.0..=MAX_NORMAL_SCALE).contains(&scale))
                 .then(|| scale.clamp(0.0, MAX_NORMAL_SCALE)),
@@ -149,7 +149,7 @@ impl FactorAdjustments {
             Some(_) => Some(binding),
             // Unclamped: the stock keeps the binding when the scale rounds
             // to a nonzero millionth. A scale that rounds to zero drops it.
-            None => (millionths(f64::from(raw.normal_scale)) != 0.0).then_some(binding),
+            None => (millionths(raw.normal_scale()) != 0.0).then_some(binding),
         }
     }
 
@@ -618,7 +618,7 @@ impl Conversion<'_> {
                 cutoff_micro: 1_000_000,
             },
             GltfAlphaMode::Mask { cutoff } => SceneAlphaMode::Mask {
-                cutoff_micro: self.precise_scalar(raw.mask_cutoff(cutoff), 1.0, "alphaCutoff")?,
+                cutoff_micro: self.scalar(raw.mask_cutoff(cutoff), 1.0, "alphaCutoff")?,
             },
             GltfAlphaMode::Blend => {
                 return Err(self.error("alphaMode", "blend has no stock material"));
@@ -629,13 +629,14 @@ impl Conversion<'_> {
             .map(|v| v.texture)
             .or(white_texture)
             .ok_or_else(|| self.error("baseColorTexture", "missing white albedo handle"))?;
-        let [r, g, b, _] = raw.base_color_factor;
-        let alpha = self.precise_scalar(raw.alpha_factor(), 1.0, "baseColorFactor")?;
-        let normal_scale = adjustments.normal_scale.unwrap_or(raw.normal_scale);
+        let alpha = self.scalar(raw.alpha_factor(), 1.0, "baseColorFactor")?;
+        let normal_scale = adjustments
+            .normal_scale
+            .unwrap_or_else(|| raw.normal_scale());
         let tint = SceneTint::new([
-            self.scalar(r, 1.0, "baseColorFactor")?,
-            self.scalar(g, 1.0, "baseColorFactor")?,
-            self.scalar(b, 1.0, "baseColorFactor")?,
+            self.tint_channel(0)?,
+            self.tint_channel(1)?,
+            self.tint_channel(2)?,
         ])
         .map_err(|e| self.error("baseColorFactor", &e))?;
         let mat = SceneMaterial::new(SceneMaterialParts {
@@ -644,8 +645,16 @@ impl Conversion<'_> {
             roughness_metallic: raw.metallic_roughness.map(|v| v.texture),
             ambient_occlusion: raw.active_occlusion().map(|v| v.texture),
             self_illumination: emissive.map(|v| v.texture),
-            roughness_micro: self.scalar(raw.roughness_factor, 1.0, "roughnessFactor")?,
-            metalness_micro: self.scalar(raw.metallic_factor, 1.0, "metallicFactor")?,
+            roughness_micro: self.scalar(
+                raw.precision.roughness.current(raw.roughness_factor),
+                1.0,
+                "roughnessFactor",
+            )?,
+            metalness_micro: self.scalar(
+                raw.precision.metallic.current(raw.metallic_factor),
+                1.0,
+                "metallicFactor",
+            )?,
             alpha_mode,
             double_sided: raw.double_sided,
         })
@@ -655,7 +664,7 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
-        if !(0.0..=1.0).contains(&raw.occlusion_strength) {
+        if !(0.0..=1.0).contains(&raw.occlusion_strength()) {
             return Err(self.error("occlusionTexture.strength", "strength is outside 0..=1"));
         }
         mat.with_features(SceneMaterialFeatures {
@@ -668,16 +677,16 @@ impl Conversion<'_> {
         .map_err(|e| self.error("material", &e))
     }
 
-    fn scalar(
-        &self,
-        value: f32,
-        max: f32,
-        slot: &'static str,
-    ) -> Result<u32, StockConversionError> {
-        self.precise_scalar(f64::from(value), f64::from(max), slot)
+    fn tint_channel(&self, i: usize) -> Result<u32, StockConversionError> {
+        let raw = self.raw;
+        self.scalar(
+            raw.precision.base_color[i].current(raw.base_color_factor[i]),
+            1.0,
+            "baseColorFactor",
+        )
     }
 
-    fn precise_scalar(
+    fn scalar(
         &self,
         value: f64,
         max: f64,

@@ -63,7 +63,13 @@ pub(super) fn schedule(
         );
     }
     match cadence {
-        PresentationCadence::Uncapped => (true, ControlFlow::Poll),
+        // An uncapped cadence starts a frame whenever the renderer would admit it, and pacing
+        // comes from the surface's present mode: a vsync mode lets presentation pace frames, and
+        // an uncapped mode leaves them uncapped. A full flight is the one waiting state: the loop
+        // sleeps until the retry below notices the completion instead of polling every turn, so
+        // the event thread does not spin a core while frames are in flight.
+        PresentationCadence::Uncapped if slot_free => (true, ControlFlow::Poll),
+        PresentationCadence::Uncapped => (false, ControlFlow::WaitUntil(now + RETRY)),
         PresentationCadence::Fixed(interval) => {
             let due = now >= deadline.0;
             let start = due && slot_free;
@@ -302,11 +308,36 @@ mod tests {
                     &mut Deadline::new(now),
                     true,
                     pending,
-                    false
+                    true
                 ),
                 (true, ControlFlow::Poll)
             );
         }
+        // A due frame waits for a free slot instead of polling: the loop sleeps one retry and
+        // wakes to notice the completion, so the event thread does not spin while frames are in
+        // flight. When the slot frees the frame starts on the same turn.
+        assert_eq!(
+            schedule(
+                PresentationCadence::Uncapped,
+                now,
+                &mut Deadline::new(now),
+                true,
+                true,
+                false
+            ),
+            (false, ControlFlow::WaitUntil(now + RETRY))
+        );
+        assert_eq!(
+            schedule(
+                PresentationCadence::Uncapped,
+                now,
+                &mut Deadline::new(now),
+                true,
+                false,
+                true
+            ),
+            (true, ControlFlow::Poll)
+        );
         for cadence in [
             PresentationCadence::default(),
             PresentationCadence::Uncapped,

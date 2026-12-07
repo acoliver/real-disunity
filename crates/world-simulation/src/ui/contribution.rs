@@ -12,8 +12,9 @@ use crate::presentation::CoverageTexture as SceneTexture;
 use crate::presentation::extraction::{ScreenCamera, camera_admits};
 use crate::ui::group::{effective_alpha, groups_by_object};
 use crate::ui::{Canvas, CanvasMode, FontBook, RectLayout, TextLayout, UiError, UiLayout};
-use crate::{ComponentDesc, ObjectHandle, World, WorldError};
+use crate::{ComponentDesc, ComponentHandle, ComponentSnapshot, ObjectHandle, World, WorldError};
 use glam::Vec2;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiGlyphQuad {
@@ -75,7 +76,7 @@ pub(crate) fn extract_ui_in(
     let layout = screen
         .world
         .ui_layout(viewport.into(), &crate::ui::UiLayoutRules::default())?;
-    extract_ui_layout_in(screen, fonts, layout)
+    extract_ui_layout_in(screen, fonts, layout).map(|(plan, _)| plan)
 }
 
 /// Extract a freshly resolved layout, including caller-owned menu rules and scroll clips.
@@ -84,64 +85,36 @@ pub fn extract_ui_layout(
     fonts: &FontBook,
     layout: UiLayout,
 ) -> Result<UiRenderPlan, WorldError> {
-    extract_ui_layout_in(&ScreenCamera::new(world), fonts, layout)
+    extract_ui_layout_in(&ScreenCamera::new(world), fonts, layout).map(|(plan, _)| plan)
 }
 
-fn extract_ui_layout_in(
+pub(super) fn extract_ui_layout_in(
     screen: &ScreenCamera<'_>,
     fonts: &FontBook,
     layout: UiLayout,
-) -> Result<UiRenderPlan, WorldError> {
+) -> Result<(UiRenderPlan, Vec<super::UiGraphic>), WorldError> {
     let world = screen.world;
-    let clip_context = clip::ClipContext::new(world)?;
+    let clip_context = clip::ClipContext::new(world);
     let mut texts = Vec::new();
     let mut underlines = Vec::new();
     let mut budget = FrameBudget::default();
     let groups = groups_by_object(world.published_components());
     let camera = screen.selected()?.map(|selected| selected.camera);
+    let context = RowContext::new(world, fonts, &layout, &groups, &clip_context, camera);
     for component in world.published_components() {
-        let ComponentDesc::Text(run) = &component.desc else {
-            continue;
-        };
-        if !run.enabled {
-            continue;
+        if let Some(row) = context.text(component)? {
+            row.append(&mut budget, fonts.limits(), &mut texts, &mut underlines)?;
         }
-        let Some(rect) = layout.rect(component.object) else {
-            validate_missing_text_layout(world, component.object, clip_context.roots())?;
-            continue;
-        };
-        let canvas = super::text_geometry::canvas(world, rect.canvas);
-        let overlay = rect.mode == CanvasMode::ScreenSpaceOverlay;
-        if !overlay && !camera_admits(world, camera, component.object)? {
-            continue;
-        }
-        let text = fonts.layout(
-            run,
-            rect.size.max(Vec2::ZERO),
-            crate::ui::GlyphRaster::default(),
-        )?;
-        budget.add(
-            run.text.chars().filter(|c| *c != '\r').count(),
-            text.atlas.alpha.len(),
-            fonts.limits(),
-        )?;
-        let mut color = run.color;
-        color[3] *= effective_alpha(world, &groups, component.object)?;
-        let clip = clip::text_clip(clip::screen_clip(&layout, rect, &clip_context), rect);
-        underlines.extend(underline::contributions(
-            rect,
-            &text,
-            snap_offset(&text, rect, canvas),
-            run.font_size,
-            color,
-            clip,
-        ));
-        let mut text = contribution(rect, &text, overlay, color, canvas);
-        text.clip_rect = clip;
-        texts.push(text);
     }
     texts.sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
-    let mut graphics = graphics(screen, &layout, &clip_context)?;
+    let legacy = super::graphics::extract_graphics_from_maps(
+        world,
+        &layout,
+        &groups,
+        clip_context.roots(),
+        camera,
+    )?;
+    let mut graphics = graphics(&layout, &clip_context, legacy.clone());
     graphics.extend(underlines);
     graphics.sort_by_key(|c| {
         (
@@ -150,11 +123,176 @@ fn extract_ui_layout_in(
             c.hierarchy_order,
         )
     });
-    Ok(UiRenderPlan {
-        layout,
-        texts,
-        graphics,
-    })
+    Ok((
+        UiRenderPlan {
+            layout,
+            texts,
+            graphics,
+        },
+        legacy,
+    ))
+}
+
+#[derive(Clone)]
+pub(super) struct TextRow {
+    pub(super) glyphs: usize,
+    pub(super) pixels: usize,
+    pub(super) text: UiTextContribution,
+    pub(super) underlines: Vec<UiGraphicContribution>,
+}
+
+impl TextRow {
+    fn append(
+        self,
+        budget: &mut FrameBudget,
+        limits: super::UiLimits,
+        texts: &mut Vec<UiTextContribution>,
+        underlines: &mut Vec<UiGraphicContribution>,
+    ) -> Result<(), UiError> {
+        budget.add(self.glyphs, self.pixels, limits)?;
+        texts.push(self.text);
+        underlines.extend(self.underlines);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct ExtractionRows {
+    pub(super) texts: Vec<(ComponentHandle, Result<TextRow, WorldError>)>,
+    pub(super) graphics: Vec<(ComponentHandle, UiGraphicContribution)>,
+    pub(super) graphic_error: Option<WorldError>,
+}
+
+struct RowContext<'a> {
+    world: &'a World,
+    fonts: &'a FontBook,
+    rects: BTreeMap<ObjectHandle, &'a RectLayout>,
+    viewport: glam::UVec2,
+    groups: &'a BTreeMap<ObjectHandle, super::CanvasGroup>,
+    clips: &'a clip::ClipContext,
+    camera: Option<&'a crate::presentation::Camera>,
+}
+
+impl<'a> RowContext<'a> {
+    fn new(
+        world: &'a World,
+        fonts: &'a FontBook,
+        layout: &'a UiLayout,
+        groups: &'a BTreeMap<ObjectHandle, super::CanvasGroup>,
+        clips: &'a clip::ClipContext,
+        camera: Option<&'a crate::presentation::Camera>,
+    ) -> Self {
+        Self {
+            world,
+            fonts,
+            rects: layout.rects.iter().map(|r| (r.object, r)).collect(),
+            viewport: layout.viewport,
+            groups,
+            clips,
+            camera,
+        }
+    }
+
+    fn clip(&self, rect: &RectLayout) -> [u32; 4] {
+        clip::screen_clip_with(self.viewport, rect, self.clips, |object| {
+            self.rects.get(&object).copied()
+        })
+    }
+
+    fn text(&self, component: &ComponentSnapshot) -> Result<Option<TextRow>, WorldError> {
+        let ComponentDesc::Text(run) = &component.desc else {
+            return Ok(None);
+        };
+        if !run.enabled {
+            return Ok(None);
+        }
+        let Some(rect) = self.rects.get(&component.object) else {
+            validate_missing_text_layout(self.world, component.object, self.clips.roots())?;
+            return Ok(None);
+        };
+        let canvas = super::text_geometry::canvas(self.world, rect.canvas);
+        let overlay = rect.mode == CanvasMode::ScreenSpaceOverlay;
+        if !overlay && !camera_admits(self.world, self.camera, component.object)? {
+            return Ok(None);
+        }
+        let text = self.fonts.layout(
+            run,
+            rect.size.max(Vec2::ZERO),
+            super::GlyphRaster::default(),
+        )?;
+        let mut color = run.color;
+        color[3] *= effective_alpha(self.world, self.groups, component.object)?;
+        let clip = clip::text_clip(self.clip(rect), rect);
+        let underlines = underline::contributions(
+            rect,
+            &text,
+            snap_offset(&text, rect, canvas),
+            run.font_size,
+            color,
+            clip,
+        );
+        let mut draw = contribution(rect, &text, overlay, color, canvas);
+        draw.clip_rect = clip;
+        Ok(Some(TextRow {
+            glyphs: run.text.chars().filter(|c| *c != '\r').count(),
+            pixels: text.atlas.alpha.len(),
+            text: draw,
+            underlines,
+        }))
+    }
+
+    fn graphic(
+        &self,
+        component: &ComponentSnapshot,
+    ) -> Result<Option<UiGraphicContribution>, WorldError> {
+        let Some(rect) = self.rects.get(&component.object) else {
+            return Ok(None);
+        };
+        let graphic = super::graphics::extract_graphic(
+            self.world,
+            component,
+            rect,
+            self.groups,
+            self.camera,
+            |canvas| self.rects.get(self.clips.roots().get(&canvas)?).copied(),
+        )?;
+        Ok(graphic.map(|graphic| UiGraphicContribution {
+            link: None,
+            graphic,
+            hierarchy_order: rect.hierarchy_order,
+            clip_rect: self.clip(rect),
+        }))
+    }
+}
+
+pub(super) fn partition_rows(
+    world: &World,
+    fonts: &FontBook,
+    layout: &UiLayout,
+    groups: &BTreeMap<ObjectHandle, super::CanvasGroup>,
+    clips: &clip::ClipContext,
+    components: &[&ComponentSnapshot],
+    camera: Option<&crate::presentation::Camera>,
+) -> ExtractionRows {
+    let context = RowContext::new(world, fonts, layout, groups, clips, camera);
+    let mut rows = ExtractionRows::default();
+    for component in components {
+        rows.texts.extend(
+            context
+                .text(component)
+                .transpose()
+                .map(|row| (component.handle, row)),
+        );
+        match context.graphic(component) {
+            Ok(graphic) => rows
+                .graphics
+                .extend(graphic.map(|graphic| (component.handle, graphic))),
+            Err(error) => {
+                rows.graphic_error.get_or_insert(error);
+            }
+        }
+    }
+    rows
 }
 
 pub(super) fn contribution(
@@ -218,12 +356,12 @@ fn validate_missing_text_layout(
 }
 
 #[derive(Default)]
-struct FrameBudget {
+pub(super) struct FrameBudget {
     glyphs: usize,
     pixels: usize,
 }
 impl FrameBudget {
-    fn add(
+    pub(super) fn add(
         &mut self,
         glyphs: usize,
         pixels: usize,
@@ -242,32 +380,24 @@ impl FrameBudget {
 }
 
 fn graphics(
-    screen: &ScreenCamera<'_>,
     layout: &UiLayout,
     clip_context: &clip::ClipContext,
-) -> Result<Vec<UiGraphicContribution>, WorldError> {
-    let mut graphics = super::graphics::extract_graphics_in(screen, layout)?
+    extracted: Vec<super::UiGraphic>,
+) -> Vec<UiGraphicContribution> {
+    extracted
         .into_iter()
         .map(|graphic| {
             let rect = layout
                 .rect(graphic.object)
                 .expect("extracted graphic rectangle");
-            Ok(UiGraphicContribution {
+            UiGraphicContribution {
                 link: None,
                 hierarchy_order: rect.draw_order().2,
                 clip_rect: clip::screen_clip(layout, rect, clip_context),
                 graphic,
-            })
+            }
         })
-        .collect::<Result<Vec<_>, WorldError>>()?;
-    graphics.sort_by_key(|c| {
-        (
-            c.graphic.sorting_layer,
-            c.graphic.sorting_order,
-            c.hierarchy_order,
-        )
-    });
-    Ok(graphics)
+        .collect()
 }
 
 pub(super) fn field_clip(

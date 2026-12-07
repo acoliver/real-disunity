@@ -186,3 +186,7 @@ pub enum WorldError {
     #[error("graphics: {0}")]
     Graphics(#[from] graphics::GraphicsError),
 }
+
+#[cfg(all(test, feature = "ui"))]
+#[path = "../tests/ui_font/mod.rs"]
+mod ui_font;

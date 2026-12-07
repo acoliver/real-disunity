@@ -6,6 +6,7 @@ use glam::Vec2;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+static NEXT_BOOK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static NEXT_FONT: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,12 +37,17 @@ pub(super) struct RegisteredFont {
 }
 
 pub struct FontBook {
+    identity: u64,
     fonts: BTreeMap<FontId, RegisteredFont>,
     bytes: usize,
     cache: Mutex<TextCache>,
     pub(super) limits: UiLimits,
 }
 impl FontBook {
+    pub(super) fn identity(&self) -> u64 {
+        self.identity
+    }
+
     pub fn limits(&self) -> UiLimits {
         self.limits
     }
@@ -58,6 +64,7 @@ impl FontBook {
             return Err(UiError::InvalidText);
         }
         Ok(Self {
+            identity: NEXT_BOOK.fetch_add(1, Ordering::Relaxed),
             fonts: BTreeMap::new(),
             bytes: 0,
             cache: Mutex::default(),
@@ -99,6 +106,7 @@ impl FontBook {
             },
         );
         self.bytes = total;
+        self.identity = NEXT_BOOK.fetch_add(1, Ordering::Relaxed);
         Ok(id)
     }
     pub(super) fn validate_single_line(&self, run: &TextRun) -> Result<(), UiError> {

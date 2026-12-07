@@ -102,6 +102,7 @@ impl RetainedHost {
         self.derive_maps(scene);
         self.objects_stale = false;
         self.game_screen = None;
+        self.world_procedural = None;
         self.readiness.camera = (camera.pose, camera.lens, camera.convention);
         self.readiness.world_view = None;
         self.readiness.shadow_policy = None;

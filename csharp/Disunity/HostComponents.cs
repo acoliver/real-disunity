@@ -98,7 +98,6 @@ public static partial class DisunityHost
         value.gameObject = owner;
         NativeComponents.Add(handle, value);
         if (value is RectTransform rect) owner.Transform = rect;
-        if (value is RectTransform or Canvas) RectDimensionMessages.MarkSubtree(owner);
         return value;
     }
 

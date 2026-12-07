@@ -96,6 +96,7 @@ pub enum BillboardPolicy {
 pub struct SceneMeshLod {
     material_slots: Option<Box<[super::SceneLodMaterialSlot]>>,
     vertex_occlusion_micro: Option<Box<[u32]>>,
+    vertex_colors_rg: Option<Box<[[u8; 2]]>>,
     skin_influences: Option<Box<[SceneSkinInfluence]>>,
     skeleton: Option<SkeletonHandle>,
     card: Option<super::SceneCard>,
@@ -170,6 +171,30 @@ impl SceneMeshLod {
         self.vertex_occlusion_micro.as_deref()
     }
 
+    /// Supplies one authored `[red, green]` UNORM8 pair per vertex in vertex order.
+    /// This stream is independent of baked occlusion.
+    ///
+    /// # Errors
+    /// Returns an error unless the number of pairs equals the number of vertices.
+    pub fn with_vertex_colors_rg(
+        mut self,
+        colors: Vec<[u8; 2]>,
+    ) -> Result<Self, SceneValidationError> {
+        if colors.len() != self.vertices.len() {
+            return Err(SceneValidationError::UnsupportedInput {
+                part: "vertex color count differs from vertex count",
+            });
+        }
+        self.vertex_colors_rg = Some(colors.into_boxed_slice());
+        Ok(self)
+    }
+
+    /// Authored UNORM8 color pairs in vertex order, if supplied.
+    #[must_use]
+    pub fn vertex_colors_rg(&self) -> Option<&[[u8; 2]]> {
+        self.vertex_colors_rg.as_deref()
+    }
+
     pub fn with_card(mut self, card: super::SceneCard) -> Result<Self, SceneValidationError> {
         if self.billboard != Some(card.policy()) {
             return Err(SceneValidationError::UnsupportedInput {
@@ -199,6 +224,7 @@ impl SceneMeshLod {
         let level = Self {
             material_slots: None,
             vertex_occlusion_micro: None,
+            vertex_colors_rg: None,
             skin_influences: None,
             skeleton: None,
             card: None,

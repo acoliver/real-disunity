@@ -222,19 +222,30 @@ impl Finish<'_> {
         let program = request.program;
         if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
             match prototype.rebind(bindings.clone(), draw.geometry.clone()) {
-                Ok(rebound) => return Ok(rebound),
+                Ok(rebound) => {
+                    self.runtime.counters.pipeline_hit();
+                    return Ok(rebound);
+                }
                 Err(ContractError::Pipeline) => {}
                 Err(error) => return Err(error.into()),
             }
         }
         let modules = self.runtime.program_modules(program)?;
         let device = self.runtime.device().clone();
+        let started = self
+            .runtime
+            .counters
+            .profiling_pipeline_cache()
+            .then(std::time::Instant::now);
         let created =
             with_pipeline_descriptor(request, &modules, &program.gpu.pipeline, |descriptor| {
                 self.runtime.guarded(|| {
                     CheckedDraw::with_geometry(&device, descriptor, bindings, draw.geometry.clone())
                 })
             })??;
+        if let Some(started) = started {
+            self.runtime.counters.pipeline_built(started.elapsed());
+        }
         self.pipelines
             .insert(key, CachedPipeline::Camera(Box::new(created.clone())));
         Ok(created)
@@ -279,6 +290,7 @@ impl Finish<'_> {
         request.check_color_outputs()?;
         let key = fullscreen_key(&request, bindings);
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {
+            self.runtime.counters.pipeline_hit();
             return Ok(pipeline.clone());
         }
         let modules = self.runtime.program_modules(program)?;
@@ -444,23 +456,24 @@ fn draw_colors(
         .collect())
 }
 
-/// Makes the alpha channel of a source alpha blend the coverage of what is drawn: where the pass
-/// blends the colour by the source alpha and its complement, the alpha channel blends by one and
-/// the complement. Any other blend keeps its alpha.
+/// Adds coverage to RGB-only passes and fixes the shared source-alpha blend's squared alpha.
+/// Explicit separate alpha blends still apply when the pass writes alpha.
 fn coverage_alpha(state: &mut RenderState) {
+    let over = wgpu::BlendState::ALPHA_BLENDING;
     for color in state.colors.iter_mut().flatten() {
-        let Some(blend) = color.blend.as_mut() else {
+        let mut blend = color.blend.unwrap_or(wgpu::BlendState {
+            color: wgpu::BlendComponent::REPLACE,
+            alpha: wgpu::BlendComponent::REPLACE,
+        });
+        if color.write_mask.is_empty() {
             continue;
-        };
-        let over = blend.color.operation == wgpu::BlendOperation::Add
-            && blend.color.src_factor == wgpu::BlendFactor::SrcAlpha
-            && blend.color.dst_factor == wgpu::BlendFactor::OneMinusSrcAlpha;
-        if over {
-            blend.alpha = wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                operation: wgpu::BlendOperation::Add,
-            };
+        }
+        let rgb_only = !color.write_mask.contains(wgpu::ColorWrites::ALPHA);
+        let shared_alpha_blend = blend.color == over.color && blend.alpha == over.color;
+        if rgb_only || shared_alpha_blend {
+            color.write_mask |= wgpu::ColorWrites::ALPHA;
+            blend.alpha = over.alpha;
+            color.blend = Some(blend);
         }
     }
 }

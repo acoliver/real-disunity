@@ -207,6 +207,8 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         inputs: AdaptInputs<'_>,
     ) -> Adapted {
+        let _phase = crate::update_timing::Profile::span("adapter_mapping");
+        let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("adapt");
         let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
@@ -267,7 +269,8 @@ impl OffscreenAdapter {
             .keys()
             .map(|id| ids::render_texture(*id))
             .collect();
-        live_targets.extend(temporary_ids(&snapshot.work));
+        let temporaries = temporary_ids(&snapshot.work);
+        live_targets.extend(temporaries.iter().copied());
         let prior_textures: BTreeSet<_> = work
             .batch
             .progress()
@@ -288,6 +291,7 @@ impl OffscreenAdapter {
         self.stamp_targets(
             reclaim::named_targets(snapshot)
                 .into_iter()
+                .chain(temporaries)
                 .chain(screen)
                 .chain(frozen)
                 .chain(work.ui.map(|_| ids::render_texture(super::atlas_id()))),
@@ -521,6 +525,7 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
+    let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
     let operations = match state.build(runtime, arena, &adapted.frame) {
         Ok(operations) => operations,

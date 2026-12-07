@@ -23,7 +23,7 @@ use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
 /// 10. visible contour IDs, then the opaque colour and depth snapshots
 /// 11. the game's passes after the opaque snapshots
 /// 12. water, then the water mask
-/// 13. transparent alpha (rejected by validation today)
+/// 13. transparent alpha, by occurrence
 /// 14. the post-water depth
 /// 15. the game's passes after the transparent passes
 /// 16. the reflection depth pyramid, by level

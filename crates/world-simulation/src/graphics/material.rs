@@ -5,6 +5,8 @@ use super::{
     BASE_COLOR, ComputeBufferId, GraphicsError, MAIN_COLOR, MAIN_TEXTURE, MaterialId,
     PropertyValue, ShaderId, ShaderProperties, TextureRef, TextureSlot,
 };
+#[cfg(feature = "ui")]
+use crate::ComponentDesc;
 use crate::{World, WorldError};
 
 /// Most keywords, or disabled passes, that a material or the global state holds.
@@ -125,6 +127,7 @@ impl World {
         };
         let id = MaterialId(self.graphics.materials.insert(material)?);
         self.graphics.material_membership += 1;
+        self.note_ui_material_change(id);
         self.note_mesh_material_change();
         Ok(id)
     }
@@ -163,7 +166,9 @@ impl World {
             }
         }
         material.generation += 1;
-        if mesh_inputs(&material.properties) != before {
+        let mesh_changed = mesh_inputs(&material.properties) != before;
+        self.note_ui_material_change(id);
+        if mesh_changed {
             self.note_mesh_material_change();
         }
         Ok(())
@@ -245,6 +250,7 @@ impl World {
             .ok_or(WorldError::Graphics(GraphicsError::StaleMaterial))?;
         self.graphics.material_membership += 1;
         self.clear_active_pass_of(id);
+        self.note_ui_material_change(id);
         self.note_mesh_material_change();
         Ok(())
     }
@@ -259,6 +265,45 @@ impl World {
             .mesh_material_epoch
             .checked_add(1)
             .expect("mesh material epoch overflow");
+    }
+
+    pub(crate) fn note_ui_shader_change(&mut self, shader: ShaderId) {
+        let materials = self
+            .graphics
+            .materials
+            .iter()
+            .filter_map(|(id, material)| (material.shader == shader).then_some(MaterialId(id)))
+            .collect::<Vec<_>>();
+        for material in materials {
+            self.note_ui_material_change(material);
+        }
+    }
+
+    fn note_ui_material_change(&mut self, id: MaterialId) {
+        #[cfg(feature = "ui")]
+        {
+            let owners = self
+                .component_store()
+                .iter(self.identity)
+                .filter_map(|(_, component)| {
+                    matches!(
+                        &component.desc,
+                        ComponentDesc::CanvasRenderer(renderer)
+                            if renderer.world_material == Some(id)
+                    )
+                    .then_some(component.object)
+                })
+                .collect::<Vec<_>>();
+            for owner in owners {
+                self.note_presentation_event(
+                    owner,
+                    crate::presentation_revisions::PresentationKind::Render,
+                    false,
+                );
+            }
+        }
+        #[cfg(not(feature = "ui"))]
+        let _ = id;
     }
 
     pub fn material(&self, id: MaterialId) -> Result<&WorldMaterial, WorldError> {

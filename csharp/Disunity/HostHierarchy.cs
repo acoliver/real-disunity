@@ -46,6 +46,7 @@ public static partial class DisunityHost
 
     internal static IEnumerable<GameObject> UnorderedChildren(GameObject owner)
     {
+        PresentationReadInstrumentation.Record(PresentationReadKind.ChildEnumeration);
         foreach (var handle in NativeChildren(owner))
             if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) yield return child;
     }

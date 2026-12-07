@@ -80,9 +80,10 @@ pub(super) fn textured_quad(mime: &str, image: &[u8]) -> Vec<u8> {
 const MUTATIONS: usize = 2_000;
 const JPEG: &[u8] = include_bytes!("../test-gray.jpg");
 
-fn fixtures() -> [(&'static str, Vec<u8>, usize); 5] {
+fn fixtures() -> [(&'static str, Vec<u8>, usize); 6] {
     let png = png_fixture();
     let color = include_bytes!("../test-color.jpg");
+    let wide = include_bytes!("../test-wide.jpg");
     let progressive = include_bytes!("../test-progressive.jpg");
     [
         ("triangle", triangle_glb(), 0),
@@ -102,6 +103,7 @@ fn fixtures() -> [(&'static str, Vec<u8>, usize); 5] {
             textured_quad("image/jpeg", progressive),
             progressive.len(),
         ),
+        ("wide JPEG", textured_quad("image/jpeg", wide), wide.len()),
     ]
 }
 

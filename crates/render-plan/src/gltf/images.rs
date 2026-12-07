@@ -169,27 +169,21 @@ impl<'a> Textures<'a> {
     }
 }
 
-/// Contains a panic inside the pinned JPEG decoder, which can panic on
-/// malformed input. `catch_unwind` lets the process's panic hook run; this
-/// helper only turns the payload into a typed loader error.
-fn contain_decoder_panic<T>(
-    index: usize,
-    decode: impl FnOnce() -> Result<T, jpeg_decoder::Error>,
-) -> Result<Result<T, jpeg_decoder::Error>, GltfError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
-        .map_err(|_| GltfError::JpegDecoderPanic { index })
-}
-
 #[cfg(test)]
 mod decoder_panic_tests {
     use super::*;
 
     #[test]
-    fn contain_decoder_panic_turns_a_decoder_panic_into_a_typed_error() {
-        let error: Result<Result<(), jpeg_decoder::Error>, GltfError> =
-            contain_decoder_panic(3, || panic!("simulated decoder panic"));
+    fn real_jpeg_decode_path_converts_a_decoder_panic_into_a_typed_error() {
+        let input = ImageInput {
+            index: 3,
+            bytes: include_bytes!("test-wide.jpg"),
+        };
+        let mut budget = Budget::new(TEXTURE_BYTES, 64 * 1024);
         assert!(matches!(
-            error,
+            input.decode_jpeg_with(&mut budget, 64 * 1024 * 1024, |_| panic!(
+                "simulated decoder panic"
+            )),
             Err(GltfError::JpegDecoderPanic { index: 3 })
         ));
     }
@@ -472,15 +466,27 @@ impl ImageInput<'_> {
     }
 
     fn decode_jpeg(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {
+        self.decode_jpeg_with(budget, scratch_limit, |length| {
+            let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
+            decoder.set_max_decoding_buffer_size(length);
+            decoder.decode()
+        })
+    }
+
+    fn decode_jpeg_with(
+        &self,
+        budget: &mut Budget,
+        scratch_limit: usize,
+        decode: impl FnOnce(usize) -> Result<Vec<u8>, jpeg_decoder::Error>,
+    ) -> Result<Rgba, GltfError> {
         let header = self.jpeg_header()?;
         header.check_scratch(self.bytes.len(), scratch_limit)?;
         let (width, height, channels) = (header.width, header.height, header.components);
         let length = image_len(width, height, channels)
             .ok_or_else(|| self.error("JPEG output size overflow"))?;
         let size = charge_texture(budget, width, height)?;
-        let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
-        decoder.set_max_decoding_buffer_size(length);
-        let result = contain_decoder_panic(self.index, move || decoder.decode())?;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(length)))
+            .map_err(|_| GltfError::JpegDecoderPanic { index: self.index })?;
         let pixels = result.map_err(|error| match error {
             jpeg_decoder::Error::Unsupported(_) => self.unsupported(&error.to_string()),
             other => self.error(&other),

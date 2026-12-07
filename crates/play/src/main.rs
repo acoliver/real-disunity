@@ -23,6 +23,8 @@ use worldrunner_play::prepare_player;
 use worldrunner_play::run_player;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 
+mod update_timings;
+
 /// The window a player opens in when `--size` is not given.
 const WINDOW_SIZE: [u32; 2] = [1920, 1080];
 
@@ -35,7 +37,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
-            [--report-each-frame] [--global NAME=v0,v1,v2,v3]...
+            [--report-each-frame] [--update-phase-timers] [--global NAME=v0,v1,v2,v3]...
             [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
@@ -63,8 +65,24 @@ struct Arguments {
     stand_ins: StandInLook,
     /// Whether `--report-each-frame` was given.
     report_each_frame: bool,
+    update_phase_timers: bool,
     /// The player's command line after its executable path, in the order given.
     command_line: Vec<String>,
+}
+
+impl Arguments {
+    fn player_windowed(&self) -> bool {
+        self.screens.is_empty()
+            && self.reads.is_empty()
+            && (self.size.is_some() || !self.keys.is_empty() || !self.captures.is_empty())
+    }
+
+    fn check_update_timings(&self) -> Result<(), String> {
+        if self.update_phase_timers && (self.player.is_none() || !self.player_windowed()) {
+            return Err("--update-phase-timers requires a windowed --player run".into());
+        }
+        Ok(())
+    }
 }
 
 fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
@@ -239,6 +257,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     while let Some(arg) = args.next() {
         if arg == "--report-each-frame" {
             arguments.report_each_frame = true;
+        } else if arg == "--update-phase-timers" {
+            arguments.update_phase_timers = true;
         } else if matches!(arg.as_str(), "--move" | "--click" | "--wheel") {
             parse_pointer(&arg, &mut args, &mut arguments.pointer_events)?;
         } else if arg.starts_with("--") {
@@ -318,6 +338,7 @@ fn player(
             .map_err(|error| error.to_string());
     }
     if windowed {
+        let _profile = arguments.update_phase_timers.then(update_timings::begin);
         let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
         return worldrunner_play::play_player_window_from(&prepared, &window, origin)
             .map(drop)
@@ -406,6 +427,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
 }
 
 fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> {
+    arguments.check_update_timings()?;
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;

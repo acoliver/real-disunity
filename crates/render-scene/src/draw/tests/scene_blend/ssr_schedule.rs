@@ -556,3 +556,26 @@ fn ssr_blend_pending_frame_excludes_disabling_mesh_alpha_until_submit() {
     context.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(!frame.configuration().mesh_alpha);
 }
+
+#[test]
+fn ssr_blend_rejected_settings_leave_the_live_renderer_usable() {
+    use crate::compositor::ConfiguredFrameRenderer;
+    use worldrunner_render_gpu::configuration::{AllocationBudget, ConfigurationError};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let (opaque_renderer, bytes) = at_opaque_budget(&context);
+    let mut settings = opaque_renderer.configuration().clone();
+    let mut renderer = ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(2 * bytes)).unwrap();
+    let before = renderer.generation();
+    settings.mesh_alpha = true;
+    let required = 2 * bytes + u64::from(TARGET).pow(2) * 4 * 3;
+    for _ in 0..2 {
+        assert!(matches!(renderer.reconfigure(&context, settings.clone()),
+            Err(ConfigurationError::Budget { required: r, budget: b }) if (r, b) == (required, 2 * bytes)));
+        assert_eq!(renderer.generation(), before);
+        assert!(!renderer.configuration().mesh_alpha);
+    }
+    settings.mesh_alpha = false;
+    renderer.reconfigure(&context, settings).unwrap();
+    assert_eq!(renderer.generation(), before + 1);
+}

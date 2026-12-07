@@ -283,3 +283,26 @@ fn followup_rotated_singular_uv_transform_has_no_directional_derivatives() {
         (expected.clone(), expected)
     );
 }
+
+#[test]
+fn followup_authored_tangent_uv_provenance_survives_disabled_normal_map() {
+    let source = |scale| {
+        with_tangents(
+            &textured(&json!({
+                "normalTexture":{"index":0,"texCoord":1,"scale":scale}
+            })),
+            [0., 1., 0., 1.],
+        )
+    };
+    let expected = stock_tangents(&source(1.0));
+    assert_eq!(expected, [Some([0, 1_000_000, 0, 1_000_000]); 4]);
+    let asset = load_glb(&source(0.0), GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let mut material = material.clone();
+    material.normal_scale = 1.0;
+    let (mesh, _) = primitive
+        .clone()
+        .into_stock(&material, asset.white_texture)
+        .unwrap();
+    assert_eq!(mesh_frames(&mesh), expected);
+}

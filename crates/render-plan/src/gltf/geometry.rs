@@ -89,7 +89,9 @@ fn load_primitive(
     data.generate_flat_normals(budget, mesh, primitive.index())?;
     let authored_tangents = data.tangents.is_some();
     let normal = material.tangent_binding(material.active_normal());
-    let tangent_uv = normal.map_or(0, |binding| binding.tex_coord);
+    let tangent_uv = material
+        .tangent_binding(material.normal)
+        .map_or(0, |binding| binding.tex_coord);
     let scope = super::FrameScope {
         mesh,
         primitive: primitive.index(),

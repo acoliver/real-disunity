@@ -32,7 +32,7 @@ use worldrunner_render_post::{FrameError, ResourceRef};
 /// when it is built and admit them to a same-frame capture before any frame plans. A pass states
 /// the ones it samples with [`GamePassSpec::reading_snapshots`](super::GamePassSpec::reading_snapshots),
 /// which orders it after the snapshot writers and asks the frame to record them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SnapshotReads {
     /// The opaque scene colour, [`wgpu::TextureFormat::Rgba16Float`], at the frame's extent.
     /// Needs an HDR frame.
@@ -55,7 +55,7 @@ pub struct SnapshotReads {
 
 /// Which forms of the post-water depth a game reads. The stock product is linear metres only; the
 /// device depth is a companion that the same pass writes, so it implies the linear depth.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PostWaterDepth {
     /// Neither form.
     #[default]

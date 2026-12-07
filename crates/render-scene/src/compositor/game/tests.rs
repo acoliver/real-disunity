@@ -568,12 +568,18 @@ fn a_mixed_read_dedupes_layer_expansion_and_reports_the_hazard() {
         .collect();
     assert_eq!(mixed, vec![layer0, mip1]);
 
-    let decoy_texture = targets.texture("decoy").unwrap();
+    // The same spec through a generation whose "mixed" is another texture: the view table's
+    // identity check refuses it. A second generation, because the first one's plan of the same
+    // spec is memoized and a hit replays it without consulting the table.
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let store = super::TargetStore::build(&device, None, &declarations, SIZE);
+    let other = GameTargets::new(Arc::new(store));
+    let decoy_texture = other.texture("decoy").unwrap();
     let mut ordered = vec![AttachmentView::new(layer0, &decoy_texture).unwrap()];
     let mut views = PlanningViews::new(&mut ordered);
     let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
     assert_eq!(
-        targets.plan_pass(&spec, &mut passes, &mut views),
+        other.plan_pass(&spec, &mut passes, &mut views),
         Err(FrameError::AttachmentHazard(layer0))
     );
 }

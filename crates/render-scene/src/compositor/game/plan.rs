@@ -1,4 +1,5 @@
 //! Placing a game's passes in the frame's pass list.
+use super::plan_memo;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
 use std::collections::{BTreeSet, HashSet};
@@ -8,7 +9,7 @@ use worldrunner_render_post::{
 };
 
 /// One colour output of a game pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorOutput {
     /// One mip of one layer of a declared target, named with
     /// [`TargetDeclaration::mip`](super::TargetDeclaration::mip) (`layer(n)` is mip 0, which is the
@@ -34,7 +35,7 @@ pub enum ColorOutput {
 }
 
 /// How a game pass attaches the frame's depth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DepthAccess {
     /// Tests and writes the frame's depth. The first pass to write it clears it; Opaque then
     /// loads it, so stock objects are depth-tested against what the game drew. At
@@ -54,7 +55,7 @@ pub enum DepthAccess {
 }
 
 /// A game pass: where it sits, what it writes and which declared targets it samples.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamePassSpec {
     pub place: GamePlace,
     /// Tells apart the game's passes in one place; they run in this order.
@@ -178,6 +179,17 @@ impl GameTargets {
     /// samples a mip it also renders into and [`FrameError::MissingProducer`] for a sampled mip
     /// nothing wrote.
     pub fn plan_pass(
+        &self,
+        spec: &GamePassSpec,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut PlanningViews<'_>,
+    ) -> Result<FeaturePass, FrameError> {
+        plan_memo::plan_pass(self, spec, passes, views)
+    }
+
+    /// The planning walk itself, which [`Self::plan_pass`] runs only when its memo holds no plan
+    /// for this exact spec, pass list and target state.
+    pub(super) fn plan_pass_uncached(
         &self,
         spec: &GamePassSpec,
         passes: &mut Vec<PassDeclaration>,

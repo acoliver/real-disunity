@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, fmt::Display};
 use serde_json::{Map, Value as Json};
 use worldrunner_unity_serialized::{
     object::PPtr,
-    script_data::{REFERENCES, Value},
+    script_data::{REFERENCES, ScriptFields, Value},
 };
 
 /// Writes decoded fields, resolving each non-null object reference with `resolve`. A
@@ -17,26 +17,26 @@ use worldrunner_unity_serialized::{
 /// `{"$managed": {"class", "assembly", "fields"}}` from the object's reference registry,
 /// which is not written itself; a value that is null (ID -2) is `null`, and an unknown,
 /// missing or self-containing one is `null` with a difference.
-pub(crate) struct FieldWriter<'d, F> {
+pub(crate) struct FieldWriter<'d, 'layout, F> {
     resolve: F,
     differences: &'d mut Vec<String>,
     /// The registry of the object being written, by ID.
-    registry: BTreeMap<i64, Registered>,
+    registry: BTreeMap<i64, Registered<'layout>>,
     /// The IDs being written, to stop a value that contains itself.
     active: Vec<i64>,
 }
 
 /// A `[SerializeReference]` value of an object's registry.
-struct Registered {
+struct Registered<'layout> {
     class: String,
     assembly: String,
-    data: Vec<(String, Value)>,
+    data: ScriptFields<&'layout str>,
 }
 
 /// The value assigned to `[SerializeReference]` fields that hold nothing.
 const NULL_REFERENCE: i64 = -2;
 
-impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
+impl<'d, 'layout, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, 'layout, F> {
     pub(crate) fn new(resolve: F, differences: &'d mut Vec<String>) -> Self {
         Self {
             resolve,
@@ -47,22 +47,27 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
     }
 
     /// The fields as a JSON object; `place` names the owner in differences.
-    pub(crate) fn fields(&mut self, place: &dyn Display, fields: &[(String, Value)]) -> Json {
+    pub(crate) fn fields(
+        &mut self,
+        place: &dyn Display,
+        fields: &[(&'layout str, Value<&'layout str>)],
+    ) -> Json {
         let mut out = Map::new();
-        if let Some((_, Value::Array(entries))) = fields.iter().find(|(name, _)| name == REFERENCES)
+        if let Some((_, Value::Array(entries))) =
+            fields.iter().find(|(name, _)| *name == REFERENCES)
         {
             self.registry = entries.iter().filter_map(registered).collect();
         }
         for (name, value) in fields {
-            if name != REFERENCES {
+            if *name != REFERENCES {
                 let json = self.value(&format_args!("{place}.{name}"), value);
-                out.insert(name.clone(), json);
+                out.insert((*name).to_owned(), json);
             }
         }
         Json::Object(out)
     }
 
-    fn value(&mut self, path: &dyn Display, value: &Value) -> Json {
+    fn value(&mut self, path: &dyn Display, value: &Value<&'layout str>) -> Json {
         match value {
             Value::Bool(flag) => Json::String(if *flag { "1" } else { "0" }.to_owned()),
             Value::Int(number) => Json::String(number.to_string()),
@@ -150,11 +155,11 @@ fn float_text(number: f64) -> String {
 }
 
 /// A registry entry, or `None` for one with no value (a negative ID).
-fn registered(entry: &Value) -> Option<(i64, Registered)> {
+fn registered<'layout>(entry: &Value<&'layout str>) -> Option<(i64, Registered<'layout>)> {
     let Value::Struct(parts) = entry else {
         return None;
     };
-    let get = |name: &str| parts.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+    let get = |name: &str| parts.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
     let (Some(Value::Int(id)), Some(Value::String(class)), Some(Value::String(space))) =
         (get("rid"), get("class"), get("namespace"))
     else {
@@ -187,29 +192,29 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn entry(id: i64, class: &str, data: Vec<(String, Value)>) -> Value {
+    fn entry(id: i64, class: &str, data: ScriptFields<&'static str>) -> Value<&'static str> {
         Value::Struct(vec![
-            ("rid".to_owned(), Value::Int(id)),
-            ("class".to_owned(), Value::String(class.to_owned())),
-            ("namespace".to_owned(), Value::String("Game".to_owned())),
-            (
-                "assembly".to_owned(),
-                Value::String("Game.Runtime".to_owned()),
-            ),
-            ("data".to_owned(), Value::Struct(data)),
+            ("rid", Value::Int(id)),
+            ("class", Value::String(class.to_owned())),
+            ("namespace", Value::String("Game".to_owned())),
+            ("assembly", Value::String("Game.Runtime".to_owned())),
+            ("data", Value::Struct(data)),
         ])
     }
 
-    fn write(fields: &[(String, Value)]) -> (Json, Vec<String>) {
+    fn write(fields: &[(&str, Value<&str>)]) -> (Json, Vec<String>) {
         let mut differences = Vec::new();
         let json = FieldWriter::new(|_| Ok(Json::Null), &mut differences).fields(&"Owner", fields);
         (json, differences)
     }
 
-    fn owner(list: Vec<Value>, registry: Vec<Value>) -> Vec<(String, Value)> {
+    fn owner(
+        list: Vec<Value<&'static str>>,
+        registry: Vec<Value<&'static str>>,
+    ) -> ScriptFields<&'static str> {
         vec![
-            ("items".to_owned(), Value::Array(list)),
-            (REFERENCES.to_owned(), Value::Array(registry)),
+            ("items", Value::Array(list)),
+            (REFERENCES, Value::Array(registry)),
         ]
     }
 
@@ -233,13 +238,10 @@ mod tests {
         };
         let numbers = vec![Value::Int(4); 512];
         let fields = vec![
-            ("numbers".to_owned(), Value::Array(numbers)),
+            ("numbers", Value::Array(numbers)),
             (
-                "nested".to_owned(),
-                Value::Array(vec![Value::Struct(vec![(
-                    "asset".to_owned(),
-                    Value::Object(missing),
-                )])]),
+                "nested",
+                Value::Array(vec![Value::Struct(vec![("asset", Value::Object(missing))])]),
             ),
         ];
         let mut differences = Vec::new();
@@ -259,7 +261,7 @@ mod tests {
 
     #[test]
     fn writes_a_referenced_value_where_it_is_referenced() {
-        let data = vec![("size".to_owned(), Value::Int(4))];
+        let data = vec![("size", Value::Int(4))];
         let fields = owner(
             vec![Value::Reference(7), Value::Reference(NULL_REFERENCE)],
             vec![entry(7, "Quality", data)],
@@ -289,7 +291,7 @@ mod tests {
 
     #[test]
     fn leaves_out_an_unknown_value_and_one_that_contains_itself() {
-        let looping = vec![("next".to_owned(), Value::Reference(3))];
+        let looping = vec![("next", Value::Reference(3))];
         let fields = owner(
             vec![Value::Reference(9), Value::Reference(3)],
             vec![entry(3, "Loop", looping)],

@@ -1,6 +1,6 @@
 use gltf::json::{
     Path, Root,
-    mesh::Semantic,
+    mesh::{Mode, Primitive, Semantic},
     validation::{Checked, Validate},
 };
 use serde::Deserialize;
@@ -16,6 +16,7 @@ pub(super) fn validate(root: &Root, limits: GltfLimits) -> Result<(), GltfError>
         })*};
     }
     check(root, &root.asset, || Path::new().field("asset"))?;
+    validate_version(&root.asset)?;
     validate_sources(root)?;
     tables!(accessors => "accessors", buffers => "buffers", buffer_views => "bufferViews",
         cameras => "cameras", images => "images", materials => "materials", nodes => "nodes",
@@ -35,6 +36,18 @@ fn check(root: &Root, record: &impl Validate, path: impl Fn() -> Path) -> Result
     }
 }
 
+fn validate_version(asset: &gltf::json::Asset) -> Result<(), GltfError> {
+    let supported = asset.version.strip_prefix("2.").is_some_and(|minor| {
+        !minor.is_empty() && minor.bytes().all(|digit| digit.is_ascii_digit())
+    });
+    if !supported || asset.min_version.as_deref().is_some_and(|min| min != "2.0") {
+        return Err(GltfError::unsupported(
+            "glTF version or minimum version incompatible with 2.0",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_sources(root: &Root) -> Result<(), GltfError> {
     for (index, image) in root.images.iter().enumerate() {
         match (&image.buffer_view, &image.uri, &image.mime_type) {
@@ -43,7 +56,8 @@ fn validate_sources(root: &Root) -> Result<(), GltfError> {
                     "image {index} buffer view requires a MIME type"
                 )));
             }
-            (Some(_), None, Some(_)) | (None, Some(_), _) => {}
+            (Some(_), None, Some(_)) => {}
+            (None, Some(_), _) => return Err(GltfError::unsupported("URI images")),
             _ => {
                 return Err(GltfError::Invalid(format!(
                     "image {index} must have exactly one image source"
@@ -75,6 +89,7 @@ fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
             };
             // The upstream primitive hook clones POSITION bounds on every reference.
             check(root, &primitive.mode, || path().field("mode"))?;
+            validate_primitive_features(primitive)?;
             for (semantic, accessor) in &primitive.attributes {
                 check(root, semantic, || path().field("attributes"))?;
                 if *semantic == Checked::Valid(Semantic::Positions) {
@@ -94,6 +109,28 @@ fn validate_meshes(root: &Root, limit: usize) -> Result<(), GltfError> {
                 return Err(GltfError::Missing("POSITION"));
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_primitive_features(primitive: &Primitive) -> Result<(), GltfError> {
+    if primitive.mode != Checked::Valid(Mode::Triangles) {
+        return Err(GltfError::unsupported("non-triangle primitive mode"));
+    }
+    if primitive
+        .targets
+        .as_ref()
+        .is_some_and(|targets| !targets.is_empty())
+    {
+        return Err(GltfError::unsupported("morph targets"));
+    }
+    if primitive.attributes.keys().any(|semantic| {
+        matches!(
+            semantic,
+            Checked::Valid(Semantic::Joints(_) | Semantic::Weights(_))
+        )
+    }) {
+        return Err(GltfError::unsupported("skin vertex attributes"));
     }
     Ok(())
 }

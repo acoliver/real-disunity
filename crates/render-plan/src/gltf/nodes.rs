@@ -13,16 +13,17 @@ pub(super) struct NodeTables {
 }
 
 pub(super) fn validate_transform(index: usize, node: &Value) -> Result<(), GltfError> {
-    if node.get("matrix").is_some() {
+    let field_value = |field: &str| node.get(field).filter(|value| !value.is_null());
+    if field_value("matrix").is_some() {
         for field in ["translation", "rotation", "scale"] {
-            if node.get(field).is_some() {
+            if field_value(field).is_some() {
                 return Err(GltfError::Invalid(format!(
                     "node {index} cannot specify both matrix and {field}"
                 )));
             }
         }
     }
-    if let Some(rotation) = node.get("rotation") {
+    if let Some(rotation) = field_value("rotation") {
         const ROTATION_LENGTH_TOLERANCE: f64 = 1e-4;
         let length = rotation.as_array().and_then(|lanes| {
             if lanes.len() != 4 {

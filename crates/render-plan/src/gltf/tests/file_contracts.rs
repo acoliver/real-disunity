@@ -1,6 +1,9 @@
 use serde_json::json;
 
-use super::{hardening::edit_glb, hardening::textured_quad, *};
+use super::{
+    hardening::{edit_glb, textured_quad},
+    *,
+};
 
 #[test]
 fn custom_vertex_attribute_is_ignored_after_checking_its_accessor() {
@@ -167,7 +170,7 @@ fn multiple_buffers_are_unsupported_even_with_a_higher_buffer_budget() {
     }
 }
 
-fn segment(bytes: &mut Vec<u8>, marker: u8, payload: &[u8]) {
+pub(super) fn segment(bytes: &mut Vec<u8>, marker: u8, payload: &[u8]) {
     bytes.extend([0xff, marker]);
     bytes.extend(u16::try_from(payload.len() + 2).unwrap().to_be_bytes());
     bytes.extend(payload);
@@ -259,4 +262,147 @@ fn jpeg_with_invalid_component_count_is_a_malformed_image() {
     assert!(
         matches!(load_glb(&textured_quad("image/jpeg", &bytes), GltfOptions::default()), Err(GltfError::Image { index: 0, reason }) if reason.contains("component count"))
     );
+}
+
+#[test]
+fn unsupported_document_content_takes_precedence_over_damaged_png() {
+    let source = textured_quad("image/png", b"damaged PNG");
+    for (path, field, value, feature) in [
+        (
+            "/meshes/0/primitives/0",
+            "targets",
+            json!([{"POSITION":0}]),
+            "morph targets",
+        ),
+        (
+            "/meshes/0/primitives/0",
+            "mode",
+            json!(1),
+            "non-triangle primitive mode",
+        ),
+        (
+            "/meshes/0/primitives/0/attributes",
+            "JOINTS_0",
+            json!(0),
+            "skin vertex attributes",
+        ),
+        (
+            "/meshes/0/primitives/0/attributes",
+            "WEIGHTS_0",
+            json!(0),
+            "skin vertex attributes",
+        ),
+    ] {
+        let bytes = edit_glb(&source, |doc, _| {
+            doc.pointer_mut(path).unwrap()[field] = value
+        });
+        assert_unsupported(load_glb(&bytes, GltfOptions::default()), feature);
+    }
+    let bytes = edit_glb(&source, |doc, _| {
+        doc["images"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"uri":"another.png"}));
+    });
+    assert_unsupported(load_glb(&bytes, GltfOptions::default()), "URI images");
+}
+
+#[test]
+fn accepts_gltf_2_minor_versions_only_with_a_compatible_minimum() {
+    for (asset, accepted) in [
+        (json!({"version":"2.0"}), true),
+        (json!({"version":"2.7"}), true),
+        (json!({"version":"2.17","minVersion":"2.0"}), true),
+        (json!({"version":"2.17","minVersion":"2.1"}), false),
+        (json!({"version":"3.0","minVersion":"2.0"}), false),
+        (json!({"version":"1.0"}), false),
+        (json!({"version":"2."}), false),
+        (json!({"version":"2.1.0"}), false),
+        (json!({"version":"2.a"}), false),
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| doc["asset"] = asset.clone());
+        let result = load_glb(&bytes, GltfOptions::default());
+        if accepted {
+            assert!(result.is_ok(), "{asset}: {result:?}");
+        } else {
+            assert_unsupported(result, "version");
+        }
+    }
+}
+
+#[test]
+fn compression_extensions_are_rejected_when_listed_only_as_used() {
+    for extension in [
+        "KHR_draco_mesh_compression",
+        "EXT_meshopt_compression",
+        "KHR_texture_basisu",
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| {
+            doc["extensionsUsed"] = json!([extension]);
+        });
+        assert_unsupported(load_glb(&bytes, GltfOptions::default()), extension);
+    }
+}
+
+#[test]
+fn first_glb_chunk_must_be_json_even_if_its_body_is_valid_json() {
+    let mut bytes = triangle_glb();
+    bytes[16..20].copy_from_slice(b"JUNK");
+    assert_invalid_container(&bytes, "first GLB chunk is not JSON");
+}
+
+#[test]
+fn bin_chunk_length_must_match_the_declaration_except_for_alignment_padding() {
+    let source = triangle_glb();
+    for length in [32, 37] {
+        let bytes = edit_glb(&source, |doc, _| {
+            doc["buffers"][0]["byteLength"] = json!(length)
+        });
+        assert_invalid_container(&bytes, "BIN chunk does not match its buffer declaration");
+    }
+}
+
+#[test]
+fn buffer_view_must_end_inside_its_declared_buffer() {
+    let bytes = edit_glb(&triangle_glb(), |doc, bin| {
+        doc["bufferViews"][0]["byteLength"] = json!(40);
+        doc["buffers"][0]["byteLength"] = json!(37);
+        bin.resize(37, 0);
+    });
+    assert_invalid_container(&bytes, "buffer view exceeds its buffer");
+}
+
+fn assert_invalid_container(bytes: &[u8], expected: &str) {
+    let error = load_glb(bytes, GltfOptions::default()).unwrap_err();
+    assert!(
+        matches!(&error, GltfError::Invalid(reason) if reason == expected),
+        "{error}"
+    );
+}
+
+#[test]
+fn null_node_transform_fields_are_absent() {
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    for (node, translation) in [
+        (
+            json!({"matrix":null,"rotation":[0,0,0,1],"translation":[1,2,3]}),
+            [1., 2., 3.],
+        ),
+        (json!({"rotation":null}), [0.; 3]),
+        (
+            json!({"matrix":identity,"rotation":null,"translation":null,"scale":null}),
+            [0.; 3],
+        ),
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| doc["nodes"][0] = node);
+        let options = GltfOptions {
+            space: GltfSpace::Authored,
+            ..GltfOptions::default()
+        };
+        let asset = load_glb(&bytes, options).unwrap();
+        assert_eq!(
+            asset.nodes()[0].local_transform,
+            glam::Mat4::from_translation(translation.into())
+        );
+    }
 }

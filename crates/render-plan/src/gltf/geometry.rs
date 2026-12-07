@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DVec3, Vec3};
-use gltf::mesh::{Mode, Primitive, Semantic};
+use gltf::mesh::{Primitive, Semantic};
 use num_traits::ToPrimitive;
 
 use crate::{SceneMesh, SceneMeshLod, SceneVertex};
@@ -80,12 +80,6 @@ fn load_primitive(
     options: GltfOptions,
     mesh: usize,
 ) -> Result<GltfPrimitive, GltfError> {
-    if primitive.mode() != Mode::Triangles {
-        return Err(GltfError::unsupported("non-triangle primitive mode"));
-    }
-    if primitive.morph_targets().len() != 0 {
-        return Err(GltfError::unsupported("morph targets"));
-    }
     let extra_uvs = validate_material_uvs(primitive, material)?;
     let mut data = read_streams(primitive, blob, budget, extra_uvs, options.space)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
@@ -267,7 +261,7 @@ fn validate_streams(primitive: &Primitive<'_>) -> Result<usize, GltfError> {
             Semantic::Colors(_) => {
                 matches!(dims, Dimensions::Vec3 | Dimensions::Vec4) && (float || normalized)
             }
-            _ => return Err(GltfError::unsupported("skin vertex attributes")),
+            _ => unreachable!("unsupported semantics passed document validation"),
         };
         if !valid || accessor.count() != position.count() {
             return Err(GltfError::Invalid(format!("invalid {semantic:?} accessor")));

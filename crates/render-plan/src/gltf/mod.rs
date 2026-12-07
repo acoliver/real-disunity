@@ -312,15 +312,6 @@ fn validate_document(
             return Err(GltfError::unsupported(name));
         }
     }
-    if root.asset.version != "2.0"
-        || root
-            .asset
-            .min_version
-            .as_deref()
-            .is_some_and(|v| v != "2.0")
-    {
-        return Err(GltfError::unsupported("glTF version other than 2.0"));
-    }
     if !root.skins.is_empty() {
         return Err(GltfError::unsupported("skins"));
     }

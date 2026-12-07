@@ -6,7 +6,7 @@ use worldrunner_unity_serialized::{
     ClassId,
     classes::MonoBehaviour,
     object::decode,
-    script_data::{ScriptLayouts, Value, read_script},
+    script_data::{ScriptFields, ScriptLayouts, read_script_borrowed},
 };
 
 use crate::{
@@ -79,24 +79,24 @@ pub(crate) type ScriptFailure = (String, String);
 /// A script component's class and decoded fields. A component without a script has no
 /// class and no fields.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ScriptData {
+pub struct ScriptData<'layout> {
     pub class: Option<ScriptClass>,
     /// The object's name: an asset's name, empty for most components.
     pub name: String,
     pub enabled: bool,
-    pub fields: Vec<(String, Value)>,
+    pub fields: ScriptFields<&'layout str>,
 }
 
 /// A `MonoBehaviour`'s script fields, or why they do not decode.
 ///
 /// # Errors
 /// Fails when the file cannot be read or the object's header does not decode.
-pub(crate) fn script_fields(
+pub(crate) fn script_fields<'layout>(
     player: &mut PlayerFiles,
     path: &Path,
     path_id: i64,
-    layouts: &ScriptLayouts,
-) -> Result<Result<ScriptData, ScriptFailure>, PlayerError> {
+    layouts: &'layout ScriptLayouts,
+) -> Result<Result<ScriptData<'layout>, ScriptFailure>, PlayerError> {
     let open = player.open_path(path)?;
     let object = *open
         .file
@@ -132,7 +132,7 @@ pub(crate) fn script_fields(
     let Some(root) = layouts.find(&class.key()) else {
         return Ok(Err((class.key(), "no layout".to_owned())));
     };
-    let fields = read_script(
+    let fields = read_script_borrowed(
         &bytes,
         behaviour.script_data.start,
         big_endian,

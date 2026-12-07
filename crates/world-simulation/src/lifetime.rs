@@ -73,10 +73,12 @@ impl World {
             return Ok(());
         }
         let component = self.component(handle)?;
-        let layout_change = crate::presentation_revisions::layout_presence(&component.desc);
+        let owner = component.object;
+        let desc = component.desc.clone();
+        let layout_change = crate::presentation_revisions::pending_presence(&desc);
         #[cfg(feature = "ui")]
-        let affects_canvas = component.desc.affects_canvas_membership();
-        match component.desc {
+        let affects_canvas = desc.affects_canvas_membership();
+        match desc {
             ComponentDesc::Transform(_) => {
                 return Err(WorldError::InvalidComponent(
                     ComponentError::RequiredTransform,
@@ -84,13 +86,13 @@ impl World {
             }
             ComponentDesc::Renderer { .. } => {
                 self.objects
-                    .get_mut(component.object.0)
+                    .get_mut(owner.0)
                     .expect("live component owner")
                     .renderer = None;
             }
             ComponentDesc::MeshInstance(_) => {
                 self.objects
-                    .get_mut(component.object.0)
+                    .get_mut(owner.0)
                     .expect("live component owner")
                     .mesh_instance = None;
             }
@@ -126,7 +128,7 @@ impl World {
         }
         self.queue_script_cleanup(handle);
         self.lifetime.components.insert(handle);
-        self.note_presentation_components(layout_change);
+        self.note_presentation_components(owner, layout_change, true);
         Ok(())
     }
 
@@ -174,12 +176,18 @@ impl World {
                         crate::presentation_revisions::layout_presence(&component.desc);
                 }
             } else {
+                if let Ok(component) = self.component(handle) {
+                    layout_change |=
+                        crate::presentation_revisions::pending_render_presence(&component.desc);
+                }
                 self.queue_script_cleanup(handle);
             }
         }
-        self.lifetime.objects.extend(nodes);
+        self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
-        self.note_presentation_components(layout_change);
+        if let Some(&root) = nodes.first() {
+            self.note_presentation_components(root, layout_change, true);
+        }
         Ok(())
     }
 
@@ -247,6 +255,16 @@ impl World {
         self.note_object_removed(object);
         self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
         self.note_presentation_change(crate::presentation_revisions::ACTIVITY);
+        self.note_presentation_event(
+            object,
+            crate::presentation_revisions::PresentationKind::Hierarchy,
+            true,
+        );
+        self.note_presentation_event(
+            object,
+            crate::presentation_revisions::PresentationKind::Activity,
+            true,
+        );
         self.clear_follow_links(object);
         let parent = self.objects.get(object.0).and_then(|stored| stored.parent);
         self.relink_child(object, parent, None);

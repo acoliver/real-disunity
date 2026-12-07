@@ -28,13 +28,15 @@ pub fn extract_frame(
     let plan = extract_world_in(&screen, viewport)?;
     let ui = extract_ui_in(&screen, fonts, viewport)?;
     let graphics = extract_graphics_in(&screen, &ui.layout)?;
+    let lights = extract_lights(world)?;
+    let render_shadows = presented_render_shadows_in(&screen)?;
     Ok(PresentationFrame {
         plan,
         ui,
         graphics,
         mesh_objects: extract_mesh_objects_in(&screen)?,
-        lights: extract_lights(world)?,
-        render_shadows: presented_render_shadows_in(&screen)?,
+        lights,
+        render_shadows,
     })
 }
 

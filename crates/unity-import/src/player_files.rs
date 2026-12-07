@@ -36,11 +36,17 @@ pub(crate) struct PlayerFiles {
     pub(crate) data_dir: PathBuf,
     open: BTreeMap<PathBuf, OpenFile>,
     scripts: BTreeMap<(PathBuf, i64), ScriptClass>,
+    pub(crate) io: Option<crate::plan_io::PlanIo>,
 }
 
 impl PlayerFiles {
     pub(crate) fn new(data_dir: &Path) -> Self {
+        Self::with_io(data_dir, None)
+    }
+
+    pub(crate) fn with_io(data_dir: &Path, io: Option<&crate::plan_io::PlanIo>) -> Self {
         Self {
+            io: io.cloned(),
             data_dir: data_dir.to_owned(),
             open: BTreeMap::new(),
             scripts: BTreeMap::new(),
@@ -49,7 +55,7 @@ impl PlayerFiles {
 
     pub(crate) fn open_path(&mut self, path: &Path) -> Result<&mut OpenFile, PlayerError> {
         if !self.open.contains_key(path) {
-            let file = OpenFile::open(path)?;
+            let file = OpenFile::open_with_io(path, self.io.clone())?;
             self.open.insert(path.to_owned(), file);
         }
         Ok(self.open.get_mut(path).expect("opened above"))

@@ -103,6 +103,11 @@ pub struct World {
     presentation_versions: [u64; 5],
     presentation_revisions: Option<&'static crate::PresentationRevisions>,
     pub(crate) pending_presentation_revisions: [bool; 5],
+    pub(crate) pending_presentation_events:
+        Vec<crate::presentation_revisions::PendingPresentationEvent>,
+    pub(crate) presentation_change_log: crate::presentation_revisions::PresentationChangeLog,
+    pub(crate) next_presentation_change: u64,
+    pub(crate) mesh_objects: crate::presentation::mesh_objects::MeshObjectCache,
     pub(crate) objects: Arena<Object>,
     pub(crate) lifetime: crate::lifetime::Lifetime,
     pub(crate) lifecycle: crate::lifecycle::Lifecycle,
@@ -173,6 +178,10 @@ impl World {
             presentation_versions: [0; 5],
             presentation_revisions: None,
             pending_presentation_revisions: [false; 5],
+            pending_presentation_events: Vec::new(),
+            presentation_change_log: std::collections::VecDeque::new(),
+            next_presentation_change: 0,
+            mesh_objects: crate::presentation::mesh_objects::MeshObjectCache::default(),
             lifetime: crate::lifetime::Lifetime::default(),
             shadow_mesh_bounds: std::collections::BTreeMap::new(),
             lifecycle: crate::lifecycle::Lifecycle::default(),
@@ -222,10 +231,19 @@ impl World {
         );
         self.record_change(Change::Created(object));
         self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
-        self.note_presentation_components(crate::presentation_revisions::component_changes(
-            None,
-            Some(&ComponentDesc::Transform(desc.local_transform)),
-        ));
+        self.note_presentation_event(
+            object,
+            crate::presentation_revisions::PresentationKind::Hierarchy,
+            false,
+        );
+        self.note_presentation_components(
+            object,
+            crate::presentation_revisions::component_changes(
+                None,
+                Some(&ComponentDesc::Transform(desc.local_transform)),
+            ),
+            false,
+        );
         Ok(object)
     }
 
@@ -273,6 +291,11 @@ impl World {
                 .expect("validated object")
                 .layer = layer;
             self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
+            self.note_presentation_event(
+                handle,
+                crate::presentation_revisions::PresentationKind::Render,
+                false,
+            );
         }
         self.note_drawables_changed();
         self.record_change(Change::Properties(handle));
@@ -407,7 +430,7 @@ impl World {
             None,
             Some(&self.component(handle)?.desc),
         );
-        self.note_presentation_components(changes);
+        self.note_presentation_components(object, changes, false);
         Ok(handle)
     }
 
@@ -450,10 +473,13 @@ impl World {
 
     fn replace_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
         let after = desc.draw_input();
-        let changes = crate::presentation_revisions::component_changes(
-            Some(&self.component(handle).expect("validated component").desc),
-            Some(&desc),
-        );
+        let before = &self.component(handle).expect("validated component").desc;
+        let changes = crate::presentation_revisions::component_changes(Some(before), Some(&desc));
+        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, &desc)
+            && old.settings != new.settings
+        {
+            self.note_light_settings_changed();
+        }
         let previous = self
             .components
             .replace_desc(handle.0, desc)
@@ -461,7 +487,8 @@ impl World {
         let before = previous.draw_input();
         self.note_drawable_edit(before, after);
         self.note_component_replaced(handle, previous);
-        self.note_presentation_components(changes);
+        let object = self.component(handle).expect("validated component").object;
+        self.note_presentation_components(object, changes, false);
     }
 
     pub(crate) fn component_store(&self) -> &ComponentStore {
@@ -487,11 +514,12 @@ impl World {
             object.components.retain(|owned| *owned != component);
         }
         if let Some(stored) = self.components.get(component.0) {
+            let owner = stored.object;
             let changes =
                 crate::presentation_revisions::component_changes(Some(&stored.desc), None);
             self.physics_population.note_retired(&stored.desc);
             self.components.remove(component.0);
-            self.note_presentation_components(changes);
+            self.note_presentation_components(owner, changes, true);
         }
     }
 

@@ -17,7 +17,6 @@ use worldrunner_play::SuppliedGlobal;
 use worldrunner_play::TargetRead;
 use worldrunner_play::key_code;
 use worldrunner_play::play_game_window;
-use worldrunner_play::play_player_window;
 use worldrunner_play::play_player_windowless;
 use worldrunner_play::prepare;
 use worldrunner_play::prepare_player;
@@ -263,7 +262,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
 /// `--frames` frames of the same step, which is also how `--read-target` writes its reads, at
 /// `--size` (else the window's default). Each `--arg` is one argument of the player's command line,
 /// after its executable path.
-fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
+fn player(
+    data: &std::path::Path,
+    arguments: &Arguments,
+    origin: std::time::Instant,
+) -> Result<(), String> {
     if arguments.game.is_some() || arguments.font.is_some() || arguments.seed.is_some() {
         return Err("--player takes no game name, --font or --seed".into());
     }
@@ -288,7 +291,9 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
         report_each_frame: arguments.report_each_frame,
         read_targets: &arguments.reads,
     };
-    let prepared = prepare_player(data, scene, launch).map_err(|error| error.to_string())?;
+    let prepared = worldrunner_play::startup::measure("prepare_player", || {
+        prepare_player(data, scene, launch).map_err(|error| error.to_string())
+    })?;
     let dt = arguments
         .fixed_dt
         .unwrap_or(Duration::from_nanos(1_000_000_000 / 60));
@@ -314,7 +319,7 @@ fn player(data: &std::path::Path, arguments: &Arguments) -> Result<(), String> {
     }
     if windowed {
         let window = window(arguments.frames, &arguments.captures, arguments.fixed_dt);
-        return play_player_window(&prepared, &window)
+        return worldrunner_play::play_player_window_from(&prepared, &window, origin)
             .map(drop)
             .map_err(|error| error.to_string());
     }
@@ -400,14 +405,14 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
     TargetRead::check_frames(&arguments.reads, arguments.frames.unwrap_or(1))
 }
 
-fn play(arguments: Arguments) -> Result<(), String> {
+fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> {
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
     check_reads(&arguments)?;
     check_globals(&arguments)?;
     check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {
-        return player(&data, &arguments);
+        return player(&data, &arguments, origin);
     }
     let game = arguments.game.ok_or("name a game")?;
     let prepared = prepare(game, arguments.font.as_deref(), arguments.seed)
@@ -494,6 +499,7 @@ fn compute_census(directory: &str) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    let origin = std::time::Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [command, directory] = args.as_slice()
         && command == "compute-census"
@@ -505,7 +511,7 @@ fn main() -> ExitCode {
     {
         return shader_census(directory, properties);
     }
-    match parse(std::env::args().skip(1)).and_then(play) {
+    match parse(std::env::args().skip(1)).and_then(|arguments| play(arguments, origin)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}\n{USAGE}");
@@ -669,7 +675,12 @@ mod tests {
         .expect("parses");
         // The run goes on to read the player's data, which does not exist here; the refusal of
         // `--global` is not what stops it.
-        let error = super::player(std::path::Path::new("Game_Data"), &arguments).unwrap_err();
+        let error = super::player(
+            std::path::Path::new("Game_Data"),
+            &arguments,
+            std::time::Instant::now(),
+        )
+        .unwrap_err();
         assert!(!error.contains("--global"), "{error}");
     }
 
@@ -683,7 +694,8 @@ mod tests {
             let arguments = parsed(args).expect("parses");
             let error = super::check_globals(&arguments).unwrap_err();
             assert_eq!(error, "--global applies only to --player", "{args:?}");
-            let error = super::play(parsed(args).expect("parses")).unwrap_err();
+            let error =
+                super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
             assert_eq!(error, "--global applies only to --player", "{args:?}");
         }
         let plain = parsed(&["snake", "--size", "64x64"]).expect("parses");

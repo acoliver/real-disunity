@@ -1,5 +1,6 @@
 use std::ffi::{CString, OsStr, c_char};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use netcorehost::hostfxr::{AssemblyDelegateLoader, Hostfxr};
 use netcorehost::pdcstring::PdCString;
@@ -50,8 +51,17 @@ pub(crate) struct ManagedBridge {
 }
 
 impl ManagedBridge {
-    pub fn load(config: &ManagedHostConfig) -> Result<Self, HostError> {
+    pub fn load(config: &ManagedHostConfig) -> Result<(Self, Duration), HostError> {
+        let start = Instant::now();
         let loader = managed_loader(config)?;
+        let hostfxr = start.elapsed();
+        Ok((Self::bind(config, &loader)?, hostfxr))
+    }
+
+    fn bind(
+        config: &ManagedHostConfig,
+        loader: &AssemblyDelegateLoader,
+    ) -> Result<Self, HostError> {
         let bridge_type = pdcstring(OsStr::new(&config.bridge_type))?;
         macro_rules! bind {
             ($name:literal, $signature:ty) => {

@@ -34,17 +34,44 @@ fn pane_scene(depth_write: bool) -> RenderScene {
     with_effects(&base, effects)
 }
 
-fn depth_at_center(context: &GpuContext, texture: &wgpu::Texture) -> f32 {
-    let bytes = Readback::new(
+fn read_depth(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
+    Readback::new(
         context.device(),
         FrameConfig::new([TARGET; 2], texture.format(), 1),
         1_000_000,
     )
     .unwrap()
     .read(context.device(), context.submission(), texture)
-    .unwrap();
-    let offset = (TARGET as usize * (TARGET as usize / 2) + TARGET as usize / 2) * 4;
+    .unwrap()
+}
+
+fn depth_at(bytes: &[u8], x: u32, y: u32) -> f32 {
+    let offset = ((TARGET * y + x) * 4) as usize;
     f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+fn assert_taa_final_depth(
+    context: &GpuContext,
+    renderer: &FrameRenderer,
+    depth_write: bool,
+) -> f32 {
+    let center = TARGET / 2;
+    let depth = renderer.post_water_depth().unwrap();
+    let final_depth = read_depth(context, depth.texture());
+    // Native single-sample TAA dilates depth over the 3x3 motion footprint. The
+    // snapshot unprojects positions while TAA linearizes the device depth directly.
+    let expected = (center - 1..=center + 1)
+        .flat_map(|y| (center - 1..=center + 1).map(move |x| (x, y)))
+        .map(|(x, y)| depth_at(&final_depth, x, y))
+        .reduce(f32::min)
+        .unwrap();
+    let history = read_depth(context, &renderer.taa_depth_history());
+    let actual = depth_at(&history, center, center);
+    assert!(
+        (actual - expected).abs() < 0.001,
+        "native TAA history must contain final depth (depth_write={depth_write}): {actual} vs {expected}"
+    );
+    depth_at(&final_depth, center, center)
 }
 
 fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 2]>) {
@@ -111,16 +138,9 @@ fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 
         .before_alpha
         .as_ref()
         .unwrap();
-    let depth = renderer.post_water_depth().unwrap();
-    let final_depth = depth_at_center(context, depth.texture());
-    assert_eq!(
-        depth_at_center(context, &renderer.taa_depth_history()).to_bits(),
-        final_depth.to_bits(),
-        "native TAA history must contain final depth (depth_write={depth_write})"
-    );
     (
-        depth_at_center(context, before),
-        final_depth,
+        depth_at(&read_depth(context, before), TARGET / 2, TARGET / 2),
+        assert_taa_final_depth(context, &renderer, depth_write),
         crate::draw::tests::velocity::read_velocity(
             context,
             renderer.targets().velocity_texture().unwrap(),

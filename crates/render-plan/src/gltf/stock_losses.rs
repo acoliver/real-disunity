@@ -128,7 +128,7 @@ pub(super) fn core_losses<'a>(
             .any(|rgba| rgba.map(f32::to_bits) != [1.0_f32.to_bits(); 4])
     });
     let emissive = raw.active_emissive();
-    let factor = raw.effective_emissive();
+    let factor = raw.stock_emission();
     let active = factor.iter().any(|&c| c > 0.0);
     let [red, green, blue] = factor.map(f64::to_bits);
     let non_grey = red != green || green != blue;
@@ -182,7 +182,7 @@ pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = Stock
         // Zero effective emission is represented by omitting emission entirely.
         (
             "KHR_materials_emissive_strength",
-            nonunit(raw.emissive_strength()) && raw.effective_emissive().iter().any(|&c| c > 0.0),
+            nonunit(raw.emissive_strength()) && raw.stock_emission().iter().any(|&c| c > 0.0),
         ),
         (
             "KHR_materials_ior",

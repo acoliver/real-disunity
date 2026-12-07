@@ -2,7 +2,7 @@ mod position_predicate;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use glam::{DVec3, Vec3};
+use glam::Vec3;
 use gltf::mesh::{Primitive, Semantic};
 use num_traits::ToPrimitive;
 

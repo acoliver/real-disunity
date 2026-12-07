@@ -124,8 +124,8 @@ fn accepts_valid_factors_outside_the_unit_interval() {
         [1.0_f32, 0.0, 0.5].map(f32::to_bits)
     );
     assert_eq!(
-        raw.effective_emissive().map(f32::to_bits),
-        [2.0_f32, 0.0, 1.0].map(f32::to_bits)
+        raw.effective_emissive().map(f64::to_bits),
+        [2.0_f64, 0.0, 1.0].map(f64::to_bits)
     );
     assert_eq!(
         raw.extensions.ior.map(f32::to_bits),

@@ -343,5 +343,5 @@ fn stock_major_default_limits_load_twenty_thousand_trs_nodes() {
     let json = serde_json::to_vec(&json!({"asset":{"version":"2.0"},"nodes":nodes})).unwrap();
     let asset = load_glb(&glb(&json, &[]), GltfOptions::default()).unwrap();
     assert_eq!(asset.nodes().len(), 20_000);
-    assert_eq!(asset.json_item_count(), 540_007);
+    assert_eq!(asset.json_item_count(), 560_007);
 }

@@ -256,13 +256,17 @@ impl GltfMaterial {
     pub(super) fn effective_emissive(&self) -> [f64; 3] {
         let strength = self.emissive_strength();
         std::array::from_fn(|i| {
-            millionths(self.precision.emissive[i].current(self.emissive_factor[i]) * strength)
+            self.precision.emissive[i].current(self.emissive_factor[i]) * strength
         })
+    }
+
+    pub(super) fn stock_emission(&self) -> [f64; 3] {
+        self.effective_emissive().map(millionths)
     }
 
     pub(super) fn active_emissive(&self) -> Option<GltfTextureBinding> {
         self.emissive
-            .filter(|_| self.effective_emissive().iter().any(|&c| c > 0.0))
+            .filter(|_| self.stock_emission().iter().any(|&c| c > 0.0))
     }
 
     /// The authored scale, judged on the exact f64 the JSON parser produced,

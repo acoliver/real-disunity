@@ -22,15 +22,6 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
             [1, 1],
             6,
         );
-        if settings.ssr.is_some_and(|ssr| ssr.enabled) {
-            set.texture(
-                "reflection depth before mesh alpha",
-                [w, h, 1],
-                wgpu::TextureFormat::R32Float,
-                [1, 1],
-                3,
-            );
-        }
         if game.device_depth {
             set.texture(
                 "snapshot device depths",
@@ -81,4 +72,24 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
     if settings.ui_depth {
         set.buffer("annotation depth reconstruction", 80, 3);
     }
+}
+
+/// Each snapshot bank may write its own reflection receiver depth.
+pub(super) fn mesh_alpha_allocations(
+    settings: &RendererConfiguration,
+    mesh_alpha: bool,
+) -> Option<AllocationSet> {
+    if !mesh_alpha || !settings.ssr.is_some_and(|ssr| ssr.enabled) {
+        return None;
+    }
+    let [w, h] = settings.frame.size;
+    let mut allocations = AllocationSet::default();
+    allocations.texture(
+        "reflection depth before mesh alpha",
+        [w, h, 1],
+        wgpu::TextureFormat::R32Float,
+        [1, 1],
+        3,
+    );
+    Some(allocations)
 }

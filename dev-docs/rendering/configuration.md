@@ -63,3 +63,7 @@ attachment replacement still counts the old and new generations because the
 allocator constructs new targets before publishing and retiring the old ones.
 Surface configuration remains a separate native operation requiring idle
 submission exclusion.
+
+With screen-space reflections active, the first placement that uses stock mesh alpha reserves one pre-alpha reflection depth texture per frame slot before the placement is published.
+The existing allocation budget error leaves the resident scene unchanged.
+An unused blended material does not reserve these textures, and removing the last placement releases the reservation after outstanding submissions settle.

@@ -69,6 +69,7 @@ fn new_renderer(
         water: None,
         water_state: std::rc::Rc::default(),
         snapshots: None,
+        mesh_alpha_reservation: None,
         snapshot_ready: std::rc::Rc::default(),
         frame_slot: 0,
         clear_color: settings.clear_color,

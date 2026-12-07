@@ -18,8 +18,8 @@ struct Budgeted {
     baseline: u64,
 }
 
-fn scene_bytes_of(context: &GpuContext) -> u64 {
-    let mut resident = Resident::new(context, &source(), None, crate::tests::CLAMP).unwrap();
+fn scene_bytes_of(context: &GpuContext, source: &RenderScene) -> u64 {
+    let mut resident = Resident::new(context, source, None, crate::tests::CLAMP).unwrap();
     resident_payload(&mut resident)
 }
 
@@ -30,7 +30,7 @@ fn resident_payload(resident: &mut Resident) -> u64 {
 
 /// A presentation configured for the scene's effects, so a rebuild that applies them leaves
 /// the targets alone, with `headroom` bytes of budget above its own storage.
-fn presentation(context: &GpuContext, headroom: u64) -> Presentation {
+fn presentation(context: &GpuContext, source: &RenderScene, headroom: u64) -> Presentation {
     let size = Viewport {
         width: 64,
         height: 64,
@@ -41,7 +41,7 @@ fn presentation(context: &GpuContext, headroom: u64) -> Presentation {
             COLOR,
             [size, size],
             crate::tests::CLAMP,
-            source().effects(),
+            source.effects(),
             &crate::presentation::PresentationPolicy {
                 game: crate::GameRendering::default(),
                 receiver_gradients:
@@ -63,19 +63,23 @@ fn presentation(context: &GpuContext, headroom: u64) -> Presentation {
 impl Budgeted {
     /// `headroom` is the budget left above the presentation's own storage and the initial scene.
     fn new(headroom: u64) -> Self {
+        Self::with_source(source(), headroom)
+    }
+
+    fn with_source(source: RenderScene, headroom: u64) -> Self {
         let context = pollster::block_on(GpuContext::request_with_features_for_test(
             wgpu::Features::empty(),
         ))
         .unwrap();
-        let initial = scene_bytes_of(&context);
-        let mut presentation = presentation(&context, initial + headroom);
+        let initial = scene_bytes_of(&context, &source);
+        let mut presentation = presentation(&context, &source, initial + headroom);
         let baseline = presentation
             .scheduler
             .resident_bytes(&context.device().limits())
             .unwrap();
         let resident = super::super::environment::new_resident(
             &context,
-            &source(),
+            &source,
             None,
             crate::tests::CLAMP,
             &mut presentation,
@@ -83,7 +87,7 @@ impl Budgeted {
         )
         .unwrap();
         Self {
-            host: RetainedHost::new(source(), crate::tests::options()).unwrap(),
+            host: RetainedHost::new(source, crate::tests::options()).unwrap(),
             streaming: Streaming::new(None, crate::tests::CLAMP),
             context,
             resident,
@@ -220,4 +224,91 @@ fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
         reserved,
         "a refused append reserves nothing"
     );
+}
+
+fn reflection_source_with_unused_blend() -> RenderScene {
+    use worldrunner_render_plan::{SceneBlend, SceneBlendKind, SceneSsr};
+    let base = source();
+    let mut materials = base.resources().materials().to_vec();
+    materials.push(
+        SceneMaterial::new(SceneMaterialParts {
+            albedo: TextureHandle::from_raw(0),
+            normal: None,
+            roughness_metallic: None,
+            ambient_occlusion: None,
+            self_illumination: None,
+            roughness_micro: 1_000_000,
+            metalness_micro: 0,
+            alpha_mode: SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight)),
+            double_sided: false,
+        })
+        .unwrap(),
+    );
+    RenderScene::new(SceneParts {
+        resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: None,
+        effects: Some(
+            base.effects()
+                .unwrap()
+                .clone()
+                .with_ssr(SceneSsr {
+                    enabled: true,
+                    ..Default::default()
+                })
+                .unwrap(),
+        ),
+    })
+    .unwrap()
+}
+
+#[test]
+fn first_blend_reserves_reflection_depth_before_publishing_objects() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    const SNAPSHOT_BYTES: u64 = 64 * 64 * 4 * 3;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    for headroom in [0, SNAPSHOT_BYTES] {
+        let mut fixture = Budgeted::with_source(reflection_source_with_unused_blend(), headroom);
+        let gpu = fixture.resident.scene_mut();
+        let original: Vec<_> = gpu
+            .instance_handles()
+            .map(|handle| gpu.instance(handle).unwrap())
+            .collect();
+        let reserved = fixture.reserved();
+        let ready = fixture.host.ready_generation();
+        let id = crate::ObjectId(100);
+        let result = fixture.apply(RetainedUpdate::Add {
+            id,
+            object: SceneObject::new(
+                SceneTransform::IDENTITY,
+                MeshHandle::from_raw(0),
+                MaterialHandle::from_raw(1),
+            ),
+        });
+        if headroom == 0 {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(error, ViewerError::Configuration(ConfigurationError::Budget { required, budget })
+                if required == budget + SNAPSHOT_BYTES),
+                "{error}"
+            );
+            let gpu = fixture.resident.scene_mut();
+            assert_eq!(
+                gpu.instance_handles()
+                    .map(|h| gpu.instance(h).unwrap())
+                    .collect::<Vec<_>>(),
+                original
+            );
+            assert_eq!(fixture.host.ready_generation(), ready);
+            assert_eq!(fixture.reserved(), reserved);
+        } else {
+            result.unwrap();
+            assert!(fixture.resident.scene_mut().uses_stock_mesh_alpha());
+            assert_eq!(fixture.reserved(), reserved + SNAPSHOT_BYTES);
+            fixture.apply(RetainedUpdate::Remove(id)).unwrap();
+            fixture.retire();
+            assert!(!fixture.resident.scene_mut().uses_stock_mesh_alpha());
+            assert_eq!(fixture.reserved(), reserved);
+        }
+    }
 }

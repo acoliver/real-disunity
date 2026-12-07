@@ -184,10 +184,11 @@ impl Presentation {
         context: &worldrunner_render_scene::device::GpuContext,
         plan: PresentationPlan,
         scene: worldrunner_render_scene::compositor::SceneFrameConfiguration,
+        mesh_alpha: bool,
     ) -> Result<(), ViewerError> {
         let native_rcas = plan.settings.post.native_rcas;
         self.scheduler
-            .replace_scene(context, plan.settings, scene)?;
+            .replace_scene_with_mesh_alpha(context, plan.settings, scene, mesh_alpha)?;
         self.scale = plan.scale;
         self.capture_size = plan.capture_size;
         self.capture_pool = plan.capture_pool;

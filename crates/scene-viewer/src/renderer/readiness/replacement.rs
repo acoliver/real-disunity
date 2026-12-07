@@ -89,6 +89,7 @@ impl Streaming {
                 budget: policy.budget.allocation_policy(),
                 environment: bindings,
             },
+            pending.resident.scene_mut().uses_stock_mesh_alpha(),
         )?;
         let pending = self.preparing.take().expect("staged scene");
         let serial = context.submission().submitted_serial();

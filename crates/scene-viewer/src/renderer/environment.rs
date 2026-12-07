@@ -60,6 +60,9 @@ pub(super) fn new_resident(
         .scene_mut()
         .retain_resource_reservation(reservation.resident);
     install(context, &mut resident, presentation, scene.effects(), false)?;
+    presentation
+        .scheduler
+        .set_scene_mesh_alpha(context, resident.scene_mut().uses_stock_mesh_alpha())?;
     drop(reservation.transient);
     tiers.chosen = chosen;
     Ok(resident)

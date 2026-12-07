@@ -105,6 +105,37 @@ impl Objects {
     }
 }
 
+pub(super) fn edits_placements(update: &RetainedUpdate) -> bool {
+    matches!(
+        update,
+        RetainedUpdate::Add { .. }
+            | RetainedUpdate::Remove(_)
+            | RetainedUpdate::Replace { .. }
+            | RetainedUpdate::Objects(_)
+    )
+}
+
+pub(super) fn introduces_mesh_alpha(gpu: &SceneGpu, update: &RetainedUpdate) -> bool {
+    match update {
+        RetainedUpdate::Add { object, .. } | RetainedUpdate::Replace { object, .. } => {
+            gpu.instance_uses_stock_mesh_alpha(*object)
+        }
+        RetainedUpdate::Objects(edits) => {
+            let mut final_edits = std::collections::BTreeSet::new();
+            edits.iter().rev().any(|edit| match edit {
+                SceneObjectEdit::Add { id, object } | SceneObjectEdit::Replace { id, object } => {
+                    final_edits.insert(*id) && gpu.instance_uses_stock_mesh_alpha(*object)
+                }
+                SceneObjectEdit::Remove(id) => {
+                    final_edits.insert(*id);
+                    false
+                }
+            })
+        }
+        _ => false,
+    }
+}
+
 /// Edits were validated against the host's object table before publication.
 fn apply_edit(
     handles: &mut BTreeMap<ObjectId, InstanceHandle>,
@@ -295,19 +326,22 @@ pub(super) fn configure_effects(
     effects: &SceneEffects,
 ) -> Result<(), ViewerError> {
     let settings = preflight_effects(presentation, effects)?;
+    if matches!(resident, Resident::Plain(_)) && effects.depth_fitting().is_some() {
+        return Err(ViewerError::UnsupportedScene(
+            "depth fitting requires directional shadows",
+        ));
+    }
+    let mesh_alpha = resident.scene_mut().uses_stock_mesh_alpha();
+    presentation
+        .scheduler
+        .reconfigure_with_mesh_alpha(context, settings, mesh_alpha)?;
     resident.set_retained_effects(effects)?;
     match resident {
         Resident::Shadowed(scene) => {
             scene.set_scene_depth_fitting(context, effects.depth_fitting())?;
         }
-        Resident::Plain(_) if effects.depth_fitting().is_some() => {
-            return Err(ViewerError::UnsupportedScene(
-                "depth fitting requires directional shadows",
-            ));
-        }
         Resident::Plain(_) => {}
     }
-    presentation.scheduler.reconfigure(context, settings)?;
     super::environment::install(context, resident, presentation, Some(effects), true)?;
     presentation.refresh_targets();
     Ok(())

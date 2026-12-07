@@ -226,9 +226,17 @@ impl Streaming {
         } else if let Some(edit) = front.edit.take() {
             super::resource_edit::publish(context, resident, presentation, edit, update)?;
         } else {
-            let effects = self
-                .objects
-                .apply_updates(resident.scene_mut(), [update.clone()])?;
+            let gpu = resident.scene_mut();
+            let edits_placements = super::retained::edits_placements(update);
+            if edits_placements && super::retained::introduces_mesh_alpha(gpu, update) {
+                presentation.scheduler.set_scene_mesh_alpha(context, true)?;
+            }
+            let effects = self.objects.apply_updates(gpu, [update.clone()])?;
+            if edits_placements {
+                presentation
+                    .scheduler
+                    .set_scene_mesh_alpha(context, gpu.uses_stock_mesh_alpha())?;
+            }
             if let Some(effects) = effects {
                 super::retained::configure_effects(context, resident, presentation, &effects)?;
             }

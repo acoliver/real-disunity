@@ -1,5 +1,6 @@
 //! Complete stock configuration replacement, including effect bindings and history.
 mod build;
+mod mesh_alpha;
 mod scene_install;
 use scene_install::FrameContinuity;
 pub use scene_install::{EnvironmentBindings, SceneFrameConfiguration};
@@ -469,6 +470,7 @@ pub struct ConfiguredFrameRenderer {
     state: Configuration<FrameRenderer>,
     settings: RendererConfiguration,
     history: ToneMapOutput,
+    mesh_alpha: mesh_alpha::Residency,
 }
 impl ConfiguredFrameRenderer {
     /// `budget` is a fixed [`AllocationBudget`] or a policy that resolves one from the
@@ -533,6 +535,7 @@ impl ConfiguredFrameRenderer {
             state,
             settings,
             history,
+            mesh_alpha: mesh_alpha::Residency::default(),
         })
     }
     pub fn configuration(&self) -> &RendererConfiguration {
@@ -578,6 +581,7 @@ impl ConfiguredFrameRenderer {
         self.history.has_effect_history()
     }
     pub fn collect(&mut self) {
+        self.mesh_alpha.collect();
         self.state.collect();
     }
     pub fn reconfigure(
@@ -585,7 +589,7 @@ impl ConfiguredFrameRenderer {
         context: &GpuContext,
         settings: RendererConfiguration,
     ) -> Result<(), ConfigurationError<PostError>> {
-        self.reconfigure_inner(context, settings, None, None)
+        self.reconfigure_inner(context, settings, None, None, self.mesh_alpha.present)
     }
     pub fn reconfigure_guarded(
         &mut self,
@@ -593,7 +597,13 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         guard: &worldrunner_render_gpu::submission::ConfigurationGuard,
     ) -> Result<(), ConfigurationError<PostError>> {
-        self.reconfigure_inner(context, settings, Some(guard), None)
+        self.reconfigure_inner(
+            context,
+            settings,
+            Some(guard),
+            None,
+            self.mesh_alpha.present,
+        )
     }
     /// Installs a scene's frame configuration under the existing allocation owner.
     /// Scene-owned targets and effect history are never carried across this boundary.
@@ -603,7 +613,28 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         scene: SceneFrameConfiguration,
     ) -> Result<(), ConfigurationError<PostError>> {
-        self.reconfigure_inner(context, settings, None, Some(scene))
+        self.replace_scene_with_mesh_alpha(context, settings, scene, false)
+    }
+
+    /// Installs a scene and admits the pre-alpha reflection banks atomically if needed.
+    pub fn replace_scene_with_mesh_alpha(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        scene: SceneFrameConfiguration,
+        mesh_alpha: bool,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, None, Some(scene), mesh_alpha)
+    }
+
+    /// Reconfigures effects or targets for the specified resident scene mesh alpha demand.
+    pub fn reconfigure_with_mesh_alpha(
+        &mut self,
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        mesh_alpha: bool,
+    ) -> Result<(), ConfigurationError<PostError>> {
+        self.reconfigure_inner(context, settings, None, None, mesh_alpha)
     }
 
     fn reconfigure_inner(
@@ -612,6 +643,7 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         guard: Option<&worldrunner_render_gpu::submission::ConfigurationGuard>,
         scene: Option<SceneFrameConfiguration>,
+        mesh_alpha: bool,
     ) -> Result<(), ConfigurationError<PostError>> {
         // Contexts pair one device with one authority; wgpu IDs may repeat across instances.
         if !self.state.uses_authority(context.submission()) {
@@ -625,6 +657,13 @@ impl ConfiguredFrameRenderer {
         settings
             .validate(context)
             .map_err(ConfigurationError::Allocation)?;
+        let reservation = mesh_alpha::reserve_replacement(
+            &mut self.state,
+            context,
+            &settings,
+            mesh_alpha,
+            scene.as_ref().map(|scene| scene.budget),
+        )?;
         let previous = self.state.current();
         if previous.chain.registered_feature_count()
             != usize::from(previous.stock_water().is_some()) + previous.game.features
@@ -670,6 +709,7 @@ impl ConfiguredFrameRenderer {
             };
             scope.finish()?;
             install?;
+            next.mesh_alpha_reservation = reservation;
             Ok(next)
         };
         let owned_guard;
@@ -688,6 +728,7 @@ impl ConfiguredFrameRenderer {
         )?;
         self.history = history_output(self.state.current());
         self.settings = settings;
+        self.mesh_alpha.present = mesh_alpha;
         Ok(())
     }
     pub fn select_frame_slot(&mut self, slot: usize) {

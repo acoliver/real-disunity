@@ -1,0 +1,180 @@
+use super::*;
+
+#[test]
+fn generated_tangents_are_rejected_in_strict_and_reported_in_lossy() {
+    // The `textured` fixture has no authored TANGENT, so loading it generates
+    // an area-weighted basis. Strict refuses a generated frame (item 2), and
+    // lossy reports GeneratedTangents after the material losses.
+    let source = textured(&json!({"normalTexture":{"index":0}}));
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    assert!(!primitive.authored_tangents);
+    assert!(primitive.tangents_generated());
+    assert_eq!(asset.validate_stock(primitive).unwrap_err().slot, "TANGENT");
+    let mat = asset.material(primitive.material).unwrap();
+    let (_, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(mat, asset.white_texture)
+        .unwrap();
+    assert_eq!(losses, [StockLoss::GeneratedTangents]);
+}
+
+#[test]
+fn generated_frames_from_collapsed_uvs_pass_the_shared_predicate() {
+    // Zero UV scale collapses every triangle's UV derivative; the fallback
+    // frame stays valid and generated-tangent reporting still applies.
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"scale":[0.0,0.0]}}}}));
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    for vertex in primitive.mesh.lods()[0].vertices() {
+        let tangent = vertex.tangent_micro.unwrap();
+        assert!(crate::SceneVertex::tangent_frame_is_valid(
+            vertex.normal_micro,
+            tangent
+        ));
+    }
+    assert!(primitive.tangents_generated());
+}
+
+#[test]
+fn authored_frame_validation_uses_quantized_vertex_directions() {
+    let base = quad(5123, json!({}), &[]);
+    let bad_normal = edit_glb(&base, |_, bin| {
+        bin[68..72].copy_from_slice(&0.000_000_4_f32.to_le_bytes());
+    });
+    for (bytes, vertex, reason) in [
+        (bad_normal, 1, "NORMAL"),
+        (
+            edit_glb(&base, |_, bin| {
+                bin[68..72].copy_from_slice(&f32::NAN.to_le_bytes());
+            }),
+            1,
+            "NORMAL",
+        ),
+        (
+            with_tangents(&base, [f32::INFINITY, 0.0, 0.0, 1.0]),
+            0,
+            "TANGENT",
+        ),
+        (
+            with_tangents(&base, [1.0, 0.0, 0.0, 0.999_999_9]),
+            0,
+            "TANGENT",
+        ),
+        (with_tangents(&base, [0.0, 0.0, 0.0, 1.0]), 0, "TANGENT"),
+        (
+            with_tangents(&base, [0.000_000_4, 0.0, 1.0, 1.0]),
+            0,
+            "TANGENT",
+        ),
+    ] {
+        for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+            let options = GltfOptions {
+                space,
+                ..GltfOptions::default()
+            };
+            assert!(
+                matches!(load_glb(&bytes, options), Err(GltfError::InvalidVertexFrame {
+                mesh: 0, primitive: 0, vertex: actual, attribute,
+            }) if actual == vertex && attribute == reason)
+            );
+        }
+    }
+}
+
+#[test]
+fn v_only_and_two_axis_mirrors_keep_authored_tangents() {
+    for (scale, expected) in [
+        ([2.0, -3.0], [0, 1_000_000, 0, -1_000_000]),
+        ([-2.0, -3.0], [0, -1_000_000, 0, 1_000_000]),
+    ] {
+        let mirror = textured(&json!({"normalTexture":{"index":0,"extensions":{
+            "KHR_texture_transform":{"scale":scale}}}}));
+        let authored = with_tangents(&mirror, [0., 1., 0., 1.]);
+        assert_eq!(stock_tangents(&authored), [Some(expected); 4]);
+    }
+}
+
+#[test]
+fn regenerated_tangent_budget_failure_keeps_the_loader_error() {
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":0.7}}}}));
+    let source = edit_glb(&source, |_, bin| {
+        // Fold the second UV triangle onto the first.
+        bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+    });
+    let source = with_tangents(&source, [1., 0., 0., 1.]);
+    let asset = load_glb(
+        &source,
+        GltfOptions {
+            limits: GltfLimits {
+                max_vertices: 4,
+                ..GltfLimits::default()
+            },
+            ..GltfOptions::default()
+        },
+    )
+    .unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let error = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap_err();
+    assert_eq!(error.slot, "normalTexture");
+    let source = std::error::Error::source(&error).and_then(|e| e.downcast_ref::<GltfError>());
+    assert!(matches!(
+        source,
+        Some(GltfError::Limit {
+            resource: "vertices",
+            limit: 4
+        })
+    ));
+}
+
+#[test]
+fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
+    // Every duplicated stream carries a distinct value per source vertex,
+    // so the split copies the right corner's position, both UV sets and
+    // colour instead of an arbitrary one.
+    let bytes = edit_glb(
+        &textured(&json!({"normalTexture":{"index":0}})),
+        |_, bin| {
+            // Fold the second triangle's first UV corner onto the first
+            // triangle's, mirroring the w lane so the frames split.
+            bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+        },
+    );
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let p = &asset.meshes()[0].primitives[0];
+    let lod = &p.mesh.lods()[0];
+    let idx: Vec<_> = lod.indices().iter().map(|&index| index as usize).collect();
+    assert_eq!(lod.vertices().len(), 6);
+    // The seam vertex appears in both triangles with opposite handedness.
+    let seam = [idx[0], idx[3]];
+    assert_ne!(seam[0], seam[1]);
+    for &i in &seam {
+        let frame = lod.vertices()[i].tangent_micro.unwrap();
+        assert!(frame[2].abs() <= 1_000_000);
+    }
+    assert_ne!(
+        lod.vertices()[seam[0]].tangent_micro.unwrap()[3],
+        lod.vertices()[seam[1]].tangent_micro.unwrap()[3]
+    );
+    // The duplicated streams agree between the two frames of the seam.
+    {
+        let [a, b] = seam;
+        assert_eq!(
+            p.positions[a].map(f32::to_bits),
+            p.positions[b].map(f32::to_bits)
+        );
+        assert_eq!(
+            lod.vertices()[a].texcoord_micro,
+            lod.vertices()[b].texcoord_micro
+        );
+        let uv1 = p.uv_set(1).unwrap();
+        assert_eq!(uv1[a].map(f32::to_bits), uv1[b].map(f32::to_bits));
+        let colors = p.colors.as_ref().unwrap();
+        assert_eq!(colors[a].map(f32::to_bits), colors[b].map(f32::to_bits));
+    }
+}

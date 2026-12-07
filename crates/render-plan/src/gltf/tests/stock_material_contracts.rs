@@ -258,10 +258,10 @@ fn nonzero_normal_scale_that_packs_to_zero_is_a_stock_loss() {
 
 #[test]
 fn normal_scale_below_one_billionth_is_rejected_strictly_and_reported_lossily() {
-    // f32(4.99999999e-7) is nonzero, so the narrowed binding stays active, but
+    // f32(4.999_999_99e-7) is nonzero, so the narrowed binding stays active, but
     // the stock rounds the scale to zero and the map is effectively absent.
     let asset = load_glb(
-        &textured(&json!({"normalTexture":{"index":0,"scale":4.99999999e-7}})),
+        &textured(&json!({"normalTexture":{"index":0,"scale":4.999_999_99e-7}})),
         GltfOptions::default(),
     )
     .unwrap();
@@ -360,9 +360,9 @@ fn textured_mask_keeps_the_exact_millionth_tie() {
     // At alpha 17, both sides keep the texel: 17 * 100005 == 255 * 6667
     // in stock units, and the authored product also reaches the cutoff.
     let asset = load_glb(
-        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.006667,
+        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.006_667,
             "pbrMetallicRoughness":{"baseColorTexture":{"index":0},
-                                   "baseColorFactor":[1,1,1,0.100005]}})),
+                                   "baseColorFactor":[1,1,1,0.100_005]}})),
         GltfOptions::default(),
     )
     .unwrap();
@@ -380,7 +380,7 @@ fn untextured_mask_compares_the_cutoff_at_authored_precision() {
     // Alpha 1 times the authored factor falls below the cutoff. After stock
     // rounding, both factor and cutoff are 500000 and the fragment is kept.
     let asset = load_glb(
-        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.500000001,
+        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.500_000_001,
             "pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5]}})),
         GltfOptions::default(),
     )
@@ -397,8 +397,8 @@ fn untextured_mask_compares_the_cutoff_at_authored_precision() {
 #[test]
 fn stock_occlusion_compares_strength_in_millionths() {
     check_stock_precision(
-        json!({"occlusionTexture":{"index":0,"strength":0.99999994}}),
-        json!({"occlusionTexture":{"index":0,"strength":0.999998}}),
+        json!({"occlusionTexture":{"index":0,"strength":0.999_999_94}}),
+        json!({"occlusionTexture":{"index":0,"strength":0.999_998}}),
         StockLoss::OcclusionStrength {
             slot: "occlusionTexture.strength",
         },
@@ -408,8 +408,8 @@ fn stock_occlusion_compares_strength_in_millionths() {
 #[test]
 fn stock_ior_compares_the_default_in_millionths() {
     check_stock_precision(
-        json!({"extensions":{"KHR_materials_ior":{"ior":1.5000001192092896}}}),
-        json!({"extensions":{"KHR_materials_ior":{"ior":1.500002}}}),
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.500_000_119_209_289_6}}}),
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.500_002}}}),
         StockLoss::Extension {
             slot: "KHR_materials_ior",
         },
@@ -425,8 +425,8 @@ fn stock_emission_compares_grey_channels_in_millionths() {
         slot: "emissiveFactor",
     };
     for (blue, expected) in [
-        (0.99999994, &[textured_loss][..]),
-        (0.999998, &[colored_loss, textured_loss][..]),
+        (0.999_999_94, &[textured_loss][..]),
+        (0.999_998, &[colored_loss, textured_loss][..]),
     ] {
         let asset = load_glb(
             &textured(&json!({"emissiveFactor":[1,1,blue], "emissiveTexture":{"index":0}})),

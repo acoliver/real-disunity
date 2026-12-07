@@ -75,12 +75,7 @@ impl Prepared {
         else {
             return None;
         };
-        // The authored side uses the exact f64 factors the JSON parser
-        // produced, so a cutoff above the f32 narrowing still moves a texel.
-        // The stock side compares in integers, so an exact tie in millionths
-        // survives instead of being lost to f64 division.
-        let factor = raw.precision.base_color_alpha;
-        let cutoff = raw.precision.mask_cutoff;
+        let threshold = raw.precision.mask_alpha_threshold();
         let stock_factor = i64::from(self.material.alpha_factor_micro());
         let stock_cutoff = i64::from(cutoff_micro);
         let first = if raw.base_color.is_some() { 0 } else { 255 };
@@ -88,7 +83,7 @@ impl Prepared {
             .any(|k| {
                 let alpha = f64::from(k) / 255.0;
                 let stock = i64::from(k) * stock_factor >= 255 * stock_cutoff;
-                (alpha * factor >= cutoff) != stock
+                (alpha >= threshold) != stock
             })
             .then_some(StockLoss::MaskCoverage)
     }
@@ -149,12 +144,12 @@ impl FactorAdjustments {
         let binding = raw.active_normal()?;
         match self.normal_scale {
             // Clamped to zero: the stock drops the map.
-            Some(scale) if scale == 0.0 => None,
+            Some(0.0) => None,
             // Clamped to a positive value: the stock keeps the map.
             Some(_) => Some(binding),
             // Unclamped: the stock keeps the binding when the scale rounds
             // to a nonzero millionth. A scale that rounds to zero drops it.
-            None => (millionths(f64::from(raw.normal_scale)) != 0).then_some(binding),
+            None => (millionths(f64::from(raw.normal_scale)) != 0.0).then_some(binding),
         }
     }
 

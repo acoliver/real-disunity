@@ -107,7 +107,7 @@ impl StockLoss {
 /// The stock stores factors in millionths, so a difference below that
 /// precision is not reported: compare the rounded values, not the bits.
 fn differs_in_millionths(value: f64, canonical: f64) -> bool {
-    millionths(value) != millionths(canonical)
+    millionths(value).to_bits() != millionths(canonical).to_bits()
 }
 
 /// `normal` is the stock-effective normal binding: the lossy path decides it
@@ -130,9 +130,8 @@ pub(super) fn core_losses<'a>(
     let emissive = raw.active_emissive();
     let factor = raw.effective_emissive();
     let active = factor.iter().any(|&c| c > 0.0);
-    let [r, g, b] = factor.map(|c| f64::from(c));
-    let grey = [millionths(r), millionths(g), millionths(b)];
-    let non_grey = grey[0].abs_diff(grey[1]) != 0 || grey[1].abs_diff(grey[2]) != 0;
+    let [red, green, blue] = factor.map(|channel| millionths(f64::from(channel)).to_bits());
+    let non_grey = red != green || green != blue;
     let occlusion = raw.active_occlusion().is_some()
         && differs_in_millionths(f64::from(raw.occlusion_strength), 1.0);
     [

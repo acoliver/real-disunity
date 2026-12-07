@@ -31,14 +31,14 @@ fn shared_tangent_weights_compatible_faces_by_area() {
         },
     );
     let uv = uvs.map(|v| DVec2::from_array(v.map(|c| f64::from(c) / 65535.0)));
-    let [(a, area_a), (b, area_b)] = [[0, 1, 2], [0, 2, 3]].map(|[i, j, k]| {
+    let [(first, first_area), (second, second_area)] = [[0, 1, 2], [0, 2, 3]].map(|[i, j, k]| {
         let (edge1, edge2) = (positions[j] - positions[i], positions[k] - positions[i]);
         let (duv1, duv2) = (uv[j] - uv[i], uv[k] - uv[i]);
         let tangent = ((edge1 * duv2.y - edge2 * duv1.y) / duv1.perp_dot(duv2)).normalize();
         (tangent, edge1.cross(edge2).length() / 2.0)
     });
-    let expected = (area_a * a + area_b * b).normalize();
-    let plain = (a + b).normalize();
+    let expected = (first_area * first + second_area * second).normalize();
+    let plain = (first + second).normalize();
     assert!((expected - plain).length() > 0.001);
 
     let asset = load_glb(&source, GltfOptions::default()).unwrap();
@@ -48,7 +48,7 @@ fn shared_tangent_weights_compatible_faces_by_area() {
     let [x, y, z, sign] = lod.vertices()[shared as usize].tangent_micro.unwrap();
     let got = glam::I64Vec3::new(x, y, z).as_dvec3() / 1_000_000.0;
     assert!(
-        (got - expected).length() < 0.000002,
+        (got - expected).length() < 0.000_002,
         "{got:?} versus {expected:?}"
     );
     assert_eq!(sign, 1_000_000);

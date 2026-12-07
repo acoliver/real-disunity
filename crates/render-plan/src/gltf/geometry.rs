@@ -115,40 +115,50 @@ fn load_primitive(
 fn rounding_losses(space: GltfSpace, data: &Streams) -> RoundingLosses {
     let mut losses = RoundingLosses::default();
     for triangle in data.indices.as_chunks::<3>().0 {
-        let [a, b, c] = triangle.map(|i| space.direction(data.positions[i as usize]).as_dvec3());
-        let before = (b - a).cross(c - a);
+        let [origin, first, second] =
+            triangle.map(|i| space.direction(data.positions[i as usize]).as_dvec3());
+        let before = (first - origin).cross(second - origin);
         if before == DVec3::ZERO {
             continue;
         }
-        let [a, b, c] = triangle.map(|i| data.packed_positions[i as usize]);
-        // Exact integer arithmetic for the packed side: a millimetre lane is
-        // an i64, so an edge lane is at most 2^64-1 in magnitude and each
-        // cross-product lane is a difference of two such products, below
-        // 2^128; i128 holds every term exactly. Converting to f64 only after
-        // the cross product cannot cancel a reversal, which an f64 edge
-        // difference does at far-away coordinates.
-        let edge = |end: [i64; 3]| -> [i128; 3] {
-            std::array::from_fn(|i| i128::from(end[i]) - i128::from(a[i]))
-        };
-        let after: [i128; 3] = {
-            let (u, v) = (edge(b), edge(c));
-            std::array::from_fn(|i| {
-                let (j, k) = ((i + 1) % 3, (i + 2) % 3);
-                u[j] * v[k] - u[k] * v[j]
-            })
-        };
-        if after == [0; 3] {
+        let after = packed_cross(triangle.map(|i| data.packed_positions[i as usize]));
+        if after == DVec3::ZERO {
             losses.collapsed += 1;
-        } else {
-            let after: DVec3 = DVec3::from_array(
-                after.map(|lane| lane.to_f64().expect("cross lane fits f64 range")),
-            );
-            if before.dot(after) < 0.0 {
-                losses.reversed += 1;
-            }
+        } else if before.dot(after) < 0.0 {
+            losses.reversed += 1;
         }
     }
     losses
+}
+
+fn packed_cross([origin, first, second]: [[i64; 3]; 3]) -> DVec3 {
+    let edge = |end: [i64; 3]| {
+        std::array::from_fn::<_, 3, _>(|i| i128::from(end[i]) - i128::from(origin[i]))
+    };
+    let (first, second) = (edge(first), edge(second));
+    DVec3::from_array(std::array::from_fn(|axis| {
+        let (j, k) = ((axis + 1) % 3, (axis + 2) % 3);
+        exact_determinant(first[j], second[k], first[k], second[j])
+    }))
+}
+
+fn exact_determinant(lhs_a: i128, lhs_b: i128, rhs_a: i128, rhs_b: i128) -> f64 {
+    // Each edge magnitude is at most u64::MAX. The determinant magnitude
+    // is twice the area of a triangle in a square of side u64::MAX, so it
+    // also fits u128. Keep the sign separate until after cancellation.
+    let lhs = lhs_a.unsigned_abs() * lhs_b.unsigned_abs();
+    let rhs = rhs_a.unsigned_abs() * rhs_b.unsigned_abs();
+    let lhs_negative = (lhs_a < 0) != (lhs_b < 0);
+    let rhs_negative = (rhs_a < 0) != (rhs_b < 0);
+    let (magnitude, negative) = if lhs_negative == rhs_negative {
+        (lhs.abs_diff(rhs), lhs_negative ^ (lhs < rhs))
+    } else {
+        (lhs + rhs, lhs_negative)
+    };
+    let magnitude = magnitude
+        .to_f64()
+        .expect("packed determinant fits f64 range");
+    if negative { -magnitude } else { magnitude }
 }
 
 fn packed_position(space: GltfSpace, position: Vec3) -> Result<[i64; 3], GltfError> {

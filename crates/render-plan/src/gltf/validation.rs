@@ -52,7 +52,7 @@ pub(super) fn preflight(json: &serde_json::Value) -> Result<(), GltfError> {
             let mime = image.get("mimeType").and_then(serde_json::Value::as_str);
             if source && !uri {
                 match mime {
-                    Some("image/png") | Some("image/jpeg") => {}
+                    Some("image/png" | "image/jpeg") => {}
                     Some("image/ktx2") => {
                         return Err(GltfError::unsupported("KTX2 images"));
                     }

@@ -344,7 +344,7 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         "sparse accessors",
     );
     let webp = edit_glb(&source, |doc, _| {
-        doc["images"][0]["mimeType"] = json!("image/webp")
+        doc["images"][0]["mimeType"] = json!("image/webp");
     });
     assert_unsupported(
         load_glb(&webp, GltfOptions::default()),

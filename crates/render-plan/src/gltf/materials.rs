@@ -37,6 +37,15 @@ impl StockPrecision {
         mask_cutoff: 0.5,
         normal_scale: 1.0,
     };
+
+    pub(super) fn mask_alpha_threshold(self) -> f64 {
+        // Multiplying the already-rounded texel fraction can lose a tie.
+        match (self.base_color_alpha, self.mask_cutoff) {
+            (_, 0.0) => 0.0,
+            (0.0, _) => f64::INFINITY,
+            (factor, cutoff) => cutoff / factor,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,10 +200,10 @@ pub(super) fn load(
 /// stores, from the exact f64 the JSON parser produced. Compare the rounded
 /// values, not the bits, so a difference the stock cannot represent is not
 /// reported as a loss.
-pub(super) fn millionths(value: f64) -> i64 {
-    let scaled = (value * 1_000_000.0).round();
-    debug_assert!(scaled.is_finite() && scaled.abs() < i64::MAX as f64);
-    scaled as i64
+pub(super) fn millionths(value: f64) -> f64 {
+    // Validated f32 factors can exceed the range of an i64 in millionths.
+    // Adding zero makes negative zero compare the same as positive zero.
+    (value * 1_000_000.0).round() + 0.0
 }
 
 impl GltfMaterial {

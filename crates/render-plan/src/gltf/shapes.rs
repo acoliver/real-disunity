@@ -160,7 +160,7 @@ fn within_u32(record: &Value, field: &str, name: &str, index: usize) -> Result<(
         .get(field)
         .filter(|value| !value.is_null())
         .and_then(Value::as_u64)
-        .filter(|size| *size > u32::MAX as u64)
+        .filter(|size| *size > u64::from(u32::MAX))
     {
         return Err(GltfError::Invalid(format!(
             "{name} {index} {field} {size} exceeds u32::MAX"

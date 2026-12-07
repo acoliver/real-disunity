@@ -229,8 +229,8 @@ fn far_triangle_reversal_survives_narrowing_in_both_spaces() {
     // EngineScene packs (x, z, y); Authored packs (x, y, z).
     let points = [
         [0.00051_f32, 0.00149, 0.0],
-        [100000000.0, 100000008.0, 0.0],
-        [200000000.0, 200000016.0, 0.0],
+        [100_000_000.0, 100_000_008.0, 0.0],
+        [200_000_000.0, 200_000_016.0, 0.0],
     ];
     for space in [GltfSpace::EngineScene, GltfSpace::Authored] {
         let bytes = edit_glb(&triangle_glb(), |_, bin| {
@@ -263,7 +263,8 @@ fn drifted_trs_quaternion_yields_an_orthonormal_basis() {
     // normalizes it before building the basis, so the rotated axes stay unit
     // length and orthogonal instead of carrying the drift.
     let source = edit_glb(&triangle_glb(), |doc, _| {
-        doc["nodes"][0]["rotation"] = json!([0.0, 0.0, 0.7071421365256069, 0.707142136525607]);
+        doc["nodes"][0]["rotation"] =
+            json!([0.0, 0.0, 0.707_142_136_525_606_9, 0.707_142_136_525_607]);
     });
     let asset = load_glb(&source, GltfOptions::default()).unwrap();
     let local = asset.nodes()[0].local_transform;
@@ -278,4 +279,29 @@ fn drifted_trs_quaternion_yields_an_orthonormal_basis() {
     assert!(y.dot(z).abs() < 1e-6, "y dot z {y:?} {z:?}");
     // The rotation about z by 90 degrees maps x to y.
     assert!((x - Vec3::Y).length() < 1e-6, "rotated x {x:?}");
+}
+
+#[test]
+fn packed_cross_product_handles_positions_near_both_ends_of_the_lane() {
+    let source = edit_glb(&quad(5123, json!({}), &[]), |doc, bin| {
+        const EDGE: f32 = 9.0e15;
+        doc["accessors"][0]["min"] = json!([-EDGE, -EDGE, 0]);
+        doc["accessors"][0]["max"] = json!([EDGE, EDGE, 0]);
+        let corners = [
+            [-EDGE, 0., 0.],
+            [EDGE, -EDGE, 0.],
+            [EDGE, EDGE, 0.],
+            [-EDGE, EDGE, 0.],
+        ];
+        for (dst, lane) in bin[..48]
+            .chunks_exact_mut(4)
+            .zip(corners.into_iter().flatten())
+        {
+            dst.copy_from_slice(&lane.to_le_bytes());
+        }
+    });
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    assert_eq!(primitive.collapsed_after_rounding(), 0);
+    assert_eq!(primitive.reversed_after_rounding(), 0);
 }

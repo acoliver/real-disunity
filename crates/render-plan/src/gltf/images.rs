@@ -480,8 +480,8 @@ impl ImageInput<'_> {
         let size = charge_texture(budget, width, height)?;
         let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
         decoder.set_max_decoding_buffer_size(length);
-        let decoded = contain_decoder_panic(self.index, move || decoder.decode())?;
-        let pixels = decoded.map_err(|error| match error {
+        let result = contain_decoder_panic(self.index, move || decoder.decode())?;
+        let pixels = result.map_err(|error| match error {
             jpeg_decoder::Error::Unsupported(_) => self.unsupported(&error.to_string()),
             other => self.error(&other),
         })?;

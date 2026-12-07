@@ -14,8 +14,37 @@
 //!
 //! The snapshot also copies the materials, shaders and buffers of the UI draws the session's last
 //! presentation holds, which a host draws with in a frame of their own.
+use std::{cell::Cell, time::Instant};
+
 use crate::{DisunityResult, callbacks::mutate, errors::AbiError};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, snapshot_wire};
+
+thread_local! {
+    static PROFILE_FRAME: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Enables graphics timing on the calling thread for this update.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_profile_graphics_update(world: u64, frame: u64) -> DisunityResult {
+    mutate(world, |session| {
+        PROFILE_FRAME.set(Some(frame));
+        session.native.enable_graphics_measurements();
+        Ok(())
+    })
+}
+
+fn measured<T>(stage: &str, work: impl FnOnce() -> T) -> T {
+    let Some(frame) = PROFILE_FRAME.get() else {
+        return work();
+    };
+    let started = Instant::now();
+    let result = work();
+    eprintln!(
+        "[native-phase] f{frame} {stage} ns={}",
+        started.elapsed().as_nanos()
+    );
+    result
+}
 
 /// Writes the length of the snapshot to `length`. With a zero `capacity` that is all it does.
 /// Otherwise `capacity` bytes at `buffer` must hold the snapshot: it is copied there and the
@@ -37,15 +66,27 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
     }
     mutate(world, |s| {
         if s.graphics_snapshot.is_none() {
-            let mut snapshot = GraphicsSnapshot::take(&mut s.native)?;
-            let ui_materials = s
-                .ui_presentation
-                .iter()
-                .flat_map(|plan| &plan.draws)
-                .filter_map(|draw| draw.material)
-                .map(|material| material.id);
-            snapshot.include_materials(&s.native, ui_materials);
-            let bytes = snapshot_wire::encode(&snapshot)
+            let snapshot = measured("snapshot_take", || {
+                let mut snapshot = GraphicsSnapshot::take(&mut s.native)?;
+                let ui_materials = s
+                    .ui_presentation
+                    .iter()
+                    .flat_map(|plan| &plan.draws)
+                    .filter_map(|draw| draw.material)
+                    .map(|material| material.id);
+                snapshot.include_materials(&s.native, ui_materials);
+                Ok::<_, AbiError>(snapshot)
+            })?;
+            if let Some(frame) = PROFILE_FRAME.get()
+                && let Some(metrics) = s.native.take_graphics_measurements()
+            {
+                eprintln!(
+                    "[native-count] f{frame} renderer_scans={} sections={}",
+                    metrics.renderer_scans,
+                    metrics.section_rebuilds.join(",")
+                );
+            }
+            let bytes = measured("snapshot_encode", || snapshot_wire::encode(&snapshot))
                 .map_err(|error| AbiError::Message(error.to_string()))?;
             s.graphics_snapshot = Some(bytes);
         }
@@ -61,7 +102,12 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
                 "the buffer is too small for the graphics snapshot".into(),
             ));
         }
-        unsafe { std::ptr::copy_nonoverlapping(held.as_ptr(), buffer, held.len()) };
+        measured("snapshot_copy", || unsafe {
+            std::ptr::copy_nonoverlapping(held.as_ptr(), buffer, held.len());
+        });
+        if let Some(frame) = PROFILE_FRAME.get() {
+            eprintln!("[native-count] f{frame} wire_bytes={needed}");
+        }
         s.graphics_snapshot = None;
         Ok(())
     })

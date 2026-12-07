@@ -221,6 +221,9 @@ impl World {
         if let Some(set) = self.graphics.render_sets.by_mask.get(&mask) {
             return *set;
         }
+        if let Some(metrics) = &mut self.graphics.graphics_measurements {
+            metrics.renderer_scans += 1;
+        }
         let drawable = self.drawable_renderers(mask);
         let state = &mut self.graphics.render_sets;
         let set = index_of(state.sets.len());

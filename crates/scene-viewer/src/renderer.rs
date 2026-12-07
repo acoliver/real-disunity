@@ -280,13 +280,7 @@ impl Renderer {
             FrameOutput::Presented
         };
         let _ = &dispatch;
-        if let Some(host) = host.as_deref() {
-            self.reject_offscreen_depth_fitting(host)?;
-        }
-        self.prepare_frame(view, ready.admission.slot())?;
-        if let Some(host) = host.as_deref() {
-            self.prepare_camera_history(host);
-        }
+        self.prepare_admitted_scene(view, ready.admission.slot(), host.as_deref())?;
         let output = ready
             .frame
             .texture
@@ -593,6 +587,26 @@ impl Renderer {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             &provisional,
         )
+    }
+
+    fn prepare_admitted_scene(
+        &mut self,
+        view: &SceneView,
+        slot: usize,
+        host: Option<&crate::RetainedHost>,
+    ) -> Result<(), ViewerError> {
+        if let Some(host) = host {
+            self.reject_offscreen_depth_fitting(host)?;
+        }
+        self.prepare_frame(view, slot)?;
+        self.presentation
+            .scheduler
+            .encoding()
+            .set_world_procedural_frame(host.and_then(|host| host.world_procedural.clone()));
+        if let Some(host) = host {
+            self.prepare_camera_history(host);
+        }
+        Ok(())
     }
 
     /// Sizes the presentation targets and selects the admitted slot, clear and frame time.

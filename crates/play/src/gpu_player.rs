@@ -92,6 +92,7 @@ pub struct GpuLaunch {
     pub stand_ins: StandInLook,
     /// Whether a headless run prints the GPU report after every frame, not only at the end.
     pub report_each_frame: bool,
+    pub update_phase_timers: bool,
     /// The records whose targets the run writes to files.
     pub reads: Vec<crate::TargetRead>,
     /// Whether the player's project colour space is Linear.

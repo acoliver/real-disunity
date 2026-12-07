@@ -715,6 +715,8 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_construction_abort", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_construction_abort(ulong world, ulong construction);
         /// <summary>
+        ///  Spaces 0 and 1 reparent, keeping local or world pose. Space 2 publishes a host-side
+        ///  sibling reorder under the current parent, without reparenting or scheduling callbacks.
         ///  # Safety
         ///  Output is writable for one callback record.
         /// </summary>
@@ -738,11 +740,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_script_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_script_enabled(ulong world, ulong identity, uint* output);
-        /// <summary>
-        ///  # Safety
-        ///  `output` is writable for one advance record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_script_set_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_script_set_enabled(ulong world, ulong identity, uint enabled, DisunityAdvance* output);
     }
 }

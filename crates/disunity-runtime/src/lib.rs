@@ -304,16 +304,17 @@ impl DisunityHost {
 
     /// Advances the native scheduler, releasing the ABI call before managed dispatch.
     pub fn advance(&mut self, numerator: u64, denominator: u64) -> Result<(), HostError> {
-        let start = std::mem::take(&mut self.measure_dispatch).then(std::time::Instant::now);
-        let dispatched = self.dispatch(numerator, denominator);
-        if let Some(start) = start {
-            self.first_dispatch = Some(start.elapsed());
-        }
-        dispatched?;
-        self.render_frame()
+        self.advance_with_render_span(numerator, denominator, || ())
     }
 
-    fn dispatch(&self, numerator: u64, denominator: u64) -> Result<(), HostError> {
+    /// Advances the same scheduler, with a caller-owned span around the managed render callback.
+    pub fn advance_with_render_span<T>(
+        &mut self,
+        numerator: u64,
+        denominator: u64,
+        render_span: impl FnOnce() -> T,
+    ) -> Result<(), HostError> {
+        let start = std::mem::take(&mut self.measure_dispatch).then(std::time::Instant::now);
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut work = DisunityAdvance::default();
         let mut result = unsafe { (self.advance)(world, numerator, denominator, &mut work) };
@@ -343,13 +344,17 @@ impl DisunityHost {
                 )
             };
         }
+        if let Some(start) = start {
+            self.first_dispatch = Some(start.elapsed());
+        }
         if let Some(message) = failure {
             return Err(HostError::Managed(message));
         }
         if result.code != 0 {
             return Err(self.native_error(result));
         }
-        Ok(())
+        let _span = render_span();
+        self.render_frame()
     }
 
     /// Asks the managed side to render the frame the world just advanced. The managed host calls

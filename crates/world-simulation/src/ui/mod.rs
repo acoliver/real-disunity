@@ -16,7 +16,9 @@ mod font_data;
 mod fonts;
 use crate::ui_geometry as geometry;
 mod depth;
+pub(crate) mod extraction_cache;
 pub(crate) use depth::CanvasOrders;
+pub use extraction_cache::PreparedUi;
 pub(crate) mod graphics;
 mod group;
 mod interaction;
@@ -257,3 +259,6 @@ impl From<UiError> for WorldError {
 }
 
 pub mod contribution;
+
+#[cfg(test)]
+mod extraction_tests;

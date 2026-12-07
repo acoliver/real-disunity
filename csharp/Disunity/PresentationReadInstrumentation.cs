@@ -9,7 +9,14 @@ internal enum PresentationReadKind
     ScriptEnabled,
     UiRect,
     Rect,
-    Transform
+    Transform,
+    Children,
+    Camera,
+    CameraMatrix,
+    Canvas,
+    CanvasRenderer,
+    Rotation,
+    Cancellation
 }
 
 internal static class PresentationReadInstrumentation

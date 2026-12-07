@@ -281,8 +281,12 @@ impl Renderer {
         host: &mut RetainedHost,
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
-        self.poll()?;
-        self.collect_retained(host)?;
+        let _render = crate::cpu_profile::CpuProfile::span("viewer_render");
+        {
+            let _poll = crate::cpu_profile::CpuProfile::span("viewer_poll");
+            self.poll()?;
+            self.collect_retained(host)?;
+        }
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if matches!(dispatch, HostDispatch::Refuse) {
             return Err(ViewerError::Driver(

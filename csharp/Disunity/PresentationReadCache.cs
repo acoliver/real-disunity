@@ -1,20 +1,15 @@
 using Disunity.Native;
+using UnityEngine;
 
 namespace Disunity.Hosting;
 
-[Flags]
-internal enum PresentationRevisionMask
+internal enum PresentationReadRevision
 {
-    None = 0,
-    Hierarchy = 1,
-    Activity = 2,
-    Enabled = 4,
-    RectTransform = 8,
-    Transform = 16
+    Parent, Children, Flags, Enabled, Rect, Transform, Camera, Canvas, CanvasRenderer, Extent,
+    Count
 }
 
-internal readonly record struct PresentationStamp(ulong Hierarchy, ulong Activity, ulong Enabled,
-    ulong RectTransform, ulong Transform);
+internal readonly record struct PresentationStamp(ulong Local, ulong Shared, ulong HierarchyActivity);
 
 // One typed entry on its owning wrapper. Store the stamp sampled before entering native code.
 internal struct PresentationCache<T>
@@ -42,24 +37,31 @@ internal struct PresentationCache<T>
 
 internal static unsafe class PresentationReadCache
 {
-    private static ulong* _revisionAddress;
+    private const int SharedOffset = 5;
+    private const int RetirementOffset = 7;
+    private static ulong* _address;
+    private static ulong* _rows;
 
     internal static void Initialize()
     {
-        if (_revisionAddress != null) return;
+        if (_address != null) return;
         ulong* address;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_presentation_revisions_address(&address));
-        if (address == null) throw new InvalidOperationException("native presentation revisions address is null");
-        _revisionAddress = address;
+        var result = NativeBindings.disunity_presentation_revisions_address(&address);
+        DisunityHost.ThrowIfError(result);
+        if (address == null || result.detail >> 32 != (ulong)PresentationReadRevision.Count || (uint)result.detail == 0)
+            throw new InvalidOperationException("native library does not expose the managed presentation revision table");
+        _rows = address + RetirementOffset + (uint)result.detail;
+        _address = address;
     }
 
-    internal static PresentationStamp Current(PresentationRevisionMask mask) => new(
-        ReadCounter(0, mask, PresentationRevisionMask.Hierarchy),
-        ReadCounter(1, mask, PresentationRevisionMask.Activity),
-        ReadCounter(2, mask, PresentationRevisionMask.Enabled),
-        ReadCounter(3, mask, PresentationRevisionMask.RectTransform),
-        ReadCounter(4, mask, PresentationRevisionMask.Transform));
+    internal static ulong CancellationRevision => Volatile.Read(ref _address[SharedOffset + 1]);
 
-    private static ulong ReadCounter(int index, PresentationRevisionMask mask, PresentationRevisionMask kind) =>
-        (mask & kind) != 0 && _revisionAddress != null ? Volatile.Read(ref _revisionAddress[index]) : 0;
+    internal static PresentationStamp Current(GameObject owner, PresentationReadRevision kind,
+        bool cameraLayout = false, bool hierarchyActivity = false)
+    {
+        var index = (ulong*)owner.RetirementStripe - (_address + RetirementOffset);
+        var row = _rows + index * (int)PresentationReadRevision.Count;
+        return new(Volatile.Read(ref row[(int)kind]), cameraLayout ? Volatile.Read(ref _address[SharedOffset]) : 0,
+            hierarchyActivity ? Volatile.Read(ref row[(int)PresentationReadRevision.Flags]) : 0);
+    }
 }

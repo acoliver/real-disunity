@@ -70,18 +70,20 @@ struct Prepared {
 
 impl Prepared {
     fn mask_loss(&self, raw: &GltfMaterial) -> Option<StockLoss> {
-        let (GltfAlphaMode::Mask { .. }, SceneAlphaMode::Mask { cutoff_micro }) =
+        let (GltfAlphaMode::Mask { cutoff }, SceneAlphaMode::Mask { cutoff_micro }) =
             (raw.alpha_mode, self.material.alpha_mode())
         else {
             return None;
         };
+        let factor = raw.alpha_factor();
+        let cutoff = raw.mask_cutoff(cutoff);
         let stock_factor = i64::from(self.material.alpha_factor_micro());
         let stock_cutoff = i64::from(cutoff_micro);
         let first = if raw.base_color.is_some() { 0 } else { 255 };
         (first..=255)
             .any(|k| {
                 let stock = i64::from(k) * stock_factor >= 255 * stock_cutoff;
-                keeps_texel(k, raw.precision.base_color_alpha, raw.precision.mask_cutoff) != stock
+                keeps_texel(k, factor, cutoff) != stock
             })
             .then_some(StockLoss::MaskCoverage)
     }
@@ -130,7 +132,7 @@ impl FactorAdjustments {
         Self {
             normal_scale: (scale.is_finite() && !(0.0..=MAX_NORMAL_SCALE).contains(&scale))
                 .then(|| scale.clamp(0.0, MAX_NORMAL_SCALE)),
-            fully_masked: matches!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff } if cutoff.is_finite() && cutoff > 1.0),
+            fully_masked: matches!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff } if raw.mask_cutoff(cutoff).is_finite() && raw.mask_cutoff(cutoff) > 1.0),
         }
     }
 
@@ -616,7 +618,7 @@ impl Conversion<'_> {
                 cutoff_micro: 1_000_000,
             },
             GltfAlphaMode::Mask { cutoff } => SceneAlphaMode::Mask {
-                cutoff_micro: self.scalar(cutoff, 1.0, "alphaCutoff")?,
+                cutoff_micro: self.precise_scalar(raw.mask_cutoff(cutoff), 1.0, "alphaCutoff")?,
             },
             GltfAlphaMode::Blend => {
                 return Err(self.error("alphaMode", "blend has no stock material"));
@@ -627,7 +629,8 @@ impl Conversion<'_> {
             .map(|v| v.texture)
             .or(white_texture)
             .ok_or_else(|| self.error("baseColorTexture", "missing white albedo handle"))?;
-        let [r, g, b, a] = raw.base_color_factor;
+        let [r, g, b, _] = raw.base_color_factor;
+        let alpha = self.precise_scalar(raw.alpha_factor(), 1.0, "baseColorFactor")?;
         let normal_scale = adjustments.normal_scale.unwrap_or(raw.normal_scale);
         let tint = SceneTint::new([
             self.scalar(r, 1.0, "baseColorFactor")?,
@@ -650,11 +653,7 @@ impl Conversion<'_> {
         .with_normal_encoding(SceneNormalEncoding::Rgb, SceneNormalY::Up)
         .with_normal_scale(self.scalar(normal_scale, MAX_NORMAL_SCALE, "normalTexture.scale")?)
         .map_err(|e| self.error("normalTexture.scale", &e))?
-        .with_alpha_factor(self.scalar(
-            if adjustments.fully_masked { 0.0 } else { a },
-            1.0,
-            "baseColorFactor",
-        )?)
+        .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
         if !(0.0..=1.0).contains(&raw.occlusion_strength) {
             return Err(self.error("occlusionTexture.strength", "strength is outside 0..=1"));
@@ -675,6 +674,15 @@ impl Conversion<'_> {
         max: f32,
         slot: &'static str,
     ) -> Result<u32, StockConversionError> {
+        self.precise_scalar(f64::from(value), f64::from(max), slot)
+    }
+
+    fn precise_scalar(
+        &self,
+        value: f64,
+        max: f64,
+        slot: &'static str,
+    ) -> Result<u32, StockConversionError> {
         if !(0.0..=max).contains(&value) {
             return Err(self.error(
                 slot,
@@ -683,8 +691,7 @@ impl Conversion<'_> {
         }
         // Multiply in f64 before rounding: an f32 product can land exactly on
         // 0.5 and round up, which would hide a scale that should round to zero.
-        Ok((f64::from(value) * 1_000_000.0)
-            .round()
+        Ok(millionths(value)
             .to_u32()
             .expect("validated material scalar fits u32"))
     }

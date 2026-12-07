@@ -130,7 +130,7 @@ fn invalid(field: &str) -> GltfError {
 /// parser produced, before `preserve_cutoff_boundaries` rewrites a boundary
 /// value and before the typed parse narrows them to f32. The stock checks
 /// compare these values, not the narrowed copies.
-pub(super) fn capture_precision(json: &Value) -> Vec<super::materials::StockPrecision> {
+pub(super) fn capture_precision(json: &Value) -> Vec<super::materials::StockPrecision<f64>> {
     json.get("materials")
         .and_then(Value::as_array)
         .map(|materials| {

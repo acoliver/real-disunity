@@ -20,23 +20,42 @@ use super::{
 /// loader's own `gltf` version.
 pub use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
-/// The mask factors and normal scale kept as the `f64` values parsed from the
-/// JSON. The `f32` copies in `GltfMaterial` narrow values that change mask
-/// coverage or that round a nonzero scale to zero, so the stock checks use
-/// these exact values.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct StockPrecision {
-    pub base_color_alpha: f64,
-    pub mask_cutoff: f64,
-    pub normal_scale: f64,
+pub(super) struct StockPrecision<T> {
+    pub base_color_alpha: T,
+    pub mask_cutoff: T,
+    pub normal_scale: T,
 }
 
-impl StockPrecision {
+impl StockPrecision<f64> {
     const DEFAULT: Self = Self {
         base_color_alpha: 1.0,
         mask_cutoff: 0.5,
         normal_scale: 1.0,
     };
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AuthoredFactor {
+    authored: f64,
+    published: u32,
+}
+
+impl AuthoredFactor {
+    fn new(authored: f64, published: f32) -> Self {
+        Self {
+            authored,
+            published: published.to_bits(),
+        }
+    }
+
+    pub(super) fn current(self, value: f32) -> f64 {
+        if value.to_bits() == self.published {
+            self.authored
+        } else {
+            f64::from(value)
+        }
+    }
 }
 
 /// Compares the exact products without rounding either side of the cutoff.
@@ -154,13 +173,13 @@ pub struct GltfMaterial {
     pub alpha_mode: GltfAlphaMode,
     pub double_sided: bool,
     pub extensions: GltfMaterialExtensions,
-    pub(super) precision: StockPrecision,
+    precision: StockPrecision<AuthoredFactor>,
 }
 
 pub(super) fn load(
     document: &Document,
     material: &Material<'_>,
-    precision: Option<StockPrecision>,
+    precision: Option<StockPrecision<f64>>,
     textures: &mut Textures<'_>,
 ) -> Result<GltfMaterial, GltfError> {
     let pbr = material.pbr_metallic_roughness();
@@ -169,16 +188,19 @@ pub(super) fn load(
     // A primitive without `material` reads the crate's default, which has no
     // JSON record, so its factors take the glTF defaults.
     let precision = precision.unwrap_or(StockPrecision::DEFAULT);
+    let base_color_factor = pbr.base_color_factor();
+    let normal_scale = normal
+        .as_ref()
+        .map_or(1.0, gltf::material::NormalTexture::scale);
+    let mask_cutoff = material.alpha_cutoff().unwrap_or(0.5);
     Ok(GltfMaterial {
         name: material.name().map(str::to_owned),
-        base_color_factor: pbr.base_color_factor(),
+        base_color_factor,
         base_color: bind_info(pbr.base_color_texture(), textures, true)?,
         metallic_factor: pbr.metallic_factor(),
         roughness_factor: pbr.roughness_factor(),
         metallic_roughness: bind_info(pbr.metallic_roughness_texture(), textures, false)?,
-        normal_scale: normal
-            .as_ref()
-            .map_or(1.0, gltf::material::NormalTexture::scale),
+        normal_scale,
         normal: normal
             .map(|v| {
                 bind(
@@ -209,13 +231,17 @@ pub(super) fn load(
         alpha_mode: match material.alpha_mode() {
             AlphaMode::Opaque => GltfAlphaMode::Opaque,
             AlphaMode::Mask => GltfAlphaMode::Mask {
-                cutoff: material.alpha_cutoff().unwrap_or(0.5),
+                cutoff: mask_cutoff,
             },
             AlphaMode::Blend => GltfAlphaMode::Blend,
         },
         double_sided: material.double_sided(),
         extensions: extensions::load(document, material, textures)?,
-        precision,
+        precision: StockPrecision {
+            base_color_alpha: AuthoredFactor::new(precision.base_color_alpha, base_color_factor[3]),
+            mask_cutoff: AuthoredFactor::new(precision.mask_cutoff, mask_cutoff),
+            normal_scale: AuthoredFactor::new(precision.normal_scale, normal_scale),
+        },
     })
 }
 
@@ -230,6 +256,20 @@ pub(super) fn millionths(value: f64) -> f64 {
 }
 
 impl GltfMaterial {
+    pub(super) fn alpha_factor(&self) -> f64 {
+        self.precision
+            .base_color_alpha
+            .current(self.base_color_factor[3])
+    }
+
+    pub(super) fn mask_cutoff(&self, cutoff: f32) -> f64 {
+        self.precision.mask_cutoff.current(cutoff)
+    }
+
+    pub(super) fn normal_scale(&self) -> f64 {
+        self.precision.normal_scale.current(self.normal_scale)
+    }
+
     pub(super) fn effective_emissive(&self) -> [f32; 3] {
         let strength = self.extensions.emissive_strength.unwrap_or(1.0);
         self.emissive_factor.map(|channel| channel * strength)
@@ -244,7 +284,7 @@ impl GltfMaterial {
     /// so a nonzero scale that underflows `f32` or rounds to zero millionths
     /// still reports the rounding as a loss instead of reading as absent.
     pub(super) fn active_normal(&self) -> Option<GltfTextureBinding> {
-        self.normal.filter(|_| self.precision.normal_scale != 0.0)
+        self.normal.filter(|_| self.normal_scale() != 0.0)
     }
 
     /// The binding the loader builds a tangent basis for: the active normal

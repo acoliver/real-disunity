@@ -441,13 +441,13 @@ impl Streams {
         let normals = self.normals.as_mut().ok_or(GltfError::Missing("normals"))?;
         let linear = normal
             .transform
-            .map_or(glam::Mat2::IDENTITY, GltfTextureTransform::linear);
+            .map_or(glam::DMat2::IDENTITY, GltfTextureTransform::linear);
         let frames = tangents::generate(
             tangents::Inputs {
                 positions: &self.positions,
                 normals: tangents::Normals::Raw(normals),
                 uv,
-                linear: linear.as_dmat2(),
+                linear,
                 scope,
                 space,
             },
@@ -582,12 +582,12 @@ pub(super) fn extend_stream<T: Copy>(
 }
 
 pub(super) fn quantize<const N: usize>(
-    values: [f32; N],
+    values: [impl Into<f64>; N],
     scale: f64,
 ) -> Result<[i64; N], GltfError> {
     let mut result = [0; N];
     for (dst, src) in result.iter_mut().zip(values) {
-        *dst = (f64::from(src) * scale)
+        *dst = (src.into() * scale)
             .round()
             .to_i64()
             .ok_or_else(|| GltfError::invalid("vertex value exceeds scene precision range"))?;

@@ -613,3 +613,18 @@ fn stock_major_occlusion_rounded_to_zero_disables_binding() {
         );
     }
 }
+
+#[test]
+fn followup_uv_affine_map_rounds_only_at_scene_precision() {
+    let source = super::stock_and_tangents::textured(&serde_json::json!({
+        "pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{
+            "KHR_texture_transform":{"scale":[1.0_f32 + f32::EPSILON, 1.0], "offset":[-3_145_729, 0]}
+        }}}
+    }));
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let mut primitive = primitive.clone();
+    primitive.uv0.as_mut().unwrap()[0][0] = 3_145_729.0;
+    let (mesh, _) = primitive.into_stock(material, asset.white_texture).unwrap();
+    assert_eq!(mesh.lods()[0].vertices()[0].texcoord_micro, [375_000, 0]);
+}

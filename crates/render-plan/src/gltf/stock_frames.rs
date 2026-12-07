@@ -83,7 +83,7 @@ impl Regenerated {
                 positions: &positions,
                 normals: tangents::Normals::Packed(lod.vertices(), space),
                 uv,
-                linear: mapping.transform.linear().as_dmat2(),
+                linear: mapping.transform.linear(),
                 scope: primitive.frame_scope(),
                 space,
             },

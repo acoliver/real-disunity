@@ -1,4 +1,4 @@
-use glam::Vec2;
+use glam::DVec2;
 use num_traits::ToPrimitive;
 
 use crate::{
@@ -604,7 +604,7 @@ impl Conversion<'_> {
         quantize(
             mapping
                 .transform
-                .transform_uv(Vec2::from_array(uv))
+                .transform_uv_f64(DVec2::from_array(uv.map(f64::from)))
                 .to_array(),
             1_000_000.0,
         )

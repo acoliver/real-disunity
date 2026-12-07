@@ -7,6 +7,7 @@ pub(super) struct SnapshotState<'a> {
     pub banks: &'a mut Option<[crate::water::snapshots::Snapshots; 3]>,
     /// Whether depth-tested overlay geometry reads the post-water depth.
     pub overlay_depth: bool,
+    pub before_alpha: bool,
 }
 
 /// The declarations of the features of a frame, whose reads decide the snapshots.
@@ -39,9 +40,10 @@ pub(super) fn plan(
     let SnapshotState {
         banks,
         overlay_depth,
+        before_alpha,
     } = state;
     if overlay_depth {
         reads.push(ResourceRef::new("post-water depth"));
     }
-    crate::water::planning::snapshot_feature(device, banks, frame, plan, &reads, water)
+    crate::water::planning::snapshot_feature(device, banks, frame, plan, &reads, water, before_alpha)
 }

@@ -125,12 +125,6 @@ pub(crate) struct PlanCache {
 }
 
 impl PlanCache {
-    pub(crate) fn evict_pre_alpha_snapshots(&mut self) {
-        self.frames
-            .entries
-            .retain(|entry| !entry.schedule.request.before_alpha);
-    }
-
     pub(crate) const fn statistics(&self) -> StockPlanStatistics {
         self.counters.statistics
     }

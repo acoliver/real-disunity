@@ -387,7 +387,9 @@ impl ShadowedScene {
         scheduler: &crate::compositor::FrameRenderer,
         pipelines: &ScenePipelines,
         effects: &SceneEffects,
+        scene: &SceneGpu,
     ) -> Result<(), ShadowError> {
+        scheduler.validate_scene_mesh_alpha(scene)?;
         scheduler.validate_ssao(pipelines, effects.ssao())?;
         scheduler.validate_water(effects.water_bodies())?;
         scheduler.validate_ssr(effects.ssr())?;

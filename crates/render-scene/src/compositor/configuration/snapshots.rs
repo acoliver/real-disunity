@@ -69,20 +69,17 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
             crate::water::allocations(water, set);
         }
     }
+    if settings.needs_before_alpha_depth() {
+        let [w, h] = settings.frame.size;
+        set.texture(
+            "reflection depth before mesh alpha",
+            [w, h, 1],
+            wgpu::TextureFormat::R32Float,
+            [1, 1],
+            3,
+        );
+    }
     if settings.ui_depth {
         set.buffer("annotation depth reconstruction", 80, 3);
     }
-}
-
-/// Each snapshot bank may write its own reflection receiver depth.
-pub(super) fn mesh_alpha_allocations(
-    settings: &RendererConfiguration,
-    mesh_alpha: bool,
-) -> Option<AllocationSet> {
-    if !mesh_alpha || !settings.ssr.is_some_and(|ssr| ssr.enabled) {
-        return None;
-    }
-    Some(crate::water::planning::before_alpha_allocations(
-        settings.frame,
-    ))
 }

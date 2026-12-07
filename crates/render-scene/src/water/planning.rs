@@ -1,12 +1,9 @@
 use super::snapshots::{
-    BEFORE_ALPHA_DEPTH, COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH,
+    COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH,
     POST_WATER_DEVICE_DEPTH, SnapshotFeature, Snapshots,
 };
 use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
 use crate::frame::FrameUniform;
-use worldrunner_render_gpu::configuration::{
-    AllocationReservation, AllocationSet, ConfigurationError,
-};
 use worldrunner_render_post::{
     AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, PassEntry,
     PassSlot, ResourceRef,
@@ -19,7 +16,7 @@ pub(crate) struct SnapshotFrame<'a> {
     pub uniform: &'a FrameUniform,
     /// The frame slot, which selects the snapshot bank the executor reads and writes.
     pub slot: usize,
-    pub before_alpha: &'a BeforeAlphaDepth,
+    pub raw: bool,
 }
 
 /// The Opaque pass's views the snapshots are taken from. A view is present when the request
@@ -107,7 +104,7 @@ impl SnapshotRequest {
 
 /// The snapshots the declared reads ask for. Water the stock passes draw always asks for the
 /// final depth; a read of it, or of its device depth, asks for it whether or not they do.
-pub(crate) fn snapshot_request(reads: &[ResourceRef], water: bool) -> SnapshotRequest {
+fn snapshot_request(reads: &[ResourceRef], water: bool, before_alpha: bool) -> SnapshotRequest {
     let reads_named = |name: &str| reads.iter().any(|read| read.name == name);
     let device = DeviceCopies {
         opaque: reads_named(DEVICE_DEPTH),
@@ -119,8 +116,8 @@ pub(crate) fn snapshot_request(reads: &[ResourceRef], water: bool) -> SnapshotRe
         final_depth: water
             || reads_named(POST_WATER_DEPTH)
             || device.post_water
-            || reads_named(BEFORE_ALPHA_DEPTH),
-        before_alpha: reads_named(BEFORE_ALPHA_DEPTH),
+            || before_alpha,
+        before_alpha,
         device,
     }
 }
@@ -145,47 +142,6 @@ fn sources(
     Ok((color, depth))
 }
 
-pub(crate) enum BeforeAlphaDepth {
-    Unbudgeted,
-    Budgeted(Option<AllocationReservation>),
-}
-
-pub(crate) fn before_alpha_allocations(config: FrameConfig) -> AllocationSet {
-    let [w, h] = config.size;
-    let mut allocations = AllocationSet::default();
-    allocations.texture(
-        "reflection depth before mesh alpha",
-        [w, h, 1],
-        wgpu::TextureFormat::R32Float,
-        [1, 1],
-        3,
-    );
-    allocations
-}
-
-pub(crate) fn ensure_before_alpha_depth(
-    device: &wgpu::Device,
-    config: FrameConfig,
-    snapshot: &mut Snapshots,
-    admission: &BeforeAlphaDepth,
-) -> Result<(), FrameError> {
-    if matches!(admission, BeforeAlphaDepth::Budgeted(None)) {
-        let required = before_alpha_allocations(config)
-            .validate(&device.limits())
-            .map_err(ConfigurationError::Invalid)?;
-        // The allowance for this allocation is zero until its owner reserves it.
-        return Err(ConfigurationError::Budget {
-            required,
-            budget: 0,
-        }
-        .into());
-    }
-    snapshot.before_alpha.get_or_insert_with(|| {
-        crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
-    });
-    Ok(())
-}
-
 /// The executor of the frame slot's snapshots, which allocates the banks on first use.
 fn executor(
     device: &wgpu::Device,
@@ -198,7 +154,7 @@ fn executor(
         config,
         uniform,
         slot,
-        before_alpha,
+        raw,
     } = input;
     let snapshots =
         slots.get_or_insert_with(|| std::array::from_fn(|_| Snapshots::new(device, config)));
@@ -210,8 +166,8 @@ fn executor(
         );
     }
     let snapshot = &mut snapshots[slot];
-    if request.before_alpha {
-        ensure_before_alpha_depth(device, config, snapshot, before_alpha)?;
+    if request.before_alpha && raw {
+        snapshot.ensure_before_alpha_depth(device, config);
     }
     Ok(SnapshotFeature {
         snapshots: snapshot.clone(),
@@ -279,8 +235,9 @@ pub(crate) fn snapshot_feature(
     plan: PassPlanMut<'_>,
     reads: &[ResourceRef],
     water: bool,
+    before_alpha: bool,
 ) -> Result<SnapshotPlan, FrameError> {
-    let request = snapshot_request(reads, water);
+    let request = snapshot_request(reads, water, before_alpha);
     if !request.any() {
         return Ok(SnapshotPlan {
             request,

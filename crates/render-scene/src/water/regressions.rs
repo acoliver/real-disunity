@@ -254,7 +254,7 @@ fn assert_only_producer(
         context.device(),
         &mut snapshots,
         SnapshotFrame {
-            before_alpha: &planning::BeforeAlphaDepth::Unbudgeted,
+            raw: true,
             config,
             uniform: frame,
             slot: 0,

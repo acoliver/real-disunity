@@ -58,7 +58,7 @@ pub(crate) struct Environment<'s> {
     pub slot: usize,
     pub ssao: Option<&'s SceneMetadata>,
     pub ssr: Option<&'s Ssr>,
-    pub before_alpha: &'s crate::water::planning::BeforeAlphaDepth,
+    pub raw: bool,
     /// The water the stock passes draw. It is `None` while a game feature draws the water.
     pub water: Option<&'s Water>,
     pub velocity: Option<wgpu::Texture>,
@@ -338,12 +338,13 @@ fn derive<'s>(
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
+            before_alpha: environment.ssr.is_some() && super::base::has_stock_mesh_alpha(authored.passes),
         },
         SnapshotFrame {
             config: environment.config,
             uniform: &environment.frame,
             slot: environment.slot,
-            before_alpha: environment.before_alpha,
+            raw: environment.raw,
         },
         environment.water.is_some(),
         PassPlanMut::new(&mut passes, &mut views),
@@ -472,7 +473,7 @@ fn executors<'s>(
                 config: environment.config,
                 uniform: &environment.frame,
                 slot: environment.slot,
-                before_alpha: environment.before_alpha,
+                raw: environment.raw,
             },
             PassPlan {
                 passes: &schedule.passes,

@@ -449,16 +449,17 @@ impl FrameRenderer {
 
     /// The effect writes of a stock scene suffix, including the pre-alpha reflection depth
     /// snapshot when needed. Call before beginning the capture, using the same resident scene
-    /// as the suffix. The renderer's existing configuration and residency requirements apply.
+    /// as the suffix.
     ///
     /// # Errors
-    /// As [`Self::capture_effect_keys`], or the existing configuration error if the snapshot
-    /// is required but not provisioned.
+    /// As [`Self::capture_effect_keys`], or [`FrameError::MeshAlphaNotConfigured`] for a
+    /// blended scene without the configured capability.
     pub fn capture_effect_keys_for_scene(
         &mut self,
         device: &wgpu::Device,
         scene: &crate::draw::SceneGpu,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
+        self.validate_scene_mesh_alpha(scene)?;
         self.capture_effect_keys_for_suffix(
             device,
             self.ssr.is_some() && scene.uses_stock_mesh_alpha(),
@@ -470,27 +471,15 @@ impl FrameRenderer {
         device: &wgpu::Device,
         stock_mesh_alpha: bool,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        use crate::water::planning::{ensure_before_alpha_depth, snapshot_request};
-
-        let config = self.targets().config();
-        let reflection_depth = self
-            .ssr
-            .as_ref()
-            .map(|_| crate::ssr::receiver_depth(stock_mesh_alpha, config.samples));
-        let request = snapshot_request(reflection_depth.as_slice(), self.stock_water().is_some());
         if self.snapshot_readers() && self.snapshots.is_none() {
             self.snapshots = Some(std::array::from_fn(|_| {
                 crate::water::snapshots::Snapshots::new(device, self.targets().config())
             }));
         }
-        if request.before_alpha {
+        if stock_mesh_alpha && self.configured_mesh_alpha.is_none() {
+            let config = self.targets().config();
             let banks = self.snapshots.as_mut().expect("reflection snapshot banks");
-            ensure_before_alpha_depth(
-                device,
-                config,
-                &mut banks[self.frame_slot],
-                &self.before_alpha_depth,
-            )?;
+            banks[self.frame_slot].ensure_before_alpha_depth(device, config);
         }
         self.ensure_game_snapshots(device);
         let velocity = self.targets().velocity_texture().cloned();
@@ -512,7 +501,7 @@ impl FrameRenderer {
         if let Some(snapshots) = self.snapshots.as_ref().filter(|_| self.snapshots_written()) {
             let snapshot = &snapshots[self.frame_slot];
             textures.extend([&snapshot.color, &snapshot.depth, &snapshot.final_depth]);
-            if request.before_alpha {
+            if stock_mesh_alpha {
                 textures.push(snapshot.before_alpha.as_ref().expect("reflection depth"));
             }
             textures.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));

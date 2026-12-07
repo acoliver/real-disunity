@@ -179,6 +179,15 @@ pub(crate) fn declare_velocity(
     Ok(())
 }
 
+impl FrameRenderer {
+    pub(crate) fn validate_scene_mesh_alpha(&self, gpu: &crate::draw::SceneGpu) -> Result<(), FrameError> {
+        if self.configured_mesh_alpha == Some(false) && gpu.uses_stock_mesh_alpha() {
+            return Err(FrameError::MeshAlphaNotConfigured);
+        }
+        Ok(())
+    }
+}
+
 /// Checks the screen-space, water and post settings the scene was uploaded with against the
 /// renderer.
 fn validate_effects(
@@ -186,6 +195,7 @@ fn validate_effects(
     gpu: &crate::draw::SceneGpu,
     pipelines: &crate::renderer::ScenePipelines,
 ) -> Result<(), FrameError> {
+    renderer.validate_scene_mesh_alpha(gpu)?;
     renderer.validate_ssao(pipelines, gpu.ssao.as_ref())?;
     renderer.validate_water(&gpu.water)?;
     renderer.validate_ssr(gpu.ssr.as_ref())?;

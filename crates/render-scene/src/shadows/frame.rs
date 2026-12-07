@@ -144,7 +144,7 @@ impl ShadowFrameResources<'_> {
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<SceneFrame, ShadowError> {
         let ColorDepth { color, depth } = attachments;
-        ShadowedScene::validate_scheduler(scheduler, self.pipelines, self.effects)?;
+        ShadowedScene::validate_scheduler(scheduler, self.pipelines, self.effects, self.gpu)?;
         scheduler.prepare_receiver_gradients(
             context.device(),
             self.gpu,

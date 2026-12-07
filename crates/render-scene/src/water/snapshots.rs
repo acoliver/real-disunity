@@ -113,6 +113,12 @@ pub(crate) struct DeviceDepth {
 }
 
 impl Snapshots {
+    pub(crate) fn ensure_before_alpha_depth(&mut self, device: &wgpu::Device, config: FrameConfig) {
+        self.before_alpha.get_or_insert_with(|| {
+            crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
+        });
+    }
+
     /// These snapshots with the device depth copies asked for, `opaque` for the opaque depth and
     /// `post_water` for the post-water depth. Each is allocated once, and a copy the snapshots
     /// already hold or one not asked for is left as it is. A depth pass then writes its copy beside

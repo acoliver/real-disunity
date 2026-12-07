@@ -43,8 +43,9 @@ pub(super) use retained::RetainedSnapshot;
 fn rebuilt(world: &mut World, section: &'static str) {
     #[cfg(test)]
     world.graphics.snapshot_rebuilds.push(section);
-    #[cfg(not(test))]
-    let _ = (world, section);
+    if let Some(metrics) = &mut world.graphics.graphics_measurements {
+        metrics.section_rebuilds.push(section);
+    }
 }
 
 /// A camera a record names: its settings and its object's pose in the world, column-major.

@@ -1,6 +1,6 @@
 //! Counts of what a runtime has built, for tests that prove a steady state builds nothing.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// How many objects a [`ProgramRuntime`](crate::runtime::ProgramRuntime) has created since it was
 /// made.
@@ -15,6 +15,8 @@ pub struct RuntimeStats {
     pub modules_built: u64,
     /// Render and compute pipelines created. Equal programs, state and targets share one.
     pub pipelines_built: u64,
+    /// Compatible pipeline requests reused from the runtime caches.
+    pub pipeline_hits: u64,
     /// Content keys computed for render pipeline requests. A program computes the key of each
     /// distinct request once; a request repeated in later frames reuses it.
     pub pipeline_keys_computed: u64,
@@ -39,6 +41,8 @@ pub(crate) struct Counters {
     module_nanos: AtomicU64,
     pipeline_nanos: AtomicU64,
     pipelines: AtomicU64,
+    pipeline_hits: AtomicU64,
+    profile_pipeline_cache: AtomicBool,
     pipeline_keys: AtomicU64,
     bind_groups: AtomicU64,
     sets: AtomicU64,
@@ -55,6 +59,21 @@ impl Counters {
     pub(crate) fn pipeline_built(&self, elapsed: std::time::Duration) {
         add_time(&self.pipeline_nanos, elapsed);
         self.pipelines.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn pipeline_hit(&self) {
+        if self.profiling_pipeline_cache() {
+            self.pipeline_hits.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn profile_pipeline_cache(&self, enabled: bool) {
+        self.profile_pipeline_cache
+            .store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn profiling_pipeline_cache(&self) -> bool {
+        self.profile_pipeline_cache.load(Ordering::Relaxed)
     }
 
     pub(crate) fn pipeline_key_computed(&self) {
@@ -86,6 +105,7 @@ impl Counters {
         RuntimeStats {
             modules_built: self.modules.load(Ordering::Relaxed),
             pipelines_built: self.pipelines.load(Ordering::Relaxed),
+            pipeline_hits: self.pipeline_hits.load(Ordering::Relaxed),
             pipeline_keys_computed: self.pipeline_keys.load(Ordering::Relaxed),
             bind_groups_built: self.bind_groups.load(Ordering::Relaxed),
             sets_prepared: self.sets.load(Ordering::Relaxed),

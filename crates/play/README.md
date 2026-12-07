@@ -78,16 +78,8 @@ A player that imports a native library it does not ship for this platform, such 
 See "Player native plugins" in `docs/unity-projects.md`.
 
 `--report-each-frame` prints the GPU report after every game frame of a run, in a window or not, not only at the end (the counts are the run's so far, except the stand-in census, which is the frame's own).
-`--update-phase-timers` prints one `[upd]` line to stderr per submitted game update in a windowed `--player` run. It is off by default. For example:
 
-```sh
-play --player /path/to/Game_Data --size 1280x720 --update-phase-timers
-```
-
-Times are seconds of wall time on the update thread. `total` runs from the previous submission (or window-loop startup for the first row). The exclusive phases are `game` (the player loop), `scene` (extraction, adaptation and publication), `render` (managed rendering, offscreen preparation and viewer rendering), `wait` (explicit GPU polling and surface operations), and `other` (remaining time). `gap` is the time from the previous submission to the start of this update and can include work measured in other phases. Blocking inside a measured phase counts toward that phase; these are not GPU execution times. `screen=current` means this submission wrote the game screen.
-
-On exit, `[upd-summary]` reports the midpoint median and nearest-rank p90 for each phase and the total. Updates that overflow the profiler's per-update span limit are marked with a nonzero `dropped` count and excluded from the summary.
-
+`--update-phase-timers` is off by default. For a windowed `--player` run, it prints one `[upd]` line per submitted game update and records phase timings. `[managed-phase]` identifies explicit cameras by managed frame and ordinal; `[native-phase]`, `[native-count]` and `[phase]` show snapshot, adapter and submission work. Spans can nest. Times are update-thread wall time, not GPU execution time; reads and polls can include waits. `total` runs from the previous submission, `gap` is time before the update, and `screen=current` means the submission wrote the game screen. `[upd-summary]` reports midpoint median and nearest-rank p90 by phase. Over-limit rows are marked `dropped` and excluded from the summary. `target_reference_checks` counts records and named-render-texture inspections per adapter pass. The adapter scans ordered work once per drain for texture references, using the existing retained snapshot to protect live and retired named textures from reclamation. CPU reads still drain preceding work synchronously. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`.
 `--screen FRAME:FILE.png` (repeatable, like `--capture`, and several files may name one frame) plays the run in a windowless host with no display and writes the image after game frame FRAME (counting from 0) to FILE as an RGB PNG: the newest image of the screen with the game's UI over it, at `--size` (the window's default, 1920x1080, when it is not given).
 Each file is written when its frame's capture is delivered (`frame N captured to FILE`), and the run fails naming any frame that was not written.
 It takes `--frames` (one by default) and `--fixed-dt` (60 Hz by default) like a window run, and no `--key` or `--capture`, which make a window.
@@ -566,7 +558,10 @@ frame-end globals at the frame tail, even when the canvas names an event camera.
 
 The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
 scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing
-so blending sees destination texels from earlier passes. The pass copies the results back.
+so blending sees destination texels from earlier passes. The pass copies RGBA back unchanged.
+RGB-only passes in scratch accumulate source-over coverage in alpha without changing the authored RGB blend or mask.
+Passes that use the same standard source-alpha blend for RGB and alpha also use source-over coverage; separate authored alpha blends and stencil-only passes keep their state.
+Draws into game render textures keep the authored color mask and blend.
 Scratch draws preserve the camera's targets, viewport, view and projection, and raster state.
 The viewer composites the atlas rectangles in UI sort order. The depthless UI projection supplies
 `_ProjectionParams = (-1, 0, 0, 0)` per span so clip-derived sampling coordinates use the

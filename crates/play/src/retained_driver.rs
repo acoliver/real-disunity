@@ -77,7 +77,7 @@ use crate::{
     scene_light::{CameraPublication, SceneLighting},
     scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
     scene_transform::orbit_limits,
-    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, Turn, WindowScript},
+    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, WindowScript},
 };
 
 const LEFT_HANDED: ViewConvention = ViewConvention {
@@ -460,8 +460,7 @@ fn start_window(
         .map_err(|error| scene_error("the initial scene", &error))?;
     let viewer = RetainedHost::new(scene, options)
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
-    let mut driver =
-        PlayerRetainedDriver::new(host, window, lighting, gpu, prepared.gpu.report_each_frame)?;
+    let mut driver = PlayerRetainedDriver::new(host, window, lighting, gpu, &prepared.gpu)?;
     driver.viewer_started = Some(viewer_started);
     Ok((viewer, driver))
 }
@@ -579,6 +578,7 @@ struct PlayerRetainedDriver {
     reported: BTreeSet<u64>,
     /// Whether the GPU report is printed after every game frame, as a headless run's is.
     report_each_frame: bool,
+    update_phase_timers: bool,
     /// Whether the run writes the game's own frames, as a windowless run does. Then a capture of a
     /// frame no work drew the game's screen by is an error rather than the stock scene, and a
     /// frame the GPU refuses ends the run rather than leaving the last good image to be captured.
@@ -596,7 +596,7 @@ impl PlayerRetainedDriver {
         window: &PlayerWindow,
         lighting: SceneLighting,
         gpu: PlayerGpu,
-        report_each_frame: bool,
+        diagnostics: &crate::gpu_player::GpuLaunch,
     ) -> Result<Self, PlayError> {
         // The opening view can be orbited until the game presents a camera, which then owns it.
         let mut navigation = OrbitNavigation::default();
@@ -621,7 +621,8 @@ impl PlayerRetainedDriver {
             script: WindowScript::new(window),
             size: window.size,
             reported: BTreeSet::new(),
-            report_each_frame,
+            report_each_frame: diagnostics.report_each_frame,
+            update_phase_timers: diagnostics.update_phase_timers,
             writes_frames: false,
             terminal_frame: None,
             #[cfg(feature = "test-support")]

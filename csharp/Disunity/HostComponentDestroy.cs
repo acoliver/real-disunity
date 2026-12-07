@@ -71,7 +71,6 @@ public static partial class DisunityHost
         if (component is MonoBehaviour script && Scripts.TryKeyOf(script, out var identity)) ThrowIfError(NativeBindings.disunity_script_destroy(WorldHandle, identity));
         else if (NativeComponents.ContainsKey(component.Handle)) ThrowIfError(NativeBindings.disunity_component_destroy(WorldHandle, component.Handle));
         else throw new NotSupportedException($"destroying a {component.GetType().Name} that is not attached to a GameObject");
-        if (component is Canvas) RectDimensionMessages.MarkSubtree(component.gameObject);
         component.Life = ComponentLife.Pending;
         PendingComponents.Add(component);
     }

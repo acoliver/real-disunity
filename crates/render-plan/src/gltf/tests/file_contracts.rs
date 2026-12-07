@@ -79,14 +79,6 @@ fn unsupported_content_returns_typed_errors() {
     }
 }
 
-fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
-    let err = result.unwrap_err();
-    assert!(
-        matches!(&err, GltfError::Unsupported(reason) if reason.contains(feature)),
-        "{feature}: {err}"
-    );
-}
-
 #[test]
 fn custom_morph_attributes_are_checked_even_when_morphing_is_unsupported() {
     for index in [0, 99] {

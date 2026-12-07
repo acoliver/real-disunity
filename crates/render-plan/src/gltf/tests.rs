@@ -14,6 +14,14 @@ mod stock_and_tangents;
 mod stock_losses;
 mod stock_material_contracts;
 
+fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
+    let err = result.unwrap_err();
+    assert!(
+        matches!(&err, GltfError::Unsupported(reason) if reason.contains(feature)),
+        "{feature}: {err}"
+    );
+}
+
 fn assert_mutation_does_not_panic(
     load: impl FnOnce() -> Result<GltfAsset, GltfError> + std::panic::UnwindSafe,
     trial: std::fmt::Arguments<'_>,

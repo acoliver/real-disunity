@@ -31,6 +31,7 @@ mod plan_differences;
 mod player;
 #[doc(hidden)]
 pub mod startup;
+mod update_timing;
 #[doc(hidden)]
 pub use retained_driver::play_player_window_from;
 mod player_meshes;

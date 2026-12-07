@@ -482,6 +482,11 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_renderer_list", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_renderer_list(ulong world, ulong list);
         /// <summary>
+        ///  Enables graphics timing on the calling thread for this update.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_profile_graphics_update(ulong world, ulong frame);
+        /// <summary>
         ///  Writes the length of the snapshot to `length`. With a zero `capacity` that is all it does.
         ///  Otherwise `capacity` bytes at `buffer` must hold the snapshot: it is copied there and the
         ///  session forgets it, and a smaller `capacity` is rejected without copying or dropping

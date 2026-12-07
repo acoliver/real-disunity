@@ -31,7 +31,11 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         lock (Pending) Pending.Clear();
     }
 
-    public void Submit() => SendPending();
+    public void Submit()
+    {
+        using var span = RenderTiming.Phase("context_submit");
+        SendPending();
+    }
 
     /// <summary>Sends the pending commands to the world in order and empties the list.</summary>
     private static void SendPending()
@@ -48,6 +52,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     public readonly bool SubmitForRenderPassValidation() => throw Unsupported("SubmitForRenderPassValidation");
     public void ExecuteCommandBuffer(CommandBuffer commandBuffer)
     {
+        using var span = RenderTiming.Phase("record_commands");
         ArgumentNullException.ThrowIfNull(commandBuffer);
         var commands = commandBuffer.Commands();
         lock (Pending) Pending.AddRange(commands);
@@ -63,6 +68,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// <see cref="CullingResults"/>). The engine has no offscreen vertex lights or reflection probes to report.</summary>
     public CullingResults Cull(ref ScriptableCullingParameters parameters)
     {
+        using var span = RenderTiming.Phase("cull");
         if (parameters.CameraHandle == 0) throw new InvalidOperationException("ScriptableRenderContext.Cull: the parameters did not come from a camera");
         var id = WorldGraphics.NextHandle();
         var copy = parameters;
@@ -79,6 +85,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// because the engine has no stereo rendering.</summary>
     public void SetupCameraProperties(Camera camera, bool stereoSetup = false)
     {
+        using var span = RenderTiming.Phase("record_setup");
         ArgumentNullException.ThrowIfNull(camera);
         if (stereoSetup) throw new NotSupportedException("ScriptableRenderContext.SetupCameraProperties: stereo setup is not supported, the engine has no stereo rendering");
         var setup = WorldGraphics.CaptureCameraSetup(camera, bindTargets: true);
@@ -140,6 +147,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// frame that made it.</summary>
     public RendererList CreateRendererList(ref RendererListParams parameters)
     {
+        using var span = RenderTiming.Phase("renderer_list");
         var cull = RequireCulling(parameters.cullingResults, "RendererListParams.cullingResults");
         var drawing = parameters.drawSettings;
         var filtering = parameters.filteringSettings;
@@ -173,6 +181,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// context sends the pending commands first.</summary>
     public RendererList CreateShadowRendererList(ref ShadowDrawingSettings settings)
     {
+        using var span = RenderTiming.Phase("shadow_list");
         var cull = RequireCulling(settings.cullingResults, "ShadowDrawingSettings.cullingResults");
         if (settings.lightIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(settings), settings.lightIndex, "ScriptableRenderContext.CreateShadowRendererList: the light index is negative");

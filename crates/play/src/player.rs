@@ -68,6 +68,7 @@ pub struct PlayerLaunch<'a> {
     pub globals: &'a [SuppliedGlobal],
     pub stand_ins: StandInLook,
     pub report_each_frame: bool,
+    pub update_phase_timers: bool,
     pub read_targets: &'a [TargetRead],
 }
 
@@ -205,6 +206,7 @@ fn gpu_launch(launch: PlayerLaunch, project: Option<ProjectGraphics>) -> GpuLaun
         globals: launch.globals.to_vec(),
         stand_ins: launch.stand_ins,
         report_each_frame: launch.report_each_frame,
+        update_phase_timers: launch.update_phase_timers,
         reads: launch.read_targets.to_vec(),
         linear_colour_space: project.is_some_and(ProjectGraphics::is_linear),
     }
@@ -403,6 +405,7 @@ fn request_body(
         "identity": identity,
         "persistent": persistent,
         "arguments": arguments,
+        "update_phase_timers": launch.update_phase_timers,
         "first_texture": FIRST_TEXTURE,
         "callback_cache": callback_cache,
         "render_formats": worldrunner_render_program::unity::offscreen::RENDER_FORMATS,

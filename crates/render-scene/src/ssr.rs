@@ -71,7 +71,7 @@ pub(crate) const fn neutral_ao() -> SceneSsao {
 fn resource(index: u32) -> ResourceRef {
     ResourceRef {
         version: index,
-        ..ResourceRef::new("reflection radiance")
+        ..ResourceRef::new(worldrunner_render_post::REFLECTION_RADIANCE)
     }
 }
 #[derive(Debug)]

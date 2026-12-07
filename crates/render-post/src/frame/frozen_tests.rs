@@ -119,6 +119,13 @@ fn frozen_alpha_roles_reject_swapped_pairs() {
             PassDeclaration::nth(first, 1),
             PassDeclaration::nth(second, 2),
         ];
+        // Only the stock alpha entry changes the historical final-depth placement contract.
+        if second == PassSlot::AfterWaterDepth {
+            passes.swap(0, 1);
+            assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
+            passes.swap(0, 1);
+            passes[0].occurrence = PassEntry::STOCK_MESH_ALPHA.occurrence();
+        }
         assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
         passes.swap(0, 1);
         assert_eq!(
@@ -164,6 +171,7 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
         let resource = match pass.slot {
             PassSlot::BeforeAlphaDepth | PassSlot::TransparentWaterMask => "scene depth",
             PassSlot::ReflectionResolve => "before alpha depth",
+            PassSlot::ScreenSpaceAfterTransparent => crate::REFLECTION_RADIANCE,
             _ => continue,
         };
         pass.reads.push(ResourceRef::new(resource));
@@ -198,6 +206,13 @@ fn frozen_stock_alpha_requires_complete_opaque_and_water_before_snapshot() {
 fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
     let mut passes = alpha_plan();
     let mut late = passes.remove(6);
+    let mut trace = PassDeclaration::new(PassSlot::ReflectionTrace);
+    trace.color = Some(AttachmentDeclaration {
+        resource: ResourceRef::new(crate::REFLECTION_RADIANCE),
+        load: AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
+        ..late.color.clone().unwrap()
+    });
+    passes.insert(6, trace);
     late.slot = PassSlot::ScreenSpaceAfterTransparent;
     passes.push(late);
     let error = Err(FrameError::UnsupportedEffect(
@@ -205,8 +220,8 @@ fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
     ));
     assert_eq!(alpha_order(&passes), error);
     let late = passes.pop().unwrap();
-    passes.insert(6, late);
+    passes.insert(7, late);
     assert_eq!(alpha_order(&passes), error);
-    passes[7].occurrence = 0;
+    passes[8].occurrence = 0;
     assert_eq!(alpha_order(&passes), Ok(()));
 }

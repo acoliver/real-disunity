@@ -537,3 +537,6 @@ mod fxaa_pc_tests;
 
 #[cfg(test)]
 mod fxaa_pc_reference;
+
+/// Resource name of the stock reflection trace and its filtered radiance levels.
+pub const REFLECTION_RADIANCE: &str = "reflection radiance";

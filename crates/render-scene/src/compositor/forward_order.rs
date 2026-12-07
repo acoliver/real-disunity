@@ -4,7 +4,9 @@
 //! celestial meshes, snapshots, water, reflections), so the frame is collected first and
 //! ordered here. The render-post executor runs the list it is given in the order it is
 //! given; nothing downstream sorts.
-use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
+#[cfg(test)]
+use worldrunner_render_post::GamePlace;
+use worldrunner_render_post::{PassDeclaration, PassSlot};
 
 /// Where a role sits in the forward frame, as `(stage, layer)`.
 ///
@@ -36,36 +38,7 @@ use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
 /// The game's passes are the only roles whose place is not their position in the `PassSlot`
 /// enum; within one place they keep the order of their entries' occurrences.
 pub(crate) const fn forward_position(slot: PassSlot) -> (u8, u32) {
-    match slot {
-        PassSlot::ShadowCasters(layer) => (0, layer),
-        PassSlot::DepthNormalPrepass => (1, 0),
-        PassSlot::Game(GamePlace::AfterDepthPrepass) => (1, 1),
-        PassSlot::DepthPyramid(level) => (2, level),
-        PassSlot::OcclusionMetadata(level) => (3, level),
-        PassSlot::Ssao => (4, 0),
-        PassSlot::SsaoBlurHorizontal => (5, 0),
-        PassSlot::SsaoBlur => (6, 0),
-        PassSlot::Celestial => (7, 0),
-        PassSlot::Game(GamePlace::BeforeOpaque) | PassSlot::GameProgram => (8, 0),
-        PassSlot::Opaque => (9, 0),
-        PassSlot::Game(GamePlace::AfterOpaque) => (10, 0),
-        PassSlot::ContourIds => (11, 0),
-        PassSlot::AfterOpaqueSnapshot => (11, 1),
-        PassSlot::AfterOpaqueDepth => (12, 0),
-        PassSlot::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
-        PassSlot::TransparentWater => (13, 0),
-        PassSlot::TransparentWaterMask => (14, 0),
-        PassSlot::BeforeAlphaDepth => (14, 1),
-        PassSlot::ReflectionResolve => (14, 5),
-        PassSlot::TransparentAlpha => (15, 0),
-        PassSlot::AfterWaterDepth => (16, 0),
-        PassSlot::Game(GamePlace::AfterTransparent) => (17, 0),
-        PassSlot::ReflectionDepthPyramid(level) => (18, level),
-        PassSlot::ReflectionTrace => (19, 0),
-        PassSlot::ReflectionMip(level) => (20, level),
-        PassSlot::ScreenSpaceAfterTransparent => (21, 0),
-        PassSlot::Game(GamePlace::BeforePost) => (22, 0),
-    }
+    slot.forward_position()
 }
 
 /// Puts the collected passes of one forward frame into execution order. Entries of the same
@@ -74,18 +47,7 @@ pub(super) fn forward_order(passes: &mut [PassDeclaration]) {
     let pre_alpha = passes
         .iter()
         .any(|pass| pass.slot == PassSlot::ReflectionResolve);
-    passes.sort_by_key(|pass| {
-        let position = match (pre_alpha, pass.slot) {
-            (true, PassSlot::ReflectionDepthPyramid(level)) => (14, 2, level),
-            (true, PassSlot::ReflectionTrace) => (14, 3, 0),
-            (true, PassSlot::ReflectionMip(level)) => (14, 4, level),
-            _ => {
-                let (stage, layer) = forward_position(pass.slot);
-                (stage, layer, 0)
-            }
-        };
-        (position, pass.occurrence)
-    });
+    passes.sort_by_key(|pass| (pass.slot.forward_order(pre_alpha), pass.occurrence));
 }
 
 #[cfg(test)]

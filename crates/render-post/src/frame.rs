@@ -72,6 +72,55 @@ pub enum PassSlot {
     GameProgram,
 }
 
+impl PassSlot {
+    /// Stage and layer of this role in stock forward composition, before conditional SSR ordering.
+    pub const fn forward_position(self) -> (u8, u32) {
+        match self {
+            Self::ShadowCasters(layer) => (0, layer),
+            Self::DepthNormalPrepass => (1, 0),
+            Self::Game(GamePlace::AfterDepthPrepass) => (1, 1),
+            Self::DepthPyramid(level) => (2, level),
+            Self::OcclusionMetadata(level) => (3, level),
+            Self::Ssao => (4, 0),
+            Self::SsaoBlurHorizontal => (5, 0),
+            Self::SsaoBlur => (6, 0),
+            Self::Celestial => (7, 0),
+            Self::Game(GamePlace::BeforeOpaque) | Self::GameProgram => (8, 0),
+            Self::Opaque => (9, 0),
+            Self::Game(GamePlace::AfterOpaque) => (10, 0),
+            Self::ContourIds => (11, 0),
+            Self::AfterOpaqueSnapshot => (11, 1),
+            Self::AfterOpaqueDepth => (12, 0),
+            Self::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
+            Self::TransparentWater => (13, 0),
+            Self::TransparentWaterMask => (14, 0),
+            Self::BeforeAlphaDepth => (14, 1),
+            Self::ReflectionResolve => (14, 5),
+            Self::TransparentAlpha => (15, 0),
+            Self::AfterWaterDepth => (16, 0),
+            Self::Game(GamePlace::AfterTransparent) => (17, 0),
+            Self::ReflectionDepthPyramid(level) => (18, level),
+            Self::ReflectionTrace => (19, 0),
+            Self::ReflectionMip(level) => (20, level),
+            Self::ScreenSpaceAfterTransparent => (21, 0),
+            Self::Game(GamePlace::BeforePost) => (22, 0),
+        }
+    }
+
+    /// Role ordering used by the stock scene planner and its frozen alpha contract.
+    pub const fn forward_order(self, pre_alpha_reflections: bool) -> (u8, u32, u32) {
+        match (pre_alpha_reflections, self) {
+            (true, Self::ReflectionDepthPyramid(level)) => (14, 2, level),
+            (true, Self::ReflectionTrace) => (14, 3, 0),
+            (true, Self::ReflectionMip(level)) => (14, 4, level),
+            _ => {
+                let (stage, layer) = self.forward_position();
+                (stage, layer, 0)
+            }
+        }
+    }
+}
+
 /// Identity of one entry in an authored pass list: a role plus which appearance of
 /// that role it is. A role may appear in a frame more than once, so a role alone does
 /// not name an entry. `new(slot)` is the first appearance, which is what every

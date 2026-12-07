@@ -122,3 +122,26 @@ pub(crate) fn assert_pinned(name: &str, actual: &[SubmittedPlan], pinned: &[Pin]
         source(actual)
     );
 }
+
+thread_local! {
+    static MISPLACED_WRITER: std::cell::Cell<Option<worldrunner_render_post::PassSlot>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn move_after_stock_alpha(writer: worldrunner_render_post::PassSlot) {
+    MISPLACED_WRITER.set(Some(writer));
+}
+
+pub(super) fn misplaced_writer(passes: &[PassDeclaration]) -> Option<Vec<PassDeclaration>> {
+    use worldrunner_render_post::PassEntry;
+    let writer = MISPLACED_WRITER.take()?;
+    let mut passes = passes.to_vec();
+    let index = passes.iter().position(|pass| pass.slot == writer).unwrap();
+    let writer = passes.remove(index);
+    let alpha = passes
+        .iter()
+        .position(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
+        .unwrap();
+    assert!(index <= alpha);
+    passes.insert(alpha + 1, writer);
+    Some(passes)
+}

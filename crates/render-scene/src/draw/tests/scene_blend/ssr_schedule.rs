@@ -202,3 +202,138 @@ fn ssr_blend_removing_last_and_adding_first_switches_schedule_without_rebuilding
     gpu.add_instance(object, true).unwrap();
     assert_eq!(render(&mut gpu), (early, builds));
 }
+
+fn encode_with_caller(
+    context: &GpuContext,
+    slot: PassSlot,
+) -> Result<(), worldrunner_render_post::FrameError> {
+    let scene = ssr_scene(&[opaque(BLUE, 0), blend(RED, 1_000, SceneBlendKind::Straight)]);
+    let mut renderer = renderer(context, &scene);
+    let color = AttachmentView::new(
+        ResourceRef::new("scene color"),
+        renderer.targets().scene().texture(),
+    )
+    .unwrap();
+    let depth = AttachmentView::new(
+        ResourceRef::new("scene depth"),
+        renderer.targets().depth().texture(),
+    )
+    .unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    let mut stock = prepare_stock_scene(
+        &mut renderer,
+        context.device(),
+        &mut encoder,
+        PrefixScene {
+            gpu: &mut gpu,
+            pipelines: &pipelines,
+        },
+        ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
+    )
+    .unwrap();
+    let plan = stock.plan();
+    let (mut passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
+    let mut caller = PassDeclaration::new(slot);
+    caller.color = passes
+        .iter()
+        .find(|p| p.slot == PassSlot::Opaque)
+        .unwrap()
+        .color
+        .clone();
+    caller.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    passes.push(caller);
+    let mut declaration = FeatureDeclaration::new(slot);
+    declaration.passes[0].color_format = Some(color.texture().format());
+    let (stock_declaration, uniform) = (stock.declaration(), stock.frame());
+    let result = renderer.encode_frame(
+        context.device(),
+        &mut encoder,
+        PassPlan {
+            passes: &passes,
+            views: &views,
+        },
+        None,
+        &mut [
+            BorrowedFeature {
+                declaration: stock_declaration,
+                prepared: &mut stock,
+            },
+            BorrowedFeature {
+                declaration,
+                prepared: &mut CallerAlpha,
+            },
+        ],
+        FrameInput {
+            uniform,
+            shadow: None,
+        },
+    );
+    if result.is_ok() {
+        encoder.finish().submit().unwrap();
+    } else {
+        encoder.finish().cancel();
+    }
+    result
+}
+
+#[test]
+fn ssr_blend_frozen_plan_accepts_a_caller_after_transparency() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
+    encode_with_caller(&context(), PassSlot::ScreenSpaceAfterTransparent).unwrap();
+    assert_eq!(
+        resolves_and_alpha(),
+        [
+            PassSlot::ReflectionResolve,
+            PassSlot::TransparentAlpha,
+            PassSlot::ScreenSpaceAfterTransparent
+        ]
+    );
+}
+
+#[test]
+fn ssr_blend_frozen_plan_rejects_a_misplaced_colour_only_writer() {
+    use worldrunner_render_post::{FrameError, GamePlace, PassEntry};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
+    encode_with_caller(&context, writer).unwrap();
+    crate::compositor::plan_trace::move_after_stock_alpha(writer);
+    assert_eq!(
+        encode_with_caller(&context, writer),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::STOCK_MESH_ALPHA,
+            needs: PassEntry::new(writer),
+        })
+    );
+}
+
+#[test]
+fn ssr_blend_opaque_configuration_fits_the_main_budget_boundary() {
+    use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
+    use worldrunner_render_gpu::configuration::AllocationBudget;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut settings = RendererConfiguration::new([TARGET; 2], COLOR_FORMAT, ToneMap::Reinhard);
+    settings.ssr = Some(SceneSsr {
+        enabled: true,
+        ..Default::default()
+    });
+    let limits = context.device().limits();
+    let inventory = settings.allocations();
+    assert!(!format!("{inventory:?}").contains("reflection depth before mesh alpha"));
+    let probe =
+        ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(u64::MAX / 2))
+            .unwrap();
+    let budget = probe.resident_bytes(&limits).unwrap();
+    let renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(budget)).unwrap();
+    assert_eq!(renderer.resident_bytes(&limits).unwrap(), budget);
+}

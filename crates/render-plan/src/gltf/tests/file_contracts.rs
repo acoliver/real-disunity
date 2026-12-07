@@ -343,13 +343,24 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         load_glb(&sparse, GltfOptions::default()),
         "sparse accessors",
     );
-    let webp = edit_glb(&source, |doc, _| {
-        doc["images"][0]["mimeType"] = json!("image/webp");
-    });
-    assert_unsupported(
-        load_glb(&webp, GltfOptions::default()),
-        "image type image/webp",
-    );
+}
+
+#[test]
+fn stock_major_unsupported_embedded_mime_precedes_damaged_png() {
+    let source = textured_quad("image/png", b"damaged PNG");
+    for uri_null in [false, true] {
+        let webp = edit_glb(&source, |doc, _| {
+            let mut image = json!({"mimeType":"image/webp","bufferView":6});
+            if uri_null {
+                image["uri"] = serde_json::Value::Null;
+            }
+            doc["images"].as_array_mut().unwrap().push(image);
+        });
+        assert_unsupported(
+            load_glb(&webp, GltfOptions::default()),
+            "image type image/webp",
+        );
+    }
 }
 
 #[test]

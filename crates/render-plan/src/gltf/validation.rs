@@ -24,9 +24,7 @@ pub(super) fn validate(root: &Root, limits: GltfLimits) -> Result<(), GltfError>
     validate_meshes(root, limits.max_accessors)
 }
 
-/// Runs on the raw JSON before the shape checks, so a document that names an
-/// unsupported version or an unsupported image MIME type reports that error
-/// even when its shape is otherwise acceptable.
+/// Checks the version before parsing this document as glTF 2.0.
 pub(super) fn preflight(json: &serde_json::Value) -> Result<(), GltfError> {
     let version = json
         .get("asset")
@@ -44,29 +42,6 @@ pub(super) fn preflight(json: &serde_json::Value) -> Result<(), GltfError> {
         return Err(GltfError::unsupported(
             "glTF version or minimum version incompatible with 2.0",
         ));
-    }
-    if let Some(images) = json.get("images").and_then(serde_json::Value::as_array) {
-        for (index, image) in images.iter().enumerate() {
-            let source = image.get("bufferView").is_some();
-            let uri = image.get("uri").is_some();
-            let mime = image.get("mimeType").and_then(serde_json::Value::as_str);
-            if source && !uri {
-                match mime {
-                    Some("image/png" | "image/jpeg") => {}
-                    Some("image/ktx2") => {
-                        return Err(GltfError::unsupported("KTX2 images"));
-                    }
-                    Some(mime) => {
-                        return Err(GltfError::Unsupported(format!("image type {mime}")));
-                    }
-                    None => {
-                        return Err(GltfError::Invalid(format!(
-                            "image {index} buffer view requires a MIME type"
-                        )));
-                    }
-                }
-            }
-        }
     }
     Ok(())
 }
@@ -103,7 +78,11 @@ fn validate_sources(root: &Root) -> Result<(), GltfError> {
                     "image {index} buffer view requires a MIME type"
                 )));
             }
-            (Some(_), None, Some(_)) => {}
+            (Some(_), None, Some(mime)) => match mime.0.as_str() {
+                "image/png" | "image/jpeg" => {}
+                "image/ktx2" => return Err(GltfError::unsupported("KTX2 images")),
+                mime => return Err(GltfError::Unsupported(format!("image type {mime}"))),
+            },
             (None, Some(_), _) => return Err(GltfError::unsupported("URI images")),
             _ => {
                 return Err(GltfError::Invalid(format!(

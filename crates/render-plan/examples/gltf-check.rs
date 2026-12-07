@@ -76,11 +76,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 totals.reversed += reversed;
                 loaded += 1;
                 println!("{name}: json_items={}", asset.json_item_count());
+                report_unrecognized(&asset, &name.to_string(), &mut unrecognized_counts);
                 let (strict, lossy) = report_stock(
                     asset,
                     &name.to_string(),
                     &mut loss_counts,
-                    &mut unrecognized_counts,
                     &mut primary_counts,
                 )?;
                 strict_failed += strict;
@@ -115,7 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("lossy converted: {count} {loss}");
     }
     for (extension, count) in unrecognized_counts {
-        println!("lossy unrecognized extension: {count} {extension}");
+        println!("unrecognized material extension: {count} {extension}");
     }
     if files == 0 || failed != 0 {
         return Err(format!("loaded {loaded} of {files} GLB files").into());
@@ -130,11 +130,22 @@ fn usage() -> &'static str {
     "usage: gltf-check <directory> [--require-strict]"
 }
 
+fn report_unrecognized(asset: &GltfAsset, file: &str, counts: &mut BTreeMap<String, usize>) {
+    for (index, material) in asset.materials().iter().enumerate() {
+        for extension in &material.extensions.unrecognized {
+            *counts.entry(extension.clone()).or_insert(0) += 1;
+            println!(
+                "{file}: material {:?} (index {index}), unrecognized extension {extension}",
+                material.name
+            );
+        }
+    }
+}
+
 fn report_stock(
     asset: GltfAsset,
     file: &str,
     loss_counts: &mut BTreeMap<StockLoss, usize>,
-    unrecognized_counts: &mut BTreeMap<String, usize>,
     primary_counts: &mut BTreeMap<String, usize>,
 ) -> Result<(usize, usize), Box<dyn std::error::Error>> {
     let mut strict_failed = 0;
@@ -160,15 +171,10 @@ fn report_stock(
         match primitive.into_stock_with_losses(material, parts.white_texture) {
             Ok((_, _, dropped)) => {
                 for loss in dropped {
-                    let description = if let StockLoss::UnrecognizedExtension { index } = loss {
-                        let name = &material.extensions.unrecognized[index];
-                        *unrecognized_counts.entry(name.clone()).or_insert(0) += 1;
-                        name.clone()
-                    } else {
+                    if !matches!(loss, StockLoss::UnrecognizedExtension { .. }) {
                         *loss_counts.entry(loss).or_insert(0) += 1;
-                        loss.to_string()
-                    };
-                    losses.insert((index, description));
+                        losses.insert((index, loss.to_string()));
+                    }
                 }
             }
             Err(error) => {
@@ -208,4 +214,28 @@ fn collect_glbs(directory: &Path, paths: &mut Vec<PathBuf>) -> std::io::Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_extensions_on_materials_with_no_stock_conversion() {
+        let json = br#"{"asset":{"version":"2.0"},"materials":[{"alphaMode":"BLEND","extensions":{"VENDOR_test":{}}}]}"#;
+        let json_len = u32::try_from(json.len().next_multiple_of(4)).unwrap();
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend((20 + json_len).to_le_bytes());
+        bytes.extend(json_len.to_le_bytes());
+        bytes.extend(b"JSON");
+        bytes.extend(json);
+        bytes.resize(20 + json_len as usize, b' ');
+        let asset =
+            worldrunner_render_plan::gltf::load_glb(&bytes, GltfOptions::default()).unwrap();
+        assert!(asset.meshes().is_empty());
+        let mut counts = BTreeMap::new();
+        report_unrecognized(&asset, "unused.glb", &mut counts);
+        assert_eq!(counts, BTreeMap::from([("VENDOR_test".to_owned(), 1)]));
+    }
 }

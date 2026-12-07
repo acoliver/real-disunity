@@ -295,7 +295,7 @@ fn quad(
 #[cfg(feature = "ui")]
 pub fn append_ui(
     plan: &mut WorldRenderPlan,
-    ui: crate::ui::contribution::UiRenderPlan,
+    ui: &crate::ui::contribution::UiRenderPlan,
 ) -> Result<(), worldrunner_camera::ViewError> {
     let next = plan
         .textures
@@ -311,7 +311,7 @@ pub fn append_ui(
 #[cfg(feature = "ui")]
 pub fn append_ui_from(
     plan: &mut WorldRenderPlan,
-    ui: crate::ui::contribution::UiRenderPlan,
+    ui: &crate::ui::contribution::UiRenderPlan,
     mut next: u64,
 ) -> Result<(), worldrunner_camera::ViewError> {
     if let Some(camera) = plan.camera {
@@ -326,20 +326,20 @@ pub fn append_ui_from(
     {
         return Err(worldrunner_camera::ViewError::InvalidWorldPoint);
     }
-    append_text_graphics(plan, ui.graphics)?;
-    for text in ui.texts {
-        let screen = text_screen(&ui.layout, &text, plan.camera.is_some());
+    append_text_graphics(plan, &ui.graphics)?;
+    for text in &ui.texts {
+        let screen = text_screen(&ui.layout, text, plan.camera.is_some());
         let overlay = text.overlay || screen.is_some();
-        let Some(texture) = text.texture else {
+        let Some(texture) = &text.texture else {
             continue;
         };
         let id = next;
         next = next
             .checked_add(1)
             .ok_or(worldrunner_camera::ViewError::InvalidWorldPoint)?;
-        let texture = glyph_texture(&texture);
+        let texture = glyph_texture(texture);
         plan.textures.insert(id, texture);
-        for glyph in text.quads {
+        for glyph in &text.quads {
             let drawn = screen.map_or(glyph.corners, |pixels| {
                 glyph
                     .corners
@@ -367,13 +367,12 @@ pub fn append_ui_from(
 #[cfg(feature = "ui")]
 fn append_text_graphics(
     plan: &mut WorldRenderPlan,
-    graphics: Vec<crate::ui::contribution::UiGraphicContribution>,
+    graphics: &[crate::ui::contribution::UiGraphicContribution],
 ) -> Result<(), worldrunner_camera::ViewError> {
     let decorations = graphics
-        .into_iter()
+        .iter()
         .filter(|g| g.link.is_some())
-        .map(|g| g.graphic)
-        .collect();
+        .map(|g| &g.graphic);
     crate::ui::append_graphics(plan, decorations)
 }
 

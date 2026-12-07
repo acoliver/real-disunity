@@ -62,10 +62,13 @@ fn the_snapshot_names_the_materials_and_shaders_of_the_ui_draws() {
             id: material,
             generation: 1,
         };
-        session.ui_presentation = Some(UiPresentation {
-            draws: vec![draw(Some(drawn)), draw(None)],
-            ..UiPresentation::default()
-        });
+        session.ui_presentation = Some(
+            UiPresentation {
+                draws: vec![draw(Some(drawn)), draw(None)],
+                ..UiPresentation::default()
+            }
+            .into(),
+        );
         (shader, material)
     };
 
@@ -84,10 +87,13 @@ fn a_snapshot_without_ui_draws_that_name_a_material_copies_none() {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![draw(None)],
-        ..UiPresentation::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw(None)],
+            ..UiPresentation::default()
+        }
+        .into(),
+    );
 
     let snapshot = copied(world);
 

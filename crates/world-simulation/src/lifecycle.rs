@@ -271,6 +271,7 @@ impl World {
             .expect("validated script")
             .enabled = enabled;
         if changed {
+            self.note_managed_change(object, crate::managed_revisions::ReadKind::Enabled);
             self.note_presentation_change(crate::presentation_revisions::ENABLED);
         }
         self.refresh_lifecycle(&[object], mutation);

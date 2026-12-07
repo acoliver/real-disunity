@@ -11,6 +11,14 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Registers a shader by name and writes its id. A shader starts without a source.
+        ///
+        ///  # Safety
+        ///  `name` spans `length` readable bytes; `output` is writable for one id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_create(ulong world, byte* name, uint length, ulong* output);
+        /// <summary>
         ///  Sets where a shader's programs are: the serialized file the shader object lives in and its
         ///  path id there. A zero `length` removes the source.
         ///

@@ -242,6 +242,7 @@ pub extern "C" fn disunity_coroutine_stop(world: u64, routine: u64) -> DisunityR
 }
 
 /// # Safety
+/// Success detail is 1 if more cancellations are queued, 0 otherwise.
 /// `output` is writable for one identity, or zero when the queue is empty.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_coroutine_cancelled(
@@ -251,22 +252,32 @@ pub unsafe extern "C" fn disunity_coroutine_cancelled(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
-        let cancelled: Vec<CoroutineId> = session.native.take_cancelled_coroutines();
-        for native in cancelled {
-            if let Some(id) = session
-                .dispatch
-                .routines
-                .iter()
-                .find_map(|(&id, &(n, _))| (n == native).then_some(id))
-            {
-                session.dispatch.routines.remove(&id);
-                session.dispatch.cancelled.push_back(id);
-            }
-        }
-        unsafe { *output = session.dispatch.cancelled.pop_front().unwrap_or(0) };
+    let mut more = false;
+    let mut result = mutate(world, |session| {
+        unsafe { *output = dequeue_cancelled(session) };
+        more = !session.dispatch.cancelled.is_empty();
         Ok(())
-    })
+    });
+    if more {
+        result.detail = 1;
+    }
+    result
+}
+
+fn dequeue_cancelled(session: &mut crate::store::Session) -> u64 {
+    let cancelled: Vec<CoroutineId> = session.native.take_cancelled_coroutines();
+    for native in cancelled {
+        if let Some(id) = session
+            .dispatch
+            .routines
+            .iter()
+            .find_map(|(&id, &(n, _))| (n == native).then_some(id))
+        {
+            session.dispatch.routines.remove(&id);
+            session.dispatch.cancelled.push_back(id);
+        }
+    }
+    session.dispatch.cancelled.pop_front().unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]

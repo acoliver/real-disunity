@@ -15,6 +15,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+
 use glam::Mat4;
 
 use super::draw_placement::DrawPlacement;
@@ -28,6 +30,7 @@ use super::{
 use crate::presentation::{Camera, LightSettings};
 use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, WorldError};
 
+mod renderers;
 mod resources;
 mod retained;
 #[cfg(test)]
@@ -383,33 +386,42 @@ impl RendererViews {
 struct RendererBuilder {
     listing: RendererViews,
     placement: DrawPlacement,
-    indices: BTreeMap<ComponentHandle, Option<u32>>,
+    indices: FxHashMap<ComponentHandle, Option<u32>>,
 }
 
 /// The renderers of the `captured` sets, each listed once, and the sets as indices into them. A
 /// renderer the world no longer holds, or that no longer has a mesh, is left out of its set, and
 /// so is a skinned renderer with no placement, which is noted in `unplaced`. The renderer is read
 /// as it is now: the set fixes which renderers draw, and the view says what they draw.
+#[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 fn renderer_views(
     world: &mut World,
     captured: &[Vec<ComponentHandle>],
 ) -> Result<RendererViews, WorldError> {
-    let mut builder = RendererBuilder {
-        listing: RendererViews {
-            sets: Vec::with_capacity(captured.len()),
-            ..Default::default()
-        },
-        placement: DrawPlacement::new(),
-        indices: BTreeMap::new(),
-    };
-    for set in captured {
-        let indices = builder.set_indices(world, set)?;
-        builder.listing.sets.push(indices);
-    }
-    Ok(builder.listing)
+    Ok(RendererBuilder::read(world, captured)?.listing)
 }
 
 impl RendererBuilder {
+    fn new(set_count: usize) -> Self {
+        Self {
+            listing: RendererViews {
+                sets: Vec::with_capacity(set_count),
+                ..Default::default()
+            },
+            placement: DrawPlacement::new(),
+            indices: FxHashMap::default(),
+        }
+    }
+
+    fn read(world: &mut World, captured: &[Vec<ComponentHandle>]) -> Result<Self, WorldError> {
+        let mut builder = Self::new(captured.len());
+        for set in captured {
+            let indices = builder.set_indices(world, set)?;
+            builder.listing.sets.push(indices);
+        }
+        Ok(builder)
+    }
+
     /// Each handle is read at most once, including ones that produced no view.
     fn set_indices(
         &mut self,

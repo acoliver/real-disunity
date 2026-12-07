@@ -76,6 +76,7 @@ impl World {
             self.journal.commit_stage();
             self.publish_staged_presentation_changes();
             self.publish_staged_presentation_events();
+            self.publish_staged_managed_revisions();
         } else {
             self.roll_back();
         }
@@ -89,6 +90,7 @@ impl World {
         };
         self.pending_presentation_revisions = [false; 5];
         self.pending_presentation_events.clear();
+        self.pending_managed_revisions.clear();
         for undo in staging.undo.into_iter().rev() {
             match undo {
                 Undo::Replaced(handle, desc) => self.restore_component(handle, *desc),

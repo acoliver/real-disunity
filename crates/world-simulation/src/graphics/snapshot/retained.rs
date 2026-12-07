@@ -2,18 +2,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::FxHashSet;
 
-use super::resources::{ResourceSections, renderer_materials};
+use super::renderers::RetainedRenderers;
+use super::resources::ResourceSections;
 use super::{
-    CameraView, Frame, GraphicsSnapshot, RendererViews, WorldLight, camera_names, camera_views,
-    light_views, rebuilt, renderer_views,
+    CameraView, Frame, GraphicsSnapshot, WorldLight, camera_names, camera_views, light_views,
+    rebuilt,
 };
 use crate::graphics::{
     CameraBuffers, MaterialId, OffscreenWork, RenderTextureId, WorldRenderTexture,
 };
-use crate::presentation_revisions::{
-    ACTIVITY, ENABLED, HIERARCHY, PresentationChange, RECT, TRANSFORM,
-};
-use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
+use crate::presentation_revisions::{ACTIVITY, ENABLED, HIERARCHY, PresentationChange, TRANSFORM};
+use crate::{ComponentHandle, ObjectHandle, World, WorldError};
 use crate::{PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds};
 
 #[derive(Clone)]
@@ -90,7 +89,7 @@ struct SceneSections {
     cursor: PresentationCursor,
     cameras: Option<SceneSection<CameraKey, Cameras>>,
     lights: Option<SceneSection<LightKey, Vec<WorldLight>>>,
-    renderers: Option<SceneSection<RendererKey, Renderers>>,
+    renderers: Option<RetainedRenderers>,
 }
 
 #[derive(Clone)]
@@ -105,7 +104,6 @@ type Cameras = BTreeMap<ComponentHandle, CameraView>;
 #[derive(Clone, PartialEq)]
 struct CameraKey {
     handles: BTreeMap<ComponentHandle, Option<CameraBuffers>>,
-    layout: [u64; 2],
 }
 
 #[derive(Clone, PartialEq)]
@@ -113,43 +111,6 @@ struct LightKey {
     has_camera: bool,
     membership: [u64; 3],
     settings: u64,
-}
-
-#[derive(Clone)]
-struct RendererKey {
-    handles: Option<Vec<Vec<ComponentHandle>>>,
-    revisions: RendererRevisions,
-}
-
-#[derive(Clone, PartialEq)]
-struct RendererRevisions {
-    layout: [u64; 4],
-    drawable: u64,
-    material_membership: u64,
-    sprite_shader: u64,
-}
-
-impl RendererRevisions {
-    fn read(world: &World) -> Self {
-        let revisions = world.presentation_revisions();
-        Self {
-            layout: [
-                revisions[HIERARCHY],
-                revisions[RECT],
-                revisions[ENABLED],
-                revisions[ACTIVITY],
-            ],
-            drawable: world.graphics.drawable_epoch,
-            material_membership: world.graphics.material_membership,
-            sprite_shader: world.graphics.shader_revision,
-        }
-    }
-}
-
-#[derive(Clone)]
-struct Renderers {
-    views: RendererViews,
-    materials: BTreeSet<MaterialId>,
 }
 
 #[derive(Clone, Default)]
@@ -180,6 +141,15 @@ impl PoseDependencies {
         self.transform != transform && self.changed(changes, PresentationKind::Transform)
     }
 
+    fn camera_changed(&self, changes: &[PresentationChange]) -> bool {
+        changes.iter().any(|change| {
+            matches!(
+                change.kind,
+                PresentationKind::Transform | PresentationKind::Rect | PresentationKind::Hierarchy
+            ) && self.ancestry.contains(&change.object)
+        })
+    }
+
     fn changed(&self, changes: &[PresentationChange], kind: PresentationKind) -> bool {
         changes
             .iter()
@@ -199,19 +169,17 @@ impl SceneSections {
         snapshot.cameras.clone_from(cameras);
         let lights = self.lights(world, !snapshot.cameras.is_empty(), &changes)?;
         snapshot.lights.clone_from(lights);
-        self.update_renderers(world, &frame.captured.sets, &changes)?;
+        RetainedRenderers::update(&mut self.renderers, world, &frame.captured.sets, &changes)?;
         self.cursor = cursor;
         let drawn = &self
             .renderers
             .as_ref()
-            .expect("renderer section was updated")
-            .value;
-        drawn.views.copy_into(snapshot);
-        Ok(&drawn.materials)
+            .expect("renderer section was updated");
+        Ok(drawn.copy_into(snapshot))
     }
 
     fn changes(&mut self, world: &World) -> (PresentationCursor, Vec<PresentationChange>) {
-        let kinds = PresentationKinds::TRANSFORM_AND_RENDER;
+        let kinds = PresentationKinds::ALL;
         match world.changes_since(self.cursor, kinds) {
             PresentationChanges::Changes { cursor, changes } => (cursor, changes),
             PresentationChanges::FullResync { cursor } => {
@@ -233,14 +201,11 @@ impl SceneSections {
         let handles = camera_names(work)
             .map(|handle| (handle, world.camera_buffers(handle)))
             .collect();
-        let key = CameraKey {
-            handles,
-            layout: [rev[RECT], rev[HIERARCHY]],
-        };
+        let key = CameraKey { handles };
         if self
             .cameras
             .as_ref()
-            .is_none_or(|old| old.key != key || old.poses.moved(rev[TRANSFORM], changes))
+            .is_none_or(|old| old.key != key || old.poses.camera_changed(changes))
         {
             let mut poses = PoseDependencies::new(rev[TRANSFORM]);
             let value = camera_views(world, key.handles.keys().copied(), |world, object| {
@@ -287,56 +252,5 @@ impl SceneSections {
             .as_ref()
             .expect("light section was updated")
             .value)
-    }
-
-    fn update_renderers(
-        &mut self,
-        world: &mut World,
-        handles: &[Vec<ComponentHandle>],
-        changes: &[PresentationChange],
-    ) -> Result<(), WorldError> {
-        let rev = RendererRevisions::read(world);
-        let transform = world.presentation_revisions()[TRANSFORM];
-        let interpolating = world.has_step_poses() && handles.iter().any(|set| !set.is_empty());
-        if !interpolating
-            && self.renderers.as_ref().is_some_and(|old| {
-                old.key.handles.as_deref() == Some(handles)
-                    && old.key.revisions == rev
-                    && !old.poses.moved(transform, changes)
-                    && !old.poses.changed(changes, PresentationKind::Render)
-            })
-        {
-            return Ok(());
-        }
-        let mut poses = PoseDependencies::new(transform);
-        let mut seen = FxHashSet::default();
-        for &handle in handles
-            .iter()
-            .flatten()
-            .filter(|&&handle| seen.insert(handle))
-        {
-            if let Ok(component) = world.component(handle) {
-                poses.add(world, component.object);
-                if let ComponentDesc::MeshRenderer(renderer) = &component.desc
-                    && let Some(root) = renderer.skin.root
-                {
-                    poses.add(world, root.bone);
-                }
-            }
-        }
-        let views = renderer_views(world, handles)?;
-        let materials = renderer_materials(&views.views).collect();
-        let key = RendererKey {
-            // Clock-dependent results cannot be reused, even on the return to static poses.
-            handles: (!interpolating).then(|| handles.to_vec()),
-            revisions: RendererRevisions::read(world),
-        };
-        self.renderers = Some(SceneSection {
-            key,
-            value: Renderers { views, materials },
-            poses,
-        });
-        rebuilt(world, "renderers");
-        Ok(())
     }
 }

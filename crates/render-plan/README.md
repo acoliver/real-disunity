@@ -347,7 +347,7 @@ The strict entry points return `StockConversionError` for these conditions, wher
 - Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
-- A normal texture would use a generated tangent basis instead of authored MikkTSpace tangents.
+- A normal texture would use a generated tangent basis instead of authored `MikkTSpace` tangents.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
 - `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.

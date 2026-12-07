@@ -203,13 +203,16 @@ fn flat_normals_ignore_tangent_payload_and_remap_all_streams() {
         }
         assert_eq!(
             p.colors().unwrap()[corner].map(f32::to_bits),
-            colors[source].map(|v| (f32::from(v) / 255.0).to_bits())
+            colors[source].map(|v| (f32::from(v) * 255.0_f32.recip()).to_bits())
         );
     }
     let bad_accessor = edit_glb(&source, |doc, _| {
-        let tangent = doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"]
-            .as_u64()
-            .unwrap() as usize;
+        let tangent = usize::try_from(
+            doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"]
+                .as_u64()
+                .unwrap(),
+        )
+        .unwrap();
         doc["accessors"][tangent]["count"] = json!(3);
     });
     assert!(

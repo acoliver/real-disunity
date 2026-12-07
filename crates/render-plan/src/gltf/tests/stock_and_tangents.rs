@@ -1,3 +1,4 @@
+use num_traits::ToPrimitive;
 use serde_json::{Value, json};
 
 use super::{hardening::edit_glb, *};
@@ -300,7 +301,7 @@ fn authored_and_generated_stock_frames_match_under_rotated_mirrors() {
     let (sin, cos) = 0.7_f64.sin_cos();
     let (x, y) = (-cos / 2.0, -sin / 3.0);
     let norm = x.hypot(y);
-    let expected = [x / norm, y / norm].map(|v| (v * 1_000_000.0).round() as i64);
+    let expected = [x / norm, y / norm].map(|v| (v * 1_000_000.0).round().to_i64().unwrap());
     for actual in generated_frames(&generated) {
         let [x, y, z, w] = actual.unwrap();
         assert!((x - expected[0]).abs() <= 1);

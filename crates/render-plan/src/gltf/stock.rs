@@ -1,6 +1,5 @@
 use glam::Vec2;
 use num_traits::ToPrimitive;
-use thiserror::Error;
 
 use crate::{
     SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
@@ -17,15 +16,31 @@ use super::{
     stock_losses::{core_losses, extension_losses},
 };
 
-#[derive(Debug, Error)]
-#[error("stock conversion of material {material:?} (index {material_index:?}), {slot}: {reason}")]
+#[derive(Debug)]
 pub struct StockConversionError {
     pub material: Option<String>,
     pub material_index: Option<usize>,
     pub slot: &'static str,
     pub reason: String,
-    #[source]
     source: Option<Box<GltfError>>,
+}
+
+impl std::fmt::Display for StockConversionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "stock conversion of material {:?} (index {:?}), {}: {}",
+            self.material, self.material_index, self.slot, self.reason
+        )
+    }
+}
+
+impl std::error::Error for StockConversionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &dyn std::error::Error)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,7 +151,7 @@ type StockResult = (SceneMesh, SceneMaterial);
 // Share the error contract across strict entry points without duplicating the list.
 macro_rules! strict_stock_errors {
     () => {
-        r#"
+        r"
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
 Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported.
@@ -170,7 +185,7 @@ Returns `StockConversionError` for these conditions, where applicable:
 - Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
-- A normal texture would use a generated tangent basis instead of authored MikkTSpace tangents.
+- A normal texture would use a generated tangent basis instead of authored `MikkTSpace` tangents.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
 - `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
@@ -179,7 +194,7 @@ Returns `StockConversionError` for these conditions, where applicable:
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
 - `KHR_materials_transmission` has a positive factor.
 - The material declares an unrecognized extension, including an optional one.
-"#
+"
     };
 }
 
@@ -465,7 +480,7 @@ impl Conversion<'_> {
         regenerated: Option<Regenerated>,
     ) -> Result<StockResult, StockConversionError> {
         if let Some((slot, mapping)) = prep.mapping {
-            let uv = uv.ok_or_else(|| self.error(slot, "stock mapping lost its UV stream"))?;
+            let uv = uv.expect("prepared stock mapping has a UV stream");
             for (vertex, &uv) in mesh.vertices_mut().zip(uv) {
                 let (coord, tangent) = self.bake_vertex(vertex, uv, slot, mapping, prep.frames)?;
                 vertex.texcoord_micro = coord;

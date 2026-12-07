@@ -266,7 +266,7 @@ fn assert_copy_access_rows(compiled: &CompiledOperations) {
         (write.kind, write.access, write.before, write.store),
         (UseKind::Copy, AccessMode::Write, None, true)
     );
-    assert_eq!((source.before, destination.before), (None, None));
+    assert_eq!((source.before, destination.before), (None, Some(0)));
 }
 
 fn assert_staged_terminal_rows(compiled: &CompiledOperations) {

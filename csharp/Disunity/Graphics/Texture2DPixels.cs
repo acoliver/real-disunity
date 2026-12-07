@@ -1,3 +1,5 @@
+using Disunity.Hosting;
+
 namespace UnityEngine;
 
 /// <summary>
@@ -33,9 +35,8 @@ public sealed partial class Texture2D
     {
         var (w, h) = (LevelWidth(level), LevelHeight(level));
         if (w == 0 || h == 0) throw new InvalidOperationException("Texture2D: an empty texture has no pixel to write");
-        var bytes = TexelFormats.BytesPerPixel(_format);
-        var index = Wrap(y, h, wrapModeV) * w + Wrap(x, w, wrapModeU);
-        TexelFormats.Write(_format, LevelBytes(level).Slice(index * bytes, bytes), color);
+        var pixel = new PixelBlock(Wrap(x, w, wrapModeU), Wrap(y, h, wrapModeV), 1, 1);
+        WriteColorBlock(pixel, level, new ReadOnlySpan<Color>(in color));
     }
 
     public Color GetPixel(int x, int y) => GetPixel(x, y, 0);
@@ -87,12 +88,10 @@ public sealed partial class Texture2D
 
     public Color[] GetPixels(int x, int y, int blockWidth, int blockHeight, int miplevel)
     {
-        using var timing = Disunity.Hosting.UpdateTiming.Measure("texture_get_pixels");
+        using var timing = UpdateTiming.Measure("texture_get_pixels");
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(GetPixels));
         var colors = new Color[count];
-        for (var row = 0; row < blockHeight; row++)
-            for (var column = 0; column < blockWidth; column++)
-                colors[row * blockWidth + column] = Fetch(x + column, y + row, level);
+        ReadColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors);
         return colors;
     }
 
@@ -109,13 +108,11 @@ public sealed partial class Texture2D
 
     public void SetPixels(int x, int y, int blockWidth, int blockHeight, Color[] colors, int miplevel)
     {
-        using var timing = Disunity.Hosting.UpdateTiming.Measure("texture_set_pixels");
+        using var timing = UpdateTiming.Measure("texture_set_pixels");
         ArgumentNullException.ThrowIfNull(colors);
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(SetPixels));
         if (colors.Length < count) throw new ArgumentException($"Texture2D.SetPixels: {colors.Length} colors given, the block needs {count}");
-        for (var row = 0; row < blockHeight; row++)
-            for (var column = 0; column < blockWidth; column++)
-                Store(x + column, y + row, level, colors[row * blockWidth + column]);
+        WriteColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors);
     }
 
     public void SetPixels32(Color32[] colors) => SetPixels32(colors, 0);
@@ -141,21 +138,27 @@ public sealed partial class Texture2D
     /// <summary>Regenerates the smaller mip levels when asked, counts an update and optionally drops readability.</summary>
     public void Apply(bool updateMipmaps, bool makeNoLongerReadable)
     {
-        using var timing = Disunity.Hosting.UpdateTiming.Measure("texture_apply");
+        using var timing = UpdateTiming.Measure("texture_apply");
         RequireReadable(nameof(Apply));
-        if (updateMipmaps && TexelFormats.HasCodec(_format))
-        {
-            using var mipTiming = Disunity.Hosting.UpdateTiming.Measure("texture_apply_mips");
-            for (var level = 1; level < _mipCount; level++) Downsample(level);
-        }
-        if (StoredIdentity != 0)
-            using (Disunity.Hosting.UpdateTiming.Measure("texture_publication")) StoreForRenderer();
+        if (updateMipmaps && TexelFormats.HasCodec(_format)) RegenerateMips("texture_apply_mips");
+        if (StoredIdentity != 0 && (_pixelsDirty || _viewed)) StoreForRenderer();
         if (makeNoLongerReadable) _readable = false;
         IncrementUpdateCount();
     }
 
-    private void Downsample(int level) =>
-        TexelFormats.Downsample(_format, LevelBytes(level - 1), LevelWidth(level - 1), LevelHeight(level - 1), LevelBytes(level), LevelWidth(level), LevelHeight(level));
+    private void RegenerateMips(string bucket)
+    {
+        if (_mipCount <= 1 || !(_mipsDirty || _viewed)) return;
+        using var timing = UpdateTiming.Measure(bucket);
+        for (var level = 1; level < _mipCount; level++)
+        {
+            UpdateTiming.Count("texture_mip_regenerations", 1);
+            TexelFormats.Downsample(_format, LevelBytes(level - 1), LevelWidth(level - 1), LevelHeight(level - 1),
+                LevelBytes(level), LevelWidth(level), LevelHeight(level));
+        }
+        _pixelsDirty = true;
+        _mipsDirty = false;
+    }
 
     /// <summary>Texture2D.Compress, PackTextures, GenerateAtlas, CopyPixels and the external
     /// texture members need a GPU or a texture compressor, which the engine does not have yet.</summary>

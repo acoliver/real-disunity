@@ -585,11 +585,12 @@ Nothing in this section is drawn: the renderer receives no texture, shader or ma
   A size outside 1 to 16384 throws `ArgumentException`; a crunched format, or a format the engine cannot allocate, throws `NotSupportedException`.
   A texture that is not readable throws `InvalidOperationException` from the pixel and raw-data members.
   Formats without a codec (compressed formats and signed formats such as `R8_SNorm`) keep their bytes and throw `NotSupportedException` from the pixel members.
-  `ReadPixels(rect, destX, destY[, recalculateMipMaps])` copies a rectangle of `RenderTexture.active` into the texture: the world records the read after the offscreen work that drew the render texture, the host's flush executes that work and answers with the texels the render texture stores (an sRGB texture is not decoded), and the texels go in through the `SetPixels` path, bottom row first.
+  `ReadPixels(rect, destX, destY[, recalculateMipMaps])` copies a rectangle of `RenderTexture.active` into the texture: the world records the read after the offscreen work that drew the render texture, the host's flush executes that work and answers with the texels the render texture stores (an sRGB texture is not decoded), and the destination format encodes the texels directly into its CPU backing, bottom row first.
   The rectangle position is floored and its size rounded to whole texels; a rectangle outside the render texture or with a negative size throws `ArgumentException`, and an empty one copies nothing.
   The part of the rectangle that lands outside the texture is dropped (the engine's choice).
   With no flush handler, or a flush that fails, the texels stay as they were and the call does not throw.
   `recalculateMipMaps` (true for the overload without it) regenerates the smaller levels from the new base level, and the change reaches the GPU copy on `Apply`.
+  `Apply` publishes changed contents for a texture with a renderer identity, increments the update count, and can drop readability even when there are no bytes to publish.
   With no active render texture (the screen) the call throws `NotSupportedException` naming `Texture2D.ReadPixels from the screen`.
   `CopyPixels`, `Compress`, `PackTextures`, `GenerateAtlas`, `CreateExternalTexture` and `UpdateExternalTexture` throw `NotSupportedException`.
   Streaming and mipmap limits are stored or read as zero, `GetNativeTexturePtr` returns zero and `graphicsTexture` throws `NotSupportedException`.

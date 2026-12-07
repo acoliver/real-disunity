@@ -198,7 +198,7 @@ fn disunity_rect_read(world: u64, handle: u64, output: *mut DisunityRect) -> Dis
 fn disunity_rect_write(world: u64, handle: u64, value: *const DisunityRect) -> DisunityResult
 fn disunity_render_texture_create(world: u64, desc: *const DisunityRenderTexture, output: *mut u64) -> DisunityResult
 fn disunity_render_texture_destroy(world: u64, texture: u64) -> DisunityResult
-fn disunity_render_texture_pixels_take(world: u64, request: u64, data: *mut f32, capacity: u32, written: *mut u32) -> DisunityResult
+fn disunity_render_texture_pixels_take(world: u64, request: u64, visit: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const f32, u32)>, context: *mut std::ffi::c_void) -> DisunityResult
 fn disunity_render_texture_pixels_write(world: u64, request: u64, data: *const f32, count: u32) -> DisunityResult
 fn disunity_render_texture_read(world: u64, texture: u64, output: *mut DisunityRenderTexture) -> DisunityResult
 fn disunity_render_texture_read_pixels(world: u64, texture: u64, x: u32, y: u32, width: u32, height: u32, request: *mut u64) -> DisunityResult

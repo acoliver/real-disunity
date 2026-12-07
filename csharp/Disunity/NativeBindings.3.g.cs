@@ -441,17 +441,14 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_render_texture_pixels_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_render_texture_pixels_write(ulong world, ulong request, float* data, uint count);
         /// <summary>
-        ///  Takes the texels the host wrote for a request into `data` (`capacity` floats) and writes how
-        ///  many floats that is to `written`; taking closes the request. When the host wrote nothing,
-        ///  or the request is unknown or taken already, it writes 0 and succeeds. A `capacity` below the
-        ///  answer is rejected and leaves the answer for a retry.
-        ///
+        ///  Takes an answer and visits its RGBA floats outside the world lock. Taking closes the
+        ///  request. Unanswered, unknown and already-taken requests succeed without a visit.
         ///  # Safety
-        ///  `data` is writable for `capacity` floats, or null when `capacity` is zero; `written` is
-        ///  writable for one value.
+        ///  `visit` must be callable with `context` and may only use the float pointer during the call.
+        ///  It must not unwind across the ABI.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_render_texture_pixels_take", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_render_texture_pixels_take(ulong world, ulong request, float* data, uint capacity, uint* written);
+        internal static extern DisunityResult disunity_render_texture_pixels_take(ulong world, ulong request, delegate* unmanaged[Cdecl]<void*, float*, uint, void> visit, void* context);
         /// <summary>
         ///  Creates a list that draws the renderers the culling result `desc.cull` kept, with the pass tags
         ///  at `tags` (`desc.tags_len` bytes: names joined by zero bytes, 1 to 16 names), and writes the

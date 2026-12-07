@@ -31,6 +31,7 @@ public sealed partial class Texture2D
             linear = GraphicsFormats.IsSrgb(_graphics) ? 0u : 1u, distance_spread = DistanceSpread,
             dimension = (uint)TextureDimension.Tex2D,
         }, _data);
+        _pixelsDirty = false;
     }
 
     /// <summary>Marks the texture as holding distance fields of this spread, storing it again for the renderer when the
@@ -43,7 +44,14 @@ public sealed partial class Texture2D
     }
 
     /// <summary>The raw bytes, which a player's pixels are read into.</summary>
-    internal Span<byte> PixelBytes => _data;
+    internal Span<byte> PixelBytes
+    {
+        get
+        {
+            MarkPixelsChanged();
+            return _data;
+        }
+    }
 
     /// <summary>Makes a zeroed texture of the planned size, format and mip count, whose raw size must equal
     /// <see cref="PlayerTexture.DataSize"/>. Failures name the texture.</summary>

@@ -61,8 +61,13 @@ impl World {
         for &object in &live {
             self.spatial_touch(object);
         }
-        if !live.is_empty() {
+        for &object in &live {
             self.note_presentation_change(crate::presentation_revisions::ACTIVITY);
+            self.note_presentation_event(
+                object,
+                crate::presentation_revisions::PresentationKind::Activity,
+                false,
+            );
         }
         self.note_drawables_changed();
         self.mark_below_unsettled(&live);

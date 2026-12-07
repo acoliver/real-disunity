@@ -43,7 +43,10 @@ mod mesh_renderer;
 pub mod physics2d;
 mod presentation_revisions;
 pub mod shadows;
-pub use presentation_revisions::PresentationRevisions;
+pub use presentation_revisions::{
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+    PresentationRevisions,
+};
 mod sorting_group;
 mod spatial;
 pub mod tilemap;

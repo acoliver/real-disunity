@@ -134,7 +134,7 @@ fn shown(
             .set_ui_overlay(context.device(), context.submission(), overlay, targets)
             .unwrap();
     }
-    overlay_pixels(context, &scene)
+    overlay_pixels(context, &scene, None)
 }
 
 fn empty_overlay_scene(context: &GpuContext) -> SceneGpu {
@@ -147,7 +147,11 @@ fn empty_overlay_scene(context: &GpuContext) -> SceneGpu {
     SceneGpu::empty(device, context.submission(), &pipelines).unwrap()
 }
 
-fn overlay_pixels(context: &GpuContext, scene: &SceneGpu) -> Vec<[u8; 4]> {
+fn overlay_pixels(
+    context: &GpuContext,
+    scene: &SceneGpu,
+    reference: Option<&OffscreenTarget>,
+) -> Vec<[u8; 4]> {
     let device = context.device();
     let mut renderer = FrameRenderer::hdr(
         context,
@@ -160,7 +164,7 @@ fn overlay_pixels(context: &GpuContext, scene: &SceneGpu) -> Vec<[u8; 4]> {
     .unwrap();
     renderer.prepare_scene_inputs(device, scene);
     renderer.overlay.prepare_depth(device, None, &frame());
-    let mut target = OffscreenTarget::new(
+    let target = OffscreenTarget::new(
         device,
         Viewport {
             width: SIDE,
@@ -168,9 +172,25 @@ fn overlay_pixels(context: &GpuContext, scene: &SceneGpu) -> Vec<[u8; 4]> {
         },
     )
     .unwrap();
+    if reference.is_some() {
+        super::overlay::pass_counts::watch_output(target.color_view());
+    }
     let encode = |encoder: &mut wgpu::CommandEncoder,
                   _: &mut worldrunner_render_gpu::submission::Publications| {
-        renderer.encode_output(encoder, target.color_view())
+        renderer.encode_output(encoder, target.color_view())?;
+        if let Some(reference) = reference {
+            let backdrop = renderer
+                .overlay
+                .back_buffer_view()
+                .expect("prepared blur frame");
+            wgpu::util::TextureBlitter::new(device, OffscreenTarget::COLOR_FORMAT).copy(
+                device,
+                encoder,
+                backdrop,
+                reference.color_view(),
+            );
+        }
+        Ok::<_, worldrunner_render_post::PostError>(())
     };
     context
         .submission()
@@ -178,6 +198,10 @@ fn overlay_pixels(context: &GpuContext, scene: &SceneGpu) -> Vec<[u8; 4]> {
         .unwrap()
         .submit()
         .unwrap();
+    target_pixels(context, target)
+}
+
+fn target_pixels(context: &GpuContext, mut target: OffscreenTarget) -> Vec<[u8; 4]> {
     target
         .read_rgba8(context)
         .unwrap()
@@ -334,11 +358,11 @@ fn overlay_republish_pixels_match_a_fresh_install() {
     scene
         .set_ui_overlay(context.device(), context.submission(), &first, &[])
         .unwrap();
-    assert_eq!(at(&overlay_pixels(&context, &scene), 3, 1), RED);
+    assert_eq!(at(&overlay_pixels(&context, &scene, None), 3, 1), RED);
     scene
         .set_ui_overlay(context.device(), context.submission(), &second, &[])
         .unwrap();
-    let republished = overlay_pixels(&context, &scene);
+    let republished = overlay_pixels(&context, &scene, None);
     assert_eq!(at(&republished, 0, 1), BLUE);
     assert_eq!(at(&republished, 3, 1), CLEAR);
     assert_eq!(republished, shown(&context, &second, &[&[]]));
@@ -489,7 +513,38 @@ fn back_buffer_blur_captures_earlier_ui_and_resumes_painter_order() {
     )
     .unwrap();
     super::overlay::pass_counts::take();
-    let pixels = shown(&context, &std::sync::Arc::new(overlay), &[&[]]);
+    let mut scene = empty_overlay_scene(&context);
+    scene
+        .set_ui_overlay(
+            context.device(),
+            context.submission(),
+            &std::sync::Arc::new(overlay),
+            &[],
+        )
+        .unwrap();
+    let reference = OffscreenTarget::new(
+        context.device(),
+        Viewport {
+            width: SIDE,
+            height: SIDE,
+        },
+    )
+    .unwrap();
+    let pixels = overlay_pixels(&context, &scene, Some(&reference));
+    let present = super::overlay::pass_counts::take_present();
+    assert_eq!(
+        pixels,
+        target_pixels(&context, reference),
+        "TextureBlitter reference"
+    );
+    assert_eq!(
+        present,
+        Some(wgpu::Operations {
+            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+        }),
+        "the first write to the output must initialize it in the present pass"
+    );
     let counts = super::overlay::pass_counts::take();
     println!("overlay/blur/filter passes: {counts:?}");
     assert_eq!(at(&pixels, 0, 0), [0, 255, 0, 255]);

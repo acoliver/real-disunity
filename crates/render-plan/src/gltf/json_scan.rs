@@ -21,7 +21,7 @@ pub(super) fn tables(l: GltfLimits) -> [(&'static str, usize); 13] {
     ]
 }
 
-pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
+pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<usize, GltfError> {
     let mut scan = Scan {
         bytes,
         depth_limit: limits.max_json_depth,
@@ -52,7 +52,7 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<(), GltfError> {
     if scan.children > scan.nodes {
         return Err(GltfError::invalid("node child list exceeds the node table"));
     }
-    Ok(())
+    Ok(limits.max_json_items - scan.items.remaining())
 }
 
 #[derive(Clone, Copy)]

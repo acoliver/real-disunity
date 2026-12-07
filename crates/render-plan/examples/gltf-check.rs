@@ -75,6 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 totals.collapsed += collapsed;
                 totals.reversed += reversed;
                 loaded += 1;
+                println!("{name}: json_items={}", asset.json_item_count());
                 let (strict, lossy) = report_stock(
                     asset,
                     &name.to_string(),

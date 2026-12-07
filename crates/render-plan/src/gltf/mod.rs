@@ -146,6 +146,7 @@ pub struct GltfOptions {
 
 #[derive(Clone, Debug)]
 pub struct GltfAsset {
+    json_item_count: usize,
     space: GltfSpace,
     required_extensions: Vec<String>,
     white_texture: Option<TextureHandle>,
@@ -231,10 +232,9 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     check_input_size(bytes.len() as u64, options.limits)?;
     let (json, blob) = container::parse(bytes)?;
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
-    json_scan::scan(json, options.limits)?;
+    let json_item_count = json_scan::scan(json, options.limits)?;
     let mut json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
-    // The version and image source checks run before the shape checks, so a
-    // document that names an unsupported version reports that error first.
+    // Report an unsupported version before validating glTF 2.0 shapes.
     validation::preflight(&json)?;
     shapes::validate(&json, options.limits)?;
     // Capture the mask and normal-scale factors after the cutoff-boundary
@@ -299,6 +299,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .transpose()?;
     let textures = textures.table;
     Ok(GltfAsset {
+        json_item_count,
         space: options.space,
         required_extensions: document.into_json().extensions_required,
         white_texture,
@@ -533,6 +534,11 @@ impl GltfPrimitive {
 }
 
 impl GltfAsset {
+    /// JSON values, array entries and object members charged by the loader's scanner.
+    pub const fn json_item_count(&self) -> usize {
+        self.json_item_count
+    }
+
     pub fn space(&self) -> GltfSpace {
         self.space
     }

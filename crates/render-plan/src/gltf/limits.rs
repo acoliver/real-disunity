@@ -4,15 +4,26 @@ use super::GltfError;
 
 /// Hard ceiling for encoded JSON, including padding: 64 MiB.
 pub const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
-/// Hard ceiling for the JSON tree and typed records: 500,000 counted items.
-pub const MAX_JSON_ITEMS: usize = 500_000;
+/// Hard ceiling for the JSON tree and typed records: 700,000 counted items.
+pub const MAX_JSON_ITEMS: usize = 700_000;
 /// Hard ceiling for JSON containers, within the JSON parser recursion limit.
 pub const MAX_JSON_DEPTH: usize = 127;
 
-// Leave room for allocator growth on 32-bit targets, even for the largest typed record.
+// Each non-root record costs at least two scanner items: its value and the
+// containing member or array entry. Charge the root separately. The DOM term
+// includes Value storage; 96 bytes per item estimates map links, key headers
+// and spare container capacity. Encoded bytes estimate string payloads separately.
+const JSON_DOM_OVERHEAD_PER_ITEM: usize = 96;
 const JSON_RECORD_BYTES: usize = 1_024;
-const _: () = assert!(MAX_JSON_ITEMS * JSON_RECORD_BYTES < (i32::MAX as usize) / 4);
-const _: () = assert!(MAX_JSON_BYTES < (i32::MAX as usize) / 4);
+const MAX_JSON_RECORDS: usize = MAX_JSON_ITEMS / 2 + 1;
+const JSON_MEMORY_ESTIMATE: usize = MAX_JSON_BYTES
+    + MAX_JSON_ITEMS * (size_of::<serde_json::Value>() + JSON_DOM_OVERHEAD_PER_ITEM)
+    + MAX_JSON_RECORDS * JSON_RECORD_BYTES;
+const _: () = assert!(JSON_MEMORY_ESTIMATE < (i32::MAX as usize) / 4);
+const _: () = assert!(
+    size_of::<json::Material>() + size_of::<super::material_factors::StockPrecision<Option<f64>>>()
+        <= JSON_RECORD_BYTES
+);
 
 macro_rules! check_json_record_sizes {
     ($($record:ty),+ $(,)?) => {
@@ -21,7 +32,6 @@ macro_rules! check_json_record_sizes {
 }
 
 check_json_record_sizes!(
-    serde_json::Value,
     json::Root,
     json::Accessor,
     json::Animation,

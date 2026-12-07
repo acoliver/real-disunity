@@ -336,3 +336,12 @@ fn stock_major_far_triangle_collapse_survives_source_cancellation() {
         );
     }
 }
+
+#[test]
+fn stock_major_default_limits_load_twenty_thousand_trs_nodes() {
+    let nodes = vec![json!({"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}); 20_000];
+    let json = serde_json::to_vec(&json!({"asset":{"version":"2.0"},"nodes":nodes})).unwrap();
+    let asset = load_glb(&glb(&json, &[]), GltfOptions::default()).unwrap();
+    assert_eq!(asset.nodes().len(), 20_000);
+    assert_eq!(asset.json_item_count(), 540_007);
+}

@@ -14,6 +14,7 @@ impl Frame {
         let written: Vec<&wgpu::Texture> = plan.views.iter().map(AttachmentView::texture).collect();
         let metadata = self.renderer.capture_texture_keys(&written).unwrap();
         let mut suffix = scene_keys.clone();
+        suffix.push(self.gpu.instance_history_key());
         suffix.extend(self.renderer.capture_write_keys());
         suffix.extend(
             self.renderer

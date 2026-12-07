@@ -1150,6 +1150,7 @@ A frame with screen-space metadata can also split off its depth and normal prepa
 For a stock scene suffix, call `FrameRenderer::capture_effect_keys_for_scene` with the same resident `SceneGpu` before beginning the capture.
 It includes the pre-alpha reflection depth write when stock mesh alpha and SSR need it.
 `capture_effect_keys` lists effect writes for suffixes without stock mesh alpha.
+Include `SceneGpu::instance_history_key` only in the colour suffix contract; the prefix and geometry uploads do not publish last-colour instance state.
 
 Caller attachment bindings include the current view's retained-content permission. Changing that permission on the same texture resolves the bindings again. A `Load` without an earlier producer requires `AttachmentView::with_retained_contents()` on the current frame's view; a previously cached retained view cannot authorize it. Refusal occurs before feature preparation or submission. The two permission transitions are covered in `src/compositor/frozen_tests/retained_permission.rs`.
 

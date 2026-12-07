@@ -287,10 +287,10 @@ impl SceneGpu {
 }
 
 impl SceneGpu {
-    /// CPU-only last-colour state. Capture prefixes and resource uploads never own this key.
-    pub(crate) fn instance_history_key(
-        &self,
-    ) -> worldrunner_render_gpu::submission::capture::WriteKey {
+    /// The write key for publishing the last submitted colour draw's instance state.
+    /// Include it in the colour suffix's capture contract. Capture prefixes and resource
+    /// uploads never own this key; [`Self::capture_write_keys`] lists their geometry writes.
+    pub fn instance_history_key(&self) -> worldrunner_render_gpu::submission::capture::WriteKey {
         crate::compositor::publication::key(&self.instance_history)
     }
 

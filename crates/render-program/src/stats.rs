@@ -26,8 +26,12 @@ pub struct RuntimeStats {
     /// bind group to `bind_groups_built`; a draw that binds a prepared set adds neither.
     pub sets_prepared: u64,
     /// Draws prepared, whether by `prepare_draw`, a material, an admission or
-    /// `prepare_imported_draw`.
+    /// `prepare_imported_draw`, or a checked offscreen draw built at finish.
     pub draws_prepared: u64,
+    /// Checked bind groups reused during offscreen finish.
+    pub offscreen_group_hits: u64,
+    /// Checked draw payloads reused during offscreen finish, bypassing prototype lookup.
+    pub offscreen_draw_hits: u64,
     /// Staging buffers made for block-image transfers: one for the first transfer and another
     /// only when a later transfer needs more room than the one held.
     pub transfer_buffers_built: u64,
@@ -47,6 +51,8 @@ pub(crate) struct Counters {
     bind_groups: AtomicU64,
     sets: AtomicU64,
     draws: AtomicU64,
+    offscreen_group_hits: AtomicU64,
+    offscreen_draw_hits: AtomicU64,
     transfer_buffers: AtomicU64,
 }
 
@@ -92,6 +98,16 @@ impl Counters {
         self.draws.fetch_add(1, Ordering::Relaxed);
     }
 
+    #[cfg(feature = "unity")]
+    pub(crate) fn offscreen_group_hit(&self) {
+        self.offscreen_group_hits.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn offscreen_draw_hit(&self) {
+        self.offscreen_draw_hits.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn transfer_buffer_built(&self) {
         self.transfer_buffers.fetch_add(1, Ordering::Relaxed);
     }
@@ -110,6 +126,8 @@ impl Counters {
             bind_groups_built: self.bind_groups.load(Ordering::Relaxed),
             sets_prepared: self.sets.load(Ordering::Relaxed),
             draws_prepared: self.draws.load(Ordering::Relaxed),
+            offscreen_group_hits: self.offscreen_group_hits.load(Ordering::Relaxed),
+            offscreen_draw_hits: self.offscreen_draw_hits.load(Ordering::Relaxed),
             transfer_buffers_built: self.transfer_buffers.load(Ordering::Relaxed),
         }
     }

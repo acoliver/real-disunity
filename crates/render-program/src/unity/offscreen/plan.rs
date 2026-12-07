@@ -457,7 +457,10 @@ impl Services<'_> {
             .depth
             .map(|handle| self.runtime.gpu_texture(handle))
             .transpose()?;
-        let imported = self.tracker.import(id, color.as_ref(), depth.as_ref())?;
+        let generation = info.spec.as_ref().map_or(0, |spec| spec.generation);
+        let imported = self
+            .tracker
+            .import(id, color.as_ref(), depth.as_ref(), generation)?;
         Ok((imported, info.sampler))
     }
 

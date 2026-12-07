@@ -21,6 +21,7 @@ mod dots;
 mod error;
 mod exports;
 mod finish;
+mod finish_cache;
 mod format;
 pub mod frame;
 mod list_steps;
@@ -69,6 +70,7 @@ use constants_plan::{ConstantsLimits, ConstantsPlan};
 use counts::DrawCounts;
 use defaults::DefaultBuffers;
 use finish::{CachedPipeline, Finish};
+use finish_cache::FinishCache;
 use frame::{Mesh, OffscreenFrame, Record, SourceTexture};
 use meshes::MeshTable;
 use plan::{ProgramEntry, Services};
@@ -116,6 +118,7 @@ pub struct OffscreenState {
     /// The built-in program of a blit between textures of other sizes or formats.
     resample: Option<GraphicsProgram>,
     pipelines: HashMap<blake3::Hash, CachedPipeline>,
+    finish_cache: FinishCache,
     /// The buffers the frame's constants are uploaded into, one for each chunk, with their sizes.
     constants: Vec<(BufferHandle, u64)>,
     /// The most bytes one constants buffer may hold, when the host lowers it from the default.
@@ -150,6 +153,7 @@ impl OffscreenState {
             samplers: SamplerCache::new(runtime.device()),
             resample: None,
             pipelines: HashMap::new(),
+            finish_cache: FinishCache::default(),
             constants: Vec::new(),
             constants_limit: None,
             constants_total_limit: None,
@@ -346,105 +350,6 @@ impl OffscreenState {
         live: &BTreeSet<TextureId>,
     ) {
         self.textures.retain_render_textures(runtime, live);
-    }
-
-    /// Plans one frame into its operations and the render textures they write, and keeps nothing of
-    /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
-    /// [`check`](Self::check) never does.
-    fn assemble(
-        &mut self,
-        runtime: &mut ProgramRuntime,
-        arena: &ProgramArena,
-        frame: &OffscreenFrame,
-        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
-    ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
-        if !arena.belongs_to(runtime) {
-            return Err(OffscreenError::from(ProgramError::ForeignArena).into());
-        }
-        self.textures.sync(runtime, &frame.render_textures)?;
-        let mut defaults = match self.defaults {
-            Some(defaults) => defaults,
-            None => DefaultBuffers::create(runtime)?,
-        };
-        if dots::frame_has_batch(frame) {
-            defaults.provide_indirect(runtime)?;
-        }
-        self.defaults = Some(defaults);
-        let alignment = runtime
-            .device()
-            .limits()
-            .min_uniform_buffer_offset_alignment;
-        let mut assembly = AssemblyStorage {
-            tracker: Tracker::new(arena.lease()),
-            constants: ConstantsPlan::new(alignment, self.constants_limits(runtime)),
-            missing: BTreeSet::new(),
-            counts: DrawCounts::default(),
-            shares: Vec::new(),
-        };
-        let PlannedRecords {
-            steps,
-            taps,
-            reads,
-            selected_range,
-        } = self.plan_records(runtime, frame, defaults, selected.as_ref(), &mut assembly)?;
-        let AssemblyStorage {
-            mut tracker,
-            constants,
-            missing,
-            counts,
-            mut shares,
-        } = assembly;
-        let constants_use = constants_use(&constants);
-        let planned_draws = steps.iter().map(steps::Step::planned_draws).sum();
-        let mut operations = Vec::new();
-        let mut constants_keys = Vec::new();
-        let uploads = self.upload_constants(runtime, &mut tracker, &constants, &mut shares)?;
-        let upload_count = uploads.len();
-        for (key, upload) in uploads {
-            constants_keys.push(key);
-            operations.push(upload);
-        }
-        let mut finish = Finish {
-            runtime,
-            tracker: &mut tracker,
-            pipelines: &mut self.pipelines,
-            constants: constants_keys,
-        };
-        operations.extend(finish.operations(steps)?);
-        let producer = make_producer_plan(
-            selected,
-            selected_range,
-            upload_count,
-            frame,
-            &operations,
-            &tracker,
-        );
-        let written = tracker.written_textures();
-        #[cfg(feature = "test-support")]
-        let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
-            operations.iter().map(|operation| operation.id),
-        );
-        let operations = OffscreenOperations {
-            device: runtime.device().clone(),
-            authority: runtime.authority().clone(),
-            lease: arena.lease(),
-            tracker,
-            operations,
-            reads,
-            exports: Vec::new(),
-            shares,
-            missing: missing.into_iter().collect(),
-            counts,
-            constants_use,
-            planned_draws,
-            taps,
-            terminal: None,
-            terminal_image: None,
-            producer,
-            #[cfg(feature = "test-support")]
-            original_roster,
-        };
-        Ok((operations, written))
     }
 
     fn plan_records(

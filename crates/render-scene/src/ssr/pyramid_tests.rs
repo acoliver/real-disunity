@@ -100,7 +100,7 @@ fn level_bytes(
             },
         );
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &target)
 }
 
@@ -131,7 +131,7 @@ fn draw_level(
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn reduce_chain(context: &GpuContext, config: FrameConfig, policy: &SceneSsr) -> Vec<Vec<u8>> {
@@ -235,7 +235,7 @@ fn upload_lod_tags(context: &GpuContext, texture: &wgpu::Texture, sizes: &[[u32;
                 );
             }
         }
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 mip_level: u32::try_from(level).unwrap(),
                 ..texture.as_image_copy()
@@ -393,7 +393,7 @@ fn gpu_full_pyramid_runs_in_the_existing_frame_schedule() {
             },
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

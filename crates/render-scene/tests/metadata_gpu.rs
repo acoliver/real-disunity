@@ -11,7 +11,7 @@ fn integration_contexts_share_gpu_handles_without_sharing_submission_state() {
     let first = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
     let second = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
     assert_eq!(first.device(), second.device());
-    assert_eq!(first.queue(), second.queue());
+    assert!(!first.submission().same_authority(second.submission()));
     assert_eq!(
         first.device().features(),
         first.requested_features_for_test(wgpu::Features::empty()),
@@ -104,6 +104,8 @@ fn gpu_metadata_coverage_clear_resolve_and_cancellation_at_1x_and_4x() {
         };
         encode_clear(&context, target, resolve, 0.25)
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         encode_clear(&context, target, resolve, 0.75).cancel();
         context

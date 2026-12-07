@@ -439,6 +439,8 @@ mod tests {
         context
             .submission()
             .submit_commands([encoder.finish()])
+            .unwrap()
+            .index()
             .unwrap();
     }
 }

@@ -63,7 +63,12 @@ fn read_changed_frames(
                 ..Default::default()
             });
         }
-        context.queue().submit([encoder.finish()]);
+        context
+            .submission()
+            .submit_commands([encoder.finish()])
+            .unwrap()
+            .index()
+            .unwrap();
         let image = target.read_rgba8(context)?;
         assert_eq!(image.viewport, viewport(65, 3));
         assert_eq!(image.pixels.len(), 65 * 3 * 4);

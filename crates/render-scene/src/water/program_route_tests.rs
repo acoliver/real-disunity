@@ -7,7 +7,7 @@
 //! features.
 
 use super::*;
-use worldrunner_render_gpu::submission::{LeaseError, SubmissionAuthority};
+use worldrunner_render_gpu::submission::LeaseError;
 use worldrunner_render_program::error::ProgramError;
 
 fn installed(
@@ -33,7 +33,7 @@ fn a_feature_refuses_a_frame_of_another_authority_over_the_same_queue() {
     let context = GpuContext::shared_for_test().unwrap();
     let renderer = installed(&context, vec![settings()]);
     let water = renderer.water.as_ref().unwrap();
-    let other = SubmissionAuthority::new(context.queue().clone());
+    let other = context.submission().clone();
     assert!(!other.same_authority(context.submission()));
     let foreign = other.begin(context.device()).unwrap();
     let refused = water.feature(&foreign, &frame(), 0.0, 1, None, DepthMode::Independent);

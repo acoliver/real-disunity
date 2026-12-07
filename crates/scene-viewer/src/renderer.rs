@@ -203,6 +203,7 @@ impl Renderer {
             instance,
             window.clone(),
             startup.frames_in_flight,
+            context.submission().clone(),
         )?;
         Self::assemble(assembly::RendererParts {
             execution: target::Execution::Surface(Box::new(execution)),
@@ -366,10 +367,7 @@ impl Renderer {
         })();
         let ticket = Settlement::finish(
             settlement,
-            prepared.and_then(|prepared| {
-                self.execution
-                    .submit_prepared(ready, prepared, &self.context)
-            }),
+            prepared.and_then(|prepared| self.execution.submit_prepared(ready, prepared)),
         )?;
         self.game_screen.submitted();
         retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;

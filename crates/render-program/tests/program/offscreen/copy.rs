@@ -254,7 +254,10 @@ fn authored_dispatch_reads_copied_and_untouched_array_layers() {
         .chain(RED)
         .map(u32::from)
         .collect::<Vec<_>>();
-    assert_eq!(read.resolve(submission).unwrap(), words_to_bytes(&expected));
+    assert_eq!(
+        read.resolve(submission.index().unwrap()).unwrap(),
+        words_to_bytes(&expected)
+    );
 }
 
 fn read_layers_kernel() -> worldrunner_render_program::unity::module::StageProgram {
@@ -412,7 +415,10 @@ fn assert_dispatch_colors(
         .submit()
         .unwrap();
     let expected: Vec<_> = expected.iter().flatten().copied().map(u32::from).collect();
-    assert_eq!(read.resolve(submission).unwrap(), words_to_bytes(&expected));
+    assert_eq!(
+        read.resolve(submission.index().unwrap()).unwrap(),
+        words_to_bytes(&expected)
+    );
 }
 
 fn read_array_grid_kernel() -> worldrunner_render_program::unity::module::StageProgram {

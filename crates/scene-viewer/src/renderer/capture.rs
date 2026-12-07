@@ -283,6 +283,10 @@ impl Encoding<'_> {
 impl Renderer {
     pub(crate) fn drain(&self) -> Result<(), ViewerError> {
         self.context
+            .submission()
+            .wait_submitted()
+            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+        self.context
             .device()
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

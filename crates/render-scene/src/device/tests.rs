@@ -243,7 +243,8 @@ fn gpu_optional_timestamp_device_enables_only_available_capability() {
             .features()
             .contains(Features::TIMESTAMP_QUERY_INSIDE_PASSES)
     );
-    let timer = PassTimer::new(context.device(), context.queue(), TimingMode::Optional).unwrap();
+    let timer =
+        PassTimer::new(context.device(), context.submission(), TimingMode::Optional).unwrap();
     assert_eq!(
         timer.support(),
         if available {
@@ -253,7 +254,7 @@ fn gpu_optional_timestamp_device_enables_only_available_capability() {
         }
     );
     assert_eq!(
-        PassTimer::new(context.device(), context.queue(), TimingMode::Required).is_ok(),
+        PassTimer::new(context.device(), context.submission(), TimingMode::Required).is_ok(),
         available
     );
 }

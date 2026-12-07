@@ -211,7 +211,9 @@ fn ordered_capture_observes_copy_point_and_preserves_opaque_diagnostic_bytes() {
         clear_capture(&mut encoder, &source, wgpu::Color::BLACK);
         let submission = encoder.finish().submit().unwrap();
         assert_eq!(
-            readback.read_encoded(&device, Some(submission)).unwrap(),
+            readback
+                .read_encoded(&device, Some(submission.index().unwrap()))
+                .unwrap(),
             [128, 0, 255, 255].repeat(51)
         );
         assert_eq!(
@@ -282,7 +284,9 @@ fn assert_padded(
     assert!(pitch.is_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
     assert!(pitch as usize >= 17 * pixel.len());
     assert_eq!(
-        readback.read_encoded(device, Some(submission)).unwrap(),
+        readback
+            .read_encoded(device, Some(submission.index().unwrap()))
+            .unwrap(),
         bytes
     );
 }

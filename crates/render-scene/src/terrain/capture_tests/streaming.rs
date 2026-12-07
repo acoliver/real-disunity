@@ -25,7 +25,7 @@ pub(in crate::terrain) fn settle(
         let encoder: &mut CommandEncoder = &mut transaction;
         gpu.prepare_terrain_geometry(device, encoder, frame, [SIZE; 2])
             .unwrap();
-        transaction.finish().submit().unwrap();
+        transaction.finish().submit().unwrap().index().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

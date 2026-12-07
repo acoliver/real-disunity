@@ -4,6 +4,7 @@
 //! authority, made once the sampled submission has completed. Metal resolves incomplete or stale
 //! samples when the resolve shares the sampled submission (issue 9f99236ea41c).
 use std::sync::mpsc;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 pub const TIMING_RING_SIZE: usize = 3;
 const MAX_PASSES: u32 = 1024;
@@ -220,7 +221,7 @@ pub struct PassTimer {
 impl PassTimer {
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        writer: &SubmissionAuthority,
         mode: TimingMode,
     ) -> Result<Self, TimingError> {
         let available = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
@@ -232,9 +233,7 @@ impl PassTimer {
         };
         Ok(Self {
             device: device.clone(),
-            untransacted: worldrunner_render_gpu::submission::SubmissionAuthority::new(
-                queue.clone(),
-            ),
+            untransacted: writer.clone(),
             support,
             slots: if support == TimingSupport::Supported {
                 (0..TIMING_RING_SIZE).map(|_| Slot::new(device)).collect()
@@ -246,7 +245,7 @@ impl PassTimer {
             sequence: 0,
             dropped: 0,
             unavailable: 0,
-            period_ns: f64::from(queue.get_timestamp_period()),
+            period_ns: f64::from(writer.timestamp_period()),
         })
     }
     pub const fn support(&self) -> TimingSupport {

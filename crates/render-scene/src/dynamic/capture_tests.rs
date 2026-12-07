@@ -543,7 +543,7 @@ fn render_cleared(
     }
     let staging = copy_results(device, &mut encoder, attachments.results());
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, staging)
+    read_results(device, index.index().unwrap(), staging)
 }
 
 fn capture_colors<'a>(
@@ -691,7 +691,7 @@ fn capture_expecting(
         quads,
     )
     .unwrap();
-    gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+    gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
     let bind_screen = |pass: &mut worldrunner_render_gpu::submission::RecordingRenderPass<'_>| {
         if let Some(screen) = &built.screen {
             pass.set_bind_group(3, screen, &[]);

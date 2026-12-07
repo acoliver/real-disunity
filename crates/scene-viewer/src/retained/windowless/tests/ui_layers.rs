@@ -6,6 +6,7 @@ use super::{Driver, capture, host};
 use crate::RetainedUpdate;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_scene::simulation::UiOverlay;
 use worldrunner_world_simulation::graphics::MaterialId;
 use worldrunner_world_simulation::ui::presentation::{
@@ -72,7 +73,11 @@ fn overlay() -> Arc<UiOverlay> {
 
 /// An atlas whose rows differ: its first four rows, the bottom of the run, hold `low` and the
 /// next four hold `high`. Every other texel is magenta, so a wrong rectangle shows.
-fn atlas(device: &wgpu::Device, queue: &wgpu::Queue, [low, high]: [[u8; 4]; 2]) -> wgpu::Texture {
+fn atlas(
+    device: &wgpu::Device,
+    writer: &SubmissionAuthority,
+    [low, high]: [[u8; 4]; 2],
+) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         ..blank_descriptor(SIZE)
@@ -86,7 +91,7 @@ fn atlas(device: &wgpu::Device, queue: &wgpu::Queue, [low, high]: [[u8; 4]; 2]) 
             })
         })
         .collect();
-    queue.write_texture(
+    writer.write_texture(
         texture.as_image_copy(),
         &texels,
         wgpu::TexelCopyBufferLayout {
@@ -102,7 +107,7 @@ fn atlas(device: &wgpu::Device, queue: &wgpu::Queue, [low, high]: [[u8; 4]; 2]) 
 #[test]
 fn the_overlay_shows_the_layer_texture_between_two_default_quads() {
     let (gpu, device, authority) = shared();
-    let layers = atlas(&device, authority.queue(), [BLUE, GREEN]);
+    let layers = atlas(&device, &authority, [BLUE, GREEN]);
     let mut driver = Driver::default();
     let events = driver.events.clone();
     let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
@@ -140,7 +145,7 @@ fn a_translucent_layer_composites_as_source_over_the_quad_under_it() {
     // The atlas holds colour multiplied by alpha, as a program draws it: half-covering blue is
     // 0.5 blue (188 as sRGB) with an alpha of 0.5 (128).
     let half_blue = [0, 0, 188, 128];
-    let layers = atlas(&device, authority.queue(), [half_blue, half_blue]);
+    let layers = atlas(&device, &authority, [half_blue, half_blue]);
     let mut driver = Driver::default();
     let events = driver.events.clone();
     let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();
@@ -182,8 +187,8 @@ fn an_unwritten_layer_is_not_shown() {
 #[test]
 fn a_new_layer_texture_replaces_the_old_one_and_withdrawing_it_hides_the_run() {
     let (gpu, device, authority) = shared();
-    let first = atlas(&device, authority.queue(), [BLUE, GREEN]);
-    let second = atlas(&device, authority.queue(), [YELLOW, BLUE]);
+    let first = atlas(&device, &authority, [BLUE, GREEN]);
+    let second = atlas(&device, &authority, [YELLOW, BLUE]);
     let mut driver = Driver::default();
     let events = driver.events.clone();
     let mut run = host(scene()).windowless(&mut driver, Some(gpu)).unwrap();

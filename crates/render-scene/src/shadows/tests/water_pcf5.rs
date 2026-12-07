@@ -196,7 +196,9 @@ pub(super) fn binary_probe(
     }
     target.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    target.read_encoded(context, submission).unwrap()
+    target
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
 }
 
 #[test]
@@ -224,9 +226,11 @@ fn gpu_water_pcf5_preserves_cascade_selection_coverage_and_boundary_blends() {
                 super::selection::upload_probe(&context, &renderer, camera, count, blend);
                 // Match the clamped-edge reference policy. Grid PCF instead makes
                 // out-of-map taps lit even while the receiver remains covered.
-                context
-                    .queue()
-                    .write_buffer(&renderer.map.uniform, 264, &(-1.0f32).to_le_bytes());
+                context.submission().write_buffer(
+                    &renderer.map.uniform,
+                    264,
+                    &(-1.0f32).to_le_bytes(),
+                );
                 let expected = super::selection::render_probe(&context, &renderer, &baseline);
                 let actual = super::selection::render_probe(&context, &renderer, &filtered);
                 assert_eq!(

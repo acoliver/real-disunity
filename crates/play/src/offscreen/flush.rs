@@ -339,6 +339,7 @@ impl OffscreenHost {
         let submission = encoder
             .finish()
             .submit()
+            .and_then(|submitted| submitted.index())
             .map_err(|error| ProgramError::from(error).to_string())?;
         let image = copy
             .resolve(submission)

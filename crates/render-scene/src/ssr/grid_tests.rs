@@ -333,7 +333,7 @@ fn capture_bound_grid(context: &GpuContext, ray: Ray, levels: &[Vec<f64>]) -> Ve
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

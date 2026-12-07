@@ -46,7 +46,10 @@ impl OffscreenHost {
             .map_err(ProgramError::from)?;
         let admitted = operations.admit(&frame)?;
         let prepared = admitted.prepare_authored(frame)?;
-        Ok(prepared.submit().map_err(ProgramError::from)?)
+        Ok(prepared
+            .submit()
+            .and_then(|submitted| submitted.index())
+            .map_err(ProgramError::from)?)
     }
 
     fn copy_for(

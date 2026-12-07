@@ -98,7 +98,7 @@ fn every_supported_block_format_uploads_without_validation_error() {
         let texture = encoded(dxgi, block_bytes, 16, 16, 5);
         let prepared = prepare_texture(&texture).expect("the fixture container parses");
         let error = validation_error(context.device(), || {
-            upload_texture(context.device(), context.queue(), &prepared).unwrap()
+            upload_texture(context.device(), context.submission(), &prepared).unwrap()
         });
         assert_eq!(error, None, "DXGI format {dxgi} was rejected on upload");
     }
@@ -122,7 +122,7 @@ fn mip_levels_narrower_than_one_block_upload_at_their_natural_stride() {
         "the last level is a single block, well under any alignment rule"
     );
     let error = validation_error(context.device(), || {
-        upload_texture(context.device(), context.queue(), &prepared).unwrap()
+        upload_texture(context.device(), context.submission(), &prepared).unwrap()
     });
     assert_eq!(error, None, "an unaligned mip stride was rejected");
 }
@@ -132,7 +132,7 @@ fn a_material_bind_group_with_every_texture_present_satisfies_its_layout() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let queue = context.queue();
+    let authority = context.submission();
     let layout = material_bind_group_layout(device);
     let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
         worldrunner_render_plan::TextureAnisotropy::default(),
@@ -147,11 +147,11 @@ fn a_material_bind_group_with_every_texture_present_satisfies_its_layout() {
     let rough = prepare_texture(&rough_source).expect("rough/metal parses");
     let data = prepare_texture(&data_source).expect("single channel parses");
     let textures = [
-        upload_texture(device, queue, &albedo).unwrap(),
-        upload_texture(device, queue, &normal).unwrap(),
-        upload_texture(device, queue, &rough).unwrap(),
-        upload_texture(device, queue, &data).unwrap(),
-        upload_texture(device, queue, &data).unwrap(),
+        upload_texture(device, authority, &albedo).unwrap(),
+        upload_texture(device, authority, &normal).unwrap(),
+        upload_texture(device, authority, &rough).unwrap(),
+        upload_texture(device, authority, &data).unwrap(),
+        upload_texture(device, authority, &data).unwrap(),
     ];
     let views: Vec<TextureView> = textures.iter().map(view).collect();
     let error = validation_error(device, || {
@@ -169,12 +169,12 @@ fn a_material_bind_group_with_every_texture_present_satisfies_its_layout() {
             binding: 6,
             resource: BindingResource::Sampler(&sampler),
         });
-        let heights = contact_buffer(device, queue);
+        let heights = contact_buffer(device);
         entries.push(BindGroupEntry {
             binding: 7,
             resource: heights.as_entire_binding(),
         });
-        let extra = view(&placeholder_texture(device, queue));
+        let extra = view(&placeholder_texture(device, authority));
         for binding in [8, 9, 10] {
             entries.push(BindGroupEntry {
                 binding,
@@ -195,7 +195,7 @@ fn the_placeholder_stands_in_for_all_four_optional_textures_at_once() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let queue = context.queue();
+    let authority = context.submission();
     let layout = material_bind_group_layout(device);
     let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
         worldrunner_render_plan::TextureAnisotropy::default(),
@@ -203,8 +203,8 @@ fn the_placeholder_stands_in_for_all_four_optional_textures_at_once() {
     let uniform = material_uniform(&context);
     let albedo_source = encoded(72, 8, 16, 16, 5);
     let albedo = prepare_texture(&albedo_source).expect("albedo parses");
-    let albedo_texture = upload_texture(device, queue, &albedo).unwrap();
-    let placeholder = placeholder_texture(device, queue);
+    let albedo_texture = upload_texture(device, authority, &albedo).unwrap();
+    let placeholder = placeholder_texture(device, authority);
     let albedo_view = view(&albedo_texture);
     let placeholder_view = view(&placeholder);
     let error = validation_error(device, || {
@@ -228,12 +228,12 @@ fn the_placeholder_stands_in_for_all_four_optional_textures_at_once() {
             binding: 6,
             resource: BindingResource::Sampler(&sampler),
         });
-        let heights = contact_buffer(device, queue);
+        let heights = contact_buffer(device);
         entries.push(BindGroupEntry {
             binding: 7,
             resource: heights.as_entire_binding(),
         });
-        let extra = view(&placeholder_texture(device, queue));
+        let extra = view(&placeholder_texture(device, authority));
         for binding in [8, 9, 10] {
             entries.push(BindGroupEntry {
                 binding,
@@ -260,7 +260,6 @@ fn the_frame_layout_accepts_a_block_of_the_size_the_shader_declares() {
     let layout = frame_bind_group_layout(device);
     let buffer = upload_buffer(
         device,
-        context.queue(),
         "frame",
         BufferUsages::UNIFORM,
         &[0u8; FRAME_UNIFORM_BYTES],
@@ -281,11 +280,10 @@ fn encoded_bytes_reach_the_gpu_unchanged() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let queue = context.queue();
+    let authority = context.submission();
     let source: Vec<u8> = (0..64u32).map(|value| (value * 3 % 251) as u8).collect();
     let buffer = upload_buffer(
         device,
-        queue,
         "vertices",
         BufferUsages::VERTEX | BufferUsages::COPY_SRC,
         &source,
@@ -300,7 +298,11 @@ fn encoded_bytes_reach_the_gpu_unchanged() {
         label: Some("readback"),
     });
     encoder.copy_buffer_to_buffer(&buffer, 0, &staging, 0, source.len() as u64);
-    queue.submit(Some(encoder.finish()));
+    authority
+        .submit_commands(Some(encoder.finish()))
+        .unwrap()
+        .index()
+        .unwrap();
     let slice = staging.slice(..);
     slice.map_async(wgpu::MapMode::Read, |result| {
         result.expect("the readback buffer maps");
@@ -310,7 +312,7 @@ fn encoded_bytes_reach_the_gpu_unchanged() {
             submission_index: None,
             timeout: None,
         })
-        .expect("the queue drains");
+        .expect("the authority drains");
     let read = slice
         .get_mapped_range()
         .expect("the mapped range is readable")
@@ -344,7 +346,7 @@ fn raw_npot_mip_chain_uploads_on_a_real_adapter() {
         [(5, 3), (2, 1), (1, 1)]
     );
     let error = validation_error(context.device(), || {
-        upload_texture(context.device(), context.queue(), &prepared).unwrap()
+        upload_texture(context.device(), context.submission(), &prepared).unwrap()
     });
     assert_eq!(error, None, "the GPU rejected the raw NPOT mip chain");
 }
@@ -352,19 +354,12 @@ fn raw_npot_mip_chain_uploads_on_a_real_adapter() {
 fn material_uniform(context: &GpuContext) -> wgpu::Buffer {
     upload_buffer(
         context.device(),
-        context.queue(),
         "material",
         BufferUsages::UNIFORM,
         &[0u8; MATERIAL_UNIFORM_BYTES],
     )
 }
 
-fn contact_buffer(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Buffer {
-    upload_buffer(
-        device,
-        queue,
-        "contact heights",
-        BufferUsages::STORAGE,
-        &[0u8; 48],
-    )
+fn contact_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    upload_buffer(device, "contact heights", BufferUsages::STORAGE, &[0u8; 48])
 }

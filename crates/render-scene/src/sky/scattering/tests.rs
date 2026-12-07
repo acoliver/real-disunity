@@ -274,7 +274,7 @@ fn prepare_frame(lookup: &Lookup, observer: Observer, submit: bool) {
         })
         .unwrap();
     if submit {
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
     } else {
         transaction.cancel();
     }
@@ -291,7 +291,7 @@ fn layout(lookup: &Lookup) -> wgpu::TexelCopyBufferLayout {
 fn clear_lookup(lookup: &Lookup) {
     let context = crate::device::GpuContext::shared_for_test().unwrap();
     let size = lookup.settings.lookup_rows as usize * 256 * 3;
-    context.queue().write_texture(
+    context.submission().write_texture(
         lookup.view.texture().as_image_copy(),
         &vec![0; size],
         layout(lookup),
@@ -317,7 +317,12 @@ fn read_lookup(lookup: &Lookup) -> Vec<u8> {
         },
         lookup.view.texture().size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     buffer
         .slice(..)

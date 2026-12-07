@@ -5,7 +5,7 @@ use super::{
     readback_tests::{assert_reads, encode_reads},
     residency_tests::{context, settings},
 };
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::TerrainPageSettings;
 
 #[test]
@@ -13,7 +13,7 @@ fn terrain_pages_gpu_slot_layers_do_not_alias_and_reuse_rejects_old_references()
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.upload_bytes_per_frame *= 2;
     let settings = TerrainPageSettings::new(parts).unwrap();
@@ -42,7 +42,7 @@ fn terrain_pages_gpu_slot_layers_do_not_alias_and_reuse_rejects_old_references()
             expected,
         ));
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     let old = cache.lookup(child, 0).unwrap();
     assert_eq!(old.slot(), 1);
     assert_eq!(cache.lookup(PageKey::new(2, [0, 0]).unwrap(), 0), Some(old));
@@ -63,7 +63,7 @@ fn terrain_pages_gpu_slot_layers_do_not_alias_and_reuse_rejects_old_references()
         .unwrap();
     let expected = build_mips(base).unwrap();
     let reads = encode_reads(device, &mut frame, &cache.storage().texture, &expected, 0);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(!cache.is_current(old));
     assert_reads(device, &reads, &expected);
 }

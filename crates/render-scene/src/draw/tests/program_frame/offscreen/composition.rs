@@ -250,7 +250,7 @@ fn public_stock_composition_forwards_admitted_offscreen_work() {
         before,
         "recording must not submit"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,

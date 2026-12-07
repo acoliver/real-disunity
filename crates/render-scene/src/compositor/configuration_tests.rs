@@ -351,9 +351,11 @@ fn capture(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer) -> (Vec
     device.poll(wgpu::PollType::Poll).unwrap();
     (
         image
-            .read_encoded(device, Some(submission.clone()))
+            .read_encoded(device, Some(submission.clone().index().unwrap()))
             .unwrap(),
-        exposure.read_encoded(device, Some(submission)).unwrap(),
+        exposure
+            .read_encoded(device, Some(submission.index().unwrap()))
+            .unwrap(),
     )
 }
 
@@ -459,7 +461,7 @@ fn reflection_maps(
         AllocationBudget(4096),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     maps
 }
 

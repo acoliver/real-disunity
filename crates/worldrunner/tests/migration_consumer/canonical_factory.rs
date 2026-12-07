@@ -139,7 +139,7 @@ impl Fixture {
         );
         let view = SceneView::from_resolved(resolved, [0, -10_000, 0]);
         let frame = FrameUniform::unlit(&view);
-        self.scene.set_frame(context.queue(), frame);
+        self.scene.set_frame(context.submission(), frame);
         let depth = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
         let output =
             post::color_texture(context.device(), "consumer-owned post output", size, FORMAT);
@@ -172,7 +172,7 @@ impl Fixture {
             .unwrap();
         let submission = prepared.submit().unwrap();
         readback
-            .read_encoded(context.device(), Some(submission))
+            .read_encoded(context.device(), Some(submission.index().unwrap()))
             .unwrap()
     }
 }

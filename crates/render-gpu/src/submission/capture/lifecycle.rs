@@ -53,7 +53,7 @@ impl<F> CaptureContinuation<F> {
     ) -> Result<PreparedSuffix<F>, (Lease, CaptureError<E>)> {
         let result = (|| {
             self.lease.wait(device)?;
-            let data = readback(device, self.lease.last.clone().unwrap());
+            let data = readback(device, self.lease.last.as_ref().unwrap().index()?);
             self.lease.authority.check_device()?;
             let data = data.map_err(CaptureError::Readback)?;
             service::record(
@@ -103,7 +103,7 @@ impl<F> SubmittedCapture<F> {
     ) -> Result<R, CaptureError<E>> {
         let result = (|| {
             self.lease.wait(device)?;
-            let output = readback(device, self.lease.last.clone().unwrap());
+            let output = readback(device, self.lease.last.as_ref().unwrap().index()?);
             self.lease.authority.check_device()?;
             output.map_err(CaptureError::Readback)
         })();

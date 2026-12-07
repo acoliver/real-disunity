@@ -275,6 +275,8 @@ fn declared_srgb_views_render_exact_cpu_derived_bytes_and_preserve_ids() {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         let bytes = crate::Readback::new(&device, crate::FrameConfig::new([4, 4], LINEAR, 1), 4096)
             .unwrap()

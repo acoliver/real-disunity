@@ -5,6 +5,7 @@ use crate::{
     renderer::depth::DepthMode,
     scene_metadata::{Geometry, SceneMetadata},
 };
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{SceneSsao, SceneSsr};
 use worldrunner_render_post::{AttachmentView, FrameConfig, FrameError, SceneDepth};
 #[cfg(test)]
@@ -26,12 +27,12 @@ impl Prepass {
     pub(super) fn metadata(
         self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         size: [u32; 2],
     ) -> Result<SceneMetadata, FrameError> {
         match self {
             Self::Occlusion(settings) => SceneMetadata::new(device, size, settings),
-            Self::DepthOnly => SceneMetadata::depth_only(device, queue, size),
+            Self::DepthOnly => SceneMetadata::depth_only(device, authority, size),
         }
     }
 }

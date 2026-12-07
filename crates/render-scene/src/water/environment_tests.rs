@@ -33,6 +33,8 @@ fn prepared_environment_matches_replaceable_lobe_and_sample_receivers() {
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         let (normal, material, specular) = renderer.water_receivers().unwrap();
         let mut normals = Vec::new();
@@ -104,7 +106,7 @@ pub(crate) fn prepare_environment(
         .flat_map(|_| [0x3800u16, 0x3400, 0x3000, 0x3c00])
         .flat_map(u16::to_le_bytes)
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         source.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -135,7 +137,7 @@ pub(crate) fn prepare_environment(
         worldrunner_render_gpu::configuration::AllocationBudget(100_000),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     maps
 }
 
@@ -175,7 +177,7 @@ pub(crate) fn sample_read(context: &GpuContext, texture: &wgpu::Texture, sample:
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &output)
 }
 

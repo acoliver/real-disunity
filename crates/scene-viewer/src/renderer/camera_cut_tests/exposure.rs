@@ -87,10 +87,7 @@ fn frame(renderer: &mut Renderer, host: &mut RetainedHost, time: Duration, cut: 
     let prepared = renderer
         .encode_frame(&view, None, &output, None, ViewMisses::default())
         .unwrap();
-    renderer
-        .execution
-        .submit_prepared(ready, prepared, &renderer.context)
-        .unwrap();
+    renderer.execution.submit_prepared(ready, prepared).unwrap();
     renderer.submitted_camera_history(host);
     renderer.streaming.captures.advance_frame();
     renderer.drain().unwrap();

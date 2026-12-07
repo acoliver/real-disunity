@@ -95,10 +95,14 @@ fn two_runtimes_recorded_into_one_frame_are_submitted_once_in(form: Form) {
     let submission = frame.finish().submit().unwrap();
     assert_eq!(gpu.authority.submitted_serial(), before + 1);
     assert_eq!(
-        words(&words_read.resolve(submission.clone()).unwrap()),
+        words(
+            &words_read
+                .resolve(submission.clone().index().unwrap())
+                .unwrap()
+        ),
         [42, 43]
     );
-    let image = image_read.resolve(submission).unwrap();
+    let image = image_read.resolve(submission.index().unwrap()).unwrap();
     assert_eq!(image.pixel(1, 1), [255, 0, 0, 255]);
     assert_eq!(
         gpu.authority.submitted_serial(),
@@ -160,10 +164,13 @@ fn a_recorded_write_lands_at_its_place_in_the_frames_order() {
     let after = runtime.read_buffer(&mut frame, buffer).unwrap();
     let submission = frame.finish().submit().unwrap();
     assert_eq!(
-        words(&before.resolve(submission.clone()).unwrap()),
+        words(&before.resolve(submission.clone().index().unwrap()).unwrap()),
         [1, 2, 3, 4]
     );
-    assert_eq!(words(&after.resolve(submission).unwrap()), [1, 20, 30, 4]);
+    assert_eq!(
+        words(&after.resolve(submission.index().unwrap()).unwrap()),
+        [1, 20, 30, 4]
+    );
 }
 
 #[test]

@@ -6,7 +6,7 @@ fn terrain_pages_gpu_filters_neighbor_gutters_and_fractional_mips_without_seams(
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [4, 4];
     parts.border = 2;
@@ -27,7 +27,7 @@ fn terrain_pages_gpu_filters_neighbor_gutters_and_fractional_mips_without_seams(
         let submission = frame.finish().submit().unwrap();
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();

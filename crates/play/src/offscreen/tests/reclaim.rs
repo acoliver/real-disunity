@@ -190,7 +190,7 @@ impl Room {
         let mut frame = self.device.1.begin(&self.device.0).unwrap();
         let admitted = operations.admit(&frame).unwrap();
         admitted.encode_authored(&mut frame).unwrap();
-        frame.finish().submit().unwrap();
+        frame.finish().submit().unwrap().index().unwrap();
     }
 
     /// Waits until the GPU has finished every submission, as the viewer's later frames find it.

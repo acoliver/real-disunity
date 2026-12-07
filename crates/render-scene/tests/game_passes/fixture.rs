@@ -340,7 +340,7 @@ impl Rig {
         )
         .unwrap();
         let frame = FrameUniform::unlit(&camera);
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         Self {
             context,
             renderer,
@@ -396,7 +396,7 @@ impl Rig {
             .unwrap();
         self.encode(&mut encoder)?;
         let output = self.encode_output(&mut encoder);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         Ok(self.read(&output))
     }
 
@@ -409,7 +409,7 @@ impl Rig {
             .begin(self.context.device())
             .unwrap();
         let output = self.encode_output(&mut encoder);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         self.read(&output)
     }
 
@@ -440,7 +440,7 @@ impl Rig {
         self.renderer.select_frame_slot(slot);
         self.gpu.select_frame_slot(slot);
         self.frame = FrameUniform::unlit(&view_from(height_millimeters, self.size));
-        self.gpu.set_frame(self.context.queue(), self.frame);
+        self.gpu.set_frame(self.context.submission(), self.frame);
         self.render()
     }
 
@@ -508,6 +508,8 @@ impl Rig {
         self.context
             .submission()
             .submit_commands([encoder.finish()])
+            .unwrap()
+            .index()
             .unwrap();
         staging
             .slice(..)

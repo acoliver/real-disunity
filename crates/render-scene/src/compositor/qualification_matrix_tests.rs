@@ -255,7 +255,7 @@ impl<'a> Harness<'a> {
                 Ok::<_, FrameError>(())
             })
             .unwrap();
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
         envelope.and_then(|e| e.read(device))
     }
 

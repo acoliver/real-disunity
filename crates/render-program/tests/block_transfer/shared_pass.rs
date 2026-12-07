@@ -179,7 +179,7 @@ fn prepared_dispatches_in_one_pass_read_what_each_wrote() {
     let texels = images.map(|image| read_texel(&runtime, &mut frame, image));
     let index = frame.finish().submit().unwrap();
     let read: Vec<u32> = pending
-        .resolve(index)
+        .resolve(index.index().unwrap())
         .unwrap()
         .chunks_exact(4)
         .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))

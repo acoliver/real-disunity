@@ -132,7 +132,7 @@ fn failure_cancel_busy_and_next_frame_publication() {
     drop(next);
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -287,6 +287,8 @@ fn configuration_reservation_excludes_every_clone_until_release() {
         .prepare(&device, |_, _| Ok::<_, ()>(()))
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(authority.try_configuration().is_ok());
@@ -295,17 +297,17 @@ fn configuration_reservation_excludes_every_clone_until_release() {
 #[test]
 fn prepared_flights_register_completion_on_their_own_queue() {
     let (device, queue) = crate::test_support::fresh_device();
-    let authority = SubmissionAuthority::new(queue);
     let (unpolled_device, other_queue) = crate::test_support::fresh_device();
     assert_ne!(device, unpolled_device);
-    assert_ne!(authority.queue(), &other_queue);
+    assert_ne!(queue, other_queue);
+    let authority = SubmissionAuthority::new(queue);
     let flights = crate::flight::FrameAdmission::new(2).unwrap();
     let first = flights.try_acquire().unwrap();
     let frame = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
-    let a = flights.submit_prepared(first, frame).unwrap();
+    let a = flights.submit_prepared(first, frame, None).unwrap();
     let second = flights.try_acquire().unwrap();
     let frame = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
-    let b = flights.submit_prepared(second, frame).unwrap();
+    let b = flights.submit_prepared(second, frame, None).unwrap();
     a.wait(&device).unwrap();
     b.wait(&device).unwrap();
     device.poll(wgpu::PollType::Poll).unwrap();
@@ -372,7 +374,7 @@ fn a_detached_owner_stays_held_by_its_frame_until_the_gpu_has_completed_it() {
         0,
         "the frame holds the owner"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(authority.submitted_serial(), 1);
     device
         .poll(wgpu::PollType::Wait {
@@ -441,7 +443,7 @@ fn retiring_settled_waits_for_bookkeeping_a_held_poller_has_not_run() {
     let mut owner = FrameOwner::new(DropProbe(dropped.clone()), &authority);
     let recording = authority.begin(&device).unwrap();
     Publications::retain_lease(&recording, &owner.lease()).unwrap();
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     let held = crate::test_support::HeldPoller::start(&device);
     assert!(
         matches!(owner.retire(), Err(LeaseError::Busy)),

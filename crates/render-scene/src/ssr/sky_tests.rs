@@ -96,6 +96,8 @@ fn render(reflections: Option<bool>, velocity: bool, capture: bool) -> Vec<u8> {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     if reflections == Some(true) {
         assert!(renderer.ssr.is_some(), "enabled SSR resources");

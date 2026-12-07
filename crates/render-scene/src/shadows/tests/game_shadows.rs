@@ -514,6 +514,8 @@ fn read_f32(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     context
         .submission()
         .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
         .unwrap();
     staging
         .slice(..)

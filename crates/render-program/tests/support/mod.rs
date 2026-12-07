@@ -149,7 +149,7 @@ impl Gpu {
                     .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
-        frame.finish().submit().unwrap()
+        frame.finish().submit().unwrap().index().unwrap()
     }
 
     /// The texels of a square single-sample `texture`, rows tightly packed.
@@ -183,7 +183,7 @@ impl Gpu {
             .map_async(wgpu::MapMode::Read, |result| result.unwrap());
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(index),
+                submission_index: Some(index.index().unwrap()),
                 timeout: None,
             })
             .unwrap();

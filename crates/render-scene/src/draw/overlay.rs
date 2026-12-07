@@ -163,10 +163,10 @@ impl SceneGpu {
             |gpu| gpu.layout.clone(),
         );
         let mut geometry = DynamicGpu::default();
-        geometry.stage_overlay_images(device, authority.queue(), plan, &mut residency)?;
+        geometry.stage_overlay_images(device, authority, plan, &mut residency)?;
         geometry.stage_quads(
             device,
-            authority.queue(),
+            authority,
             DynamicBindings {
                 placeholder: &self.retained.placeholder,
                 sampler: &self.retained.sampler,

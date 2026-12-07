@@ -83,7 +83,7 @@ pub(super) fn upload_probe(
         slices: Vec::new(),
         filter_texels: 1.0,
     };
-    context.queue().write_buffer(
+    context.submission().write_buffer(
         &renderer.map.uniform,
         0,
         &resources::uniform_bytes(
@@ -206,7 +206,9 @@ pub(super) fn render_probe(
     }
     target.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    target.read_encoded(context, submission).unwrap()
+    target
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
 }
 
 #[test]

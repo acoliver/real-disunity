@@ -53,7 +53,7 @@ fn environment_source_scene_matches_direct_preparation_for_float_and_bc6h() {
         let cube = cube(compressed);
         let source_texture = crate::upload::upload_texture(
             context.device(),
-            context.queue(),
+            context.submission(),
             &crate::texture::prepare_texture(&SceneTexture::SpecularCube(cube.clone())).unwrap(),
         )
         .unwrap();
@@ -120,7 +120,7 @@ fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::
             Ok::<_, PreparationError>(())
         })
         .unwrap();
-    frame.submit().unwrap();
+    frame.submit().unwrap().index().unwrap();
     maps.unwrap().views().unwrap().0.texture().clone()
 }
 #[test]
@@ -194,7 +194,7 @@ fn read(context: &crate::device::GpuContext, texture: &wgpu::Texture, mip: u32) 
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    frame.submit().unwrap();
+    frame.submit().unwrap().index().unwrap();
     map_read(context, &buffer, side)
 }
 fn map_read(context: &crate::device::GpuContext, buffer: &wgpu::Buffer, side: u32) -> Vec<u8> {

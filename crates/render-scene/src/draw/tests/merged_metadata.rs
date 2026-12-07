@@ -150,7 +150,7 @@ fn draw_with(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn view(pose: CameraPose) -> SceneView {

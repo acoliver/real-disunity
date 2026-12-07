@@ -427,7 +427,7 @@ fn resolved_pixels(gpu: &Gpu, draw: &PreparedProgramDraw) -> Vec<u8> {
         worldrunner_render_program::record::ProgramPass::new(&mut pass)
             .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     gpu.read(&resolved)
 }
 

@@ -173,7 +173,8 @@ impl Flight {
                 &mut self.scheduler,
             )
             .unwrap();
-        self.pending.push_back(encoder.finish().submit().unwrap());
+        self.pending
+            .push_back(encoder.finish().submit().unwrap().index().unwrap());
         start.elapsed()
     }
 

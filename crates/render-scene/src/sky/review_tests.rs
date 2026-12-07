@@ -85,7 +85,7 @@ fn render(context: &GpuContext, scene: &RenderScene, samples: u32) -> Vec<u8> {
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(device, FrameConfig::new([32, 32], format, 1), 100_000)
         .unwrap()
         .read(

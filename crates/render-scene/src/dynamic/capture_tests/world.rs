@@ -193,7 +193,10 @@ fn compositor(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    output.read_encoded(context, submission).unwrap().pixels
+    output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
+        .pixels
 }
 
 pub(super) fn captures(context: &GpuContext, name: &str, frame: &WorldSceneContribution) {

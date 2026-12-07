@@ -125,7 +125,7 @@ pub(super) fn resolve(
         &ssr.resolve,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &output)
 }
 

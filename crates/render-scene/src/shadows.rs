@@ -557,7 +557,7 @@ pub fn capture_scene_shadowed(
             Ok::<_, ShadowError>(())
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-    let submission = prepared.submit()?;
+    let submission = prepared.submit()?.index()?;
     Ok(target.read_encoded(context, submission)?)
 }
 

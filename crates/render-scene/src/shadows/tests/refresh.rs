@@ -200,7 +200,7 @@ pub(super) fn depth_layers(context: &GpuContext, renderer: &ShadowedScene) -> Ve
                 .unwrap()
         })
         .collect();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     copies
         .iter()
         .map(|copy| {

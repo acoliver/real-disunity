@@ -8,18 +8,15 @@ impl SurfaceExecution {
         ready: ReadyFrame,
         commands: wgpu::CommandBuffer,
         context: &GpuContext,
-        register: impl FnOnce(Box<dyn FnOnce() + Send>),
+        acknowledge: impl FnOnce(worldrunner_render_gpu::submission::Completion) + Send + 'static,
     ) -> worldrunner_render_gpu::flight::CompletionTicket {
-        let ticket = self.flight.submit_with_completion(
+        self.window().pre_present_notify();
+        self.flight.submit_with_completion(
             ready.admission,
             context.submission(),
             [commands],
-            register,
-        );
-        self.window().pre_present_notify();
-        context
-            .queue()
-            .present(ready.frame.surface.expect("surface frame"));
-        ticket
+            Some(ready.frame.surface.expect("surface frame")),
+            acknowledge,
+        )
     }
 }

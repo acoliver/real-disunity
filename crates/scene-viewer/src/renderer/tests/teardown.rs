@@ -33,14 +33,12 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
         });
     }
     let commands = encoder.finish();
-    let mut complete = None;
+    let (acknowledged, complete) = std::sync::mpsc::channel();
     let ticket = renderer.execution.surface().submit_with_completion(
         ready,
         commands,
         &renderer.context,
-        |callback| {
-            complete = Some(callback);
-        },
+        move |callback| acknowledged.send(callback).unwrap(),
     );
     // Finish GPU work but withhold the completion acknowledgment through production cleanup.
     ticket.wait(renderer.context.device()).unwrap();
@@ -56,6 +54,6 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
         !ticket.is_complete(),
         "cleanup must not dispatch completion"
     );
-    complete.take().unwrap()();
+    complete.try_recv().unwrap()();
     assert!(ticket.is_complete());
 }

@@ -28,7 +28,7 @@ fn specular_intensity_matches_closed_form_single_sample_without_changing_cube() 
                 Ok::<_, PreparationError>(())
             })
             .unwrap();
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         let maps = maps.unwrap();
         assert_eq!(maps.specular_intensity_micro(), 1_000_000);
         let data = read_texture(device, context.submission(), &maps.lut, 0);
@@ -86,7 +86,7 @@ fn prefilter_uses_source_mip_footprints_but_mirror_keeps_mip_zero() {
             Ok::<_, PreparationError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let maps = maps.unwrap();
     let mirror = read_texture(device, context.submission(), &maps.cube, 0);
     assert_eq!(&mirror[..8], &[0, 0x40, 0, 0x40, 0, 0x40, 0, 0x3c]);
@@ -179,7 +179,7 @@ fn cancellation_does_not_publish_environment_resources() {
             Ok::<_, PreparationError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let maps = maps.unwrap();
     assert!(maps.views().is_ok());
     device
@@ -289,7 +289,7 @@ fn read_texture(
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let (send, recv) = std::sync::mpsc::channel();
     buffer
         .slice(..)
@@ -332,7 +332,7 @@ fn source_cube(context: &crate::device::GpuContext) -> wgpu::TextureView {
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
     let bytes = texel.repeat(4 * 4 * 6);
-    context.queue().write_texture(
+    context.submission().write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &source,
             mip_level: 0,
@@ -376,7 +376,7 @@ fn mip_distinct_source(context: &crate::device::GpuContext) -> wgpu::TextureView
             .into_iter()
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>();
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &source,
                 mip_level: mip,

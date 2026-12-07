@@ -29,7 +29,7 @@ impl LayeredScratch {
             worldrunner_render_post::contracts::Semantic::Unspecified,
             None,
         )?;
-        let mut views = source.import_source(device, cache.queue(), &mut registry)?;
+        let mut views = source.import_source(device, cache.authority(), &mut registry)?;
         for size in LayeredGpuSource::buffer_sizes(count) {
             views.push(allocate(device, &mut registry, size)?);
         }

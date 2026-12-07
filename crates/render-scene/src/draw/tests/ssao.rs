@@ -80,7 +80,7 @@ fn encode_profile(
         },
         FrameUniform::new(&view, source.effects()).unwrap(),
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -269,7 +269,7 @@ pub(super) fn capture_metadata(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_observations(&gpu, source);
     let read = |texture: &wgpu::Texture| read_texture(context, size, texture);
     let ssao = renderer.ssao.as_ref().unwrap();

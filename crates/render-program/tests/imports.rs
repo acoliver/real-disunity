@@ -8,7 +8,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use wgpu::util::DeviceExt;
 use wgpu::{ShaderStages, TextureFormat};
 use worldrunner_render_gpu::tolerance_test_support::assert_code_within;
 use worldrunner_render_program::binding::{
@@ -112,8 +111,9 @@ fn stage(entry: &str, kind: StageKind, declarations: StageDeclarations) -> Stage
 impl Gpu {
     /// A 2x1 texture of a red and a blue texel.
     fn albedo(&self) -> (wgpu::Texture, wgpu::TextureView) {
-        let texture = self.device.create_texture_with_data(
-            self.authority.queue(),
+        let texture = worldrunner_render_gpu::test_support::create_texture_with_data(
+            &self.device,
+            &self.authority,
             &wgpu::TextureDescriptor {
                 label: Some("albedo"),
                 size: wgpu::Extent3d {
@@ -675,7 +675,7 @@ fn a_submitted_frame_holds_the_owner_until_the_gpu_has_completed_it() {
     let frame = gpu.authority.begin(&gpu.device).unwrap();
     draw.retain(&frame).unwrap();
     drop(draw);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(
         !dropped.load(Ordering::SeqCst),
         "submitted, not yet observed complete"

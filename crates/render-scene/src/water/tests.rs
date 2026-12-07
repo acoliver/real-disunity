@@ -272,7 +272,7 @@ fn surface_depth(context: &GpuContext, renderer: &crate::compositor::FrameRender
         &snapshot.depth_pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     wait(context.device());
     read(context, &texture)
 }
@@ -307,7 +307,7 @@ fn fixture_view() -> SceneView {
 }
 
 fn upload_snapshot(context: &GpuContext, texture: &wgpu::Texture, bytes: &[u8], pixel_bytes: u32) {
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         bytes,
         wgpu::TexelCopyBufferLayout {
@@ -454,7 +454,7 @@ fn draw_water_with(
         record(&feature, &mut pass);
     }
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     wait(context.device());
 }
 

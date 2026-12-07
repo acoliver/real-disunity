@@ -57,7 +57,9 @@ pub(crate) fn frames(
         if pending.len() >= in_flight {
             device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: pending.pop_front(),
+                    submission_index: pending
+                        .pop_front()
+                        .map(|submitted| submitted.index().unwrap()),
                     timeout: Some(std::time::Duration::from_secs(30)),
                 })
                 .unwrap();

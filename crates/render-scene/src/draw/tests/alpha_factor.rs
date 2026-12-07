@@ -52,10 +52,9 @@ fn source(texture: SceneTexture, factor: u32, cutoff: u32, atlas: bool) -> Rende
 fn depths(context: &GpuContext, scene: &RenderScene) -> Vec<Vec<u8>> {
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let gpu = upload_scene(context.device(), &authority, scene, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     geometry_sources()
         .iter()
         .enumerate()
@@ -163,14 +162,13 @@ fn unlit_output_scales_only_alpha_before_blending() {
     let context = context();
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let forward = &geometry_sources()[0];
     let mut reference = None;
     for (factor, alpha) in [(1_000_000, 201), (300_000, 60), (0, 0)] {
         let scene = source(texture(&[201], 1), factor, 1, false);
         let gpu = upload_scene(context.device(), &authority, &scene, &pipelines).unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let pixels = super::foliage::pass_color(&context, &gpu, &pipelines, forward, "fs_unlit");
         let interior: Vec<_> = pixels
             .chunks_exact(4)

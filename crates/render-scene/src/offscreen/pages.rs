@@ -31,7 +31,7 @@ impl OffscreenTarget {
                     Ok::<_, OffscreenError>(())
                 })
                 .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-            let submission = prepared.submit()?;
+            let submission = prepared.submit()?.index()?;
             context
                 .device()
                 .poll(wgpu::PollType::Wait {

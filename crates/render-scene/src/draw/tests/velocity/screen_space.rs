@@ -138,7 +138,7 @@ fn shadowed_velocity_with(
                 &mut renderer,
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     last_velocity(context, &renderer)
 }
@@ -173,7 +173,7 @@ fn reflective_velocity_after(
                 frame_from(pose),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     last_velocity(context, &renderer)
 }
@@ -216,7 +216,7 @@ fn occluded_velocity_after(
                 frame_from(pose),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     last_velocity(context, &renderer)
 }

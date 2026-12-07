@@ -106,10 +106,7 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
     let prepared = renderer
         .encode_frame(&view, None, &output, None, ViewMisses::default())
         .unwrap();
-    renderer
-        .execution
-        .submit_prepared(ready, prepared, &renderer.context)
-        .unwrap();
+    renderer.execution.submit_prepared(ready, prepared).unwrap();
     renderer.submitted_camera_history(&mut host);
     renderer.streaming.captures.advance_frame();
     assert!(renderer.presentation.scheduler.has_temporal_history());

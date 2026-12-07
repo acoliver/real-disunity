@@ -63,7 +63,7 @@ pub(super) fn install_lattice(context: &GpuContext, water: &mut Water, bytes: &[
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         bytes,
         wgpu::TexelCopyBufferLayout {
@@ -124,6 +124,8 @@ pub(super) fn render_probe(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     read(context, renderer.targets().texture())
 }

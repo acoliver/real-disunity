@@ -256,7 +256,7 @@ fn submit_frame(
         serial,
         "encoding must not submit"
     );
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     assert_eq!(context.submission().submitted_serial(), serial + 1);
     Ok(())
 }
@@ -353,7 +353,7 @@ fn bottom_first_srgba_screen_scales_with_top_first_output() {
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    context.queue().write_texture(
+    context.submission().write_texture(
         screen.as_image_copy(),
         &[
             128, 0, 0, 255, 0, 64, 0, 255, 0, 0, 32, 255, 128, 64, 32, 255,

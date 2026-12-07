@@ -101,7 +101,7 @@ fn stored_depth(context: &GpuContext, hidden: u8) -> wgpu::Texture {
             .to_le_bytes()
         })
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &texels,
         wgpu::TexelCopyBufferLayout {

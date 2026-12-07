@@ -1,7 +1,7 @@
 use super::tests::{execute, fixture};
 use super::*;
 use crate::terrain::pages::{gpu_tests::read, residency_tests::context};
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{TerrainColorizationChannels, TerrainSplatFilter};
 
 #[test]
@@ -9,7 +9,7 @@ fn odd_pages_and_gutters_match_direct_gpu_samples_with_height_mips() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let (terrain, resources) = fixture(
         TerrainSplatFilter::Spiral14,
         TerrainColorizationChannels::Rgb,
@@ -58,7 +58,7 @@ fn odd_pages_and_gutters_match_direct_gpu_samples_with_height_mips() {
                 )
             })
             .collect();
-        frame.finish().submit().unwrap();
+        frame.finish().submit().unwrap().index().unwrap();
         let levels: Vec<_> = reads
             .iter()
             .zip(settings.mip_extents())

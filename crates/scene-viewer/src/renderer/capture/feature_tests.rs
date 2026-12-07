@@ -161,7 +161,7 @@ fn write_confidence_lanes(
         let [lo, hi] = alpha.to_le_bytes();
         let bytes =
             [0, 0, 0, 0, 0, 0, lo, hi].repeat(usize::try_from(lane_width * height).unwrap());
-        renderer.context.queue().write_texture(
+        renderer.context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
@@ -238,7 +238,7 @@ fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
         readback.features(device, scheduler, outputs).unwrap();
         let mut encoder = renderer.context.submission().begin(device).unwrap();
         readback.encode(&mut encoder, scene, scene).unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         readback.begin().unwrap();
         renderer.drain().unwrap();
         let image = readback

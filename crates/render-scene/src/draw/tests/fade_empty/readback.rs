@@ -151,7 +151,7 @@ pub(super) fn capture(
         eye_millimeters: [0, -4000, 1000],
         target_millimeters: [0, 0, 1000],
     });
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let colors: Vec<_> = setup
         .formats
         .iter()
@@ -233,7 +233,12 @@ pub(super) fn capture(
         .chain([&depth])
         .map(|texture| copy(device, &mut encoder, texture))
         .collect();
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     (
         buffers
             .iter()

@@ -125,7 +125,7 @@ fn read(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u64) -> Vec<u8> {
     readback.encode(&mut encoder, buffer).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -163,7 +163,7 @@ fn assert_skinned_gather_matches_copies(context: &GpuContext, gpu: &SceneGpu) ->
             skinned.push(start..start + usize::try_from(stream.bytes).unwrap());
         }
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         read(context, &gather.current, gather.bytes),
         read(context, &current, gather.bytes)

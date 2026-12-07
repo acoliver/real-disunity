@@ -54,7 +54,7 @@ fn checker_mips(context: &GpuContext) -> Texture {
             };
             [value, value, value, 255]
         });
-        context.queue().write_texture(
+        context.submission().write_texture(
             TexelCopyTextureInfo {
                 texture: &texture,
                 mip_level: level,
@@ -182,7 +182,12 @@ fn render(context: &GpuContext, view: &TextureView, anisotropy: u16) -> Vec<u8> 
         },
         size,
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &readback)
 }
 

@@ -17,7 +17,7 @@
 //!     gpu.set_dynamic_quads(context.device(), context.submission(), &pipelines, &[DynamicQuad {
 //!         position: [1.0, 0.0, 0.0], tint: [1.0, 0.0, 0.0, 1.0], ..DynamicQuad::default()
 //!     }])?;
-//!     gpu.set_frame(context.queue(), FrameUniform::unlit(view));
+//!     gpu.set_frame(context.submission(), FrameUniform::unlit(view));
 //!     let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
 //!     Ok(target.render(context, &mut gpu, &pipelines)?)
 //! }

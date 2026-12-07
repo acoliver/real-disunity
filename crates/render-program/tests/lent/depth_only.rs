@@ -181,7 +181,7 @@ fn render(
         });
         record(&mut pass);
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 }
 
 /// The depths of one pass of `draws`, row by row.
@@ -245,7 +245,7 @@ fn read_depth(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<f64> {
         .map_async(wgpu::MapMode::Read, |result| result.unwrap());
     gpu.device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(index),
+            submission_index: Some(index.index().unwrap()),
             timeout: None,
         })
         .unwrap();

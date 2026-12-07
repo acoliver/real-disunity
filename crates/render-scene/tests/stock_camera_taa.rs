@@ -92,7 +92,7 @@ impl CameraTaaFrame {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 
     fn complete_velocity_frame(&mut self, camera: &SceneView) {
@@ -134,7 +134,7 @@ impl CameraTaaFrame {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

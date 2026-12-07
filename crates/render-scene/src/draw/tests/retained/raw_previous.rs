@@ -24,7 +24,7 @@ impl Fixture {
 
     fn of(source: &RenderScene) -> Self {
         let context = context();
-        let authority = SubmissionAuthority::new(context.queue().clone());
+        let authority = context.submission().clone();
         let pipelines = ScenePipelines::new(
             context.device(),
             ScenePipelineOptions {
@@ -35,7 +35,7 @@ impl Fixture {
         .unwrap();
         let gpu = upload_scene(context.device(), &authority, source, &pipelines).unwrap();
         let handle = gpu.instance_handles().next().unwrap();
-        gpu.set_frame(context.queue(), temporal_frame());
+        gpu.set_frame(context.submission(), temporal_frame());
         let targets = attachments(&context);
         Self {
             context,
@@ -72,6 +72,8 @@ impl Fixture {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         self.assert_unpublished();
     }
@@ -101,7 +103,7 @@ impl Fixture {
     }
 
     fn submit(&mut self) {
-        self.prepare().submit().unwrap();
+        self.prepare().submit().unwrap().index().unwrap();
         self.assert_unpublished();
     }
 
@@ -336,6 +338,8 @@ fn repeated_encoded_flush_restores_submitted_skin_descriptor() {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(
         fixture.skin_bytes(),
@@ -407,7 +411,7 @@ fn fresh_velocity_upload_supports_raw_draw_without_edits_or_an_extra_flush() {
         })
         .unwrap();
     fixture.assert_unpublished();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     fixture.assert_unpublished();
     assert_eq!(fixture.buffers(), before);
     let moved = fixture.move_to(250);
@@ -420,7 +424,7 @@ fn fresh_velocity_upload_supports_raw_draw_without_edits_or_an_extra_flush() {
 fn upload_only_then_later_raw_colour_uses_the_new_colour_owner() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new();
-    fixture.raw_only().submit().unwrap();
+    fixture.raw_only().submit().unwrap().index().unwrap();
     let a = fixture.buffers().0;
     let b = fixture.move_to(250);
     fixture
@@ -430,7 +434,7 @@ fn upload_only_then_later_raw_colour_uses_the_new_colour_owner() {
     assert!(fixture.ready());
     assert!(fixture.pending_history());
     assert_eq!(fixture.buffers(), (b.clone(), a));
-    fixture.raw_only().submit().unwrap();
+    fixture.raw_only().submit().unwrap().index().unwrap();
     fixture.assert_unpublished();
     let c = fixture.move_to(500);
     fixture.submit();
@@ -478,7 +482,7 @@ fn replacing_a_raw_colour_encoder_cannot_publish_its_candidates() {
     ));
     assert!(fixture.pending_history());
     fixture.assert_unpublished();
-    fixture.raw_only().submit().unwrap();
+    fixture.raw_only().submit().unwrap().index().unwrap();
     assert!(!fixture.pending_history());
 }
 
@@ -486,7 +490,7 @@ fn replacing_a_raw_colour_encoder_cannot_publish_its_candidates() {
 fn raw_readiness_rejects_dirty_cancelled_and_unsettled_previous_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut fixture = Fixture::new();
-    fixture.raw_only().submit().unwrap();
+    fixture.raw_only().submit().unwrap().index().unwrap();
     fixture.move_to(250);
     assert!(!fixture.ready());
     fixture.prepare().cancel();
@@ -497,7 +501,7 @@ fn raw_readiness_rejects_dirty_cancelled_and_unsettled_previous_bytes() {
         .unwrap();
     assert!(fixture.ready());
     assert!(fixture.pending_history());
-    fixture.raw_only().submit().unwrap();
+    fixture.raw_only().submit().unwrap().index().unwrap();
     assert!(!fixture.ready());
     fixture.prepare().cancel();
     assert!(!fixture.ready());
@@ -571,7 +575,7 @@ fn raw_colour_requires_its_history_key_in_the_capture_write_contract() {
     assert_eq!(fixture.authority.submitted_serial(), serial);
     assert!(fixture.pending_history());
     fixture.assert_unpublished();
-    fixture.raw_only().submit().unwrap();
+    fixture.raw_only().submit().unwrap().index().unwrap();
     assert!(!fixture.pending_history());
 }
 

@@ -246,7 +246,7 @@ pub fn submit<T>(
     let mut frame = authority.begin(&device)?;
     let value = record(runtime, &mut frame)?;
     let index = frame.finish().submit()?;
-    Ok((value, index))
+    Ok((value, index.index().unwrap()))
 }
 
 fn position_input(runtime: &mut ProgramRuntime, corners: &[[f32; 3]]) -> VertexInput {

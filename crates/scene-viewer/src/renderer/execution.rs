@@ -2,6 +2,7 @@ use std::{marker::PhantomData, rc::Rc, sync::Arc};
 use winit::window::Window;
 use worldrunner_render_gpu::{
     flight::{Admission, AdmissionError, FrameAdmission},
+    submission::SubmissionAuthority,
     surface::{AcquiredFrame, Presenter},
 };
 
@@ -31,6 +32,8 @@ pub(super) struct SurfaceExecution {
     instance: wgpu::Instance,
     window: Option<Arc<Window>>,
     flight: FrameAdmission,
+    /// The lane that presents this surface's drawables; drained before the surface goes.
+    authority: SubmissionAuthority,
     recreated: bool,
     offscreen: Option<wgpu::Texture>,
     #[cfg(all(test, target_os = "linux"))]
@@ -44,11 +47,13 @@ impl SurfaceExecution {
         instance: wgpu::Instance,
         window: Arc<Window>,
         capacity: usize,
+        authority: SubmissionAuthority,
     ) -> Result<Self, ViewerError> {
         Ok(Self {
             presenter,
             instance,
             window: Some(window),
+            authority,
             recreated: false,
             offscreen: None,
             flight: FrameAdmission::new(capacity)
@@ -61,6 +66,8 @@ impl SurfaceExecution {
 
     #[cfg(target_os = "android")]
     pub(super) fn detach_surface(&mut self) {
+        // A queued submission may still hold one of this surface's drawables.
+        self.drain_lane();
         self.presenter.detach_surface();
         self.window = None;
     }
@@ -79,22 +86,27 @@ impl SurfaceExecution {
         self.window.as_ref().expect("attached surface window")
     }
 
+    /// Pushes the frame to the submission lane, which presents the drawable right after the
+    /// frame's submit; acquire and the window notification stay on this thread.
     pub fn submit_prepared(
         &self,
         ready: ReadyFrame,
         prepared: worldrunner_render_gpu::submission::PreparedFrame,
-        context: &GpuContext,
     ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
-        let ticket = self
-            .flight
-            .submit_prepared(ready.admission, prepared)
-            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-        if let Some(frame) = ready.frame.surface {
+        let present = ready.frame.surface;
+        if present.is_some() {
             let _span = crate::cpu_profile::CpuProfile::span("present");
             self.window().pre_present_notify();
-            context.queue().present(frame);
         }
-        Ok(ticket)
+        self.flight
+            .submit_prepared(ready.admission, prepared, present)
+            .map_err(|error| ViewerError::Gpu(error.to_string()))
+    }
+
+    /// Waits until the lane has run every queued job, so none still holds a drawable. A lost
+    /// device leaves nothing to present, so its error is not a reason to keep the surface.
+    fn drain_lane(&self) {
+        let _ = self.authority.wait_submitted();
     }
 
     pub(super) fn capture_flight(&self) -> &FrameAdmission {
@@ -266,3 +278,9 @@ impl NativeSurface<'_> {
 mod test_hooks;
 #[cfg(test)]
 mod tests;
+
+impl Drop for SurfaceExecution {
+    fn drop(&mut self) {
+        self.drain_lane();
+    }
+}

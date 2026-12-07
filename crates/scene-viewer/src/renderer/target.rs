@@ -71,12 +71,11 @@ impl Execution {
         &self,
         ready: ReadyFrame,
         prepared: PreparedFrame,
-        context: &GpuContext,
     ) -> Result<CompletionTicket, ViewerError> {
         match self {
-            Self::Surface(surface) => surface.submit_prepared(ready, prepared, context),
+            Self::Surface(surface) => surface.submit_prepared(ready, prepared),
             Self::Offscreen { flight, .. } => flight
-                .submit_prepared(ready.admission, prepared)
+                .submit_prepared(ready.admission, prepared, None)
                 .map_err(|e| ViewerError::Gpu(e.to_string())),
         }
     }
@@ -113,7 +112,7 @@ impl Execution {
         prepared: PreparedFrame,
     ) -> Result<CompletionTicket, ViewerError> {
         self.flight()
-            .submit_prepared(ready.admission, prepared)
+            .submit_prepared(ready.admission, prepared, None)
             .map_err(|e| ViewerError::Gpu(e.to_string()))
     }
     pub fn take_recreated(&mut self) -> bool {

@@ -127,16 +127,10 @@ fn wind_and_alpha_have_identical_depth_bytes_in_every_geometry_pass() {
         ScenePipelineOptions::new(TextureFormat::Rgba8Unorm, 1),
     )
     .unwrap();
-    let gpu = upload_scene(
-        device,
-        &worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone()),
-        &scene,
-        &pipelines,
-    )
-    .unwrap();
+    let gpu = upload_scene(device, &context.submission().clone(), &scene, &pipelines).unwrap();
     let mut frame = frame_from(pose());
     frame.animation_time_milliseconds = 250;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let [forward, prepass, metadata, shadow] = geometry_sources();
     let mut reference = None;
     for (source, entry, color) in [
@@ -154,7 +148,7 @@ fn wind_and_alpha_have_identical_depth_bytes_in_every_geometry_pass() {
         }
     }
     frame.animation_time_milliseconds = 0;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let still = pass_depth(&context, &gpu, &pipelines, &forward, "fs_masked", true);
     assert_ne!(
         Some(still),
@@ -244,7 +238,12 @@ fn pass_readback(
         &readback,
         read_color,
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &readback)
 }
 
@@ -389,8 +388,7 @@ fn mesh_card_transition_has_exact_complementary_coverage_in_all_passes() {
     let context = context();
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     for masked in [false, true] {
         let mut reference = None;
         for coverage in [0, 123_457, 500_000, 999_999, 1_000_000] {
@@ -409,7 +407,10 @@ fn mesh_card_transition_has_exact_complementary_coverage_in_all_passes() {
             )
             .unwrap();
             gpu.flush_instances(context.device(), &authority).unwrap();
-            gpu.set_frame(context.queue(), super::lod_material::selection_frame(75));
+            gpu.set_frame(
+                context.submission(),
+                super::lod_material::selection_frame(75),
+            );
             assert_eq!(gpu.mesh_selection[0].lod(75 * 75, Some(500_000)), 1);
             assert_eq!(gpu.mesh_selection[0].lod(75 * 75, None), 0);
             for (index, source) in geometry_sources().iter().enumerate() {
@@ -557,14 +558,13 @@ fn foliage_resources_retire_after_scene_drop() {
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let before = instance.generate_report().unwrap();
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     for scene in [
         card_transition_scene(500_000),
         contact_scene(-500, true, false),
     ] {
         let gpu = upload_scene(context.device(), &authority, &scene, &pipelines).unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let [source, ..] = geometry_sources();
         let _ = pass_depth(&context, &gpu, &pipelines, &source, "fs_masked", true);
         drop(gpu);

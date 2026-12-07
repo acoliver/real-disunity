@@ -299,9 +299,9 @@ impl SubmissionAuthority {
     pub fn same_authority(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
-    /// Queue access is for initialization uploads and completion/presentation only.
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.0.queue
+    /// Nanoseconds per timestamp tick on this queue.
+    pub fn timestamp_period(&self) -> f32 {
+        self.0.queue.get_timestamp_period()
     }
     /// Writes `bytes` into `buffer` on the submission lane, after every submission pushed
     /// before this call and before every one pushed after it.
@@ -467,18 +467,19 @@ impl SubmissionAuthority {
         Ok(recording.finish())
     }
     /// Convenience work shares exclusion with prepared frames, including load and capture work.
-    /// Returns once the lane has submitted it.
+    /// Pushes finished command buffers to the lane without waiting for their submission.
     pub fn submit_commands(
         &self,
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
-    ) -> Result<wgpu::SubmissionIndex, SubmitError> {
-        self.enqueue_commands(commands, None)?.index()
+    ) -> Result<Submitted, SubmitError> {
+        self.push_commands(commands, None, None)
     }
-    /// Pushes finished command buffers to the lane without waiting for their submission.
-    /// `completion` runs after the authority's own completion bookkeeping for this submission.
-    pub fn enqueue_commands(
+    /// [`Self::submit_commands`] with a drawable the lane presents right after the submit and a
+    /// completion that runs after the authority's own completion bookkeeping.
+    pub(crate) fn push_commands(
         &self,
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+        present: Option<wgpu::SurfaceTexture>,
         completion: Option<Completion>,
     ) -> Result<Submitted, SubmitError> {
         self.retire_capture();
@@ -490,7 +491,7 @@ impl SubmissionAuthority {
             encoder: None,
             buffers: commands.into_iter().collect(),
         };
-        self.enqueue(&mut state, commands, Vec::new(), 0, None, completion)
+        self.enqueue(&mut state, commands, Vec::new(), 0, present, completion)
     }
     /// The recording-thread half of a submission: checks, serial, in-flight count, leases and
     /// completion bookkeeping, then the push. The lane does the rest in push order.
@@ -557,15 +558,15 @@ impl std::fmt::Debug for PreparedFrame {
 }
 impl PreparedFrame {
     pub fn cancel(self) {}
-    /// Pushes the frame and returns once the lane has submitted it.
-    pub fn submit(self) -> Result<wgpu::SubmissionIndex, SubmitError> {
-        self.enqueue(None, None)?.index()
-    }
     /// Pushes the frame to the lane and returns at once: its publications are committed and the
-    /// next frame may begin while the lane finishes and submits this one, then presents
-    /// `present` right after it. `completion` runs after the authority's own completion
-    /// bookkeeping.
-    pub fn enqueue(
+    /// next frame may begin while the lane finishes and submits this one. Callers that need the
+    /// GPU to have the work wait on [`Submitted::index`].
+    pub fn submit(self) -> Result<Submitted, SubmitError> {
+        self.enqueue(None, None)
+    }
+    /// [`Self::submit`] with a drawable the lane presents right after the frame's submit and a
+    /// completion that runs after the authority's own completion bookkeeping.
+    pub(crate) fn enqueue(
         mut self,
         present: Option<wgpu::SurfaceTexture>,
         completion: Option<Completion>,
@@ -575,10 +576,6 @@ impl PreparedFrame {
         self.authority.0.state.lock().unwrap().preparing = false;
         self.reserved = false;
         Ok(submitted)
-    }
-    /// The capture service's submission: pushes, then waits for the lane's submit.
-    fn enqueue_commands(&mut self) -> Result<wgpu::SubmissionIndex, SubmitError> {
-        self.push(None, None)?.index()
     }
     fn push(
         &mut self,

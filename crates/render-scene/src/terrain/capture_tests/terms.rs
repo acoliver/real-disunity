@@ -52,7 +52,7 @@ fn read(
     record(&mut encoder, &capture);
     let staging = copy_results(device, &mut encoder, std::slice::from_ref(&capture.texture));
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, staging).remove(0)
+    read_results(device, index.index().unwrap(), staging).remove(0)
 }
 
 /// The replay contexts a surface source is captured in. Plain terrain crosses all four. The

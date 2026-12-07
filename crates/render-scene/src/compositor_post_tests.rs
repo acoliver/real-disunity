@@ -33,7 +33,7 @@ fn post_timing_and_reset_follow_output_boundaries_not_slot_selection() {
             &out.create_view(&wgpu::TextureViewDescriptor::default()),
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     device.poll(wgpu::PollType::Poll).unwrap();
     frame.select_frame_slot(0);
     frame.set_frame_time(std::time::Duration::from_secs_f32(0.75));
@@ -55,7 +55,7 @@ fn cancelled_and_failed_preparations_release_frame_renderer_timing() {
     renderer
         .configure_timing(
             context.device(),
-            context.queue(),
+            context.submission(),
             worldrunner_render_post::TimingMode::Required,
         )
         .unwrap();
@@ -93,7 +93,7 @@ fn cancelled_and_failed_preparations_release_frame_renderer_timing() {
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();

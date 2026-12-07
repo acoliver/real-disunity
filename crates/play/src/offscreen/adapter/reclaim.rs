@@ -61,6 +61,10 @@ impl Settling {
         // A poll that fails leaves the completed count where it was, which frees less.
         {
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
+            if self == Self::Wait {
+                // Waiting covers only work the lane has handed to the queue.
+                let _ = runtime.authority().wait_submitted();
+            }
             let _ = runtime.device().poll(self.poll_type());
         }
         runtime.collect();

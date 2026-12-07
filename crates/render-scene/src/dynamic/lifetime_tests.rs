@@ -55,7 +55,7 @@ fn staged(quads: &[DynamicQuad]) -> Staged {
         quads,
     )
     .unwrap();
-    gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+    gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
     Staged {
         context,
         pipelines,
@@ -128,7 +128,7 @@ fn a_submitted_frame_holds_the_quads_until_the_gpu_has_completed_it() {
         .retain_dynamic(&frame, &staged.pipelines)
         .unwrap();
     staged.gpu.clear_dynamic();
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(alive(&probes), "submitted and not yet observed complete");
     staged
         .context

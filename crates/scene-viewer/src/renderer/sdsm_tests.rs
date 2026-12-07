@@ -23,7 +23,7 @@ fn finish_timed_output(context: &GpuContext, presentation: &Presentation) {
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: Some(std::time::Duration::from_secs(30)),
         })
         .unwrap();

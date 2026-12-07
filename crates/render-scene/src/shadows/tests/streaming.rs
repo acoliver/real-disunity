@@ -253,7 +253,7 @@ fn streamed_ssao_ssr_prepass_depth_equals_forward_depth_in_shadowed_frame() {
             )
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(
         depth_bytes(&context, &depth),
         depth_bytes(&context, &frame.ssao.as_ref().unwrap().depth)
@@ -295,7 +295,7 @@ fn depth_bytes(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         .unwrap();
     let submission = prepared.submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 

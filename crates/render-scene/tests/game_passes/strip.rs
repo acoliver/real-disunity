@@ -164,7 +164,7 @@ fn substitute_texture(build: &GameBuild<'_>, red: u32) -> wgpu::Texture {
     let data: Vec<u8> = std::iter::repeat_n(texel.to_le_bytes(), texels)
         .flatten()
         .collect();
-    build.context.queue().write_texture(
+    build.context.submission().write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &texture,
             mip_level: 0,

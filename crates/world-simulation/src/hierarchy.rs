@@ -1,3 +1,4 @@
+use crate::managed_revisions::ReadKind;
 use crate::presentation_revisions::{ACTIVITY, HIERARCHY};
 use crate::{LocalTransform, MutationId, ObjectHandle, World, WorldError};
 
@@ -27,6 +28,8 @@ impl World {
         );
         self.relink_child(object, previous, parent);
         if previous != parent {
+            self.note_managed_change(object, ReadKind::Parent);
+            self.note_managed_change(object, ReadKind::Flags);
             self.note_presentation_change(HIERARCHY);
             self.note_presentation_event(
                 object,
@@ -58,12 +61,26 @@ impl World {
         previous: Option<ObjectHandle>,
         parent: Option<ObjectHandle>,
     ) {
+        if previous != parent {
+            for owner in previous.into_iter().chain(parent) {
+                self.note_managed_change(owner, ReadKind::Children);
+            }
+        }
         if let Some(old) = previous.and_then(|old| self.objects.get_mut(old.0)) {
             old.children.remove(&object);
         }
         if let Some(new) = parent.and_then(|new| self.objects.get_mut(new.0)) {
             new.children.insert(object);
         }
+    }
+
+    /// Signals a host-only sibling reorder without changing native child-set order.
+    pub fn notify_sibling_order(&mut self, object: ObjectHandle) -> Result<(), WorldError> {
+        if let Some(parent) = self.parent(object)? {
+            self.note_managed_change(parent, ReadKind::Children);
+        }
+        self.note_presentation_change(HIERARCHY);
+        Ok(())
     }
 
     pub fn parent(&self, object: ObjectHandle) -> Result<Option<ObjectHandle>, WorldError> {
@@ -161,6 +178,7 @@ impl World {
             .expect("validated object")
             .active = active;
         if changed {
+            self.note_managed_change(object, ReadKind::Flags);
             self.note_presentation_change(ACTIVITY);
             self.note_presentation_event(
                 object,

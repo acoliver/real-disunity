@@ -19,7 +19,7 @@ internal static class RectMatrixReadTests
             var leaf = new GameObject().transform;
             leaf.SetParent(child, false);
             leaf.localPosition = new(1, 2, 3);
-            AssertPose(leaf, new(106, 78, 3), new(2, 3, 1), 3);
+            AssertPose(leaf, new(106, 78, 3), new(2, 3, 1), 2);
             root.sizeDelta = new(200, 40);
             root.localScale = new(4, 2, 1);
             AssertPose(leaf, new(412, 52, 3), new(4, 2, 1), 0);
@@ -46,7 +46,7 @@ internal static class RectMatrixReadTests
         }
 #if DEBUG
         Console.WriteLine($"Parent queries for a matrix and lossy scale: {parents}");
-        Expect.Equal(expectedParentReads, parents, "matrix and scale share the parent queries until hierarchy changes");
+        Expect.Equal(expectedParentReads, parents, "matrix and scale read only uncached parent links");
 #endif
     }
 }

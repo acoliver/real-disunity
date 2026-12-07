@@ -426,3 +426,11 @@ Rigidbody2D.constraints supports FreezePositionX, FreezePositionY, FreezeRotatio
 FreezePosition and FreezeAll with Unity's flag values. Position masks constrain
 integration, MovePosition, continuous sweeps, impulses and penetration correction.
 The freezeRotation property preserves the position constraints.
+
+## Hot presentation reads
+
+The host validates cached reads against native slot stripes, using the existing
+object-liveness address to find the row. An edit refreshes the affected objects
+and, for ancestor-dependent reads, their descendants. Repeated reads within a
+frame still see intervening writes. The [ABI contract](../crates/disunity-ffi/abi/managed-read-revisions.md)
+describes the shared counters, table discovery, and cancellation polling.

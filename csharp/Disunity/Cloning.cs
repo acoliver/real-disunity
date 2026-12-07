@@ -81,7 +81,6 @@ public static partial class DisunityHost
         DisunityAdvance work;
         ThrowIfError(NativeBindings.disunity_clone_activate(WorldHandle, root, &work));
         Drain(work);
-        RectDimensionMessages.MarkSubtree(objects[root]);
         HierarchyMessages.Children(parent?.gameObject);
         return (T)remap[original];
     }

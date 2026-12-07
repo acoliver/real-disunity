@@ -72,6 +72,18 @@ impl CpuProfile {
         })
     }
 
+    /// Opens a recorder for one update, with a fresh row budget.
+    pub fn frame_profile(frame: u64) -> Option<Self> {
+        let profile = Self::begin()?;
+        Self::frame(frame);
+        Some(profile)
+    }
+
+    /// Whether this thread is currently recording.
+    pub fn enabled() -> bool {
+        ACTIVE.with_borrow(Option::is_some)
+    }
+
     /// Stream each completed update to `emit`. Its rows are reused on the next update.
     pub fn begin_updates(emit: impl FnMut(UpdateSpans<'_>) + 'static) -> Option<Self> {
         let profile = Self::begin()?;

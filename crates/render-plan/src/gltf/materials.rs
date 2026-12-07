@@ -168,8 +168,12 @@ impl GltfMaterial {
             .filter(|_| self.effective_emissive().iter().any(|&c| c > 0.0))
     }
 
+    pub(super) fn active_normal(&self) -> Option<GltfTextureBinding> {
+        self.normal.filter(|_| self.normal_scale != 0.0)
+    }
+
     pub(super) fn tangent_binding(&self) -> Option<GltfTextureBinding> {
-        self.normal
+        self.active_normal()
             .or_else(|| self.extensions.clearcoat.as_ref()?.normal_texture)
     }
 
@@ -179,13 +183,14 @@ impl GltfMaterial {
 
     fn core_bindings(
         &self,
+        normal: Option<GltfTextureBinding>,
         occlusion: Option<GltfTextureBinding>,
         emissive: Option<GltfTextureBinding>,
     ) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
         [
             ("baseColorTexture", self.base_color),
             ("metallicRoughnessTexture", self.metallic_roughness),
-            ("normalTexture", self.normal),
+            ("normalTexture", normal),
             ("occlusionTexture", occlusion),
             ("emissiveTexture", emissive),
         ]
@@ -196,11 +201,15 @@ impl GltfMaterial {
     pub(super) fn stock_bindings(
         &self,
     ) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
-        self.core_bindings(self.active_occlusion(), self.active_emissive())
+        self.core_bindings(
+            self.active_normal(),
+            self.active_occlusion(),
+            self.active_emissive(),
+        )
     }
 
     pub(super) fn bindings(&self) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
-        self.core_bindings(self.occlusion, self.emissive)
+        self.core_bindings(self.normal, self.occlusion, self.emissive)
             .chain(self.extensions.bindings())
     }
 }

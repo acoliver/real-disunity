@@ -70,8 +70,15 @@ impl Prepared {
             .then_some(StockLoss::MaskCoverage)
     }
 
+    fn normal_scale_loss(&self, raw: &GltfMaterial) -> Option<StockLoss> {
+        (raw.active_normal().is_some()
+            && (0.0..=MAX_NORMAL_SCALE).contains(&raw.normal_scale)
+            && self.material.normal_scale_micro() == 0)
+            .then_some(StockLoss::NormalScaleRoundsToZero)
+    }
+
     fn frame_loss(&self, primitive: &GltfPrimitive, raw: &GltfMaterial) -> Option<StockLoss> {
-        if !matches!(self.frames, FramePlan::Regenerate) || raw.normal.is_none() {
+        if !matches!(self.frames, FramePlan::Regenerate) || raw.active_normal().is_none() {
             return None;
         }
         if primitive.authored_tangents {
@@ -291,6 +298,7 @@ impl GltfPrimitive {
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let losses = extension_losses(material)
             .chain(prep.mask_loss(material))
+            .chain(prep.normal_scale_loss(material))
             .chain(core_losses(material, &self))
             .chain(adjustments.losses())
             .chain(prep.frame_loss(&self, material))
@@ -339,6 +347,7 @@ impl Conversion<'_> {
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
         if let Some(loss) = prep
             .mask_loss(self.raw)
+            .or_else(|| prep.normal_scale_loss(self.raw))
             .or_else(|| core_losses(self.raw, primitive).next())
             .or_else(|| prep.frame_loss(primitive, self.raw))
         {
@@ -518,7 +527,7 @@ impl Conversion<'_> {
         .map_err(|e| self.error("baseColorFactor", &e))?;
         let mat = SceneMaterial::new(SceneMaterialParts {
             albedo,
-            normal: raw.normal.map(|v| v.texture),
+            normal: raw.active_normal().map(|v| v.texture),
             roughness_metallic: raw.metallic_roughness.map(|v| v.texture),
             ambient_occlusion: raw.active_occlusion().map(|v| v.texture),
             self_illumination: emissive.map(|v| v.texture),

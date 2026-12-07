@@ -157,12 +157,16 @@ fn mask_cutoff_above_one_hides_even_fully_opaque_texels_in_lossy_stock() {
 
 #[test]
 fn double_sided_normal_map_reports_back_face_loss() {
-    for (double_sided, scale, back_face) in
-        [(true, 1.0, true), (false, 1.0, false), (true, 0.0, false)]
-    {
+    for (double_sided, scale, uv, back_face) in [
+        (true, 1.0, 0, true),
+        (false, 1.0, 0, false),
+        (true, 0.0, 0, false),
+        (true, 0.0, 1, false),
+    ] {
         let asset = load_glb(
             &textured(&json!({
-                "doubleSided":double_sided,"normalTexture":{"index":0,"scale":scale}
+                "doubleSided":double_sided,"normalTexture":{"index":0,"scale":scale,"texCoord":uv},
+                "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}
             })),
             GltfOptions::default(),
         )
@@ -178,11 +182,19 @@ fn double_sided_normal_map_reports_back_face_loss() {
                 "normalTexture"
             );
         }
+        if scale == 0.0 {
+            assert!(material.normal.is_some());
+            assert!(!primitive.tangents_generated());
+            assert_eq!(asset.stock_primitive(0, 0).unwrap().1.normal(), None);
+        }
         let (_, _, losses) = primitive
             .clone()
             .into_stock_with_losses(material, asset.white_texture)
             .unwrap();
         assert_eq!(losses.contains(&StockLoss::BackFaceTangents), back_face);
+        if scale == 0.0 {
+            assert!(losses.is_empty(), "{losses:?}");
+        }
     }
 }
 
@@ -222,4 +234,24 @@ fn mask_quantization_must_keep_rgba8_coverage() {
             "{raw}"
         );
     }
+}
+
+#[test]
+fn nonzero_normal_scale_that_packs_to_zero_is_a_stock_loss() {
+    let authored = super::stock_and_tangents::with_tangents(
+        &textured(&json!({"normalTexture":{"index":0,"scale":4e-7}})),
+        [1., 0., 0., 1.],
+    );
+    let asset = load_glb(&authored, GltfOptions::default()).unwrap();
+    let (_, primitive, raw) = asset.instances().next().unwrap();
+    assert_eq!(
+        asset.validate_stock(primitive).unwrap_err().slot,
+        "normalTexture.scale"
+    );
+    let (_, material, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(material.normal_scale_micro(), 0);
+    assert_eq!(losses, [StockLoss::NormalScaleRoundsToZero]);
 }

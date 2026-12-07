@@ -284,8 +284,11 @@ impl ImageInput<'_> {
         if let Some(coding) = coding {
             return Err(self.unsupported(coding));
         }
-        if precision != 8 || !matches!(count, 1 | 3) {
-            return Err(self.error("invalid JPEG frame precision or component count"));
+        if !matches!(count, 1 | 3) {
+            return Err(self.unsupported("JPEG frame component count"));
+        }
+        if precision != 8 {
+            return Err(self.error("invalid JPEG frame precision"));
         }
         let components = usize::from(count);
         if descriptors.len() != components * 3 {
@@ -310,7 +313,10 @@ impl ImageInput<'_> {
         }
         let width = u32::from(u16::from_be_bytes([w0, w1]));
         let height = u32::from(u16::from_be_bytes([h0, h1]));
-        if width == 0 || height == 0 {
+        if height == 0 {
+            return Err(self.unsupported("JPEG frame with zero height"));
+        }
+        if width == 0 {
             return Err(self.error("empty JPEG dimensions"));
         }
         if width > MAX_DIMENSION || height > MAX_DIMENSION {

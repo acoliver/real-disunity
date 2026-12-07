@@ -243,17 +243,22 @@ fn jpeg_preflight_rejects_bad_scan_headers() {
 }
 
 #[test]
-fn jpeg_with_invalid_component_count_is_a_malformed_image() {
-    let mut bytes = vec![0xff, 0xd8];
-    segment(
-        &mut bytes,
-        0xc0,
-        &[8, 0, 1, 0, 1, 2, 1, 0x11, 0, 2, 0x11, 0],
-    );
-    bytes.extend([0xff, 0xd9]);
-    assert!(
-        matches!(load_glb(&textured_quad("image/jpeg", &bytes), GltfOptions::default()), Err(GltfError::Image { index: 0, reason }) if reason.contains("component count"))
-    );
+fn stock_minor_jpeg_unsupported_frame_dimensions_and_components() {
+    for (frame, reason) in [
+        (
+            &[8, 0, 1, 0, 1, 2, 1, 0x11, 0, 2, 0x11, 0][..],
+            "component count",
+        ),
+        (&[8, 0, 0, 0, 1, 1, 1, 0x11, 0][..], "zero height"),
+    ] {
+        let mut bytes = vec![0xff, 0xd8];
+        segment(&mut bytes, 0xc0, frame);
+        bytes.extend([0xff, 0xd9]);
+        assert_unsupported(
+            load_glb(&textured_quad("image/jpeg", &bytes), GltfOptions::default()),
+            reason,
+        );
+    }
 }
 
 #[test]

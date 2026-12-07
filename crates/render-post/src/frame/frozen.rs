@@ -122,10 +122,7 @@ fn validate_stock_alpha(
     for (index, pass) in passes.iter().enumerate() {
         let needs = if pass.slot == PassSlot::BeforeAlphaDepth {
             passes[index + 1..].iter().find(|candidate| {
-                matches!(
-                    candidate.slot,
-                    PassSlot::Opaque | PassSlot::TransparentWater | PassSlot::TransparentWaterMask
-                )
+                precedes_alpha_snapshot(candidate, pass.entry(), features, pre_alpha_reflections)
             })
         } else if index == alpha {
             passes[alpha + 1..].iter().find(|candidate| {
@@ -134,7 +131,7 @@ fn validate_stock_alpha(
             })
         } else if index < alpha && pass.slot == PassSlot::AfterWaterDepth {
             Some(&passes[alpha])
-        } else if is_late_reflection_resolve(pass, features) {
+        } else if is_late_reflection_resolve(pass, passes, features) {
             return Err(FrameError::UnsupportedEffect(
                 "late reflection resolve with stock mesh alpha",
             ));
@@ -151,18 +148,51 @@ fn validate_stock_alpha(
     Ok(())
 }
 
-fn is_late_reflection_resolve(pass: &PassDeclaration, features: &[FeatureDeclaration]) -> bool {
-    pass.slot == PassSlot::ScreenSpaceAfterTransparent
-        && features
+fn precedes_alpha_snapshot(
+    candidate: &PassDeclaration,
+    snapshot: PassEntry,
+    features: &[FeatureDeclaration],
+    pre_alpha_reflections: bool,
+) -> bool {
+    matches!(
+        candidate.slot,
+        PassSlot::Opaque | PassSlot::TransparentWater | PassSlot::TransparentWaterMask
+    ) || (candidate.slot.forward_order(pre_alpha_reflections)
+        < PassSlot::BeforeAlphaDepth.forward_order(pre_alpha_reflections)
+        && candidate
+            .depth
+            .as_ref()
+            .is_some_and(|depth| !depth.read_only && reads(snapshot, features, depth.resource)))
+}
+
+fn is_late_reflection_resolve(
+    pass: &PassDeclaration,
+    passes: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+) -> bool {
+    if pass.slot != PassSlot::ScreenSpaceAfterTransparent {
+        return false;
+    }
+    let scene_color = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::Opaque)
+        .and_then(|opaque| opaque.color.as_ref())
+        .map(|color| color.resource);
+    scene_color.is_some_and(|scene_color| {
+        pass.color
             .iter()
-            .flat_map(|feature| &feature.passes)
-            .any(|feature| {
-                feature.entry() == pass.entry()
-                    && feature
-                        .reads
-                        .iter()
-                        .any(|read| read.name == crate::REFLECTION_RADIANCE)
-            })
+            .chain(&pass.additional_colors)
+            .any(|color| color.resource == scene_color && !color.read_only)
+    }) && features
+        .iter()
+        .flat_map(|feature| &feature.passes)
+        .any(|feature| {
+            feature.entry() == pass.entry()
+                && feature
+                    .reads
+                    .iter()
+                    .any(|read| read.name == crate::REFLECTION_RADIANCE)
+        })
 }
 
 fn writes_depth(pass: &PassDeclaration, resource: ResourceRef) -> bool {

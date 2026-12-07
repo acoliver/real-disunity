@@ -202,16 +202,21 @@ fn frozen_stock_alpha_requires_complete_opaque_and_water_before_snapshot() {
     }
 }
 
-#[test]
-fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
-    let mut passes = alpha_plan();
-    let mut late = passes.remove(6);
+fn reflection_trace(color: &AttachmentDeclaration) -> PassDeclaration {
     let mut trace = PassDeclaration::new(PassSlot::ReflectionTrace);
     trace.color = Some(AttachmentDeclaration {
         resource: ResourceRef::new(crate::REFLECTION_RADIANCE),
         load: AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
-        ..late.color.clone().unwrap()
+        ..color.clone()
     });
+    trace
+}
+
+#[test]
+fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
+    let mut passes = alpha_plan();
+    let mut late = passes.remove(6);
+    let trace = reflection_trace(late.color.as_ref().unwrap());
     passes.insert(6, trace);
     late.slot = PassSlot::ScreenSpaceAfterTransparent;
     passes.push(late);
@@ -229,12 +234,7 @@ fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
 #[test]
 fn frozen_stock_alpha_allows_caller_reading_radiance() {
     let mut passes = alpha_plan();
-    let mut trace = PassDeclaration::new(PassSlot::ReflectionTrace);
-    trace.color = Some(AttachmentDeclaration {
-        resource: ResourceRef::new(crate::REFLECTION_RADIANCE),
-        load: AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
-        ..passes[6].color.clone().unwrap()
-    });
+    let trace = reflection_trace(passes[6].color.as_ref().unwrap());
     let mut caller = PassDeclaration::nth(PassSlot::ScreenSpaceAfterTransparent, 1);
     caller.color = Some(AttachmentDeclaration {
         resource: ResourceRef::new("caller's colour"),

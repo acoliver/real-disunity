@@ -305,3 +305,34 @@ fn packed_cross_product_handles_positions_near_both_ends_of_the_lane() {
     assert_eq!(primitive.collapsed_after_rounding(), 0);
     assert_eq!(primitive.reversed_after_rounding(), 0);
 }
+
+#[test]
+fn stock_major_far_triangle_collapse_survives_source_cancellation() {
+    let points = [
+        [0.0_f32, 0.0004, 0.0],
+        [1e14, 1e14, 0.0],
+        [2e14, 2e14, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    let base = super::stock_and_tangents::textured(&json!({}));
+    let source = edit_glb(&base, |_, bin| {
+        for (dst, lane) in bin.chunks_exact_mut(4).zip(points.into_iter().flatten()) {
+            dst.copy_from_slice(&lane.to_le_bytes());
+        }
+    });
+    for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+        let asset = load_glb(
+            &source,
+            GltfOptions {
+                space,
+                ..GltfOptions::default()
+            },
+        )
+        .unwrap();
+        let p = &asset.meshes()[0].primitives[0];
+        assert_eq!(
+            (p.collapsed_after_rounding(), p.reversed_after_rounding()),
+            (1, 0)
+        );
+    }
+}

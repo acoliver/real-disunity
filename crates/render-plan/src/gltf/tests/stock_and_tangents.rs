@@ -72,6 +72,33 @@ fn mirrored_uv_corners_keep_separate_frames_and_streams() {
 }
 
 #[test]
+fn stock_major_rounding_counts_survive_a_tangent_vertex_split() {
+    for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+        for (material, vertices) in [(json!({}), 4), (json!({"normalTexture":{"index":0}}), 6)] {
+            let source = edit_glb(&textured(&material), |_, bin| {
+                bin[12..16].copy_from_slice(&0.0004_f32.to_le_bytes());
+                bin[24..28].copy_from_slice(&0.0004_f32.to_le_bytes());
+                bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+            });
+            let asset = load_glb(
+                &source,
+                GltfOptions {
+                    space,
+                    ..GltfOptions::default()
+                },
+            )
+            .unwrap();
+            let p = &asset.meshes()[0].primitives[0];
+            assert_eq!(p.positions().len(), vertices);
+            assert_eq!(
+                (p.collapsed_after_rounding(), p.reversed_after_rounding()),
+                (2, 0)
+            );
+        }
+    }
+}
+
+#[test]
 fn same_sign_corners_with_different_tangent_directions_split() {
     let bytes = edit_glb(
         &textured(&json!({"normalTexture":{"index":0}})),

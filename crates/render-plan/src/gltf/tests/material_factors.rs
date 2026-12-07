@@ -141,3 +141,55 @@ fn accepts_valid_factors_outside_the_unit_interval() {
         [2.0_f32, 1.0, 0.0].map(f32::to_bits)
     );
 }
+
+#[test]
+fn followup_edited_stock_factors_report_the_invalid_field() {
+    use super::stock_and_tangents::{textured, with_tangents};
+    let source = with_tangents(
+        &textured(&serde_json::json!({
+            "alphaMode":"MASK", "normalTexture":{"index":0}, "emissiveFactor":[1,1,1],
+        })),
+        [1., 0., 0., 1.],
+    );
+    let edits: [(&str, f32, fn(&mut GltfMaterial, f32)); 4] = [
+        ("emissiveStrength", -1.0, |m, v| {
+            m.extensions.emissive_strength = Some(v)
+        }),
+        ("alphaCutoff", -1.0, |m, v| {
+            m.alpha_mode = GltfAlphaMode::Mask { cutoff: v }
+        }),
+        ("normalTexture.scale", -1.0, |m, v| m.normal_scale = v),
+        ("ior", 0.5, |m, v| m.extensions.ior = Some(v)),
+    ];
+    for (slot, finite, edit) in edits {
+        for value in [f32::NAN, finite] {
+            let asset = load_glb(&source, GltfOptions::default()).unwrap();
+            let (_, primitive, material) = asset.instances().next().unwrap();
+            let mut edited = material.clone();
+            edit(&mut edited, value);
+            if slot == "normalTexture.scale" && value.is_finite() {
+                // Finite negative normal scales are valid glTF: only strict stock rejects them.
+                let (_, _, losses) = primitive
+                    .clone()
+                    .into_stock_with_losses(&edited, asset.white_texture)
+                    .unwrap();
+                assert!(losses.contains(&StockLoss::ClampedNormalScale));
+            } else {
+                let error = primitive
+                    .clone()
+                    .into_stock_with_losses(&edited, asset.white_texture)
+                    .unwrap_err();
+                assert_eq!(error.slot, slot, "{value}: {error}");
+            }
+            let error = primitive
+                .clone()
+                .into_stock(&edited, asset.white_texture)
+                .unwrap_err();
+            assert_eq!(error.slot, slot, "{value}: {error}");
+            let mut parts = asset.into_parts();
+            edit(&mut parts.materials[0], value);
+            let error = parts.take_stock_primitive(0, 0).unwrap_err();
+            assert_eq!(error.slot, slot, "{value}: {error}");
+        }
+    }
+}

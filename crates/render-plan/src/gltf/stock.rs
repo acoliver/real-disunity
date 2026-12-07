@@ -11,6 +11,7 @@ use super::{
     GltfAlphaMode, GltfAsset, GltfAssetParts, GltfError, GltfMaterial, GltfPrimitive,
     GltfTextureBinding, GltfTextureTransform, StockLoss,
     geometry::quantize,
+    material_factors,
     materials::{keeps_texel, millionths},
     select_uv,
     stock_frames::{FramePlan, Regenerated},
@@ -390,6 +391,7 @@ impl GltfPrimitive {
             index: self.material,
             raw: material,
         };
+        conversion.validate_factors()?;
         let adjustments = FactorAdjustments::for_lossy(material);
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let normal = adjustments.effective_normal(material);
@@ -449,6 +451,7 @@ impl Conversion<'_> {
         primitive: &GltfPrimitive,
         white_texture: Option<TextureHandle>,
     ) -> Result<Prepared, StockConversionError> {
+        self.validate_factors()?;
         if let Some(loss) = extension_losses(self.raw).next() {
             return Err(self.loss_error(loss));
         }
@@ -463,6 +466,11 @@ impl Conversion<'_> {
             return Err(self.loss_error(loss));
         }
         Ok(prep)
+    }
+
+    fn validate_factors(&self) -> Result<(), StockConversionError> {
+        material_factors::validate_stock(self.raw)
+            .map_err(|field| self.error(field, material_factors::RANGE_ERROR))
     }
 
     fn loss_error(&self, loss: StockLoss) -> StockConversionError {
@@ -665,9 +673,6 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
-        if !(0.0..=1.0).contains(&raw.occlusion_strength()) {
-            return Err(self.error("occlusionTexture.strength", "strength is outside 0..=1"));
-        }
         mat.with_features(SceneMaterialFeatures {
             tint,
             ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,

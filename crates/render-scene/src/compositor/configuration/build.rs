@@ -131,7 +131,10 @@ fn finish_renderer(
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
     if settings.needs_before_alpha_depth() {
-        let banks = renderer.snapshots.as_mut().expect("reflection snapshot banks");
+        let banks = renderer
+            .snapshots
+            .as_mut()
+            .expect("reflection snapshot banks");
         for bank in banks {
             bank.ensure_before_alpha_depth(device, settings.frame);
         }

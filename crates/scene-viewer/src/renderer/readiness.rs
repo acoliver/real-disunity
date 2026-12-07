@@ -165,14 +165,21 @@ impl Streaming {
             gpu.finish_retained_terrain();
             let decals = gpu.decal_placements();
             gpu.set_decal_placements(
-                front.decal_ids.iter().copied()
-                    .zip(decals.into_iter().map(|(_, decal)| decal)).collect(),
+                front
+                    .decal_ids
+                    .iter()
+                    .copied()
+                    .zip(decals.into_iter().map(|(_, decal)| decal))
+                    .collect(),
             )?;
             if let Some(effects) = pending.scene.effects() {
                 super::retained::configure_effects(context, next, presentation, effects)?;
             }
-            let PreparedResident { resident: mut next_resident, chosen, .. } =
-                self.preparing.take().expect("prepared resident");
+            let PreparedResident {
+                resident: mut next_resident,
+                chosen,
+                ..
+            } = self.preparing.take().expect("prepared resident");
             self.objects.handles = Some(
                 front
                     .ids
@@ -186,13 +193,11 @@ impl Streaming {
                 .add(&old_resident.scene_mut().take_statistics());
             self.retired.push_back((serial, old_resident));
             self.tiers.chosen = chosen;
-        } else {
-            if matches!(
-                self.apply_in_place(context, resident, presentation, front)?,
-                super::retained::UiPublication::Deferred
-            ) {
-                return Ok(());
-            }
+        } else if matches!(
+            self.apply_in_place(context, resident, presentation, front)?,
+            super::retained::UiPublication::Deferred
+        ) {
+            return Ok(());
         }
         host.publish_front();
         Ok(())
@@ -226,7 +231,9 @@ impl Streaming {
                 update,
             )?;
         } else {
-            let effects = self.objects.apply_updates(resident.scene_mut(), [update.clone()])?;
+            let effects = self
+                .objects
+                .apply_updates(resident.scene_mut(), [update.clone()])?;
             if let Some(effects) = effects {
                 super::retained::configure_effects(context, resident, presentation, &effects)?;
             }

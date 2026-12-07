@@ -467,7 +467,9 @@ fn authored_fitting(
     settings: Option<&worldrunner_render_plan::SceneDepthFitting>,
 ) -> Result<Option<SdsmSettings>, ShadowError> {
     if let Some(settings) = settings {
-        settings.validate().map_err(|_| ShadowError::InvalidSettings)?;
+        settings
+            .validate()
+            .map_err(|_| ShadowError::InvalidSettings)?;
     }
     Ok(settings.map(SdsmSettings::from))
 }

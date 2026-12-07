@@ -1,6 +1,6 @@
 use super::snapshots::{
-    COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH,
-    POST_WATER_DEVICE_DEPTH, SnapshotFeature, Snapshots,
+    COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH, POST_WATER_DEVICE_DEPTH, SnapshotFeature,
+    Snapshots,
 };
 use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
 use crate::frame::FrameUniform;
@@ -113,10 +113,7 @@ fn snapshot_request(reads: &[ResourceRef], water: bool, before_alpha: bool) -> S
     SnapshotRequest {
         color: reads_named(COLOR),
         depth: reads_named(LINEAR_DEPTH) || device.opaque,
-        final_depth: water
-            || reads_named(POST_WATER_DEPTH)
-            || device.post_water
-            || before_alpha,
+        final_depth: water || reads_named(POST_WATER_DEPTH) || device.post_water || before_alpha,
         before_alpha,
         device,
     }
@@ -149,7 +146,7 @@ fn executor(
     input: SnapshotFrame<'_>,
     sources: SnapshotSources<'_>,
     request: SnapshotRequest,
-) -> Result<SnapshotFeature, FrameError> {
+) -> SnapshotFeature {
     let SnapshotFrame {
         config,
         uniform,
@@ -169,7 +166,7 @@ fn executor(
     if request.before_alpha && raw {
         snapshot.ensure_before_alpha_depth(device, config);
     }
-    Ok(SnapshotFeature {
+    SnapshotFeature {
         snapshots: snapshot.clone(),
         frame: *uniform,
         color_source: sources
@@ -180,7 +177,7 @@ fn executor(
             .map(|view| snapshot.source_group(device, view, true)),
         device_depth: request.device.opaque,
         final_device_depth: request.device.post_water,
-    })
+    }
 }
 
 /// The executor of the snapshots a planned frame requested, from its planned passes and views.
@@ -207,7 +204,7 @@ pub(crate) fn snapshot_executor(
             depth: depth.as_ref(),
         },
         request,
-    )?))
+    )))
 }
 
 /// The feature that draws the snapshots a frame asks for: its declaration and its executor.
@@ -255,7 +252,7 @@ pub(crate) fn snapshot_feature(
             depth: depth.as_ref(),
         },
         request,
-    )?;
+    );
     let declaration =
         feature
             .snapshots
@@ -267,4 +264,14 @@ pub(crate) fn snapshot_feature(
             feature,
         }),
     })
+}
+
+#[test]
+fn a_caller_owned_resource_name_does_not_request_pre_alpha_depth() {
+    let reads = [ResourceRef::new(super::snapshots::BEFORE_ALPHA_DEPTH)];
+    assert_eq!(
+        snapshot_request(&reads, false, false),
+        SnapshotRequest::default()
+    );
+    assert!(snapshot_request(&[], false, true).before_alpha);
 }

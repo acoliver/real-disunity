@@ -140,10 +140,15 @@ impl RetainedHost {
             }
             RetainedUpdate::ReplaceMesh { handle, mesh } => {
                 let mut proposed = scene.clone();
-                proposed.replace_mesh(handle, mesh.clone()).map_err(|error| invalid(&error))?;
+                proposed
+                    .replace_mesh(handle, mesh.clone())
+                    .map_err(|error| invalid(&error))?;
                 crate::scene_content::validate_mesh_alpha(
                     &proposed,
-                    self.objects.values().copied().filter(|object| object.mesh() == handle),
+                    self.objects
+                        .values()
+                        .copied()
+                        .filter(|object| object.mesh() == handle),
                 )?;
                 *scene = proposed;
                 Ok(RetainedUpdate::ReplaceMesh { handle, mesh })

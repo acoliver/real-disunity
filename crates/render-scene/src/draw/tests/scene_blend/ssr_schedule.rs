@@ -426,7 +426,7 @@ fn at_opaque_budget(context: &GpuContext) -> (crate::compositor::ConfiguredFrame
         ConfiguredFrameRenderer::new(context, settings.clone(), AllocationBudget(u64::MAX / 2))
             .unwrap();
     let budget = probe.resident_bytes(&limits).unwrap();
-    assert_eq!(budget, 0, "opaque allocation total on hub/main");
+    assert_eq!(budget, 729_600, "opaque SSR allocation total on hub/main");
     let renderer =
         ConfiguredFrameRenderer::new(context, settings, AllocationBudget(budget)).unwrap();
     (renderer, budget)
@@ -475,7 +475,10 @@ fn ssr_blend_configured_encoding_requires_mesh_alpha() {
     );
     encoder.finish().cancel();
     let error = result.expect_err("configured encoding accepted an undeclared alpha capability");
-    assert_eq!(error, worldrunner_render_post::FrameError::MeshAlphaNotConfigured);
+    assert_eq!(
+        error,
+        worldrunner_render_post::FrameError::MeshAlphaNotConfigured
+    );
 }
 
 #[test]
@@ -504,11 +507,15 @@ fn ssr_blend_configured_fitted_capture_requires_mesh_alpha() {
         },
         &mut shadow,
     );
-    let error = result.expect_err("configured fitted capture accepted an undeclared alpha capability");
+    let error =
+        result.expect_err("configured fitted capture accepted an undeclared alpha capability");
     let crate::shadows::ShadowError::Schedule(error) = error else {
         panic!("{error:?}");
     };
-    assert_eq!(error, worldrunner_render_post::FrameError::MeshAlphaNotConfigured);
+    assert_eq!(
+        error,
+        worldrunner_render_post::FrameError::MeshAlphaNotConfigured
+    );
 }
 
 #[test]
@@ -530,30 +537,53 @@ fn configured_mesh_alpha_is_charged_before_any_scene() {
 #[test]
 fn ssr_blend_pending_frame_excludes_disabling_mesh_alpha_until_submit() {
     use crate::compositor::ConfiguredFrameRenderer;
-    use worldrunner_render_gpu::{configuration::{AllocationBudget, ConfigurationError}, submission::SubmitError};
+    use worldrunner_render_gpu::{
+        configuration::{AllocationBudget, ConfigurationError},
+        submission::SubmitError,
+    };
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let (opaque_renderer, _) = at_opaque_budget(&context);
     let mut settings = opaque_renderer.configuration().clone();
     settings.mesh_alpha = true;
-    let mut frame = ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(u64::MAX / 2)).unwrap();
+    let mut frame =
+        ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(u64::MAX / 2))
+            .unwrap();
     let [color, depth] = configured_attachments(&frame);
     let scene = ssr_scene(&[opaque(BLUE, 0), blend(RED, 1_000, SceneBlendKind::Straight)]);
-    let pipelines = ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let mut encoder = context.submission().begin(context.device()).unwrap();
-    frame.encoding().encode_scene(
-        context.device(), &mut encoder, PrefixScene { gpu: &mut gpu, pipelines: &pipelines },
-        ColorDepth { color: &color, depth: &depth },
-        FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
-    ).unwrap();
+    frame
+        .encoding()
+        .encode_scene(
+            context.device(),
+            &mut encoder,
+            PrefixScene {
+                gpu: &mut gpu,
+                pipelines: &pipelines,
+            },
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            FrameUniform::new(&view(overhead_pose(), TARGET), scene.effects()).unwrap(),
+        )
+        .unwrap();
     let pending = encoder.finish();
     settings.mesh_alpha = false;
-    assert!(matches!(frame.reconfigure(&context, settings.clone()), Err(ConfigurationError::Submission(SubmitError::Busy))));
+    assert!(matches!(
+        frame.reconfigure(&context, settings.clone()),
+        Err(ConfigurationError::Submission(SubmitError::Busy))
+    ));
     assert!(frame.configuration().mesh_alpha);
     pending.submit().unwrap();
     frame.reconfigure(&context, settings).unwrap();
-    context.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
     assert!(!frame.configuration().mesh_alpha);
 }
 
@@ -565,7 +595,9 @@ fn ssr_blend_rejected_settings_leave_the_live_renderer_usable() {
     let context = context();
     let (opaque_renderer, bytes) = at_opaque_budget(&context);
     let mut settings = opaque_renderer.configuration().clone();
-    let mut renderer = ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(2 * bytes)).unwrap();
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(2 * bytes))
+            .unwrap();
     let before = renderer.generation();
     settings.mesh_alpha = true;
     let required = 2 * bytes + u64::from(TARGET).pow(2) * 4 * 3;

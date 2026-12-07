@@ -338,7 +338,8 @@ fn derive<'s>(
         SnapshotState {
             banks: snapshots,
             overlay_depth: environment.overlay_depth,
-            before_alpha: environment.ssr.is_some() && super::base::has_stock_mesh_alpha(authored.passes),
+            before_alpha: environment.ssr.is_some()
+                && super::base::has_stock_mesh_alpha(authored.passes),
         },
         SnapshotFrame {
             config: environment.config,

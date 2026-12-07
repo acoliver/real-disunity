@@ -20,7 +20,7 @@ The allocation closure creates private replacement objects. It must not publish 
 
 Stock effect implementations retain three physical slots. `frame_slots` restricts the active subset and does not reduce the physical inventory. Timing capability selection is fixed at device setup. Exposure carry and slot history remain retained across replacement, including temporary disabling of the HDR output. Exposure reset stays explicit. Unread timing storage is also retained.
 
-The stock wrapper exposes explicit frame operations and a restricted `FrameEncoding` handle for stock scene composition. It does not dereference to the low-level renderer or expose resize, timing setup, registration or arbitrary borrowed features. Reconfiguration rejects a foreign device with `ConfigurationError::ForeignDevice` before validation or construction. Existing low-level renderer APIs remain separately available for unbudgeted use.
+The stock wrapper exposes explicit frame operations and a restricted `FrameEncoding` handle for stock scene composition. It does not dereference to the low-level renderer or expose resize, timing setup, registration or arbitrary borrowed features. Reconfiguration rejects a foreign device with `ConfigurationError::ForeignDevice` before validation or construction. The raw `FrameRenderer` remains unbudgeted, including its pre-alpha depth snapshot.
 
 Custom compositions can use `Configuration<T>` with a builder that includes their feature objects and allocation inventory.
 
@@ -64,6 +64,10 @@ allocator constructs new targets before publishing and retiring the old ones.
 Surface configuration remains a separate native operation requiring idle
 submission exclusion.
 
-With screen-space reflections active, the first placement that uses stock mesh alpha reserves one pre-alpha reflection depth texture per frame slot before the placement is published.
-The existing allocation budget error leaves the resident scene unchanged.
-An unused blended material does not reserve these textures, and removing the last placement releases the reservation after outstanding submissions settle.
+`RendererConfiguration::mesh_alpha` defaults to `false`.
+Set it for scenes that place stock blended meshes, including meshes with blended LOD material slots.
+With screen-space reflections enabled, the flag reserves and allocates one single-sample `R32Float` pre-alpha depth texture per physical snapshot bank: three textures at the internal render extent, for 12 bytes per pixel.
+The normal configuration budget covers the allocation on startup and replacement, even before any blended placement is resident.
+With reflections disabled, the capability adds no storage.
+A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
+The retained host reads the capability from `SceneEffects::with_mesh_alpha`; changing it takes the settings rebuild path.

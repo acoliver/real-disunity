@@ -134,13 +134,20 @@ pub(crate) fn validate_mesh_alpha(
     }
     let uses_blend = |object: SceneObject| {
         let blends = |material: worldrunner_render_plan::MaterialHandle| {
-            matches!(scene.resources().materials()[material.raw() as usize].alpha_mode(), SceneAlphaMode::Blend(_))
+            matches!(
+                scene.resources().materials()[material.raw() as usize].alpha_mode(),
+                SceneAlphaMode::Blend(_)
+            )
         };
-        scene.geometry().meshes()[object.mesh().raw() as usize].lods().iter().any(|lod| {
-            lod.material_slots().map_or_else(|| blends(object.material()), |slots| {
-                slots.iter().any(|slot| blends(slot.material()))
+        scene.geometry().meshes()[object.mesh().raw() as usize]
+            .lods()
+            .iter()
+            .any(|lod| {
+                lod.material_slots().map_or_else(
+                    || blends(object.material()),
+                    |slots| slots.iter().any(|slot| blends(slot.material())),
+                )
             })
-        })
     };
     if objects.into_iter().any(uses_blend) {
         return Err(FrameError::MeshAlphaNotConfigured);

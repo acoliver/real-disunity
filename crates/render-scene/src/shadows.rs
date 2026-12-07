@@ -386,7 +386,9 @@ impl ShadowedScene {
     }
 
     fn install_effects(&mut self, effects: &SceneEffects) {
-        self.gpu.set_ssr_settings(effects.ssr().copied()).expect("validated reflection settings");
+        self.gpu
+            .set_ssr_settings(effects.ssr().copied())
+            .expect("validated reflection settings");
         if self.effects.shadows() != effects.shadows() {
             self.invalidate_shadows();
         }

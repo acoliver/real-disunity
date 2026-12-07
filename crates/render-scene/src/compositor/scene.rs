@@ -180,7 +180,10 @@ pub(crate) fn declare_velocity(
 }
 
 impl FrameRenderer {
-    pub(crate) fn validate_scene_mesh_alpha(&self, gpu: &crate::draw::SceneGpu) -> Result<(), FrameError> {
+    pub(crate) fn validate_scene_mesh_alpha(
+        &self,
+        gpu: &crate::draw::SceneGpu,
+    ) -> Result<(), FrameError> {
         if self.configured_mesh_alpha == Some(false) && gpu.uses_stock_mesh_alpha() {
             return Err(FrameError::MeshAlphaNotConfigured);
         }

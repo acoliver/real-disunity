@@ -332,31 +332,59 @@ fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
     let resources = SceneResources::new(
         scene.resources().textures().to_vec(),
         vec![scene.resources().materials()[1].clone()],
-    ).unwrap();
+    )
+    .unwrap();
     let mut fixture = Budgeted::with_source(scene.clone(), 16 * 1024 * 1024);
     let (existing, _) = fixture.host.objects().next().unwrap();
     let ready = fixture.host.ready_generation();
     let bytes = fixture.reserved();
     let edits = [
         RetainedUpdate::Add { id, object },
-        RetainedUpdate::Replace { id: existing, object },
+        RetainedUpdate::Replace {
+            id: existing,
+            object,
+        },
         RetainedUpdate::Objects(vec![crate::SceneObjectEdit::Add { id, object }]),
-        RetainedUpdate::ReplaceMesh { handle, mesh: mesh.clone() },
-        RetainedUpdate::Resources { resources: scene.resources().clone(), meshes: vec![mesh] },
-        RetainedUpdate::Resources { resources, meshes: scene.geometry().meshes().to_vec() },
+        RetainedUpdate::ReplaceMesh {
+            handle,
+            mesh: mesh.clone(),
+        },
+        RetainedUpdate::Resources {
+            resources: scene.resources().clone(),
+            meshes: vec![mesh],
+        },
+        RetainedUpdate::Resources {
+            resources,
+            meshes: scene.geometry().meshes().to_vec(),
+        },
     ];
     for edit in edits {
-        assert!(matches!(fixture.host.apply(edit), Err(ViewerError::Schedule(MeshAlphaNotConfigured))));
+        assert!(matches!(
+            fixture.host.apply(edit),
+            Err(ViewerError::Schedule(MeshAlphaNotConfigured))
+        ));
         assert_eq!(fixture.host.object(id), None);
-        assert_eq!(fixture.host.scene().geometry().meshes(), scene.geometry().meshes());
-        assert_eq!(fixture.host.scene().resources().materials(), scene.resources().materials());
+        assert_eq!(
+            fixture.host.scene().geometry().meshes(),
+            scene.geometry().meshes()
+        );
+        assert_eq!(
+            fixture.host.scene().resources().materials(),
+            scene.resources().materials()
+        );
         assert_eq!(fixture.host.accepted_generation(), ready);
         assert_eq!(fixture.host.ready_generation(), ready);
         assert_eq!(fixture.reserved(), bytes);
         assert!(!fixture.resident.scene_mut().uses_stock_mesh_alpha());
     }
-    let valid = SceneObject::new(SceneTransform::IDENTITY, handle, MaterialHandle::from_raw(0));
-    fixture.apply(RetainedUpdate::Add { id, object: valid }).unwrap();
+    let valid = SceneObject::new(
+        SceneTransform::IDENTITY,
+        handle,
+        MaterialHandle::from_raw(0),
+    );
+    fixture
+        .apply(RetainedUpdate::Add { id, object: valid })
+        .unwrap();
     assert_eq!(fixture.host.ready_generation(), ready + 1);
     assert_eq!(fixture.host.object(id), Some(valid));
 }
@@ -365,7 +393,59 @@ fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
 fn unconfigured_blend_is_a_typed_load_error() {
     use worldrunner_render_post::FrameError::MeshAlphaNotConfigured;
     let scene = reflection_source_with_unused_blend();
-    let object = SceneObject::new(SceneTransform::IDENTITY, MeshHandle::from_raw(0), MaterialHandle::from_raw(1));
-    let scene = scene.with_objects_and_effects(vec![object], scene.effects().cloned()).unwrap();
-    assert!(matches!(RetainedHost::new(scene, crate::tests::options()), Err(ViewerError::Schedule(MeshAlphaNotConfigured))));
+    let object = SceneObject::new(
+        SceneTransform::IDENTITY,
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(1),
+    );
+    let scene = scene
+        .with_objects_and_effects(vec![object], scene.effects().cloned())
+        .unwrap();
+    assert!(matches!(
+        RetainedHost::new(scene, crate::tests::options()),
+        Err(ViewerError::Schedule(MeshAlphaNotConfigured))
+    ));
+}
+
+#[test]
+fn alpha_settings_use_the_configuration_budget_before_publication() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = reflection_source_with_unused_blend();
+    let probe = Budgeted::with_source(scene.clone(), 0);
+    let limits = probe.context.device().limits();
+    let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
+    let resident = candidate.resident_allocations().validate(&limits).unwrap();
+    let transient =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
+            .unwrap()
+            .validate(&limits)
+            .unwrap();
+    let headroom = probe.baseline + resident + transient;
+    drop(probe);
+    let mut fixture = Budgeted::with_source(scene.clone(), headroom);
+    let before = fixture.presentation.scheduler.generation();
+    let ready = fixture.host.ready_generation();
+    let next = scene.effects().unwrap().clone().with_mesh_alpha(true);
+    let budget = fixture.presentation.scheduler.budget().0;
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(next)))
+        .unwrap();
+    for _ in 0..2 {
+        let result = fixture.publish();
+        assert!(
+            matches!(result,
+            Err(ViewerError::Configuration(ConfigurationError::Budget { required: r, budget: b }))
+            if (r, b) == (budget + 64 * 64 * 4 * 3, budget)),
+            "{result:?}"
+        );
+        assert_eq!(fixture.presentation.scheduler.generation(), before);
+        assert!(!fixture.presentation.scheduler.configuration().mesh_alpha);
+        assert_eq!(fixture.host.ready_generation(), ready);
+        let Resident::Plain(plain) = &fixture.resident else {
+            panic!("plain scene")
+        };
+        assert_eq!(plain.effects.as_ref(), scene.effects());
+    }
 }

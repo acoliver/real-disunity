@@ -1,8 +1,8 @@
 //! Complete stock configuration replacement, including effect bindings and history.
 mod build;
 mod scene_install;
-use scene_install::{FrameContinuity, Replacement};
 pub use scene_install::{EnvironmentBindings, SceneFrameConfiguration};
+use scene_install::{FrameContinuity, Replacement};
 mod encoding;
 use build::{Carried, allocate};
 mod retained;

@@ -306,7 +306,9 @@ pub(super) fn configure_effects(
     }
     let bindings = super::environment::bindings(resident, &settings, Some(effects))?;
     let replace_scheduler = || -> Result<(), ViewerError> {
-        presentation.scheduler.reconfigure_with_environment(context, settings, bindings)?;
+        presentation
+            .scheduler
+            .reconfigure_with_environment(context, settings, bindings)?;
         Ok(())
     };
     match resident {
@@ -314,8 +316,14 @@ pub(super) fn configure_effects(
         Resident::Plain(plain) => {
             plain.gpu.validate_ssr_settings(effects.ssr())?;
             replace_scheduler()?;
-            plain.gpu.set_ssr_settings(effects.ssr().copied()).expect("validated reflection settings");
-            plain.gpu.set_post_settings(effects).expect("validated post settings");
+            plain
+                .gpu
+                .set_ssr_settings(effects.ssr().copied())
+                .expect("validated reflection settings");
+            plain
+                .gpu
+                .set_post_settings(effects)
+                .expect("validated post settings");
             plain.effects = Some(effects.clone());
         }
     }

@@ -45,5 +45,13 @@ pub(super) fn plan(
     if overlay_depth {
         reads.push(ResourceRef::new("post-water depth"));
     }
-    crate::water::planning::snapshot_feature(device, banks, frame, plan, &reads, water, before_alpha)
+    crate::water::planning::snapshot_feature(
+        device,
+        banks,
+        frame,
+        plan,
+        &reads,
+        water,
+        before_alpha,
+    )
 }

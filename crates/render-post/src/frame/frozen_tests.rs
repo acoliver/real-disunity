@@ -226,9 +226,27 @@ fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
     assert_eq!(alpha_order(&passes), error);
     let late = passes.pop().unwrap();
     passes.insert(7, late);
-    assert_eq!(alpha_order(&passes), error);
+    assert_eq!(alpha_order(&passes), Ok(()));
     passes[8].occurrence = 0;
     assert_eq!(alpha_order(&passes), Ok(()));
+}
+
+#[test]
+fn frozen_stock_alpha_disallows_late_storage_composition() {
+    let mut passes = alpha_plan();
+    let color = passes[6].color.as_ref().unwrap();
+    let trace = reflection_trace(color);
+    let write = crate::StorageWrite::new(color.resource, color.format, color.size);
+    let compose =
+        PassDeclaration::compute_pass(PassSlot::ScreenSpaceAfterTransparent, 0, vec![write]);
+    passes.insert(6, trace);
+    passes.push(compose);
+    assert_eq!(
+        alpha_order(&passes),
+        Err(FrameError::UnsupportedEffect(
+            "late reflection resolve with stock mesh alpha"
+        ))
+    );
 }
 
 #[test]

@@ -131,7 +131,7 @@ fn validate_stock_alpha(
             })
         } else if index < alpha && pass.slot == PassSlot::AfterWaterDepth {
             Some(&passes[alpha])
-        } else if is_late_reflection_resolve(pass, passes, features) {
+        } else if index > alpha && is_late_reflection_resolve(pass, passes, features) {
             return Err(FrameError::UnsupportedEffect(
                 "late reflection resolve with stock mesh alpha",
             ));
@@ -179,10 +179,9 @@ fn is_late_reflection_resolve(
         .and_then(|opaque| opaque.color.as_ref())
         .map(|color| color.resource);
     scene_color.is_some_and(|scene_color| {
-        pass.color
+        pass.written()
             .iter()
-            .chain(&pass.additional_colors)
-            .any(|color| color.resource == scene_color && !color.read_only)
+            .any(|(resource, _)| *resource == scene_color)
     }) && features
         .iter()
         .flat_map(|feature| &feature.passes)

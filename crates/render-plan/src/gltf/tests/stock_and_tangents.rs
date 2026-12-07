@@ -175,6 +175,16 @@ fn stock_conversion_names_conflicting_slot_and_keeps_raw_bindings() {
         let err = asset.validate_stock(p).unwrap_err();
         assert_eq!(err.material.as_deref(), Some("Conflict"));
         assert_eq!(err.slot, "normalTexture");
+        let err: StockConversionError = p
+            .clone()
+            .into_stock_with_losses(m, asset.white_texture)
+            .unwrap_err();
+        assert_eq!(err.material.as_deref(), Some("Conflict"));
+        assert_eq!(err.slot, "normalTexture");
+        assert_eq!(
+            err.reason,
+            "UV set or transform differs from baseColorTexture"
+        );
     }
 }
 
@@ -285,6 +295,18 @@ fn authored_and_generated_stock_frames_match_under_rotated_mirrors() {
         "KHR_texture_transform":{"rotation":0.7,"scale":[-2.0,3.0]}}}}));
     let authored = with_tangents(&generated, [1., 0., 0., 1.]);
     assert_regenerated_stock_frames(&authored, &generated, [StockLoss::RegeneratedTangents]);
+    // The quad is a unit XY chart. Invert R * diag(-2, 3) on mapped +U,
+    // then normalize the result; the determinant is negative.
+    let (sin, cos) = 0.7_f64.sin_cos();
+    let (x, y) = (-cos / 2.0, -sin / 3.0);
+    let norm = x.hypot(y);
+    let expected = [x / norm, y / norm].map(|v| (v * 1_000_000.0).round() as i64);
+    for actual in generated_frames(&generated) {
+        let [x, y, z, w] = actual.unwrap();
+        assert!((x - expected[0]).abs() <= 1);
+        assert!((y - expected[1]).abs() <= 1);
+        assert_eq!((z, w), (0, -1_000_000));
+    }
 }
 
 #[test]
@@ -362,6 +384,7 @@ fn lossy_conversion_reports_dropped_extensions_after_taking_asset_parts() {
     assert_eq!(asset.required_extensions(), ["KHR_materials_ior"]);
     assert!(asset.stock_primitive(0, 1).is_ok());
     let mut parts = asset.into_parts();
+    assert_eq!(parts.required_extensions(), ["KHR_materials_ior"]);
     let prim = parts.meshes[0].primitives.remove(0);
     let (_, _, dropped) = prim
         .into_stock_lossy(&parts.materials[0], parts.white_texture)
@@ -628,4 +651,53 @@ fn authored_frame_validation_uses_quantized_vertex_directions() {
             );
         }
     }
+}
+
+#[test]
+fn v_only_and_two_axis_mirrors_keep_authored_tangents() {
+    for (scale, expected) in [
+        ([2.0, -3.0], [0, 1_000_000, 0, -1_000_000]),
+        ([-2.0, -3.0], [0, -1_000_000, 0, 1_000_000]),
+    ] {
+        let mirror = textured(&json!({"normalTexture":{"index":0,"extensions":{
+            "KHR_texture_transform":{"scale":scale}}}}));
+        let authored = with_tangents(&mirror, [0., 1., 0., 1.]);
+        assert_eq!(stock_tangents(&authored), [Some(expected); 4]);
+    }
+}
+
+#[test]
+fn regenerated_tangent_budget_failure_keeps_the_loader_error() {
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"rotation":0.7}}}}));
+    let source = edit_glb(&source, |_, bin| {
+        // Fold the second UV triangle onto the first.
+        bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+    });
+    let source = with_tangents(&source, [1., 0., 0., 1.]);
+    let asset = load_glb(
+        &source,
+        GltfOptions {
+            limits: GltfLimits {
+                max_vertices: 4,
+                ..GltfLimits::default()
+            },
+            ..GltfOptions::default()
+        },
+    )
+    .unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let error = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap_err();
+    assert_eq!(error.slot, "normalTexture");
+    let source = std::error::Error::source(&error).and_then(|e| e.downcast_ref::<GltfError>());
+    assert!(matches!(
+        source,
+        Some(GltfError::Limit {
+            resource: "vertices",
+            limit: 4
+        })
+    ));
 }

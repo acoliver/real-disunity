@@ -24,7 +24,7 @@ impl Counts {
         };
         for primitive in asset.meshes().iter().flat_map(|m| &m.primitives) {
             counts.primitives += 1;
-            counts.vertices += primitive.positions.len();
+            counts.vertices += primitive.positions().len();
             counts.collapsed += primitive.collapsed_after_rounding();
             counts.reversed += primitive.reversed_after_rounding();
         }

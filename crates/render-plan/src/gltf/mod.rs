@@ -78,11 +78,12 @@ pub enum GltfError {
         triangle: usize,
     },
     #[error(
-        "glTF mesh {mesh} primitive {primitive} generated an invalid quantized tangent frame (triangle: {triangle:?})"
+        "glTF mesh {mesh} primitive {primitive} generated an invalid quantized tangent frame at vertex {vertex} (triangle: {triangle:?})"
     )]
     InvalidTangentFrame {
         mesh: usize,
         primitive: usize,
+        vertex: usize,
         triangle: Option<usize>,
     },
     #[error("glTF data cannot be represented in the scene: {0}")]
@@ -198,13 +199,13 @@ pub struct GltfMesh {
 #[derive(Clone, Debug)]
 pub struct GltfPrimitive {
     /// Scene vertices always store whole millimetres, in the selected axis basis.
-    pub mesh: SceneMesh,
+    mesh: SceneMesh,
     /// Full-precision positions in the selected coordinate space.
-    pub positions: Box<[[f32; 3]]>,
-    pub uv0: Option<Box<[[f32; 2]]>>,
-    pub uv1: Option<Box<[[f32; 2]]>>,
+    positions: Box<[[f32; 3]]>,
+    uv0: Option<Box<[[f32; 2]]>>,
+    uv1: Option<Box<[[f32; 2]]>>,
     extra_uvs: BTreeMap<u32, Box<[[f32; 2]]>>,
-    pub colors: Option<Box<[[f32; 4]]>>,
+    colors: Option<Box<[[f32; 4]]>>,
     pub material: Option<usize>,
     /// Minimum and maximum positions in the selected coordinate space.
     pub bounds: ([f32; 3], [f32; 3]),
@@ -459,6 +460,36 @@ fn select_uv<'a, T: AsRef<[[f32; 2]]>>(
 }
 
 impl GltfPrimitive {
+    /// Scene mesh with whole-millimetre positions in the selected axis basis.
+    pub const fn mesh(&self) -> &SceneMesh {
+        &self.mesh
+    }
+
+    /// Moves out the scene mesh without applying stock material conversion.
+    pub fn into_mesh(self) -> SceneMesh {
+        self.mesh
+    }
+
+    /// Full-precision positions in the selected coordinate space.
+    pub fn positions(&self) -> &[[f32; 3]] {
+        &self.positions
+    }
+
+    /// Full-precision `TEXCOORD_0` values, if present.
+    pub fn uv0(&self) -> Option<&[[f32; 2]]> {
+        self.uv_set(0)
+    }
+
+    /// Full-precision `TEXCOORD_1` values, if present.
+    pub fn uv1(&self) -> Option<&[[f32; 2]]> {
+        self.uv_set(1)
+    }
+
+    /// Full-precision `COLOR_0` values, if present.
+    pub fn colors(&self) -> Option<&[[f32; 4]]> {
+        self.colors.as_deref()
+    }
+
     /// Full-precision source UVs. Sets above one are retained if a material references them.
     pub fn uv_set(&self, set: u32) -> Option<&[[f32; 2]]> {
         select_uv(set, self.uv0.as_ref(), self.uv1.as_ref(), &self.extra_uvs)

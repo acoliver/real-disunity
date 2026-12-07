@@ -9,8 +9,8 @@ use crate::{
 };
 
 use super::{
-    GltfAlphaMode, GltfAsset, GltfAssetParts, GltfMaterial, GltfPrimitive, GltfTextureBinding,
-    GltfTextureTransform, StockLoss,
+    GltfAlphaMode, GltfAsset, GltfAssetParts, GltfError, GltfMaterial, GltfPrimitive,
+    GltfTextureBinding, GltfTextureTransform, StockLoss,
     geometry::quantize,
     select_uv,
     stock_frames::{FramePlan, Regenerated},
@@ -24,6 +24,8 @@ pub struct StockConversionError {
     pub material_index: Option<usize>,
     pub slot: &'static str,
     pub reason: String,
+    #[source]
+    source: Option<Box<GltfError>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +185,7 @@ fn missing_primitive(mesh: usize, primitive: usize) -> StockConversionError {
         material_index: None,
         slot: "primitive",
         reason: format!("mesh {mesh} has no primitive {primitive}"),
+        source: None,
     }
 }
 
@@ -195,6 +198,7 @@ fn resolve_material(
         material_index: index,
         slot: "material",
         reason: "primitive material is not in this asset".to_owned(),
+        source: None,
     })?;
     Ok(Conversion { index, raw })
 }
@@ -333,6 +337,17 @@ impl Conversion<'_> {
             material_index: self.index,
             slot,
             reason: reason.to_string(),
+            source: None,
+        }
+    }
+
+    fn frame_error(&self, slot: &'static str, source: GltfError) -> StockConversionError {
+        StockConversionError {
+            material: self.raw.name.clone(),
+            material_index: self.index,
+            slot,
+            reason: source.to_string(),
+            source: Some(Box::new(source)),
         }
     }
 
@@ -385,7 +400,7 @@ impl Conversion<'_> {
         slot: &'static str,
         mapping: Mapping,
     ) -> Result<Regenerated, StockConversionError> {
-        Regenerated::new(primitive, uv, mapping).map_err(|e| self.error(slot, &e))
+        Regenerated::new(primitive, uv, mapping).map_err(|e| self.frame_error(slot, e))
     }
 
     fn bake(
@@ -403,7 +418,9 @@ impl Conversion<'_> {
                 vertex.tangent_micro = tangent;
             }
             if let Some(regenerated) = regenerated {
-                mesh = regenerated.apply(&mesh).map_err(|e| self.error(slot, &e))?;
+                mesh = regenerated
+                    .apply(&mesh)
+                    .map_err(|e| self.frame_error(slot, e))?;
             }
         }
         Ok((mesh, prep.material))

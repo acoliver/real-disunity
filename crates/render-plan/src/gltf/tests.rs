@@ -106,11 +106,11 @@ fn indexed_quad_preserves_normalized_attributes_and_parent_placement() {
         assert_eq!(lod.vertices()[2].texcoord_micro, [1_000_000, 1_000_000]);
         assert_eq!(lod.vertices()[2].normal_micro, [0, 0, 1_000_000]);
         assert_eq!(
-            primitive.uv1.as_deref().unwrap()[1].map(f32::to_bits),
+            primitive.uv1().unwrap()[1].map(f32::to_bits),
             [0.0, 1.0].map(f32::to_bits)
         );
         assert_eq!(
-            primitive.colors.as_deref().unwrap()[0].map(f32::to_bits),
+            primitive.colors().unwrap()[0].map(f32::to_bits),
             [1.0, 128.0 / 255.0, 0.0, 1.0].map(f32::to_bits)
         );
     }
@@ -219,7 +219,11 @@ fn rejects_node_cycles_and_multiple_parents() {
 #[test]
 fn generates_tangents_for_the_normal_texture_uv_set() {
     let extra = serde_json::json!({"materials":[{"normalTexture":{"index":0,"texCoord":1}}],"textures":[{"source":0}],"images":[{"mimeType":"image/png","bufferView":6}]});
-    let asset = load_glb(&quad(5123, extra, &png_fixture()), GltfOptions::default()).unwrap();
+    let asset = load_glb(
+        &quad(5123, extra, &png_fixture_with_alpha([0, 64, 128, 255])),
+        GltfOptions::default(),
+    )
+    .unwrap();
     let vertices = asset.meshes()[0].primitives[0].mesh.lods()[0].vertices();
     assert!(
         vertices
@@ -229,15 +233,17 @@ fn generates_tangents_for_the_normal_texture_uv_set() {
 }
 
 fn png_fixture() -> Vec<u8> {
+    png_fixture_with_alpha([255; 4])
+}
+
+fn png_fixture_with_alpha([a, b, c, d]: [u8; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
     encoder.set_color(png::ColorType::Rgba);
     encoder
         .write_header()
         .unwrap()
-        .write_image_data(&[
-            0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
-        ])
+        .write_image_data(&[0, 0, 0, a, 255, 255, 255, b, 0, 0, 0, c, 255, 255, 255, d])
         .unwrap();
     bytes
 }
@@ -257,7 +263,11 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
             {"alphaMode":"BLEND"}, {}
         ]
     });
-    let asset = load_glb(&quad(5123, extra, &png_fixture()), GltfOptions::default()).unwrap();
+    let asset = load_glb(
+        &quad(5123, extra, &png_fixture_with_alpha([0, 64, 128, 255])),
+        GltfOptions::default(),
+    )
+    .unwrap();
     let (_, primitive, mat) = asset.instances().next().unwrap();
     assert_eq!(primitive.material, Some(0));
     assert_eq!(mat.name.as_deref(), Some("Example"));
@@ -290,6 +300,12 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
         .into_stock(&asset.materials()[1], asset.white_texture)
         .unwrap_err();
     assert_eq!(blend.slot, "alphaMode");
+    let blend: StockConversionError = primitive
+        .clone()
+        .into_stock_with_losses(&asset.materials()[1], asset.white_texture)
+        .unwrap_err();
+    assert_eq!(blend.slot, "alphaMode");
+    assert_eq!(blend.reason, "blend has no stock material");
     assert_eq!(scene.roughness_micro(), 250_000);
     assert_eq!(scene.metalness_micro(), 500_000);
     assert_eq!(scene.normal_scale_micro(), 750_000);
@@ -331,7 +347,7 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
             (*width, *height, *mips, *color_space),
             (2, 2, 2, expected_space)
         );
-        assert_eq!(&bytes[16..], [mip_color, mip_color, mip_color, 255]);
+        assert_eq!(&bytes[16..], [mip_color, mip_color, mip_color, 112]);
     }
 }
 

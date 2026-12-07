@@ -129,7 +129,9 @@ fn millimetre_rounding_agrees_between_coordinate_spaces() {
             (1, 0),
             "{space:?}"
         );
-        let vertices = p.mesh.lods()[0].vertices();
+        let owned = p.clone().into_mesh();
+        let vertices = owned.lods()[0].vertices();
+        assert_eq!(vertices, p.mesh().lods()[0].vertices());
         for (v, position) in vertices.iter().zip(expected) {
             assert_eq!(v.position_millimeters, position);
         }
@@ -165,7 +167,7 @@ fn flat_normals_ignore_tangent_payload_and_remap_all_streams() {
     });
     let asset = load_glb(&source, GltfOptions::default()).unwrap();
     let p = &asset.meshes()[0].primitives[0];
-    let lod = &p.mesh.lods()[0];
+    let lod = &p.mesh().lods()[0];
     let positions = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 1.]];
     let uv0 = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
     let uv1 = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]];
@@ -182,7 +184,7 @@ fn flat_normals_ignore_tangent_payload_and_remap_all_streams() {
         let (point, uv0, uv1): ([f32; 3], [f32; 2], [f32; 2]) =
             (positions[source], uv0[source], uv1[source]);
         assert_eq!(
-            p.positions[corner].map(f32::to_bits),
+            p.positions()[corner].map(f32::to_bits),
             point.map(f32::to_bits)
         );
         assert_eq!(
@@ -200,7 +202,7 @@ fn flat_normals_ignore_tangent_payload_and_remap_all_streams() {
             );
         }
         assert_eq!(
-            p.colors.as_ref().unwrap()[corner].map(f32::to_bits),
+            p.colors().unwrap()[corner].map(f32::to_bits),
             colors[source].map(|v| (f32::from(v) / 255.0).to_bits())
         );
     }

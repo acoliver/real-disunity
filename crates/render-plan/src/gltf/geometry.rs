@@ -195,6 +195,9 @@ fn read_streams(
         .ok_or(GltfError::Missing("POSITION"))?;
     let vertices = &budget.vertices;
     let positions = vertices.collect(count, positions.map(Vec3::from_array))?;
+    if positions.iter().any(|v| !v.is_finite()) {
+        return Err(GltfError::invalid("nonfinite vertex data"));
+    }
     let indices = read_indices(primitive, blob, count, &budget.indices)?;
     let read_uv = |set| {
         reader
@@ -333,15 +336,14 @@ fn read_indices(
 
 impl Streams {
     fn validate_floats(&self) -> Result<(), GltfError> {
-        if self.positions.iter().any(|v| !v.is_finite())
-            || self
-                .uv0
-                .iter()
-                .chain(&self.uv1)
-                .chain(self.extra_uvs.values())
-                .flatten()
-                .flatten()
-                .any(|v| !v.is_finite())
+        if self
+            .uv0
+            .iter()
+            .chain(&self.uv1)
+            .chain(self.extra_uvs.values())
+            .flatten()
+            .flatten()
+            .any(|v| !v.is_finite())
             || self
                 .colors
                 .iter()

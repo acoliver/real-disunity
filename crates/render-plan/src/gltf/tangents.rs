@@ -261,7 +261,14 @@ pub(super) fn generate(
                 // to keep; its frame comes from any orthonormal vector.
                 None => (Frame::at(normal, DVec3::ZERO, DVec3::ZERO), None),
             };
-            validated(frame, normals.packed(source, space), triangle, scope, space)
+            validated(
+                frame,
+                normals.packed(source, space),
+                triangle,
+                source,
+                scope,
+                space,
+            )
         }),
     )?;
     Ok(Tangents {
@@ -276,12 +283,14 @@ fn validated(
     frame: Frame,
     normal: Result<[i64; 3], GltfError>,
     triangle: Option<usize>,
+    vertex: usize,
     scope: super::FrameScope,
     space: GltfSpace,
 ) -> Result<[i64; 4], GltfError> {
     let error = || GltfError::InvalidTangentFrame {
         mesh: scope.mesh,
         primitive: scope.primitive,
+        vertex,
         triangle,
     };
     let tangent = quantize(

@@ -327,6 +327,26 @@ mod tests {
     }
 
     #[test]
+    fn viewer_places_a_mirrored_rotated_nonuniform_node() {
+        let bytes = edit_fixture(|doc| {
+            let lane = std::f64::consts::FRAC_1_SQRT_2;
+            doc["nodes"][2]["rotation"] = serde_json::json!([0, 0, lane, lane]);
+            doc["nodes"][2]["scale"] = serde_json::json!([-2, 3, 4]);
+        });
+        let asset = worldrunner::gltf::load_glb(&bytes, engine_options()).unwrap();
+        let (scene, _) = prepare(asset.into_parts()).unwrap();
+        assert_eq!(scene.geometry().objects().len(), 1);
+        let transform = scene.geometry().objects()[0].transform();
+        assert_eq!(transform.position_millimeters, [2_000, 0, 0]);
+        // Authored X maps to -2Y and Y maps to -3X after the rotation.
+        // The engine represents those axes as X and Z, with -Y for authored Z.
+        assert_eq!(
+            transform.basis_millionths,
+            [[0, 0, -2_000_000], [0, 4_000_000, 0], [-3_000_000, 0, 0]]
+        );
+    }
+
+    #[test]
     fn viewer_falls_back_to_first_scene_then_to_every_node() {
         // No `scene` key: the first scene's descendants are placed.
         let bytes = edit_scene_fixture(false);
@@ -358,14 +378,20 @@ mod tests {
     }
 
     fn edit_scene_fixture(remove_scenes: bool) -> Vec<u8> {
+        edit_fixture(|doc| {
+            let doc = doc.as_object_mut().unwrap();
+            doc.remove("scene");
+            if remove_scenes {
+                doc.remove("scenes");
+            }
+        })
+    }
+
+    fn edit_fixture(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         let bytes = include_bytes!("gltf-viewer/default-scene.glb");
         let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         let mut doc: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
-        let doc = doc.as_object_mut().unwrap();
-        doc.remove("scene");
-        if remove_scenes {
-            doc.remove("scenes");
-        }
+        edit(&mut doc);
         let mut json = serde_json::to_vec(&doc).unwrap();
         let chunks = &bytes[20 + json_len..];
         let json_len = (json.len() + 3) & !3;

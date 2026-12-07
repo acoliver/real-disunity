@@ -11,6 +11,20 @@ fn records(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
+pub(super) fn strip_extras(value: &mut Value) {
+    match value {
+        Value::Object(map) => map.retain(|key, value| {
+            if key == "extras" {
+                return false;
+            }
+            strip_extras(value);
+            true
+        }),
+        Value::Array(items) => items.iter_mut().for_each(strip_extras),
+        _ => {}
+    }
+}
+
 pub(super) fn strip_custom_attributes(doc: &mut Value) {
     let Some(meshes) = doc.get_mut("meshes").and_then(Value::as_array_mut) else {
         return;

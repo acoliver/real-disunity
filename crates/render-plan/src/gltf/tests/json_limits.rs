@@ -210,3 +210,17 @@ fn json_limit_options_accept_exact_ceilings() {
         );
     }
 }
+
+#[test]
+fn extras_of_any_json_type_are_ignored_at_every_record_depth() {
+    use serde_json::json;
+    for extra in [json!("x"), json!(7), json!(null), json!([1]), json!(true)] {
+        let bytes = super::hardening::edit_glb(&triangle_glb(), |doc, _| {
+            doc["extras"] = extra.clone();
+            doc["nodes"][0]["extras"] = extra.clone();
+            doc["meshes"][0]["primitives"][0]["extras"] = extra.clone();
+            doc["materials"] = json!([{ "extras": extra }]);
+        });
+        load_glb(&bytes, GltfOptions::default()).unwrap_or_else(|error| panic!("{extra}: {error}"));
+    }
+}

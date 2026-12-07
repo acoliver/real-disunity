@@ -251,6 +251,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     metadata::preflight(&json)?;
     metadata::strip_custom_attributes(&mut json);
     material_factors::preserve_cutoff_boundaries(&mut json);
+    metadata::strip_extras(&mut json);
     let root =
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
     extensions::validate_required(&root.extensions_required)?;

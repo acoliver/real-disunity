@@ -298,7 +298,7 @@ fn first_blend_reserves_reflection_depth_before_publishing_objects() {
                 None,
                 "refused placement leaked to host"
             );
-            assert_same_budget(fixture.apply(update), &error);
+            assert_same_budget(&fixture.apply(update), &error);
             let gpu = fixture.resident.scene_mut();
             assert_eq!(
                 gpu.instance_handles()
@@ -375,7 +375,7 @@ fn slotted_mesh_replacement_admits_blend_depth_before_upload() {
                 scene.geometry().meshes(),
                 "refused replacement leaked to host"
             );
-            assert_same_budget(fixture.apply(update), &error);
+            assert_same_budget(&fixture.apply(update), &error);
             assert_eq!(fixture.resident(), original);
             assert_eq!(fixture.reserved(), reserved);
             assert!(!fixture.resident.scene_mut().uses_stock_mesh_alpha());
@@ -394,14 +394,14 @@ fn slotted_mesh_replacement_admits_blend_depth_before_upload() {
     }
 }
 
-fn assert_same_budget(result: Result<(), ViewerError>, previous: &ViewerError) {
+fn assert_same_budget(result: &Result<(), ViewerError>, previous: &ViewerError) {
     use worldrunner_render_gpu::configuration::ConfigurationError::Budget;
     let ViewerError::Configuration(Budget { required, budget }) = previous else {
         panic!("expected budget refusal: {previous}");
     };
     assert!(
         matches!(result, Err(ViewerError::Configuration(Budget { required: r, budget: b }))
-        if (r, b) == (*required, *budget)),
+        if (r, b) == (required, budget)),
         "{result:?}"
     );
 }

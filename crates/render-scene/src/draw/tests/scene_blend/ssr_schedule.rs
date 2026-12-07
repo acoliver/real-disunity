@@ -474,7 +474,7 @@ fn ssr_blend_configured_encoding_requires_snapshot_budget() {
     );
     encoder.finish().cancel();
     let error = result.expect_err("configured encoding allocated an unreserved alpha depth");
-    assert_snapshot_budget(error);
+    assert_snapshot_budget(&error);
 }
 
 #[test]
@@ -507,13 +507,13 @@ fn ssr_blend_configured_fitted_capture_requires_snapshot_budget() {
     let crate::shadows::ShadowError::Schedule(error) = error else {
         panic!("{error:?}");
     };
-    assert_snapshot_budget(error);
+    assert_snapshot_budget(&error);
 }
 
-fn assert_snapshot_budget(error: worldrunner_render_post::FrameError) {
+fn assert_snapshot_budget(error: &worldrunner_render_post::FrameError) {
     use worldrunner_render_gpu::configuration::ConfigurationError;
     assert_eq!(
-        error,
+        *error,
         ConfigurationError::Budget {
             required: u64::from(TARGET) * u64::from(TARGET) * 4 * 3,
             budget: 0,

@@ -15,7 +15,6 @@ mod stock_losses;
 mod stock_material_contracts;
 mod tangent_weighting;
 
-
 fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
     let err = result.unwrap_err();
     assert!(

@@ -92,10 +92,12 @@ fn same_sign_corners_with_different_tangent_directions_split() {
     // degrees so the predicate cannot merge them.
     assert!(second[0] > 0 && second[1] < 0, "second U axis {second:?}");
     let angle = ((first[0] * second[0] + first[1] * second[1]) as f64
-        / ((first[0].pow(2) + first[1].pow(2)) as f64 * (second[0].pow(2) + second[1].pow(2)) as f64).sqrt())
-        .clamp(-1.0, 1.0)
-        .acos()
-        .to_degrees();
+        / ((first[0].pow(2) + first[1].pow(2)) as f64
+            * (second[0].pow(2) + second[1].pow(2)) as f64)
+            .sqrt())
+    .clamp(-1.0, 1.0)
+    .acos()
+    .to_degrees();
     assert!(angle > 5.0, "split angle {angle} degrees");
     // Every duplicated stream is checked at the split: positions, both UV
     // sets and colours agree between the two frames of the seam vertex.

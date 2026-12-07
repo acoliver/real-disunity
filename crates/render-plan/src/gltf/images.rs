@@ -188,7 +188,10 @@ mod decoder_panic_tests {
     fn contain_decoder_panic_turns_a_decoder_panic_into_a_typed_error() {
         let error: Result<Result<(), jpeg_decoder::Error>, GltfError> =
             contain_decoder_panic(3, || panic!("simulated decoder panic"));
-        assert!(matches!(error, Err(GltfError::JpegDecoderPanic { index: 3 })));
+        assert!(matches!(
+            error,
+            Err(GltfError::JpegDecoderPanic { index: 3 })
+        ));
     }
 }
 

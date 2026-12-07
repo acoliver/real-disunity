@@ -1,9 +1,6 @@
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
-use super::{
-    GltfMaterial, GltfPrimitive, GltfSampler, GltfTextureBinding,
-    materials::millionths,
-};
+use super::{GltfMaterial, GltfPrimitive, GltfSampler, GltfTextureBinding, materials::millionths};
 
 /// A feature omitted or approximated by lossy stock conversion. The slot is a glTF field or semantic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -121,12 +118,10 @@ pub(super) fn core_losses<'a>(
     primitive: &GltfPrimitive,
     normal: Option<GltfTextureBinding>,
 ) -> impl Iterator<Item = StockLoss> + 'a {
-    let back_face =
-        (raw.double_sided && normal.is_some()).then_some(StockLoss::BackFaceTangents);
-    let generated = (!primitive.authored_tangents
-        && normal.is_some()
-        && primitive.generated_mapping.is_some())
-    .then_some(StockLoss::GeneratedTangents);
+    let back_face = (raw.double_sided && normal.is_some()).then_some(StockLoss::BackFaceTangents);
+    let generated =
+        (!primitive.authored_tangents && normal.is_some() && primitive.generated_mapping.is_some())
+            .then_some(StockLoss::GeneratedTangents);
     let colors = primitive.colors.as_ref().is_some_and(|colors| {
         colors
             .iter()
@@ -158,9 +153,12 @@ pub(super) fn core_losses<'a>(
     ]
     .into_iter()
     .flatten()
-    .chain(raw.stock_bindings_with(normal).filter_map(|(slot, binding)| {
-        (!stock_sampler(binding.sampler)).then_some(StockLoss::Sampler { slot })
-    }))
+    .chain(
+        raw.stock_bindings_with(normal)
+            .filter_map(|(slot, binding)| {
+                (!stock_sampler(binding.sampler)).then_some(StockLoss::Sampler { slot })
+            }),
+    )
     .chain(generated)
 }
 

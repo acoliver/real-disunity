@@ -13,7 +13,10 @@ fn node_reference_lists_longer_than_the_node_table_are_invalid() {
             GltfError::Invalid(reason) => reason,
             other => panic!("{json:?}: {other}"),
         };
-        assert!(message.contains("list exceeds the node table"), "{json:?}: {message}");
+        assert!(
+            message.contains("list exceeds the node table"),
+            "{json:?}: {message}"
+        );
     }
     let json = br#"{"scenes":[{"nodes":[0]}],"nodes":[{}]}"#;
     json_scan::scan(json, GltfLimits::default()).unwrap();

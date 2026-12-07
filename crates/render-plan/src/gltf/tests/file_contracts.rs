@@ -308,10 +308,26 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
     // unsupported feature rather than the image error.
     for (field, value, feature) in [
         ("skins", json!([{"joints":[0]}]), "skins"),
-        ("animations", json!([{"channels":[],"samplers":[]}]), "animations"),
-        ("extensionsUsed", json!(["KHR_draco_mesh_compression"]), "KHR_draco_mesh_compression"),
-        ("extensionsUsed", json!(["EXT_meshopt_compression"]), "EXT_meshopt_compression"),
-        ("extensionsUsed", json!(["KHR_texture_basisu"]), "KHR_texture_basisu"),
+        (
+            "animations",
+            json!([{"channels":[],"samplers":[]}]),
+            "animations",
+        ),
+        (
+            "extensionsUsed",
+            json!(["KHR_draco_mesh_compression"]),
+            "KHR_draco_mesh_compression",
+        ),
+        (
+            "extensionsUsed",
+            json!(["EXT_meshopt_compression"]),
+            "EXT_meshopt_compression",
+        ),
+        (
+            "extensionsUsed",
+            json!(["KHR_texture_basisu"]),
+            "KHR_texture_basisu",
+        ),
     ] {
         let bytes = edit_glb(&source, |doc, _| doc[field] = value.clone());
         assert_unsupported(load_glb(&bytes, GltfOptions::default()), feature);
@@ -323,9 +339,17 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
             "values": {"bufferView": 0}
         });
     });
-    assert_unsupported(load_glb(&sparse, GltfOptions::default()), "sparse accessors");
-    let webp = edit_glb(&source, |doc, _| doc["images"][0]["mimeType"] = json!("image/webp"));
-    assert_unsupported(load_glb(&webp, GltfOptions::default()), "image type image/webp");
+    assert_unsupported(
+        load_glb(&sparse, GltfOptions::default()),
+        "sparse accessors",
+    );
+    let webp = edit_glb(&source, |doc, _| {
+        doc["images"][0]["mimeType"] = json!("image/webp")
+    });
+    assert_unsupported(
+        load_glb(&webp, GltfOptions::default()),
+        "image type image/webp",
+    );
 }
 
 #[test]

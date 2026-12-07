@@ -154,9 +154,7 @@ impl FactorAdjustments {
             Some(_) => Some(binding),
             // Unclamped: the stock keeps the binding when the scale rounds
             // to a nonzero millionth. A scale that rounds to zero drops it.
-            None => {
-                (millionths(f64::from(raw.normal_scale)) != 0).then_some(binding)
-            }
+            None => (millionths(f64::from(raw.normal_scale)) != 0).then_some(binding),
         }
     }
 

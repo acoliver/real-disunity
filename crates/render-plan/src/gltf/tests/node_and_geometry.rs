@@ -271,10 +271,7 @@ fn drifted_trs_quaternion_yields_an_orthonormal_basis() {
     let y = local.y_axis.truncate();
     let z = local.z_axis.truncate();
     for axis in [x, y, z] {
-        assert!(
-            (axis.length() - 1.0).abs() < 1e-6,
-            "axis length {axis:?}"
-        );
+        assert!((axis.length() - 1.0).abs() < 1e-6, "axis length {axis:?}");
     }
     assert!(x.dot(y).abs() < 1e-6, "x dot y {x:?} {y:?}");
     assert!(x.dot(z).abs() < 1e-6, "x dot z {x:?} {z:?}");

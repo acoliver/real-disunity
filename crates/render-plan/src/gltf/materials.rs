@@ -254,11 +254,7 @@ impl GltfMaterial {
         &self,
         normal: Option<GltfTextureBinding>,
     ) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {
-        self.core_bindings(
-            normal,
-            self.active_occlusion(),
-            self.active_emissive(),
-        )
+        self.core_bindings(normal, self.active_occlusion(), self.active_emissive())
     }
 
     pub(super) fn bindings(&self) -> impl Iterator<Item = (&'static str, GltfTextureBinding)> {

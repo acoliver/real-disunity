@@ -38,8 +38,8 @@ pub use limits::{
     GltfLimits, MAX_JSON_BYTES, MAX_JSON_DEPTH, MAX_JSON_ITEMS,
 };
 pub use materials::{
-    GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
-    MagFilter, MinFilter, WrappingMode,
+    GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform, MagFilter,
+    MinFilter, WrappingMode,
 };
 
 use stock::Mapping;
@@ -258,26 +258,21 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let mut textures = images::Textures::new(&document, blob, options.limits);
     let materials = limits::Budget::new("materials", options.limits.max_materials).try_collect(
         document.materials().len(),
-        document
-            .materials()
-            .enumerate()
-            .map(|(index, material)| {
-                materials::load(
-                    &document,
-                    &material,
-                    precision.get(index).copied(),
-                    &mut textures,
-                )
-            }),
+        document.materials().enumerate().map(|(index, material)| {
+            materials::load(
+                &document,
+                &material,
+                precision.get(index).copied(),
+                &mut textures,
+            )
+        }),
     )?;
     let default_material = document
         .meshes()
         .flat_map(|mesh| mesh.primitives())
         .map(|primitive| primitive.material())
         .find(|material| material.index().is_none())
-        .map(|material| {
-            materials::load(&document, &material, None, &mut textures)
-        })
+        .map(|material| materials::load(&document, &material, None, &mut textures))
         .transpose()?;
     let mut budget = limits::GeometryBudget::new(options.limits);
     let meshes = limits::Budget::new("meshes", options.limits.max_meshes).try_collect(

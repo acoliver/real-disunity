@@ -268,7 +268,10 @@ fn normal_scale_below_one_billionth_is_rejected_strictly_and_reported_lossily() 
     let error = asset.stock_primitive(0, 0).unwrap_err();
     assert_eq!(error.slot, "normalTexture.scale");
     let (_, p, m) = asset.instances().next().unwrap();
-    let (_, stock, losses) = p.clone().into_stock_with_losses(m, asset.white_texture).unwrap();
+    let (_, stock, losses) = p
+        .clone()
+        .into_stock_with_losses(m, asset.white_texture)
+        .unwrap();
     assert!(losses.contains(&StockLoss::NormalScaleRoundsToZero));
     assert_eq!(stock.normal(), None);
 }
@@ -284,7 +287,10 @@ fn normal_scale_underflowing_f32_is_rejected_strictly_and_reported_lossily() {
     let error = asset.stock_primitive(0, 0).unwrap_err();
     assert_eq!(error.slot, "normalTexture.scale");
     let (_, p, m) = asset.instances().next().unwrap();
-    let (_, stock, losses) = p.clone().into_stock_with_losses(m, asset.white_texture).unwrap();
+    let (_, stock, losses) = p
+        .clone()
+        .into_stock_with_losses(m, asset.white_texture)
+        .unwrap();
     assert!(losses.contains(&StockLoss::NormalScaleRoundsToZero));
     assert_eq!(stock.normal(), None);
 }
@@ -299,7 +305,10 @@ fn zero_normal_scale_drops_the_map_without_a_rounding_loss() {
     .unwrap();
     asset.stock_primitive(0, 0).unwrap();
     let (_, p, m) = asset.instances().next().unwrap();
-    let (_, stock, losses) = p.clone().into_stock_with_losses(m, asset.white_texture).unwrap();
+    let (_, stock, losses) = p
+        .clone()
+        .into_stock_with_losses(m, asset.white_texture)
+        .unwrap();
     assert!(!losses.contains(&StockLoss::NormalScaleRoundsToZero));
     assert_eq!(stock.normal(), None);
 }

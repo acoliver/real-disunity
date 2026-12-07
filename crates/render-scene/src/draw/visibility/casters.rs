@@ -28,10 +28,12 @@ pub(in crate::draw) fn caster_placement(
         return None;
     }
     let mesh = &meshes[key.1];
-    let shape = if placement::drawn_materials(mesh, key.2).all(eligible) {
+    let shape = if caster_materials(mesh, key.2).all(eligible) {
         BatchShape::new(mesh, instances, key.2)
     } else {
-        let materials = caster_materials(mesh, key.2, eligible);
+        let mut materials: Vec<_> = caster_materials(mesh, key.2)
+            .filter(|&material| eligible(material))
+            .collect();
         if materials.is_empty() {
             return None;
         }
@@ -59,27 +61,15 @@ struct Root {
     bounds: Bounds,
 }
 
-fn caster_materials(
-    mesh: &MeshSelection,
-    base: usize,
-    eligible: &dyn Fn(usize) -> bool,
-) -> Vec<usize> {
-    let mut result = Vec::new();
-    for slots in &mesh.material_slots {
-        match slots {
-            None if eligible(base) => result.push(base),
-            Some(slots) => result.extend(
-                slots
-                    .iter()
-                    .map(|slot| slot.material().raw() as usize)
-                    .filter(|&m| eligible(m)),
-            ),
-            None => (),
-        }
-    }
-    result.sort_unstable();
-    result.dedup();
-    result
+fn caster_materials(mesh: &MeshSelection, base: usize) -> impl Iterator<Item = usize> {
+    mesh.material_slots.iter().flat_map(move |slots| {
+        slots.is_none().then_some(base).into_iter().chain(
+            slots
+                .iter()
+                .flatten()
+                .map(|slot| slot.material().raw() as usize),
+        )
+    })
 }
 
 /// Every batch's casters, borrowed once to fit any number of receivers, as the cascades of a
@@ -129,20 +119,27 @@ impl<'a> CasterScan<'a> {
                 .iter()
                 .filter_map(|(key, batch)| {
                     let mesh = &meshes[key.1];
-                    let materials = caster_materials(mesh, key.2, eligible);
-                    if materials.is_empty() {
-                        return None;
-                    }
-                    let mixed =
-                        placement::drawn_materials(mesh, key.2).any(|material| !eligible(material));
-                    Some(Casters {
-                        placements: batch.slots(),
-                        bounds: batch.bounds.borrow(),
-                        filtered: mixed.then(|| FilteredBounds {
+                    let filtered = if caster_materials(mesh, key.2).all(eligible) {
+                        None
+                    } else {
+                        let mut materials: Vec<_> = caster_materials(mesh, key.2)
+                            .filter(|&material| eligible(material))
+                            .collect();
+                        if materials.is_empty() {
+                            return None;
+                        }
+                        materials.sort_unstable();
+                        materials.dedup();
+                        Some(FilteredBounds {
                             mesh,
                             instances,
                             shape: BatchShape::with_materials(mesh, instances, materials),
-                        }),
+                        })
+                    };
+                    Some(Casters {
+                        placements: batch.slots(),
+                        bounds: batch.bounds.borrow(),
+                        filtered,
                     })
                 })
                 .collect();

@@ -62,6 +62,7 @@ impl World {
             self.spatial_touch(object);
         }
         for &object in &live {
+            self.note_managed_change(object, crate::managed_revisions::ReadKind::Flags);
             self.note_presentation_change(crate::presentation_revisions::ACTIVITY);
             self.note_presentation_event(
                 object,

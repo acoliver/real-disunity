@@ -7,11 +7,12 @@ public sealed partial class RectTransform : Transform
 {
     private PresentationCache<DisunityRect> _layout;
     private PresentationCache<DisunityRect> _extent;
+    private bool _extentUsesCamera;
 
     public RectTransform() { }
     private unsafe DisunityRect Read()
     {
-        var stamp = PresentationReadCache.Current(PresentationRevisionMask.RectTransform | PresentationRevisionMask.Hierarchy);
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Rect);
         if (_layout.TryRead(stamp, out var value, Handle)) return value;
         PresentationReadInstrumentation.Record(PresentationReadKind.Rect);
         DisunityHost.ThrowIfError(NativeBindings.disunity_rect_read(DisunityHost.WorldHandle, Handle, &value));
@@ -75,16 +76,18 @@ public sealed partial class RectTransform : Transform
             var objectHandle = gameObject.NativeHandle;
             var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
             var context = ((ulong)width << 32) | height;
-            // The native extent query also validates ancestor matrices and camera eligibility.
-            var stamp = PresentationReadCache.Current(PresentationRevisionMask.Hierarchy | PresentationRevisionMask.Activity
-                | PresentationRevisionMask.RectTransform | PresentationRevisionMask.Transform);
-            if (!_extent.TryRead(stamp, out var value, context))
+            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
+            if (!_extent.TryRead(ExtentStamp(stamp), out var value, context))
             {
                 PresentationReadInstrumentation.Record(PresentationReadKind.UiRect);
-                DisunityHost.ThrowIfError(NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, objectHandle, width, height, &value));
-                _extent.Store(stamp, value, context);
+                var result = NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, objectHandle, width, height, &value);
+                DisunityHost.ThrowIfError(result);
+                _extentUsesCamera = result.detail != 0;
+                _extent.Store(ExtentStamp(stamp), value, context);
             }
             return new(value.position_x, value.position_y, value.size_x, value.size_y);
         }
     }
+    private PresentationStamp ExtentStamp(PresentationStamp stamp) =>
+        _extentUsesCamera ? stamp : stamp with { Shared = 0 };
 }

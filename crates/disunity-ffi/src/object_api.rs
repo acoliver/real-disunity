@@ -299,8 +299,10 @@ pub extern "C" fn disunity_rotation_write(
 }
 
 /// Returns an address shared by all worlds for lock-free presentation cache validation.
-/// The five counters (Hierarchy, Activity, Enabled, RectTransform, Transform) are read-only
-/// to callers and must be loaded atomically with acquire ordering while the image is loaded.
+/// The first five counters are Hierarchy, Activity, Enabled, RectTransform and Transform.
+/// The extension stores shared counters, retirement stripes and managed revision rows.
+/// On success, detail packs row width (high 32 bits) and stripe count (low 32 bits).
+/// All counters are read-only and require atomic acquire loads while the image is loaded.
 /// # Safety
 /// `address` must be writable for one pointer.
 #[unsafe(no_mangle)]
@@ -310,9 +312,11 @@ pub unsafe extern "C" fn disunity_presentation_revisions_address(
     if address.is_null() {
         return DisunityResult::invalid_argument();
     }
-    let counters = crate::store::PRESENTATION_REVISIONS.counters();
-    unsafe { *address = std::ptr::from_ref(counters).cast() };
-    DisunityResult::ok()
+    unsafe { *address = std::ptr::from_ref(&crate::store::PRESENTATION_REVISIONS).cast() };
+    DisunityResult {
+        detail: worldrunner_world_simulation::PresentationRevisions::managed_dimensions(),
+        ..DisunityResult::ok()
+    }
 }
 
 /// Returns a stable stripe address and its sampled value for a live object, or a null address

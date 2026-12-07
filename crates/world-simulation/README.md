@@ -26,6 +26,7 @@ Local transform changes advance Transform.
 An edit transaction publishes its affected categories on commit; rollback leaves every counter unchanged.
 A host can attach a process-lifetime `PresentationRevisions` observer, which mirrors changes with atomic release stores and invalidates all categories on attachment.
 These counters support invalidation; they do not enumerate changed handles.
+Pending removal invalidates managed camera and canvas reads and publishes a Render change for sprite, canvas renderer and canvas group presence before storage retirement.
 
 `track_changes` turns on an opt-in change journal; it is off by default and costs one flag test per mutation while off. `drain_changes` returns the coalesced `WorldChanges` since the previous drain, in object handle order, and starts a new interval. It reports created objects, destroyed objects (when storage retires, which matches when a handle becomes stale), local transform changes, parent changes, name, tag, layer and active changes, and component additions, removals and changes by `ComponentKind`. An object created and destroyed within one interval reports nothing, repeated changes report once, and a destroyed object reports only its destruction. Changes made before `track_changes` are never reported.
 

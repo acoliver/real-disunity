@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::managed_revisions::{ManagedRevisions, ReadKind};
 use crate::{ComponentDesc, World};
 
 const CHANGE_LOG_LIMIT: usize = 4096;
@@ -147,19 +148,27 @@ pub(crate) const ENABLED: usize = 2;
 pub(crate) const RECT: usize = 3;
 pub(crate) const TRANSFORM: usize = 4;
 const REVISION_KINDS: usize = 5;
+const RAW_RECT: u16 = 1 << 6;
+const CAMERA_CHANGE: u16 = 1 << 7;
+const CANVAS_CHANGE: u16 = 1 << 8;
+const CANVAS_RENDERER_CHANGE: u16 = 1 << 9;
 
 pub(crate) fn component_changes(
     before: Option<&ComponentDesc>,
     after: Option<&ComponentDesc>,
-) -> u8 {
+) -> u16 {
     use ComponentDesc as C;
     let mut changes = 0;
     if let Some(desc) = before.or(after) {
         match desc {
             C::Transform(_) if before != after => changes |= 1 << TRANSFORM,
             #[cfg(feature = "ui")]
-            C::RectTransform(_) | C::Canvas(_) if before != after => changes |= 1 << RECT,
-            C::Camera(_) if before != after => changes |= 1 << RECT,
+            C::RectTransform(_) if before != after => changes |= (1 << RECT) | RAW_RECT,
+            #[cfg(feature = "ui")]
+            C::Canvas(_) if before != after => changes |= (1 << RECT) | CANVAS_CHANGE,
+            #[cfg(feature = "ui")]
+            C::CanvasRenderer(_) if before != after => changes |= CANVAS_RENDERER_CHANGE,
+            C::Camera(_) if before != after => changes |= (1 << RECT) | CAMERA_CHANGE,
             _ => {}
         }
     }
@@ -192,20 +201,32 @@ fn render_component(desc: &ComponentDesc) -> bool {
     )
 }
 
-pub(crate) fn layout_presence(desc: &ComponentDesc) -> u8 {
+pub(crate) fn layout_presence(desc: &ComponentDesc) -> u16 {
     match desc {
         #[cfg(feature = "ui")]
         ComponentDesc::RectTransform(_) | ComponentDesc::Canvas(_) => 1 << RECT,
-        ComponentDesc::Camera(_) => 1 << RECT,
+        ComponentDesc::Camera(_) => (1 << RECT) | CAMERA_CHANGE,
         _ => 0,
     }
 }
 
-pub(crate) fn pending_presence(desc: &ComponentDesc) -> u8 {
-    layout_presence(desc) | pending_render_presence(desc)
+pub(crate) fn pending_presence(desc: &ComponentDesc) -> u16 {
+    layout_presence(desc) | pending_subtree_presence(desc)
 }
 
-pub(crate) fn pending_render_presence(desc: &ComponentDesc) -> u8 {
+pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
+    let read_changes = match desc {
+        ComponentDesc::Camera(_) => CAMERA_CHANGE,
+        #[cfg(feature = "ui")]
+        ComponentDesc::Canvas(_) => CANVAS_CHANGE,
+        #[cfg(feature = "ui")]
+        ComponentDesc::CanvasRenderer(_) => CANVAS_RENDERER_CHANGE,
+        _ => 0,
+    };
+    read_changes | pending_render_presence(desc)
+}
+
+fn pending_render_presence(desc: &ComponentDesc) -> u16 {
     // Sprite and canvas views omit pending leaves. A pending canvas group can also change tint.
     #[cfg(feature = "ui")]
     if matches!(
@@ -214,7 +235,7 @@ pub(crate) fn pending_render_presence(desc: &ComponentDesc) -> u8 {
     ) {
         return 1 << PresentationKind::Render as u8;
     }
-    u8::from(matches!(desc, ComponentDesc::Sprite(_))) << PresentationKind::Render as u8
+    u16::from(matches!(desc, ComponentDesc::Sprite(_))) << PresentationKind::Render as u8
 }
 
 fn enabled(desc: &ComponentDesc) -> Option<bool> {
@@ -247,9 +268,24 @@ impl World {
     pub(crate) fn note_presentation_components(
         &mut self,
         object: crate::ObjectHandle,
-        changes: u8,
+        changes: u16,
         deleted: bool,
     ) {
+        for (mask, kind) in [
+            (1 << ENABLED, ReadKind::Enabled),
+            (RAW_RECT, ReadKind::Rect),
+            (1 << TRANSFORM, ReadKind::Transform),
+            (CAMERA_CHANGE, ReadKind::Camera),
+            (CANVAS_CHANGE, ReadKind::Canvas),
+            (CANVAS_RENDERER_CHANGE, ReadKind::CanvasRenderer),
+        ] {
+            if changes & mask != 0 {
+                self.note_managed_change(object, kind);
+            }
+        }
+        if changes & (1 << RECT) != 0 && changes & (RAW_RECT | CANVAS_CHANGE | CAMERA_CHANGE) == 0 {
+            self.note_managed_change(object, ReadKind::Extent);
+        }
         for index in ENABLED..=5 {
             if changes & (1 << index) == 0 {
                 continue;
@@ -270,24 +306,38 @@ impl World {
 }
 
 /// Host-owned counters invalidating cached world presentation by mutation category.
-pub struct PresentationRevisions([AtomicU64; REVISION_KINDS]);
+#[repr(C)]
+pub struct PresentationRevisions {
+    counters: [AtomicU64; REVISION_KINDS],
+    pub(crate) managed: ManagedRevisions,
+}
 
 impl PresentationRevisions {
     pub const fn new() -> Self {
-        Self([const { AtomicU64::new(0) }; REVISION_KINDS])
+        Self {
+            counters: [const { AtomicU64::new(0) }; REVISION_KINDS],
+            managed: ManagedRevisions::new(),
+        }
     }
 
     /// Counters are ordered Hierarchy, Activity, Enabled, `RectTransform`, Transform.
     pub fn counters(&self) -> &[AtomicU64; REVISION_KINDS] {
-        &self.0
+        &self.counters
     }
 
     pub(crate) fn publish(&self, index: usize) {
-        self.0[index]
-            .fetch_update(Ordering::Release, Ordering::Relaxed, |value| {
-                value.checked_add(1)
-            })
-            .expect("presentation revision overflow");
+        bump(&self.counters[index]);
+    }
+
+    /// Stable retirement table paired with the managed read stripes in this allocation.
+    pub fn retirements(&self) -> &crate::ObjectRetirements {
+        &self.managed.retirements
+    }
+
+    /// ABI table dimensions: stripe count in the low word, row width in the high word.
+    pub const fn managed_dimensions() -> u64 {
+        ((crate::managed_revisions::READ_KINDS as u64) << 32)
+            | crate::lifetime::OBJECT_STRIPES as u64
     }
 
     /// Invalidates every observed category after a host resets its world cache.
@@ -296,6 +346,14 @@ impl PresentationRevisions {
             self.publish(index);
         }
     }
+}
+
+pub(crate) fn bump(counter: &AtomicU64) {
+    counter
+        .fetch_update(Ordering::Release, Ordering::Relaxed, |value| {
+            value.checked_add(1)
+        })
+        .expect("presentation revision overflow");
 }
 
 impl Default for PresentationRevisions {

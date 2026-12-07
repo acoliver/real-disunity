@@ -38,6 +38,7 @@ mod edits;
 pub mod graphics;
 mod handles;
 mod journal;
+mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;

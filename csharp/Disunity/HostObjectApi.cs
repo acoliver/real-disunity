@@ -24,7 +24,7 @@ public static partial class DisunityHost
     internal static unsafe uint ObjectFlags(GameObject owner)
     {
         var objectHandle = owner.NativeHandle;
-        var stamp = PresentationReadCache.Current(PresentationRevisionMask.Hierarchy | PresentationRevisionMask.Activity);
+        var stamp = PresentationReadCache.Current(owner, PresentationReadRevision.Flags);
         if (owner.FlagsObservation.TryRead(stamp, out var flags)) return flags;
         PresentationReadInstrumentation.Record(PresentationReadKind.ObjectFlags);
         ThrowIfError(NativeBindings.disunity_object_flags(WorldHandle, objectHandle, &flags));

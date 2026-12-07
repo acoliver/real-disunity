@@ -6,6 +6,8 @@ use crate::{
 };
 use worldrunner_world_simulation::ParentSpace;
 
+/// Spaces 0 and 1 reparent, keeping local or world pose. Space 2 publishes a host-side
+/// sibling reorder under the current parent, without reparenting or scheduling callbacks.
 /// # Safety
 /// Output is writable for one callback record.
 #[unsafe(no_mangle)]
@@ -19,6 +21,7 @@ pub unsafe extern "C" fn disunity_transform_parent(
     let space = match space {
         0 => ParentSpace::KeepLocal,
         1 => ParentSpace::KeepWorld,
+        2 => return publish_sibling_order(world, object, parent, output),
         _ => return DisunityResult::invalid_argument(),
     };
     call(world, output, |session| {
@@ -36,6 +39,26 @@ pub unsafe extern "C" fn disunity_transform_parent(
             .native
             .next_lifecycle(mutation)
             .map_err(crate::errors::AbiError::from)
+    })
+}
+
+fn publish_sibling_order(
+    world: u64,
+    object: u64,
+    parent: u64,
+    output: *mut DisunityAdvance,
+) -> DisunityResult {
+    call(world, output, |session| {
+        let object = session.object(object)?;
+        let current = session
+            .native
+            .parent(object)?
+            .and_then(|owner| session.objects.id_of(owner));
+        if current.unwrap_or(0) != parent {
+            return Err("sibling reorder must keep the current parent".into());
+        }
+        session.native.notify_sibling_order(object)?;
+        Ok(worldrunner_world_simulation::Advance::LifecycleComplete)
     })
 }
 

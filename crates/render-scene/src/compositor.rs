@@ -56,6 +56,7 @@ pub use frame_input::FrameInput;
 pub use pass_plan::PassPlan;
 #[cfg(test)]
 pub(crate) mod plan_trace;
+mod procedural;
 mod programs;
 pub(crate) mod publication;
 mod snapshots;
@@ -187,6 +188,7 @@ pub struct FrameRenderer {
     contours: crate::contours::Targets,
     contour_format: wgpu::TextureFormatFeatures,
     overlay: overlay::OverlayStage,
+    procedural: procedural::Stage,
     output_format: wgpu::TextureFormat,
     environment_conventions: [Option<worldrunner_render_plan::SceneSpecularConvention>; 2],
     pub(crate) water: Option<crate::water::Water>,
@@ -291,6 +293,7 @@ impl FrameRenderer {
             contours: crate::contours::Targets::default(),
             contour_format: parts.contour_format,
             overlay: overlay::OverlayStage::default(),
+            procedural: procedural::Stage::default(),
             output_format: parts.output_format,
             environment_conventions: [None; 2],
             ssao: parts.ssao,
@@ -632,31 +635,20 @@ impl FrameRenderer {
         self.water_state.borrow_mut().feature = feature;
         Ok(())
     }
-    /// Camera-aware composition for stock and external features, including
-    /// declaration-requested snapshots. The optional binding in `input` supplies shared shadows.
-    ///
-    /// `program` supplies authored entries ahead of the stock feature passes. Forward any
-    /// [`StockSceneFeature::take_offscreen_operations`] result here.
-    ///
-    /// # Errors
-    /// Validation and preparation errors, or a refused program entry. Abandon
-    /// the frame on failure.
-    pub fn encode_frame(
+    fn encode_composed_frame(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         plan: PassPlan<'_>,
         program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
         features: &mut [BorrowedFeature<'_>],
-        input: FrameInput<'_>,
+        input: &FrameInput<'_>,
     ) -> Result<(), FrameError> {
         let config = self.targets().config();
-        let FrameInput {
-            uniform: frame,
-            shadow,
-        } = input;
+        let frame = &input.uniform;
+        let shadow = input.shadow;
         self.game_camera
-            .set(&FrameCamera::of(&frame, self.frame_slot));
+            .set(&FrameCamera::of(frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
         let listed = self.with_prefix_prepass(encoder, plan)?;
         let PassPlan { passes, views } = listed
@@ -674,14 +666,14 @@ impl FrameRenderer {
         } else {
             crate::renderer::depth::DepthMode::Independent
         };
-        self.set_water_input(&frame, shadow, encoder, depth_mode)?;
+        self.set_water_input(frame, shadow, encoder, depth_mode)?;
         let declarations: Vec<_> = features
             .iter()
             .map(|feature| feature.declaration.clone())
             .collect();
         let environment = stock_plan::Environment {
             config,
-            frame,
+            frame: *frame,
             slot: self.frame_slot,
             ssao: self.ssao.as_ref(),
             ssr: self.ssr.as_ref(),
@@ -724,7 +716,7 @@ impl FrameRenderer {
         }
         self.record_game_work(encoder)?;
         self.publish_snapshots(encoder, schedule.request);
-        self.stage_temporal_history(encoder, &frame)
+        self.stage_temporal_history(encoder, frame)
     }
     fn publish_snapshots(
         &self,
@@ -821,3 +813,6 @@ mod repeated_opaque_tests;
 mod stock_water_color_declarations_tests;
 #[cfg(test)]
 mod test_hooks;
+
+#[cfg(test)]
+mod procedural_tests;

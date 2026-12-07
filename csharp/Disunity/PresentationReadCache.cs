@@ -10,6 +10,9 @@ internal enum PresentationReadRevision
 }
 
 internal readonly record struct PresentationStamp(ulong Local, ulong Shared, ulong HierarchyActivity);
+internal readonly record struct RectListenerRevisions(ulong Extent, ulong Activity, ulong Enabled);
+internal readonly record struct RectNotificationEpoch(
+    ulong Hierarchy, ulong Activity, ulong Enabled, ulong Layout, ulong Transform, ulong CameraLayout, ulong Viewport);
 
 // One typed entry on its owning wrapper. Store the stamp sampled before entering native code.
 internal struct PresentationCache<T>
@@ -54,14 +57,35 @@ internal static unsafe class PresentationReadCache
         _address = address;
     }
 
+    internal static ulong CameraLayoutRevision => Volatile.Read(ref _address[SharedOffset]);
     internal static ulong CancellationRevision => Volatile.Read(ref _address[SharedOffset + 1]);
+
+    internal static RectNotificationEpoch RectNotifications => new(
+        Volatile.Read(ref _address[0]), Volatile.Read(ref _address[1]), Volatile.Read(ref _address[2]),
+        Volatile.Read(ref _address[3]), Volatile.Read(ref _address[4]), CameraLayoutRevision, DisunityHost.ViewportKey);
+
+    internal static RectListenerRevisions RectListener(GameObject owner)
+    {
+        var row = Row(owner);
+        return new(Volatile.Read(ref row[(int)PresentationReadRevision.Extent]),
+            Volatile.Read(ref row[(int)PresentationReadRevision.Flags]),
+            Volatile.Read(ref row[(int)PresentationReadRevision.Enabled]));
+    }
+
+    internal static ulong Local(GameObject owner, PresentationReadRevision kind) =>
+        Volatile.Read(ref Row(owner)[(int)kind]);
 
     internal static PresentationStamp Current(GameObject owner, PresentationReadRevision kind,
         bool cameraLayout = false, bool hierarchyActivity = false)
     {
-        var index = (ulong*)owner.RetirementStripe - (_address + RetirementOffset);
-        var row = _rows + index * (int)PresentationReadRevision.Count;
-        return new(Volatile.Read(ref row[(int)kind]), cameraLayout ? Volatile.Read(ref _address[SharedOffset]) : 0,
+        var row = Row(owner);
+        return new(Volatile.Read(ref row[(int)kind]), cameraLayout ? CameraLayoutRevision : 0,
             hierarchyActivity ? Volatile.Read(ref row[(int)PresentationReadRevision.Flags]) : 0);
+    }
+
+    private static ulong* Row(GameObject owner)
+    {
+        var index = (ulong*)owner.RetirementStripe - (_address + RetirementOffset);
+        return _rows + index * (int)PresentationReadRevision.Count;
     }
 }

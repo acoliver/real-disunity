@@ -674,9 +674,12 @@ with the span's material, whose `_MainTex` is the span's image. The materials an
 from the graphics snapshot, which also copies those of the session's last UI draws
 (`GraphicsSnapshot::include_materials`). `UiOverlay::from_presentation` replaces the draws of
 a run by one quad at the sort key of the run's first draw that samples the atlas. The atlas
-holds colour multiplied by alpha, because a pass that blends by source alpha writes its alpha
-as coverage (`DrawRaster::coverage_alpha`); the overlay divides the colour by the alpha before
-its own alpha blend. The live 2D path (`append_graphics`) still leaves a draw that names a
+holds colour for premultiplied composition; the overlay divides the colour by alpha before its
+own alpha blend. Atlas copies preserve RGBA. In scratch, RGB-only passes and passes with the
+same standard source-alpha blend on both channels accumulate source-over alpha coverage
+(`DrawRaster::coverage_alpha`) without changing the RGB blend or mask. Separate alpha blends
+on alpha-writing passes and the state of passes with no colour writes are preserved. Game render
+textures use authored alpha and masks. The live 2D path (`append_graphics`) still leaves a draw that names a
 material out, because a 2D frame has no offscreen frame. The player names a run that does not
 fit through `UiMaterial::refusal` and counts the draws by shader name in the run report.
 

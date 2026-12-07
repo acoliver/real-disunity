@@ -67,9 +67,11 @@ fn assert_startup(log: &str, frames: u64) {
         "scene_read",
         "scene_decode",
         "scene_plan",
+        "resource_cache_lookup",
         "resource_read",
         "resource_decode",
         "resource_plan",
+        "resource_cache",
         "plan_writes",
         "bridge_build",
         "prepare_player",
@@ -103,6 +105,10 @@ fn assert_startup(log: &str, frames: u64) {
             .unwrap_or_else(|| panic!("missing startup stage {stage}:\n{log}"));
         let (name, rest) = line.split_once(' ').unwrap();
         assert_eq!(name, stage, "unexpected startup stage: {line}");
+        if stage == "resource_cache" {
+            assert_eq!(rest, "miss", "the fixture launches with an empty cache");
+            continue;
+        }
         let (millis, _) = rest.split_once(" ms").unwrap();
         let millis: f64 = millis.parse().unwrap();
         assert!(

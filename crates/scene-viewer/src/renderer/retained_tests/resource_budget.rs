@@ -318,7 +318,7 @@ fn first_blend_reserves_reflection_depth_before_publishing_objects() {
                     ),
                 })
                 .unwrap();
-            assert_eq!(fixture.host.ready_generation(), ready + 1);
+            assert_eq!(fixture.host.ready_generation(), ready + 3);
             assert_eq!(
                 fixture.host.object(id).unwrap().material(),
                 MaterialHandle::from_raw(0)
@@ -385,7 +385,7 @@ fn slotted_mesh_replacement_admits_blend_depth_before_upload() {
                     mesh: scene.geometry().meshes()[0].clone(),
                 })
                 .unwrap();
-            assert_eq!(fixture.host.ready_generation(), ready + 1);
+            assert_eq!(fixture.host.ready_generation(), ready + 3);
         } else {
             result.unwrap();
             assert!(fixture.resident.scene_mut().uses_stock_mesh_alpha());

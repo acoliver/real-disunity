@@ -10,7 +10,7 @@ pub use errors::{AllocationScope, DriverAllocationError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AllocationBudget(pub u64);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigurationError<E> {
     #[error("configuration requires {required} bytes, budget is {budget}")]
     Budget { required: u64, budget: u64 },

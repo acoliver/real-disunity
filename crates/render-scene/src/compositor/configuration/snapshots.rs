@@ -82,14 +82,7 @@ pub(super) fn mesh_alpha_allocations(
     if !mesh_alpha || !settings.ssr.is_some_and(|ssr| ssr.enabled) {
         return None;
     }
-    let [w, h] = settings.frame.size;
-    let mut allocations = AllocationSet::default();
-    allocations.texture(
-        "reflection depth before mesh alpha",
-        [w, h, 1],
-        wgpu::TextureFormat::R32Float,
-        [1, 1],
-        3,
-    );
-    Some(allocations)
+    Some(crate::water::planning::before_alpha_allocations(
+        settings.frame,
+    ))
 }

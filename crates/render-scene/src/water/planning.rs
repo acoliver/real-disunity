@@ -4,6 +4,9 @@ use super::snapshots::{
 };
 use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
 use crate::frame::FrameUniform;
+use worldrunner_render_gpu::configuration::{
+    AllocationReservation, AllocationSet, ConfigurationError,
+};
 use worldrunner_render_post::{
     AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, PassEntry,
     PassSlot, ResourceRef,
@@ -16,6 +19,7 @@ pub(crate) struct SnapshotFrame<'a> {
     pub uniform: &'a FrameUniform,
     /// The frame slot, which selects the snapshot bank the executor reads and writes.
     pub slot: usize,
+    pub before_alpha: &'a BeforeAlphaDepth,
 }
 
 /// The Opaque pass's views the snapshots are taken from. A view is present when the request
@@ -141,14 +145,45 @@ fn sources(
     Ok((color, depth))
 }
 
-pub(crate) fn ensure_before_alpha_depth<'a>(
+pub(crate) enum BeforeAlphaDepth {
+    Unbudgeted,
+    Budgeted(Option<AllocationReservation>),
+}
+
+pub(crate) fn before_alpha_allocations(config: FrameConfig) -> AllocationSet {
+    let [w, h] = config.size;
+    let mut allocations = AllocationSet::default();
+    allocations.texture(
+        "reflection depth before mesh alpha",
+        [w, h, 1],
+        wgpu::TextureFormat::R32Float,
+        [1, 1],
+        3,
+    );
+    allocations
+}
+
+pub(crate) fn ensure_before_alpha_depth(
     device: &wgpu::Device,
     config: FrameConfig,
-    snapshot: &'a mut Snapshots,
-) -> &'a wgpu::Texture {
+    snapshot: &mut Snapshots,
+    admission: &BeforeAlphaDepth,
+) -> Result<(), FrameError> {
+    if matches!(admission, BeforeAlphaDepth::Budgeted(None)) {
+        let required = before_alpha_allocations(config)
+            .validate(&device.limits())
+            .map_err(ConfigurationError::Invalid)?;
+        // The allowance for this allocation is zero until its owner reserves it.
+        return Err(ConfigurationError::Budget {
+            required,
+            budget: 0,
+        }
+        .into());
+    }
     snapshot.before_alpha.get_or_insert_with(|| {
         crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
-    })
+    });
+    Ok(())
 }
 
 /// The executor of the frame slot's snapshots, which allocates the banks on first use.
@@ -158,11 +193,12 @@ fn executor(
     input: SnapshotFrame<'_>,
     sources: SnapshotSources<'_>,
     request: SnapshotRequest,
-) -> SnapshotFeature {
+) -> Result<SnapshotFeature, FrameError> {
     let SnapshotFrame {
         config,
         uniform,
         slot,
+        before_alpha,
     } = input;
     let snapshots =
         slots.get_or_insert_with(|| std::array::from_fn(|_| Snapshots::new(device, config)));
@@ -175,9 +211,9 @@ fn executor(
     }
     let snapshot = &mut snapshots[slot];
     if request.before_alpha {
-        ensure_before_alpha_depth(device, config, snapshot);
+        ensure_before_alpha_depth(device, config, snapshot, before_alpha)?;
     }
-    SnapshotFeature {
+    Ok(SnapshotFeature {
         snapshots: snapshot.clone(),
         frame: *uniform,
         color_source: sources
@@ -188,7 +224,7 @@ fn executor(
             .map(|view| snapshot.source_group(device, view, true)),
         device_depth: request.device.opaque,
         final_device_depth: request.device.post_water,
-    }
+    })
 }
 
 /// The executor of the snapshots a planned frame requested, from its planned passes and views.
@@ -215,7 +251,7 @@ pub(crate) fn snapshot_executor(
             depth: depth.as_ref(),
         },
         request,
-    )))
+    )?))
 }
 
 /// The feature that draws the snapshots a frame asks for: its declaration and its executor.
@@ -262,7 +298,7 @@ pub(crate) fn snapshot_feature(
             depth: depth.as_ref(),
         },
         request,
-    );
+    )?;
     let declaration =
         feature
             .snapshots

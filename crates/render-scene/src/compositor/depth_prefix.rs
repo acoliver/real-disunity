@@ -465,7 +465,12 @@ impl FrameRenderer {
         }
         if request.before_alpha {
             let banks = self.snapshots.as_mut().expect("reflection snapshot banks");
-            ensure_before_alpha_depth(device, config, &mut banks[self.frame_slot]);
+            ensure_before_alpha_depth(
+                device,
+                config,
+                &mut banks[self.frame_slot],
+                &self.before_alpha_depth,
+            )?;
         }
         self.ensure_game_snapshots(device);
         let velocity = self.targets().velocity_texture().cloned();

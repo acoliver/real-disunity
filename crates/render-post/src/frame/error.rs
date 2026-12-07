@@ -5,6 +5,10 @@ use super::{PassEntry, PreparedRefusal, ResourceRef};
 pub enum FrameError {
     #[error("streaming terrain already prepared for a different view in this transaction")]
     StreamingSelectionConflict,
+    #[error(transparent)]
+    Configuration(
+        #[from] worldrunner_render_gpu::configuration::ConfigurationError<std::convert::Infallible>,
+    ),
     #[error("{feature} preparation failed: {reason}")]
     FeaturePreparation {
         feature: &'static str,

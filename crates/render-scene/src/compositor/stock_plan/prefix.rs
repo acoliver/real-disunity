@@ -29,6 +29,7 @@ impl FrameRenderer {
             slot: self.frame_slot,
             ssao: Some(source),
             ssr: self.ssr.as_ref(),
+            before_alpha: &self.before_alpha_depth,
             water: None,
             velocity: self.targets().velocity_texture().cloned(),
             ssao_requested: self.ssao_requested,

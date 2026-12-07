@@ -48,6 +48,7 @@ pub use statistics::{
 };
 mod decals;
 pub use decals::DecalUpdate;
+mod alpha_edit;
 mod event_host;
 mod objects;
 pub(crate) mod resource_edits;

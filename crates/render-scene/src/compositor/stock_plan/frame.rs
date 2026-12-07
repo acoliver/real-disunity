@@ -58,6 +58,7 @@ pub(crate) struct Environment<'s> {
     pub slot: usize,
     pub ssao: Option<&'s SceneMetadata>,
     pub ssr: Option<&'s Ssr>,
+    pub before_alpha: &'s crate::water::planning::BeforeAlphaDepth,
     /// The water the stock passes draw. It is `None` while a game feature draws the water.
     pub water: Option<&'s Water>,
     pub velocity: Option<wgpu::Texture>,
@@ -342,6 +343,7 @@ fn derive<'s>(
             config: environment.config,
             uniform: &environment.frame,
             slot: environment.slot,
+            before_alpha: environment.before_alpha,
         },
         environment.water.is_some(),
         PassPlanMut::new(&mut passes, &mut views),
@@ -470,6 +472,7 @@ fn executors<'s>(
                 config: environment.config,
                 uniform: &environment.frame,
                 slot: environment.slot,
+                before_alpha: environment.before_alpha,
             },
             PassPlan {
                 passes: &schedule.passes,

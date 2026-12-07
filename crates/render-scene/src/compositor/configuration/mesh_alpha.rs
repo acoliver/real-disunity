@@ -1,5 +1,6 @@
 use super::{ConfiguredFrameRenderer, FrameRenderer, RendererConfiguration, snapshots};
 use crate::device::GpuContext;
+use crate::water::planning::BeforeAlphaDepth;
 use worldrunner_render_gpu::configuration::{
     AllocationBudgetPolicy, AllocationReservation, Configuration, ConfigurationError,
 };
@@ -50,8 +51,11 @@ impl ConfiguredFrameRenderer {
             self.collect();
             let reservation =
                 reserve_replacement(&mut self.state, context, &self.settings, true, None)?;
-            self.state.current_mut().mesh_alpha_reservation = reservation;
-        } else if let Some(reservation) = self.state.current_mut().mesh_alpha_reservation.take() {
+            self.state.current_mut().before_alpha_depth = BeforeAlphaDepth::Budgeted(reservation);
+        } else if let BeforeAlphaDepth::Budgeted(Some(reservation)) = std::mem::replace(
+            &mut self.state.current_mut().before_alpha_depth,
+            BeforeAlphaDepth::Budgeted(None),
+        ) {
             let renderer = self.state.current_mut();
             if let Some(banks) = &mut renderer.snapshots {
                 for bank in banks {

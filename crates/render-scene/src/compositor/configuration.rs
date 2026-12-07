@@ -709,7 +709,8 @@ impl ConfiguredFrameRenderer {
             };
             scope.finish()?;
             install?;
-            next.mesh_alpha_reservation = reservation;
+            next.before_alpha_depth =
+                crate::water::planning::BeforeAlphaDepth::Budgeted(reservation);
             Ok(next)
         };
         let owned_guard;

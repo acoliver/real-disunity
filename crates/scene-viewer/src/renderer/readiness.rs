@@ -195,10 +195,24 @@ impl Streaming {
                 .add(&old_resident.scene_mut().take_statistics());
             self.retired.push_back((serial, old_resident));
             self.tiers.chosen = chosen;
-        } else if self.apply_in_place(context, resident, presentation, front)?
-            == super::retained::UiPublication::Deferred
-        {
-            return Ok(());
+        } else {
+            match self.apply_in_place(context, resident, presentation, front) {
+                Ok(super::retained::UiPublication::Applied) => {}
+                Ok(super::retained::UiPublication::Deferred) => return Ok(()),
+                Err(error) => {
+                    if front.has_alpha_checkpoint()
+                        && matches!(
+                            error,
+                            ViewerError::Configuration(
+                                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
+                            )
+                        )
+                    {
+                        host.reject_alpha_edit();
+                    }
+                    return Err(error);
+                }
+            }
         }
         host.publish_front();
         Ok(())
@@ -223,8 +237,14 @@ impl Streaming {
             super::retained::apply_world(context, resident, frame)?;
         } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
-        } else if let Some(edit) = front.edit.take() {
-            super::resource_edit::publish(context, resident, presentation, edit, update)?;
+        } else if front.edit.is_some() {
+            super::resource_edit::publish(
+                context,
+                resident,
+                presentation,
+                &mut front.edit,
+                update,
+            )?;
         } else {
             let gpu = resident.scene_mut();
             let edits_placements = super::retained::edits_placements(update);

@@ -15,16 +15,11 @@ impl Resident {
     }
 }
 
-/// Reserves the edit's storage against the presentation budget, then uploads it. Nothing is
-/// uploaded when the device lacks a feature the new textures need or the budget refuses the
-/// bytes, and the resident scene is unchanged when either fails.
-pub(super) fn publish(
+fn admit(
     context: &GpuContext,
-    resident: &mut Resident,
     presentation: &mut Presentation,
-    edit: PreparedEdit,
-    update: &RetainedUpdate,
-) -> Result<(), ViewerError> {
+    edit: &PreparedEdit,
+) -> Result<worldrunner_render_gpu::configuration::AllocationReservation, ViewerError> {
     if !context
         .device()
         .features()
@@ -34,9 +29,31 @@ pub(super) fn publish(
             "streamed textures require unavailable device features",
         ));
     }
-    let reservation = presentation
+    Ok(presentation
         .scheduler
-        .reserve(context, edit.allocations(), None)?;
+        .reserve(context, edit.allocations(), None)?)
+}
+
+/// Reserves the edit's storage against the presentation budget before uploading it.
+pub(super) fn publish(
+    context: &GpuContext,
+    resident: &mut Resident,
+    presentation: &mut Presentation,
+    pending: &mut Option<PreparedEdit>,
+    update: &RetainedUpdate,
+) -> Result<(), ViewerError> {
+    let edit = pending.as_ref().expect("prepared resource edit");
+    let gpu = resident.scene_mut();
+    let first_blend = matches!(edit, PreparedEdit::Mesh(mesh)
+        if !gpu.uses_stock_mesh_alpha() && gpu.replacement_uses_stock_mesh_alpha(mesh));
+    let admission = admit(context, presentation, edit);
+    let (edit, reservation) = if first_blend {
+        let reservation = admission?;
+        presentation.scheduler.set_scene_mesh_alpha(context, true)?;
+        (pending.take().expect("admitted resource edit"), reservation)
+    } else {
+        (pending.take().expect("prepared resource edit"), admission?)
+    };
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {
@@ -47,10 +64,6 @@ pub(super) fn publish(
             gpu.replace_texture_prepared(device, authority, pipelines, &replacement)?;
         }
         (PreparedEdit::Mesh(replacement), _) => {
-            let previously_blended = gpu.uses_stock_mesh_alpha();
-            if !previously_blended && gpu.replacement_uses_stock_mesh_alpha(&replacement) {
-                presentation.scheduler.set_scene_mesh_alpha(context, true)?;
-            }
             let result = gpu.replace_mesh_prepared(device, replacement);
             presentation
                 .scheduler

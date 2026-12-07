@@ -88,6 +88,7 @@ fn stock_water_declarations_preserve_opaque_color_and_load_it_after_snapshot() {
         slot: 0,
         ssao: renderer.ssao.as_ref(),
         ssr: renderer.ssr.as_ref(),
+        before_alpha: &renderer.before_alpha_depth,
         water: renderer.water.as_ref(),
         velocity: None,
         ssao_requested: renderer.ssao_requested,

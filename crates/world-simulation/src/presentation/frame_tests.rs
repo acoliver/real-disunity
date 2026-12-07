@@ -13,8 +13,7 @@ use crate::{
     WorldSettings,
 };
 
-#[path = "../../tests/ui_font/mod.rs"]
-mod ui_font;
+use crate::ui_font;
 
 fn camera(world: &mut World, active: bool, settings: Camera) -> (ObjectHandle, ComponentHandle) {
     let object = world
@@ -123,10 +122,12 @@ fn assert_frame(
     );
     assert!(matches!(frame.mesh_objects.as_slice(), [mesh] if mesh.object == object));
     assert!(
-        matches!(frame.ui.texts.as_slice(), [text] if text.object == object && !text.quads.is_empty())
+        matches!(frame.ui.plan.texts.as_slice(), [text] if text.object == object && !text.quads.is_empty())
     );
-    assert!(matches!(frame.ui.graphics.as_slice(), [graphic] if graphic.graphic.object == object));
-    assert!(matches!(frame.graphics.as_slice(), [graphic] if graphic.object == object));
+    assert!(
+        matches!(frame.ui.plan.graphics.as_slice(), [graphic] if graphic.graphic.object == object)
+    );
+    assert!(matches!(frame.ui.graphics.as_slice(), [graphic] if graphic.object == object));
 }
 
 #[test]
@@ -206,7 +207,7 @@ fn presentation_consumers_share_one_screen_camera_scan_per_frame() {
 
     let scans = &crate::presentation::extraction::CAMERA_SCANS;
     scans.set(0);
-    let frame = extract_frame(&world, &fonts, [80, 60]).unwrap();
+    let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
     assert_frame(&frame, first_content, 1, [0.25, 0., 0., 1.], Some(false));
     let first_scans = scans.get();
     world
@@ -218,7 +219,7 @@ fn presentation_consumers_share_one_screen_camera_scan_per_frame() {
             }),
         )
         .unwrap();
-    let frame = extract_frame(&world, &fonts, [80, 60]).unwrap();
+    let frame = extract_frame(&mut world, &fonts, [80, 60]).unwrap();
     assert_frame(&frame, second_content, 2, [0., 0.5, 0., 1.], None);
     assert_eq!((first_scans, scans.get() - first_scans), (1, 1));
 }

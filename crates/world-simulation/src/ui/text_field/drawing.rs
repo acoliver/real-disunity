@@ -20,7 +20,7 @@ struct DrawingContext {
 }
 
 impl DrawingContext {
-    fn new(world: &World, style: TextFieldStyle) -> Result<Self, WorldError> {
+    fn new(world: &World, style: TextFieldStyle) -> Self {
         let canvases = world
             .published_components()
             .filter_map(|component| match &component.desc {
@@ -28,11 +28,11 @@ impl DrawingContext {
                 _ => None,
             })
             .collect();
-        Ok(Self {
-            clips: crate::ui::contribution::clip::ClipContext::new(world)?,
+        Self {
+            clips: crate::ui::contribution::clip::ClipContext::new(world),
             canvases,
             style,
-        })
+        }
     }
 }
 
@@ -52,7 +52,7 @@ impl UiRouter {
         {
             return Err(UiError::InvalidText.into());
         }
-        let context = DrawingContext::new(world, style)?;
+        let context = DrawingContext::new(world, style);
         for (object, field) in &self.text_fields {
             if !self
                 .controls

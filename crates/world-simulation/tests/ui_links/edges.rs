@@ -11,7 +11,7 @@ fn live_2d_text_append_includes_generated_underlines() {
         .unwrap();
     let ui = plan(&world, &router, &fonts);
     let mut frame = extract_world(&world, [100, 100]).unwrap();
-    append_ui(&mut frame, ui).unwrap();
+    append_ui(&mut frame, &ui).unwrap();
     assert_eq!(frame.quads.len(), 6);
     assert_eq!(
         frame.quads.iter().filter(|q| q.texture.is_none()).count(),

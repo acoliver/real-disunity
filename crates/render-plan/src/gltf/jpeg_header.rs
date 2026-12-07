@@ -136,14 +136,14 @@ impl ScanState {
         tables: u8,
         spectral: &[u8],
     ) -> HeaderResult<()> {
-        if !defined(&self.quantization, frame.quantization[index]) {
+        if !defined(self.quantization, frame.quantization[index]) {
             return Err("JPEG scan uses an undefined quantization table");
         }
         // Progressive DC and AC bands use different Huffman tables. The pinned
         // decoder also requires the DC table to exist for a DC refinement scan.
         let dc = !frame.progressive || spectral[0] == 0;
         let ac = !frame.progressive || spectral[1] > 0;
-        if (dc && !defined(&self.dc, tables >> 4)) || (ac && !defined(&self.ac, tables & 15)) {
+        if (dc && !defined(self.dc, tables >> 4)) || (ac && !defined(self.ac, tables & 15)) {
             return Err("JPEG scan uses an undefined Huffman table");
         }
         Ok(())
@@ -157,7 +157,7 @@ fn define(tables: &mut [bool; 4], index: u8) -> HeaderResult<()> {
     Ok(())
 }
 
-fn defined(tables: &[bool; 4], index: u8) -> bool {
+fn defined(tables: [bool; 4], index: u8) -> bool {
     tables.get(usize::from(index)) == Some(&true)
 }
 

@@ -148,8 +148,9 @@ fn embedded_image_mutations_do_not_panic() {
     for (source, len) in fixtures().into_iter().skip(1) {
         let json_end = json_end(&source);
         let doc: Value = serde_json::from_slice(&source[20..json_end]).unwrap();
-        let view = doc["images"][0]["bufferView"].as_u64().unwrap() as usize;
-        let offset = doc["bufferViews"][view]["byteOffset"].as_u64().unwrap() as usize;
+        let view = usize::try_from(doc["images"][0]["bufferView"].as_u64().unwrap()).unwrap();
+        let offset =
+            usize::try_from(doc["bufferViews"][view]["byteOffset"].as_u64().unwrap()).unwrap();
         let start = json_end + 8 + offset;
         mutate(&source, start..start + len, false);
     }

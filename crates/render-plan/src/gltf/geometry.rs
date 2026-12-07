@@ -86,7 +86,7 @@ fn load_primitive(
     let rounding = rounding_losses(options.space, &data);
     data.generate_flat_normals(budget, mesh, primitive.index())?;
     let authored_tangents = data.tangents.is_some();
-    let normal = material.tangent_binding();
+    let normal = material.tangent_binding(material.active_normal());
     let tangent_uv = normal.map_or(0, |binding| binding.tex_coord);
     let scope = super::FrameScope {
         mesh,
@@ -121,18 +121,31 @@ fn rounding_losses(space: GltfSpace, data: &Streams) -> RoundingLosses {
             continue;
         }
         let [a, b, c] = triangle.map(|i| data.packed_positions[i as usize]);
-        let edge = |end: [i64; 3]| {
-            DVec3::from_array(std::array::from_fn(|i| {
-                (i128::from(end[i]) - i128::from(a[i]))
-                    .to_f64()
-                    .expect("i128 fits f64 range")
-            }))
+        // Exact integer arithmetic for the packed side: a millimetre lane is
+        // an i64, so an edge lane is at most 2^64-1 in magnitude and each
+        // cross-product lane is a difference of two such products, below
+        // 2^128; i128 holds every term exactly. Converting to f64 only after
+        // the cross product cannot cancel a reversal, which an f64 edge
+        // difference does at far-away coordinates.
+        let edge = |end: [i64; 3]| -> [i128; 3] {
+            std::array::from_fn(|i| i128::from(end[i]) - i128::from(a[i]))
         };
-        let after = edge(b).cross(edge(c));
-        if after == DVec3::ZERO {
+        let after: [i128; 3] = {
+            let (u, v) = (edge(b), edge(c));
+            std::array::from_fn(|i| {
+                let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+                u[j] * v[k] - u[k] * v[j]
+            })
+        };
+        if after == [0; 3] {
             losses.collapsed += 1;
-        } else if before.dot(after) < 0.0 {
-            losses.reversed += 1;
+        } else {
+            let after: DVec3 = DVec3::from_array(
+                after.map(|lane| lane.to_f64().expect("cross lane fits f64 range")),
+            );
+            if before.dot(after) < 0.0 {
+                losses.reversed += 1;
+            }
         }
     }
     losses

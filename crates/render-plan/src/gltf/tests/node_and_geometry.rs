@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::{hardening::edit_glb, *};
+use glam::Vec3;
 
 #[test]
 fn zero_area_face_without_authored_normals_names_the_triangle() {
@@ -218,4 +219,66 @@ fn flat_normals_ignore_tangent_payload_and_remap_all_streams() {
     assert!(
         matches!(load_glb(&bad_accessor, GltfOptions::default()), Err(GltfError::Invalid(reason)) if reason.contains("Tangents accessor"))
     );
+}
+
+#[test]
+fn far_triangle_reversal_survives_narrowing_in_both_spaces() {
+    // The reviewer's case: XY (0.00051, 0.00149), (100000000, 100000008),
+    // (200000000, 200000016) metres. The packed edge differences cancel in
+    // f64, which reads as collapsed; exact i128 arithmetic sees the reversal.
+    // EngineScene packs (x, z, y); Authored packs (x, y, z).
+    let points = [
+        [0.00051_f32, 0.00149, 0.0],
+        [100000000.0, 100000008.0, 0.0],
+        [200000000.0, 200000016.0, 0.0],
+    ];
+    for space in [GltfSpace::EngineScene, GltfSpace::Authored] {
+        let bytes = edit_glb(&triangle_glb(), |_, bin| {
+            for (vertex, point) in bin.chunks_exact_mut(12).zip(&points) {
+                for (lane, value) in vertex.chunks_exact_mut(4).zip(point) {
+                    lane.copy_from_slice(&value.to_le_bytes());
+                }
+            }
+        });
+        let asset = load_glb(
+            &bytes,
+            GltfOptions {
+                space,
+                ..GltfOptions::default()
+            },
+        )
+        .unwrap();
+        let p = &asset.meshes()[0].primitives[0];
+        assert_eq!(
+            (p.collapsed_after_rounding(), p.reversed_after_rounding()),
+            (0, 1),
+            "{space:?}"
+        );
+    }
+}
+
+#[test]
+fn drifted_trs_quaternion_yields_an_orthonormal_basis() {
+    // A quaternion of length 1 + 1e-4 is accepted with roundoff. The loader
+    // normalizes it before building the basis, so the rotated axes stay unit
+    // length and orthogonal instead of carrying the drift.
+    let source = edit_glb(&triangle_glb(), |doc, _| {
+        doc["nodes"][0]["rotation"] = json!([0.0, 0.0, 0.7071421365256069, 0.707142136525607]);
+    });
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let local = asset.nodes()[0].local_transform;
+    let x = local.x_axis.truncate();
+    let y = local.y_axis.truncate();
+    let z = local.z_axis.truncate();
+    for axis in [x, y, z] {
+        assert!(
+            (axis.length() - 1.0).abs() < 1e-6,
+            "axis length {axis:?}"
+        );
+    }
+    assert!(x.dot(y).abs() < 1e-6, "x dot y {x:?} {y:?}");
+    assert!(x.dot(z).abs() < 1e-6, "x dot z {x:?} {z:?}");
+    assert!(y.dot(z).abs() < 1e-6, "y dot z {y:?} {z:?}");
+    // The rotation about z by 90 degrees maps x to y.
+    assert!((x - Vec3::Y).length() < 1e-6, "rotated x {x:?}");
 }

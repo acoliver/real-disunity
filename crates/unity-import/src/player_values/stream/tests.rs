@@ -1,0 +1,141 @@
+use super::write_fields;
+use crate::player_values::{REFERENCES, VALUE_BACKINGS};
+use worldrunner_unity_serialized::{object::PPtr, script_data::Value};
+
+fn asset(path_id: i64) -> Value<&'static str> {
+    Value::Object(PPtr {
+        file_id: 0,
+        path_id,
+    })
+}
+
+#[test]
+fn compact_bytes_preserve_order_escaping_and_scalar_text() {
+    let fields = vec![
+        ("z", Value::Int(883)),
+        ("é", Value::String("雪\n\r\t\u{0000}\\\"".into())),
+        ("A\"", Value::UInt(u64::MAX)),
+        ("z", Value::Bool(false)),
+        (
+            "array",
+            Value::Array(vec![
+                Value::Float(f64::from(0.1_f32)),
+                Value::Float(f64::INFINITY),
+                Value::Float(f64::NEG_INFINITY),
+                Value::Float(f64::NAN),
+                Value::Float(-0.0),
+                Value::Float(0.0),
+                Value::Int(i64::MIN),
+                Value::Bool(true),
+                asset(0),
+            ]),
+        ),
+    ];
+    let mut bytes = Vec::new();
+    let mut notes = Vec::new();
+    write_fields(
+        &mut bytes,
+        &"Owner",
+        &fields,
+        |_| panic!("null reference"),
+        &mut notes,
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(bytes).unwrap(),
+        concat!(
+            r#"{"A\"":"18446744073709551615","array":["0.10000000149011612","Infinity","-Infinity","NaN","-0","0","-9223372036854775808","1",null],"#,
+            r#""z":"0","é":"雪\n\r\t\u0000\\\""}"#
+        )
+    );
+    assert!(notes.is_empty());
+}
+
+#[test]
+fn references_resolve_in_layout_order_including_discarded_fields() {
+    let fields = vec![
+        ("z", asset(37)),
+        ("a", Value::Reference(7)),
+        ("z", asset(32)),
+        ("second", Value::Reference(7)),
+        ("missing", Value::Reference(9)),
+        ("null", Value::Reference(-2)),
+        (
+            REFERENCES,
+            Value::Array(vec![Value::Struct(vec![
+                ("rid", Value::Int(7)),
+                ("class", Value::String("Node".into())),
+                ("namespace", Value::String("Game".into())),
+                ("assembly", Value::String("Example".into())),
+                (
+                    "data",
+                    Value::Struct(vec![("next", Value::Reference(7)), ("asset", asset(55))]),
+                ),
+            ])]),
+        ),
+    ];
+    let mut bytes = Vec::new();
+    let mut seen = Vec::new();
+    let mut notes = Vec::new();
+    write_fields(
+        &mut bytes,
+        &"Owner",
+        &fields,
+        |pptr| {
+            seen.push(pptr.path_id);
+            if pptr.path_id == 32 {
+                Err("not held".into())
+            } else {
+                Ok(seen.len())
+            }
+        },
+        &mut notes,
+    )
+    .unwrap();
+    assert_eq!(seen, [37, 55, 32, 55]);
+    assert_eq!(
+        String::from_utf8(bytes).unwrap(),
+        concat!(
+            r#"{"a":{"$managed":{"assembly":"Example","class":"Game.Node","fields":{"asset":{"$asset":2},"next":null}}},"#,
+            r#""missing":null,"null":null,"second":{"$managed":{"assembly":"Example","class":"Game.Node","fields":{"asset":{"$asset":4},"next":null}}},"z":null}"#,
+        )
+    );
+    assert_eq!(
+        notes,
+        [
+            "Owner.a.next: [SerializeReference] value 7 contains itself",
+            "Owner.z: not held",
+            "Owner.second.next: [SerializeReference] value 7 contains itself",
+            "Owner.missing: [SerializeReference] value 9 is not in the object's reference registry",
+        ]
+    );
+}
+
+#[test]
+fn repeated_records_create_no_intermediate_json_backings() {
+    let record = Value::Struct(vec![
+        ("name", Value::String("sample".into())),
+        ("n", Value::Int(42)),
+    ]);
+    let fields = vec![("rows", Value::Array(vec![record; 512]))];
+    let mut bytes = Vec::new();
+    VALUE_BACKINGS.set([0; 3]);
+    write_fields(
+        &mut bytes,
+        &"Owner",
+        &fields,
+        |_| unreachable!(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let backings = VALUE_BACKINGS.get();
+    let rows = [r#"{"n":"42","name":"sample"}"#; 512].join(",");
+    assert_eq!(
+        String::from_utf8(bytes).unwrap(),
+        format!("{{\"rows\":[{rows}]}}")
+    );
+    assert_eq!(
+        backings, [0; 3],
+        "intermediate JSON key, map and scalar backings"
+    );
+}

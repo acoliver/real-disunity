@@ -3,7 +3,25 @@
 //! values and serializable classes as objects of their fields, and references as plan
 //! entries.
 
-use std::{collections::BTreeMap, fmt::Display};
+pub(crate) mod stream;
+mod stream_references;
+
+#[cfg(test)]
+thread_local! {
+    static VALUE_BACKINGS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+#[cfg(test)]
+fn count_backing(kind: usize) {
+    let mut counts = VALUE_BACKINGS.get();
+    counts[kind] += 1;
+    VALUE_BACKINGS.set(counts);
+}
+
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Display},
+};
 
 use serde_json::{Map, Value as Json};
 use worldrunner_unity_serialized::{
@@ -61,6 +79,15 @@ impl<'d, 'layout, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, 'layou
         for (name, value) in fields {
             if *name != REFERENCES {
                 let json = self.value(&format_args!("{place}.{name}"), value);
+                #[cfg(test)]
+                {
+                    if out.is_empty() {
+                        count_backing(1);
+                    }
+                    if !name.is_empty() {
+                        count_backing(0);
+                    }
+                }
                 out.insert((*name).to_owned(), json);
             }
         }
@@ -68,11 +95,19 @@ impl<'d, 'layout, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, 'layou
     }
 
     fn value(&mut self, path: &dyn Display, value: &Value<&'layout str>) -> Json {
+        #[cfg(test)]
+        if match value {
+            Value::Bool(_) | Value::Int(_) | Value::UInt(_) | Value::Float(_) => true,
+            Value::String(text) => !text.is_empty(),
+            _ => false,
+        } {
+            count_backing(2);
+        }
         match value {
             Value::Bool(flag) => Json::String(if *flag { "1" } else { "0" }.to_owned()),
             Value::Int(number) => Json::String(number.to_string()),
             Value::UInt(number) => Json::String(number.to_string()),
-            Value::Float(number) => Json::String(float_text(*number)),
+            Value::Float(number) => Json::String(FloatText(*number).to_string()),
             Value::String(text) => Json::String(text.clone()),
             Value::Array(items) => Json::Array(
                 items
@@ -141,21 +176,40 @@ pub(crate) fn not_held(pptr: PPtr) -> String {
 }
 
 /// A float as the loader parses it; Rust writes infinities as `inf`, which .NET does not read.
-fn float_text(number: f64) -> String {
-    if number.is_infinite() {
-        if number > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
+struct FloatText(f64);
+
+impl Display for FloatText {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            f64::INFINITY => out.write_str("Infinity"),
+            f64::NEG_INFINITY => out.write_str("-Infinity"),
+            number => Display::fmt(&number, out),
         }
-        .to_owned()
-    } else {
-        number.to_string()
     }
 }
 
-/// A registry entry, or `None` for one with no value (a negative ID).
+struct RegistryEntry<'data, 'layout> {
+    class: String,
+    assembly: &'data str,
+    data: &'data ScriptFields<&'layout str>,
+}
+
 fn registered<'layout>(entry: &Value<&'layout str>) -> Option<(i64, Registered<'layout>)> {
+    let (id, entry) = registry_entry(entry)?;
+    Some((
+        id,
+        Registered {
+            class: entry.class,
+            assembly: entry.assembly.to_owned(),
+            data: entry.data.clone(),
+        },
+    ))
+}
+
+/// A registry entry, or `None` for one with no value (a negative ID).
+fn registry_entry<'data, 'layout>(
+    entry: &'data Value<&'layout str>,
+) -> Option<(i64, RegistryEntry<'data, 'layout>)> {
     let Value::Struct(parts) = entry else {
         return None;
     };
@@ -179,10 +233,10 @@ fn registered<'layout>(entry: &Value<&'layout str>) -> Option<(i64, Registered<'
     };
     Some((
         *id,
-        Registered {
+        RegistryEntry {
             class,
-            assembly: assembly.clone(),
-            data: data.clone(),
+            assembly,
+            data,
         },
     ))
 }

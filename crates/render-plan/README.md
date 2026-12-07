@@ -276,7 +276,8 @@ Indexed pixels outside the supplied palette return `GltfError::Image`, including
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
 The JPEG preflight checks component selectors and table availability through the end marker and returns typed errors before decoding.
 `catch_unwind` contains JPEG decoder panics in builds with `panic = "unwind"` and reports `GltfError::JpegDecoderPanic`.
-The panic hook still runs and the default hook prints the panic.
+A unit test drives the containment helper with a panicking closure and checks the typed error.
+The panic hook still runs and the default hook prints the panic; that is how `catch_unwind` behaves, and no test observes the hook itself.
 Programs that depend on this crate with `gltf` enabled inherit the exact `png` and `jpeg-decoder` version pins because the scratch bounds depend on those decoder implementations.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
@@ -323,7 +324,7 @@ Authored material factors must be finite as `f32` and in range for their fields,
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported.
+Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
 The strict entry points return `StockConversionError` for these conditions, where applicable:
 

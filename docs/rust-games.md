@@ -314,7 +314,7 @@ fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
     let asset = load_glb_path(path, GltfOptions { space: GltfSpace::EngineScene, ..GltfOptions::default() })?;
     for (world, primitive, material) in asset.instances() {
         println!("{:?}: {} vertices at {:?}",
-            material.name, primitive.positions.len(), world.w_axis.truncate());
+            material.name, primitive.positions().len(), world.w_axis.truncate());
     }
     Ok(())
 }
@@ -327,7 +327,7 @@ fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
 - When the normal map needs generated tangents, the loader uses its effective UV set and transform. A clearcoat normal map supplies the basis if there is no core normal map. The area-weighted basis differs from MikkTSpace. Corners with different signs or directions more than five degrees from the group's first frame get separate vertices, with the retained streams remapped together.
 - Loading retains raw bindings, alpha mode, emissive RGB and strength, and material extension parameters. `asset.space()` reports the coordinate space, and `asset.into_parts()` moves the scene, mesh, material, texture, node and world-transform tables, the default scene index and required extension list out without cloning.
 - For stock rendering, use `asset.stock_primitive(mesh, primitive)` to copy a mesh, or `asset.into_parts()` and `parts.take_stock_primitive(mesh, primitive)` to move it. Both resolve the primitive's own material and white texture. `primitive.into_stock(material, white_texture)` is a material override.
-- See [strict stock checks](../crates/render-plan/README.md#strict-stock-checks) for the exact conditions. Use `asset.validate_stock(primitive)` to check without taking ownership. Use `primitive.into_stock_with_losses(material, white_texture)` to accept the reported approximations. Blend and conflicting UV mappings still return `StockConversionError`.
+- See [strict stock checks](../crates/render-plan/README.md#strict-stock-checks) for the exact conditions. An omitted sampler filter selects the stock default; the mask check covers the texel alphas, not filtered samples; and the strict tangent check verifies the tangents the file authored, not the ones an exporter computed. Use `asset.validate_stock(primitive)` to check without taking ownership. Use `primitive.into_stock_with_losses(material, white_texture)` to accept the reported approximations. Blend and conflicting UV mappings still return `StockConversionError`.
 - Stock supports opaque and masked coverage. It omits emission at zero effective strength and the occlusion binding at zero occlusion strength. Lossy stock conversion samples occlusion at full strength for intermediate values. With the renderer’s specular occlusion option enabled, stock also attenuates direct light with ambient occlusion, which glTF does not specify. Lossy stock conversion approximates active textured emission with the texture's red channel tinted by albedo. It does not reproduce glTF emissive RGB or strength.
 - Draco, KTX2, meshopt, sparse accessors, skins, animations, morph targets, non-triangle modes, multiple buffers and URI resources return `GltfError::Unsupported`. Optional Draco, meshopt and Basis Universal remain unsupported even with fallbacks. Differential JPEG is also unsupported. Missing or malformed mesh, buffer, or image data returns a typed load error.
 

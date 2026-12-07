@@ -151,3 +151,31 @@ fn mask_cutoff_above_one_hides_even_fully_opaque_texels_in_lossy_stock() {
     );
     assert_eq!(losses, [StockLoss::FullyMasked]);
 }
+
+#[test]
+fn double_sided_normal_map_reports_back_face_loss() {
+    for (double_sided, scale, back_face) in
+        [(true, 1.0, true), (false, 1.0, false), (true, 0.0, false)]
+    {
+        let asset = load_glb(
+            &textured(&json!({
+                "doubleSided":double_sided,"normalTexture":{"index":0,"scale":scale}
+            })),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        let (_, primitive, material) = asset.instances().next().unwrap();
+        if back_face {
+            assert_eq!(
+                asset.validate_stock(primitive).unwrap_err().slot,
+                "normalTexture"
+            );
+            assert_eq!(asset.stock_primitive(0, 0).unwrap_err().slot, "normalTexture");
+        }
+        let (_, _, losses) = primitive
+            .clone()
+            .into_stock_with_losses(material, asset.white_texture)
+            .unwrap();
+        assert_eq!(losses.contains(&StockLoss::BackFaceTangents), back_face);
+    }
+}

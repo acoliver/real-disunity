@@ -24,6 +24,8 @@ pub enum StockLoss {
         slot: &'static str,
     },
     RegeneratedTangents,
+    /// Stock uses the wrong tangent frame on the back of a double-sided normal map.
+    BackFaceTangents,
     ClampedNormalScale,
     FullyMasked,
     Extension {
@@ -60,6 +62,9 @@ impl StockLoss {
             Self::ColoredEmission { .. } => "non-grey emissive factor",
             Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
             Self::RegeneratedTangents => "stock UV mapping requires replacing authored tangents",
+            Self::BackFaceTangents => {
+                "stock shades back faces of a double-sided normal map with the wrong tangent frame"
+            }
             Self::ClampedNormalScale => "stock clamps normal scale to 0..=4",
             Self::FullyMasked => "stock uses zero alpha for a cutoff above one",
             Self::Extension { .. } | Self::UnrecognizedExtension { .. } => {
@@ -78,6 +83,7 @@ impl StockLoss {
             | Self::OcclusionStrength { slot }
             | Self::Extension { slot } => slot,
             Self::RegeneratedTangents => "TANGENT",
+            Self::BackFaceTangents => "normalTexture",
             Self::ClampedNormalScale => "normalTexture.scale",
             Self::FullyMasked => "alphaCutoff",
             Self::UnrecognizedExtension { .. } => "extensions",
@@ -89,6 +95,8 @@ pub(super) fn core_losses<'a>(
     raw: &'a GltfMaterial,
     primitive: &GltfPrimitive,
 ) -> impl Iterator<Item = StockLoss> + 'a {
+    let back_face = (raw.double_sided && raw.normal.is_some() && raw.normal_scale != 0.0)
+        .then_some(StockLoss::BackFaceTangents);
     let colors = primitive.colors.as_ref().is_some_and(|colors| {
         colors
             .iter()
@@ -100,6 +108,7 @@ pub(super) fn core_losses<'a>(
     let [r, g, b] = factor;
     let non_grey = r.to_bits() != g.to_bits() || g.to_bits() != b.to_bits();
     [
+        back_face,
         (raw.active_occlusion().is_some() && raw.occlusion_strength < 1.0).then_some(
             StockLoss::OcclusionStrength {
                 slot: "occlusionTexture.strength",

@@ -269,6 +269,7 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
     assert_eq!(
         losses,
         [
+            StockLoss::BackFaceTangents,
             StockLoss::OcclusionStrength {
                 slot: "occlusionTexture.strength",
             },

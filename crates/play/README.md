@@ -61,14 +61,33 @@ The run logs it as `command line: ...`.
 Each step prints a `[player]` line, along with what the plan or the loader leaves out, so the last line before an error is the step that failed, and the error names the hook, component or frame.
 A built player also logs `[startup] <stage> <ms> ms` wall-clock durations measured with monotonic clocks.
 In a window `pre_first_update` spans from CLI entry to the first update; `first_dispatch` covers that update's scheduler and managed callbacks, excluding the render call.
+After game update 30 completes (frame 30 in `--capture` numbering), `[startup] f30 <ms> ms` reports elapsed time from CLI entry; runs with fewer than 31 frames have no `f30` line.
 Substages are inclusive where nested: import reads and decodes are part of planning, managed load stages are part of `run_slice`, and player shader totals cover work before the first update.
+Player scripts reuse field names from their decoded layouts during planning, including in arrays of records. Resource plans and their sidecar JSON keep the same format.
 Once the scene and resource plans exist, each distinct plan difference that concerns a shader (a material that names no shader, a material whose shader reference did not resolve, or a shader that did not plan) is printed as a `[player] shader:` line, up to 40, followed by a count of the rest.
 These are the causes of the materials that load with the fallback `Hidden/InternalErrorShader`.
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).
+
+Player resource catalogs and their sidecars are reused from complete generations under `target/play/player/resource-cache`.
+The generation key uses the exact script layout bytes, the resource importer revision, the running executable's path, size and modification time, and the input paths, sizes and modification times, including external and stream files.
+A `[startup] resource_cache hit` skips resource planning when all key fields match and the generation is complete; a missing, incomplete or changed-key generation reports `miss` and is rebuilt.
+After an atomic publish, the cache retains only the new generation and its publish lock, removing older generations and staging entries.
+Delete `target/play/player/resource-cache` manually to reclaim disk space or after replacing input bytes while preserving their sizes and timestamps.
+
 A player that imports a native library it does not ship for this platform, such as Old World's Wwise `AkSoundEngine`, loads its own `Plugins` file when there is one and otherwise the engine's substitute from the engine library's directory (the silent Wwise library, which `--player` builds there).
 See "Player native plugins" in `docs/unity-projects.md`.
 
 `--report-each-frame` prints the GPU report after every game frame of a run, in a window or not, not only at the end (the counts are the run's so far, except the stand-in census, which is the frame's own).
+`--update-phase-timers` prints one `[upd]` line to stderr per submitted game update in a windowed `--player` run. It is off by default. For example:
+
+```sh
+play --player /path/to/Game_Data --size 1280x720 --update-phase-timers
+```
+
+Times are seconds of wall time on the update thread. `total` runs from the previous submission (or window-loop startup for the first row). The exclusive phases are `game` (the player loop), `scene` (extraction, adaptation and publication), `render` (managed rendering, offscreen preparation and viewer rendering), `wait` (explicit GPU polling and surface operations), and `other` (remaining time). `gap` is the time from the previous submission to the start of this update and can include work measured in other phases. Blocking inside a measured phase counts toward that phase; these are not GPU execution times. `screen=current` means this submission wrote the game screen.
+
+On exit, `[upd-summary]` reports the midpoint median and nearest-rank p90 for each phase and the total. Updates that overflow the profiler's per-update span limit are marked with a nonzero `dropped` count and excluded from the summary.
+
 `--screen FRAME:FILE.png` (repeatable, like `--capture`, and several files may name one frame) plays the run in a windowless host with no display and writes the image after game frame FRAME (counting from 0) to FILE as an RGB PNG: the newest image of the screen with the game's UI over it, at `--size` (the window's default, 1920x1080, when it is not given).
 Each file is written when its frame's capture is delivered (`frame N captured to FILE`), and the run fails naming any frame that was not written.
 It takes `--frames` (one by default) and `--fixed-dt` (60 Hz by default) like a window run, and no `--key` or `--capture`, which make a window.

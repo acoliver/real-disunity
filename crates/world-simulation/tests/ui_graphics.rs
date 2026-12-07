@@ -403,7 +403,7 @@ fn appended_quads_keep_hierarchy_order_for_equal_sorting_keys() {
     draw(&mut world, second, renderer(unit_quad()));
     draw(&mut world, first, untextured);
     let mut plan = extract_world(&world, VIEWPORT).unwrap();
-    append_graphics(&mut plan, graphics(&world)).unwrap();
+    append_graphics(&mut plan, &graphics(&world)).unwrap();
     let textures: Vec<_> = plan.quads.iter().map(|q| q.texture).collect();
     assert_eq!(textures, [None, Some(1 << 40)]);
     assert!(plan.quads.iter().all(|q| q.overlay));
@@ -469,7 +469,7 @@ fn overlay_quads_under_a_perspective_camera_lie_inside_its_view() {
     let object = element(&mut world, canvas);
     draw(&mut world, object, renderer(unit_quad()));
     let mut plan = extract_world(&world, VIEWPORT).unwrap();
-    append_graphics(&mut plan, graphics(&world)).unwrap();
+    append_graphics(&mut plan, &graphics(&world)).unwrap();
     let view = plan.camera.expect("a presented camera");
     assert_eq!(plan.quads.len(), 1);
     for corner in plan.quads[0].corners {
@@ -717,7 +717,7 @@ fn a_2d_graphic_with_a_game_material_is_left_out() {
     draw(&mut world, game_look, drawn);
     assert_eq!(graphics(&world).len(), 2);
     let mut plan = extract_world(&world, VIEWPORT).unwrap();
-    append_graphics(&mut plan, graphics(&world)).unwrap();
+    append_graphics(&mut plan, &graphics(&world)).unwrap();
     assert_eq!(plan.quads.len(), 1, "only the engine's own look is drawn");
 }
 
@@ -794,7 +794,7 @@ fn a_target_graphic_adds_no_sprite_quad() {
     let object = element(&mut world, canvas);
     draw(&mut world, object, over_target(target));
     let mut plan = extract_world(&world, VIEWPORT).unwrap();
-    append_graphics(&mut plan, graphics(&world)).unwrap();
+    append_graphics(&mut plan, &graphics(&world)).unwrap();
     assert!(plan.quads.is_empty());
 }
 

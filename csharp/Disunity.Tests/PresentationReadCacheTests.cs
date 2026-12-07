@@ -2,7 +2,7 @@ using Disunity.Hosting;
 using Disunity.Native;
 using UnityEngine;
 
-internal static class PresentationReadCacheTests
+internal static partial class PresentationReadCacheTests
 {
     private sealed class Probe : MonoBehaviour { }
     private static readonly Dictionary<PresentationReadKind, int> Reads = new();
@@ -23,6 +23,7 @@ internal static class PresentationReadCacheTests
             Capture(failures, () => RectIsRevisionCached(failures));
             Capture(failures, () => TransformIsRevisionCached(failures));
             Capture(failures, () => RectChildTracksParentRect(failures));
+            NextTier(failures);
             Capture(failures, () => WorldResetClearsEntries(failures));
         }
         finally

@@ -28,6 +28,12 @@ pub(crate) fn boot(config: &ManagedHostConfig) -> Result<DisunityHost, HostError
     Ok(host)
 }
 
+pub(crate) fn f30(origin: Option<Instant>) {
+    if let Some(origin) = origin {
+        report("f30", origin.elapsed());
+    }
+}
+
 pub(crate) fn before_update(gpu: &PlayerGpu, origin: Option<Instant>) {
     let [decode, modules, pipelines] = gpu.startup_shader_times();
     report("shader_decode", decode);

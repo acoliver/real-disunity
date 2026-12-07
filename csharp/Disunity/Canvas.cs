@@ -6,11 +6,15 @@ namespace UnityEngine;
 public enum RenderMode { ScreenSpaceOverlay, ScreenSpaceCamera, WorldSpace }
 public sealed partial class Canvas : Behaviour
 {
+    private PresentationCache<DisunityCanvas> _readObservation;
+
     internal unsafe DisunityCanvas Read()
     {
-        DisunityCanvas value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Canvas, cameraLayout: true, hierarchyActivity: true);
+        if (_readObservation.TryRead(stamp, out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.Canvas);
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        return _readObservation.Store(stamp, value, Handle);
     }
     internal unsafe void Write(DisunityCanvas value)
     {

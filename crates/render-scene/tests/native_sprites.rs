@@ -253,7 +253,7 @@ fn glyph_frame(size: [u32; 2]) -> WorldSceneContribution {
             }],
         }],
     };
-    append_ui(&mut plan, ui).unwrap();
+    append_ui(&mut plan, &ui).unwrap();
     WorldSceneContribution::new(plan, &std::collections::BTreeMap::new()).unwrap()
 }
 #[test]

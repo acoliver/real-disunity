@@ -15,6 +15,8 @@ mod capture_offer;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/display_capture.rs"]
 pub(crate) mod display_capture;
+#[path = "retained_driver/step.rs"]
+mod step;
 #[cfg(feature = "test-support")]
 pub use display_capture::{
     DisplayCaptureEvidence, DisplayCompositeReceipt, DisplayDeliveredEvidence,
@@ -50,6 +52,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_program::unity::offscreen::producer::{CheckedProducer, ProducerRefusal};
 use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::PendingImage};
 use worldrunner_render_scene::CameraPose;
+use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
     PresentationBudgetPolicy, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
@@ -202,6 +205,7 @@ pub fn play_player_window_from(
         )
     })?;
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    CpuProfile::start_updates();
     driver.launch_start = Some(origin);
     let ran = viewer
         .run(start, &mut driver)
@@ -644,41 +648,6 @@ impl PlayerRetainedDriver {
         self.gpu.report().print(None);
     }
 
-    /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
-    /// capture is outstanding, which holds the game, the lights, the UI and the camera as they
-    /// were so the capture shows the frame that asked for it.
-    fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
-        let turn = self.script.next(tick);
-        let Turn::Advance { frame, .. } = turn else {
-            return self.check_waiting();
-        };
-        self.resize_screen(viewer.size());
-        self.host.set_screen(self.size[0], self.size[1])?;
-        if let Some(start) = self.viewer_started.take() {
-            crate::startup::report("viewer_startup", start.elapsed());
-            crate::startup::before_update(&self.gpu, self.launch_start);
-        }
-        let advanced = self.script.advance(&mut self.host, &turn);
-        if frame == 0 {
-            crate::startup::first_dispatch(&self.host);
-        }
-        advanced?;
-        if frame == 30 {
-            crate::startup::f30(self.launch_start);
-        }
-        let stand_ins = self
-            .report_each_frame
-            .then(|| self.gpu.report().stand_ins.clone());
-        let shown = self.show_frame(viewer, frame);
-        // A run that dies in a later frame still leaves the counts of the frames before it.
-        if let Some(before) = stand_ins {
-            eprintln!("[gpu] report after frame {frame}");
-            self.gpu.report().print(Some(&before));
-        }
-        let check = shown?;
-        self.capture(viewer, frame, check)
-    }
-
     /// A refused transaction cannot publish the viewer's screen or UI layers.
     fn check_refusal(&self, frame: u64) -> Result<(), PlayError> {
         self.gpu.take_refusal().map_or(Ok(()), |refusal| {
@@ -815,6 +784,7 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
+        let _span = CpuProfile::span("offscreen_offer");
         self.check_refusal(frame)?;
         let offer = self.screen_offer(frame);
         self.check_refusal(frame)?;
@@ -990,6 +960,12 @@ impl RetainedDriver for PlayerRetainedDriver {
         viewer: &mut RetainedEventHost<'_>,
         event: &RetainedEvent,
     ) -> Result<(), String> {
+        if matches!(
+            event,
+            RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
+        ) {
+            CpuProfile::complete_update();
+        }
         if let RetainedEvent::Input(input) = event {
             self.navigation.accept(input, self.size);
         }

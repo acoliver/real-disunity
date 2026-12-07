@@ -26,7 +26,7 @@ fn drawn(mode: impl FnOnce(ComponentHandle) -> CanvasMode) -> (bool, Vec<SpriteQ
     assert_eq!(ui.texts.len(), 1);
     let overlay = ui.texts[0].overlay;
     let mut plan = extract_world(&world, VIEWPORT).unwrap();
-    append_ui_from(&mut plan, ui, 1).unwrap();
+    append_ui_from(&mut plan, &ui, 1).unwrap();
     (overlay, plan.quads)
 }
 
@@ -97,7 +97,7 @@ fn enabled_camera_on_another_display_keeps_canvas_text_at_world_points() {
     assert!(!ui.texts[0].overlay);
     let mut plan = extract_world(&world, VIEWPORT).unwrap();
     assert!(plan.camera.is_none(), "no camera presents the main display");
-    append_ui_from(&mut plan, ui, 1).unwrap();
+    append_ui_from(&mut plan, &ui, 1).unwrap();
     assert!(!plan.quads.is_empty());
     assert!(plan.quads.iter().all(|quad| !quad.overlay));
 }

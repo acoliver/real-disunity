@@ -61,8 +61,6 @@ impl World {
         previous: Option<ObjectHandle>,
         parent: Option<ObjectHandle>,
     ) {
-        #[cfg(feature = "ui")]
-        self.ui_canvas_orders.clear();
         if previous != parent {
             for owner in previous.into_iter().chain(parent) {
                 self.note_managed_change(owner, ReadKind::Children);

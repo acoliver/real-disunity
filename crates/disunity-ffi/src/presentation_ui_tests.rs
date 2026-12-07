@@ -25,11 +25,14 @@ fn streamed_image_draws_are_refused_without_writing_abi_outputs() {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![draw],
-        streams: BTreeMap::from([(key.id, frame)]),
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw],
+            streams: BTreeMap::from([(key.id, frame)]),
+            ..Default::default()
+        }
+        .into(),
+    );
     let (mut draws, mut textures) = (91, 92);
     let result = unsafe { disunity_presentation_ui_count(world, &mut draws, &mut textures) };
     assert_eq!(result.code, crate::abi::result_code::ERROR);
@@ -64,10 +67,13 @@ fn streamed_image_draws_are_refused_without_writing_abi_outputs() {
     crate::lock_store()
         .session_mut(still_world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![snapshot_draw(0, 0)],
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![snapshot_draw(0, 0)],
+            ..Default::default()
+        }
+        .into(),
+    );
     let (mut still_draws, mut still_textures) = (91, 92);
     assert_eq!(
         unsafe {
@@ -126,10 +132,13 @@ fn triangle_copy_out(depth_test: bool) {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![draw],
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw],
+            ..Default::default()
+        }
+        .into(),
+    );
     let mut meta = DisunityUiDraw::default();
     let mut quad = DisunityQuad::default();
     assert_eq!(
@@ -241,7 +250,8 @@ fn count_snapshot(draws: Vec<UiDraw>) -> (i32, u32, u32) {
         worldrunner_world_simulation::ui::presentation::UiPresentation {
             draws,
             ..Default::default()
-        },
+        }
+        .into(),
     );
     let (mut draws, mut textures) = (99, 99);
     let result = unsafe { disunity_presentation_ui_count(world, &mut draws, &mut textures) };
@@ -488,18 +498,21 @@ fn distance_copy_out_preserves_style_and_atlas_bytes() {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![draw],
-        coverage: std::collections::BTreeMap::from([(
-            7,
-            CoverageTexture {
-                width: 2,
-                height: 2,
-                bytes: std::sync::Arc::from([0, 125, 130, 255]),
-            },
-        )]),
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw],
+            coverage: std::collections::BTreeMap::from([(
+                7,
+                CoverageTexture {
+                    width: 2,
+                    height: 2,
+                    bytes: std::sync::Arc::from([0, 125, 130, 255]),
+                },
+            )]),
+            ..Default::default()
+        }
+        .into(),
+    );
     let mut meta = DisunityUiDraw::default();
     let mut quad = DisunityQuad::default();
     let mut coverage = DisunityCoverage::default();
@@ -541,10 +554,13 @@ fn a_draw_with_a_material_round_trips_the_abi() {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![shaped, plain],
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![shaped, plain],
+            ..Default::default()
+        }
+        .into(),
+    );
     let read = |index| {
         let (mut meta, mut quad) = (DisunityUiDraw::default(), DisunityQuad::default());
         let result = unsafe { disunity_presentation_ui_draw(world, index, &mut meta, &mut quad) };

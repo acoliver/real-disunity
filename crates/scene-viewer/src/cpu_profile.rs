@@ -49,6 +49,18 @@ impl CpuProfile {
         })
     }
 
+    /// Opens a recorder for one update, with a fresh row budget.
+    pub fn frame_profile(frame: u64) -> Option<Self> {
+        let profile = Self::begin()?;
+        Self::frame(frame);
+        Some(profile)
+    }
+
+    /// Whether this thread is currently recording.
+    pub fn enabled() -> bool {
+        ACTIVE.with_borrow(Option::is_some)
+    }
+
     /// Correlate subsequent spans with the supplied update identity.
     pub fn frame(frame: u64) {
         ACTIVE.with_borrow_mut(|active| {

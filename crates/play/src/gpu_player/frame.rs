@@ -136,7 +136,10 @@ impl PlayerGpu {
         capture: Capture<'_>,
     ) -> Result<Option<BuiltOperations>, PlayError> {
         let prior_ui = self.flushed_ui.take();
-        let mut snapshot = host.graphics_snapshot()?;
+        let mut snapshot = {
+            let _span = crate::update_timing::Profile::span("presentation_snapshot");
+            host.graphics_snapshot()?
+        };
         let host_work_count = snapshot.work.len();
         if let Some(ui) = ui {
             ui.register(&mut snapshot);

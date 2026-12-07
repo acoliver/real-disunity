@@ -207,6 +207,7 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         inputs: AdaptInputs<'_>,
     ) -> Adapted {
+        let _span = crate::update_timing::Profile::span("adapter_mapping");
         let snapshot = work.snapshot;
         self.epoch += 1;
         let mut notes = Report::default();
@@ -521,6 +522,7 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
+    let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
     let operations = match state.build(runtime, arena, &adapted.frame) {
         Ok(operations) => operations,

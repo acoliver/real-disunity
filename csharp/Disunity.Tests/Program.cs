@@ -372,6 +372,7 @@ Require(defaultParameters.Length == 2 && defaultParameters[0].IsFunctionPointer 
     "disunity_gpu_flush_register_default: wrong complete parameter signature");
 checkedImports.Add("disunity_gpu_flush_register_default");
 CheckImport("disunity_gpu_flush", u64);
+CheckImport("disunity_profile_graphics_update", u64, u64);
 CheckImport("disunity_graphics_snapshot", u64, bytes, u32, u32.MakePointerType());
 CheckImport("disunity_presentation_revisions_address", u64.MakePointerType().MakePointerType());
 var unverified = bindings.GetMethods(Imports).Select(method => method.Name).Except(checkedImports).ToArray();

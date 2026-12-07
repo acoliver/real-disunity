@@ -35,7 +35,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
             [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
-            [--report-each-frame] [--global NAME=v0,v1,v2,v3]...
+            [--report-each-frame] [--update-phase-timers] [--global NAME=v0,v1,v2,v3]...
             [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
 #[derive(Default)]
@@ -63,6 +63,7 @@ struct Arguments {
     stand_ins: StandInLook,
     /// Whether `--report-each-frame` was given.
     report_each_frame: bool,
+    update_phase_timers: bool,
     /// The player's command line after its executable path, in the order given.
     command_line: Vec<String>,
 }
@@ -239,6 +240,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
     while let Some(arg) = args.next() {
         if arg == "--report-each-frame" {
             arguments.report_each_frame = true;
+        } else if arg == "--update-phase-timers" {
+            arguments.update_phase_timers = true;
         } else if matches!(arg.as_str(), "--move" | "--click" | "--wheel") {
             parse_pointer(&arg, &mut args, &mut arguments.pointer_events)?;
         } else if arg.starts_with("--") {
@@ -279,6 +282,9 @@ fn player(
             || !arguments.keys.is_empty()
             || !arguments.pointer_events.is_empty()
             || !arguments.captures.is_empty());
+    if arguments.update_phase_timers && !windowed {
+        return Err("--update-phase-timers requires a windowed --player run".into());
+    }
     // The window opens at `--size`, else at `WINDOW_SIZE`; a windowless run that writes the
     // screen has the same size, which the player reads as its own screen.
     let size = arguments.size.unwrap_or(WINDOW_SIZE);
@@ -289,6 +295,7 @@ fn player(
         globals: &arguments.globals,
         stand_ins: arguments.stand_ins,
         report_each_frame: arguments.report_each_frame,
+        update_phase_timers: arguments.update_phase_timers,
         read_targets: &arguments.reads,
     };
     let prepared = worldrunner_play::startup::measure("prepare_player", || {
@@ -413,6 +420,9 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
     check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {
         return player(&data, &arguments, origin);
+    }
+    if arguments.update_phase_timers {
+        return Err("--update-phase-timers requires a windowed --player run".into());
     }
     let game = arguments.game.ok_or("name a game")?;
     let prepared = prepare(game, arguments.font.as_deref(), arguments.seed)

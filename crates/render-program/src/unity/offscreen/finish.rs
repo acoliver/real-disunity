@@ -222,19 +222,30 @@ impl Finish<'_> {
         let program = request.program;
         if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
             match prototype.rebind(bindings.clone(), draw.geometry.clone()) {
-                Ok(rebound) => return Ok(rebound),
+                Ok(rebound) => {
+                    self.runtime.counters.pipeline_hit();
+                    return Ok(rebound);
+                }
                 Err(ContractError::Pipeline) => {}
                 Err(error) => return Err(error.into()),
             }
         }
         let modules = self.runtime.program_modules(program)?;
         let device = self.runtime.device().clone();
+        let started = self
+            .runtime
+            .counters
+            .profiling_pipeline_cache()
+            .then(std::time::Instant::now);
         let created =
             with_pipeline_descriptor(request, &modules, &program.gpu.pipeline, |descriptor| {
                 self.runtime.guarded(|| {
                     CheckedDraw::with_geometry(&device, descriptor, bindings, draw.geometry.clone())
                 })
             })??;
+        if let Some(started) = started {
+            self.runtime.counters.pipeline_built(started.elapsed());
+        }
         self.pipelines
             .insert(key, CachedPipeline::Camera(Box::new(created.clone())));
         Ok(created)
@@ -279,6 +290,7 @@ impl Finish<'_> {
         request.check_color_outputs()?;
         let key = fullscreen_key(&request, bindings);
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {
+            self.runtime.counters.pipeline_hit();
             return Ok(pipeline.clone());
         }
         let modules = self.runtime.program_modules(program)?;

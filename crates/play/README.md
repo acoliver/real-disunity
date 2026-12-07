@@ -78,6 +78,8 @@ A player that imports a native library it does not ship for this platform, such 
 See "Player native plugins" in `docs/unity-projects.md`.
 
 `--report-each-frame` prints the GPU report after every game frame of a run, in a window or not, not only at the end (the counts are the run's so far, except the stand-in census, which is the frame's own).
+
+`--update-phase-timers` reports wall times and work counts for a windowed `--player` run. `[upd]` gives the update thread's total and advance time. `[managed-phase]` identifies explicit cameras by managed frame and ordinal; `[native-phase]`, `[native-count]` and `[phase]` show snapshot, adapter and submission work. Spans can nest. Time spent resolving a read can include waiting for GPU work; these lines do not measure GPU execution directly. The switch is off by default.
 `--screen FRAME:FILE.png` (repeatable, like `--capture`, and several files may name one frame) plays the run in a windowless host with no display and writes the image after game frame FRAME (counting from 0) to FILE as an RGB PNG: the newest image of the screen with the game's UI over it, at `--size` (the window's default, 1920x1080, when it is not given).
 Each file is written when its frame's capture is delivered (`frame N captured to FILE`), and the run fails naming any frame that was not written.
 It takes `--frames` (one by default) and `--fixed-dt` (60 Hz by default) like a window run, and no `--key` or `--capture`, which make a window.

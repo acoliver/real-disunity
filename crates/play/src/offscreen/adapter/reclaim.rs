@@ -59,6 +59,7 @@ impl Settling {
     /// [`Wait`](Self::Wait).
     fn collect(self, runtime: &ProgramRuntime) {
         // A poll that fails leaves the completed count where it was, which frees less.
+        let _span = crate::update_timing::Profile::span("reclaim_poll");
         let _ = runtime.device().poll(self.poll_type());
         runtime.collect();
     }

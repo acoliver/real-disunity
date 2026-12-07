@@ -23,6 +23,8 @@ pub struct PresentationKinds(u8);
 impl PresentationKinds {
     pub const ALL: Self = Self((1 << 6) - 1);
     pub const RENDER: Self = Self(1 << PresentationKind::Render as u8);
+    pub(crate) const TRANSFORM_AND_RENDER: Self =
+        Self(Self::RENDER.0 | (1 << PresentationKind::Transform as u8));
 
     pub const fn from_kind(kind: PresentationKind) -> Self {
         Self(1 << kind as u8)
@@ -144,8 +146,8 @@ impl World {
 pub(crate) const HIERARCHY: usize = 0;
 pub(crate) const ACTIVITY: usize = 1;
 pub(crate) const ENABLED: usize = 2;
-const RECT: usize = 3;
-const TRANSFORM: usize = 4;
+pub(crate) const RECT: usize = 3;
+pub(crate) const TRANSFORM: usize = 4;
 const REVISION_KINDS: usize = 5;
 
 pub(crate) fn component_changes(
@@ -175,12 +177,20 @@ pub(crate) fn component_changes(
 }
 
 fn render_component(desc: &ComponentDesc) -> bool {
+    #[cfg(feature = "ui")]
+    if matches!(
+        desc,
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+    ) {
+        return true;
+    }
     matches!(
         desc,
         ComponentDesc::MeshRenderer(_)
             | ComponentDesc::MeshFilter(_)
             | ComponentDesc::Renderer { .. }
             | ComponentDesc::MeshInstance(_)
+            | ComponentDesc::Sprite(_)
     )
 }
 
@@ -191,6 +201,22 @@ pub(crate) fn layout_presence(desc: &ComponentDesc) -> u8 {
         ComponentDesc::Camera(_) => 1 << RECT,
         _ => 0,
     }
+}
+
+pub(crate) fn pending_presence(desc: &ComponentDesc) -> u8 {
+    layout_presence(desc) | pending_render_presence(desc)
+}
+
+pub(crate) fn pending_render_presence(desc: &ComponentDesc) -> u8 {
+    // Sprite and canvas views omit pending leaves. A pending canvas group can also change tint.
+    #[cfg(feature = "ui")]
+    if matches!(
+        desc,
+        ComponentDesc::CanvasRenderer(_) | ComponentDesc::CanvasGroup(_)
+    ) {
+        return 1 << PresentationKind::Render as u8;
+    }
+    u8::from(matches!(desc, ComponentDesc::Sprite(_))) << PresentationKind::Render as u8
 }
 
 fn enabled(desc: &ComponentDesc) -> Option<bool> {

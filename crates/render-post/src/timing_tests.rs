@@ -198,7 +198,10 @@ fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes(
         1,
         "nothing is resolved before the sampled submission completes"
     );
+    // `take_ready` only pushes the resolve to the authority's lane; an unindexed poll waits only
+    // for work the lane has already put on the queue.
     let wait = || {
+        authority.wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,

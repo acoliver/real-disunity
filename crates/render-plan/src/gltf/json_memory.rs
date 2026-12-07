@@ -14,13 +14,13 @@ type Precision = super::material_factors::StockPrecision<Option<f64>>;
 // 96 bytes of children) or IndexMap's initial entry and bucket allocations.
 const ITEM_BYTES: u64 = 160;
 const OBJECT_BYTES: u64 = 768;
-const OBJECT_AND_RECORD_BUDGET: usize = 104 * 1024 * 1024;
+const ENCODED_OBJECT_RECORD_BUDGET: usize = 232 * 1024 * 1024;
 
-// Decoded string payloads plus the parser's reusable escape scratch are bounded
-// by twice the encoded chunk. The model uses 64-bit layouts even on 32-bit.
-const ESTIMATE: u64 = 2 * limits::MAX_JSON_BYTES as u64
-    + limits::MAX_JSON_ITEMS as u64 * ITEM_BYTES
-    + OBJECT_AND_RECORD_BUDGET as u64;
+// A decoded string payload fits its encoded token, and serde_json's reusable
+// escape scratch can have up to twice the token's length in capacity. Charge
+// both at once. The model uses 64-bit layouts even on 32-bit.
+const ESTIMATE: u64 =
+    limits::MAX_JSON_ITEMS as u64 * ITEM_BYTES + ENCODED_OBJECT_RECORD_BUDGET as u64;
 const _: () = assert!(
     ESTIMATE < i32::MAX as u64 / 4,
     "glTF JSON estimate exceeds the 32-bit budget"
@@ -30,11 +30,12 @@ const _: () = assert!(
     "glTF JSON Value layout outgrew its budget"
 );
 
-pub(super) fn check(objects: usize, typed_bytes: u64) -> Result<(), GltfError> {
-    if objects as u64 * OBJECT_BYTES + typed_bytes > OBJECT_AND_RECORD_BUDGET as u64 {
+pub(super) fn check(encoded: usize, objects: usize, typed_bytes: u64) -> Result<(), GltfError> {
+    let bytes = 3 * encoded as u64 + objects as u64 * OBJECT_BYTES + typed_bytes;
+    if bytes > ENCODED_OBJECT_RECORD_BUDGET as u64 {
         return Err(GltfError::Limit {
-            resource: "JSON object and typed record bytes",
-            limit: OBJECT_AND_RECORD_BUDGET,
+            resource: "JSON encoded, object and typed record bytes",
+            limit: ENCODED_OBJECT_RECORD_BUDGET,
         });
     }
     Ok(())

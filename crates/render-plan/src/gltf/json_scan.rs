@@ -76,7 +76,7 @@ pub(super) fn scan(bytes: &[u8], limits: GltfLimits) -> Result<Scanned, GltfErro
         scan.deferred
             .get_or_insert_with(|| GltfError::invalid("node child list exceeds the node table"));
     }
-    json_memory::check(scan.objects, scan.typed_bytes)?;
+    json_memory::check(bytes.len(), scan.objects, scan.typed_bytes)?;
     Ok(Scanned {
         items: limits.max_json_items - scan.items.remaining(),
         deferred: scan.deferred,

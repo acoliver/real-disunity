@@ -282,7 +282,7 @@ The loader discards `extras` of every JSON type before the typed parse.
 JSON limits above 64 MiB, 1,800,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing.
 The default byte limit is 32 MiB and the default item limit is 1,800,000.
 A node with all three TRS fields takes 28 items before any names, links or other fields, so 60,000 such nodes fit with default options.
-The scanner also enforces a combined 104 MiB estimate for object overhead and typed record storage; object-heavy files can hit that limit before reaching the item ceiling.
+The scanner also enforces a combined 232 MiB estimate for encoded string data and parser scratch, object overhead and typed record storage; files can hit that limit before reaching the item ceiling.
 The JSON allocation estimate also counts the value tree, container capacity and string data. No 32-bit target is built or tested here.
 These ceilings do not make allocation failure recoverable: the JSON tree, typed records and decoder buffers allocate infallibly, so running out of memory inside the limits can abort the process.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.

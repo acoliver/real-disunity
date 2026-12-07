@@ -286,7 +286,7 @@ fn unsupported_document_content_takes_precedence_over_damaged_png() {
         ),
     ] {
         let bytes = edit_glb(&source, |doc, _| {
-            doc.pointer_mut(path).unwrap()[field] = value
+            doc.pointer_mut(path).unwrap()[field] = value;
         });
         assert_unsupported(load_glb(&bytes, GltfOptions::default()), feature);
     }
@@ -348,7 +348,7 @@ fn bin_chunk_length_must_match_the_declaration_except_for_alignment_padding() {
     let source = triangle_glb();
     for length in [32, 37] {
         let bytes = edit_glb(&source, |doc, _| {
-            doc["buffers"][0]["byteLength"] = json!(length)
+            doc["buffers"][0]["byteLength"] = json!(length);
         });
         assert_invalid_container(&bytes, "BIN chunk does not match its buffer declaration");
     }

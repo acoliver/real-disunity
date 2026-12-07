@@ -384,3 +384,58 @@ fn untextured_mask_compares_the_cutoff_at_authored_precision() {
         .unwrap();
     assert_eq!(losses, [StockLoss::MaskCoverage]);
 }
+
+#[test]
+fn stock_occlusion_compares_strength_in_millionths() {
+    check_stock_precision(
+        json!({"occlusionTexture":{"index":0,"strength":0.99999994}}),
+        json!({"occlusionTexture":{"index":0,"strength":0.999998}}),
+        StockLoss::OcclusionStrength {
+            slot: "occlusionTexture.strength",
+        },
+    );
+}
+
+#[test]
+fn stock_ior_compares_the_default_in_millionths() {
+    check_stock_precision(
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.5000001192092896}}}),
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.500002}}}),
+        StockLoss::Extension {
+            slot: "KHR_materials_ior",
+        },
+    );
+}
+
+#[test]
+fn stock_emission_compares_grey_channels_in_millionths() {
+    let material = |blue| {
+        json!({"emissiveFactor":[1,1,blue], "emissiveTexture":{"index":0},
+               "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})
+    };
+    check_stock_precision(
+        material(0.99999994),
+        material(0.999998),
+        StockLoss::ColoredEmission {
+            slot: "emissiveFactor",
+        },
+    );
+}
+
+fn check_stock_precision(inside: serde_json::Value, outside: serde_json::Value, loss: StockLoss) {
+    for (material, expected) in [(inside, &[][..]), (outside, std::slice::from_ref(&loss))] {
+        let asset = load_glb(&textured(&material), GltfOptions::default()).unwrap();
+        let strict = asset.stock_primitive(0, 0);
+        if expected.is_empty() {
+            strict.unwrap();
+        } else {
+            assert_eq!(strict.unwrap_err().slot, loss.slot());
+        }
+        let (_, primitive, raw) = asset.instances().next().unwrap();
+        let (_, _, losses) = primitive
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(losses, expected, "{material}");
+    }
+}

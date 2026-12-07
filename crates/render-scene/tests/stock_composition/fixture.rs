@@ -1,12 +1,11 @@
 //! The synthetic scene the composition tests draw: one lit quad under screen-space metadata.
 use worldrunner_render_plan::{
     MaterialHandle, MeshHandle, RenderScene, SceneAlphaMode, SceneAmbient, SceneAntiAlias,
-    SceneBlend, SceneBlendKind, SceneCamera, SceneColor, SceneColorGrading, SceneDirection,
-    SceneEffects, SceneEffectsParts, SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh,
-    SceneMeshLod, SceneObject, SceneParts, SceneResources, SceneShadowCascades, SceneSky,
-    SceneSsao, SceneSsaoDepthFootprint, SceneSsaoFilter, SceneSsaoKernel, SceneSsaoReceiver,
-    SceneSsr, SceneSun, SceneTexture, SceneTransform, SceneVertex, TexelFormat, TextureColorSpace,
-    TextureHandle,
+    SceneCamera, SceneColor, SceneColorGrading, SceneDirection, SceneEffects, SceneEffectsParts,
+    SceneGeometry, SceneMaterial, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneObject,
+    SceneParts, SceneResources, SceneShadowCascades, SceneSky, SceneSsao, SceneSsaoDepthFootprint,
+    SceneSsaoFilter, SceneSsaoKernel, SceneSsaoReceiver, SceneSun, SceneTexture, SceneTransform,
+    SceneVertex, TexelFormat, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 
@@ -72,21 +71,7 @@ pub fn scene() -> RenderScene {
     scene_with(effects(), SceneAlphaMode::Opaque)
 }
 
-pub fn blended_reflection_scene() -> RenderScene {
-    let effects = effects()
-        .with_ssr(SceneSsr {
-            enabled: true,
-            ..Default::default()
-        })
-        .unwrap();
-    let blend = SceneBlend {
-        depth_write: true,
-        ..SceneBlend::new(SceneBlendKind::Straight)
-    };
-    scene_with(effects, SceneAlphaMode::Blend(blend))
-}
-
-fn scene_with(effects: SceneEffects, alpha_mode: SceneAlphaMode) -> RenderScene {
+pub(super) fn scene_with(effects: SceneEffects, alpha_mode: SceneAlphaMode) -> RenderScene {
     let half = 3_000;
     let corners = [
         ([-half, -half, 0], [0, 0]),

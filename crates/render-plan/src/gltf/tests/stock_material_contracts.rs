@@ -345,3 +345,42 @@ fn two_active_maps_on_different_uv_sets_still_fail_strict() {
         "normalTexture"
     );
 }
+
+#[test]
+fn textured_mask_keeps_the_exact_millionth_tie() {
+    // At alpha 17, both sides keep the texel: 17 * 100005 == 255 * 6667
+    // in stock units, and the authored product also reaches the cutoff.
+    let asset = load_glb(
+        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.006667,
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0},
+                                   "baseColorFactor":[1,1,1,0.100005]}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    asset.stock_primitive(0, 0).unwrap();
+    let (_, p, raw) = asset.instances().next().unwrap();
+    let (_, _, losses) = p
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn untextured_mask_compares_the_cutoff_at_authored_precision() {
+    // Alpha 1 times the authored factor falls below the cutoff. After stock
+    // rounding, both factor and cutoff are 500000 and the fragment is kept.
+    let asset = load_glb(
+        &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.500000001,
+            "pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5]}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(asset.stock_primitive(0, 0).unwrap_err().slot, "alphaCutoff");
+    let (_, p, raw) = asset.instances().next().unwrap();
+    let (_, _, losses) = p
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(losses, [StockLoss::MaskCoverage]);
+}

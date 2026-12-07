@@ -60,6 +60,7 @@ pub(super) struct RoundingLosses {
 
 struct Streams {
     positions: Vec<Vec3>,
+    packed_positions: Vec<[i64; 3]>,
     normals: Option<Vec<Vec3>>,
     uv0: Option<Vec<[f32; 2]>>,
     uv1: Option<Vec<[f32; 2]>>,
@@ -86,9 +87,9 @@ fn load_primitive(
         return Err(GltfError::unsupported("morph targets"));
     }
     let extra_uvs = validate_material_uvs(primitive, material)?;
-    let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
+    let mut data = read_streams(primitive, blob, budget, extra_uvs, options.space)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
-    let rounding = rounding_losses(options.space, &data.positions, &data.indices);
+    let rounding = rounding_losses(options.space, &data);
     data.generate_flat_normals(budget, mesh, primitive.index())?;
     let authored_tangents = data.tangents.is_some();
     let normal = material.tangent_binding();
@@ -117,20 +118,15 @@ fn load_primitive(
     )
 }
 
-fn rounding_losses(space: GltfSpace, positions: &[Vec3], indices: &[u32]) -> RoundingLosses {
-    let scale = position_scale(space);
+fn rounding_losses(space: GltfSpace, data: &Streams) -> RoundingLosses {
     let mut losses = RoundingLosses::default();
-    for triangle in indices.as_chunks::<3>().0 {
-        let points = triangle.map(|i| space.position(positions[i as usize]));
-        let [a, b, c] = points.map(Vec3::as_dvec3);
+    for triangle in data.indices.as_chunks::<3>().0 {
+        let [a, b, c] = triangle.map(|i| space.direction(data.positions[i as usize]).as_dvec3());
         let before = (b - a).cross(c - a);
-        if !before.is_finite() || before == DVec3::ZERO {
+        if before == DVec3::ZERO {
             continue;
         }
-        let [Ok(a), Ok(b), Ok(c)] = points.map(|p| quantize(p.to_array(), scale)) else {
-            // The mesh writer reports the position out of range.
-            continue;
-        };
+        let [a, b, c] = triangle.map(|i| data.packed_positions[i as usize]);
         let edge = |end: [i64; 3]| {
             DVec3::from_array(std::array::from_fn(|i| {
                 (i128::from(end[i]) - i128::from(a[i]))
@@ -148,11 +144,16 @@ fn rounding_losses(space: GltfSpace, positions: &[Vec3], indices: &[u32]) -> Rou
     losses
 }
 
-fn position_scale(space: GltfSpace) -> f64 {
-    if space == GltfSpace::Authored {
-        1000.0
-    } else {
-        1.0
+fn packed_position(space: GltfSpace, position: Vec3) -> Result<[i64; 3], GltfError> {
+    let [x, y, z] = quantize(position.to_array(), 1000.0)?;
+    match space {
+        GltfSpace::Authored => Ok([x, y, z]),
+        GltfSpace::EngineScene => Ok([
+            x,
+            z.checked_neg()
+                .ok_or_else(|| GltfError::invalid("vertex value exceeds scene precision range"))?,
+            y,
+        ]),
     }
 }
 
@@ -181,6 +182,7 @@ fn read_streams(
     blob: &[u8],
     budget: &mut GeometryBudget,
     extra_uvs: BTreeSet<u32>,
+    space: GltfSpace,
 ) -> Result<Streams, GltfError> {
     let count = validate_streams(primitive)?;
     budget.vertices.charge(count)?;
@@ -205,13 +207,25 @@ fn read_streams(
         let coords = read_uv(set)?.ok_or(GltfError::Missing("material UVs"))?;
         extra.insert(set, coords);
     }
+    let normals = reader
+        .read_normals()
+        .map(|n| vertices.collect(count, n.map(Vec3::from_array)))
+        .transpose()?;
+    let tangents = if normals.is_some() {
+        reader
+            .read_tangents()
+            .map(|t| vertices.collect(count, t))
+            .transpose()?
+    } else {
+        None
+    };
+    let packed_positions =
+        vertices.try_collect(count, positions.iter().map(|&v| packed_position(space, v)))?;
     let data = Streams {
         positions,
+        packed_positions,
         indices,
-        normals: reader
-            .read_normals()
-            .map(|n| vertices.collect(count, n.map(Vec3::from_array)))
-            .transpose()?,
+        normals,
         uv0: read_uv(0)?,
         uv1: read_uv(1)?,
         extra_uvs: extra,
@@ -219,10 +233,7 @@ fn read_streams(
             .read_colors(0)
             .map(|color| vertices.collect(count, color.into_rgba_f32()))
             .transpose()?,
-        tangents: reader
-            .read_tangents()
-            .map(|t| vertices.collect(count, t))
-            .transpose()?,
+        tangents,
         generated_frames: None,
     };
     data.validate_floats()?;
@@ -392,6 +403,7 @@ impl Streams {
         budget.vertices.release(original.saturating_sub(corners));
         let vertices = &budget.vertices;
         self.positions = reindex(&self.positions, &self.indices, vertices)?;
+        self.packed_positions = reindex(&self.packed_positions, &self.indices, vertices)?;
         let mut normals = vertices.capacity(corners)?;
         for (triangle, points) in self.positions.as_chunks::<3>().0.iter().enumerate() {
             let [a, b, c] = points.map(Vec3::as_dvec3);
@@ -424,7 +436,6 @@ impl Streams {
         for uv in self.extra_uvs.values_mut() {
             *uv = reindex(uv, &self.indices, vertices)?;
         }
-        self.tangents = None;
         self.indices = generated_indices(corners, &budget.indices)?;
         self.normals = Some(normals);
         Ok(())
@@ -462,6 +473,7 @@ impl Streams {
             &budget.indices,
         )?;
         extend_stream(&mut self.positions, &frames.splits, &budget.vertices)?;
+        extend_stream(&mut self.packed_positions, &frames.splits, &budget.vertices)?;
         extend_stream(normals, &frames.splits, &budget.vertices)?;
         for stream in self
             .uv0
@@ -493,7 +505,6 @@ impl Streams {
                     .map(|v| space.position(v).to_array()),
             )?
             .into_boxed_slice();
-        let position_scale = position_scale(space);
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
         let mut vertices = budget.capacity(positions.len())?;
@@ -507,7 +518,7 @@ impl Streams {
                 (None, None) => None,
             };
             vertices.push(SceneVertex {
-                position_millimeters: quantize(position, position_scale)?,
+                position_millimeters: *stream_element(&self.packed_positions, index)?,
                 normal_micro: quantized_normal(space, normal)?,
                 tangent_micro: tangent,
                 texcoord_micro: quantize(

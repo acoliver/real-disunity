@@ -102,3 +102,115 @@ fn millimetre_rounding_reports_collapsed_and_reversed_triangles_without_dropping
         assert_eq!(p.mesh.lods()[0].indices(), [0, 1, 2]);
     }
 }
+
+#[test]
+fn millimetre_rounding_agrees_between_coordinate_spaces() {
+    let bytes = edit_glb(&triangle_glb(), |_, bin| {
+        let points = [[0.004_f32, 0., 0.], [0.0045, 0., 0.], [0.004, 0.001, 0.]];
+        for (value, lane) in points.into_iter().flatten().zip(bin.chunks_exact_mut(4)) {
+            lane.copy_from_slice(&value.to_le_bytes());
+        }
+    });
+    for (space, expected) in [
+        (GltfSpace::Authored, [[4, 0, 0], [4, 0, 0], [4, 1, 0]]),
+        (GltfSpace::EngineScene, [[4, 0, 0], [4, 0, 0], [4, 0, 1]]),
+    ] {
+        let asset = load_glb(
+            &bytes,
+            GltfOptions {
+                space,
+                ..GltfOptions::default()
+            },
+        )
+        .unwrap();
+        let p = &asset.meshes()[0].primitives[0];
+        assert_eq!(
+            (p.collapsed_after_rounding(), p.reversed_after_rounding()),
+            (1, 0),
+            "{space:?}"
+        );
+        let vertices = p.mesh.lods()[0].vertices();
+        for (v, position) in vertices.iter().zip(expected) {
+            assert_eq!(v.position_millimeters, position);
+        }
+    }
+}
+
+#[test]
+fn flat_normals_ignore_tangent_payload_and_remap_all_streams() {
+    use super::stock_and_tangents::{textured, with_tangents};
+
+    let bytes = with_tangents(
+        &textured(&json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":2}}
+        })),
+        [f32::NAN, 0., 0., 7.],
+    );
+    let colors = [
+        [1, 2, 3, 4],
+        [5, 6, 7, 8],
+        [9, 10, 11, 12],
+        [13, 14, 15, 16],
+    ];
+    let source = edit_glb(&bytes, |doc, bin| {
+        let attributes = doc["meshes"][0]["primitives"][0]["attributes"]
+            .as_object_mut()
+            .unwrap();
+        attributes.remove("NORMAL");
+        attributes.insert("TEXCOORD_2".to_owned(), json!(2));
+        bin[44..48].copy_from_slice(&1.0_f32.to_le_bytes());
+        for (dst, rgba) in bin[128..144].chunks_exact_mut(4).zip(colors) {
+            dst.copy_from_slice(&rgba);
+        }
+    });
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let p = &asset.meshes()[0].primitives[0];
+    let lod = &p.mesh.lods()[0];
+    let positions = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 1.]];
+    let uv0 = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+    let uv1 = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]];
+    assert_eq!(lod.indices(), [0, 1, 2, 3, 4, 5]);
+    for (corner, source) in [0, 1, 2, 0, 2, 3].into_iter().enumerate() {
+        let vertex = &lod.vertices()[corner];
+        let normal = if corner < 3 {
+            [0, 0, 1_000_000]
+        } else {
+            [577_350, -577_350, 577_350]
+        };
+        assert_eq!(vertex.normal_micro, normal);
+        assert_eq!(vertex.tangent_micro, None);
+        let (point, uv0, uv1): ([f32; 3], [f32; 2], [f32; 2]) =
+            (positions[source], uv0[source], uv1[source]);
+        assert_eq!(
+            p.positions[corner].map(f32::to_bits),
+            point.map(f32::to_bits)
+        );
+        assert_eq!(
+            vertex.position_millimeters,
+            point.map(|v| if v == 0.0 { 0 } else { 1000 })
+        );
+        assert_eq!(
+            vertex.texcoord_micro,
+            uv0.map(|v| if v == 0.0 { 0 } else { 1_000_000 })
+        );
+        for (set, uv) in [uv0, uv1, uv0].into_iter().enumerate() {
+            assert_eq!(
+                p.uv_set(u32::try_from(set).unwrap()).unwrap()[corner].map(f32::to_bits),
+                uv.map(f32::to_bits)
+            );
+        }
+        assert_eq!(
+            p.colors.as_ref().unwrap()[corner].map(f32::to_bits),
+            colors[source].map(|v| (f32::from(v) / 255.0).to_bits())
+        );
+    }
+    let bad_accessor = edit_glb(&source, |doc, _| {
+        let tangent = doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"]
+            .as_u64()
+            .unwrap() as usize;
+        doc["accessors"][tangent]["count"] = json!(3);
+    });
+    assert!(
+        matches!(load_glb(&bad_accessor, GltfOptions::default()), Err(GltfError::Invalid(reason)) if reason.contains("Tangents accessor"))
+    );
+}

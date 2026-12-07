@@ -7,7 +7,8 @@ fn tiny_positive_alpha_cutoff_is_a_strict_error_and_a_lossy_loss() {
     // 4e-7 is positive but rounds to zero micro-units: stock would keep
     // every fragment, so strict refuses and lossy reports.
     let asset = load_glb(
-        &textured(&json!({"alphaMode":"MASK","alphaCutoff":4e-7})),
+        &textured(&json!({"alphaMode":"MASK","alphaCutoff":4e-7,
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})),
         GltfOptions::default(),
     )
     .unwrap();

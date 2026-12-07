@@ -59,7 +59,11 @@ public sealed class GameObject : Object, IDisposable
     internal bool PersistsAcrossLoads { get; set; }
     public Transform Transform { get; internal set; }
     public Transform transform => Transform;
-    public T? GetComponent<T>() where T : class => DisunityHost.Components(this).OfType<T>().FirstOrDefault();
+    public T? GetComponent<T>() where T : class
+    {
+        using var timing = Disunity.Hosting.UpdateTiming.Api("GetComponent");
+        return DisunityHost.Components(this).OfType<T>().FirstOrDefault();
+    }
     /// <summary>Adds a <typeparamref name="T"/>, which may have a non-public constructor as UI components do.</summary>
     public T AddComponent<T>() where T : Component => (T)AddComponent(typeof(T));
 

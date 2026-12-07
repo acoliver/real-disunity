@@ -87,6 +87,7 @@ public sealed partial class Texture2D
 
     public Color[] GetPixels(int x, int y, int blockWidth, int blockHeight, int miplevel)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Measure("texture_get_pixels");
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(GetPixels));
         var colors = new Color[count];
         for (var row = 0; row < blockHeight; row++)
@@ -108,6 +109,7 @@ public sealed partial class Texture2D
 
     public void SetPixels(int x, int y, int blockWidth, int blockHeight, Color[] colors, int miplevel)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Measure("texture_set_pixels");
         ArgumentNullException.ThrowIfNull(colors);
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(SetPixels));
         if (colors.Length < count) throw new ArgumentException($"Texture2D.SetPixels: {colors.Length} colors given, the block needs {count}");
@@ -139,10 +141,15 @@ public sealed partial class Texture2D
     /// <summary>Regenerates the smaller mip levels when asked, counts an update and optionally drops readability.</summary>
     public void Apply(bool updateMipmaps, bool makeNoLongerReadable)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Measure("texture_apply");
         RequireReadable(nameof(Apply));
         if (updateMipmaps && TexelFormats.HasCodec(_format))
+        {
+            using var mipTiming = Disunity.Hosting.UpdateTiming.Measure("texture_apply_mips");
             for (var level = 1; level < _mipCount; level++) Downsample(level);
-        if (StoredIdentity != 0) StoreForRenderer();
+        }
+        if (StoredIdentity != 0)
+            using (Disunity.Hosting.UpdateTiming.Measure("texture_publication")) StoreForRenderer();
         if (makeNoLongerReadable) _readable = false;
         IncrementUpdateCount();
     }

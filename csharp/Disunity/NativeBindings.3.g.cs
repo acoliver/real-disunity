@@ -487,6 +487,11 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_profile_graphics_update(ulong world, ulong frame);
         /// <summary>
+        ///  Emits buffered profiling records owned by `world` after advance.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_report", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_profile_graphics_report(ulong world);
+        /// <summary>
         ///  Writes the length of the snapshot to `length`. With a zero `capacity` that is all it does.
         ///  Otherwise `capacity` bytes at `buffer` must hold the snapshot: it is copied there and the
         ///  session forgets it, and a smaller `capacity` is rejected without copying or dropping

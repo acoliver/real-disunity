@@ -12,7 +12,7 @@ public abstract class MonoBehaviour : Behaviour
         get
         {
             var identity = Disunity.Hosting.DisunityHost.ScriptIdentity(this);
-            var stamp = PresentationReadCache.Current(PresentationRevisionMask.Enabled);
+            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Enabled);
             return _enabledObservation.TryRead(stamp, out var enabled, identity) ? enabled : _enabledObservation.Store(stamp, ReadEnabled(identity), identity);
         }
         set
@@ -21,7 +21,6 @@ public abstract class MonoBehaviour : Behaviour
             Disunity.Hosting.DisunityHost.ThrowIfError(Disunity.Native.NativeBindings.disunity_script_set_enabled(Disunity.Hosting.DisunityHost.WorldHandle,
                 Disunity.Hosting.DisunityHost.ScriptIdentity(this), value ? 1u : 0u, &work));
             Disunity.Hosting.DisunityHost.Drain(work);
-            if (value) Disunity.Hosting.RectDimensionMessages.MarkListener(this);
         }
     }
 

@@ -878,3 +878,8 @@ If preparing an update submits GPU work, the call returns pending without taking
 the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
+
+## World-space procedural triangles
+
+- A retained driver calls `RetainedHost::set_world_procedural_frame` with the complete list from its current simulation state. The next admitted scene frame uses this list. Publish an empty list when there are no live meshes.
+  The latest list survives skipped presentations and is cleared by scene replacement. Draws go through the scene compositor and appear in scene captures. A replacement game screen does not draw stock world geometry.

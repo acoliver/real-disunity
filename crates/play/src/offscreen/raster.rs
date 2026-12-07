@@ -14,7 +14,9 @@ use worldrunner_render_program::unity::offscreen::frame::{Attachments, DrawRaste
 use worldrunner_world_simulation::graphics::OffscreenWork;
 
 use super::frame::{Mapper, Skip};
+use super::ids;
 use super::script::covers;
+use super::ui_frame::scratch_id;
 
 /// The scissor and the depth bias the commands so far left.
 #[derive(Default)]
@@ -72,6 +74,11 @@ impl Mapper<'_> {
     pub(super) fn draw_target(&self) -> Result<(Attachments, DrawRaster), Skip> {
         let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
         let mut raster = self.script.raster.draw();
+        // Scratch is the atlas colour attachment at screen coordinates. The copies carry RGBA.
+        raster.coverage_alpha = target
+            .colors
+            .first()
+            .is_some_and(|color| color.texture == ids::render_texture(scratch_id()));
         if let Some(rect) = self.script.viewport {
             let size = self.target_size().ok_or(Skip::PartialViewport)?;
             if !covers(rect, size) {

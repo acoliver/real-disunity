@@ -148,7 +148,10 @@ impl<K: PartialEq + Clone> Ledger<K> {
 
     /// The planned frame was submitted: its write, if it had one, happened.
     pub(crate) fn submitted(&mut self) {
-        self.written |= std::mem::take(&mut self.pending);
+        if std::mem::take(&mut self.pending) {
+            self.written = true;
+            crate::cpu_profile::CpuProfile::detail("game_screen_write", String::new);
+        }
     }
 }
 

@@ -51,7 +51,6 @@ mod texcoords;
 pub(super) mod ui_frame;
 
 use stored_assets::{Meshes, stored};
-
 /// A vertex stage that places its position by the draw's matrices and negates clip Y as every
 /// compiled player stage does, a fragment stage that writes the material's `_Tint` and one that
 /// writes its `_Over`.
@@ -117,6 +116,7 @@ fn synthetic(file: &str) -> SyntheticShader {
         "camera" => camera_passes(),
         "flat" => no_cull(synthetic_shader(&[], &[pass("fs_tint")])),
         "translucent" => ui_frame::atlas_blend::translucent_shader(),
+        "ui_color_mask" => ui_frame::coverage::color_mask_shader(),
         "layers" => {
             let mut layers = no_cull(synthetic_shader(&[], &[pass("fs_tint"), pass("fs_over")]));
             let blend = &mut layers.shader.parsed.sub_shaders[0].passes[1].state.blend[0];

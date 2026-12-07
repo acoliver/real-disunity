@@ -16,6 +16,7 @@ namespace UnityEngine;
 public sealed class GameObject : Object, IDisposable
 {
     internal PresentationCache<ulong> ParentObservation;
+    internal PresentationCache<ulong[]> ChildrenObservation;
     internal PresentationCache<uint> FlagsObservation;
     internal PresentationCache<DisunityTransform> LocalObservation;
     private nint _retirementStripe;
@@ -34,6 +35,11 @@ public sealed class GameObject : Object, IDisposable
     internal long SiblingKey { get; set; } = DisunityHost.NextSiblingKey();
 
     internal ulong RawHandle => _handle;
+
+    internal nint RetirementStripe
+    {
+        get { ThrowIfDestroyed(); return Volatile.Read(ref _retirementStripe); }
+    }
 
     internal ulong NativeHandle
     {
@@ -118,7 +124,6 @@ public sealed class GameObject : Object, IDisposable
     {
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
-        if (value) RectDimensionMessages.MarkSubtree(this);
         UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         DisunityHost.Drain(work);
     }

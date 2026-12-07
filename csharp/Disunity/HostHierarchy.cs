@@ -13,7 +13,7 @@ public static partial class DisunityHost
     internal static unsafe ulong ParentHandle(GameObject value)
     {
         var objectHandle = value.NativeHandle;
-        var stamp = PresentationReadCache.Current(PresentationRevisionMask.Hierarchy);
+        var stamp = PresentationReadCache.Current(value, PresentationReadRevision.Parent);
         if (value.ParentObservation.TryRead(stamp, out var handle)) return handle;
 #if DEBUG
         Transform.OnNativeParentQuery?.Invoke();
@@ -23,6 +23,8 @@ public static partial class DisunityHost
         return value.ParentObservation.Store(stamp, handle);
     }
 
+
+    internal static GameObject? TrackedObject(ulong handle) => TrackedByHandle.GetValueOrDefault(handle);
 
     /// <summary>The live objects whose parent is <paramref name="parent"/> (0 for the roots), in sibling order.</summary>
     internal static List<GameObject> ChildrenOf(ulong parent) => parent == 0 ? Roots() : ChildrenBelow(parent);
@@ -44,19 +46,24 @@ public static partial class DisunityHost
 
     internal static IEnumerable<GameObject> UnorderedChildren(GameObject owner)
     {
-        foreach (var handle in NativeChildren(owner.RawHandle))
+        PresentationReadInstrumentation.Record(PresentationReadKind.ChildEnumeration);
+        foreach (var handle in NativeChildren(owner))
             if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) yield return child;
     }
 
-    private static unsafe ulong[] NativeChildren(ulong parent)
+    private static unsafe ulong[] NativeChildren(GameObject parent)
     {
-        var handles = new ulong[8];
+        var stamp = PresentationReadCache.Current(parent, PresentationReadRevision.Children);
+        if (parent.ChildrenObservation.TryRead(stamp, out var previous)) return previous;
+        Span<ulong> handles = stackalloc ulong[16];
+        if (previous is { Length: > 16 }) handles = new ulong[previous.Length];
         while (true)
         {
             uint count;
             DisunityResult result;
-            fixed (ulong* buffer = handles) result = NativeBindings.disunity_transform_children(WorldHandle, parent, buffer, (uint)handles.Length, &count);
-            if (result.code == 0) return handles[..(int)count];
+            PresentationReadInstrumentation.Record(PresentationReadKind.Children);
+            fixed (ulong* buffer = handles) result = NativeBindings.disunity_transform_children(WorldHandle, parent.RawHandle, buffer, (uint)handles.Length, &count);
+            if (result.code == 0) return parent.ChildrenObservation.Store(stamp, handles[..(int)count].ToArray());
             if (result.code != BufferTooSmall) ThrowIfError(result);
             handles = new ulong[count];
         }

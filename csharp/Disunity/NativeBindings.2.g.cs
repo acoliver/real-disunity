@@ -11,6 +11,12 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  # Safety
+        ///  `output` is writable for one advance record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_script_set_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_script_set_enabled(ulong world, ulong identity, uint enabled, DisunityAdvance* output);
+        /// <summary>
         ///  Writes the identities of the children of `object` to `buffer`, in no particular order.
         ///  `written` receives the number of children. When `capacity` is smaller the call returns
         ///  BUDGET and writes no identities, so the caller can retry with a buffer of that size.
@@ -39,6 +45,7 @@ namespace Disunity.Native
         internal static extern DisunityResult disunity_coroutine_stop(ulong world, ulong routine);
         /// <summary>
         ///  # Safety
+        ///  Success detail is 1 if more cancellations are queued, 0 otherwise.
         ///  `output` is writable for one identity, or zero when the queue is empty.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_coroutine_cancelled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -299,8 +306,10 @@ namespace Disunity.Native
         internal static extern DisunityResult disunity_rotation_write(ulong world, ulong @object, float x, float y, float z, float w);
         /// <summary>
         ///  Returns an address shared by all worlds for lock-free presentation cache validation.
-        ///  The five counters (Hierarchy, Activity, Enabled, RectTransform, Transform) are read-only
-        ///  to callers and must be loaded atomically with acquire ordering while the image is loaded.
+        ///  The first five counters are Hierarchy, Activity, Enabled, RectTransform and Transform.
+        ///  The extension stores shared counters, retirement stripes and managed revision rows.
+        ///  On success, detail packs row width (high 32 bits) and stripe count (low 32 bits).
+        ///  All counters are read-only and require atomic acquire loads while the image is loaded.
         ///  # Safety
         ///  `address` must be writable for one pointer.
         /// </summary>
@@ -731,13 +740,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_gpu_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_gpu_flush(ulong world);
-        /// <summary>
-        ///  Registers a shader by name and writes its id. A shader starts without a source.
-        ///
-        ///  # Safety
-        ///  `name` spans `length` readable bytes; `output` is writable for one id.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_shader_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_shader_create(ulong world, byte* name, uint length, ulong* output);
     }
 }

@@ -136,6 +136,7 @@ public sealed partial class Camera
     /// <see cref="NotSupportedException"/>. A destroyed camera throws.</summary>
     public void Render()
     {
+        using var span = RenderTiming.Camera();
         ThrowIfDestroyed();
         if (DisunityHost.TryRenderThroughPipeline(this)) return;
         if (targetTexture is not { } target)

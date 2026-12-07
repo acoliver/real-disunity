@@ -15,6 +15,8 @@ mod capture_offer;
 #[cfg(feature = "test-support")]
 #[path = "retained_driver/display_capture.rs"]
 pub(crate) mod display_capture;
+#[path = "retained_driver/step.rs"]
+mod step;
 #[cfg(feature = "test-support")]
 pub use display_capture::{
     DisplayCaptureEvidence, DisplayCompositeReceipt, DisplayDeliveredEvidence,
@@ -50,6 +52,7 @@ use worldrunner_render_plan::{
 use worldrunner_render_program::unity::offscreen::producer::{CheckedProducer, ProducerRefusal};
 use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::PendingImage};
 use worldrunner_render_scene::CameraPose;
+use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
     PresentationBudgetPolicy, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
@@ -74,7 +77,7 @@ use crate::{
     scene_light::{CameraPublication, SceneLighting},
     scene_tables::{Changes, FrameContent, FrameUpdate, SceneTables, Skipped},
     scene_transform::orbit_limits,
-    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, Turn, WindowScript},
+    window_script::{CaptureCheck, CheckedCapture, ScheduledPointer, WindowScript},
 };
 
 const LEFT_HANDED: ViewConvention = ViewConvention {
@@ -202,6 +205,7 @@ pub fn play_player_window_from(
         )
     })?;
     let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    CpuProfile::start_updates();
     driver.launch_start = Some(origin);
     let ran = viewer
         .run(start, &mut driver)
@@ -456,8 +460,7 @@ fn start_window(
         .map_err(|error| scene_error("the initial scene", &error))?;
     let viewer = RetainedHost::new(scene, options)
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
-    let mut driver =
-        PlayerRetainedDriver::new(host, window, lighting, gpu, prepared.gpu.report_each_frame)?;
+    let mut driver = PlayerRetainedDriver::new(host, window, lighting, gpu, &prepared.gpu)?;
     driver.viewer_started = Some(viewer_started);
     Ok((viewer, driver))
 }
@@ -575,6 +578,7 @@ struct PlayerRetainedDriver {
     reported: BTreeSet<u64>,
     /// Whether the GPU report is printed after every game frame, as a headless run's is.
     report_each_frame: bool,
+    update_phase_timers: bool,
     /// Whether the run writes the game's own frames, as a windowless run does. Then a capture of a
     /// frame no work drew the game's screen by is an error rather than the stock scene, and a
     /// frame the GPU refuses ends the run rather than leaving the last good image to be captured.
@@ -592,7 +596,7 @@ impl PlayerRetainedDriver {
         window: &PlayerWindow,
         lighting: SceneLighting,
         gpu: PlayerGpu,
-        report_each_frame: bool,
+        diagnostics: &crate::gpu_player::GpuLaunch,
     ) -> Result<Self, PlayError> {
         // The opening view can be orbited until the game presents a camera, which then owns it.
         let mut navigation = OrbitNavigation::default();
@@ -617,7 +621,8 @@ impl PlayerRetainedDriver {
             script: WindowScript::new(window),
             size: window.size,
             reported: BTreeSet::new(),
-            report_each_frame,
+            report_each_frame: diagnostics.report_each_frame,
+            update_phase_timers: diagnostics.update_phase_timers,
             writes_frames: false,
             terminal_frame: None,
             #[cfg(feature = "test-support")]
@@ -642,38 +647,6 @@ impl PlayerRetainedDriver {
         };
         self.gpu.note_retained(census);
         self.gpu.report().print(None);
-    }
-
-    /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
-    /// capture is outstanding, which holds the game, the lights, the UI and the camera as they
-    /// were so the capture shows the frame that asked for it.
-    fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
-        let turn = self.script.next(tick);
-        let Turn::Advance { frame, .. } = turn else {
-            return self.check_waiting();
-        };
-        self.resize_screen(viewer.size());
-        self.host.set_screen(self.size[0], self.size[1])?;
-        if let Some(start) = self.viewer_started.take() {
-            crate::startup::report("viewer_startup", start.elapsed());
-            crate::startup::before_update(&self.gpu, self.launch_start);
-        }
-        let advanced = self.script.advance(&mut self.host, &turn);
-        if frame == 0 {
-            crate::startup::first_dispatch(&self.host);
-        }
-        advanced?;
-        let stand_ins = self
-            .report_each_frame
-            .then(|| self.gpu.report().stand_ins.clone());
-        let shown = self.show_frame(viewer, frame);
-        // A run that dies in a later frame still leaves the counts of the frames before it.
-        if let Some(before) = stand_ins {
-            eprintln!("[gpu] report after frame {frame}");
-            self.gpu.report().print(Some(&before));
-        }
-        let check = shown?;
-        self.capture(viewer, frame, check)
     }
 
     /// A refused transaction cannot publish the viewer's screen or UI layers.
@@ -812,6 +785,7 @@ impl PlayerRetainedDriver {
         viewer: &mut RetainedHost,
         frame: u64,
     ) -> Result<Option<CaptureCheck>, PlayError> {
+        let _span = CpuProfile::span("offscreen_offer");
         self.check_refusal(frame)?;
         let offer = self.screen_offer(frame);
         self.check_refusal(frame)?;
@@ -987,6 +961,12 @@ impl RetainedDriver for PlayerRetainedDriver {
         viewer: &mut RetainedEventHost<'_>,
         event: &RetainedEvent,
     ) -> Result<(), String> {
+        if matches!(
+            event,
+            RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. }
+        ) {
+            CpuProfile::complete_update();
+        }
         if let RetainedEvent::Input(input) = event {
             self.navigation.accept(input, self.size);
         }

@@ -58,7 +58,6 @@ public partial class Transform
         }
         if (keep is { } world && parent is RectTransform) position = world;
         MarkChanged();
-        if (moved) RectDimensionMessages.MarkSubtree(gameObject);
         if (moved) gameObject.SiblingKey = DisunityHost.NextSiblingKey();
         DisunityHost.Drain(work);
         if (moved) HierarchyMessages.Moved(gameObject, from, parent?.gameObject);
@@ -98,12 +97,19 @@ public partial class Transform
 
     /// <summary>Moves this transform among its siblings. A negative index counts from the end (-1 is last); an index
     /// past either end moves it to that end.</summary>
-    public void SetSiblingIndex(int index)
+    public unsafe void SetSiblingIndex(int index)
     {
-        var siblings = Siblings();
+        var parentHandle = DisunityHost.ParentHandle(gameObject);
+        var siblings = DisunityHost.ChildrenOf(parentHandle);
+        var original = siblings.IndexOf(gameObject);
         siblings.Remove(gameObject);
         var total = siblings.Count + 1;
         var position = Math.Clamp(index < 0 ? total + index : index, 0, total - 1);
+        if (position == original) return;
+        const uint NotifySiblingOrder = 2;
+        DisunityAdvance work;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_transform_parent(DisunityHost.WorldHandle,
+            gameObject.NativeHandle, parentHandle, NotifySiblingOrder, &work));
         siblings.Insert(position, gameObject);
         foreach (var sibling in siblings) sibling.SiblingKey = DisunityHost.NextSiblingKey();
     }

@@ -218,6 +218,15 @@ impl WorldShader {
 /// The graphics state of one world.
 #[cfg_attr(test, derive(Clone))]
 pub(crate) struct GraphicsState {
+    #[cfg(test)]
+    snapshot_rebuilds: Vec<&'static str>,
+    graphics_measurements: Option<GraphicsMeasurements>,
+    retained_snapshot: snapshot::RetainedSnapshot,
+    shader_revision: u64,
+    material_membership: u64,
+    light_settings_revision: u64,
+    texture_revision: u64,
+    environment_revision: u64,
     shaders: Slab<WorldShader>,
     materials: Slab<WorldMaterial>,
     mesh_material_epoch: u64,
@@ -276,6 +285,15 @@ impl GraphicsState {
 
     pub(crate) const fn new() -> Self {
         Self {
+            #[cfg(test)]
+            snapshot_rebuilds: Vec::new(),
+            graphics_measurements: None,
+            retained_snapshot: snapshot::RetainedSnapshot::new(),
+            shader_revision: 0,
+            material_membership: 0,
+            light_settings_revision: 0,
+            texture_revision: 0,
+            environment_revision: 0,
             shaders: Slab::new(MAX_SHADERS),
             materials: Slab::new(MAX_MATERIALS),
             mesh_material_epoch: 0,
@@ -319,6 +337,8 @@ impl World {
             .shaders
             .get_mut(id.0)
             .ok_or(GraphicsError::StaleShader)? = shader;
+        self.graphics.shader_revision += 1;
+        self.note_ui_shader_change(id);
         Ok(())
     }
 
@@ -328,7 +348,10 @@ impl World {
             .shaders
             .remove(id.0)
             .map(drop)
-            .ok_or(WorldError::Graphics(GraphicsError::StaleShader))
+            .ok_or(WorldError::Graphics(GraphicsError::StaleShader))?;
+        self.graphics.shader_revision += 1;
+        self.note_ui_shader_change(id);
+        Ok(())
     }
 
     pub fn shader(&self, id: ShaderId) -> Result<&WorldShader, WorldError> {
@@ -345,5 +368,37 @@ impl World {
             .shaders
             .iter()
             .map(|(bits, shader)| (ShaderId(bits), shader))
+    }
+}
+
+impl World {
+    pub(crate) fn note_light_settings_changed(&mut self) {
+        self.graphics.light_settings_revision += 1;
+    }
+}
+
+/// Counters collected on demand from the world between graphics snapshots.
+#[derive(Clone, Default)]
+pub struct GraphicsMeasurements {
+    /// Candidate scans performed since the preceding snapshot.
+    pub renderer_scans: u64,
+    /// Names of sections rebuilt by the snapshot.
+    pub section_rebuilds: Vec<&'static str>,
+}
+
+impl crate::World {
+    /// Enables graphics counting for this world without changing its recorded work.
+    pub fn enable_graphics_measurements(&mut self) {
+        self.graphics
+            .graphics_measurements
+            .get_or_insert_with(Default::default);
+    }
+
+    /// Returns and clears counts once a snapshot has been taken.
+    pub fn take_graphics_measurements(&mut self) -> Option<GraphicsMeasurements> {
+        self.graphics
+            .graphics_measurements
+            .as_mut()
+            .map(std::mem::take)
     }
 }

@@ -63,6 +63,7 @@ impl RetainedHost {
             capture_pool,
             offscreen: super::offscreen_slot::OffscreenSlot::default(),
             game_screen: None,
+            world_procedural: None,
             ui_layers: None,
             ui_targets: Vec::new(),
             readiness: initial_readiness(scene.as_ref(), &options),

@@ -101,7 +101,8 @@ pub struct World {
     pub(crate) physics_population: crate::physics2d::population::Population,
     pub(crate) identity: u64,
     presentation_versions: [u64; 5],
-    presentation_revisions: Option<&'static crate::PresentationRevisions>,
+    pub(crate) presentation_revisions: Option<&'static crate::PresentationRevisions>,
+    pub(crate) pending_managed_revisions: Vec<(ObjectHandle, crate::managed_revisions::ReadKind)>,
     pub(crate) pending_presentation_revisions: [bool; 5],
     pub(crate) pending_presentation_events:
         Vec<crate::presentation_revisions::PendingPresentationEvent>,
@@ -129,6 +130,8 @@ impl World {
     ) {
         counters.invalidate_all();
         self.presentation_revisions = Some(counters);
+        self.coroutines
+            .observe_cancellations(&counters.managed.shared[1]);
     }
 
     /// Revisions of committed mutations, in the order of `PresentationRevisions::counters`.
@@ -177,6 +180,7 @@ impl World {
             identity: next_world()?,
             presentation_versions: [0; 5],
             presentation_revisions: None,
+            pending_managed_revisions: Vec::new(),
             pending_presentation_revisions: [false; 5],
             pending_presentation_events: Vec::new(),
             presentation_change_log: std::collections::VecDeque::new(),
@@ -192,7 +196,7 @@ impl World {
             staging: None,
             graphics: crate::graphics::GraphicsState::new(),
             #[cfg(feature = "ui")]
-            ui_canvas_orders: crate::ui::CanvasOrders::new(),
+            ui_canvas_orders: crate::ui::CanvasOrders::default(),
         })
     }
 
@@ -473,10 +477,13 @@ impl World {
 
     fn replace_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
         let after = desc.draw_input();
-        let changes = crate::presentation_revisions::component_changes(
-            Some(&self.component(handle).expect("validated component").desc),
-            Some(&desc),
-        );
+        let before = &self.component(handle).expect("validated component").desc;
+        let changes = crate::presentation_revisions::component_changes(Some(before), Some(&desc));
+        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, &desc)
+            && old.settings != new.settings
+        {
+            self.note_light_settings_changed();
+        }
         let previous = self
             .components
             .replace_desc(handle.0, desc)

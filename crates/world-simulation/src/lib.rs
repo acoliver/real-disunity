@@ -38,6 +38,7 @@ mod edits;
 pub mod graphics;
 mod handles;
 mod journal;
+mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;
@@ -185,3 +186,7 @@ pub enum WorldError {
     #[error("graphics: {0}")]
     Graphics(#[from] graphics::GraphicsError),
 }
+
+#[cfg(all(test, feature = "ui"))]
+#[path = "../tests/ui_font/mod.rs"]
+mod ui_font;

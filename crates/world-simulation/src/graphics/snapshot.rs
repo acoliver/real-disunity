@@ -12,20 +12,41 @@
 //! A frame with a camera also copies every enabled light on an active object, in component order,
 //! so the host can give the camera's shaders the light it draws with.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 use glam::Mat4;
 
 use super::draw_placement::DrawPlacement;
-use super::render_sets::index_of;
+use super::render_sets::{CapturedSets, index_of};
+
 use super::{
     CameraBuffers, ComputeBufferId, ComputeShaderId, Environment, GlobalShaderState, MaterialId,
     OffscreenWork, RenderTextureId, ShaderId, ShaderProperties, WorldComputeBuffer,
     WorldComputeShader, WorldMaterial, WorldRenderTexture, WorldShader,
 };
 use crate::presentation::{Camera, LightSettings};
-use crate::{ComponentDesc, ComponentHandle, MeshRenderer, World, WorldError};
+use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, WorldError};
+
+mod renderers;
+mod resources;
+mod retained;
+#[cfg(test)]
+mod tests;
+
+#[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
+use resources::{ComputeNames, material_names, read_materials, renderer_materials};
+pub(super) use retained::RetainedSnapshot;
+
+fn rebuilt(world: &mut World, section: &'static str) {
+    #[cfg(test)]
+    world.graphics.snapshot_rebuilds.push(section);
+    if let Some(metrics) = &mut world.graphics.graphics_measurements {
+        metrics.section_rebuilds.push(section);
+    }
+}
 
 /// A camera a record names: its settings and its object's pose in the world, column-major.
 #[derive(Clone, Debug, PartialEq)]
@@ -161,39 +182,68 @@ impl GraphicsSnapshot {
     /// # Errors
     /// Fails when the world refuses to describe an object it listed.
     pub fn take(world: &mut World) -> Result<Self, WorldError> {
-        let retired = world.take_retired_render_textures();
-        let captured = world.take_render_sets();
-        let (work, copies, start) = world.take_offscreen();
-        // The list is whole for every snapshot: a host drops the render textures a snapshot
-        // omits, so a frame with no work must not look like a world with none.
-        let render_textures = world
-            .render_textures()
-            .map(|(id, texture)| (id, *texture))
-            .chain(retired)
-            .collect();
+        let frame = Frame::drain(world);
+        #[cfg(test)]
+        world.graphics.snapshot_rebuilds.clear();
+        let mut cache = if world.staging.is_none() {
+            std::mem::take(&mut world.graphics.retained_snapshot)
+        } else {
+            RetainedSnapshot::default()
+        };
+        let mut snapshot = cache.read(world, &frame)?;
+        if world.staging.is_none() {
+            world.graphics.retained_snapshot = cache;
+        }
+        #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
+        let fresh = {
+            let mut fresh = Self::fresh(world, &frame)?;
+            frame.copy_into(&mut fresh);
+            fresh
+        };
+        frame.attach_to(&mut snapshot);
+        #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
+        assert_eq!(
+            snapshot, fresh,
+            "retained graphics snapshot differs from fresh"
+        );
+        Ok(snapshot)
+    }
+
+    #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
+    fn fresh(world: &mut World, frame: &Frame) -> Result<Self, WorldError> {
         let mut snapshot = Self {
-            render_textures,
-            work,
+            render_textures: world
+                .render_textures()
+                .map(|(id, texture)| (id, *texture))
+                .collect(),
             ..Self::default()
         };
-        if snapshot.work.is_empty() {
+        if frame.work.is_empty() {
             return Ok(snapshot);
         }
-        snapshot.global = Some(start.unwrap_or_else(|| world.global_shader_state().clone()));
+        snapshot.global = Some(
+            frame
+                .start
+                .as_ref()
+                .unwrap_or_else(|| world.global_shader_state())
+                .clone(),
+        );
         snapshot.environment = world.live_environment();
-        snapshot.cameras = camera_views(world, &snapshot.work);
+        snapshot.cameras = camera_views(world, camera_names(&frame.work), |_, _| {});
         if !snapshot.cameras.is_empty() {
-            snapshot.lights = light_views(world)?;
+            snapshot.lights = light_views(world, |_, _| {})?;
         }
-        let drawn = renderer_views(world, &captured.sets)?;
-        snapshot.renderers = drawn.views;
-        snapshot.renderer_sets = drawn.sets;
-        snapshot.skinned_not_drawn = index_of(drawn.unplaced.len());
-        snapshot.canvas_unsupported_clips = drawn.unsupported_clips;
-        snapshot.record_sets = captured.records;
-        snapshot.copy_materials(world, copies);
+        renderer_views(world, &frame.captured.sets)?.copy_into(&mut snapshot);
+        let named = material_names(&frame.work)
+            .chain(renderer_materials(&snapshot.renderers))
+            .collect();
+        let materials = read_materials(world, &frame.copies, &named);
+        snapshot.shaders = materials.shaders;
+        snapshot.materials = materials.materials;
         snapshot.copy_material_buffers(world);
-        snapshot.copy_compute(world);
+        let compute = ComputeNames::from_work(&frame.work).read(world);
+        snapshot.compute_buffers.extend(compute.buffers);
+        snapshot.compute_shaders = compute.shaders;
         Ok(snapshot)
     }
 
@@ -227,63 +277,6 @@ impl GraphicsSnapshot {
         self.copy_material_buffers(world);
     }
 
-    /// The materials the blits, mesh draws and renderers name, and their shaders. A material that
-    /// changed after a draw recorded it is the draw's copy of it (`copies`, which the draw names by
-    /// the copy's id). A destroyed material or shader is left out.
-    fn copy_materials(&mut self, world: &World, mut copies: BTreeMap<MaterialId, WorldMaterial>) {
-        let named: BTreeSet<MaterialId> = self
-            .work
-            .iter()
-            .filter_map(|work| match work {
-                OffscreenWork::Blit { material, .. } => *material,
-                OffscreenWork::DrawMesh { material, .. }
-                | OffscreenWork::DrawMeshBatch { material, .. }
-                | OffscreenWork::DrawProcedural { material, .. } => Some(*material),
-                _ => None,
-            })
-            .chain(
-                self.renderers
-                    .iter()
-                    .flat_map(|r| r.materials.iter().flatten().copied()),
-            )
-            .collect();
-        for id in named {
-            let Some(material) = copies
-                .remove(&id)
-                .or_else(|| world.material(id).ok().cloned())
-            else {
-                continue;
-            };
-            if let Ok(shader) = world.shader(material.shader) {
-                self.shaders.insert(material.shader, shader.clone());
-            }
-            self.materials.insert(id, material);
-        }
-    }
-
-    /// The compute shaders the dispatches run and the buffers they bind. A destroyed shader or
-    /// buffer is left out, and the record that names it stays in `work`.
-    fn copy_compute(&mut self, world: &World) {
-        for record in &self.work {
-            if let OffscreenWork::DrawMeshBatch { batch, .. } = record {
-                copy_buffer(&mut self.compute_buffers, world, batch.buffer);
-                continue;
-            }
-            let OffscreenWork::Dispatch {
-                shader, bindings, ..
-            } = record
-            else {
-                continue;
-            };
-            if let Ok(held) = world.compute_shader(*shader) {
-                self.compute_shaders.insert(*shader, held.clone());
-            }
-            for (_, buffer) in &bindings.buffers {
-                copy_buffer(&mut self.compute_buffers, world, *buffer);
-            }
-        }
-    }
-
     /// The buffers the copied materials bind. A destroyed buffer is left out; the material keeps
     /// its binding for the host to skip.
     fn copy_material_buffers(&mut self, world: &World) {
@@ -313,38 +306,49 @@ fn copy_buffer(
     }
 }
 
-/// The live cameras that camera renders, camera setups and culls name.
-fn camera_views(world: &World, work: &[OffscreenWork]) -> BTreeMap<ComponentHandle, CameraView> {
-    let mut views = BTreeMap::new();
-    for record in work {
-        let (OffscreenWork::CameraRender { camera, .. }
+fn camera_names(work: &[OffscreenWork]) -> impl Iterator<Item = ComponentHandle> + '_ {
+    work.iter().filter_map(|record| match record {
+        OffscreenWork::CameraRender { camera, .. }
         | OffscreenWork::SetupCamera { camera, .. }
-        | OffscreenWork::Cull { camera, .. }) = record
-        else {
+        | OffscreenWork::Cull { camera, .. } => Some(*camera),
+        _ => None,
+    })
+}
+
+/// The live cameras that camera renders, camera setups and culls name.
+fn camera_views(
+    world: &World,
+    cameras: impl IntoIterator<Item = ComponentHandle>,
+    mut depends_on: impl FnMut(&World, ObjectHandle),
+) -> BTreeMap<ComponentHandle, CameraView> {
+    let mut views = BTreeMap::new();
+    for camera in cameras {
+        let Ok(component) = world.component(camera) else {
             continue;
         };
-        let Ok(component) = world.component(*camera) else {
+        let ComponentDesc::Camera(settings) = &component.desc else {
             continue;
         };
-        let (ComponentDesc::Camera(settings), Ok(pose)) =
-            (&component.desc, world.world_matrix(component.object))
-        else {
-            continue;
-        };
-        views.insert(
-            *camera,
-            CameraView {
-                settings: *settings,
-                world_matrix: pose.to_cols_array(),
-                target_buffers: world.camera_buffers(*camera),
-            },
-        );
+        depends_on(world, component.object);
+        if let Ok(pose) = world.world_matrix(component.object) {
+            views.insert(
+                camera,
+                CameraView {
+                    settings: *settings,
+                    world_matrix: pose.to_cols_array(),
+                    target_buffers: world.camera_buffers(camera),
+                },
+            );
+        }
     }
     views
 }
 
 /// The enabled lights on active objects, in component order, with their poses in the world.
-fn light_views(world: &World) -> Result<Vec<WorldLight>, WorldError> {
+fn light_views(
+    world: &World,
+    mut depends_on: impl FnMut(&World, ObjectHandle),
+) -> Result<Vec<WorldLight>, WorldError> {
     let mut lights = Vec::new();
     for component in world.published_components() {
         let ComponentDesc::Light(light) = &component.desc else {
@@ -353,6 +357,7 @@ fn light_views(world: &World) -> Result<Vec<WorldLight>, WorldError> {
         if !light.enabled || !world.active_in_hierarchy(component.object)? {
             continue;
         }
+        depends_on(world, component.object);
         lights.push(WorldLight {
             settings: light.settings,
             world_matrix: world.world_matrix(component.object)?.to_cols_array(),
@@ -362,64 +367,85 @@ fn light_views(world: &World) -> Result<Vec<WorldLight>, WorldError> {
 }
 
 /// The renderers a snapshot lists, and the sets of its records as indices into them.
+#[derive(Clone, Default)]
 struct RendererViews {
     views: Vec<RendererView>,
     sets: Vec<Vec<u32>>,
-    /// The skinned renderers of the sets that have no placement, so no view.
-    unplaced: BTreeSet<ComponentHandle>,
+    skinned_not_drawn: u32,
     unsupported_clips: u32,
+}
+
+impl RendererViews {
+    fn copy_into(&self, snapshot: &mut GraphicsSnapshot) {
+        snapshot.renderers.clone_from(&self.views);
+        snapshot.renderer_sets.clone_from(&self.sets);
+        snapshot.skinned_not_drawn = self.skinned_not_drawn;
+        snapshot.canvas_unsupported_clips = self.unsupported_clips;
+    }
+}
+
+struct RendererBuilder {
+    listing: RendererViews,
     placement: DrawPlacement,
+    indices: FxHashMap<ComponentHandle, Option<u32>>,
 }
 
 /// The renderers of the `captured` sets, each listed once, and the sets as indices into them. A
 /// renderer the world no longer holds, or that no longer has a mesh, is left out of its set, and
 /// so is a skinned renderer with no placement, which is noted in `unplaced`. The renderer is read
 /// as it is now: the set fixes which renderers draw, and the view says what they draw.
+#[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 fn renderer_views(
     world: &mut World,
     captured: &[Vec<ComponentHandle>],
 ) -> Result<RendererViews, WorldError> {
-    let mut listing = RendererViews {
-        views: Vec::new(),
-        sets: Vec::with_capacity(captured.len()),
-        unplaced: BTreeSet::new(),
-        unsupported_clips: 0,
-        placement: DrawPlacement::new(),
-    };
-    let mut index = BTreeMap::new();
-    for set in captured {
-        let indices = set_indices(world, set, &mut listing, &mut index)?;
-        listing.sets.push(indices);
-    }
-    Ok(listing)
+    Ok(RendererBuilder::read(world, captured)?.listing)
 }
 
-/// The indices in `listing.views` of the renderers of `set`, listing those that it lacks.
-fn set_indices(
-    world: &mut World,
-    set: &[ComponentHandle],
-    listing: &mut RendererViews,
-    index: &mut BTreeMap<ComponentHandle, Option<u32>>,
-) -> Result<Vec<u32>, WorldError> {
-    let mut indices = Vec::with_capacity(set.len());
-    for handle in set {
-        if let Some(known) = index.get(handle) {
-            indices.extend(known);
-            continue;
+impl RendererBuilder {
+    fn new(set_count: usize) -> Self {
+        Self {
+            listing: RendererViews {
+                sets: Vec::with_capacity(set_count),
+                ..Default::default()
+            },
+            placement: DrawPlacement::new(),
+            indices: FxHashMap::default(),
         }
-        let view = listing.read_view(world, *handle)?;
-        let at = view.map(|view| {
-            let at = index_of(listing.views.len());
-            listing.views.push(view);
-            at
-        });
-        index.insert(*handle, at);
-        indices.extend(at);
     }
-    Ok(indices)
-}
 
-impl RendererViews {
+    fn read(world: &mut World, captured: &[Vec<ComponentHandle>]) -> Result<Self, WorldError> {
+        let mut builder = Self::new(captured.len());
+        for set in captured {
+            let indices = builder.set_indices(world, set)?;
+            builder.listing.sets.push(indices);
+        }
+        Ok(builder)
+    }
+
+    /// Each handle is read at most once, including ones that produced no view.
+    fn set_indices(
+        &mut self,
+        world: &mut World,
+        set: &[ComponentHandle],
+    ) -> Result<Vec<u32>, WorldError> {
+        let mut indices = Vec::with_capacity(set.len());
+        for &handle in set {
+            if let Some(known) = self.indices.get(&handle) {
+                indices.extend(known);
+                continue;
+            }
+            let at = self.read_view(world, handle)?.map(|view| {
+                let at = index_of(self.listing.views.len());
+                self.listing.views.push(view);
+                at
+            });
+            self.indices.insert(handle, at);
+            indices.extend(at);
+        }
+        Ok(indices)
+    }
+
     fn read_view(
         &mut self,
         world: &mut World,
@@ -435,7 +461,7 @@ impl RendererViews {
                 };
                 let Some(placement) = self.placement.mesh(world, component.object, renderer)?
                 else {
-                    self.unplaced.insert(handle);
+                    self.listing.skinned_not_drawn += 1;
                     return Ok(None);
                 };
                 let layer = u32::from(world.object_layer(component.object)?);
@@ -461,7 +487,7 @@ impl RendererViews {
             ComponentDesc::CanvasRenderer(renderer) => {
                 match self.placement.canvas.view(world, component, renderer) {
                     Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
-                        self.unsupported_clips += 1;
+                        self.listing.unsupported_clips += 1;
                         Ok(None)
                     }
                     other => other,
@@ -497,5 +523,47 @@ fn renderer_view(
         sorting_order: renderer.sorting_order,
         property_block: renderer.property_block.clone(),
         slot_blocks: renderer.slot_blocks.clone(),
+    }
+}
+
+struct Frame {
+    retired: BTreeMap<RenderTextureId, WorldRenderTexture>,
+    captured: CapturedSets,
+    work: Vec<OffscreenWork>,
+    copies: BTreeMap<MaterialId, WorldMaterial>,
+    start: Option<GlobalShaderState>,
+}
+
+impl Frame {
+    #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
+    fn copy_into(&self, snapshot: &mut GraphicsSnapshot) {
+        snapshot
+            .render_textures
+            .extend(self.retired.iter().map(|(&id, &texture)| (id, texture)));
+        if !self.work.is_empty() {
+            snapshot.record_sets.clone_from(&self.captured.records);
+        }
+        snapshot.work.clone_from(&self.work);
+    }
+
+    fn attach_to(self, snapshot: &mut GraphicsSnapshot) {
+        snapshot.render_textures.extend(self.retired);
+        if !self.work.is_empty() {
+            snapshot.record_sets = self.captured.records;
+        }
+        snapshot.work = self.work;
+    }
+
+    fn drain(world: &mut World) -> Self {
+        let retired = world.take_retired_render_textures();
+        let captured = world.take_render_sets();
+        let (work, copies, start) = world.take_offscreen();
+        Self {
+            retired,
+            captured,
+            work,
+            copies,
+            start,
+        }
     }
 }

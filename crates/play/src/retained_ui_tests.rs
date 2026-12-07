@@ -141,7 +141,7 @@ fn play_fixture_with_input(
             .unwrap()
             .0,
         gpu,
-        false,
+        &crate::gpu_player::GpuLaunch::default(),
     )
     .unwrap();
     let scene = SceneTables::initial_scene(None).unwrap();

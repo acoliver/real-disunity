@@ -11,6 +11,14 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Registers a shader by name and writes its id. A shader starts without a source.
+        ///
+        ///  # Safety
+        ///  `name` spans `length` readable bytes; `output` is writable for one id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_create(ulong world, byte* name, uint length, ulong* output);
+        /// <summary>
         ///  Sets where a shader's programs are: the serialized file the shader object lives in and its
         ///  path id there. A zero `length` removes the source.
         ///
@@ -473,6 +481,11 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_renderer_list", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_renderer_list(ulong world, ulong list);
+        /// <summary>
+        ///  Enables graphics timing on the calling thread for this update.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_profile_graphics_update(ulong world, ulong frame);
         /// <summary>
         ///  Writes the length of the snapshot to `length`. With a zero `capacity` that is all it does.
         ///  Otherwise `capacity` bytes at `buffer` must hold the snapshot: it is copied there and the

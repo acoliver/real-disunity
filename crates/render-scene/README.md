@@ -254,7 +254,8 @@ mask alpha. All slices share one capture. A later blur reuses that capture only 
 filter parameters match and no draw has been recorded to the display since the capture.
 Fully clipped draws do not invalidate it. The overlay records draws in one render pass
 until a fresh capture is needed, including any ordinary draws after a blur. A final
-fullscreen blit writes the completed frame to the provided output. Without a blur draw the
+fullscreen pass clears the provided output to transparent, copies the completed frame
+with nearest sampling and stores it. Without a blur draw the
 post chain and overlay write directly to the output. The Linux single-pass overlay trace
 covers only those direct-output frames.
 Each back buffer reuses horizontal and vertical Gaussian stride bindings by exact blur radius.
@@ -1515,3 +1516,10 @@ appears at `(s * width + x, y)`. This reads exact unsigned IDs with textureLoad,
 without filtering, averaging or a hardware resolve. The ordinary ID target has
 no COPY_SRC usage. Capture may follow scene encoding in the same transaction or
 read its submitted result in a later transaction.
+
+## World-space procedural triangles
+
+- `FrameRenderer::set_world_procedural_frame` selects a validated `WorldProceduralFrame` for camera-aware composition. `None` or an empty frame removes those draws.
+  The existing `TransparentAlpha` stage blends into linear scene colour after opaque geometry and stock water, before postprocessing. It uses the primary opaque entry's scene colour and depth attachments and preserves scene alpha.
+  `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
+  Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.

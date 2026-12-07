@@ -184,6 +184,16 @@ impl ConfiguredFrameRenderer {
     }
 }
 impl FrameEncoding<'_> {
+    /// Selects the host's current world-space triangle list for composition.
+    pub fn set_world_procedural_frame(
+        &mut self,
+        frame: Option<
+            std::sync::Arc<worldrunner_render_plan::world_procedural::WorldProceduralFrame>,
+        >,
+    ) {
+        self.0.set_world_procedural_frame(frame);
+    }
+
     /// Captures the live staged overlay owner state before presentation encoding.
     #[cfg(all(feature = "test-support", target_os = "linux"))]
     pub fn overlay_owner_snapshot(

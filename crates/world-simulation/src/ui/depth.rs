@@ -1,8 +1,7 @@
 //! Painter order and depth for component-based UI hit testing.
+pub(crate) use super::extraction_cache::CanvasOrders;
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, World, WorldError};
-use std::collections::BTreeMap;
 
-pub(crate) type CanvasOrders = BTreeMap<ObjectHandle, BTreeMap<ObjectHandle, i32>>;
 type CanvasDrawKey = (i32, i32, Vec<ObjectHandle>);
 
 impl World {
@@ -77,14 +76,30 @@ impl World {
         let Some((root, nearest)) = self.depth_canvases(object)? else {
             return Ok((-1, -1));
         };
-        if let Some(order) = self.ui_canvas_orders.get(&root) {
-            return Ok((order[&object], order[&object] - order[&nearest]));
+        self.with_ui_orders(|world, orders| orders.depths(world, root, nearest, object))
+    }
+
+    #[cfg(test)]
+    pub(super) fn uncached_canvas_renderer_depths(
+        &self,
+        handle: ComponentHandle,
+    ) -> Result<(i32, i32), WorldError> {
+        let component = self.component(handle)?;
+        if !matches!(component.desc, ComponentDesc::CanvasRenderer(_)) {
+            return Err(super::UiError::InvalidCanvasRenderer.into());
         }
-        let order: BTreeMap<_, _> = self.subtree(root)?.into_iter().zip(0..).collect();
-        let absolute = order[&object];
-        let relative = absolute - order[&nearest];
-        self.ui_canvas_orders.insert(root, order);
-        Ok((absolute, relative))
+        let object = component.object;
+        if !self.active_in_hierarchy(object)? || self.ui_parts_at(object)?.rect.is_none() {
+            return Ok((-1, -1));
+        }
+        let Some((root, nearest)) = self.depth_canvases(object)? else {
+            return Ok((-1, -1));
+        };
+        let nodes = self.subtree(root)?;
+        let ordinal =
+            |object| i32::try_from(nodes.iter().position(|&node| node == object).unwrap()).unwrap();
+        let absolute = ordinal(object);
+        Ok((absolute, absolute - ordinal(nearest)))
     }
 
     fn depth_canvases(

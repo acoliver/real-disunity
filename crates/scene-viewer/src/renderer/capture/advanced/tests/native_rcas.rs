@@ -64,19 +64,20 @@ fn native_rcas_recipe_is_applied_and_ordinary_frames_restore_the_profile() {
 
 #[test]
 fn native_rcas_profile_is_available_to_interactive_presentation() {
-    let mut host = edge_host();
-    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
-    let ordinary = completed(&mut host, &mut renderer, recipe(1, 1, CaptureJitter::None));
-    assert_edge(&ordinary);
+    let ordinary = {
+        // A windowless renderer starts from its own host: renderer creation consumes the
+        // generation-zero snapshot, so a second renderer cannot be built from the first's host.
+        let mut host = edge_host();
+        let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+        let ordinary = completed(&mut host, &mut renderer, recipe(1, 1, CaptureJitter::None));
+        assert_edge(&ordinary);
+        ordinary
+    };
     let rcas = crate::NativeRcasSettings {
         stops: 0.75,
         domain: crate::RcasDomain::DisplayLinear,
     };
-    host.options.frame_profile = crate::FrameProfile::HdrNativeRcas {
-        samples: 1,
-        tone_map: crate::ToneMap::Reinhard,
-        rcas,
-    };
+    let mut host = rcas_profile_host(rcas);
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     assert_rcas(&renderer, Some(rcas));
     let first = completed(&mut host, &mut renderer, recipe(1, 1, CaptureJitter::None));
@@ -128,6 +129,23 @@ fn native_rcas_recipe_on_a_bgra_surface_matches_an_rgba_output() {
 }
 
 fn edge_host() -> RetainedHost {
+    edge_host_with_profile(crate::FrameProfile::Hdr {
+        samples: 1,
+        tone_map: crate::ToneMap::Reinhard,
+    })
+}
+
+/// The interactive-presentation host is its own: renderer creation consumes the
+/// generation-zero snapshot, so it cannot share the host of an earlier renderer.
+fn rcas_profile_host(rcas: crate::NativeRcasSettings) -> RetainedHost {
+    edge_host_with_profile(crate::FrameProfile::HdrNativeRcas {
+        samples: 1,
+        tone_map: crate::ToneMap::Reinhard,
+        rcas,
+    })
+}
+
+fn edge_host_with_profile(frame_profile: crate::FrameProfile) -> RetainedHost {
     RetainedHost::new(
         edge_scene(),
         crate::ViewerOptions {
@@ -136,10 +154,7 @@ fn edge_host() -> RetainedHost {
                 eye_millimeters: [0, -2000, 0],
                 target_millimeters: [0; 3],
             },
-            frame_profile: crate::FrameProfile::Hdr {
-                samples: 1,
-                tone_map: crate::ToneMap::Reinhard,
-            },
+            frame_profile,
             render_clock: RenderClock::Fixed(Duration::ZERO),
             game: crate::GameRendering::default(),
             ..crate::tests::options()

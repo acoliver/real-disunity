@@ -245,10 +245,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     // Report an unsupported version before validating glTF 2.0 shapes.
     validation::preflight(&json)?;
     shapes::validate(&json, options.limits)?;
-    // Capture the mask and normal-scale factors after the cutoff-boundary
-    // rewrite (which keeps the meaning of a boundary value) and before the
-    // typed parse narrows them to f32: the stock checks compare the exact f64
-    // the parser produced.
+    // Capture authored precision before rewriting cutoff boundaries and parsing factors as f32.
     let precision = material_factors::capture_precision(&json);
     metadata::preflight(&json)?;
     metadata::strip_custom_attributes(&mut json);

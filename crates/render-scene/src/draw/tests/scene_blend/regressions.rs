@@ -459,8 +459,7 @@ fn pane_ambient_light_does_not_use_the_wall_occlusion() {
 #[test]
 fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
     use worldrunner_render_plan::{
-        SceneBloom, SceneHdrPost, SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts,
-        SceneLocalLights, SceneTint,
+        SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts, SceneLocalLights, SceneTint,
     };
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -481,45 +480,13 @@ fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
     .unwrap();
     let read = |layers: &[Surface]| {
         let base = fixture(layers, true);
-        let effects = base
-            .effects()
-            .unwrap()
-            .clone()
-            .with_hdr_post(SceneHdrPost {
-                tone_map: None,
-                grading: None,
-                adaptive_exposure: None,
-                bloom: Some(SceneBloom {
-                    threshold_micro: 1_000_000,
-                    soft_knee_micro: 0,
-                    intensity_micro: 1_000_000,
-                    levels: 4,
-                    recipe: None,
-                }),
-                fxaa_subpixel_micro: None,
-                fxaa_quality: None,
-            })
-            .unwrap();
+        let effects = bloom_effects(&base);
         let scene = with_effects(&base, effects)
             .with_local_lights(SceneLocalLights::new(vec![lamp; 256]).unwrap())
             .unwrap();
         let renderer = render_linear(&context, &scene, 1);
         let raw = read_linear(&context, renderer.targets().texture());
-        let mut target = crate::offscreen::OffscreenTarget::new(
-            context.device(),
-            Viewport {
-                width: TARGET,
-                height: TARGET,
-            },
-        )
-        .unwrap();
-        let mut encoder = context.submission().begin(context.device()).unwrap();
-        renderer
-            .encode_output(&mut encoder, target.color_view())
-            .unwrap();
-        target.encode_readback(&mut encoder).unwrap();
-        let submission = encoder.finish().submit().unwrap();
-        (raw, target.read_encoded(&context, submission).unwrap())
+        (raw, read_bloom_output(&context, &renderer))
     };
     let (once, _) = read(&[layer]);
     let (twice, output) = read(&[layer, layer]);
@@ -531,6 +498,138 @@ fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
             .any(|(raw, display)| { raw[0] == 0.0 && display[0] > 30 }),
         "overflowing light did not survive the bloom prefilter"
     );
+    assert_isolated_overflow_bloom(&context, &fixture(&[layer], true));
+}
+
+fn bloom_effects(base: &RenderScene) -> SceneEffects {
+    use worldrunner_render_plan::{SceneBloom, SceneHdrPost};
+    base.effects()
+        .unwrap()
+        .clone()
+        .with_hdr_post(SceneHdrPost {
+            tone_map: None,
+            grading: None,
+            adaptive_exposure: None,
+            bloom: Some(SceneBloom {
+                threshold_micro: 1_000_000,
+                soft_knee_micro: 0,
+                intensity_micro: 1_000_000,
+                levels: 4,
+                recipe: None,
+            }),
+            fxaa_subpixel_micro: None,
+            fxaa_quality: None,
+        })
+        .unwrap()
+}
+
+fn read_bloom_output(
+    context: &GpuContext,
+    renderer: &FrameRenderer,
+) -> crate::offscreen::RgbaImage {
+    let mut target = crate::offscreen::OffscreenTarget::new(
+        context.device(),
+        Viewport {
+            width: TARGET,
+            height: TARGET,
+        },
+    )
+    .unwrap();
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    renderer
+        .encode_output(&mut encoder, target.color_view())
+        .unwrap();
+    target.encode_readback(&mut encoder).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    target.read_encoded(context, submission).unwrap()
+}
+
+fn assert_isolated_overflow_bloom(context: &GpuContext, base: &RenderScene) {
+    let effects = bloom_effects(base);
+    let renderer = FrameRenderer::hdr(
+        context,
+        [TARGET; 2],
+        COLOR_FORMAT,
+        1,
+        ToneMap::Reinhard,
+        Some(&effects),
+    )
+    .unwrap();
+    let read = |red: f32| {
+        paint_bloom_patch(context, &renderer, red);
+        let raw = read_linear(context, renderer.targets().texture());
+        assert_eq!(
+            raw[(TARGET * (TARGET / 2) + TARGET / 2) as usize][0].to_bits(),
+            red.to_bits()
+        );
+        (raw, read_bloom_output(context, &renderer))
+    };
+    let (raw, overflow) = read(f32::INFINITY);
+    let (_, saturated) = read(65_504.0);
+    let (_, zero) = read(0.0);
+    let mut halo = 0;
+    for (index, _) in raw.iter().enumerate().filter(|(_, p)| p[0] == 0.0) {
+        let at = 4 * index;
+        assert_eq!(overflow.pixels[at], saturated.pixels[at]);
+        assert_eq!(zero.pixels[at], 0);
+        halo += usize::from(overflow.pixels[at] > 30);
+    }
+    assert!(
+        halo > 10,
+        "isolated overflow generated only {halo} bright halo pixels"
+    );
+}
+
+fn paint_bloom_patch(context: &GpuContext, renderer: &FrameRenderer, red: f32) {
+    use worldrunner_render_post::{FullscreenDescriptor, fullscreen_pass, fullscreen_pipeline};
+    let device = context.device();
+    let source = format!(
+        r"
+        @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
+            let corner = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+            return vec4<f32>(2.0 * corner - 1.0, 0.0, 1.0);
+        }}
+        @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
+            let patch = all(abs(p.xy - vec2<f32>({center}.0)) < vec2<f32>(2.0));
+            return vec4<f32>(select(0.0, bitcast<f32>({bits}u), patch), 0.0, 0.0, 1.0);
+        }}",
+        center = TARGET / 2,
+        bits = red.to_bits()
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("isolated bloom patch"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor::default());
+    let pipeline = fullscreen_pipeline(
+        device,
+        FullscreenDescriptor {
+            label: None,
+            layout: &layout,
+            module: &module,
+            vertex_entry: "vs",
+            fragment_entry: "fs",
+            format: SCENE_FORMAT,
+            constants: &[],
+        },
+    );
+    let mut encoder = context.submission().begin(device).unwrap();
+    fullscreen_pass(
+        &mut encoder,
+        None,
+        wgpu::RenderPassColorAttachment {
+            view: renderer.targets().resolved(),
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        },
+        &pipeline,
+        &[],
+    );
+    encoder.finish().submit().unwrap();
 }
 
 fn assert_additive_sum(once: &[[f32; 4]], twice: &[[f32; 4]]) {

@@ -203,9 +203,61 @@ fn ssr_blend_removing_last_and_adding_first_switches_schedule_without_rebuilding
     assert_eq!(render(&mut gpu), (early, builds));
 }
 
+#[derive(Clone, Copy)]
+enum CallerOutput {
+    SceneColor,
+    RadianceCopy,
+    SceneDepth,
+}
+
+fn caller_pass(
+    context: &GpuContext,
+    slot: PassSlot,
+    output: CallerOutput,
+    passes: &[PassDeclaration],
+    views: &mut Vec<AttachmentView>,
+) -> (PassDeclaration, FeatureDeclaration) {
+    let opaque = passes.iter().find(|p| p.slot == PassSlot::Opaque).unwrap();
+    let mut caller = PassDeclaration::new(slot);
+    let mut declaration = FeatureDeclaration::new(slot);
+    let feature = &mut declaration.passes[0];
+    match output {
+        CallerOutput::SceneColor => {
+            caller.color = opaque.color.clone();
+            let color = caller.color.as_mut().unwrap();
+            color.load = AttachmentLoad::Load;
+            feature.color_format = Some(color.format);
+        }
+        CallerOutput::RadianceCopy => {
+            let target = worldrunner_render_post::color_texture(
+                context.device(),
+                "radiance copy",
+                [TARGET; 2],
+                SCENE_FORMAT,
+            );
+            let view = AttachmentView::new(ResourceRef::new("radiance copy"), &target).unwrap();
+            caller.color = Some(crate::compositor::attachment(view.resource(), &view, false));
+            views.push(view);
+            feature.color_format = Some(SCENE_FORMAT);
+            feature.reads.push(ResourceRef::new(
+                worldrunner_render_post::REFLECTION_RADIANCE,
+            ));
+        }
+        CallerOutput::SceneDepth => {
+            caller.depth = opaque.depth.clone();
+            let depth = caller.depth.as_mut().unwrap();
+            depth.load = AttachmentLoad::Load;
+            assert!(!depth.read_only);
+            feature.depth_format = Some(depth.format);
+        }
+    }
+    (caller, declaration)
+}
+
 fn encode_with_caller(
     context: &GpuContext,
     slot: PassSlot,
+    output: CallerOutput,
 ) -> Result<(), worldrunner_render_post::FrameError> {
     let scene = ssr_scene(&[opaque(BLUE, 0), blend(RED, 1_000, SceneBlendKind::Straight)]);
     let mut renderer = renderer(context, &scene);
@@ -239,18 +291,9 @@ fn encode_with_caller(
     )
     .unwrap();
     let plan = stock.plan();
-    let (mut passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
-    let mut caller = PassDeclaration::new(slot);
-    caller.color = passes
-        .iter()
-        .find(|p| p.slot == PassSlot::Opaque)
-        .unwrap()
-        .color
-        .clone();
-    caller.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    let (mut passes, mut views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
+    let (caller, declaration) = caller_pass(context, slot, output, &passes, &mut views);
     passes.push(caller);
-    let mut declaration = FeatureDeclaration::new(slot);
-    declaration.passes[0].color_format = Some(color.texture().format());
     let (stock_declaration, uniform) = (stock.declaration(), stock.frame());
     let result = renderer.encode_frame(
         context.device(),
@@ -287,7 +330,12 @@ fn encode_with_caller(
 fn ssr_blend_frozen_plan_accepts_a_caller_after_transparency() {
     let _session = crate::test_support::SceneTestSession::acquire();
     EXECUTED_PASSES.with_borrow_mut(Vec::clear);
-    encode_with_caller(&context(), PassSlot::ScreenSpaceAfterTransparent).unwrap();
+    encode_with_caller(
+        &context(),
+        PassSlot::ScreenSpaceAfterTransparent,
+        CallerOutput::SceneColor,
+    )
+    .unwrap();
     assert_eq!(
         resolves_and_alpha(),
         [
@@ -304,12 +352,49 @@ fn ssr_blend_frozen_plan_rejects_a_misplaced_colour_only_writer() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
-    encode_with_caller(&context, writer).unwrap();
+    encode_with_caller(&context, writer, CallerOutput::SceneColor).unwrap();
     crate::compositor::plan_trace::move_after_stock_alpha(writer);
     assert_eq!(
-        encode_with_caller(&context, writer),
+        encode_with_caller(&context, writer, CallerOutput::SceneColor),
         Err(FrameError::StockOrder {
             pass: PassEntry::STOCK_MESH_ALPHA,
+            needs: PassEntry::new(writer),
+        })
+    );
+}
+
+#[test]
+fn ssr_blend_frozen_plan_accepts_caller_radiance_sampling_into_its_own_target() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    EXECUTED_PASSES.with_borrow_mut(Vec::clear);
+    encode_with_caller(
+        &context(),
+        PassSlot::ScreenSpaceAfterTransparent,
+        CallerOutput::RadianceCopy,
+    )
+    .unwrap();
+    assert_eq!(
+        resolves_and_alpha(),
+        [
+            PassSlot::ReflectionResolve,
+            PassSlot::TransparentAlpha,
+            PassSlot::ScreenSpaceAfterTransparent
+        ]
+    );
+}
+
+#[test]
+fn ssr_blend_frozen_plan_requires_snapshot_after_game_depth_writer() {
+    use worldrunner_render_post::{FrameError, GamePlace, PassEntry};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
+    encode_with_caller(&context, writer, CallerOutput::SceneDepth).unwrap();
+    crate::compositor::plan_trace::move_after(writer, PassEntry::new(PassSlot::BeforeAlphaDepth));
+    assert_eq!(
+        encode_with_caller(&context, writer, CallerOutput::SceneDepth),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::new(PassSlot::BeforeAlphaDepth),
             needs: PassEntry::new(writer),
         })
     );

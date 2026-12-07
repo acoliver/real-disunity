@@ -123,25 +123,30 @@ pub(crate) fn assert_pinned(name: &str, actual: &[SubmittedPlan], pinned: &[Pin]
     );
 }
 
+use worldrunner_render_post::{PassEntry, PassSlot};
+
 thread_local! {
-    static MISPLACED_WRITER: std::cell::Cell<Option<worldrunner_render_post::PassSlot>> = const { std::cell::Cell::new(None) };
+    static MOVE_PASS: std::cell::Cell<Option<(PassSlot, PassEntry)>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn move_after_stock_alpha(writer: worldrunner_render_post::PassSlot) {
-    MISPLACED_WRITER.set(Some(writer));
+pub(crate) fn move_after_stock_alpha(writer: PassSlot) {
+    move_after(writer, PassEntry::STOCK_MESH_ALPHA);
+}
+
+pub(crate) fn move_after(writer: PassSlot, destination: PassEntry) {
+    MOVE_PASS.set(Some((writer, destination)));
 }
 
 pub(super) fn misplaced_writer(passes: &[PassDeclaration]) -> Option<Vec<PassDeclaration>> {
-    use worldrunner_render_post::PassEntry;
-    let writer = MISPLACED_WRITER.take()?;
+    let (writer, destination) = MOVE_PASS.take()?;
     let mut passes = passes.to_vec();
     let index = passes.iter().position(|pass| pass.slot == writer).unwrap();
     let writer = passes.remove(index);
-    let alpha = passes
+    let destination = passes
         .iter()
-        .position(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
+        .position(|pass| pass.entry() == destination)
         .unwrap();
-    assert!(index <= alpha);
-    passes.insert(alpha + 1, writer);
+    assert!(index <= destination);
+    passes.insert(destination + 1, writer);
     Some(passes)
 }

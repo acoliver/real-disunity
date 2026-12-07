@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 /// <summary>A texture's wrap modes, filter, anisotropy and mip bias reach the host with the texture, and again when a setter changes them.</summary>
 internal static class PlayerSamplerTests
 {
+    [ManagedTest("PlayerSamplerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 43)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

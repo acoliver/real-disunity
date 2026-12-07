@@ -30,11 +30,15 @@ public sealed partial class CanvasRenderer : NativeComponent
         remove => s_requestRebuild = (OnRequestRebuild?)Delegate.Remove(s_requestRebuild, value);
     }
 
+    private PresentationCache<DisunityCanvasRenderer> _readObservation;
+
     private unsafe DisunityCanvasRenderer Read()
     {
-        DisunityCanvasRenderer value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.CanvasRenderer, hierarchyActivity: true);
+        if (_readObservation.TryRead(stamp, out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.CanvasRenderer);
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        return _readObservation.Store(stamp, value, Handle);
     }
     private unsafe void Write(DisunityCanvasRenderer value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_write(DisunityHost.WorldHandle, Handle, &value));

@@ -6,6 +6,7 @@ using static GraphicsTestSupport;
 /// <summary>Texture and Texture2D: pixel storage and access, mip levels, raw data, built-in textures and settings.</summary>
 internal static class TextureTests
 {
+    [ManagedTest("TextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 157)]
     public static void Run()
     {
         PixelRoundTrips();

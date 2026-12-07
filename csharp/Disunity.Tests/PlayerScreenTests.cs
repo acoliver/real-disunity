@@ -4,6 +4,7 @@ using Disunity.Play;
 /// <summary>The screen size a built player sees: the window the presentation draws into.</summary>
 internal static class PlayerScreenTests
 {
+    [ManagedTest("PlayerScreenTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 47)]
     public static void Run()
     {
         WindowSizeIsTheScreenTheGameReads();

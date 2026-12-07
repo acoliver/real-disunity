@@ -5,6 +5,7 @@ using UnityEngine.UIElements;
 /// <summary>The UI Toolkit input configuration an event system reads: defaults, validation and no current panel.</summary>
 internal static class PanelInputConfigurationTests
 {
+    [ManagedTest("PanelInputConfigurationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 208)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

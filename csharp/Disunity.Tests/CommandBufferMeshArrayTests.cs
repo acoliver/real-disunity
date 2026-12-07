@@ -11,6 +11,7 @@ using UnityEngine.Rendering;
 /// spelled in the order the world holds them, not derived with the engine's own conversion.</summary>
 internal static unsafe class CommandBufferMeshArrayTests
 {
+    [ManagedTest("CommandBufferMeshArrayTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 148)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

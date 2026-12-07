@@ -16,10 +16,22 @@ public sealed partial class Camera
 
     private float? _aspectOverride;
 
-    private unsafe Matrix4x4? ReadMatrix(uint kind)
+    private PresentationCache<Matrix4x4?> _projectionOverride;
+    private PresentationCache<Matrix4x4?> _viewOverride;
+
+    // Native reads only the override. Derive the missing matrix from the live pose or target size.
+    private Matrix4x4? ReadMatrix(uint kind)
+    {
+        ref var cache = ref (kind == ProjectionKind ? ref _projectionOverride : ref _viewOverride);
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Camera);
+        return cache.TryRead(stamp, out var value, Handle) ? value : cache.Store(stamp, ReadNativeMatrix(kind), Handle);
+    }
+
+    private unsafe Matrix4x4? ReadNativeMatrix(uint kind)
     {
         var values = stackalloc float[16];
         uint isSet;
+        PresentationReadInstrumentation.Record(PresentationReadKind.CameraMatrix);
         DisunityHost.ThrowIfError(NativeBindings.disunity_camera_matrix_read(DisunityHost.WorldHandle, Handle, kind, values, &isSet));
         if (isSet == 0) return null;
         var matrix = new Matrix4x4();

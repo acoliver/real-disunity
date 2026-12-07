@@ -6,6 +6,7 @@ using static GraphicsTestSupport;
 /// argument count a compiled game can call.</summary>
 internal static class GraphicsTargetTests
 {
+    [ManagedTest("GraphicsTargetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 198)]
     public static void Run()
     {
         EachOverloadSetsAndClearsTheActiveTexture();

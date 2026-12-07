@@ -199,6 +199,15 @@ pub struct OffscreenHost {
 }
 
 impl OffscreenHost {
+    pub(crate) fn startup_shader_times(&self) -> [std::time::Duration; 3] {
+        let [modules, pipelines] = self.runtime.shader_build_times();
+        [
+            self.adapter.shader_decode + self.compute.shader_decode,
+            modules,
+            pipelines,
+        ]
+    }
+
     /// Bytes of GPU storage the runtime may hold.
     #[must_use]
     pub fn storage_budget(&self) -> u64 {

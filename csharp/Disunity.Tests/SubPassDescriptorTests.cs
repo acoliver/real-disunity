@@ -3,6 +3,7 @@ using UnityEngine.Rendering;
 /// <summary>AttachmentIndexArray and SubPassDescriptor hold their data and compare by value.</summary>
 internal static class SubPassDescriptorTests
 {
+    [ManagedTest("SubPassDescriptorTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 150)]
     public static void Run()
     {
         var empty = default(AttachmentIndexArray);

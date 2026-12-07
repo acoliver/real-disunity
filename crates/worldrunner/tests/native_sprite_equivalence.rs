@@ -100,7 +100,7 @@ fn native_world() -> WorldRenderPlan {
     let fonts = add_ui(&mut world);
     let mut plan = extract_world(&world, [80, 40]).unwrap();
     let ui = extract_ui(&world, &fonts, [80, 40]).unwrap();
-    append_ui(&mut plan, ui).unwrap();
+    append_ui(&mut plan, &ui).unwrap();
     plan
 }
 fn add_sprites(world: &mut World) {

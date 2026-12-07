@@ -5,6 +5,7 @@ using static ComputeTestSupport;
 /// <summary>ComputeShader: kernels from the plan, bindings and recorded dispatches, and kernel group sizes.</summary>
 internal static class ComputeDispatchTests
 {
+    [ManagedTest("ComputeDispatchTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 251)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

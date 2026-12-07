@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     SerializedError,
     object::{ObjectReader, PPtr},
-    script_builtin::{Builtin, read_builtin},
+    script_builtin::{Builtin, read_builtin_with_names},
 };
 
 /// A number, `bool`, `char` or `string` field. Enums of up to 32 bits are their underlying
@@ -143,18 +143,21 @@ impl ScriptLayouts {
     }
 }
 
+/// Fields in serialized order, with names owned or borrowed from the layout.
+pub type ScriptFields<Name = String> = Vec<(Name, Value<Name>)>;
+
 /// A decoded field value.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {
+pub enum Value<Name = String> {
     Bool(bool),
     Int(i64),
     UInt(u64),
     Float(f64),
     String(String),
     Object(PPtr),
-    Array(Vec<Value>),
+    Array(Vec<Value<Name>>),
     /// A composite or builtin value's fields, in order.
-    Struct(Vec<(String, Value)>),
+    Struct(ScriptFields<Name>),
     /// A `[SerializeReference]` value's ID in the object's reference registry.
     Reference(i64),
 }
@@ -192,7 +195,32 @@ pub fn read_script(
     big_endian: bool,
     layouts: &ScriptLayouts,
     root: usize,
-) -> Result<Vec<(String, Value)>, SerializedError> {
+) -> Result<ScriptFields, SerializedError> {
+    read_script_with_names(object, start, big_endian, layouts, root)
+}
+
+/// Reads script fields as [`read_script`] does, borrowing names from the layout and
+/// static native field names. Repeated values of one type reuse the same names.
+///
+/// # Errors
+/// Fails for the same malformed data as [`read_script`].
+pub fn read_script_borrowed<'l>(
+    object: &[u8],
+    start: usize,
+    big_endian: bool,
+    layouts: &'l ScriptLayouts,
+    root: usize,
+) -> Result<ScriptFields<&'l str>, SerializedError> {
+    read_script_with_names(object, start, big_endian, layouts, root)
+}
+
+fn read_script_with_names<'l, Name: From<&'l str>>(
+    object: &[u8],
+    start: usize,
+    big_endian: bool,
+    layouts: &'l ScriptLayouts,
+    root: usize,
+) -> Result<ScriptFields<Name>, SerializedError> {
     let mut reader = ScriptReader {
         r: ObjectReader::at(object, start, big_endian),
         layouts,
@@ -200,7 +228,7 @@ pub fn read_script(
     };
     let mut fields = reader.fields(root, 0)?;
     if layouts.has_references(root) {
-        fields.push((REFERENCES.to_owned(), reader.registry()?));
+        fields.push((Name::from(REFERENCES), reader.registry()?));
     }
     if reader.r.remaining() != 0 {
         return Err(SerializedError::ScriptTrailingBytes {
@@ -219,8 +247,12 @@ struct ScriptReader<'a, 'l> {
     nesting: usize,
 }
 
-impl ScriptReader<'_, '_> {
-    fn fields(&mut self, ty: usize, depth: usize) -> Result<Vec<(String, Value)>, SerializedError> {
+impl<'l> ScriptReader<'_, 'l> {
+    fn fields<Name: From<&'l str>>(
+        &mut self,
+        ty: usize,
+        depth: usize,
+    ) -> Result<ScriptFields<Name>, SerializedError> {
         let layout = &self.layouts.types[ty];
         self.nesting += 1;
         if self.nesting > MAX_NESTING {
@@ -231,7 +263,7 @@ impl ScriptReader<'_, '_> {
         let mut values = Vec::with_capacity(layout.fields.len());
         for field in &layout.fields {
             if let Some(value) = self.field(&field.ty, depth)? {
-                values.push((field.name.clone(), value));
+                values.push((Name::from(field.name.as_str()), value));
             }
         }
         self.nesting -= 1;
@@ -239,7 +271,11 @@ impl ScriptReader<'_, '_> {
     }
 
     /// A direct field of a class or struct; `None` when Unity's nesting limit leaves it out.
-    fn field(&mut self, ty: &FieldType, depth: usize) -> Result<Option<Value>, SerializedError> {
+    fn field<Name: From<&'l str>>(
+        &mut self,
+        ty: &FieldType,
+        depth: usize,
+    ) -> Result<Option<Value<Name>>, SerializedError> {
         let mut held = ty;
         while let FieldType::Array(element) = held {
             held = element;
@@ -260,11 +296,15 @@ impl ScriptReader<'_, '_> {
     }
 
     /// A value without the alignment Unity adds after a direct field.
-    fn value(&mut self, ty: &FieldType, depth: usize) -> Result<Value, SerializedError> {
+    fn value<Name: From<&'l str>>(
+        &mut self,
+        ty: &FieldType,
+        depth: usize,
+    ) -> Result<Value<Name>, SerializedError> {
         Ok(match ty {
             FieldType::Primitive(primitive) => self.primitive(*primitive)?,
             FieldType::Object(_) => Value::Object(self.r.pptr()?),
-            FieldType::Builtin(builtin) => read_builtin(&mut self.r, *builtin)?,
+            FieldType::Builtin(builtin) => read_builtin_with_names(&mut self.r, *builtin)?,
             FieldType::Composite(index) => {
                 let nested = depth + usize::from(!self.layouts.types[*index].value_type);
                 Value::Struct(self.fields(*index, nested)?)
@@ -274,7 +314,7 @@ impl ScriptReader<'_, '_> {
         })
     }
 
-    fn primitive(&mut self, primitive: Primitive) -> Result<Value, SerializedError> {
+    fn primitive<Name>(&mut self, primitive: Primitive) -> Result<Value<Name>, SerializedError> {
         let r = &mut self.r;
         Ok(match primitive {
             Primitive::Bool => Value::Bool(r.bool()?),
@@ -294,7 +334,7 @@ impl ScriptReader<'_, '_> {
 
     /// The registry of an object's `[SerializeReference]` values. Each entry names its class.
     /// An entry with a negative ID (-1 unknown, -2 null) or an empty class name has no data.
-    fn registry(&mut self) -> Result<Value, SerializedError> {
+    fn registry<Name: From<&'l str>>(&mut self) -> Result<Value<Name>, SerializedError> {
         let version = self.r.i32()?;
         if version != REGISTRY_VERSION {
             return Err(SerializedError::UnsupportedScriptField {
@@ -310,7 +350,7 @@ impl ScriptReader<'_, '_> {
         Ok(Value::Array(entries))
     }
 
-    fn registry_entry(&mut self) -> Result<Value, SerializedError> {
+    fn registry_entry<Name: From<&'l str>>(&mut self) -> Result<Value<Name>, SerializedError> {
         let rid = self.r.i64()?;
         let class = self.r.string()?;
         let namespace = self.r.string()?;
@@ -338,11 +378,11 @@ impl ScriptReader<'_, '_> {
             self.fields(ty, 0)?
         };
         Ok(Value::Struct(vec![
-            ("rid".to_owned(), Value::Int(rid)),
-            ("class".to_owned(), Value::String(class)),
-            ("namespace".to_owned(), Value::String(namespace)),
-            ("assembly".to_owned(), Value::String(assembly)),
-            ("data".to_owned(), Value::Struct(data)),
+            (Name::from("rid"), Value::Int(rid)),
+            (Name::from("class"), Value::String(class)),
+            (Name::from("namespace"), Value::String(namespace)),
+            (Name::from("assembly"), Value::String(assembly)),
+            (Name::from("data"), Value::Struct(data)),
         ]))
     }
 
@@ -363,7 +403,11 @@ impl ScriptReader<'_, '_> {
 
     /// A count, the elements without per-element alignment, then alignment. An element that
     /// is an array is a nested collection, which Unity does not serialize.
-    fn array(&mut self, element: &FieldType, depth: usize) -> Result<Value, SerializedError> {
+    fn array<Name: From<&'l str>>(
+        &mut self,
+        element: &FieldType,
+        depth: usize,
+    ) -> Result<Value<Name>, SerializedError> {
         if matches!(element, FieldType::Array(_)) {
             return Err(SerializedError::UnsupportedScriptField {
                 field_type: "an array of arrays".to_owned(),
@@ -376,5 +420,63 @@ impl ScriptReader<'_, '_> {
         }
         self.r.align()?;
         Ok(Value::Array(items))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_composite_fields_use_one_layout_name() {
+        const COUNT: usize = 512;
+        let layouts = ScriptLayouts::new(vec![
+            ScriptType {
+                key: "Example:Samples".to_owned(),
+                value_type: false,
+                fields: vec![ScriptField {
+                    name: "samples".to_owned(),
+                    ty: FieldType::Array(Box::new(FieldType::Composite(1))),
+                }],
+            },
+            ScriptType {
+                key: "Example:Sample".to_owned(),
+                value_type: true,
+                fields: vec![ScriptField {
+                    name: "reading".to_owned(),
+                    ty: FieldType::Primitive(Primitive::U32),
+                }],
+            },
+        ]);
+        let bytes: Vec<_> = std::iter::once(u32::try_from(COUNT).unwrap())
+            .chain(std::iter::repeat_n(25, COUNT))
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let mut reader = ScriptReader {
+            r: ObjectReader::new(&bytes, false),
+            layouts: &layouts,
+            nesting: 0,
+        };
+        let fields: ScriptFields<&str> = reader.fields(0, 0).unwrap();
+        assert_eq!(fields[0].0, "samples");
+        let Value::Array(samples) = &fields[0].1 else {
+            panic!("expected a list of samples");
+        };
+        assert_eq!(samples.len(), COUNT);
+        let layout_name = layouts.types[1].fields[0].name.as_ptr();
+        let mut copied_names = 0;
+        for sample in samples {
+            let Value::Struct(fields) = sample else {
+                panic!("expected a composite sample");
+            };
+            assert_eq!(fields.len(), 1);
+            assert_eq!(fields[0].0, "reading");
+            assert_eq!(fields[0].1, Value::UInt(25));
+            copied_names += usize::from(fields[0].0.as_ptr() != layout_name);
+        }
+        assert_eq!(
+            copied_names, 0,
+            "each instance must reuse its layout's field name"
+        );
     }
 }

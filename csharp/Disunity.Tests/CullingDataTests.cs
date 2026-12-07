@@ -5,6 +5,7 @@ using UnityEngine.Rendering;
 /// <summary>VisibleLight, VisibleReflectionProbe, ShadowSplitData, CullingResults and AttachmentDescriptor.</summary>
 internal static class CullingDataTests
 {
+    [ManagedTest("CullingDataTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 223)]
     public static void Run()
     {
         Lights();

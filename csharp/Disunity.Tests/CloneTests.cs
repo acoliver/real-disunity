@@ -25,6 +25,8 @@ internal static class CloneTests
 
     private sealed class Unsupported : MonoBehaviour { public object Value = DateTime.UnixEpoch; }
 
+    [ManagedTest("CloneTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 7)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

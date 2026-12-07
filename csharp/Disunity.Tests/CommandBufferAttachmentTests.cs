@@ -6,6 +6,7 @@ using static GraphicsTestSupport;
 /// <summary>Command buffers attached to cameras and lights by event.</summary>
 internal static class CommandBufferAttachmentTests
 {
+    [ManagedTest("CommandBufferAttachmentTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 192)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

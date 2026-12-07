@@ -5,12 +5,18 @@ namespace UnityEngine;
 
 public sealed partial class RectTransform : Transform
 {
+    private PresentationCache<DisunityRect> _layout;
+    private PresentationCache<DisunityRect> _extent;
+    private bool _extentUsesCamera;
+
     public RectTransform() { }
     private unsafe DisunityRect Read()
     {
-        DisunityRect value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Rect);
+        if (_layout.TryRead(stamp, out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.Rect);
         DisunityHost.ThrowIfError(NativeBindings.disunity_rect_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        return _layout.Store(stamp, value, Handle);
     }
     /// <summary>Sets the whole layout at once, so no intermediate state has min above max.</summary>
     internal void SetLayout(Vector2 anchorMin, Vector2 anchorMax, Vector2 pivot, Vector2 sizeDelta, Vector2 anchoredPosition)
@@ -67,9 +73,21 @@ public sealed partial class RectTransform : Transform
     {
         get
         {
-            DisunityRect r;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, gameObject.NativeHandle, DisunityHost.ViewportWidth, DisunityHost.ViewportHeight, &r));
-            return new(r.position_x, r.position_y, r.size_x, r.size_y);
+            var objectHandle = gameObject.NativeHandle;
+            var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
+            var context = ((ulong)width << 32) | height;
+            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent, cameraLayout: true);
+            if (!_extent.TryRead(ExtentStamp(stamp), out var value, context))
+            {
+                PresentationReadInstrumentation.Record(PresentationReadKind.UiRect);
+                var result = NativeBindings.disunity_ui_rect(DisunityHost.WorldHandle, objectHandle, width, height, &value);
+                DisunityHost.ThrowIfError(result);
+                _extentUsesCamera = result.detail != 0;
+                _extent.Store(ExtentStamp(stamp), value, context);
+            }
+            return new(value.position_x, value.position_y, value.size_x, value.size_y);
         }
     }
+    private PresentationStamp ExtentStamp(PresentationStamp stamp) =>
+        _extentUsesCamera ? stamp : stamp with { Shared = 0 };
 }

@@ -22,7 +22,7 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::{Value as Json, json};
+mod sidecar;
 use worldrunner_unity_serialized::{
     ClassId, graphics::Material, managers::ResourceManager, object::PPtr,
     render_texture::RenderTexture, script_data::ScriptLayouts, text_asset::TextAsset,
@@ -53,7 +53,7 @@ use crate::{
     player_shader_refs::{ShaderDecl, decode_shader, unplanned_reference},
     player_sprites,
     player_texture_arrays::plan_texture_array,
-    player_values::{FieldWriter, not_held},
+    player_values::{not_held, stream},
 };
 
 #[derive(Debug, Serialize)]
@@ -95,13 +95,32 @@ pub fn plan_player_resources(
     layouts: &ScriptLayouts,
     output: &Path,
 ) -> Result<ResourcesPlan, PlayerError> {
-    let mut files = PlayerFiles::new(data_dir);
+    plan_resources(data_dir, layouts, output, None)
+}
+
+/// Plans resources and accumulates serialized read, decode and sidecar write spans in `io`.
+pub fn plan_player_resources_with_io(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    io: &crate::plan_io::PlanIo,
+) -> Result<ResourcesPlan, PlayerError> {
+    plan_resources(data_dir, layouts, output, Some(io))
+}
+
+fn plan_resources(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    io: Option<&crate::plan_io::PlanIo>,
+) -> Result<ResourcesPlan, PlayerError> {
+    let mut files = PlayerFiles::with_io(data_dir, io);
     let managers = data_dir.join("globalgamemanagers");
     let container = resource_container(&mut files, &managers)?;
     let mut planner = ResourcePlanner {
         registry: Registry::new(files, layouts),
         output: output.to_owned(),
-        tags: tag_manager_names(data_dir)?.tags,
+        tags: tag_manager_names(data_dir, io)?.tags,
         assets: Vec::new(),
         differences: Vec::new(),
         unplanned_prefabs: 0,
@@ -331,12 +350,6 @@ impl Registry {
     /// The decoded mesh of an admitted object, once, to plan its asset.
     pub(crate) fn take_mesh(&mut self, key: &ObjectKey) -> Option<DecodedMesh> {
         self.meshes.remove(key)
-    }
-
-    /// `{"$asset": i}` for a reference from `owner` to a planned object, or why there is none.
-    pub(crate) fn reference(&mut self, owner: &Path, pptr: PPtr) -> Result<Json, String> {
-        self.asset_index(owner, pptr)
-            .map(|index| json!({ "$asset": index }))
     }
 
     /// The properties the shader `pptr` of a material in `owner` declares as colors, which the
@@ -586,7 +599,7 @@ impl ResourcePlanner {
         );
         let relative = format!("prefabs/{}.json", self.assets.len());
         let bytes = serde_json::to_vec(&scene).expect("plans serialize");
-        player_sprites::write_resource(&self.output, &relative, &bytes)?;
+        self.write_resource(&relative, &bytes)?;
         Ok(ResourceAsset::Prefab {
             name,
             plan: relative,
@@ -605,34 +618,45 @@ impl ResourcePlanner {
                 reason: format!("resource object {path_id}: script {script}: {reason}"),
             },
         )?;
-        let Some(script) = data.class else {
-            // A script asset whose script the build stripped holds no data; Unity loads it
-            // as a plain ScriptableObject.
-            return Ok(ResourceAsset::Script {
-                class: "UnityEngine.ScriptableObject".to_owned(),
-                assembly: "UnityEngine.CoreModule".to_owned(),
-                name: data.name,
-                fields: self.write_fields(&json!({}))?,
-            });
-        };
+        // A stripped script with no data loads as a plain ScriptableObject.
+        let (class, assembly) = data.class.map_or_else(
+            || {
+                (
+                    "UnityEngine.ScriptableObject".to_owned(),
+                    "UnityEngine.CoreModule".to_owned(),
+                )
+            },
+            |script| (script.full_name, script.assembly),
+        );
         let place = format!("resource {}", data.name);
+        let relative = format!("resources/{}.json", self.assets.len());
         let registry = &mut self.registry;
-        let fields = FieldWriter::new(|pptr| registry.reference(file, pptr), &mut self.differences)
-            .fields(&place, &data.fields);
+        let io = registry.files.io.clone();
+        sidecar::publish(&self.output.join(&relative), io.as_ref(), |out| {
+            stream::write_fields(
+                out,
+                &place,
+                &data.fields,
+                |pptr| registry.asset_index(file, pptr),
+                &mut self.differences,
+            )
+        })?;
         Ok(ResourceAsset::Script {
-            class: script.full_name,
-            assembly: script.assembly,
+            class,
+            assembly,
             name: data.name,
-            fields: self.write_fields(&fields)?,
+            fields: relative,
         })
     }
 
     /// Writes the fields of the asset being planned and returns the file's relative path.
-    fn write_fields(&self, fields: &Json) -> Result<String, PlayerError> {
-        let relative = format!("resources/{}.json", self.assets.len());
-        let bytes = serde_json::to_vec(fields).expect("JSON values serialize");
-        player_sprites::write_resource(&self.output, &relative, &bytes)?;
-        Ok(relative)
+    fn write_resource(&self, relative: &str, bytes: &[u8]) -> Result<(), PlayerError> {
+        let write = || player_sprites::write_resource(&self.output, relative, bytes);
+        if let Some(io) = &self.registry.files.io {
+            io.write(write)
+        } else {
+            write()
+        }
     }
 
     fn font(&mut self, file: &Path, path_id: i64) -> Result<ResourceAsset, PlayerError> {

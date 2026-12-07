@@ -5,10 +5,11 @@ using UnityEngine.Rendering;
 
 internal static class CanvasRaycastInputTests
 {
-    public static void Run()
+    [ManagedTest("canvas-raycast-inputs", Library = LibraryUse.Before, InFullRun = true, Members = new string[] {"CanvasRaycastInputTests.Run"}, Order = 182)]
+    public static void Run(string library)
     {
         var failures = new List<Exception>();
-        foreach (var test in new Action[] { OrderedDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, UngroupedHitSorting })
+        foreach (var test in new Action[] { OrderedDepth, ManagedSiblingOrderKeepsNativeDepth, NestedEventCamera, CameraCanvasGraphicScale, CameraCanvasPlane, CanvasRenderOrder, UngroupedHitSorting })
         {
             DisunityHost.LoadWorld();
             try { test(); Console.WriteLine($"PASS: canvas raycast input {test.Method.Name}"); }
@@ -45,6 +46,21 @@ internal static class CanvasRaycastInputTests
         last.transform.SetParent(first.transform, false);
         Expect.That(first.absoluteDepth < last.absoluteDepth && last.absoluteDepth < next.absoluteDepth, "reparenting updates painter depth immediately");
     }
+    private static void ManagedSiblingOrderKeepsNativeDepth()
+    {
+        var root = RectUnder();
+        root.gameObject.AddComponent<Canvas>();
+        var first = RectUnder(root).gameObject.AddComponent<CanvasRenderer>();
+        var second = RectUnder(root).gameObject.AddComponent<CanvasRenderer>();
+        var firstDepth = first.absoluteDepth;
+        var secondDepth = second.absoluteDepth;
+
+        second.transform.SetSiblingIndex(0);
+
+        Expect.Equal(firstDepth, first.absoluteDepth, "managed sibling order does not rewrite native painter depth");
+        Expect.Equal(secondDepth, second.absoluteDepth, "managed sibling order preserves native painter depth");
+    }
+
 
     private static Camera UiCamera()
     {

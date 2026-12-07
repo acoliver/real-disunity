@@ -199,7 +199,16 @@ impl World {
             self.check_texture(&reflection.skybox)?;
         }
         self.graphics.environment = environment;
+        self.graphics.environment_revision += 1;
         Ok(())
+    }
+
+    pub(super) fn environment_key(&self) -> (u64, Option<[bool; 2]>) {
+        let reflection = self.environment().reflection.as_ref().map(|reflection| {
+            [&reflection.custom, &reflection.skybox]
+                .map(|texture| matches!(texture, TextureRef::Render(id) if self.render_texture(*id).is_err()))
+        });
+        (self.graphics.environment_revision, reflection)
     }
 
     /// The environment with a render texture that was destroyed read as no texture, as a host

@@ -129,7 +129,10 @@ pub(crate) fn validate_mesh_alpha(
     scene: &RenderScene,
     objects: impl IntoIterator<Item = SceneObject>,
 ) -> Result<(), FrameError> {
-    if scene.effects().is_some_and(|effects| effects.mesh_alpha()) {
+    if scene
+        .effects()
+        .is_some_and(worldrunner_render_plan::SceneEffects::mesh_alpha)
+    {
         return Ok(());
     }
     let uses_blend = |object: SceneObject| {

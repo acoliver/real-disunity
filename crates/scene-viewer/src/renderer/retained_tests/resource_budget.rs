@@ -331,7 +331,7 @@ fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
     let mesh = SceneMesh::new(vec![lod.with_material_slots(vec![slot]).unwrap()]).unwrap();
     let resources = SceneResources::new(
         scene.resources().textures().to_vec(),
-        vec![scene.resources().materials()[1].clone()],
+        vec![scene.resources().materials()[1]],
     )
     .unwrap();
     let mut fixture = Budgeted::with_source(scene.clone(), 16 * 1024 * 1024);

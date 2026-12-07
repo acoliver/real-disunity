@@ -70,7 +70,7 @@ fn configure_hdr(
         .transpose()?
         .unwrap_or_default();
     settings.ssao = effects.and_then(|effects| effects.ssao()).copied();
-    settings.mesh_alpha = effects.is_some_and(|effects| effects.mesh_alpha());
+    settings.mesh_alpha = effects.is_some_and(worldrunner_render_plan::SceneEffects::mesh_alpha);
     settings.ssr = effects.and_then(|effects| effects.ssr()).copied();
     settings.depth_fitting = effects.and_then(|effects| effects.depth_fitting()).copied();
     settings.water = effects.map_or_else(Vec::new, |effects| effects.water_bodies().to_vec());

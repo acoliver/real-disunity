@@ -590,8 +590,8 @@ fn paint_bloom_patch(context: &GpuContext, renderer: &FrameRenderer, red: f32) {
             return vec4<f32>(2.0 * corner - 1.0, 0.0, 1.0);
         }}
         @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
-            let patch = all(abs(p.xy - vec2<f32>({center}.0)) < vec2<f32>(2.0));
-            return vec4<f32>(select(0.0, bitcast<f32>({bits}u), patch), 0.0, 0.0, 1.0);
+            let hot_texel = all(abs(p.xy - vec2<f32>({center}.0)) < vec2<f32>(2.0));
+            return vec4<f32>(select(0.0, bitcast<f32>({bits}u), hot_texel), 0.0, 0.0, 1.0);
         }}",
         center = TARGET / 2,
         bits = red.to_bits()

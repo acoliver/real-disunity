@@ -57,7 +57,7 @@ impl Drop for Admission {
 /// Identifies exactly one submission, never an implicit wait for the entire queue.
 #[derive(Clone, Debug)]
 pub struct CompletionTicket {
-    submission: wgpu::SubmissionIndex,
+    submission: crate::submission::Submitted,
     completed: Arc<AtomicBool>,
 }
 impl CompletionTicket {
@@ -72,8 +72,18 @@ impl CompletionTicket {
         wake();
     }
 
+    /// The pushed submission, whose queue index exists once the lane has submitted it.
+    pub fn submitted(&self) -> &crate::submission::Submitted {
+        &self.submission
+    }
+    /// The queue's index for this submission; blocks until the lane has submitted it.
+    ///
+    /// # Panics
+    /// When the device was lost before the lane submitted it.
     pub fn submission(&self) -> wgpu::SubmissionIndex {
-        self.submission.clone()
+        self.submission
+            .index()
+            .expect("the submission lane submitted this ticket's work")
     }
     pub fn is_complete(&self) -> bool {
         self.completed.load(Ordering::Acquire)
@@ -125,17 +135,28 @@ impl FrameAdmission {
     /// The sole steady-state submission boundary. Wake must not block the callback.
     pub fn submit(
         &self,
-        admission: Admission,
+        mut admission: Admission,
         authority: &crate::submission::SubmissionAuthority,
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
         wake: impl FnOnce() + Send + 'static,
     ) -> CompletionTicket {
-        self.submit_with_completion(admission, authority, commands, |complete| {
-            authority.queue().on_submitted_work_done(move || {
-                complete();
-                wake();
-            });
-        })
+        assert!(
+            Arc::ptr_eq(&self.state, &admission.owner.state),
+            "foreign admission"
+        );
+        let _submission = self.submission.lock().unwrap();
+        let completed = Arc::new(AtomicBool::new(false));
+        let completion = Arc::clone(&completed);
+        let submitted = authority
+            .enqueue_commands(
+                commands,
+                Some(Box::new(move || {
+                    completion.store(true, Ordering::Release);
+                    wake();
+                })),
+            )
+            .expect("submission admission");
+        self.track(&mut admission, submitted, completed)
     }
 
     /// Submits with a host-controlled completion registration boundary.
@@ -153,10 +174,12 @@ impl FrameAdmission {
         );
         // Separate from retirement state: a completion wake may inspect or retire slots.
         let _submission = self.submission.lock().unwrap();
-        let submission = authority
-            .submit_commands(commands)
+        let submitted = authority
+            .enqueue_commands(commands, None)
             .expect("submission admission");
-        let ticket = self.track(&mut admission, submission);
+        // The host registers on the queue, so the lane must have submitted this work first.
+        submitted.index().expect("submission admission");
+        let ticket = self.track(&mut admission, submitted, Arc::new(AtomicBool::new(false)));
         let completed = ticket.clone();
         register(Box::new(move || completed.complete(|| {})));
         ticket
@@ -171,34 +194,61 @@ impl FrameAdmission {
     ///     flights.submit_prepared(admission, frame, other);
     /// }
     /// ```
+    ///
+    /// Returns once the lane has submitted the frame, so a caller may present on the queue
+    /// afterwards.
     pub fn submit_prepared(
+        &self,
+        admission: Admission,
+        prepared: crate::submission::PreparedFrame,
+    ) -> Result<CompletionTicket, crate::submission::SubmitError> {
+        self.push_prepared(admission, prepared, None, true)
+    }
+
+    /// Pushes the frame to the submission lane and returns without waiting for its submission;
+    /// the lane presents `present` right after submitting the frame.
+    pub fn submit_presenting(
+        &self,
+        admission: Admission,
+        prepared: crate::submission::PreparedFrame,
+        present: Option<wgpu::SurfaceTexture>,
+    ) -> Result<CompletionTicket, crate::submission::SubmitError> {
+        self.push_prepared(admission, prepared, present, false)
+    }
+
+    fn push_prepared(
         &self,
         mut admission: Admission,
         prepared: crate::submission::PreparedFrame,
+        present: Option<wgpu::SurfaceTexture>,
+        wait_submitted: bool,
     ) -> Result<CompletionTicket, crate::submission::SubmitError> {
         assert!(
             Arc::ptr_eq(&self.state, &admission.owner.state),
             "foreign admission"
         );
         let _submission = self.submission.lock().unwrap();
-        let authority = prepared.authority();
-        let submission = prepared.submit()?;
-        let ticket = self.track(&mut admission, submission);
-        let completed = ticket.clone();
-        authority
-            .queue()
-            .on_submitted_work_done(move || completed.complete(|| {}));
-        Ok(ticket)
+        let completed = Arc::new(AtomicBool::new(false));
+        let completion = Arc::clone(&completed);
+        let submitted = prepared.enqueue(
+            present,
+            Some(Box::new(move || completion.store(true, Ordering::Release))),
+        )?;
+        if wait_submitted {
+            submitted.index()?;
+        }
+        Ok(self.track(&mut admission, submitted, completed))
     }
 
     fn track(
         &self,
         admission: &mut Admission,
-        submission: wgpu::SubmissionIndex,
+        submission: crate::submission::Submitted,
+        completed: Arc<AtomicBool>,
     ) -> CompletionTicket {
         let ticket = CompletionTicket {
             submission,
-            completed: Arc::new(AtomicBool::new(false)),
+            completed,
         };
         self.state.lock().unwrap().pending.push_back(Pending {
             slot: admission.slot.take().expect("unconsumed admission"),
@@ -299,13 +349,17 @@ mod tests {
         let (send_a, done_a) = std::sync::mpsc::channel();
         let (send_b, done_b) = std::sync::mpsc::channel();
         let prepared = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
-        let a = flight.track(&mut first, prepared.submit().unwrap());
+        let submitted = prepared.enqueue(None, None).unwrap();
+        submitted.index().unwrap();
+        let a = flight.track(&mut first, submitted, Arc::default());
         let completion_a = a.clone();
         authority.queue().on_submitted_work_done(move || {
             send_a.send(completion_a).unwrap();
         });
         let prepared = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
-        let b = flight.track(&mut second, prepared.submit().unwrap());
+        let submitted = prepared.enqueue(None, None).unwrap();
+        submitted.index().unwrap();
+        let b = flight.track(&mut second, submitted, Arc::default());
         let completion_b = b.clone();
         authority.queue().on_submitted_work_done(move || {
             send_b.send(completion_b).unwrap();

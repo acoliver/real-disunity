@@ -1,7 +1,12 @@
 //! Queue-wide preparation exclusion and the only command submission boundary.
+//!
+//! Submissions run on the authority's submission lane ([`lane`]): the recording thread pushes a
+//! prepared frame's unfinished encoder and continues, and the lane finishes, submits and
+//! presents it, interleaved with queue writes in push order.
 pub mod capture;
 #[cfg(any(test, feature = "test-support"))]
 pub mod chronology;
+mod lane;
 mod lease;
 mod pass;
 mod staging;
@@ -214,6 +219,8 @@ struct State {
 #[derive(Debug)]
 struct Inner {
     queue: wgpu::Queue,
+    /// Every submission and authority queue write, in push order.
+    lane: lane::Lane<lane::WgpuTarget>,
     state: Mutex<State>,
     in_flight: AtomicUsize,
     lost: Arc<Mutex<Option<String>>>,
@@ -224,8 +231,35 @@ struct Inner {
     /// its `in_flight` count and dropped its leases.
     unsettled: Mutex<std::collections::BTreeSet<u64>>,
     census: crate::census::MemoryCensus,
-    staging: staging::Staging,
+    staging: Arc<staging::Staging>,
     transactions: AtomicU64,
+}
+
+/// Runs once the GPU has finished a submission, on whichever thread collects the completion.
+pub type Completion = Box<dyn FnOnce() + Send>;
+
+/// One pushed submission. Its serial is assigned at the push; the queue's submission index
+/// exists once the lane has submitted it.
+#[derive(Clone, Debug)]
+pub struct Submitted {
+    serial: u64,
+    cell: Arc<lane::SubmittedCell<wgpu::SubmissionIndex>>,
+}
+impl Submitted {
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
+    /// Blocks until the lane has called `queue.submit` for this job.
+    ///
+    /// # Errors
+    /// `DeviceLost` when the device was lost or the lane failed before submitting it.
+    pub fn index(&self) -> Result<wgpu::SubmissionIndex, SubmitError> {
+        self.cell.wait().map_err(SubmitError::DeviceLost)
+    }
+    /// Whether the lane has submitted this job (or failed it), without blocking.
+    pub fn is_submitted(&self) -> bool {
+        self.cell.get().is_some()
+    }
 }
 
 /// Owns a queue and shares preparation and submission exclusion through clones.
@@ -233,16 +267,23 @@ struct Inner {
 pub struct SubmissionAuthority(Arc<Inner>);
 impl SubmissionAuthority {
     pub fn new(queue: wgpu::Queue) -> Self {
+        let lost = Arc::new(Mutex::new(None));
+        let staging = Arc::new(staging::Staging::default());
+        let lane = lane::Lane::spawn(
+            lane::WgpuTarget::new(queue.clone(), Arc::clone(&staging)),
+            Arc::clone(&lost),
+        );
         Self(Arc::new(Inner {
             queue,
+            lane,
             state: Mutex::new(State::default()),
             in_flight: AtomicUsize::new(0),
-            lost: Arc::new(Mutex::new(None)),
+            lost,
             submitted: AtomicU64::new(0),
             completed: AtomicU64::new(0),
             unsettled: Mutex::default(),
             census: crate::census::MemoryCensus::new(),
-            staging: staging::Staging::default(),
+            staging,
             transactions: AtomicU64::new(0),
         }))
     }
@@ -261,6 +302,44 @@ impl SubmissionAuthority {
     /// Queue access is for initialization uploads and completion/presentation only.
     pub fn queue(&self) -> &wgpu::Queue {
         &self.0.queue
+    }
+    /// Writes `bytes` into `buffer` on the submission lane, after every submission pushed
+    /// before this call and before every one pushed after it.
+    pub fn write_buffer(&self, buffer: &wgpu::Buffer, offset: u64, bytes: &[u8]) {
+        self.0.lane.push(lane::Job::Write(lane::WriteJob::Buffer {
+            buffer: buffer.clone(),
+            offset,
+            bytes: bytes.to_vec(),
+        }));
+    }
+    /// Writes texels on the submission lane, ordered like [`Self::write_buffer`].
+    pub fn write_texture(
+        &self,
+        texture: wgpu::TexelCopyTextureInfo<'_>,
+        bytes: &[u8],
+        layout: wgpu::TexelCopyBufferLayout,
+        size: wgpu::Extent3d,
+    ) {
+        self.0.lane.push(lane::Job::Write(lane::WriteJob::Texture {
+            texture: wgpu::TexelCopyTextureInfoBase {
+                texture: texture.texture.clone(),
+                mip_level: texture.mip_level,
+                origin: texture.origin,
+                aspect: texture.aspect,
+            },
+            bytes: bytes.to_vec(),
+            layout,
+            size,
+        }));
+    }
+    /// Blocks until the lane has run every job pushed before this call.
+    ///
+    /// # Errors
+    /// `DeviceLost` when the device was lost or the lane failed.
+    pub fn wait_submitted(&self) -> Result<(), SubmitError> {
+        let flushed = Arc::<lane::SubmittedCell<()>>::default();
+        self.0.lane.push(lane::Job::Flush(Arc::clone(&flushed)));
+        flushed.wait().map_err(SubmitError::DeviceLost)
     }
     pub fn report_device_loss(&self, message: String) {
         *self.0.lost.lock().unwrap() = Some(message);
@@ -388,54 +467,75 @@ impl SubmissionAuthority {
         Ok(recording.finish())
     }
     /// Convenience work shares exclusion with prepared frames, including load and capture work.
+    /// Returns once the lane has submitted it.
     pub fn submit_commands(
         &self,
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
     ) -> Result<wgpu::SubmissionIndex, SubmitError> {
+        self.enqueue_commands(commands, None)?.index()
+    }
+    /// Pushes finished command buffers to the lane without waiting for their submission.
+    /// `completion` runs after the authority's own completion bookkeeping for this submission.
+    pub fn enqueue_commands(
+        &self,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+        completion: Option<Completion>,
+    ) -> Result<Submitted, SubmitError> {
         self.retire_capture();
         let mut state = self.0.state.lock().unwrap();
         if state.preparing || state.configuring {
             return Err(SubmitError::Busy);
         }
-        self.enqueue(&mut state, commands, Vec::new(), 0)
+        let commands = lane::Commands {
+            encoder: None,
+            buffers: commands.into_iter().collect(),
+        };
+        self.enqueue(&mut state, commands, Vec::new(), 0, None, completion)
     }
+    /// The recording-thread half of a submission: checks, serial, in-flight count, leases and
+    /// completion bookkeeping, then the push. The lane does the rest in push order.
     fn enqueue(
         &self,
         _state: &mut State,
-        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+        commands: lane::Commands,
         leases: Vec<lease::LeaseUse>,
         transaction: u64,
-    ) -> Result<wgpu::SubmissionIndex, SubmitError> {
+        present: Option<wgpu::SurfaceTexture>,
+        completion: Option<Completion>,
+    ) -> Result<Submitted, SubmitError> {
         for usage in &leases {
             usage.check()?;
         }
-        if let Some(lost) = &*self.0.lost.lock().unwrap() {
-            return Err(SubmitError::DeviceLost(lost.clone()));
-        }
-        let queue = &self.0.queue;
-        // Staged uploads must be unmapped for the queue, and are mapped again only after it.
-        let staged = self.0.staging.unmap(transaction);
-        let submission = queue.submit(commands);
-        staging::Staging::remap(staged);
+        self.check_device()?;
         self.0.in_flight.fetch_add(1, Ordering::Release);
         let serial = self.0.submitted.fetch_add(1, Ordering::AcqRel) + 1;
         for usage in &leases {
             usage.submitted(serial);
         }
         self.0.unsettled.lock().unwrap().insert(serial);
-        // Native enqueue may dispatch earlier callbacks synchronously. Never take the submission
-        // lock here, and hold no lock across the registration.
+        // The lane's submit may dispatch earlier callbacks synchronously. They take no
+        // submission lock, and the lane holds none across the registration.
         let inner = Arc::downgrade(&self.0);
-        queue.on_submitted_work_done(move || {
-            let retained = leases;
-            if let Some(inner) = inner.upgrade() {
-                inner.completed.fetch_max(serial, Ordering::AcqRel);
-                inner.in_flight.fetch_sub(1, Ordering::AcqRel);
-                drop(retained);
-                inner.unsettled.lock().unwrap().remove(&serial);
-            }
-        });
-        Ok(submission)
+        let cell = Arc::<lane::SubmittedCell<wgpu::SubmissionIndex>>::default();
+        self.0.lane.push(lane::Job::Submit(lane::SubmitJob {
+            commands,
+            transaction,
+            present,
+            completion: Box::new(move || {
+                let retained = leases;
+                if let Some(inner) = inner.upgrade() {
+                    inner.completed.fetch_max(serial, Ordering::AcqRel);
+                    inner.in_flight.fetch_sub(1, Ordering::AcqRel);
+                    drop(retained);
+                    inner.unsettled.lock().unwrap().remove(&serial);
+                }
+                if let Some(completion) = completion {
+                    completion();
+                }
+            }),
+            submitted: Arc::clone(&cell),
+        }));
+        Ok(Submitted { serial, cell })
     }
 }
 
@@ -444,7 +544,8 @@ impl SubmissionAuthority {
 #[must_use = "submit or cancel the prepared frame"]
 pub struct PreparedFrame {
     authority: SubmissionAuthority,
-    commands: Option<wgpu::CommandBuffer>,
+    /// The unfinished encoder; the lane finishes it.
+    commands: Option<wgpu::CommandEncoder>,
     publications: Publications,
     reserved: bool,
     valid_encoder: bool,
@@ -456,33 +557,52 @@ impl std::fmt::Debug for PreparedFrame {
 }
 impl PreparedFrame {
     pub fn cancel(self) {}
-    pub(crate) fn authority(&self) -> SubmissionAuthority {
-        self.authority.clone()
+    /// Pushes the frame and returns once the lane has submitted it.
+    pub fn submit(self) -> Result<wgpu::SubmissionIndex, SubmitError> {
+        self.enqueue(None, None)?.index()
     }
-    pub fn submit(mut self) -> Result<wgpu::SubmissionIndex, SubmitError> {
-        let submission = self.submit_retained()?;
+    /// Pushes the frame to the lane and returns at once: its publications are committed and the
+    /// next frame may begin while the lane finishes and submits this one, then presents
+    /// `present` right after it. `completion` runs after the authority's own completion
+    /// bookkeeping.
+    pub fn enqueue(
+        mut self,
+        present: Option<wgpu::SurfaceTexture>,
+        completion: Option<Completion>,
+    ) -> Result<Submitted, SubmitError> {
+        let submitted = self.push(present, completion)?;
+        self.commit();
         self.authority.0.state.lock().unwrap().preparing = false;
         self.reserved = false;
-        Ok(submission)
+        Ok(submitted)
     }
-    fn submit_retained(&mut self) -> Result<wgpu::SubmissionIndex, SubmitError> {
-        let submission = self.enqueue_commands()?;
-        self.commit();
-        Ok(submission)
-    }
+    /// The capture service's submission: pushes, then waits for the lane's submit.
     fn enqueue_commands(&mut self) -> Result<wgpu::SubmissionIndex, SubmitError> {
+        self.push(None, None)?.index()
+    }
+    fn push(
+        &mut self,
+        present: Option<wgpu::SurfaceTexture>,
+        completion: Option<Completion>,
+    ) -> Result<Submitted, SubmitError> {
         if !self.valid_encoder {
             return Err(TransactionError::ForeignEncoder.into());
         }
         let mut state = self.authority.0.state.lock().unwrap();
-        let submission = self.authority.enqueue(
+        let commands = lane::Commands {
+            encoder: self.commands.take(),
+            buffers: Vec::new(),
+        };
+        let submitted = self.authority.enqueue(
             &mut state,
-            self.commands.take(),
+            commands,
             self.publications.leases.take(),
             self.publications.transaction,
+            present,
+            completion,
         )?;
         drop(state);
-        Ok(submission)
+        Ok(submitted)
     }
     fn commit(&mut self) {
         self.publications.status.set(TransactionStatus::Submitted);
@@ -556,7 +676,7 @@ impl RecordingFrame {
         let mut frame = self.frame.take().unwrap();
         let encoder = self.encoder.take().unwrap();
         frame.valid_encoder = frame.publications.encoder.get() == encoder_identity(&encoder);
-        frame.commands = Some(encoder.finish());
+        frame.commands = Some(encoder);
         frame
     }
 }

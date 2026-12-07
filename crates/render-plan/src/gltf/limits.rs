@@ -53,9 +53,20 @@ check_json_record_sizes!(
 );
 
 pub(super) fn check_json_ceilings(limits: GltfLimits) -> Result<(), GltfError> {
-    check_limit("JSON bytes", limits.max_json_bytes, MAX_JSON_BYTES)?;
-    check_limit("JSON items", limits.max_json_items, MAX_JSON_ITEMS)?;
-    check_limit("JSON nesting depth", limits.max_json_depth, MAX_JSON_DEPTH)
+    for (resource, requested, ceiling) in [
+        ("JSON bytes", limits.max_json_bytes, MAX_JSON_BYTES),
+        ("JSON items", limits.max_json_items, MAX_JSON_ITEMS),
+        ("JSON nesting depth", limits.max_json_depth, MAX_JSON_DEPTH),
+    ] {
+        if requested > ceiling {
+            return Err(GltfError::InvalidLimits {
+                resource,
+                requested,
+                ceiling,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Default maximum encoded GLB size: 256 MiB.

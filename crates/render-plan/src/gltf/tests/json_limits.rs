@@ -101,13 +101,14 @@ fn reserved_json_keys_are_rejected_at_every_object_depth() {
 #[test]
 fn loader_rejects_json_limits_above_the_hard_ceilings() {
     let bytes = triangle_glb();
-    for (limits, label) in [
+    for (limits, label, expected_ceiling) in [
         (
             GltfLimits {
                 max_json_bytes: usize::MAX,
                 ..GltfLimits::default()
             },
             "JSON bytes",
+            MAX_JSON_BYTES,
         ),
         (
             GltfLimits {
@@ -115,11 +116,20 @@ fn loader_rejects_json_limits_above_the_hard_ceilings() {
                 ..GltfLimits::default()
             },
             "JSON items",
+            MAX_JSON_ITEMS,
+        ),
+        (
+            GltfLimits {
+                max_json_depth: usize::MAX,
+                ..GltfLimits::default()
+            },
+            "JSON nesting depth",
+            MAX_JSON_DEPTH,
         ),
     ] {
         assert!(matches!(
             load_glb(&bytes, GltfOptions { limits, ..GltfOptions::default() }),
-            Err(GltfError::Limit { resource, limit }) if resource == label && limit < usize::MAX
+            Err(GltfError::InvalidLimits { resource, requested: usize::MAX, ceiling }) if resource == label && ceiling == expected_ceiling
         ));
     }
 }

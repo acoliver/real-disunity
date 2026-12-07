@@ -277,7 +277,7 @@ The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the C
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The JSON preflight counts each value, array entry and object member, including ignored extras and extensions. It rejects reserved `serde_json` object keys after unescaping.
-JSON limits above 64 MiB, 700,000 items or 127 nested containers return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
+JSON limits above 64 MiB, 700,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing. The default byte limit is 32 MiB.
 The JSON allocation ceiling estimates memory for the value tree, object and array overhead, typed records and string data. No 32-bit target is built or tested here.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling estimates temporary decoder memory from the pinned decoder sources, separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.

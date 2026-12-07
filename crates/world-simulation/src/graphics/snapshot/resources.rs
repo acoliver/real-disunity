@@ -29,6 +29,7 @@ pub(super) struct Materials {
     pub(super) materials: BTreeMap<MaterialId, WorldMaterial>,
 }
 
+#[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 fn named_material<'a>(
     world: &'a World,
     copies: &'a BTreeMap<MaterialId, WorldMaterial>,
@@ -37,6 +38,7 @@ fn named_material<'a>(
     copies.get(&id).or_else(|| world.material(id).ok())
 }
 
+#[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 pub(super) fn read_materials(
     world: &World,
     copies: &BTreeMap<MaterialId, WorldMaterial>,
@@ -219,6 +221,7 @@ impl ResourceSections {
                 .filter(|(id, _)| !self.buffers.contains_key(id))
                 .map(|(&id, value)| (id, value.clone())),
         );
+        copy_frame_materials(world, &frame.copies, snapshot);
     }
 
     fn update_materials(
@@ -229,29 +232,50 @@ impl ResourceSections {
     ) {
         let names: BTreeSet<_> = material_names(&frame.work)
             .chain(renderer_names.iter().copied())
+            .filter(|id| !frame.copies.contains_key(id))
             .collect();
         let key: Vec<(MaterialId, Option<u64>)> = names
             .iter()
-            .map(|&id| {
-                (
-                    id,
-                    named_material(world, &frame.copies, id).map(|held| held.generation),
-                )
-            })
+            .map(|&id| (id, world.material(id).ok().map(|held| held.generation)))
             .collect();
         if self.material_key == key && self.shader_revision == world.graphics.shader_revision {
             return;
         }
-        self.selected = read_materials(world, &frame.copies, &names);
+        self.refresh_live_materials(world, &names);
         self.bound_buffers = self
             .selected
             .materials
             .values()
-            .flat_map(|material| material.buffers.iter().map(|(_, id)| *id))
+            .flat_map(material_buffers)
             .collect();
         self.material_key = key;
         self.shader_revision = world.graphics.shader_revision;
         rebuilt(world, "materials");
+    }
+
+    fn refresh_live_materials(&mut self, world: &World, names: &BTreeSet<MaterialId>) {
+        self.selected.materials.retain(|id, _| names.contains(id));
+        self.selected.shaders.clear();
+        for &id in names {
+            let Ok(material) = world.material(id) else {
+                self.selected.materials.remove(&id);
+                continue;
+            };
+            if self
+                .selected
+                .materials
+                .get(&id)
+                .is_none_or(|held| held.generation != material.generation)
+            {
+                self.selected.materials.insert(id, material.clone());
+            }
+            if let Ok(shader) = world.shader(material.shader) {
+                self.selected
+                    .shaders
+                    .entry(material.shader)
+                    .or_insert_with(|| shader.clone());
+            }
+        }
     }
 
     fn update_buffers(&mut self, world: &mut World) {
@@ -302,5 +326,29 @@ impl ResourceSections {
             rebuilt(world, "environment");
         }
         snapshot.environment.clone_from(&self.environment);
+    }
+}
+
+fn material_buffers(material: &WorldMaterial) -> impl Iterator<Item = ComputeBufferId> + '_ {
+    material.buffers.iter().map(|(_, id)| *id)
+}
+
+fn copy_frame_materials(
+    world: &World,
+    versions: &BTreeMap<MaterialId, WorldMaterial>,
+    snapshot: &mut GraphicsSnapshot,
+) {
+    // The draw records alone own these IDs. The next take can never name these versions.
+    for (&id, material) in versions {
+        if let Ok(shader) = world.shader(material.shader) {
+            snapshot
+                .shaders
+                .entry(material.shader)
+                .or_insert_with(|| shader.clone());
+        }
+        for buffer in material_buffers(material) {
+            super::copy_buffer(&mut snapshot.compute_buffers, world, buffer);
+        }
+        snapshot.materials.insert(id, material.clone());
     }
 }

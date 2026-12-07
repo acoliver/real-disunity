@@ -26,11 +26,22 @@ pub(crate) struct Coroutines {
     pub next: u64,
     pub entries: BTreeMap<CoroutineId, Coroutine>,
     pub cancelled: Vec<CoroutineId>,
+    cancellation_revision: Option<&'static std::sync::atomic::AtomicU64>,
 }
 impl Coroutines {
+    pub fn observe_cancellations(&mut self, revision: &'static std::sync::atomic::AtomicU64) {
+        self.cancellation_revision = Some(revision);
+    }
+
+    fn signal_cancellation(&self) {
+        if let Some(counter) = self.cancellation_revision {
+            crate::presentation_revisions::bump(counter);
+        }
+    }
     pub fn cancel(&mut self, id: CoroutineId) {
         if self.entries.remove(&id).is_some() {
             self.cancelled.push(id);
+            self.signal_cancellation();
         }
     }
     pub fn cancel_script(&mut self, script: ComponentHandle) {
@@ -44,8 +55,11 @@ impl Coroutines {
         }
     }
     pub fn cancel_all(&mut self) {
-        self.cancelled
-            .extend(std::mem::take(&mut self.entries).into_keys());
+        if !self.entries.is_empty() {
+            self.cancelled
+                .extend(std::mem::take(&mut self.entries).into_keys());
+            self.signal_cancellation();
+        }
     }
 }
 impl World {

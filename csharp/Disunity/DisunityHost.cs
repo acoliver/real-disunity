@@ -37,6 +37,7 @@ public static partial class DisunityHost
         ulong world;
         ThrowIfError(NativeBindings.disunity_world_create(&world));
         WorldHandle = world;
+        ResetCancellationDrain();
         UnityEngine.Time.Start();
         _faulted = false;
         ResetScriptExceptions();

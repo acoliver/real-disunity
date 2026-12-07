@@ -409,17 +409,30 @@ fn stock_ior_compares_the_default_in_millionths() {
 
 #[test]
 fn stock_emission_compares_grey_channels_in_millionths() {
-    let material = |blue| {
-        json!({"emissiveFactor":[1,1,blue], "emissiveTexture":{"index":0},
-               "pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})
+    let textured_loss = StockLoss::TexturedEmission {
+        slot: "emissiveTexture",
     };
-    check_stock_precision(
-        material(0.99999994),
-        material(0.999998),
-        StockLoss::ColoredEmission {
-            slot: "emissiveFactor",
-        },
-    );
+    let colored_loss = StockLoss::ColoredEmission {
+        slot: "emissiveFactor",
+    };
+    for (blue, expected) in [
+        (0.99999994, &[textured_loss][..]),
+        (0.999998, &[colored_loss, textured_loss][..]),
+    ] {
+        let asset = load_glb(
+            &textured(&json!({"emissiveFactor":[1,1,blue], "emissiveTexture":{"index":0}})),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        let error = asset.stock_primitive(0, 0).unwrap_err();
+        assert_eq!(error.slot, expected[0].slot());
+        let (_, primitive, raw) = asset.instances().next().unwrap();
+        let (_, _, losses) = primitive
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(losses, expected, "{blue}");
+    }
 }
 
 fn check_stock_precision(inside: serde_json::Value, outside: serde_json::Value, loss: StockLoss) {

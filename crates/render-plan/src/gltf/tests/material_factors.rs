@@ -151,9 +151,10 @@ fn followup_edited_stock_factors_report_the_invalid_field() {
         })),
         [1., 0., 0., 1.],
     );
-    let edits: [(&str, f32, fn(&mut GltfMaterial, f32)); 4] = [
+    type Edit = fn(&mut GltfMaterial, f32);
+    let edits: [(&str, f32, Edit); 4] = [
         ("emissiveStrength", -1.0, |m, v| {
-            m.extensions.emissive_strength = Some(v)
+            m.extensions.emissive_strength = Some(v);
         }),
         ("alphaCutoff", -1.0, |m, v| {
             m.alpha_mode = GltfAlphaMode::Mask { cutoff: v }

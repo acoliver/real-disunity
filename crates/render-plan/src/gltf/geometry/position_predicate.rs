@@ -16,7 +16,7 @@ pub(super) fn classify(source: [Vec3; 3], packed: [[i64; 3]; 3]) -> Change {
 pub(in crate::gltf) fn source_cross(source: [Vec3; 3]) -> DVec3 {
     let (aligned, exponent) = align(source);
     let cross = if let Some(small) = small_cross(aligned) {
-        small.map(|n| n as f64)
+        small.map(|n| n.to_f64().expect("i128 cross products fit in f64"))
     } else {
         wide_cross(aligned).map(|n| n.to_f64().expect("aligned f32 cross products fit in f64"))
     };

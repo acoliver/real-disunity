@@ -229,6 +229,8 @@ pub(crate) struct GraphicsState {
     environment_revision: u64,
     shaders: Slab<WorldShader>,
     materials: Slab<WorldMaterial>,
+    #[cfg(feature = "ui")]
+    shader_materials: std::collections::BTreeMap<ShaderId, std::collections::BTreeSet<u64>>,
     mesh_material_epoch: u64,
     default_sprite_material: Option<MaterialId>,
     render_textures: Slab<WorldRenderTexture>,
@@ -296,6 +298,8 @@ impl GraphicsState {
             environment_revision: 0,
             shaders: Slab::new(MAX_SHADERS),
             materials: Slab::new(MAX_MATERIALS),
+            #[cfg(feature = "ui")]
+            shader_materials: std::collections::BTreeMap::new(),
             mesh_material_epoch: 0,
             default_sprite_material: None,
             render_textures: Slab::new(MAX_RENDER_TEXTURES),
@@ -338,6 +342,7 @@ impl World {
             .get_mut(id.0)
             .ok_or(GraphicsError::StaleShader)? = shader;
         self.graphics.shader_revision += 1;
+        #[cfg(feature = "ui")]
         self.note_ui_shader_change(id);
         Ok(())
     }
@@ -350,6 +355,7 @@ impl World {
             .map(drop)
             .ok_or(WorldError::Graphics(GraphicsError::StaleShader))?;
         self.graphics.shader_revision += 1;
+        #[cfg(feature = "ui")]
         self.note_ui_shader_change(id);
         Ok(())
     }

@@ -207,6 +207,11 @@ A script sets values on a material, draws with it, sets others and draws again, 
 
 `GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials, so a host maps a copy like any other material and the wire encoding carries it unchanged. `World::take_offscreen` returns the copies with the work, each under the id the records name. A buffer binding in a copy names the compute buffer, and the buffer's contents are the ones the snapshot copies, as before. The records of a camera render and a renderer list read the renderers' materials as the snapshot holds them, not as of the record. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
 
+With `ui` enabled, material changes invalidate only the owners of stored `CanvasRenderer` components bound to that material, in component slot order.
+Shader changes visit the shader's materials in material slot order and apply the same rule to each material.
+Material destruction emits those events before removing the subscriptions.
+An unchanged material write keeps its usual generation increment and does not emit a UI render event.
+
 ## Camera renders and the renderers they draw
 
 `Camera.Render` into a render texture draws at once, so a script may switch an object on for the call and off after it, as a bake of tile data into a render texture does.

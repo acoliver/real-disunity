@@ -130,7 +130,7 @@ pub(super) fn glyph_frame() -> WorldSceneContribution {
             }],
         }],
     };
-    append_ui(&mut plan, ui).unwrap();
+    append_ui(&mut plan, &ui).unwrap();
     WorldSceneContribution::new(plan, &std::collections::BTreeMap::new()).unwrap()
 }
 

@@ -196,7 +196,7 @@ impl World {
             staging: None,
             graphics: crate::graphics::GraphicsState::new(),
             #[cfg(feature = "ui")]
-            ui_canvas_orders: crate::ui::CanvasOrders::new(),
+            ui_canvas_orders: crate::ui::CanvasOrders::default(),
         })
     }
 

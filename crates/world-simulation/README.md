@@ -246,6 +246,18 @@ The world keeps one global shader state (`global_shader_state`) and one list of 
 
 One limit remains. A `clear_global_properties` removes values from the state, and the work list has no record that removes one, so a cleared name is not ordered: the world removes it from the take's starting copy as well, and a host reads its absence from the first record of the take on.
 
+### Native UI frame extraction
+
+`presentation::frame::extract_frame` reuses the world's canvas order cache for
+its default layout. It consumes `World::changes_since` for hierarchy, activity,
+enabled, rectangle, transform and render changes, mapping changed objects to the
+affected canvas partitions. Text, canvas renderer/group, and referenced material or
+shader edits publish render changes. A history gap triggers a full rebuild.
+Unchanged warm frames reuse the snapshot. Detached UI and legacy graphics share extracted rows;
+legacy projection and glyph texture numbering still belong to each frame. Callers
+supplying `UiLayoutRules`, and graphics drawn through an authored camera, keep
+their own layout paths.
+
 ## Mesh presentation extraction
 
 `presentation::mesh_objects::extract_mesh_objects` and `presentation::frame::extract_frame` share a mesh cache owned by the world.

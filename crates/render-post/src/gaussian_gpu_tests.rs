@@ -350,3 +350,51 @@ fn gpu_gaussian_weight_preserves_main_half_float_overflow() {
     encoder.finish().submit().unwrap();
     assert_eq!(actual, pixels(&device, &queue, level));
 }
+
+#[test]
+fn gpu_gaussian_multilevel_fold_preserves_native_intermediate_overflow() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let mut policy = settings(0, 2);
+    policy.bloom.as_mut().unwrap().policies.tint_pass = crate::BloomTintPass::Horizontal;
+    let BloomKernel::SeparablePyramid(ref mut levels) = policy.bloom_kernel else {
+        unreachable!()
+    };
+    levels[0].tint = [4.0, 1.0, 1.0];
+    let c = chain(&device, &policy, [8, 8]);
+    step(
+        &device,
+        &queue,
+        &c,
+        0,
+        "return vec4<f32>(20000.0,20000.0,0.0,1.0);",
+        false,
+    );
+    let textures = &c.configured[0].resources.textures;
+    let output = pixels(&device, &queue, &textures[0]);
+    let scratch = &textures[3]; // Horizontal scratch of the level that folds the lower level.
+    let actual_scratch = pixels(&device, &queue, scratch);
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
+    crate::chain::post_effect_tests::paint(
+        &device,
+        &mut encoder,
+        &scratch.create_view(&wgpu::TextureViewDescriptor::default()),
+        "return vec4<f32>(80000.0,20000.0,0.0,1.0);",
+    );
+    encoder.finish().submit().unwrap();
+    let native = pixels(&device, &queue, scratch);
+    assert_eq!(actual_scratch, native);
+    let half = crate::tone_map_gpu_tests::half;
+    for pixel in output.chunks_exact(8) {
+        // hub/main scales the native horizontal store by 1/2 and adds 10000.
+        // On an IEEE overflow store the final result is nonfinite rather than 42752.
+        let red = half(&pixel[..2]);
+        if half(&native[..2]).is_infinite() {
+            assert!(red.is_nan() || red == f64::INFINITY, "{red}");
+        } else {
+            assert!((red - 42_752.0).abs() <= 32.0, "{red}");
+        }
+        assert_eq!(half(&pixel[2..4]), 20_000.0);
+        assert_eq!(half(&pixel[4..6]), 0.0);
+    }
+}

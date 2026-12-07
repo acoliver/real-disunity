@@ -263,6 +263,11 @@ impl HdrPost {
     ) -> Result<(), PostError> {
         crate::hdr_taa::upload_camera(&self.device, encoder, &self.camera[slot], camera)
     }
+    #[cfg(feature = "test-support")]
+    pub fn taa_depth_history(&self) -> Option<wgpu::Texture> {
+        self.taa_history.depth_texture()
+    }
+
     #[cfg(test)]
     pub fn taa_history_size(&self) -> Option<[u32; 2]> {
         self.taa_history.size()

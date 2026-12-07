@@ -301,14 +301,16 @@ fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     .unwrap()
     .read(&device, &crate::test_authority(&queue), bloom)
     .unwrap();
-    let overflow_energy: f64 = raw
-        .chunks_exact(8)
-        .map(|p| crate::tone_map_gpu_tests::half(&p[..2]))
-        .sum();
-    assert!(
-        (overflow_energy - 65_504.0).abs() < 65_504.0 * 5.0 / 1024.0,
-        "{overflow_energy}"
-    );
+    for channel in 0..3 {
+        let overflow_energy: f64 = raw
+            .chunks_exact(8)
+            .map(|p| crate::tone_map_gpu_tests::half(&p[2 * channel..2 * channel + 2]))
+            .sum();
+        assert!(
+            (overflow_energy - 65_504.0).abs() < 65_504.0 * 5.0 / 1024.0,
+            "channel {channel}: {overflow_energy}"
+        );
+    }
 }
 /// The tone stage stores the FXAA input as `Rgba16Float`, so a flat region differs from the
 /// unfiltered 8-bit output only by that store. Vulkan lets the float conversion round either
@@ -419,16 +421,21 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
             .unwrap()
             .read(&device, &crate::test_authority(&queue), bloom)
             .unwrap();
-        let values: Vec<_> = raw
-            .chunks_exact(8)
-            .map(|p| crate::tone_map_gpu_tests::half(&p[..2]))
-            .collect();
-        assert!(
-            values
-                .iter()
-                .all(|value| value.is_finite() && *value >= 0.0)
-        );
-        assert_eq!(values.iter().any(|&value| value > 0.0), overflow == 1);
+        for channel in 0..3 {
+            let values: Vec<_> = raw
+                .chunks_exact(8)
+                .map(|p| crate::tone_map_gpu_tests::half(&p[2 * channel..2 * channel + 2]))
+                .collect();
+            assert!(
+                values
+                    .iter()
+                    .all(|value| value.is_finite() && *value >= 0.0)
+            );
+            assert_eq!(values.iter().any(|&value| value > 0.0), overflow == 1);
+            if overflow == 0 {
+                assert!(values.iter().all(|&value| value == 0.0));
+            }
+        }
     }
 }
 

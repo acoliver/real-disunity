@@ -112,9 +112,15 @@ fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 
         .as_ref()
         .unwrap();
     let depth = renderer.post_water_depth().unwrap();
+    let final_depth = depth_at_center(context, depth.texture());
+    assert_eq!(
+        depth_at_center(context, &renderer.taa_depth_history()),
+        final_depth,
+        "native TAA history must contain final depth (depth_write={depth_write})"
+    );
     (
         depth_at_center(context, before),
-        depth_at_center(context, depth.texture()),
+        final_depth,
         crate::draw::tests::velocity::read_velocity(
             context,
             renderer.targets().velocity_texture().unwrap(),

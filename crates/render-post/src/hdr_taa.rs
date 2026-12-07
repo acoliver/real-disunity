@@ -113,6 +113,11 @@ impl SharedHistory {
         self.0.borrow_mut().release_pending = true;
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn depth_texture(&self) -> Option<wgpu::Texture> {
+        self.0.borrow().committed.as_ref()?.depth.clone()
+    }
+
     #[cfg(test)]
     pub fn size(&self) -> Option<[u32; 2]> {
         let banks = self.0.borrow();

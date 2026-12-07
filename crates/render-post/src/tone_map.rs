@@ -216,6 +216,12 @@ impl ToneMapOutput {
             post.prepare_temporal_camera(encoder, slot, camera)
         })
     }
+    /// Native TAA's published depth history, for GPU readback tests.
+    #[cfg(feature = "test-support")]
+    pub fn taa_depth_history(&self) -> Option<wgpu::Texture> {
+        self.post.as_ref()?.taa_depth_history()
+    }
+
     #[cfg(test)]
     pub(crate) fn taa_history_size(&self) -> Option<[u32; 2]> {
         self.post

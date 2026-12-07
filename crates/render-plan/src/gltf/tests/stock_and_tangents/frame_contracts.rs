@@ -244,3 +244,42 @@ fn stock_major_regeneration_uses_authored_position_deltas() {
         assert_eq!(vertex.tangent_micro, Some(expected));
     }
 }
+
+#[test]
+fn followup_rotated_singular_uv_transform_has_no_directional_derivatives() {
+    let fixture = |scale: [i32; 2]| {
+        let bytes = textured(&json!({"normalTexture":{"index":0,"extensions":{
+            "KHR_texture_transform":{"rotation":0.7,"scale":scale}
+        }}}));
+        edit_glb(&bytes, |_, bin| {
+            for (dst, u) in bin[96..112]
+                .chunks_exact_mut(4)
+                .zip([1_u16, 10001, 11000, 7])
+            {
+                dst[..2].copy_from_slice(&u.to_le_bytes());
+            }
+        })
+    };
+    let source = fixture([1, 0]);
+    let point = load_glb(&fixture([0, 0]), GltfOptions::default()).unwrap();
+    let expected = mesh_frames(point.meshes()[0].primitives[0].mesh());
+    let generated = load_glb(&source, GltfOptions::default()).unwrap();
+    let authored = load_glb(
+        &with_tangents(&source, [1., 0., 0., 1.]),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let (_, primitive, material) = authored.instances().next().unwrap();
+    let (mesh, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(material, authored.white_texture)
+        .unwrap();
+    assert_eq!(losses, [StockLoss::RegeneratedTangents]);
+    assert_eq!(
+        (
+            mesh_frames(generated.meshes()[0].primitives[0].mesh()),
+            mesh_frames(&mesh)
+        ),
+        (expected.clone(), expected)
+    );
+}

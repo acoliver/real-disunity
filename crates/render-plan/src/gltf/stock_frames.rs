@@ -30,8 +30,7 @@ impl FramePlan {
         let [u, v] = mapping.transform.scale;
         if mapping.set != primitive.tangent_uv
             || mapping.transform.rotation != 0.0
-            || u == 0.0
-            || v == 0.0
+            || mapping.transform.is_singular()
         {
             return Self::Regenerate;
         }
@@ -83,7 +82,7 @@ impl Regenerated {
                 positions: &positions,
                 normals: tangents::Normals::Packed(lod.vertices(), space),
                 uv,
-                linear: mapping.transform.linear(),
+                transform: mapping.transform,
                 scope: primitive.frame_scope(),
                 space,
             },

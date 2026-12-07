@@ -3,7 +3,7 @@ use glam::{DMat2, DVec2, DVec3, Vec3};
 use crate::SceneVertex;
 
 use super::{
-    GltfError, GltfSpace,
+    GltfError, GltfSpace, GltfTextureTransform,
     geometry::{position_predicate::source_cross, quantize, quantized_normal},
     limits::Budget,
 };
@@ -166,7 +166,7 @@ pub(super) struct Inputs<'a> {
     pub positions: &'a [Vec3],
     pub normals: Normals<'a>,
     pub uv: &'a [[f32; 2]],
-    pub linear: DMat2,
+    pub transform: GltfTextureTransform,
     pub scope: super::FrameScope,
     pub space: GltfSpace,
 }
@@ -181,14 +181,16 @@ pub(super) fn generate(
         positions,
         normals,
         uv,
-        linear,
+        transform,
         scope,
         space,
     } = inputs;
     let count = positions.len();
+    let linear = transform.linear();
     if normals.len() != count || uv.len() != count || !linear.is_finite() {
         return Err(GltfError::invalid("invalid tangent inputs"));
     }
+    let linear = (!transform.is_singular()).then_some(linear);
     let mut groups = Groups {
         frames: vertices.collect(count, std::iter::repeat_with(|| None).take(count))?,
         splits: Vec::new(),
@@ -219,11 +221,8 @@ pub(super) fn generate(
         let [pa, pb, pc] = points.map(Vec3::as_dvec3);
         let edges = [pb - pa, pc - pa];
         let origin_uv = tex(a)?;
-        let uv_edges = [
-            linear * (tex(b)? - origin_uv),
-            linear * (tex(c)? - origin_uv),
-        ];
-        let (tangent, bitangent) = derivatives(edges, uv_edges);
+        let uv_edges = [tex(b)? - origin_uv, tex(c)? - origin_uv];
+        let (tangent, bitangent) = derivatives(edges, uv_edges, linear);
         let area = source_cross(points).length();
         for index in tri {
             let normal = normals.direction(*index as usize);
@@ -308,15 +307,17 @@ fn validated(
     Ok(tangent)
 }
 
-fn derivatives([e1, e2]: [DVec3; 2], [d1, d2]: [DVec2; 2]) -> (DVec3, DVec3) {
-    let det = d1.perp_dot(d2);
-    // Degenerate UVs have no directional derivative. The magnitude of the
-    // determinant cancels when the projected directions are normalized.
-    if det == 0.0 {
+fn derivatives([e1, e2]: [DVec3; 2], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVec3, DVec3) {
+    let det = uv[0].perp_dot(uv[1]);
+    // A singular mapping has no directional derivative. For a nonsingular
+    // mapping only the orientation of its determinant survives normalization.
+    let Some(linear) = linear.filter(|_| det != 0.0) else {
         return (DVec3::ZERO, DVec3::ZERO);
-    }
+    };
+    let sign = det.signum() * linear.determinant().signum();
+    let [d1, d2] = uv.map(|d| linear * d);
     (
-        (e1 * d2.y - e2 * d1.y) * det.signum(),
-        (e2 * d1.x - e1 * d2.x) * det.signum(),
+        (e1 * d2.y - e2 * d1.y) * sign,
+        (e2 * d1.x - e1 * d2.x) * sign,
     )
 }

@@ -10,7 +10,7 @@ use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
     GltfError, GltfMaterial, GltfMesh, GltfOptions, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    GltfTextureTransform, Mapping,
+    Mapping,
     limits::{Budget, GeometryBudget},
     select_uv, tangents,
 };
@@ -439,15 +439,12 @@ impl Streams {
         )
         .ok_or(GltfError::Missing("material UVs"))?;
         let normals = self.normals.as_mut().ok_or(GltfError::Missing("normals"))?;
-        let linear = normal
-            .transform
-            .map_or(glam::DMat2::IDENTITY, GltfTextureTransform::linear);
         let frames = tangents::generate(
             tangents::Inputs {
                 positions: &self.positions,
                 normals: tangents::Normals::Raw(normals),
                 uv,
-                linear,
+                transform: normal.transform.unwrap_or_default(),
                 scope,
                 space,
             },

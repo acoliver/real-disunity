@@ -92,6 +92,10 @@ impl GltfTextureTransform {
         DVec2::from_array(self.offset.map(f64::from)) + self.linear() * uv
     }
 
+    pub(super) fn is_singular(self) -> bool {
+        self.scale.contains(&0.0)
+    }
+
     pub(super) fn linear(self) -> DMat2 {
         DMat2::from_angle(f64::from(self.rotation))
             * DMat2::from_diagonal(DVec2::from_array(self.scale.map(f64::from)))

@@ -594,7 +594,7 @@ fn authored_frame_validation_uses_quantized_vertex_directions() {
         (bad_normal, 1, "NORMAL"),
         (
             edit_glb(&base, |_, bin| {
-                bin[68..72].copy_from_slice(&f32::NAN.to_le_bytes())
+                bin[68..72].copy_from_slice(&f32::NAN.to_le_bytes());
             }),
             1,
             "NORMAL",

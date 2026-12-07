@@ -153,7 +153,7 @@ fn report_stock(
         match primitive.into_stock_with_losses(material, parts.white_texture) {
             Ok((_, _, dropped)) => {
                 for loss in dropped {
-                    *loss_counts.entry(loss.clone()).or_insert(0) += 1;
+                    *loss_counts.entry(loss).or_insert(0) += 1;
                     losses.insert((index, loss));
                 }
             }

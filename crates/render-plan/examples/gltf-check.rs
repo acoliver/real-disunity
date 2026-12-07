@@ -159,16 +159,13 @@ fn report_stock(
         match primitive.into_stock_with_losses(material, parts.white_texture) {
             Ok((_, _, dropped)) => {
                 for loss in dropped {
-                    let description = match loss {
-                        StockLoss::UnrecognizedExtension { index } => {
-                            let name = &material.extensions.unrecognized[index];
-                            *unrecognized_counts.entry(name.clone()).or_insert(0) += 1;
-                            name.clone()
-                        }
-                        _ => {
-                            *loss_counts.entry(loss).or_insert(0) += 1;
-                            loss.to_string()
-                        }
+                    let description = if let StockLoss::UnrecognizedExtension { index } = loss {
+                        let name = &material.extensions.unrecognized[index];
+                        *unrecognized_counts.entry(name.clone()).or_insert(0) += 1;
+                        name.clone()
+                    } else {
+                        *loss_counts.entry(loss).or_insert(0) += 1;
+                        loss.to_string()
                     };
                     losses.insert((index, description));
                 }

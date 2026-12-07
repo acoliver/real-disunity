@@ -36,11 +36,21 @@ impl Report {
         let mut phases = [Duration::ZERO; PHASES.len()];
         let mut meshes = "0";
         let mut screen = false;
+        let mut advance = Duration::ZERO;
+        let mut drains = Duration::ZERO;
+        let mut drain_calls = 0;
         for row in update.rows {
             match row.stage {
                 "meshes" => meshes = row.detail.as_deref().unwrap_or("0"),
                 "game_screen_write" => screen = true,
+                "sync_drain" => {
+                    drains += row.duration;
+                    drain_calls += 1;
+                }
                 stage => {
+                    if stage == "game_loop" {
+                        advance += row.duration;
+                    }
                     if let Some(index) = STAGES.iter().position(|&(name, _)| name == stage) {
                         stages[index] += row.exclusive;
                         phases[STAGES[index].1] += row.exclusive;
@@ -66,7 +76,11 @@ impl Report {
             use std::fmt::Write as _;
             let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
         }
-        eprintln!("{line}");
+        eprintln!(
+            "{line} advance={:.6} sync_drain={:.6} drains={drain_calls}",
+            advance.as_secs_f64(),
+            drains.as_secs_f64()
+        );
         if update.dropped == 0 {
             for (samples, duration) in self.samples.iter_mut().zip(phases) {
                 samples.push(duration);

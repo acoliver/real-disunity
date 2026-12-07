@@ -113,6 +113,7 @@ internal static unsafe partial class WorldGraphics
     /// <summary>Sends the current value of property <paramref name="id"/> of <paramref name="store"/>.</summary>
     internal static void SendProperty(uint scope, Link target, PropertyStore store, int id, PropertyKind kind)
     {
+        using var timing = UpdateTiming.Api("WorldGraphics.property_write");
         if (Shader.PropertyName(id) is not { } name) return;
         var bytes = Encoding.UTF8.GetBytes(name);
         fixed (byte* pointer = bytes)

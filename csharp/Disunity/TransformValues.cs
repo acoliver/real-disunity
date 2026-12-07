@@ -35,6 +35,7 @@ public partial class Transform
     /// so setting only the rotation, scale or z never moves it.</summary>
     private unsafe void WriteLocal(DisunityTransform value)
     {
+        using var timing = UpdateTiming.Api("transform_write");
         if (this is RectTransform rect && rect.LayoutPosition(parent) is { } placed && (placed.x != value.x || placed.y != value.y))
             rect.PlaceAt(new Vector2(value.x, value.y));
         DisunityHost.ThrowIfError(NativeBindings.disunity_transform_write(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
@@ -45,6 +46,7 @@ public partial class Transform
         get => ReadWorldRotation();
         set
         {
+            using var timing = UpdateTiming.Api("transform_write");
             DisunityHost.ThrowIfError(NativeBindings.disunity_rotation_write(DisunityHost.WorldHandle, gameObject.NativeHandle, value.x, value.y, value.z, value.w));
             MarkChanged();
         }

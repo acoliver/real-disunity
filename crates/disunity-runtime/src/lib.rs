@@ -26,6 +26,7 @@ mod graphics_snapshot;
 mod managed_entrypoints;
 pub mod monotonic;
 pub mod signal_stack;
+mod update_profile;
 
 use managed_entrypoints::ManagedBridge;
 
@@ -300,61 +301,6 @@ impl DisunityHost {
         self.first_dispatch = None;
         self.measure_dispatch = true;
         Ok(())
-    }
-
-    /// Advances the native scheduler, releasing the ABI call before managed dispatch.
-    pub fn advance(&mut self, numerator: u64, denominator: u64) -> Result<(), HostError> {
-        self.advance_with_render_span(numerator, denominator, || ())
-    }
-
-    /// Advances the same scheduler, with a caller-owned span around the managed render callback.
-    pub fn advance_with_render_span<T>(
-        &mut self,
-        numerator: u64,
-        denominator: u64,
-        render_span: impl FnOnce() -> T,
-    ) -> Result<(), HostError> {
-        let start = std::mem::take(&mut self.measure_dispatch).then(std::time::Instant::now);
-        let world = self.world.ok_or(HostError::NoWorld)?;
-        let mut work = DisunityAdvance::default();
-        let mut result = unsafe { (self.advance)(world, numerator, denominator, &mut work) };
-        let mut failure = None;
-        while result.code == 0 && work.kind == 1 {
-            let code = unsafe { (self.bridge.dispatch)(work.script, work.message) };
-            let message = if code == 0 {
-                String::new()
-            } else {
-                self.bridge.failure()
-            };
-            if failure.is_none() && code != 0 {
-                failure = Some(message.clone());
-            }
-            result = unsafe { (self.callback_check)(world, work.ticket) };
-            if result.code != 0 {
-                break;
-            }
-            result = unsafe {
-                (self.resume)(
-                    world,
-                    work.ticket,
-                    u32::from(code != 0),
-                    message.as_ptr(),
-                    u32::try_from(message.len()).map_err(|_| HostError::Abi(2))?,
-                    &mut work,
-                )
-            };
-        }
-        if let Some(start) = start {
-            self.first_dispatch = Some(start.elapsed());
-        }
-        if let Some(message) = failure {
-            return Err(HostError::Managed(message));
-        }
-        if result.code != 0 {
-            return Err(self.native_error(result));
-        }
-        let _span = render_span();
-        self.render_frame()
     }
 
     /// Asks the managed side to render the frame the world just advanced. The managed host calls

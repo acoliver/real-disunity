@@ -38,6 +38,12 @@ public static class PlayBridge
     }
 
     [UnmanagedCallersOnly]
+    public static void BeginUpdateTimings(ulong frame) { UpdateTiming.Begin(frame); RenderTiming.Enabled = true; }
+
+    [UnmanagedCallersOnly]
+    public static void EndUpdateTimings() { RenderTiming.Enabled = false; UpdateTiming.End(); }
+
+    [UnmanagedCallersOnly]
     public static int Run(nint utf8Request)
     {
         try
@@ -45,7 +51,6 @@ public static class PlayBridge
             var path = Marshal.PtrToStringUTF8(utf8Request) ?? throw new ArgumentException("play request path is required");
             using var request = JsonDocument.Parse(File.ReadAllText(path));
             var root = request.RootElement;
-            RenderTiming.Enabled = root.TryGetProperty("update_phase_timers", out var timing) && timing.GetBoolean();
             if (root.TryGetProperty("player", out _))
             {
                 DisunityHost.LoadWorld();

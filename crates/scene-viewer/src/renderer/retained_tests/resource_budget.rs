@@ -312,3 +312,45 @@ fn first_blend_reserves_reflection_depth_before_publishing_objects() {
         }
     }
 }
+
+#[test]
+fn slotted_mesh_replacement_admits_blend_depth_before_upload() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    use worldrunner_render_plan::SceneLodMaterialSlot;
+    const SNAPSHOT_BYTES: u64 = 64 * 64 * 4 * 3;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = reflection_source_with_unused_blend();
+    let handle = MeshHandle::from_raw(0);
+    let slot = SceneLodMaterialSlot::new(MaterialHandle::from_raw(1), 0..6).unwrap();
+    let lod = scene.geometry().meshes()[0].lods()[0]
+        .clone()
+        .with_material_slots(vec![slot])
+        .unwrap();
+    let mesh = SceneMesh::new(vec![lod]).unwrap();
+    for headroom in [0, SNAPSHOT_BYTES] {
+        let mut fixture = Budgeted::with_source(scene.clone(), headroom + 4096);
+        let reserved = fixture.reserved();
+        let original = fixture.resident();
+        let result = fixture.apply(RetainedUpdate::ReplaceMesh {
+            handle,
+            mesh: mesh.clone(),
+        });
+        if headroom == 0 {
+            let error = result.unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    ViewerError::Configuration(ConfigurationError::Budget { .. })
+                ),
+                "{error}"
+            );
+            assert_eq!(fixture.resident(), original);
+            assert_eq!(fixture.reserved(), reserved);
+            assert!(!fixture.resident.scene_mut().uses_stock_mesh_alpha());
+        } else {
+            result.unwrap();
+            assert!(fixture.resident.scene_mut().uses_stock_mesh_alpha());
+            assert!(fixture.reserved() >= reserved + SNAPSHOT_BYTES);
+        }
+    }
+}

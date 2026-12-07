@@ -439,6 +439,15 @@ impl PreparedMeshReplacement {
 }
 
 impl SceneGpu {
+    /// Whether a prepared mesh would introduce a blended material through one of its placements.
+    pub fn replacement_uses_stock_mesh_alpha(&self, replacement: &PreparedMeshReplacement) -> bool {
+        self.instances.batches.iter().any(|(key, batch)| {
+            key.1 == replacement.index
+                && batch.has_instances()
+                && self.selection_uses_stock_mesh_alpha(&replacement.selection, key.2)
+        })
+    }
+
     /// The table sizes an append to this scene must have been prepared against.
     #[must_use]
     pub fn resource_base(&self) -> ResourceBase {

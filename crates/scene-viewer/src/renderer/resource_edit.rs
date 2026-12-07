@@ -47,7 +47,15 @@ pub(super) fn publish(
             gpu.replace_texture_prepared(device, authority, pipelines, &replacement)?;
         }
         (PreparedEdit::Mesh(replacement), _) => {
-            gpu.replace_mesh_prepared(device, replacement)?;
+            let previously_blended = gpu.uses_stock_mesh_alpha();
+            if !previously_blended && gpu.replacement_uses_stock_mesh_alpha(&replacement) {
+                presentation.scheduler.set_scene_mesh_alpha(context, true)?;
+            }
+            let result = gpu.replace_mesh_prepared(device, replacement);
+            presentation
+                .scheduler
+                .set_scene_mesh_alpha(context, gpu.uses_stock_mesh_alpha())?;
+            result?;
         }
         (PreparedEdit::Append(_), _) => {
             return Err(ViewerError::Driver(

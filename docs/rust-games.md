@@ -124,9 +124,8 @@ use worldrunner::scene::{
     },
     viewer::{
         ActivityReason, CapturePoolPolicy, FrameProfile, GameRendering, OrbitLimits, PresentMode,
-        PresentationBudget, PresentationCadence, RenderClock, RetainedDriver, RetainedHost,
-        RetainedTick, RetainedUpdate, ToneMap, ViewerOptions, ViewerStart, WindowMode,
-        WindowSizeUnit,
+        PresentationBudget, RenderClock, RetainedDriver, RetainedHost, RetainedTick,
+        RetainedUpdate, ToneMap, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
     },
 };
 use worldrunner::simulation::{
@@ -232,7 +231,6 @@ fn options() -> ViewerOptions {
         desired_maximum_frame_latency: 2,
         texture_tiers: None,
         adapter_callback: None,
-        cadence: PresentationCadence::default(),
         render_clock: RenderClock::default(),
         game: GameRendering::default(),
     }

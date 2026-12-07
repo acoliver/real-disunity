@@ -49,7 +49,7 @@ pub fn options() -> ViewerOptions {
         texture_tiers: None,
         gpu_timing: false,
         adapter_callback: None,
-        cadence: worldrunner_scene_viewer::PresentationCadence::default(),
+
         ssr: None,
         render_clock: worldrunner_scene_viewer::RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),

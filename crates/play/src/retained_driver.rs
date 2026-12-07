@@ -55,9 +55,9 @@ use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
     CameraContinuity, CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode,
-    PresentationBudgetPolicy, PresentationCadence, RenderClock, RetainedDriver, RetainedEvent,
-    RetainedEventHost, RetainedHost, RetainedTick, RetainedUpdate, SharedGpu, ViewerError,
-    ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
+    PresentationBudgetPolicy, RenderClock, RetainedDriver, RetainedEvent, RetainedEventHost,
+    RetainedHost, RetainedTick, RetainedUpdate, SharedGpu, ViewerError, ViewerOptions, ViewerStart,
+    WindowMode, WindowSizeUnit,
 };
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
@@ -515,7 +515,6 @@ pub(crate) fn viewer_options(window: &PlayerWindow) -> ViewerOptions {
         desired_maximum_frame_latency: 2,
         texture_tiers: None,
         adapter_callback: None,
-        cadence: PresentationCadence::default(),
         render_clock: RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),
     }

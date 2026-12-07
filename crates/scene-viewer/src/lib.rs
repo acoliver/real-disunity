@@ -118,8 +118,6 @@ pub struct ViewerOptions {
     pub texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
     /// Resolves optional frame settings from the selected adapter before GPU scene preparation.
     pub adapter_callback: Option<AdapterCallback>,
-    /// Presentation scheduling; defaults to a 16 ms fixed interval.
-    pub cadence: PresentationCadence,
     /// Shader clock, wall time by default.
     pub render_clock: RenderClock,
     /// What the game adds to the stock render: its own passes and targets, and whether the stock
@@ -137,22 +135,6 @@ pub struct GameRendering {
     /// The game's feature factories and the targets they declare. A factory that draws the
     /// scene's terrain surface or water itself declares it, and the stock passes then skip it.
     pub passes: worldrunner_render_scene::compositor::GamePasses,
-}
-
-/// Presentation policy, independent of GPU submission admission.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PresentationCadence {
-    /// Start a frame once per interval, counted from frame start to frame start. A frame that
-    /// takes longer than the interval is followed at once by the next.
-    Fixed(std::time::Duration),
-    /// Redraw whenever the event loop runs, including input wakeups.
-    Uncapped,
-}
-
-impl Default for PresentationCadence {
-    fn default() -> Self {
-        Self::Fixed(std::time::Duration::from_millis(16))
-    }
 }
 
 /// Startup, presentation or scene rendering failed.

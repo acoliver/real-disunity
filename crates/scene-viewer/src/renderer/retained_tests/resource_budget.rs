@@ -405,3 +405,57 @@ fn assert_same_budget(result: Result<(), ViewerError>, previous: &ViewerError) {
         "{result:?}"
     );
 }
+
+#[test]
+fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = source();
+    let old = scene.effects().unwrap();
+    let effects = SceneEffects::new(SceneEffectsParts {
+        water: None,
+        sky: *old.sky(),
+        sun: *old.sun(),
+        ambient: *old.ambient(),
+        shadows: worldrunner_render_plan::SceneShadowCascades::camera_splits(vec![8000], 0)
+            .unwrap(),
+        ssao: None,
+        camera: *old.camera(),
+        grading: worldrunner_render_plan::SceneColorGrading {
+            exposure_micro: 2_000_000,
+            ..*old.grading()
+        },
+        post: vec![],
+        anti_alias: *old.anti_alias(),
+    })
+    .unwrap();
+    let mut host = RetainedHost::new(
+        scene,
+        crate::ViewerOptions {
+            size: [64; 2],
+            shadows: Some(
+                worldrunner_render_scene::shadows::DirectionalShadowSettings {
+                    resolution: 2,
+                    ..shadow_settings()
+                },
+            ),
+            ..crate::tests::options()
+        },
+    )
+    .unwrap();
+    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    let scheduler = &renderer.presentation.scheduler;
+    let original = (scheduler.generation(), scheduler.configuration().exposure);
+    host.apply(RetainedUpdate::Settings(Box::new(effects)))
+        .unwrap();
+    assert!(matches!(
+        renderer.publish_retained(&mut host),
+        Err(ViewerError::Shadow(
+            worldrunner_render_scene::shadows::ShadowError::InvalidSettings
+        ))
+    ));
+    let scheduler = &renderer.presentation.scheduler;
+    assert_eq!(
+        (scheduler.generation(), scheduler.configuration().exposure),
+        original
+    );
+}

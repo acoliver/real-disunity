@@ -225,3 +225,40 @@ fn frozen_stock_alpha_disallows_the_late_reflection_resolve() {
     passes[8].occurrence = 0;
     assert_eq!(alpha_order(&passes), Ok(()));
 }
+
+#[test]
+fn frozen_stock_alpha_allows_caller_reading_radiance() {
+    let mut passes = alpha_plan();
+    let mut trace = PassDeclaration::new(PassSlot::ReflectionTrace);
+    trace.color = Some(AttachmentDeclaration {
+        resource: ResourceRef::new(crate::REFLECTION_RADIANCE),
+        load: AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
+        ..passes[6].color.clone().unwrap()
+    });
+    let mut caller = PassDeclaration::nth(PassSlot::ScreenSpaceAfterTransparent, 1);
+    caller.color = Some(AttachmentDeclaration {
+        resource: ResourceRef::new("caller's colour"),
+        ..trace.color.clone().unwrap()
+    });
+    passes.insert(6, trace);
+    passes.push(caller);
+    assert_eq!(alpha_order(&passes), Ok(()));
+}
+
+#[test]
+fn frozen_stock_alpha_snapshot_follows_caller_depth_writes() {
+    let mut passes = alpha_plan();
+    let depth = passes[2].depth.clone().unwrap();
+    let mut writer = PassDeclaration::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots));
+    writer.depth = Some(depth);
+    let needs = writer.entry();
+    passes.insert(4, writer);
+    assert_eq!(alpha_order(&passes), Ok(()));
+    let pass = passes[6].entry();
+    let writer = passes.remove(4);
+    passes.insert(6, writer);
+    assert_eq!(
+        alpha_order(&passes),
+        Err(FrameError::StockOrder { pass, needs })
+    );
+}

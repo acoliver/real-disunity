@@ -53,6 +53,9 @@ sprites draw with. Sprite, tile, camera and UI extraction lives in
   and `SceneVertex::from_world_schema` share the checked basis change from schema
   Y-up XYZ to scene Z-up `(x, -z, y)`. Producers quantize units before crossing
   this boundary. Positions, normals, and quaternion axes must cross together.
+- `SceneMeshLod` optionally carries authored `[red, green]` UNORM8 byte pairs in vertex order.
+  `with_vertex_colors_rg` requires exactly one pair per vertex and preserves both bytes.
+  `vertex_colors_rg` returns `None` when no stream was supplied, independently of baked occlusion.
 
 ## CPU object picking
 
@@ -259,3 +262,10 @@ finite sharpness in `0..=2` stops. The Gaussian support radius bound is 64 texel
 Admission failures use `UnsupportedProfile(&'static str)` or `EmptyExtent`.
 The CPU-consumer integration tests cover the contracts, and `cargo xtask policy`
 rejects GPU dependencies anywhere in this crate's transitive closure.
+
+## World-space procedural triangles
+
+- `world_procedural::WorldProceduralFrame::submit` appends a non-indexed triangle list and a material. Positions are right-handed, Z-up scene metres; convert authoring units and apply object transforms before submission.
+  Each vertex carries straight RGBA8 (sRGB for RGB, linear for alpha) and two normalized `u16` UVs. The current untextured materials do not sample UVs.
+  The list preserves submission order. Submit back to front when overlapping meshes need ordered alpha blending.
+- A frame holds at most 262,144 vertices and 4,096 draws. Empty and incomplete triangle lists, non-finite positions, and non-positive or non-finite soft fade distances are rejected without changing the list.

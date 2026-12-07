@@ -133,9 +133,60 @@ struct Conversion<'a> {
 
 type StockResult = (SceneMesh, SceneMaterial);
 
+// Share the error contract across strict entry points without duplicating the list.
+macro_rules! strict_stock_errors {
+    () => {
+        r#"
+
+Strict conversion assumes the renderer’s default ambient-only occlusion policy.
+Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported.
+
+# Errors
+
+Returns `StockConversionError` for these conditions, where applicable:
+
+- The requested mesh or primitive index does not exist (indexed conversion only).
+- The primitive’s material is absent from the asset tables (asset-based entry points only).
+- The alpha mode is blend.
+- There is no base-colour texture and no white albedo handle was supplied.
+- A base-colour factor component (including alpha) is non-finite or outside `0..=1`.
+- The roughness factor is non-finite or outside `0..=1`.
+- The metallic factor is non-finite or outside `0..=1`.
+- The mask cutoff is non-finite or outside `0..=1`.
+- The normal scale is non-finite or outside `0..=4`.
+- The occlusion strength is non-finite or outside `0..=1`.
+- Stock rounding changes mask coverage for any possible RGBA8 base-colour texel alpha (only opaque alpha when untextured).
+- A nonzero scale on a bound normal texture rounds to zero.
+- Active stock texture slots use different UV sets or transforms.
+- The selected UV stream is missing.
+- The selected UV stream count differs from the mesh vertex count.
+- A transformed UV is non-finite or cannot be stored in stock micro-units.
+- A mirrored tangent cannot be stored in stock micro-units.
+- Tangent regeneration or application fails (the conversion error carries the typed loader error).
+- The primitive has non-white vertex colours.
+- An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
+- A bound occlusion texture has strength strictly between zero and one.
+- Effective emission is nonzero without an emissive texture.
+- Effective emission is non-grey.
+- An emissive texture is active.
+- A double-sided material has an active normal texture.
+- A normal texture would use a generated tangent basis instead of authored MikkTSpace tangents.
+- The UV mapping of an active normal texture would require replacing authored tangents.
+- `KHR_materials_clearcoat` has a positive factor.
+- `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
+- `KHR_materials_ior` specifies an IOR other than 1.5.
+- `KHR_materials_sheen` has a positive colour component.
+- `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
+- `KHR_materials_transmission` has a positive factor.
+- The material declares an unrecognized extension, including an optional one.
+"#
+    };
+}
+
 impl GltfAsset {
     /// Checks stock compatibility without consuming or cloning the mesh.
     /// Pass a primitive from this asset.
+    #[doc = strict_stock_errors!()]
     pub fn validate_stock(&self, primitive: &GltfPrimitive) -> Result<(), StockConversionError> {
         let conversion = resolve_material(primitive.material, self.material(primitive.material))?;
         let prep = conversion.prepare_strict(primitive, self.white_texture)?;
@@ -159,6 +210,7 @@ impl GltfAsset {
 
     /// Converts one primitive and its material from this asset, cloning only the scene mesh.
     /// Texture handles in the returned material still refer to this asset's texture table.
+    #[doc = strict_stock_errors!()]
     pub fn stock_primitive(
         &self,
         mesh_index: usize,
@@ -206,6 +258,7 @@ fn resolve_material(
 impl GltfAssetParts {
     /// Removes one primitive and converts it with its own material and this asset's white texture.
     /// On success, subsequent primitive indices in the same mesh shift down by one.
+    #[doc = strict_stock_errors!()]
     pub fn take_stock_primitive(
         &mut self,
         mesh: usize,
@@ -258,6 +311,7 @@ fn mapping_uv<'a>(
 impl GltfPrimitive {
     /// Consumes the primitive with a caller-supplied material override and bakes the shared UV mapping.
     /// Use `GltfAssetParts::take_stock_primitive` to resolve the primitive's own material.
+    #[doc = strict_stock_errors!()]
     pub fn into_stock(
         self,
         material: &GltfMaterial,

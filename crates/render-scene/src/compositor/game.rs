@@ -196,6 +196,8 @@ mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;
 #[cfg(test)]
+mod plan_memo_frame_tests;
+#[cfg(test)]
 mod plan_memo_tests;
 #[cfg(test)]
 mod tests;

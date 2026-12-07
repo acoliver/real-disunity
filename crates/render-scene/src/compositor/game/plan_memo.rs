@@ -6,8 +6,10 @@
 //! [`GameTargets`](super::GameTargets), so the ordinary and the depth-prefix feature of one
 //! generation and every frame of it plan through it. The memo never invalidates itself: a key
 //! whose inputs changed is a miss, and its entry stays for a frame that returns to the same
-//! inputs. A hit replays the pass declaration and the feature pass, and the frame's ordering,
-//! load reconciliation and validation run over them exactly as they do over a fresh plan.
+//! inputs. A hit places the memoized plan exactly as a miss places the one it computed: the
+//! views of the targets it attaches and samples into the frame's binding table, then the pass
+//! declaration into the list, returning the feature pass. The frame's ordering, load
+//! reconciliation and validation then run over them exactly as they do over a fresh plan.
 //!
 //! # The key, input by input
 //!
@@ -36,7 +38,12 @@
 //!
 //! The view table the plan appends to is not an input: it holds only what earlier plans of the
 //! same frame added, and [`PlanningViews::extend_checked`] identity-checks the texture of a
-//! resource that is already in the table.
+//! resource that is already in the table. It is an output: the views a plan adds are part of
+//! what the memo records, because they are the frame's only record of a target's kept contents.
+//! A pass that samples a target a submitted frame wrote, in a frame where no pass writes it, has
+//! no other producer. The views follow from the store (one memo per store) and the written state
+//! (in the key), so the recorded ones are the ones the walk would make.
+use super::plan::PlannedPass;
 use super::snapshots::SnapshotReads;
 use super::targets::{Backing, GameTargets};
 use super::{GamePassSpec, TargetLifetime};
@@ -183,22 +190,12 @@ pub(super) struct TargetShape {
     usage: u32,
 }
 
-/// What a memoized plan answers with.
-#[derive(Clone)]
-struct Entry {
-    /// The pass declaration the plan pushed.
-    declared: PassDeclaration,
-    /// The feature pass the plan returned, whose reads already hold everything the frame orders
-    /// the pass by.
-    feature: FeaturePass,
-}
-
 /// The memo of one renderer generation, one per target store. The map is behind a mutex because
 /// [`GameTargets`] is cloned and shared; a frame plans on one thread and holds no lock across the
 /// planning walk.
 #[derive(Default)]
 pub(super) struct PlanMemo {
-    entries: std::sync::Mutex<MemoMap<Key, Entry>>,
+    entries: std::sync::Mutex<MemoMap<Key, PlannedPass>>,
     /// The plans the memo computed, which the tests count.
     computations: AtomicU64,
 }
@@ -211,7 +208,7 @@ impl PlanMemo {
     }
 
     /// Records the plan of `key`, counting the computation.
-    fn insert(&self, key: Key, entry: Entry) {
+    fn insert(&self, key: Key, entry: PlannedPass) {
         self.computations.fetch_add(1, Ordering::Relaxed);
         // A panic while the lock was held leaves the memo as it was.
         self.entries
@@ -314,7 +311,10 @@ impl TargetShape {
 }
 
 /// Plans one pass through the memo: the memoized plan when the key matches, and the planning
-/// walk, which records what it computed, otherwise. A refusal is never recorded.
+/// walk, which records what it computed, otherwise. Either plan is then placed the same way. A
+/// refusal of the walk is never recorded; a refusal to place (a view the frame's table already
+/// names with another texture) depends on the table, not the key, so it is checked on every
+/// placement and leaves the recorded plan as it is.
 pub(super) fn plan_pass(
     targets: &GameTargets,
     spec: &GamePassSpec,
@@ -345,23 +345,11 @@ pub(super) fn plan_pass(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&key)
-        .map(|entry| (entry.declared.clone(), entry.feature.clone()));
-    if let Some((declared, feature)) = hit {
-        passes.push(declared);
-        return Ok(feature);
+        .cloned();
+    if let Some(planned) = hit {
+        return planned.place(passes, views);
     }
-    let start = passes.len();
-    let result = targets.plan_pass_uncached(spec, passes, views);
-    if let Ok(feature) = &result {
-        let declared = passes[start].clone();
-        debug_assert_eq!(passes.len(), start + 1, "a plan adds one pass");
-        memo.insert(
-            key,
-            Entry {
-                declared: declared.clone(),
-                feature: feature.clone(),
-            },
-        );
-    }
-    result
+    let planned = targets.plan_pass_uncached(spec, passes)?;
+    memo.insert(key, planned.clone());
+    planned.place(passes, views)
 }

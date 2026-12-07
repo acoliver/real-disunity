@@ -20,7 +20,6 @@ use worldrunner_world_simulation::graphics::{
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
-use super::super::script::temporary_ids;
 use super::{OffscreenAdapter, Stored};
 
 /// The bytes by which the budget refused an allocation, when that is why `error` is.
@@ -60,6 +59,7 @@ impl Settling {
     fn collect(self, runtime: &ProgramRuntime) {
         // A poll that fails leaves the completed count where it was, which frees less.
         {
+            let _phase = crate::update_timing::Profile::span("reclaim_poll");
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
             let _ = runtime.device().poll(self.poll_type());
         }
@@ -76,18 +76,18 @@ enum Holding {
     Target(TextureId),
 }
 
-/// The render textures the snapshot names, and the temporary ones its commands allocate.
+/// The live or retained retired render textures named by the snapshot, excluding temporaries.
 pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> {
-    let mut named = temporary_ids(&snapshot.work);
-    let mut property_targets = BTreeSet::new();
-    let mut collect_targets = |properties: &ShaderProperties| {
-        property_targets.extend(properties.textures.iter().filter_map(
-            |(_, slot)| match slot.texture {
-                TextureRef::Render(id) => Some(id),
-                _ => None,
-            },
-        ));
-    };
+    let mut referenced = BTreeSet::new();
+    let mut collect_targets =
+        |properties: &ShaderProperties| {
+            referenced.extend(properties.textures.iter().filter_map(
+                |(_, slot)| match slot.texture {
+                    TextureRef::Render(id) => Some(id),
+                    _ => None,
+                },
+            ));
+        };
     for material in snapshot.materials.values() {
         collect_targets(&material.properties);
     }
@@ -97,16 +97,22 @@ pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> 
     if let Some(global) = &snapshot.global {
         collect_targets(&global.properties);
     }
-    for &id in snapshot.render_textures.keys() {
-        let by_record = snapshot
-            .work
-            .iter()
-            .any(|work| work.names_render_texture(id));
-        if by_record || property_targets.contains(&id) {
-            named.insert(ids::render_texture(id));
-        }
+    let mut inspections = 0;
+    for work in &snapshot.work {
+        inspections += 1;
+        work.visit_render_textures(|id| {
+            referenced.insert(id);
+        });
     }
-    named
+    crate::update_timing::Profile::detail("target_reference_checks", || {
+        format!("{} {inspections}", snapshot.work.len())
+    });
+    // Use the retained snapshot's generations and its already-selected retired rows.
+    referenced
+        .into_iter()
+        .filter(|id| snapshot.render_textures.contains_key(id))
+        .map(ids::render_texture)
+        .collect()
 }
 
 impl OffscreenAdapter {

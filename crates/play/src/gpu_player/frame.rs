@@ -137,6 +137,7 @@ impl PlayerGpu {
     ) -> Result<Option<BuiltOperations>, PlayError> {
         let prior_ui = self.flushed_ui.take();
         let mut snapshot = {
+            let _phase = crate::update_timing::Profile::span("presentation_snapshot");
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("snapshot");
             host.graphics_snapshot()?
         };

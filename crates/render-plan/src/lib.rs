@@ -9,6 +9,7 @@ pub use picking::ObjectId;
 pub use picking::PickHit;
 pub mod post;
 mod scene;
+pub mod world_procedural;
 pub mod world_schema;
 
 pub use scene::BillboardPolicy;

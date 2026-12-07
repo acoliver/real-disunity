@@ -329,6 +329,11 @@ impl ProgramRuntime {
         self.counters.snapshot()
     }
 
+    /// Includes pipeline-cache use in subsequent diagnostics for this runtime.
+    pub fn profile_pipeline_cache(&mut self, enabled: bool) {
+        self.counters.profile_pipeline_cache(enabled);
+    }
+
     /// The interned bind group layouts. A layout is only ever added, so a panic while the lock
     /// was held leaves the map consistent.
     pub(crate) fn lock_set_layouts(

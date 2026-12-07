@@ -449,9 +449,11 @@ impl OffscreenHost {
         self.release_frame_buffers();
         let started = Instant::now();
         self.frame_writes_screen = false;
-        let uploaded = self
-            .frame_buffers
-            .upload_material_buffers(&mut self.runtime, work.snapshot);
+        let uploaded = {
+            let _span = crate::update_timing::Profile::span("material_uploads");
+            self.frame_buffers
+                .upload_material_buffers(&mut self.runtime, work.snapshot)
+        };
         let mut gpu = Gpu {
             state: &mut self.state,
             runtime: &mut self.runtime,
@@ -531,6 +533,7 @@ impl OffscreenHost {
     /// with it, so a host that does not wait lets the next piece of work allocate on top of the
     /// last one's temporaries.
     pub fn settle(&mut self) {
+        let _span = crate::update_timing::Profile::span("settle");
         let waited = self.runtime.device().poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: None,

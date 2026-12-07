@@ -2,8 +2,7 @@ using UnityEngine;
 
 namespace Disunity.Hosting;
 
-/// <summary>Compares sizes of listeners in dirty subtrees at both canvas flush points.
-/// A viewport change affects all listeners. Writes during delivery remain pending for the next flush.</summary>
+/// <summary>Compares changed rectangles at both canvas flush points.</summary>
 internal static class RectDimensionMessages
 {
     private const string Message = "OnRectTransformDimensionsChange";
@@ -15,76 +14,83 @@ internal static class RectDimensionMessages
     {
         internal readonly MonoBehaviour Script = script;
         internal readonly long Order = order;
+        internal RectTransform? Rect;
+        internal (PresentationStamp Stamp, ulong Viewport) Inputs;
         internal Vector2? Delivered;
     }
 
-    private static readonly Dictionary<GameObject, List<Listener>> ByOwner = new(ReferenceEqualityComparer.Instance);
-    private static readonly HashSet<GameObject> DirtyRoots = new(ReferenceEqualityComparer.Instance);
+    private sealed class ListenerOwner
+    {
+        internal readonly List<Listener> List = new();
+        internal RectListenerRevisions? Revisions;
+        internal RectTransform? Rect;
+        internal ulong CameraLayout;
+
+        internal bool Collect(GameObject owner, RectNotificationEpoch epoch, bool viewportChanged)
+        {
+            if (owner.IsDestroyed) return false;
+            var rect = owner.transform as RectTransform;
+            var revisions = PresentationReadCache.RectListener(owner);
+            var camera = rect?.ExtentCameraRevision(epoch.CameraLayout) ?? 0;
+            var changed = Revisions != revisions || !ReferenceEquals(Rect, rect) || CameraLayout != camera || viewportChanged;
+            (Revisions, Rect, CameraLayout) = (revisions, rect, camera);
+            return changed;
+        }
+    }
+
+    // A flattened index of listener-bearing subtrees. Native Extent stripes already include
+    // ancestor edits, so probing only these owners needs no hierarchy walk or reparent maintenance.
+    private static readonly Dictionary<GameObject, ListenerOwner> ByOwner = new(ReferenceEqualityComparer.Instance);
     private static readonly HashSet<Listener> Pending = new();
+    private static RectNotificationEpoch _observed;
     private static long _order;
-    private static bool _viewportChanged;
     private static bool _flushing;
 
-    internal static bool HasPendingChange => _viewportChanged || DirtyRoots.Count != 0 || Pending.Count != 0;
+    internal static bool HasPendingChange => Pending.Count != 0 ||
+        ByOwner.Count != 0 && _observed != PresentationReadCache.RectNotifications;
 
     internal static void Register(MonoBehaviour script)
     {
         if (!ScriptMessages.Defines(script.GetType(), Message)) return;
-        if (!ByOwner.TryGetValue(script.gameObject, out var listeners))
-            ByOwner.Add(script.gameObject, listeners = new());
+        if (!ByOwner.TryGetValue(script.gameObject, out var owner))
+            ByOwner.Add(script.gameObject, owner = new());
         var listener = new Listener(script, _order++);
-        listeners.Add(listener);
+        owner.List.Add(listener);
         Pending.Add(listener);
     }
 
     internal static void Forget(MonoBehaviour script)
     {
-        if (!ByOwner.TryGetValue(script.gameObject, out var listeners)) return;
-        var index = listeners.FindIndex(listener => ReferenceEquals(listener.Script, script));
-        if (index >= 0)
-        {
-            Pending.Remove(listeners[index]);
-            listeners.RemoveAt(index);
-        }
-        if (listeners.Count == 0) ByOwner.Remove(script.gameObject);
-    }
-
-    internal static void MarkListener(MonoBehaviour script)
-    {
-        if (!ByOwner.TryGetValue(script.gameObject, out var listeners)) return;
-        foreach (var listener in listeners)
-            if (ReferenceEquals(listener.Script, script)) { Pending.Add(listener); return; }
+        if (!ByOwner.TryGetValue(script.gameObject, out var owner)) return;
+        var index = owner.List.FindIndex(listener => ReferenceEquals(listener.Script, script));
+        if (index < 0) return;
+        Pending.Remove(owner.List[index]);
+        owner.List.RemoveAt(index);
+        if (owner.List.Count == 0) ByOwner.Remove(script.gameObject);
     }
 
     internal static void MarkOwner(GameObject owner)
     {
-        if (ByOwner.TryGetValue(owner, out var listeners)) Pending.UnionWith(listeners);
+        if (ByOwner.TryGetValue(owner, out var listeners)) Pending.UnionWith(listeners.List);
     }
-
-    internal static void MarkSubtree(GameObject root)
-    {
-        if (ByOwner.Count != 0 && !_viewportChanged) DirtyRoots.Add(root);
-    }
-
-    internal static void MarkViewport() => _viewportChanged = ByOwner.Count != 0;
 
     internal static void Reset()
     {
         ByOwner.Clear();
-        DirtyRoots.Clear();
         Pending.Clear();
+        _observed = default;
         _order = 0;
-        _viewportChanged = false;
         _flushing = false;
     }
 
     internal static void Flush()
     {
-        if (!HasPendingChange || _flushing) return;
+        if (_flushing || ByOwner.Count == 0) return;
         _flushing = true;
         try
         {
             CollectDirtyListeners();
+            if (Pending.Count == 0) return;
             var batch = Pending.ToArray();
             Pending.Clear();
             Array.Sort(batch, (first, second) => first.Order.CompareTo(second.Order));
@@ -95,23 +101,12 @@ internal static class RectDimensionMessages
 
     private static void CollectDirtyListeners()
     {
-        if (_viewportChanged)
-        {
-            foreach (var listeners in ByOwner.Values) Pending.UnionWith(listeners);
-        }
-        else if (DirtyRoots.Count != 0 && ByOwner.Count != 0)
-        {
-            var pending = new Stack<GameObject>(DirtyRoots);
-            var visited = new HashSet<GameObject>(ReferenceEqualityComparer.Instance);
-            while (pending.TryPop(out var owner))
-            {
-                if (!visited.Add(owner) || owner.IsDestroyed) continue;
-                if (ByOwner.TryGetValue(owner, out var listeners)) Pending.UnionWith(listeners);
-                foreach (var child in DisunityHost.UnorderedChildren(owner)) pending.Push(child);
-            }
-        }
-        DirtyRoots.Clear();
-        _viewportChanged = false;
+        var epoch = PresentationReadCache.RectNotifications;
+        if (epoch == _observed) return;
+        var viewportChanged = epoch.Viewport != _observed.Viewport;
+        _observed = epoch; // Callback writes after this snapshot are visible to the next flush.
+        foreach (var (owner, listeners) in ByOwner)
+            if (listeners.Collect(owner, epoch, viewportChanged)) Pending.UnionWith(listeners.List);
     }
 
     private static void Deliver(Listener listener)
@@ -120,9 +115,12 @@ internal static class RectDimensionMessages
         OnListenerVisit?.Invoke();
 #endif
         var script = listener.Script;
-        if (script.Life != ComponentLife.Alive || script.Destroyed || script.transform is not RectTransform rect
-            || !script.isActiveAndEnabled) return;
+        if (script.Life != ComponentLife.Alive || script.Destroyed || script.transform is not RectTransform rect) return;
+        if (ReferenceEquals(listener.Rect, rect) && listener.Inputs == rect.ExtentInputs) return;
+        if (!script.isActiveAndEnabled) return;
+        PresentationReadInstrumentation.Record(PresentationReadKind.RectListenerSize);
         var size = rect.rect.size;
+        (listener.Rect, listener.Inputs) = (rect, rect.ExtentInputs);
         if (listener.Delivered == size) return;
         listener.Delivered = size;
         ScriptMessages.Invoke(script, Message);

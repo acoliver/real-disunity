@@ -27,7 +27,7 @@ use worldrunner_render_post::{PassDeclaration, PassSlot};
 /// 12. water, then the water mask
 ///     With stock mesh blends, the reflection snapshot, pyramid, trace, mips and resolve
 ///     run here, before alpha.
-/// 13. transparent alpha
+/// 13. transparent alpha, by occurrence
 /// 14. the post-water depth
 /// 15. the game's passes after the transparent passes
 /// 16. the reflection depth pyramid, by level

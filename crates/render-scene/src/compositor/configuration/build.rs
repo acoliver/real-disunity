@@ -58,6 +58,7 @@ fn new_renderer(
             .adapter()
             .get_texture_format_features(crate::contours::FORMAT),
         overlay: super::super::overlay::OverlayStage::default(),
+        procedural: super::super::procedural::Stage::default(),
         output_format: settings.output_format,
         plan_cache: std::rc::Rc::default(),
         game: crate::compositor::game::Installed::default(),

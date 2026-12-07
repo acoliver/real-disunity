@@ -231,37 +231,78 @@ impl OffscreenWork {
     /// Whether the record reads or draws into the render texture, directly or through a texture
     /// property it sets.
     pub fn names_render_texture(&self, id: RenderTextureId) -> bool {
-        let texture = |texture: &TextureRef| *texture == TextureRef::Render(id);
-        let target = |target: &TargetRef| *target == TargetRef::Render(id);
+        self.any_render_texture(|named| named == id)
+    }
+
+    /// Visits the render textures named directly by the command or by the properties it sets.
+    pub fn visit_render_textures(&self, mut visit: impl FnMut(RenderTextureId)) {
+        self.any_render_texture(|id| {
+            visit(id);
+            false
+        });
+    }
+
+    fn any_render_texture(&self, mut matches: impl FnMut(RenderTextureId) -> bool) -> bool {
         match self {
-            Self::CameraRender { target, .. } => *target == id,
+            Self::CameraRender { target, .. } => matches(*target),
             Self::Blit { source, target, .. } | Self::CopyTexture { source, target, .. } => {
-                *target == TargetRef::Render(id) || texture(source)
+                render_target(target).is_some_and(&mut matches)
+                    || render_source(source).is_some_and(matches)
             }
-            Self::Dispatch { bindings, .. } => bindings
-                .properties
-                .textures
-                .iter()
-                .any(|(_, slot)| texture(&slot.texture)),
+            Self::Dispatch { bindings, .. } => {
+                property_render_textures(&bindings.properties).any(matches)
+            }
             Self::DrawMesh {
                 block: Some(block), ..
-            } => block
-                .textures
+            } => property_render_textures(block).any(matches),
+            Self::SetRenderTarget { color, depth, .. } => color
                 .iter()
-                .any(|(_, slot)| texture(&slot.texture)),
-            Self::SetRenderTarget { color, depth, .. } => {
-                color.iter().any(target) || depth.as_ref().is_some_and(target)
+                .chain(depth)
+                .filter_map(render_target)
+                .any(matches),
+            Self::SetGlobal(PropertyValue::Texture(_, slot)) => {
+                render_source(&slot.texture).is_some_and(matches)
             }
-            Self::SetGlobal(PropertyValue::Texture(_, slot)) => texture(&slot.texture),
             Self::SetupCamera {
-                target: named,
-                buffers,
-                ..
-            } => target(named) || buffers.is_some_and(|buffers| buffers.names(id)),
-            Self::ReadPixels { texture, .. } | Self::GenerateMips { texture } => *texture == id,
+                target, buffers, ..
+            } => {
+                render_target(target).is_some_and(&mut matches)
+                    || buffers.as_ref().is_some_and(|buffers| {
+                        buffers
+                            .colors()
+                            .iter()
+                            .copied()
+                            .chain(buffers.depth())
+                            .any(matches)
+                    })
+            }
+            Self::ReadPixels { texture, .. } | Self::GenerateMips { texture } => matches(*texture),
             _ => false,
         }
     }
+}
+
+fn render_target(target: &TargetRef) -> Option<RenderTextureId> {
+    match *target {
+        TargetRef::Render(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn render_source(source: &TextureRef) -> Option<RenderTextureId> {
+    match *source {
+        TextureRef::Render(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn property_render_textures(
+    properties: &ShaderProperties,
+) -> impl Iterator<Item = RenderTextureId> + '_ {
+    properties
+        .textures
+        .iter()
+        .filter_map(|(_, slot)| render_source(&slot.texture))
 }
 
 impl World {

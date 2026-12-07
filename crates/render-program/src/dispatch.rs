@@ -207,6 +207,7 @@ impl ProgramRuntime {
     ) -> Result<wgpu::ComputePipeline, ProgramError> {
         let key = program.identity;
         if let Some(pipeline) = self.compute_pipelines.get(&key) {
+            self.counters.pipeline_hit();
             return Ok(pipeline.clone());
         }
         let module = self.shader_module(&program.stage)?;

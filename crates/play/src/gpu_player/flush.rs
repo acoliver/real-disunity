@@ -34,6 +34,7 @@ fn run(
     report: &mut GpuWorkReport,
     progress: Option<&mut UiProgress>,
 ) -> Result<(), String> {
+    let _span = crate::update_timing::Profile::span("sync_drain");
     let started = Instant::now();
     let mut next = progress.as_deref().cloned();
     let outcome = execute(flush, offscreen, next.as_mut());
@@ -53,7 +54,10 @@ fn run(
         .flat_map(|write| write.bytes.chunks_exact(4))
         .filter(|word| word.iter().any(|byte| *byte != 0))
         .count();
-    outcome.apply(flush)?;
+    {
+        let _span = crate::update_timing::Profile::span("apply_cpu_results");
+        outcome.apply(flush)?;
+    }
     if let Some((progress, next)) = progress.zip(next) {
         *progress = next;
     }
@@ -65,7 +69,23 @@ fn execute(
     offscreen: &mut OffscreenHost,
     progress: Option<&mut UiProgress>,
 ) -> Result<crate::offscreen::FlushOutcome, String> {
-    let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
+    let snapshot = {
+        let _span = crate::update_timing::Profile::span("sync_snapshot");
+        flush.snapshot().map_err(|error| error.to_string())?
+    };
+    crate::update_timing::Profile::detail("sync_reason", || {
+        let pixels = snapshot
+            .work
+            .iter()
+            .filter(|record| {
+                matches!(
+                    record,
+                    worldrunner_world_simulation::graphics::OffscreenWork::ReadPixels { .. }
+                )
+            })
+            .count();
+        format!("records={} pixel_reads={pixels}", snapshot.work.len())
+    });
     let work = FrameWork {
         snapshot: &snapshot,
         ui: None,

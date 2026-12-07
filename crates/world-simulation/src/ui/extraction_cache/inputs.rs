@@ -1,18 +1,15 @@
-use super::{
-    CONTEXT, CanvasOrders, Dependencies, GROUPS, LAYOUT, Partition, ROWS, Reverse, TOPOLOGY,
-    raw_order,
-};
+use super::{CanvasOrders, Dependencies, Partition, Reverse, TOPOLOGY, raw_order};
 use crate::presentation::Camera;
 use crate::ui::{FontBook, contribution::clip::ClipContext};
 use crate::{ComponentDesc, ComponentKind, ComponentSnapshot};
-use crate::{ComponentHandle, ObjectHandle, World, WorldError};
+use crate::{ObjectHandle, World, WorldError};
 use std::collections::BTreeSet;
 
 impl World {
     fn ui_has(&self, object: ObjectHandle, predicate: impl Fn(ComponentKind) -> bool) -> bool {
         self.live_object(object).is_ok_and(|node| {
             node.components.iter().any(|handle| {
-                self.components
+                self.component_store()
                     .get(handle.0)
                     .is_some_and(|c| predicate(c.desc.kind()))
             })
@@ -73,7 +70,7 @@ impl CanvasOrders {
             }
             let root = world.ui_storage_root(node);
             if let Some(root) = root.filter(|root| !self.partitions.contains_key(root)) {
-                self.mark(root, TOPOLOGY)
+                self.mark(root, TOPOLOGY);
             }
             // Existing ancestor dependencies identify partitions that were swallowed by a
             // canvas. Walk the new partition boundary to discover newly exposed canvases/rects.
@@ -93,7 +90,7 @@ impl CanvasOrders {
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
             if world.ui_is_partition(node) {
-                self.mark(node, TOPOLOGY)
+                self.mark(node, TOPOLOGY);
             }
             if !world.ui_has_canvas(node) {
                 pending.extend(world.children(node)?);
@@ -165,7 +162,7 @@ impl Partition {
         let components = world.owned_components(&self.nodes);
         let components: Vec<_> = components
             .into_iter()
-            .filter_map(|handle| world.components.get(handle.0))
+            .filter_map(|handle| world.component_store().get(handle.0))
             .collect();
         if cold || flags & 4 != 0 {
             self.build_groups(world, &components);
@@ -224,7 +221,7 @@ impl Partition {
         ancestors.sort_unstable();
         let ancestors = ancestors
             .into_iter()
-            .filter_map(|handle| world.components.get(handle.0));
+            .filter_map(|handle| world.component_store().get(handle.0));
         self.groups = crate::ui::group::collect_groups(
             components
                 .iter()

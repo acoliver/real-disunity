@@ -17,7 +17,8 @@ use std::sync::Arc;
 pub(crate) const ROWS: u8 = 1;
 pub(crate) const LAYOUT: u8 = ROWS | 2;
 pub(crate) const GROUPS: u8 = ROWS | 4;
-pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | 8;
+pub(crate) const CLIPS: u8 = 8;
+pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | CLIPS;
 pub(crate) const TOPOLOGY: u8 = CONTEXT | 16;
 
 /// A completed native UI observation. The detached presentation and the legacy inputs share
@@ -112,7 +113,8 @@ impl CanvasOrders {
                         PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
                         PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
                         PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
-                        PresentationKind::Render => GROUPS | ROWS,
+                        PresentationKind::Render if change.deleted => CONTEXT,
+                        PresentationKind::Render => GROUPS | ROWS | CLIPS,
                     };
                     let old_roots = self
                         .ancestors

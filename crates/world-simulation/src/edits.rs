@@ -114,41 +114,6 @@ impl World {
         self.roll_back();
     }
 
-    fn restore_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
-        let Some(slot) = self.components.get_mut(handle.0) else {
-            return;
-        };
-        slot.desc = desc;
-        let (owner, kind) = (slot.object, slot.desc.kind());
-        if kind == ComponentKind::Transform {
-            self.spatial_touch(owner);
-        }
-    }
-
-    fn unwind_added_component(&mut self, handle: ComponentHandle) {
-        let Some(component) = self.components.get(handle.0) else {
-            return;
-        };
-        let owner = component.object;
-        if matches!(component.desc, ComponentDesc::Renderer { .. })
-            && let Some(object) = self.objects.get_mut(owner.0)
-        {
-            object.renderer = None;
-        }
-        if matches!(component.desc, ComponentDesc::MeshInstance(_))
-            && let Some(object) = self.objects.get_mut(owner.0)
-        {
-            object.mesh_instance = None;
-        }
-        if let Some(object) = self.objects.get_mut(owner.0) {
-            object.components.retain(|owned| *owned != handle);
-        }
-        self.physics_population.note_retired(&component.desc);
-        self.lifecycle.remove_script(handle);
-        self.lifetime.components.remove(&handle);
-        self.components.unwind_insert(handle.0);
-    }
-
     pub(crate) fn note_component_replaced(
         &mut self,
         handle: ComponentHandle,

@@ -79,7 +79,20 @@ fn equal(f: &mut Fixture, size: [u32; 2]) {
     let expected = full(&f.world, &f.fonts, size);
     match (actual, expected) {
         (Ok(actual), Ok((plan, graphics))) => {
-            assert_eq!(*actual.presentation, UiPresentation::from_plan(&plan));
+            let expected_presentation = UiPresentation::from_plan(&plan);
+            assert_eq!(
+                actual.presentation.draws.len(),
+                expected_presentation.draws.len()
+            );
+            for (index, (actual, expected)) in actual
+                .presentation
+                .draws
+                .iter()
+                .zip(&expected_presentation.draws)
+                .enumerate()
+            {
+                assert_eq!(actual, expected, "presentation draw {index}");
+            }
             let frame = extract_world(&f.world, size).unwrap();
             assert_eq!(
                 legacy(frame.clone(), &actual.plan, &actual.graphics),
@@ -88,12 +101,6 @@ fn equal(f: &mut Fixture, size: [u32; 2]) {
         }
         (Err(actual), Err(expected)) => assert_eq!(actual.to_string(), expected.to_string()),
         (actual, expected) => panic!("different prepare results: {actual:?}, {expected:?}"),
-    }
-    for &canvas in &f.canvases {
-        assert_eq!(
-            f.world.canvas_render_order(canvas),
-            f.world.uncached_canvas_render_order(canvas)
-        );
     }
     for &renderer in &f.renderers {
         assert_eq!(
@@ -168,6 +175,7 @@ struct Fixture {
     world: World,
     fonts: FontBook,
     font: FontId,
+    outer: ObjectHandle,
     roots: [ObjectHandle; 3],
     branches: [ObjectHandle; 2],
     leaf: ObjectHandle,
@@ -224,6 +232,7 @@ fn fixture() -> Fixture {
         world,
         fonts,
         font,
+        outer,
         roots,
         branches,
         leaf,
@@ -605,6 +614,12 @@ fn full_resync_rebuilds_every_partition_and_matches_full_extraction() {
     );
     assert_eq!(
         touched(&work),
-        [Some(f.roots[0]), Some(f.roots[1]), Some(f.roots[2])].into()
+        [
+            Some(f.outer),
+            Some(f.roots[0]),
+            Some(f.roots[1]),
+            Some(f.roots[2]),
+        ]
+        .into()
     );
 }

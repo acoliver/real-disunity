@@ -277,22 +277,22 @@ The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the C
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The JSON preflight counts each value, array entry and object member, including ignored extras and extensions. It rejects reserved `serde_json` object keys after unescaping.
-JSON limits above 64 MiB, 500,000 items or 127 nested containers return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
-These ceilings bound allocation sizes; running out of memory within the configured limits is outside the loader guarantee.
+JSON limits above 64 MiB, 700,000 items or 127 nested containers return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
+The JSON allocation ceiling estimates memory for the value tree, object and array overhead, typed records and string data. No 32-bit target is built or tested here.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
-The per-image scratch ceiling covers temporary decoder buffers separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
+The per-image scratch ceiling estimates temporary decoder memory from the pinned decoder sources, separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
 Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and the CRCs of chunks it keeps. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
 Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
-Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
+Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis. Other image MIME types return `GltfError::Unsupported`.
 The JPEG preflight checks component selectors and table availability through the end marker and returns typed errors before decoding.
 `catch_unwind` contains JPEG decoder panics in builds with `panic = "unwind"` and reports `GltfError::JpegDecoderPanic`.
-A unit test drives the containment helper with a panicking closure and checks the typed error.
+A unit test drives the decode path with a panicking closure and checks the typed error.
 The panic hook still runs and the default hook prints the panic; that is how `catch_unwind` behaves, and no test observes the hook itself.
-Programs that depend on this crate with `gltf` enabled inherit the exact `png` and `jpeg-decoder` version pins because the scratch bounds depend on those decoder implementations.
+Programs that depend on this crate with `gltf` enabled inherit the exact `gltf`, `png` and `jpeg-decoder` version pins. Source validation and scratch estimates depend on those implementations.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
 Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
-Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline or four-component JPEG return `GltfError::Unsupported`.
+Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline JPEG, and JPEG with zero height or a component count other than one or three return `GltfError::Unsupported`.
 A 12-bit baseline JPEG is malformed and returns `GltfError::Image`.
 Optional Draco, meshopt and Basis Universal are unsupported even with fallbacks.
 The loader accepts `asset.version` of `2.<minor>` when `asset.minVersion` is absent or `2.0`.

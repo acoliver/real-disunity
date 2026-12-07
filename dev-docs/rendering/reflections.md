@@ -2,7 +2,9 @@
 
 SSR consumes the existing opaque color snapshot as linear HDR radiance, before tone mapping or sRGB encoding. The snapshot carries the radiometric scale used by geometry. In the stock HDR path, post owns exposure and `prepare_uniform` sets geometry exposure to one. A custom geometry-owned exposure path must keep incident radiance and the published environment on the same scale. RGB in the trace and its roughness mips is premultiplied by confidence; alpha stores confidence. Filtering interpolates both together.
 
-With stock mesh alpha, the reflection hierarchy reads the depth after water and before stock alpha. A same-frame fitted shadow capture reserves that snapshot in the suffix write contract before submitting the depth prefix.
+With stock mesh alpha, the reflection hierarchy reads the depth after water and before stock alpha.
+Before beginning a split capture, call `FrameRenderer::capture_effect_keys_for_scene` with the suffix scene to include that snapshot in the suffix write contract.
+Same-frame fitted shadows use the same method.
 
 `CaptureOutput::Specular` exposes the existing post-decal pixel-centre opaque/masked SSR material plane. RGB stores linear F0 and alpha stores the material roughness channel before the lighting roughness remap and lower clamp. Under `SceneRoughnessRemap::LinearAlpha`, alpha retains the authored GGX alpha channel rather than perceptual roughness; authored zero remains zero. The plane requires SSR, precedes water and transparent surfaces, and has one sample regardless of forward MSAA. `products.specular` contains tightly packed little-endian RGBA16Float bytes in top-left row-major order, with uncovered pixels `(0, 0, 0, 1)`. Capture does not enable SSR, and accumulation is rejected.
 

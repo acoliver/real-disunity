@@ -2,6 +2,8 @@
 //! stock depth prefix and the stock scene feature through the public seam, adds a pass of its
 //! own that samples the stock outputs, and encodes the frame with the existing frame encoder.
 //! The scene is real stock preparation on a synthetic one-mesh scene.
+#[path = "stock_composition/blended_capture.rs"]
+mod blended_capture;
 #[path = "stock_composition/callers.rs"]
 mod callers;
 #[path = "stock_composition/fixture.rs"]
@@ -16,7 +18,7 @@ use worldrunner_render_gpu::submission::{
     PrepareError,
     capture::{CaptureError, CaptureObserver, CaptureOutcome, CaptureWrites, WriteKey},
 };
-use worldrunner_render_plan::SceneEffects;
+use worldrunner_render_plan::{RenderScene, SceneEffects};
 use worldrunner_render_post::{
     AttachmentView, BorrowedFeature, FrameConfig, FrameError, FramePlan, PassDeclaration,
     PassEntry, PassSlot, Readback, ResourceRef, ToneMap, color_texture,
@@ -53,7 +55,10 @@ struct Frame {
 }
 impl Frame {
     fn new() -> Self {
-        let source = &scene();
+        Self::from_scene(&scene())
+    }
+
+    fn from_scene(source: &RenderScene) -> Self {
         let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty())
             .expect("stock composition acceptance requires a real adapter; never skip");
         let renderer = FrameRenderer::hdr(
@@ -302,7 +307,11 @@ impl Frame {
         let metadata = self.renderer.capture_texture_keys(&written).unwrap();
         let mut suffix = scene_keys.clone();
         suffix.extend(self.renderer.capture_write_keys());
-        suffix.extend(self.renderer.capture_effect_keys(device).unwrap());
+        suffix.extend(
+            self.renderer
+                .capture_effect_keys_for_scene(device, &self.gpu)
+                .unwrap(),
+        );
         suffix.extend(
             self.renderer
                 .capture_texture_keys(&[self.color.texture(), self.depth.texture(), &self.caller])

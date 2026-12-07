@@ -230,10 +230,7 @@ impl ShadowedScene {
         suffix.push(self.gpu.instance_history_key());
         suffix.push(crate::compositor::publication::key(&self.refresh));
         suffix.extend(scheduler.capture_write_keys());
-        suffix.extend(scheduler.capture_effect_keys_for_suffix(
-            input.context.device(),
-            self.gpu.blend_depth_write().is_some(),
-        )?);
+        suffix.extend(scheduler.capture_effect_keys_for_scene(input.context.device(), &self.gpu)?);
         suffix.extend(scheduler.capture_contour_keys(
             input.context.device(),
             &self.gpu,

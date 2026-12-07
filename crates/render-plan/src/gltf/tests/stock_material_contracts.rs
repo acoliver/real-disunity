@@ -185,3 +185,41 @@ fn double_sided_normal_map_reports_back_face_loss() {
         assert_eq!(losses.contains(&StockLoss::BackFaceTangents), back_face);
     }
 }
+
+#[test]
+fn mask_quantization_must_keep_rgba8_coverage() {
+    for (factor, cutoff, texture, changes_coverage) in [
+        (0.999_999_76, 1.0, false, true),
+        (1.0, 0.999_999_76, false, false),
+        (1.0, 0.501_960_75, true, true),
+        (1.0, 0.5, true, false),
+        (1.0, 4e-7, false, false),
+    ] {
+        let mut raw = json!({
+            "alphaMode":"MASK","alphaCutoff":cutoff,
+            "pbrMetallicRoughness":{"baseColorFactor":[1.0,1.0,1.0,factor]}
+        });
+        if texture {
+            raw["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":0});
+        }
+        let asset = load_glb(&textured(&raw), GltfOptions::default()).unwrap();
+        let (_, primitive, material) = asset.instances().next().unwrap();
+        let strict = asset.stock_primitive(0, 0);
+        if changes_coverage {
+            assert_eq!(strict.unwrap_err().slot, "alphaCutoff", "{raw}");
+        } else {
+            strict.unwrap();
+        }
+        let (_, _, losses) = primitive
+            .clone()
+            .into_stock_with_losses(material, asset.white_texture)
+            .unwrap();
+        assert_eq!(
+            losses,
+            changes_coverage
+                .then_some(StockLoss::MaskCoverage)
+                .as_slice(),
+            "{raw}"
+        );
+    }
+}

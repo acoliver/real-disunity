@@ -158,13 +158,6 @@ pub(super) fn load(
 }
 
 impl GltfMaterial {
-    /// Whether a positive mask cutoff rounds to zero micro-units, which
-    /// stock resolves as keeping every fragment.
-    pub(super) fn cutoff_rounds_to_zero(&self) -> bool {
-        matches!(self.alpha_mode, GltfAlphaMode::Mask { cutoff }
-            if cutoff > 0.0 && (cutoff * 1_000_000.0).round() == 0.0)
-    }
-
     pub(super) fn effective_emissive(&self) -> [f32; 3] {
         let strength = self.extensions.emissive_strength.unwrap_or(1.0);
         self.emissive_factor.map(|channel| channel * strength)

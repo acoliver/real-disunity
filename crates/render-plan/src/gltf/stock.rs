@@ -51,6 +51,25 @@ struct Prepared {
 }
 
 impl Prepared {
+    fn mask_loss(&self, raw: &GltfMaterial) -> Option<StockLoss> {
+        let (GltfAlphaMode::Mask { cutoff }, SceneAlphaMode::Mask { cutoff_micro }) =
+            (raw.alpha_mode, self.material.alpha_mode())
+        else {
+            return None;
+        };
+        let factor = f64::from(raw.base_color_factor[3]);
+        let cutoff = f64::from(cutoff);
+        let stock_factor = f64::from(self.material.alpha_factor_micro()) / 1_000_000.0;
+        let stock_cutoff = f64::from(cutoff_micro) / 1_000_000.0;
+        let first = if raw.base_color.is_some() { 0 } else { 255 };
+        (first..=255)
+            .any(|k| {
+                let alpha = f64::from(k) / 255.0;
+                (alpha * factor >= cutoff) != (alpha * stock_factor >= stock_cutoff)
+            })
+            .then_some(StockLoss::MaskCoverage)
+    }
+
     fn frame_loss(&self, primitive: &GltfPrimitive, raw: &GltfMaterial) -> Option<StockLoss> {
         if !matches!(self.frames, FramePlan::Regenerate) || raw.normal.is_none() {
             return None;
@@ -271,6 +290,7 @@ impl GltfPrimitive {
         let adjustments = FactorAdjustments::for_lossy(material);
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let losses = extension_losses(material)
+            .chain(prep.mask_loss(material))
             .chain(core_losses(material, &self))
             .chain(adjustments.losses())
             .chain(prep.frame_loss(&self, material))
@@ -317,8 +337,9 @@ impl Conversion<'_> {
             return Err(self.loss_error(loss));
         }
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
-        if let Some(loss) = core_losses(self.raw, primitive)
-            .next()
+        if let Some(loss) = prep
+            .mask_loss(self.raw)
+            .or_else(|| core_losses(self.raw, primitive).next())
             .or_else(|| prep.frame_loss(primitive, self.raw))
         {
             return Err(self.loss_error(loss));

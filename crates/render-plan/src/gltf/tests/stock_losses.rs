@@ -19,7 +19,7 @@ fn tiny_positive_alpha_cutoff_is_a_strict_error_and_a_lossy_loss() {
         .clone()
         .into_stock_with_losses(raw, asset.white_texture)
         .unwrap();
-    assert_eq!(losses, [StockLoss::CutoffRoundsToZero]);
+    assert_eq!(losses, [StockLoss::MaskCoverage]);
     // A zero cutoff stays zero and is not this loss.
     let asset = load_glb(
         &textured(&json!({"alphaMode":"MASK","alphaCutoff":0.0})),

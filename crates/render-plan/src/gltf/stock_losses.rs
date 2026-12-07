@@ -33,9 +33,8 @@ pub enum StockLoss {
     GeneratedTangents,
     ClampedNormalScale,
     FullyMasked,
-    /// A positive alpha cutoff narrows to zero micro-units in the stock
-    /// material, which then keeps every fragment instead of cutting them.
-    CutoffRoundsToZero,
+    /// Stock rounding changes coverage for at least one possible RGBA8 texel alpha.
+    MaskCoverage,
     Extension {
         slot: &'static str,
     },
@@ -78,9 +77,7 @@ impl StockLoss {
             }
             Self::ClampedNormalScale => "stock clamps normal scale to 0..=4",
             Self::FullyMasked => "stock uses zero alpha for a cutoff above one",
-            Self::CutoffRoundsToZero => {
-                "a positive alpha cutoff narrows to zero and keeps every fragment"
-            }
+            Self::MaskCoverage => "stock rounding changes alpha mask coverage",
             Self::Extension { .. } | Self::UnrecognizedExtension { .. } => {
                 "extension has no stock shading"
             }
@@ -99,7 +96,7 @@ impl StockLoss {
             Self::RegeneratedTangents | Self::GeneratedTangents => "TANGENT",
             Self::BackFaceTangents => "normalTexture",
             Self::ClampedNormalScale => "normalTexture.scale",
-            Self::FullyMasked | Self::CutoffRoundsToZero => "alphaCutoff",
+            Self::FullyMasked | Self::MaskCoverage => "alphaCutoff",
             Self::UnrecognizedExtension { .. } => "extensions",
         }
     }
@@ -115,9 +112,6 @@ pub(super) fn core_losses<'a>(
         && raw.normal.is_some()
         && primitive.generated_mapping.is_some())
     .then_some(StockLoss::GeneratedTangents);
-    let rounds_to_zero = raw
-        .cutoff_rounds_to_zero()
-        .then_some(StockLoss::CutoffRoundsToZero);
     let colors = primitive.colors.as_ref().is_some_and(|colors| {
         colors
             .iter()
@@ -130,7 +124,6 @@ pub(super) fn core_losses<'a>(
     let non_grey = r.to_bits() != g.to_bits() || g.to_bits() != b.to_bits();
     [
         back_face,
-        rounds_to_zero,
         (raw.active_occlusion().is_some() && raw.occlusion_strength < 1.0).then_some(
             StockLoss::OcclusionStrength {
                 slot: "occlusionTexture.strength",

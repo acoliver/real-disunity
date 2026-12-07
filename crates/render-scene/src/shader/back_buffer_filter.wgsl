@@ -10,7 +10,7 @@ fn fullscreen(@builtin(vertex_index) index: u32) -> FullscreenVertex {
 }
 
 @group(0) @binding(0) var input_image: texture_2d<f32>;
-@group(0) @binding(1) var linear_sampler: sampler;
+@group(0) @binding(1) var image_sampler: sampler;
 @group(1) @binding(0) var<uniform> blur_stride: vec4<f32>;
 
 @fragment
@@ -30,15 +30,20 @@ fn downsample(input: FullscreenVertex) -> @location(0) vec4<f32> {
 
 @fragment
 fn gaussian(input: FullscreenVertex) -> @location(0) vec4<f32> {
-    var sum = textureSampleLevel(input_image, linear_sampler, input.uv, 0.0);
+    var sum = textureSampleLevel(input_image, image_sampler, input.uv, 0.0);
     var weights = 1.0;
     for (var i = 1; i <= 16; i++) {
         let distance = f32(i) * (3.0 / 16.0);
         let weight = exp(-0.5 * distance * distance);
         let offset = f32(i) * blur_stride.xy;
-        sum += weight * (textureSampleLevel(input_image, linear_sampler, input.uv - offset, 0.0)
-            + textureSampleLevel(input_image, linear_sampler, input.uv + offset, 0.0));
+        sum += weight * (textureSampleLevel(input_image, image_sampler, input.uv - offset, 0.0)
+            + textureSampleLevel(input_image, image_sampler, input.uv + offset, 0.0));
         weights += 2.0 * weight;
     }
     return sum / weights;
+}
+
+@fragment
+fn present(input: FullscreenVertex) -> @location(0) vec4<f32> {
+    return textureSample(input_image, image_sampler, input.uv);
 }

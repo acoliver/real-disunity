@@ -254,7 +254,8 @@ mask alpha. All slices share one capture. A later blur reuses that capture only 
 filter parameters match and no draw has been recorded to the display since the capture.
 Fully clipped draws do not invalidate it. The overlay records draws in one render pass
 until a fresh capture is needed, including any ordinary draws after a blur. A final
-fullscreen blit writes the completed frame to the provided output. Without a blur draw the
+fullscreen pass clears the provided output to transparent, copies the completed frame
+with nearest sampling and stores it. Without a blur draw the
 post chain and overlay write directly to the output. The Linux single-pass overlay trace
 covers only those direct-output frames.
 Each back buffer reuses horizontal and vertical Gaussian stride bindings by exact blur radius.

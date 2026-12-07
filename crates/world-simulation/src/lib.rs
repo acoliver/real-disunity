@@ -13,6 +13,7 @@ mod assets;
 pub mod audio;
 mod camera_layers;
 mod clock;
+mod component_store;
 mod coroutines;
 pub mod presentation;
 mod scheduled_contacts;
@@ -37,10 +38,16 @@ mod edits;
 pub mod graphics;
 mod handles;
 mod journal;
+mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;
+mod presentation_revisions;
 pub mod shadows;
+pub use presentation_revisions::{
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+    PresentationRevisions,
+};
 mod sorting_group;
 mod spatial;
 pub mod tilemap;

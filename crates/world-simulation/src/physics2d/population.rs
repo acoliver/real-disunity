@@ -57,7 +57,7 @@ mod tests {
 
     fn scanned(world: &World) -> usize {
         world
-            .components
+            .component_store()
             .iter(world.identity)
             .filter(|(_, component)| is_physics(&component.desc))
             .count()

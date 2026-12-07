@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 /// turning it on is refused by name, since the engine draws solid triangles only.</summary>
 internal static class CommandBufferWireframeTests
 {
+    [ManagedTest("CommandBufferWireframeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 142)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

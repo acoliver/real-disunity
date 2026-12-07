@@ -663,6 +663,9 @@ impl PlayerRetainedDriver {
             crate::startup::first_dispatch(&self.host);
         }
         advanced?;
+        if frame == 30 {
+            crate::startup::f30(self.launch_start);
+        }
         let stand_ins = self
             .report_each_frame
             .then(|| self.gpu.report().stand_ins.clone());

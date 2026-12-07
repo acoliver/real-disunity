@@ -24,6 +24,8 @@ internal static class PlayerLoopTests
         typeof(Phases.Update), typeof(Phases.PreLateUpdate), typeof(Phases.PostLateUpdate),
     ];
 
+    [ManagedTest("PlayerLoopTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 77)]
+
     public static void Run()
     {
         DefaultLoopIsTheSevenPhases();

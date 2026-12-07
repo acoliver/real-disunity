@@ -5,6 +5,7 @@ using UnityEngine;
 /// controllers list their clips, an override controller replaces some of its base's clips, and each planned object is shared.</summary>
 internal static class PlayerAnimatorTests
 {
+    [ManagedTest("PlayerAnimatorTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 84)]
     public static void Run()
     {
         PlanHarness.WithPlan(WritePlan, () =>

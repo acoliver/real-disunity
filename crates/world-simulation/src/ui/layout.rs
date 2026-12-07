@@ -158,9 +158,26 @@ impl World {
         viewport: UVec2,
         object: ObjectHandle,
     ) -> Result<Option<RectExtent>, WorldError> {
-        Ok(self.resolve_ui_rect(viewport, object)?.map(|r| RectExtent {
-            size: r.placement.size,
-            pivot: r.placement.pivot,
+        Ok(self
+            .ui_extent_for_read(viewport, object)?
+            .map(|(extent, _)| extent))
+    }
+
+    /// Returns the extent and whether validation also depended on a screen-space camera.
+    pub fn ui_extent_for_read(
+        &self,
+        viewport: UVec2,
+        object: ObjectHandle,
+    ) -> Result<Option<(RectExtent, bool)>, WorldError> {
+        Ok(self.resolve_ui_rect(viewport, object)?.map(|r| {
+            let extent = RectExtent {
+                size: r.placement.size,
+                pivot: r.placement.pivot,
+            };
+            let camera_bound = r.canvas.is_some_and(|(_, canvas)| {
+                matches!(canvas.mode, CanvasMode::ScreenSpaceCamera { .. })
+            });
+            (extent, camera_bound)
         }))
     }
 
@@ -270,7 +287,7 @@ impl World {
         check_viewport(viewport)?;
         let mut rects = BTreeMap::new();
         let mut canvases = BTreeMap::new();
-        for (_, c) in self.components.iter(self.identity) {
+        for (_, c) in self.component_store().iter(self.identity) {
             if self.lifetime.components.contains(&c.handle)
                 || self.lifetime.objects.contains(&c.object)
             {

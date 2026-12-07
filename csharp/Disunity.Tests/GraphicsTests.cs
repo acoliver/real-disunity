@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 /// <summary>The static Graphics class holds engine-wide values and refuses every call that would draw or run GPU work.</summary>
 internal static class GraphicsTests
 {
+    [ManagedTest("GraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 237)]
     public static void Run()
     {
         Values();

@@ -6,6 +6,8 @@ internal static class MathGeometryTests
 {
     private const float Deg = MathF.PI / 180f;
 
+    [ManagedTest("MathGeometryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 2)]
+
     public static void Run()
     {
         QuaternionEulerOrder();

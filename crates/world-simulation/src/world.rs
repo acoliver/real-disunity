@@ -1,8 +1,9 @@
+use crate::component_store::ComponentStore;
 use crate::handles::{Arena, next_world};
 use crate::journal::Change;
 use crate::{
-    ComponentDesc, ComponentError, ComponentHandle, LimitKind, LocalTransform, ObjectHandle,
-    WorldError,
+    ComponentDesc, ComponentError, ComponentHandle, ComponentKind, LimitKind, LocalTransform,
+    ObjectHandle, WorldError,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,10 +100,19 @@ pub struct World {
     pub(crate) physics: crate::physics2d::Physics,
     pub(crate) physics_population: crate::physics2d::population::Population,
     pub(crate) identity: u64,
+    presentation_versions: [u64; 5],
+    pub(crate) presentation_revisions: Option<&'static crate::PresentationRevisions>,
+    pub(crate) pending_managed_revisions: Vec<(ObjectHandle, crate::managed_revisions::ReadKind)>,
+    pub(crate) pending_presentation_revisions: [bool; 5],
+    pub(crate) pending_presentation_events:
+        Vec<crate::presentation_revisions::PendingPresentationEvent>,
+    pub(crate) presentation_change_log: crate::presentation_revisions::PresentationChangeLog,
+    pub(crate) next_presentation_change: u64,
+    pub(crate) mesh_objects: crate::presentation::mesh_objects::MeshObjectCache,
     pub(crate) objects: Arena<Object>,
     pub(crate) lifetime: crate::lifetime::Lifetime,
     pub(crate) lifecycle: crate::lifecycle::Lifecycle,
-    pub(crate) components: Arena<ComponentSnapshot>,
+    components: ComponentStore,
     pub(crate) journal: crate::journal::Journal,
     pub(crate) spatial: Option<crate::spatial::SpatialIndex>,
     pub(crate) staging: Option<crate::edits::Staging>,
@@ -113,6 +123,50 @@ pub struct World {
 }
 
 impl World {
+    /// Publishes presentation changes to host-owned revision counters.
+    pub fn observe_presentation_revisions(
+        &mut self,
+        counters: &'static crate::PresentationRevisions,
+    ) {
+        counters.invalidate_all();
+        self.presentation_revisions = Some(counters);
+        self.coroutines
+            .observe_cancellations(&counters.managed.shared[1]);
+    }
+
+    /// Revisions of committed mutations, in the order of `PresentationRevisions::counters`.
+    pub fn presentation_revisions(&self) -> [u64; 5] {
+        self.presentation_versions
+    }
+
+    pub(crate) fn note_presentation_change(&mut self, index: usize) {
+        if self.staging.is_some() {
+            self.pending_presentation_revisions[index] = true;
+        } else {
+            self.publish_presentation_change(index);
+        }
+    }
+
+    pub(crate) fn publish_staged_presentation_changes(&mut self) {
+        for (index, pending) in std::mem::take(&mut self.pending_presentation_revisions)
+            .into_iter()
+            .enumerate()
+        {
+            if pending {
+                self.publish_presentation_change(index);
+            }
+        }
+    }
+
+    fn publish_presentation_change(&mut self, index: usize) {
+        self.presentation_versions[index] = self.presentation_versions[index]
+            .checked_add(1)
+            .expect("presentation revision overflow");
+        if let Some(counters) = self.presentation_revisions {
+            counters.publish(index);
+        }
+    }
+
     pub fn new(settings: WorldSettings) -> Result<Self, WorldError> {
         Ok(Self {
             assets: crate::assets::Assets::default(),
@@ -124,11 +178,19 @@ impl World {
             physics: crate::physics2d::Physics::default(),
             physics_population: crate::physics2d::population::Population::default(),
             identity: next_world()?,
+            presentation_versions: [0; 5],
+            presentation_revisions: None,
+            pending_managed_revisions: Vec::new(),
+            pending_presentation_revisions: [false; 5],
+            pending_presentation_events: Vec::new(),
+            presentation_change_log: std::collections::VecDeque::new(),
+            next_presentation_change: 0,
+            mesh_objects: crate::presentation::mesh_objects::MeshObjectCache::default(),
             lifetime: crate::lifetime::Lifetime::default(),
             shadow_mesh_bounds: std::collections::BTreeMap::new(),
             lifecycle: crate::lifecycle::Lifecycle::default(),
             objects: Arena::new(settings.max_objects, LimitKind::Objects),
-            components: Arena::new(settings.max_components, LimitKind::Components),
+            components: ComponentStore::new(settings.max_components),
             journal: crate::journal::Journal::default(),
             spatial: None,
             staging: None,
@@ -172,6 +234,20 @@ impl World {
             },
         );
         self.record_change(Change::Created(object));
+        self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
+        self.note_presentation_event(
+            object,
+            crate::presentation_revisions::PresentationKind::Hierarchy,
+            false,
+        );
+        self.note_presentation_components(
+            object,
+            crate::presentation_revisions::component_changes(
+                None,
+                Some(&ComponentDesc::Transform(desc.local_transform)),
+            ),
+            false,
+        );
         Ok(object)
     }
 
@@ -209,14 +285,22 @@ impl World {
 
     /// Moves the object to `layer`, one of Unity's 32 layers.
     pub fn set_layer(&mut self, handle: ObjectHandle, layer: u8) -> Result<(), WorldError> {
-        self.live_object(handle)?;
+        let current = self.live_object(handle)?.layer;
         if layer > 31 {
             return Err(WorldError::InvalidObject);
         }
-        self.objects
-            .get_mut(handle.0)
-            .expect("validated object")
-            .layer = layer;
+        if current != layer {
+            self.objects
+                .get_mut(handle.0)
+                .expect("validated object")
+                .layer = layer;
+            self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
+            self.note_presentation_event(
+                handle,
+                crate::presentation_revisions::PresentationKind::Render,
+                false,
+            );
+        }
         self.note_drawables_changed();
         self.record_change(Change::Properties(handle));
         Ok(())
@@ -346,6 +430,11 @@ impl World {
         );
         self.register_component_lifetime(handle, object, script);
         self.note_component_added(handle);
+        let changes = crate::presentation_revisions::component_changes(
+            None,
+            Some(&self.component(handle)?.desc),
+        );
+        self.note_presentation_components(object, changes, false);
         Ok(handle)
     }
 
@@ -387,14 +476,92 @@ impl World {
     }
 
     fn replace_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
-        let slot = self
+        let after = desc.draw_input();
+        let before = &self.component(handle).expect("validated component").desc;
+        let changes = crate::presentation_revisions::component_changes(Some(before), Some(&desc));
+        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, &desc)
+            && old.settings != new.settings
+        {
+            self.note_light_settings_changed();
+        }
+        let previous = self
             .components
-            .get_mut(handle.0)
+            .replace_desc(handle.0, desc)
             .expect("validated component");
-        let previous = std::mem::replace(&mut slot.desc, desc);
-        let (before, after) = (previous.draw_input(), slot.desc.draw_input());
+        let before = previous.draw_input();
         self.note_drawable_edit(before, after);
         self.note_component_replaced(handle, previous);
+        let object = self.component(handle).expect("validated component").object;
+        self.note_presentation_components(object, changes, false);
+    }
+
+    pub(crate) fn component_store(&self) -> &ComponentStore {
+        &self.components
+    }
+
+    /// Removes a stored component. A handle whose component is already gone only drops its
+    /// pending retirement mark: every other step reads the component by handle first, and the
+    /// arena removes only the slot's current occupant.
+    pub(crate) fn retire_component(&mut self, component: ComponentHandle) {
+        self.lifetime.components.remove(&component);
+        self.lifecycle.remove_script(component);
+        self.physics.targets.remove(&component);
+        self.note_component_removed(component);
+        let held = self
+            .components
+            .get(component.0)
+            .and_then(|stored| stored.desc.draw_input());
+        self.note_drawable_edit(held, None);
+        if let Some(owner) = self.components.get(component.0).map(|c| c.object)
+            && let Some(object) = self.objects.get_mut(owner.0)
+        {
+            object.components.retain(|owned| *owned != component);
+        }
+        if let Some(stored) = self.components.get(component.0) {
+            let owner = stored.object;
+            let changes =
+                crate::presentation_revisions::component_changes(Some(&stored.desc), None);
+            self.physics_population.note_retired(&stored.desc);
+            self.components.remove(component.0);
+            self.note_presentation_components(owner, changes, true);
+        }
+    }
+
+    pub(crate) fn restore_component(&mut self, handle: ComponentHandle, desc: ComponentDesc) {
+        let Some(component) = self.components.get(handle.0) else {
+            return;
+        };
+        let (owner, kind) = (component.object, desc.kind());
+        self.components
+            .replace_desc(handle.0, desc)
+            .expect("stored component");
+        if kind == ComponentKind::Transform {
+            self.spatial_touch(owner);
+        }
+    }
+
+    pub(crate) fn unwind_added_component(&mut self, handle: ComponentHandle) {
+        let Some(component) = self.components.get(handle.0) else {
+            return;
+        };
+        let owner = component.object;
+        if matches!(component.desc, ComponentDesc::Renderer { .. })
+            && let Some(object) = self.objects.get_mut(owner.0)
+        {
+            object.renderer = None;
+        }
+        if matches!(component.desc, ComponentDesc::MeshInstance(_))
+            && let Some(object) = self.objects.get_mut(owner.0)
+        {
+            object.mesh_instance = None;
+        }
+        if let Some(object) = self.objects.get_mut(owner.0) {
+            object.components.retain(|owned| *owned != handle);
+        }
+        self.physics_population.note_retired(&component.desc);
+        self.lifecycle.remove_script(handle);
+        self.lifetime.components.remove(&handle);
+        self.components.unwind_insert(handle.0);
     }
 
     /// Removes and retires only the requested component.

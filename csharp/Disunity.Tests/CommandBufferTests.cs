@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// <summary>CommandBuffer name and lifetime, its recording members, and ComputeBuffer release.</summary>
 internal static class CommandBufferTests
 {
+    [ManagedTest("CommandBufferTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 133)]
     public static void Run()
     {
         Naming();

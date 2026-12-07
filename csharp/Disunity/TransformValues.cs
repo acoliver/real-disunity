@@ -10,11 +10,24 @@ public partial class Transform
     /// corners move when the anchored position or the parent's size changes.</summary>
     private DisunityTransform ReadLocal() => ReadLocal(this is RectTransform ? parent : null);
 
-    private unsafe DisunityTransform ReadLocal(Transform? ancestor)
+    private DisunityTransform ReadLocal(Transform? ancestor)
     {
-        DisunityTransform value;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &value));
+        var value = ReadRawLocal();
         if (this is RectTransform rect && rect.LayoutPosition(ancestor) is { } xy) (value.x, value.y) = (xy.x, xy.y);
+        return value;
+    }
+
+    private unsafe DisunityTransform ReadRawLocal()
+    {
+        var owner = gameObject;
+        var objectHandle = owner.NativeHandle;
+        var stamp = PresentationReadCache.Current(owner, PresentationReadRevision.Transform);
+        if (!owner.LocalObservation.TryRead(stamp, out var value))
+        {
+            PresentationReadInstrumentation.Record(PresentationReadKind.Transform);
+            DisunityHost.ThrowIfError(NativeBindings.disunity_transform_read(DisunityHost.WorldHandle, objectHandle, &value));
+            owner.LocalObservation.Store(stamp, value);
+        }
         return value;
     }
     /// <summary>Stores the local values. For a rectangle laid out inside another rectangle, a new x or y sets the
@@ -29,18 +42,35 @@ public partial class Transform
     }
     public unsafe Quaternion rotation
     {
-        get
-        {
-            float x, y, z, w;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_rotation_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &x, &y, &z, &w));
-            return new(x, y, z, w);
-        }
+        get => ReadWorldRotation();
         set
         {
             DisunityHost.ThrowIfError(NativeBindings.disunity_rotation_write(DisunityHost.WorldHandle, gameObject.NativeHandle, value.x, value.y, value.z, value.w));
             MarkChanged();
         }
     }
+    private Quaternion ReadWorldRotation()
+    {
+        var result = Quaternion.identity;
+        for (Transform current = this; ;)
+        {
+            var local = current.ReadRawLocal();
+            result = new Quaternion(local.qx, local.qy, local.qz, local.qw) * result;
+            var parentHandle = DisunityHost.ParentHandle(current.gameObject);
+            if (parentHandle == 0) return result.normalized;
+            if (DisunityHost.TrackedObject(parentHandle) is not { } owner) return ReadNativeRotation();
+            current = owner.transform;
+        }
+    }
+
+    private unsafe Quaternion ReadNativeRotation()
+    {
+        float x, y, z, w;
+        PresentationReadInstrumentation.Record(PresentationReadKind.Rotation);
+        DisunityHost.ThrowIfError(NativeBindings.disunity_rotation_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &x, &y, &z, &w));
+        return new(x, y, z, w);
+    }
+
     public Vector3 localScale
     {
         get { var value = ReadLocal(); return new(value.sx, value.sy, value.sz); }

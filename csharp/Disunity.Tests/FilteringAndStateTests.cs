@@ -5,6 +5,7 @@ using UnityEngine.Rendering;
 /// <summary>The data a scriptable render pipeline builds a draw from: filtering, sorting, drawing and render states.</summary>
 internal static class FilteringAndStateTests
 {
+    [ManagedTest("FilteringAndStateTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 222)]
     public static void Run()
     {
         Filtering();

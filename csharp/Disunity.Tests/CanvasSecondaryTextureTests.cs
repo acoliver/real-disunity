@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>The secondary textures of a CanvasRenderer: a count and named slots that are stored and never drawn.</summary>
 internal static class CanvasSecondaryTextureTests
 {
+    [ManagedTest("CanvasSecondaryTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 187)]
     public static void Run()
     {
         DisunityHost.LoadWorld();

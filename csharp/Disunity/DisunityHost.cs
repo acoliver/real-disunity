@@ -32,10 +32,12 @@ public static partial class DisunityHost
         ThrowIfError(NativeBindings.disunity_abi_version(&actualRevision));
         NativeAbi.VerifyRevision(actualRevision);
         if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
+        PresentationReadCache.Initialize();
         RenderingLayerMask.ClearNames();
         ulong world;
         ThrowIfError(NativeBindings.disunity_world_create(&world));
         WorldHandle = world;
+        ResetCancellationDrain();
         UnityEngine.Time.Start();
         _faulted = false;
         ResetScriptExceptions();

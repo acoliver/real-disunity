@@ -125,3 +125,23 @@ fn invalid(field: &str) -> GltfError {
         "material factor {field} must be finite as f32 and within its glTF range"
     ))
 }
+
+// gltf-json deserializes alphaCutoff into f32. Preserve the boundaries that
+// change coverage even when the source value rounds to exactly zero or one.
+pub(super) fn preserve_cutoff_boundaries(doc: &mut Value) {
+    let Some(materials) = doc.get_mut("materials").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for material in materials {
+        let Some(value) = material.get_mut("alphaCutoff") else {
+            continue;
+        };
+        let original = value.as_f64().expect("validated alphaCutoff");
+        let narrowed = original as f32;
+        if original > 1.0 && narrowed == 1.0 {
+            *value = Value::from(f64::from(1.0_f32.next_up()));
+        } else if original > 0.0 && narrowed == 0.0 {
+            *value = Value::from(f64::from(0.0_f32.next_up()));
+        }
+    }
+}

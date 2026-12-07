@@ -1,14 +1,9 @@
-use glam::{DVec2, DVec3, Vec3};
-use num_traits::ToPrimitive;
+use glam::Vec3;
 
 use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
-    GltfError, GltfPrimitive, GltfTextureTransform,
-    geometry::{extend_stream, quantize},
-    limits::Budget,
-    stock::Mapping,
-    tangents,
+    GltfError, GltfPrimitive, GltfSpace, Mapping, geometry::extend_stream, limits::Budget, tangents,
 };
 
 #[derive(Clone, Copy)]
@@ -19,38 +14,32 @@ pub(super) enum FramePlan {
 }
 
 impl FramePlan {
-    pub(super) fn new(
-        primitive: &GltfPrimitive,
-        has_normal: bool,
-        mapping: Mapping,
-    ) -> Result<Self, GltfError> {
+    pub(super) fn new(primitive: &GltfPrimitive, has_normal: bool, mapping: Mapping) -> Self {
+        if !has_normal {
+            return Self::Preserve;
+        }
         if !primitive.authored_tangents {
-            return Ok(
-                if has_normal && primitive.generated_mapping != Some(mapping) {
-                    Self::Regenerate
-                } else {
-                    Self::Preserve
-                },
-            );
+            return if primitive.generated_mapping == Some(mapping) {
+                Self::Preserve
+            } else {
+                Self::Regenerate
+            };
         }
-        let t = mapping.transform;
-        let turns = t.rotation / std::f32::consts::FRAC_PI_2;
-        let quarter_turn =
-            turns.abs() < 16_777_216.0 && (turns - turns.round()).abs() <= f32::EPSILON;
-        let [u, v] = t.scale;
+        let [u, v] = mapping.transform.scale;
         if mapping.set != primitive.tangent_uv
-            || !quarter_turn
-            || u.abs().to_bits() != v.abs().to_bits()
+            || mapping.transform.rotation != 0.0
+            || u == 0.0
+            || v == 0.0
         {
-            return Ok(Self::Regenerate);
+            return Self::Regenerate;
         }
-        if t.rotation != 0.0 || u <= 0.0 || v <= 0.0 {
-            let transform = TangentTransform::from_uv(t).ok_or_else(|| {
-                GltfError::invalid("UV mapping has no inverse for authored tangents")
-            })?;
-            return Ok(Self::Transform(transform));
+        if u < 0.0 || v < 0.0 {
+            return Self::Transform(TangentTransform {
+                flip_u: u < 0.0,
+                flip_w: (u < 0.0) != (v < 0.0),
+            });
         }
-        Ok(Self::Preserve)
+        Self::Preserve
     }
 }
 
@@ -73,15 +62,6 @@ impl Regenerated {
         };
         let mut vertices = Budget::new("vertices", primitive.vertex_limit);
         vertices.charge(lod.vertices().len())?;
-        let normals = vertices.collect(
-            lod.vertices().len(),
-            lod.vertices().iter().map(|v| {
-                Vec3::from_array(
-                    v.normal_micro
-                        .map(|n| n.to_f32().expect("normal lane fits f32")),
-                )
-            }),
-        )?;
         let positions = vertices.collect(
             primitive.positions.len(),
             primitive.positions.iter().copied().map(Vec3::from_array),
@@ -91,11 +71,15 @@ impl Regenerated {
         let mut indices =
             index_budget.collect(lod.indices().len(), lod.indices().iter().copied())?;
         let frames = tangents::generate(
-            &positions,
-            &normals,
-            uv,
+            tangents::Inputs {
+                positions: &positions,
+                normals: tangents::Normals::Packed(lod.vertices()),
+                uv,
+                linear: mapping.transform.linear().as_dmat2(),
+                scope: primitive.frame_scope(),
+                space: GltfSpace::Authored,
+            },
             &mut indices,
-            mapping.transform.linear().as_dmat2(),
             &mut vertices,
             &index_budget,
         )?;
@@ -117,7 +101,7 @@ impl Regenerated {
             .collect(lod.vertices().len(), lod.vertices().iter().copied())?;
         extend_stream(&mut vertices, &self.frames.splits, &self.vertices)?;
         for (vertex, frame) in vertices.iter_mut().zip(self.frames.frames) {
-            vertex.tangent_micro = Some(quantize(frame, 1_000_000.0)?);
+            vertex.tangent_micro = Some(frame);
         }
         Ok(SceneMesh::new(vec![SceneMeshLod::new(
             0,
@@ -130,49 +114,18 @@ impl Regenerated {
 
 #[derive(Clone, Copy)]
 pub(super) struct TangentTransform {
-    u: DVec2,
-    sign: f64,
+    flip_u: bool,
+    flip_w: bool,
 }
 
 impl TangentTransform {
-    fn from_uv(transform: GltfTextureTransform) -> Option<Self> {
-        let linear = transform.linear().as_dmat2();
-        let det = linear.determinant();
-        if det == 0.0 || !det.is_finite() {
-            return None;
-        }
-        // The first column of the inverse UV transform gives the new +U
-        // derivative in the original basis. Its length disappears on normalization.
-        Some(Self {
-            u: DVec2::new(linear.y_axis.y, -linear.x_axis.y) * det.signum(),
-            sign: det.signum(),
-        })
-    }
-
     pub(super) fn apply(self, vertex: &SceneVertex) -> Option<[i64; 4]> {
-        let [x, y, z, handedness] = vertex
-            .tangent_micro?
-            .map(|n| n.to_f64().expect("scene lanes fit f64"));
-        let normal = DVec3::from_array(
-            vertex
-                .normal_micro
-                .map(|n| n.to_f64().expect("scene lanes fit f64")),
-        )
-        .try_normalize()?;
-        let tangent = DVec3::new(x, y, z);
-        let tangent = (tangent - normal * normal.dot(tangent)).try_normalize()?;
-        let bitangent = normal.cross(tangent) * handedness.signum();
-        let transformed = (self.u.x * tangent + self.u.y * bitangent).try_normalize()?;
-        Some(
-            transformed
-                .extend(self.sign * handedness.signum())
-                .to_array()
-                .map(|v| {
-                    (v * 1_000_000.0)
-                        .round()
-                        .to_i64()
-                        .expect("unit vector fits scene precision")
-                }),
-        )
+        let [x, y, z, w] = vertex.tangent_micro?;
+        let [x, y, z] = if self.flip_u {
+            [x.checked_neg()?, y.checked_neg()?, z.checked_neg()?]
+        } else {
+            [x, y, z]
+        };
+        Some([x, y, z, if self.flip_w { w.checked_neg()? } else { w }])
     }
 }

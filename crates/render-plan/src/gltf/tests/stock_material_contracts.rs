@@ -110,11 +110,13 @@ fn unrecognized_optional_material_extensions_are_reported_separately() {
 #[test]
 fn out_of_range_normal_scales_are_clamped_only_in_lossy_stock() {
     for (scale, expected) in [(-1.0, 0), (5.0, 4_000_000)] {
-        let asset = load_glb(
+        // Authored tangents keep the generated-basis loss out of this row,
+        // so only the clamp is reported.
+        let source = super::stock_and_tangents::with_tangents(
             &textured(&json!({"normalTexture":{"index":0,"scale":scale}})),
-            GltfOptions::default(),
-        )
-        .unwrap();
+            [1., 0., 0., 1.],
+        );
+        let asset = load_glb(&source, GltfOptions::default()).unwrap();
         assert_eq!(
             asset.stock_primitive(0, 0).unwrap_err().slot,
             "normalTexture.scale"
@@ -131,6 +133,7 @@ fn out_of_range_normal_scales_are_clamped_only_in_lossy_stock() {
 
 #[test]
 fn mask_cutoff_above_one_hides_even_fully_opaque_texels_in_lossy_stock() {
+    // Colour-only material: no normal map, so no tangent loss joins the row.
     let asset = load_glb(
         &textured(&json!({"alphaMode":"MASK","alphaCutoff":2.0})),
         GltfOptions::default(),
@@ -170,7 +173,10 @@ fn double_sided_normal_map_reports_back_face_loss() {
                 asset.validate_stock(primitive).unwrap_err().slot,
                 "normalTexture"
             );
-            assert_eq!(asset.stock_primitive(0, 0).unwrap_err().slot, "normalTexture");
+            assert_eq!(
+                asset.stock_primitive(0, 0).unwrap_err().slot,
+                "normalTexture"
+            );
         }
         let (_, _, losses) = primitive
             .clone()

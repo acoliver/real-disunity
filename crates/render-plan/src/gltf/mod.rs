@@ -40,6 +40,7 @@ pub use materials::{
     GltfAlphaMode, GltfMaterial, GltfSampler, GltfTextureBinding, GltfTextureTransform,
 };
 
+use stock::Mapping;
 pub use stock::StockConversionError;
 pub use stock_losses::StockLoss;
 
@@ -75,6 +76,14 @@ pub enum GltfError {
         primitive: usize,
         triangle: usize,
     },
+    #[error(
+        "glTF mesh {mesh} primitive {primitive} generated an invalid quantized tangent frame (triangle: {triangle:?})"
+    )]
+    InvalidTangentFrame {
+        mesh: usize,
+        primitive: usize,
+        triangle: Option<usize>,
+    },
     #[error("glTF data cannot be represented in the scene: {0}")]
     Scene(#[from] SceneValidationError),
     #[error("could not decode glTF image {index}: {reason}")]
@@ -91,6 +100,14 @@ impl GltfError {
     fn invalid(reason: &str) -> Self {
         Self::Invalid(reason.into())
     }
+}
+
+/// Identifies the primitive whose frames a tangent generation pass is
+/// building, so a bad frame names the mesh, primitive and triangle.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FrameScope {
+    pub mesh: usize,
+    pub primitive: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,11 +159,12 @@ pub struct GltfAsset {
 #[derive(Debug)]
 pub struct GltfAssetParts {
     pub space: GltfSpace,
-    pub nodes: Vec<GltfNode>,
-    pub worlds: Vec<Mat4>,
+    nodes: Vec<GltfNode>,
+    worlds: Vec<Mat4>,
     scenes: Vec<GltfScene>,
     default_scene: Option<usize>,
     traversal: SceneTraversal,
+    required_extensions: Vec<String>,
     pub meshes: Vec<GltfMesh>,
     pub materials: Vec<GltfMaterial>,
     pub default_material: Option<GltfMaterial>,
@@ -190,10 +208,12 @@ pub struct GltfPrimitive {
     /// Minimum and maximum positions in the selected coordinate space.
     pub bounds: ([f32; 3], [f32; 3]),
     authored_tangents: bool,
+    generated_mapping: Option<Mapping>,
     vertex_limit: usize,
     index_limit: usize,
     tangent_uv: u32,
-    generated_mapping: Option<stock::Mapping>,
+    rounding: geometry::RoundingLosses,
+    scope: FrameScope,
 }
 
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
@@ -202,9 +222,10 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let (json, blob) = container::parse(bytes)?;
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
     json_scan::scan(json, options.limits)?;
-    let json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
+    let mut json = serde_json::from_slice(json).map_err(gltf::Error::Deserialize)?;
     shapes::validate(&json, options.limits)?;
     metadata::preflight(&json)?;
+    material_factors::preserve_cutoff_boundaries(&mut json);
     let root =
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
     extensions::validate_required(&root.extensions_required)?;
@@ -438,6 +459,32 @@ impl GltfPrimitive {
     pub fn uv_set(&self, set: u32) -> Option<&[[f32; 2]]> {
         select_uv(set, self.uv0.as_ref(), self.uv1.as_ref(), &self.extra_uvs)
     }
+
+    pub(super) const fn frame_scope(&self) -> FrameScope {
+        self.scope
+    }
+
+    /// Whether the loader generated a tangent basis instead of using authored tangents.
+    #[must_use]
+    pub const fn tangents_generated(&self) -> bool {
+        self.generated_mapping.is_some()
+    }
+
+    /// Triangles that are non-degenerate before the positions are rounded to
+    /// whole millimetres and degenerate after rounding. The count never makes
+    /// a load fail and triangles are never dropped for it.
+    #[must_use]
+    pub const fn collapsed_after_rounding(&self) -> usize {
+        self.rounding.collapsed
+    }
+
+    /// Triangles that are non-degenerate before the positions are rounded to
+    /// whole millimetres and wind reversed after rounding. The count never
+    /// makes a load fail and triangles are never dropped for it.
+    #[must_use]
+    pub const fn reversed_after_rounding(&self) -> usize {
+        self.rounding.reversed
+    }
 }
 
 impl GltfAsset {
@@ -453,6 +500,7 @@ impl GltfAsset {
             scenes: self.scenes,
             default_scene: self.default_scene,
             traversal: self.traversal,
+            required_extensions: self.required_extensions,
             meshes: self.meshes,
             materials: self.materials,
             default_material: self.default_material,
@@ -580,6 +628,21 @@ impl SceneTraversal {
 }
 
 impl GltfAssetParts {
+    /// The GLB `extensionsRequired` list, as on [`GltfAsset`].
+    pub fn required_extensions(&self) -> &[String] {
+        &self.required_extensions
+    }
+
+    /// The node table in file order.
+    pub fn nodes(&self) -> &[GltfNode] {
+        &self.nodes
+    }
+
+    /// World transforms indexed by node.
+    pub fn worlds(&self) -> &[Mat4] {
+        &self.worlds
+    }
+
     /// Authored scenes in file order.
     pub fn scenes(&self) -> &[GltfScene] {
         &self.scenes

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use gltf::mesh::{Mode, Primitive, Semantic};
 use num_traits::ToPrimitive;
 
@@ -8,7 +8,7 @@ use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
     GltfError, GltfMaterial, GltfMesh, GltfOptions, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    GltfTextureTransform,
+    GltfTextureTransform, Mapping,
     limits::{Budget, GeometryBudget},
     select_uv, tangents,
 };
@@ -45,7 +45,17 @@ struct PrimitiveInfo {
     options: GltfOptions,
     authored_tangents: bool,
     tangent_uv: u32,
-    generated_mapping: Option<super::stock::Mapping>,
+    generated_mapping: Option<Mapping>,
+    rounding: RoundingLosses,
+    scope: super::FrameScope,
+}
+
+/// Triangles whose winding or area changes across the rounding of scene
+/// positions to whole millimetres.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct RoundingLosses {
+    pub collapsed: usize,
+    pub reversed: usize,
 }
 
 struct Streams {
@@ -56,6 +66,8 @@ struct Streams {
     extra_uvs: BTreeMap<u32, Vec<[f32; 2]>>,
     colors: Option<Vec<[f32; 4]>>,
     tangents: Option<Vec<[f32; 4]>>,
+    /// Generated frames arrive from `tangents::generate` already quantized.
+    generated_frames: Option<Vec<[i64; 4]>>,
     indices: Vec<u32>,
 }
 
@@ -76,12 +88,17 @@ fn load_primitive(
     let extra_uvs = validate_material_uvs(primitive, material)?;
     let mut data = read_streams(primitive, blob, budget, extra_uvs)?;
     data.validate_authored_frames(options.space, mesh, primitive.index())?;
+    let rounding = rounding_losses(options.space, &data.positions, &data.indices);
     data.generate_flat_normals(budget, mesh, primitive.index())?;
     let authored_tangents = data.tangents.is_some();
     let normal = material.tangent_binding();
     let tangent_uv = normal.map_or(0, |binding| binding.tex_coord);
+    let scope = super::FrameScope {
+        mesh,
+        primitive: primitive.index(),
+    };
     let generated_mapping = if let Some(normal) = normal.filter(|_| !authored_tangents) {
-        data.generate_tangents(normal, budget)?;
+        data.generate_tangents(normal, budget, scope, options.space)?;
         Some(normal.into())
     } else {
         None
@@ -93,9 +110,48 @@ fn load_primitive(
             authored_tangents,
             tangent_uv,
             generated_mapping,
+            rounding,
+            scope,
         },
         &budget.vertices,
     )
+}
+
+fn rounding_losses(space: GltfSpace, positions: &[Vec3], indices: &[u32]) -> RoundingLosses {
+    let scale = position_scale(space);
+    let mut losses = RoundingLosses::default();
+    for triangle in indices.as_chunks::<3>().0 {
+        let points = triangle.map(|i| space.position(positions[i as usize]));
+        let [a, b, c] = points.map(|p| p.as_dvec3());
+        let before = (b - a).cross(c - a);
+        if !before.is_finite() || before == DVec3::ZERO {
+            continue;
+        }
+        let [Ok(a), Ok(b), Ok(c)] = points.map(|p| quantize(p.to_array(), scale)) else {
+            // The mesh writer reports the position out of range.
+            continue;
+        };
+        let edge = |end: [i64; 3]| {
+            DVec3::from_array(std::array::from_fn(|i| {
+                (i128::from(end[i]) - i128::from(a[i])) as f64
+            }))
+        };
+        let after = edge(b).cross(edge(c));
+        if after == DVec3::ZERO {
+            losses.collapsed += 1;
+        } else if before.dot(after) < 0.0 {
+            losses.reversed += 1;
+        }
+    }
+    losses
+}
+
+fn position_scale(space: GltfSpace) -> f64 {
+    if space == GltfSpace::Authored {
+        1000.0
+    } else {
+        1.0
+    }
 }
 
 fn validate_material_uvs(
@@ -165,6 +221,7 @@ fn read_streams(
             .read_tangents()
             .map(|t| vertices.collect(count, t))
             .transpose()?,
+        generated_frames: None,
     };
     data.validate_floats()?;
     Ok(data)
@@ -263,11 +320,7 @@ fn read_indices(
 
 impl Streams {
     fn validate_floats(&self) -> Result<(), GltfError> {
-        if self
-            .positions
-            .iter()
-            .chain(self.normals.iter().flatten())
-            .any(|v| !v.is_finite())
+        if self.positions.iter().any(|v| !v.is_finite())
             || self
                 .uv0
                 .iter()
@@ -282,16 +335,8 @@ impl Streams {
                 .flatten()
                 .flatten()
                 .any(|v| !v.is_finite())
-            || self.tangents.iter().flatten().any(|[x, y, z, w]| {
-                !x.is_finite()
-                    || !y.is_finite()
-                    || !z.is_finite()
-                    || w.abs().to_bits() != 1.0_f32.to_bits()
-            })
         {
-            return Err(GltfError::invalid(
-                "nonfinite vertex data or invalid tangent sign",
-            ));
+            return Err(GltfError::invalid("nonfinite vertex data"));
         }
         Ok(())
     }
@@ -302,27 +347,28 @@ impl Streams {
         mesh: usize,
         primitive: usize,
     ) -> Result<(), GltfError> {
-        let Some(normals) = &self.normals else {
-            // Tangents without an authored normal are ignored when generating flat normals.
-            return Ok(());
+        let error = |vertex, attribute| GltfError::InvalidVertexFrame {
+            mesh,
+            primitive,
+            vertex,
+            attribute,
         };
-        for (vertex, &normal) in normals.iter().enumerate() {
-            let error = |attribute| GltfError::InvalidVertexFrame {
-                mesh,
-                primitive,
-                vertex,
-                attribute,
-            };
-            let normal = quantize(space.direction(normal).to_array(), 1_000_000.0)
-                .map_err(|_| error("NORMAL"))?;
+        for (vertex, &normal) in self.normals.iter().flatten().enumerate() {
+            let normal = quantized_normal(space, normal).map_err(|_| error(vertex, "NORMAL"))?;
             if normal == [0; 3] {
-                return Err(error("NORMAL"));
+                return Err(error(vertex, "NORMAL"));
             }
-            if let Some(tangents) = &self.tangents {
-                let tangent = quantized_tangent(space, *stream_element(tangents, vertex)?)
-                    .map_err(|_| error("TANGENT"))?;
+        }
+        for (vertex, &tangent) in self.tangents.iter().flatten().enumerate() {
+            let err = || error(vertex, "TANGENT");
+            if !matches!(tangent[3], -1.0 | 1.0) {
+                return Err(err());
+            }
+            let tangent = quantized_tangent(space, tangent).map_err(|_| err())?;
+            if let Some(normals) = &self.normals {
+                let normal = quantized_normal(space, *stream_element(normals, vertex)?)?;
                 if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
-                    return Err(error("TANGENT"));
+                    return Err(err());
                 }
             }
         }
@@ -386,6 +432,8 @@ impl Streams {
         &mut self,
         normal: GltfTextureBinding,
         budget: &mut GeometryBudget,
+        scope: super::FrameScope,
+        space: GltfSpace,
     ) -> Result<(), GltfError> {
         let uv = select_uv(
             normal.effective_tex_coord(),
@@ -399,11 +447,15 @@ impl Streams {
             .transform
             .map_or(glam::Mat2::IDENTITY, GltfTextureTransform::linear);
         let frames = tangents::generate(
-            &self.positions,
-            normals,
-            uv,
+            tangents::Inputs {
+                positions: &self.positions,
+                normals: tangents::Normals::Raw(normals),
+                uv,
+                linear: linear.as_dmat2(),
+                scope,
+                space,
+            },
             &mut self.indices,
-            linear.as_dmat2(),
             &mut budget.vertices,
             &budget.indices,
         )?;
@@ -420,7 +472,7 @@ impl Streams {
         if let Some(colors) = &mut self.colors {
             extend_stream(colors, &frames.splits, &budget.vertices)?;
         }
-        self.tangents = Some(frames.frames);
+        self.generated_frames = Some(frames.frames);
         Ok(())
     }
 
@@ -439,11 +491,7 @@ impl Streams {
                     .map(|v| space.position(v).to_array()),
             )?
             .into_boxed_slice();
-        let position_scale = if space == GltfSpace::Authored {
-            1000.0
-        } else {
-            1.0
-        };
+        let position_scale = position_scale(space);
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
         let mut vertices = budget.capacity(positions.len())?;
@@ -451,14 +499,14 @@ impl Streams {
             let point = Vec3::from_array(position);
             min = min.min(point);
             max = max.max(point);
-            let tangent = self
-                .tangents
-                .as_ref()
-                .map(|ts| quantized_tangent(space, *stream_element(ts, index)?))
-                .transpose()?;
+            let tangent = match (&self.tangents, &self.generated_frames) {
+                (Some(ts), _) => Some(quantized_tangent(space, *stream_element(ts, index)?)?),
+                (None, Some(frames)) => Some(*stream_element(frames, index)?),
+                (None, None) => None,
+            };
             vertices.push(SceneVertex {
                 position_millimeters: quantize(position, position_scale)?,
-                normal_micro: quantize(space.direction(normal).to_array(), 1_000_000.0)?,
+                normal_micro: quantized_normal(space, normal)?,
                 tangent_micro: tangent,
                 texcoord_micro: quantize(
                     self.uv0
@@ -489,8 +537,14 @@ impl Streams {
             index_limit: info.options.limits.max_indices,
             tangent_uv: info.tangent_uv,
             generated_mapping: info.generated_mapping,
+            rounding: info.rounding,
+            scope: info.scope,
         })
     }
+}
+
+pub(super) fn quantized_normal(space: GltfSpace, normal: Vec3) -> Result<[i64; 3], GltfError> {
+    quantize(space.direction(normal).to_array(), 1_000_000.0)
 }
 
 fn quantized_tangent(space: GltfSpace, [x, y, z, w]: [f32; 4]) -> Result<[i64; 4], GltfError> {

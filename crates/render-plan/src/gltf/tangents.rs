@@ -1,6 +1,12 @@
 use glam::{DMat2, DVec2, DVec3, Vec3};
 
-use super::{GltfError, limits::Budget};
+use crate::SceneVertex;
+
+use super::{
+    GltfError, GltfSpace,
+    geometry::{quantize, quantized_normal},
+    limits::Budget,
+};
 
 // A fixed reference prevents chained small rotations from merging distinct seams.
 const FRAME_COS_THRESHOLD: f32 = 0.996_194_7; // cosine of five degrees
@@ -26,18 +32,15 @@ impl Frame {
         self.negative == other.negative
             && self.direction.dot(other.direction) >= FRAME_COS_THRESHOLD
     }
-
-    fn xyzw(&self) -> [f32; 4] {
-        self.direction
-            .extend(if self.negative { -1.0 } else { 1.0 })
-            .to_array()
-    }
 }
 
 struct Group {
     frame: Frame,
     sum: DVec3,
     next: Option<u32>,
+    /// Triangle index, in the input, that first contributed
+    /// this frame. Names the triangle when the quantized frame fails.
+    triangle: usize,
 }
 
 struct Groups {
@@ -52,6 +55,7 @@ impl Groups {
         source: u32,
         frame: Frame,
         area: f64,
+        triangle: usize,
         budget: &mut Budget,
     ) -> Result<u32, GltfError> {
         let weighted = frame.direction.as_dvec3() * area;
@@ -66,6 +70,7 @@ impl Groups {
                     frame,
                     sum: weighted,
                     next: None,
+                    triangle,
                 });
                 return Ok(current);
             };
@@ -93,13 +98,16 @@ impl Groups {
             frame,
             sum: weighted,
             next: None,
+            triangle,
         }));
         Ok(next)
     }
 }
 
 pub(super) struct Tangents {
-    pub frames: Vec<[f32; 4]>,
+    /// Frames already mapped into scene space, quantized and checked against
+    /// the shared scene predicate.
+    pub frames: Vec<[i64; 4]>,
     pub splits: Vec<usize>,
 }
 
@@ -118,15 +126,59 @@ fn reserve_split<T>(values: &mut Vec<T>, budget: &Budget) -> Result<(), GltfErro
     Ok(())
 }
 
+pub(super) enum Normals<'a> {
+    Raw(&'a [Vec3]),
+    Packed(&'a [SceneVertex]),
+}
+
+impl Normals<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Raw(v) => v.len(),
+            Self::Packed(v) => v.len(),
+        }
+    }
+
+    fn direction(&self, i: usize) -> Vec3 {
+        match self {
+            Self::Raw(v) => v[i],
+            Self::Packed(v) => {
+                (glam::I64Vec3::from_array(v[i].normal_micro).as_dvec3() / 1_000_000.0).as_vec3()
+            }
+        }
+    }
+
+    fn packed(&self, i: usize, space: GltfSpace) -> Result<[i64; 3], GltfError> {
+        match self {
+            Self::Raw(v) => quantized_normal(space, v[i]),
+            Self::Packed(v) => Ok(v[i].normal_micro),
+        }
+    }
+}
+
+pub(super) struct Inputs<'a> {
+    pub positions: &'a [Vec3],
+    pub normals: Normals<'a>,
+    pub uv: &'a [[f32; 2]],
+    pub linear: DMat2,
+    pub scope: super::FrameScope,
+    pub space: GltfSpace,
+}
+
 pub(super) fn generate(
-    positions: &[Vec3],
-    normals: &[Vec3],
-    uv: &[[f32; 2]],
+    inputs: Inputs<'_>,
     indices: &mut [u32],
-    linear: DMat2,
     vertices: &mut Budget,
     index_budget: &Budget,
 ) -> Result<Tangents, GltfError> {
+    let Inputs {
+        positions,
+        normals,
+        uv,
+        linear,
+        scope,
+        space,
+    } = inputs;
     let count = positions.len();
     if normals.len() != count || uv.len() != count || !linear.is_finite() {
         return Err(GltfError::invalid("invalid tangent inputs"));
@@ -140,10 +192,15 @@ pub(super) fn generate(
     if !remainder.is_empty() {
         return Err(GltfError::invalid("incomplete tangent triangle"));
     }
-    let mut order =
-        index_budget.collect(triangles.len(), triangles.iter_mut().map(|tri| (*tri, tri)))?;
-    order.sort_unstable_by_key(|&(key, _)| key);
-    for (key, tri) in order {
+    let mut order = index_budget.collect(
+        triangles.len(),
+        triangles
+            .iter_mut()
+            .enumerate()
+            .map(|(i, tri)| (*tri, i, tri)),
+    )?;
+    order.sort_unstable_by_key(|&(key, i, _)| (key, i));
+    for (key, triangle, tri) in order {
         let [a, b, c] = key.map(|i| i as usize);
         let point = |i| {
             positions
@@ -168,39 +225,77 @@ pub(super) fn generate(
         let (tangent, bitangent) = derivatives(edges, uv_edges);
         let area = edges[0].cross(edges[1]).length();
         for index in tri {
-            let normal = *normals.get(*index as usize).ok_or_else(invalid_index)?;
+            let normal = normals.direction(*index as usize);
             *index = groups.vertex(
                 *index,
                 Frame::at(normal, tangent, bitangent),
                 area,
+                triangle,
                 vertices,
             )?;
         }
     }
+    let total = groups.frames.len();
     let frames = vertices.try_collect(
-        groups.frames.len(),
+        total,
         groups.frames.into_iter().enumerate().map(|(i, group)| {
-            let frame = match group {
-                Some(g) => Frame {
-                    direction: g
-                        .sum
-                        .try_normalize()
-                        .map_or(g.frame.direction, DVec3::as_vec3),
-                    negative: g.frame.negative,
-                },
-                None => Frame::at(
-                    *normals.get(i).ok_or_else(invalid_index)?,
-                    DVec3::ZERO,
-                    DVec3::ZERO,
-                ),
+            let source = if i < count {
+                i
+            } else {
+                groups.splits[i - count]
             };
-            Ok(frame.xyzw())
+            let normal = normals.direction(source);
+            let (frame, triangle) = match group {
+                Some(g) => (
+                    Frame {
+                        direction: g
+                            .sum
+                            .try_normalize()
+                            .map_or(g.frame.direction, DVec3::as_vec3),
+                        negative: g.frame.negative,
+                    },
+                    Some(g.triangle),
+                ),
+                // A vertex no triangle reached has no directional derivative
+                // to keep; its frame comes from any orthonormal vector.
+                None => (Frame::at(normal, DVec3::ZERO, DVec3::ZERO), None),
+            };
+            validated(frame, normals.packed(source, space), triangle, scope, space)
         }),
     )?;
     Ok(Tangents {
         frames,
         splits: groups.splits,
     })
+}
+
+/// Maps a frame into scene space, quantizes it once and checks the result
+/// against the shared scene predicate.
+fn validated(
+    frame: Frame,
+    normal: Result<[i64; 3], GltfError>,
+    triangle: Option<usize>,
+    scope: super::FrameScope,
+    space: GltfSpace,
+) -> Result<[i64; 4], GltfError> {
+    let error = || GltfError::InvalidTangentFrame {
+        mesh: scope.mesh,
+        primitive: scope.primitive,
+        triangle,
+    };
+    let tangent = quantize(
+        space
+            .direction(frame.direction)
+            .extend(if frame.negative { -1.0 } else { 1.0 })
+            .to_array(),
+        1_000_000.0,
+    )
+    .map_err(|_| error())?;
+    let normal = normal.map_err(|_| error())?;
+    if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
+        return Err(error());
+    }
+    Ok(tangent)
 }
 
 fn derivatives([e1, e2]: [DVec3; 2], [d1, d2]: [DVec2; 2]) -> (DVec3, DVec3) {

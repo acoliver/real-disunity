@@ -4900,6 +4900,7 @@ dependencies = [
  "glam",
  "png",
  "pollster",
+ "serde_json",
  "worldrunner-asset-id",
  "worldrunner-camera",
  "worldrunner-catalog",

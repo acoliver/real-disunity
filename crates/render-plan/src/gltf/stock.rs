@@ -52,10 +52,16 @@ struct Prepared {
 
 impl Prepared {
     fn frame_loss(&self, primitive: &GltfPrimitive, raw: &GltfMaterial) -> Option<StockLoss> {
-        (primitive.authored_tangents
-            && raw.normal.is_some()
-            && matches!(self.frames, FramePlan::Regenerate))
-        .then_some(StockLoss::RegeneratedTangents)
+        if !matches!(self.frames, FramePlan::Regenerate) || raw.normal.is_none() {
+            return None;
+        }
+        if primitive.authored_tangents {
+            Some(StockLoss::RegeneratedTangents)
+        } else if !primitive.tangents_generated() {
+            Some(StockLoss::GeneratedTangents)
+        } else {
+            None
+        }
     }
 }
 
@@ -383,11 +389,11 @@ impl Conversion<'_> {
     ) -> Result<([i64; 2], Option<[i64; 4]>), StockConversionError> {
         let coord = self.uv(mapping, uv, slot)?;
         let frame = match frames {
-            FramePlan::Transform(tangent) if vertex.tangent_micro.is_some() => Some(
-                tangent
-                    .apply(vertex)
-                    .ok_or_else(|| self.error(slot, "invalid authored tangent frame"))?,
-            ),
+            FramePlan::Transform(tangent) if vertex.tangent_micro.is_some() => {
+                Some(tangent.apply(vertex).ok_or_else(|| {
+                    self.error(slot, "mirrored tangent is outside scene precision range")
+                })?)
+            }
             _ => vertex.tangent_micro,
         };
         Ok((coord, frame))
@@ -431,8 +437,7 @@ impl Conversion<'_> {
         {
             return Err(self.error(slot, "UV count differs from vertex count"));
         }
-        let frames = FramePlan::new(primitive, self.raw.normal.is_some(), mapping)
-            .map_err(|e| self.error(slot, &e))?;
+        let frames = FramePlan::new(primitive, material.normal().is_some(), mapping);
         Ok(Prepared {
             material,
             mapping: Some((slot, mapping)),

@@ -75,6 +75,7 @@ required-features = ["scene-viewer"]
 
 [dev-dependencies]
 png.workspace = true
+serde_json.workspace = true
 worldrunner-disunity-runtime = { path = "../disunity-runtime" }
 pollster.workspace = true
 

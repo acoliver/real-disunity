@@ -102,9 +102,10 @@ fn higher_normal_uv_set_and_reflected_mapping_survive_stock_conversion() {
         p.uv_set(2).unwrap()[1].map(f32::to_bits),
         [1.0, 0.0].map(f32::to_bits)
     );
-    let (mesh, _) = p
-        .into_stock(&parts.materials[0], parts.white_texture)
+    let (mesh, _, losses) = p
+        .into_stock_with_losses(&parts.materials[0], parts.white_texture)
         .unwrap();
+    assert_eq!(losses, [StockLoss::GeneratedTangents]);
     assert_eq!(mesh.lods()[0].vertices()[1].texcoord_micro, [-1_000_000, 0]);
     assert_eq!(
         mesh.lods()[0].vertices()[1].tangent_micro,
@@ -125,7 +126,7 @@ fn authored_negative_tangent_sign_survives_engine_rotation() {
     .unwrap();
     assert_eq!(asset.space(), GltfSpace::EngineScene);
     let parts = asset.into_parts();
-    assert_eq!(parts.nodes.len(), 2);
+    assert_eq!(parts.nodes().len(), 2);
     let vertices = parts.meshes[0].primitives[0].mesh.lods()[0].vertices();
     assert!(
         vertices
@@ -148,9 +149,10 @@ fn shared_uv_transform_is_baked_into_owned_stock_mesh() {
         primitive.mesh.lods()[0].vertices()[1].texcoord_micro,
         [1_000_000, 0]
     );
-    let (mesh, material) = primitive
-        .into_stock(&parts.materials[0], parts.white_texture)
+    let (mesh, material, losses) = primitive
+        .into_stock_with_losses(&parts.materials[0], parts.white_texture)
         .unwrap();
+    assert_eq!(losses, [StockLoss::GeneratedTangents]);
     assert_eq!(
         mesh.lods()[0].vertices()[1].texcoord_micro,
         [250_000, 3_500_000]
@@ -234,7 +236,7 @@ fn zero_effective_emission_does_not_bind_or_constrain_uvs() {
     }
 }
 
-fn with_tangents(bytes: &[u8], tangent: [f32; 4]) -> Vec<u8> {
+pub(super) fn with_tangents(bytes: &[u8], tangent: [f32; 4]) -> Vec<u8> {
     edit_glb(bytes, |doc, bin| {
         let offset = bin.len();
         bin.extend(tangent.repeat(4).into_iter().flat_map(f32::to_le_bytes));
@@ -259,6 +261,16 @@ fn stock_tangents(bytes: &[u8]) -> Vec<Option<[i64; 4]>> {
     mesh_frames(&mesh)
 }
 
+fn generated_frames(bytes: &[u8]) -> Vec<Option<[i64; 4]>> {
+    let asset = load_glb(bytes, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let (mesh, _, _) = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap();
+    mesh_frames(&mesh)
+}
+
 fn mesh_frames(mesh: &crate::SceneMesh) -> Vec<Option<[i64; 4]>> {
     mesh.lods()[0]
         .vertices()
@@ -272,7 +284,7 @@ fn authored_and_generated_stock_frames_match_under_rotated_mirrors() {
     let generated = textured(&json!({"normalTexture":{"index":0,"extensions":{
         "KHR_texture_transform":{"rotation":0.7,"scale":[-2.0,3.0]}}}}));
     let authored = with_tangents(&generated, [1., 0., 0., 1.]);
-    assert_regenerated_stock_frames(&authored, &generated);
+    assert_regenerated_stock_frames(&authored, &generated, [StockLoss::RegeneratedTangents]);
 }
 
 #[test]
@@ -284,8 +296,8 @@ fn compatible_tangent_corners_contribute_independently_of_triangle_order() {
         },
     );
     let swapped = edit_glb(&source, |_, bin| bin[144..156].rotate_left(6));
-    let frames = stock_tangents(&source);
-    assert_eq!(frames, stock_tangents(&swapped));
+    let frames = generated_frames(&source);
+    assert_eq!(frames, generated_frames(&swapped));
     let y = frames[0].unwrap()[1];
     assert!(y < 0 && y > frames[3].unwrap()[1]);
 }
@@ -382,16 +394,24 @@ fn tiny_uv_chart_retains_the_same_tangent_frame_as_a_unit_chart() {
         doc["materials"][0]["normalTexture"]["extensions"]["KHR_texture_transform"]["scale"] =
             json!([0, 0]);
     });
-    let tangents = |bytes: &[u8]| {
+    let frames = |bytes: &[u8]| -> Vec<Option<[i64; 4]>> {
         let asset = load_glb(bytes, GltfOptions::default()).unwrap();
-        asset.meshes()[0].primitives[0].mesh.lods()[0]
-            .vertices()
-            .iter()
-            .map(|v| v.tangent_micro)
-            .collect::<Vec<_>>()
+        let primitive = &asset.meshes()[0].primitives[0];
+        let vertices = primitive.mesh.lods()[0].vertices();
+        // Real files contain triangles whose UVs collapse to a point. The
+        // generated frame for them stays an orthonormal fallback and passes
+        // the shared quantized predicate like every other frame.
+        for vertex in vertices {
+            let tangent = vertex.tangent_micro.unwrap();
+            assert!(crate::SceneVertex::tangent_frame_is_valid(
+                vertex.normal_micro,
+                tangent,
+            ));
+        }
+        vertices.iter().map(|v| v.tangent_micro).collect()
     };
-    assert_eq!(tangents(&tiny), tangents(&unit));
-    assert_ne!(tangents(&zero), tangents(&unit));
+    assert_eq!(frames(&tiny), frames(&unit));
+    assert_ne!(frames(&zero), frames(&unit));
 }
 
 #[test]
@@ -409,14 +429,26 @@ fn stock_authored_tangents_regenerate_on_anisotropic_charts_and_uv_overrides() {
     });
     for generated in [anisotropic, override_set] {
         let authored = with_tangents(&generated, [0.6, 0.8, 0., -1.]);
-        assert_regenerated_stock_frames(&authored, &generated);
+        assert_regenerated_stock_frames(&authored, &generated, [StockLoss::RegeneratedTangents]);
     }
 }
 
-fn assert_regenerated_stock_frames(authored: &[u8], generated: &[u8]) {
+fn assert_regenerated_stock_frames(
+    authored: &[u8],
+    generated: &[u8],
+    expected_losses: [StockLoss; 1],
+) {
     let asset = load_glb(authored, GltfOptions::default()).unwrap();
     let (_, primitive, material) = asset.instances().next().unwrap();
-    let expected = stock_tangents(generated);
+    // The generated twin goes through the lossy path: its loader-generated
+    // basis is reported, not refused.
+    let generated_asset = load_glb(generated, GltfOptions::default()).unwrap();
+    let (_, generated_primitive, generated_material) = generated_asset.instances().next().unwrap();
+    let (mesh, _, _) = generated_primitive
+        .clone()
+        .into_stock_with_losses(generated_material, generated_asset.white_texture)
+        .unwrap();
+    let expected = mesh_frames(&mesh);
     assert_ne!(mesh_frames(&primitive.mesh), expected);
     assert_eq!(asset.validate_stock(primitive).unwrap_err().slot, "TANGENT");
     assert_eq!(asset.stock_primitive(0, 0).unwrap_err().slot, "TANGENT");
@@ -433,7 +465,7 @@ fn assert_regenerated_stock_frames(authored: &[u8], generated: &[u8]) {
         .into_stock_with_losses(material, asset.white_texture)
         .unwrap();
     assert_eq!(mesh_frames(&mesh), expected);
-    assert_eq!(losses, [StockLoss::RegeneratedTangents]);
+    assert_eq!(losses, expected_losses);
     let mut parts = asset.into_parts();
     assert_eq!(
         parts.take_stock_primitive(0, 0).unwrap_err().slot,
@@ -443,175 +475,113 @@ fn assert_regenerated_stock_frames(authored: &[u8], generated: &[u8]) {
 }
 
 #[test]
-fn uniform_scale_and_quarter_turn_transform_the_authored_basis() {
-    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+fn quarter_turn_regenerates_and_mirrored_diagonal_scale_keeps_authored_tangents() {
+    // Contract change: quarter turns no longer transform the authored basis
+    // through TangentTransform. They regenerate, which strict rejects and
+    // lossy reports, the same as any other rotation.
+    let quarter = textured(&json!({"normalTexture":{"index":0,"extensions":{
         "KHR_texture_transform":{"rotation":std::f32::consts::FRAC_PI_2,"scale":[2.0,2.0]}}}}));
+    let authored = with_tangents(&quarter, [0., 1., 0., 1.]);
+    assert_regenerated_stock_frames(&authored, &quarter, [StockLoss::RegeneratedTangents]);
+
+    let mirror = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"scale":[-2.0,3.0]}}}}));
+    let authored = with_tangents(&mirror, [0., 1., 0., 1.]);
+    // A diagonal scale with a negative U factor has an inverse that is still
+    // diagonal: the frame transforms instead of regenerating. The tangent
+    // flips with the mirrored U and W follows the negative determinant.
+    let asset = load_glb(&authored, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let (mesh, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        mesh_frames(&mesh),
+        [Some([0, -1_000_000, 0, -1_000_000]); 4]
+    );
+}
+
+#[test]
+fn non_uniform_diagonal_scale_keeps_authored_tangents() {
+    let diagonal = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"scale":[2.0,4.0]}}}}));
+    let authored = with_tangents(&diagonal, [0., 1., 0., 1.]);
+    assert_eq!(
+        stock_tangents(&authored),
+        [Some([0, 1_000_000, 0, 1_000_000]); 4]
+    );
+}
+
+#[test]
+fn offset_with_positive_uniform_scale_keeps_the_authored_basis() {
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"offset":[0.25,0.5],"scale":[2.0,2.0]}}}}));
     let authored = with_tangents(&source, [0., 1., 0., 1.]);
     assert_eq!(
         stock_tangents(&authored),
-        [Some([1_000_000, 0, 0, 1_000_000]); 4]
+        [Some([0, 1_000_000, 0, 1_000_000]); 4]
     );
+    let asset = load_glb(&authored, GltfOptions::default()).unwrap();
+    asset
+        .validate_stock(&asset.meshes()[0].primitives[0])
+        .unwrap();
 }
 
 #[test]
-fn strict_stock_refuses_each_visible_loss_and_lossy_names_its_slot() {
-    let binding = json!({"index":0});
-    for (material, sampler, white, expected) in [
-        (
-            json!({}),
-            json!({}),
-            false,
-            StockLoss::VertexColors { slot: "COLOR_0" },
-        ),
-        (
-            json!({"normalTexture":binding}),
-            json!({"wrapS":33071}),
-            true,
-            StockLoss::Sampler {
-                slot: "normalTexture",
-            },
-        ),
-        (
-            json!({"normalTexture":binding}),
-            json!({"minFilter":9986}),
-            true,
-            StockLoss::Sampler {
-                slot: "normalTexture",
-            },
-        ),
-        (
-            json!({"emissiveFactor":[0.5,0.5,0.5]}),
-            json!({}),
-            true,
-            StockLoss::UntexturedEmission {
-                slot: "emissiveFactor",
-            },
-        ),
-        (
-            json!({"emissiveFactor":[0.5,0.25,0.5],"emissiveTexture":binding}),
-            json!({}),
-            true,
-            StockLoss::ColoredEmission {
-                slot: "emissiveFactor",
-            },
-        ),
-    ] {
-        let bytes = edit_glb(&textured(&material), |doc, bin| {
-            doc["samplers"] = json!([sampler]);
-            doc["textures"][0]["sampler"] = json!(0);
-            if !white {
-                bin[128] = 128;
-            }
-        });
-        let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
-        let (_, p, mat) = asset.instances().next().unwrap();
-        assert_eq!(asset.validate_stock(p).unwrap_err().slot, expected.slot());
-        assert_eq!(
-            asset.stock_primitive(0, 0).unwrap_err().slot,
-            expected.slot()
-        );
-        assert_eq!(
-            p.clone()
-                .into_stock(mat, asset.white_texture)
-                .unwrap_err()
-                .slot,
-            expected.slot()
-        );
-        let (_, _, losses) = p
-            .clone()
-            .into_stock_with_losses(mat, asset.white_texture)
-            .unwrap();
-        let mut expected_losses = vec![expected];
-        if matches!(expected, StockLoss::ColoredEmission { .. }) {
-            expected_losses.push(StockLoss::TexturedEmission {
-                slot: "emissiveTexture",
-            });
-        }
-        assert_eq!(losses, expected_losses);
-        assert!(p.clone().into_stock_lossy(mat, asset.white_texture).is_ok());
+fn colour_only_material_with_zero_uv_scale_converts_without_touching_tangents() {
+    let source = textured(&json!({"pbrMetallicRoughness":{"baseColorTexture":{
+        "index":0,"extensions":{"KHR_texture_transform":{"scale":[0.0,0.0]}}}}}));
+    let authored = with_tangents(&source, [1., 0., 0., 1.]);
+    let asset = load_glb(&authored, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let (mesh, stock) = asset.stock_primitive(0, 0).unwrap();
+    assert!(stock.normal().is_none());
+    assert_eq!(mesh_frames(&mesh), mesh_frames(&primitive.mesh));
+    let (mesh, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(material, asset.white_texture)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(mesh_frames(&mesh), mesh_frames(&primitive.mesh));
+}
+
+#[test]
+fn generated_tangents_are_rejected_in_strict_and_reported_in_lossy() {
+    // The `textured` fixture has no authored TANGENT, so loading it generates
+    // an area-weighted basis. Strict refuses a generated frame (item 2), and
+    // lossy reports GeneratedTangents after the material losses.
+    let source = textured(&json!({"normalTexture":{"index":0}}));
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    assert!(!primitive.authored_tangents);
+    assert!(primitive.tangents_generated());
+    assert_eq!(asset.validate_stock(primitive).unwrap_err().slot, "TANGENT");
+    let mat = asset.material(primitive.material).unwrap();
+    let (_, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(mat, asset.white_texture)
+        .unwrap();
+    assert_eq!(losses, [StockLoss::GeneratedTangents]);
+}
+
+#[test]
+fn generated_frames_from_collapsed_uvs_pass_the_shared_predicate() {
+    // Zero UV scale collapses every triangle's UV derivative; the fallback
+    // frame stays valid and generated-tangent reporting still applies.
+    let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
+        "KHR_texture_transform":{"scale":[0.0,0.0]}}}}));
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let primitive = &asset.meshes()[0].primitives[0];
+    for vertex in primitive.mesh.lods()[0].vertices() {
+        let tangent = vertex.tangent_micro.unwrap();
+        assert!(crate::SceneVertex::tangent_frame_is_valid(
+            vertex.normal_micro,
+            tangent
+        ));
     }
-}
-
-#[test]
-fn consumes_primitive_with_its_own_default_or_explicit_material() {
-    let bytes = edit_glb(
-        &textured(&json!({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})),
-        |doc, bin| {
-            bin[128..144].fill(255);
-            let mut default = doc["meshes"][0]["primitives"][0].clone();
-            default.as_object_mut().unwrap().remove("material");
-            doc["meshes"][0]["primitives"]
-                .as_array_mut()
-                .unwrap()
-                .push(default);
-        },
-    );
-    let mut parts = load_glb(&bytes, GltfOptions::default())
-        .unwrap()
-        .into_parts();
-    let base = parts.materials[0].base_color.unwrap().texture;
-    assert_ne!(Some(base), parts.white_texture);
-    assert_eq!(
-        parts.take_stock_primitive(0, 1).unwrap().1.albedo(),
-        parts.white_texture.unwrap()
-    );
-    assert_eq!(parts.take_stock_primitive(0, 0).unwrap().1.albedo(), base);
-    assert!(parts.take_stock_primitive(0, 0).is_err());
-}
-
-#[test]
-fn duplicate_required_extensions_are_invalid() {
-    let bytes = edit_glb(&triangle_glb(), |doc, _| {
-        doc["extensionsUsed"] = json!(["KHR_texture_transform"]);
-        doc["extensionsRequired"] = json!(["KHR_texture_transform", "KHR_texture_transform"]);
-    });
-    assert!(
-        matches!(load_glb(&bytes, GltfOptions::default()), Err(GltfError::Invalid(message)) if message.contains("duplicate"))
-    );
-}
-
-#[test]
-fn active_emissive_texture_is_always_reported_as_a_stock_loss() {
-    for (factor, texel, base) in [
-        ([0.5, 0.5, 0.5], [255, 255, 255, 255], [1.0; 4]),
-        ([1.0; 3], [255, 0, 0, 255], [1.0; 4]),
-        ([1.0; 3], [255, 255, 255, 255], [0.5, 0.25, 1.0, 1.0]),
-    ] {
-        let material = json!({"emissiveFactor":factor,"emissiveTexture":{"index":0},
-            "pbrMetallicRoughness":{"baseColorFactor":base}});
-        let png = super::png_chunks::rgba(texel);
-        let bytes = quad(
-            5123,
-            json!({"images":[{"mimeType":"image/png","bufferView":6}],
-            "textures":[{"source":0}],"materials":[material]}),
-            &png,
-        );
-        let bytes = edit_glb(&bytes, |_, bin| bin[128..144].fill(255));
-        let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
-        let (_, p, raw) = asset.instances().next().unwrap();
-        assert_eq!(asset.validate_stock(p).unwrap_err().slot, "emissiveTexture");
-        assert_eq!(
-            asset.stock_primitive(0, 0).unwrap_err().slot,
-            "emissiveTexture"
-        );
-        assert_eq!(
-            p.clone()
-                .into_stock(raw, asset.white_texture)
-                .unwrap_err()
-                .slot,
-            "emissiveTexture"
-        );
-        let (_, _, losses) = p
-            .clone()
-            .into_stock_with_losses(raw, asset.white_texture)
-            .unwrap();
-        assert_eq!(
-            losses,
-            [StockLoss::TexturedEmission {
-                slot: "emissiveTexture"
-            }]
-        );
-    }
+    assert!(primitive.tangents_generated());
 }
 
 #[test]
@@ -622,6 +592,23 @@ fn authored_frame_validation_uses_quantized_vertex_directions() {
     });
     for (bytes, vertex, reason) in [
         (bad_normal, 1, "NORMAL"),
+        (
+            edit_glb(&base, |_, bin| {
+                bin[68..72].copy_from_slice(&f32::NAN.to_le_bytes())
+            }),
+            1,
+            "NORMAL",
+        ),
+        (
+            with_tangents(&base, [f32::INFINITY, 0.0, 0.0, 1.0]),
+            0,
+            "TANGENT",
+        ),
+        (
+            with_tangents(&base, [1.0, 0.0, 0.0, 0.999_999_9]),
+            0,
+            "TANGENT",
+        ),
         (with_tangents(&base, [0.0, 0.0, 0.0, 1.0]), 0, "TANGENT"),
         (
             with_tangents(&base, [0.000_000_4, 0.0, 1.0, 1.0]),

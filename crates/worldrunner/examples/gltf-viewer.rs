@@ -128,9 +128,9 @@ impl Placement {
 
 fn scene_placements(parts: &GltfAssetParts) -> Vec<(usize, Mat4)> {
     let mesh_at = |index: usize| {
-        parts.nodes[index]
+        parts.nodes()[index]
             .mesh
-            .map(|mesh| (mesh, parts.worlds[index]))
+            .map(|mesh| (mesh, parts.worlds()[index]))
     };
     match parts
         .default_scene()
@@ -141,7 +141,7 @@ fn scene_placements(parts: &GltfAssetParts) -> Vec<(usize, Mat4)> {
             .expect("validated scene")
             .filter_map(mesh_at)
             .collect(),
-        None => (0..parts.nodes.len()).filter_map(mesh_at).collect(),
+        None => (0..parts.nodes().len()).filter_map(mesh_at).collect(),
     }
 }
 
@@ -293,13 +293,15 @@ fn write_png(path: &Path, image: &RgbaImage) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
     use worldrunner::glam::DQuat;
 
     #[test]
     fn viewer_places_and_frames_only_default_scene_descendants() {
+        // The viewer loads in engine scene space, so the test does too.
         let asset = worldrunner::gltf::load_glb(
             include_bytes!("gltf-viewer/default-scene.glb"),
-            GltfOptions::default(),
+            engine_options(),
         )
         .unwrap();
         assert_eq!(asset.instances().count(), 3);
@@ -308,12 +310,76 @@ mod tests {
         assert_eq!(parts.scenes().len(), 2);
         let selected = scene_placements(&parts);
         assert_eq!(selected.len(), 1);
+        // Authored translation [2, 0, 0] becomes 2000 engine-scene millimetres
+        // along +X; the node world matrix already carries that translation.
         assert_eq!(
             selected[0].1.w_axis.truncate(),
-            worldrunner::glam::Vec3::X * 2.0
+            worldrunner::glam::Vec3::X * 2000.0
         );
         let (scene, _) = prepare(parts).unwrap();
         assert_eq!(scene.geometry().objects().len(), 1);
+        let object = &scene.geometry().objects()[0];
+        assert_eq!(object.transform().position_millimeters, [2_000, 0, 0]);
+        assert_eq!(
+            object.transform().basis_millionths,
+            [[1_000_000, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]]
+        );
+    }
+
+    #[test]
+    fn viewer_falls_back_to_first_scene_then_to_every_node() {
+        // No `scene` key: the first scene's descendants are placed.
+        let bytes = edit_scene_fixture(false);
+        let asset = worldrunner::gltf::load_glb(&bytes, engine_options()).unwrap();
+        let parts = asset.into_parts();
+        assert_eq!(parts.default_scene(), None);
+        assert_eq!(translations(&parts), [4_000.0]);
+
+        // No scenes at all: every mesh node is placed (nodes 1, 2 and 3).
+        let bytes = edit_scene_fixture(true);
+        let asset = worldrunner::gltf::load_glb(&bytes, engine_options()).unwrap();
+        let parts = asset.into_parts();
+        assert!(parts.scenes().is_empty());
+        assert_eq!(translations(&parts), [4_000.0, 2_000.0, 8_000.0]);
+    }
+
+    fn engine_options() -> GltfOptions {
+        GltfOptions {
+            space: GltfSpace::EngineScene,
+            ..GltfOptions::default()
+        }
+    }
+
+    fn translations(parts: &GltfAssetParts) -> Vec<f32> {
+        scene_placements(parts)
+            .into_iter()
+            .map(|(_, world)| world.w_axis.x)
+            .collect()
+    }
+
+    fn edit_scene_fixture(remove_scenes: bool) -> Vec<u8> {
+        let bytes = include_bytes!("gltf-viewer/default-scene.glb");
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let mut doc: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        let doc = doc.as_object_mut().unwrap();
+        doc.remove("scene");
+        if remove_scenes {
+            doc.remove("scenes");
+        }
+        let mut json = serde_json::to_vec(&doc).unwrap();
+        let chunks = &bytes[20 + json_len..];
+        let json_len = (json.len() + 3) & !3;
+        json.resize(json_len, b' ');
+        let total = 12 + 8 + json_len + chunks.len();
+        let mut glb = Vec::with_capacity(total);
+        glb.extend_from_slice(&0x4654_6c67_u32.to_le_bytes());
+        glb.extend_from_slice(&2_u32.to_le_bytes());
+        glb.extend_from_slice(&(total as u32).to_le_bytes());
+        glb.extend_from_slice(&(json_len as u32).to_le_bytes());
+        glb.extend_from_slice(&0x4e4f_534a_u32.to_le_bytes());
+        glb.extend_from_slice(&json);
+        glb.extend_from_slice(chunks);
+        glb
     }
 
     #[test]

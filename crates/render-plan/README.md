@@ -264,7 +264,7 @@ rejects GPU dependencies anywhere in this crate's transitive closure.
 
 The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
-The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables and the authored default scene index to the caller.
+The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables the authored default scene index and required extension list to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The JSON preflight counts each value, array entry and object member, including ignored extras and extensions. It rejects reserved `serde_json` object keys after unescaping.
 JSON limits above 64 MiB or 500,000 items return `GltfError::Limit` before parsing. The default byte limit is 32 MiB.
@@ -280,25 +280,33 @@ Authored material factors must be finite as `f32` and in range for their fields,
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
 - `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.
   Both spaces store the packed `SceneMesh` positions in whole millimetres in the selected axis basis.
+  `collapsed_after_rounding()` and `reversed_after_rounding()` count triangles that were non-degenerate before rounding. The counts do not drop triangles or reject a load.
   A node can specify a matrix or TRS fields. The authored rotation quaternion must have length one within an absolute tolerance of `1e-4`.
   Transforms are affine; input last-row roundoff within `1e-6` is snapped to `(0, 0, 0, 1)`.
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
-  Authored normals and tangents must form usable directions after quantization. A zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
+  Authored normals and tangents must form usable directions after quantization. A non-finite frame lane, invalid tangent sign, zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   If a primitive omits `NORMAL`, flat normal generation rejects zero-area faces with the mesh, primitive and triangle indices.
-  Generated tangents average compatible corners by geometric triangle area and keep separate frames at handedness and tangent-direction seams.
-  For a normal-mapped primitive, strict stock conversion rejects non-quarter-turn rotations, non-uniform scale and UV set changes that would replace authored tangents. Lossy conversion regenerates the frames and reports `StockLoss::RegeneratedTangents`.
-  Quarter turns and uniform scales or reflections keep the authored frame with the corresponding axis and handedness adjustment.
+  Generated tangents use an area-weighted per-vertex basis with a five-degree split and a separate frame for each handedness. This basis differs from MikkTSpace.
+  Collapsed UVs use an orthonormal fallback. Generated and regenerated frames must pass the scene frame check after quantization.
+  `tangents_generated()` reports the loader's choice. Strict conversion rejects a generated basis for a normal map; lossy conversion reports `StockLoss::GeneratedTangents`.
+  With a normal map, any UV rotation (including quarter turns) or UV-set change replaces authored tangents. Strict conversion rejects that change; lossy conversion reports `StockLoss::RegeneratedTangents`.
+  Offsets and nonzero diagonal scales preserve authored frames. Negative U flips the tangent; a negative determinant flips handedness.
+  Without a normal texture, stock conversion leaves tangents untouched.
 - `stock_primitive(mesh_index, primitive_index)` resolves the material and white fallback inside the asset and returns a copied stock mesh and an owned material.
   The material's texture handles still index the asset's texture table. When combining different assets, rebase those handles to the combined table.
   To move the mesh, use `into_parts` and `parts.take_stock_primitive(mesh_index, primitive_index)`.
   `GltfPrimitive::into_stock` uses a caller-supplied material override.
 - `required_extensions()` returns the file's required extension list. Strict stock conversion and `validate_stock` reject any active material extension whose shading stock cannot represent, including optional extensions. A supported extension with no shading effect does not count as a loss. Unrecognized material extension names are reported conservatively because stock cannot determine their effects.
   Strict conversion also rejects non-white vertex colours, mismatched active samplers, nonzero emission without a texture, non-grey emission, any active emissive texture, and intermediate occlusion strength.
+  When the renderer enables specular occlusion, stock ambient occlusion also attenuates direct light, which glTF does not specify.
   An occlusion strength of zero omits the binding. A strength of one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
   `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`.
-  Strict conversion rejects normal scales outside `0..=4` and mask cutoffs above one. Lossy conversion clamps the scale and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
+  Strict conversion also rejects double-sided materials with an active normal map because stock uses the wrong back-face frame, normal scales outside `0..=4`, mask cutoffs above one, and positive cutoffs that round to zero micro-units. Lossy conversion clamps the scale and makes masks with cutoffs above one fully transparent, reporting each adjustment separately. A positive cutoff that rounds to zero keeps every fragment and reports `StockLoss::CutoffRoundsToZero`.
   Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
   `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
+  Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
   Both conversions still reject incompatible core features, including blend and incompatible UV mappings across active stock slots.
-- `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.
+- `nodes()` and `worlds()` return read-only slices after `into_parts`. `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.
+
+`gltf-check <directory>` reports load and stock conversion results and exits nonzero on load failure, including when no GLBs are found. Add `--require-strict` to also fail if any primitive fails strict conversion.

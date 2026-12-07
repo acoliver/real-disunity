@@ -71,3 +71,34 @@ fn node_rotation_quaternion_requires_unit_length_with_roundoff_tolerance() {
     });
     load_glb(&source, GltfOptions::default()).unwrap();
 }
+
+#[test]
+fn millimetre_rounding_reports_collapsed_and_reversed_triangles_without_dropping_them() {
+    for (points, counts) in [
+        ([[0.0_f32, 0.0], [0.4, 0.0], [0.0, 0.4]], (1, 0)),
+        ([[0.4, 0.4], [0.6, 1.4], [1.4, 2.6]], (0, 1)),
+        ([[0.0, 0.0], [0.8, 0.0], [0.0, 0.8]], (0, 0)),
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |_, bin| {
+            for (point, vertex) in points.into_iter().zip(bin.chunks_exact_mut(12)) {
+                for (lane, value) in vertex.chunks_exact_mut(4).zip(point) {
+                    lane.copy_from_slice(&(value / 1000.0).to_le_bytes());
+                }
+            }
+        });
+        let asset = load_glb(
+            &bytes,
+            GltfOptions {
+                space: GltfSpace::EngineScene,
+                ..GltfOptions::default()
+            },
+        )
+        .unwrap();
+        let p = &asset.meshes()[0].primitives[0];
+        assert_eq!(
+            (p.collapsed_after_rounding(), p.reversed_after_rounding()),
+            counts
+        );
+        assert_eq!(p.mesh.lods()[0].indices(), [0, 1, 2]);
+    }
+}

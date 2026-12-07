@@ -9,6 +9,7 @@ mod material_factors;
 mod node_and_geometry;
 mod png_chunks;
 mod stock_and_tangents;
+mod stock_losses;
 mod stock_material_contracts;
 
 fn triangle_glb() -> Vec<u8> {
@@ -280,6 +281,7 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
             StockLoss::TexturedEmission {
                 slot: "emissiveTexture"
             },
+            StockLoss::GeneratedTangents,
         ]
     );
     let blend = primitive

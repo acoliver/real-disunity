@@ -1,4 +1,4 @@
-use std::{ops::Range, panic::catch_unwind};
+use std::ops::Range;
 
 use super::{hardening::textured_quad, *};
 
@@ -212,7 +212,10 @@ fn png_chunk_mutations_do_not_panic() {
     const TRIALS: usize = 2_000;
     let mut rgba_chunks = chunks(&rgba([127, 13, 255, 255]));
     rgba_chunks.insert(1, (*b"PLTE", vec![0; 6]));
-    for source in [indexed(0), assemble(&rgba_chunks)] {
+    for (fixture, source) in [
+        ("indexed PNG", indexed(0)),
+        ("RGBA PNG with palette", assemble(&rgba_chunks)),
+    ] {
         load(&source).unwrap();
         let ranges = png_ranges(&source);
         let mut rng = 0x368e_8a3f_u32;
@@ -244,9 +247,9 @@ fn png_chunk_mutations_do_not_panic() {
                     bad = assemble(&parts);
                 }
             }
-            assert!(
-                catch_unwind(|| load(&bad)).is_ok(),
-                "trial {trial}, chunk {range:?}"
+            assert_mutation_does_not_panic(
+                || load(&bad),
+                format_args!("{fixture}, trial {trial}, seed {rng:#010x}, chunk {range:?}"),
             );
         }
     }

@@ -80,20 +80,32 @@ pub(super) fn textured_quad(mime: &str, image: &[u8]) -> Vec<u8> {
 const MUTATIONS: usize = 2_000;
 const JPEG: &[u8] = include_bytes!("../test-gray.jpg");
 
-fn fixtures() -> [(Vec<u8>, usize); 5] {
+fn fixtures() -> [(&'static str, Vec<u8>, usize); 5] {
     let png = png_fixture();
     let color = include_bytes!("../test-color.jpg");
     let progressive = include_bytes!("../test-progressive.jpg");
     [
-        (triangle_glb(), 0),
-        (textured_quad("image/png", &png), png.len()),
-        (textured_quad("image/jpeg", JPEG), JPEG.len()),
-        (textured_quad("image/jpeg", color), color.len()),
-        (textured_quad("image/jpeg", progressive), progressive.len()),
+        ("triangle", triangle_glb(), 0),
+        ("RGBA PNG", textured_quad("image/png", &png), png.len()),
+        (
+            "grayscale JPEG",
+            textured_quad("image/jpeg", JPEG),
+            JPEG.len(),
+        ),
+        (
+            "color JPEG",
+            textured_quad("image/jpeg", color),
+            color.len(),
+        ),
+        (
+            "progressive JPEG",
+            textured_quad("image/jpeg", progressive),
+            progressive.len(),
+        ),
     ]
 }
 
-fn mutate(source: &[u8], range: std::ops::Range<usize>, truncate: bool) {
+fn mutate(fixture: &str, source: &[u8], range: std::ops::Range<usize>, truncate: bool) {
     assert!(load_glb(source, GltfOptions::default()).is_ok());
     let mut state = 0x45f1_57cc_u32;
     for i in 0..MUTATIONS {
@@ -105,9 +117,9 @@ fn mutate(source: &[u8], range: std::ops::Range<usize>, truncate: bool) {
         } else {
             bytes[index] ^= 1 << (state & 7);
         }
-        assert!(
-            std::panic::catch_unwind(|| load_glb(&bytes, GltfOptions::default())).is_ok(),
-            "mutation {i} at byte {index} panicked"
+        assert_mutation_does_not_panic(
+            || load_glb(&bytes, GltfOptions::default()),
+            format_args!("{fixture}, trial {i}, seed {state:#010x}, byte {index}"),
         );
     }
 }
@@ -131,28 +143,28 @@ fn json_end(source: &[u8]) -> usize {
 
 #[test]
 fn whole_glb_mutations_do_not_panic() {
-    for (source, _) in fixtures() {
-        mutate(&source, 0..source.len(), true);
+    for (fixture, source, _) in fixtures() {
+        mutate(fixture, &source, 0..source.len(), true);
     }
 }
 
 #[test]
 fn json_chunk_mutations_do_not_panic() {
-    for (source, _) in fixtures() {
-        mutate(&source, 20..json_end(&source), false);
+    for (fixture, source, _) in fixtures() {
+        mutate(fixture, &source, 20..json_end(&source), false);
     }
 }
 
 #[test]
 fn embedded_image_mutations_do_not_panic() {
-    for (source, len) in fixtures().into_iter().skip(1) {
+    for (fixture, source, len) in fixtures().into_iter().skip(1) {
         let json_end = json_end(&source);
         let doc: Value = serde_json::from_slice(&source[20..json_end]).unwrap();
         let view = usize::try_from(doc["images"][0]["bufferView"].as_u64().unwrap()).unwrap();
         let offset =
             usize::try_from(doc["bufferViews"][view]["byteOffset"].as_u64().unwrap()).unwrap();
         let start = json_end + 8 + offset;
-        mutate(&source, start..start + len, false);
+        mutate(fixture, &source, start..start + len, false);
     }
 }
 

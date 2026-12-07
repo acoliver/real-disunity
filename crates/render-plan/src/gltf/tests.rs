@@ -13,6 +13,18 @@ mod stock_and_tangents;
 mod stock_losses;
 mod stock_material_contracts;
 
+fn assert_mutation_does_not_panic(
+    load: impl FnOnce() -> Result<GltfAsset, GltfError> + std::panic::UnwindSafe,
+    trial: std::fmt::Arguments<'_>,
+) {
+    let outcome = std::panic::catch_unwind(load);
+    assert!(outcome.is_ok(), "loader panicked: {trial}");
+    assert!(
+        !matches!(outcome, Ok(Err(GltfError::JpegDecoderPanic { .. }))),
+        "JPEG decoder panic was contained: {trial}"
+    );
+}
+
 fn triangle_glb() -> Vec<u8> {
     let positions: [f32; 9] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let binary: Vec<u8> = positions.into_iter().flat_map(f32::to_le_bytes).collect();

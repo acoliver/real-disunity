@@ -441,10 +441,9 @@ impl ImageInput<'_> {
         let size = charge_texture(budget, width, height)?;
         let mut decoder = jpeg_decoder::Decoder::new(self.bytes);
         decoder.set_max_decoding_buffer_size(length);
-        // The dependency still has assertions on malformed scan and colour data.
         let pixels =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || decoder.decode()))
-                .map_err(|_| self.error("JPEG decoder rejected malformed data"))?
+                .map_err(|_| GltfError::JpegDecoderPanic { index: self.index })?
                 .map_err(|e| self.error(&e))?;
         if pixels.len() != length {
             return Err(self.error("JPEG output byte count does not match its frame header"));

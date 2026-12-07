@@ -90,6 +90,8 @@ pub enum GltfError {
     Scene(#[from] SceneValidationError),
     #[error("could not decode glTF image {index}: {reason}")]
     Image { index: usize, reason: String },
+    #[error("JPEG decoder panicked while decoding glTF image {index}")]
+    JpegDecoderPanic { index: usize },
     #[error("could not read glTF file: {0}")]
     Io(#[from] std::io::Error),
 }

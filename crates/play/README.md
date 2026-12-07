@@ -68,9 +68,10 @@ These are the causes of the materials that load with the fallback `Hidden/Intern
 Builds go to `target/play/player`, and game assemblies that give native code delegates for `[MonoPInvokeCallback]` static methods are rewritten into `target/play/player/callback-cache` so those delegates stay callable (see `docs/csharp-games.md`).
 
 Player resource catalogs and their sidecars are reused from complete generations under `target/play/player/resource-cache`.
-The generation key uses the exact script layout bytes, the resource importer revision, and the input paths, sizes and modification times, including external and stream files.
-A `[startup] resource_cache hit` skips resource planning; a missing or incomplete generation reports `miss` and is rebuilt.
-Delete the cache directory to reclaim disk space or after replacing input bytes while preserving their sizes and timestamps.
+The generation key uses the exact script layout bytes, the resource importer revision, the running executable's path, size and modification time, and the input paths, sizes and modification times, including external and stream files.
+A `[startup] resource_cache hit` skips resource planning when all key fields match and the generation is complete; a missing, incomplete or changed-key generation reports `miss` and is rebuilt.
+After an atomic publish, the cache retains only the new generation and its publish lock, removing older generations and staging entries.
+Delete `target/play/player/resource-cache` manually to reclaim disk space or after replacing input bytes while preserving their sizes and timestamps.
 
 A player that imports a native library it does not ship for this platform, such as Old World's Wwise `AkSoundEngine`, loads its own `Plugins` file when there is one and otherwise the engine's substitute from the engine library's directory (the silent Wwise library, which `--player` builds there).
 See "Player native plugins" in `docs/unity-projects.md`.

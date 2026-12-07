@@ -11,7 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::PlayError;
-pub(super) use identity::Input;
+pub(super) use identity::{BuildIdentity, Input};
 use identity::{FileStamp, inventory};
 
 pub(super) const CATALOG: &str = "resources.json";
@@ -66,7 +66,7 @@ pub(super) fn reuse(
     remove(&stage)
         .and_then(|()| fs::create_dir(&stage))
         .map_err(io_error(&stage))?;
-    let result = build(&stage, &generation, &key, input, plan);
+    let result = build(cache, &stage, &generation, &key, input, plan);
     if result.is_err() {
         let _ = remove(&stage);
     }
@@ -90,6 +90,7 @@ fn load_generation(directory: &Path, key: &str) -> Option<Catalog> {
 }
 
 fn build(
+    cache: &Path,
     stage: &Path,
     generation: &Path,
     key: &str,
@@ -112,6 +113,7 @@ fn build(
     remove(generation)
         .and_then(|()| fs::rename(stage, generation))
         .map_err(io_error(generation))?;
+    cleanup_generations(cache, generation).map_err(io_error(cache))?;
     Ok(Catalog {
         path: generation.join(CATALOG),
         summary: manifest.summary,
@@ -145,6 +147,41 @@ fn remove(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+fn cleanup_generations(cache: &Path, current: &Path) -> io::Result<()> {
+    let root = cache.canonicalize()?;
+    let name = current
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "generation has no name"))?;
+    let current_parent = current
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "generation has no parent"))?;
+    if current_parent.canonicalize()? != root || root.join(name) == root {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "generation is not a direct cache child",
+        ));
+    }
+    let keep = root.join(name);
+    for entry in fs::read_dir(&root)? {
+        let path = entry?.path();
+        if path == keep
+            || path
+                .file_name()
+                .is_some_and(|entry| entry == ".publish.lock")
+        {
+            continue;
+        }
+        if path.parent() != Some(root.as_path()) || path == root {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "cache entry is not a direct child",
+            ));
+        }
+        remove(&path)?;
+    }
+    Ok(())
 }
 
 fn io_error(path: &Path) -> impl FnOnce(io::Error) -> PlayError {

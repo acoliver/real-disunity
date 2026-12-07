@@ -148,7 +148,7 @@ fn resource_catalog(
     output: &Path,
     writes: &mut Duration,
 ) -> Result<resource_cache::Catalog, PlayError> {
-    use resource_cache::{CATALOG, IMPORTER_REVISION, Input, Summary};
+    use resource_cache::{BuildIdentity, CATALOG, IMPORTER_REVISION, Input, Summary};
 
     let io = PlanIo::default();
     let mut elapsed = Duration::ZERO;
@@ -156,6 +156,7 @@ fn resource_catalog(
         data,
         layout: layout_json.as_bytes(),
         revision: IMPORTER_REVISION,
+        build: BuildIdentity::current().map_err(|error| PlayError::Io(output.to_owned(), error))?,
     };
     let catalog = resource_cache::reuse(&output.join("resource-cache"), &input, |directory| {
         let started = Instant::now();

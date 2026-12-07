@@ -12,6 +12,32 @@ pub(in crate::player) struct Input<'a> {
     pub(in crate::player) data: &'a Path,
     pub(in crate::player) layout: &'a [u8],
     pub(in crate::player) revision: u32,
+    pub(in crate::player) build: BuildIdentity,
+}
+
+#[derive(Hash)]
+pub(in crate::player) struct BuildIdentity {
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+impl BuildIdentity {
+    pub(in crate::player) fn current() -> io::Result<Self> {
+        let path = std::env::current_exe()?;
+        let stamp = FileStamp::of(&fs::metadata(&path)?)?;
+        Ok(Self { path, stamp })
+    }
+
+    #[cfg(test)]
+    pub(super) fn test(path: &str, bytes: u64) -> Self {
+        Self {
+            path: PathBuf::from(path),
+            stamp: FileStamp {
+                bytes,
+                modified: SystemTime::UNIX_EPOCH,
+            },
+        }
+    }
 }
 
 impl Input<'_> {
@@ -19,6 +45,7 @@ impl Input<'_> {
         let mut state = DefaultHasher::new();
         (
             self.revision,
+            &self.build,
             self.layout,
             self.data,
             std::path::absolute(self.data)?,

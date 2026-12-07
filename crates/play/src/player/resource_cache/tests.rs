@@ -1,5 +1,6 @@
 use std::{cell::Cell, fs, io, path::Path, time::SystemTime};
 
+use super::identity::BuildIdentity;
 use super::{Catalog, Input, Summary, reuse};
 use crate::PlayError;
 
@@ -36,6 +37,7 @@ impl Fixture {
                 data: &self.temp.path().join("Data"),
                 layout,
                 revision,
+                build: BuildIdentity::test("play", 1),
             },
             |stage| {
                 self.calls.set(self.calls.get() + 1);
@@ -148,6 +150,7 @@ fn failed_plans_do_not_publish_a_generation() {
             data: &data,
             layout: b"{}",
             revision: 1,
+            build: BuildIdentity::test("play", 1),
         },
         |stage: &Path| {
             fs::write(stage.join("resources.json"), b"partial").unwrap();
@@ -166,4 +169,52 @@ fn failed_plans_do_not_publish_a_generation() {
             .is_dir())
     );
     assert!(!fixture.get(b"{}", 1).hit);
+}
+
+#[test]
+fn build_identity_hits_same_build_and_rebuilds_for_a_changed_build() {
+    let fixture = Fixture::new();
+    let first = fixture.get(b"{}", 1);
+    assert!(fixture.get(b"{}", 1).hit);
+    let changed = reuse(
+        &fixture.cache(),
+        &Input {
+            data: &fixture.temp.path().join("Data"),
+            layout: b"{}",
+            revision: 1,
+            build: BuildIdentity::test("play", 2),
+        },
+        |stage| {
+            fixture.calls.set(fixture.calls.get() + 1);
+            fs::create_dir_all(stage.join("resources")).unwrap();
+            fs::write(stage.join("resources/0.json"), b"sidecar").unwrap();
+            fs::write(stage.join("resources.json"), b"catalog").unwrap();
+            Ok(Summary {
+                entries: 0,
+                assets: 0,
+                differences: Vec::new(),
+            })
+        },
+    )
+    .unwrap();
+    assert!(!changed.hit, "changed build identity reused a plan");
+    assert_ne!(first.path, changed.path);
+    assert_eq!(fixture.calls.get(), 2);
+}
+
+#[test]
+fn publishing_generation_removes_prior_children_without_following_symlinks() {
+    let fixture = Fixture::new();
+    let outside = fixture.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), b"safe").unwrap();
+    let first = fixture.get(b"{}", 1);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, fixture.cache().join("external-link")).unwrap();
+    let second = fixture.get(b"{}\n", 1);
+    assert!(!first.path.parent().unwrap().exists(), "key A was retained");
+    assert!(second.path.exists(), "key B is missing");
+    assert!(outside.join("keep").exists(), "cleanup followed a symlink");
+    #[cfg(unix)]
+    assert!(!fixture.cache().join("external-link").exists());
 }

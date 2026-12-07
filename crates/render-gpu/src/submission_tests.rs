@@ -170,6 +170,7 @@ fn production_submission_sites_are_confined_to_authority() {
                 if name.contains("test")
                     || name.contains("regression")
                     || name == "submission.rs"
+                    || name == "lane.rs"
                     || name == "concurrency.rs"
                     || matches!(
                         name,

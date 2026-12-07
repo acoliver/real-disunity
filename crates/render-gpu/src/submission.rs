@@ -84,6 +84,8 @@ pub struct Publications {
     authority: SubmissionAuthority,
     /// Identifies the recording frame's staging; nonzero.
     transaction: u64,
+    /// The transaction's submission once it has been pushed to the lane.
+    queued: Rc<RefCell<Option<Submitted>>>,
 }
 impl std::fmt::Debug for Publications {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -160,6 +162,15 @@ impl Publications {
     }
     pub fn status(&self) -> TransactionStatus {
         self.status.get()
+    }
+    /// Whether the lane has handed this transaction's commands to the queue. A submitted
+    /// transaction may still wait on the lane; mapping a buffer it writes before then would make
+    /// the lane's submit fail, so readbacks begin their map only once this holds.
+    pub fn on_queue(&self) -> bool {
+        self.queued
+            .borrow()
+            .as_ref()
+            .is_some_and(Submitted::is_submitted)
     }
     /// The authority the transaction's frame was begun from, so work that must follow the frame
     /// (a timestamp resolve, for one) can go through the same exclusion and read its serials.
@@ -438,6 +449,7 @@ impl SubmissionAuthority {
             leases: Rc::default(),
             authority: self.clone(),
             transaction: self.0.transactions.fetch_add(1, Ordering::AcqRel) + 1,
+            queued: Rc::default(),
         };
         let frame = PreparedFrame {
             authority: self.clone(),
@@ -607,6 +619,7 @@ impl PreparedFrame {
             completion,
         )?;
         drop(state);
+        self.publications.queued.replace(Some(submitted.clone()));
         Ok(submitted)
     }
     fn commit(&mut self) {

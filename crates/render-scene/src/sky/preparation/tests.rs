@@ -472,6 +472,8 @@ fn selected_environment_conventions_match_reference_integrals() {
                 })
                 .unwrap()
                 .submit()
+                .unwrap()
+                .index()
                 .unwrap();
             let maps = maps.unwrap();
             context

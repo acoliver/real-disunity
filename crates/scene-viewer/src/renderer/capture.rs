@@ -198,6 +198,10 @@ impl Captures {
                 .expect("capture request");
             #[cfg(feature = "test-support")]
             let display_points = host.captures.take_display_diagnostic(id);
+            // The capture's maps may only be asked for once its frame is on the queue.
+            ticket
+                .submission()
+                .map_err(|error| ViewerError::Gpu(error.to_string()))?;
             image.begin()?;
             self.pending.push(Pending {
                 id,

@@ -241,6 +241,10 @@ impl Renderer {
             active.scene = Some(scene);
             active.temporal_history_reset = temporal_history_reset;
         }
+        // The capture's maps may only be asked for once its frame is on the queue.
+        ticket
+            .submission()
+            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
         image.begin()?;
         self.streaming
             .captures

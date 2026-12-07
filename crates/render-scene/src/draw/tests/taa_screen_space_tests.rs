@@ -234,6 +234,8 @@ fn render(
                 })
                 .unwrap()
                 .submit()
+                .unwrap()
+                .index()
                 .unwrap();
             rgb(&readback
                 .read(device, context.submission(), &output)

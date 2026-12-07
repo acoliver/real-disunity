@@ -283,6 +283,8 @@ fn repeated_encoded_flush_restores_submitted_transform_before_raw_colour() {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     fixture.assert_unpublished();
     assert_eq!(

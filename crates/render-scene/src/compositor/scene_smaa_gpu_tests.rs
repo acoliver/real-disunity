@@ -86,6 +86,8 @@ impl<'a> Rig<'a> {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         self.readback
             .read(device, self.context.submission(), &self.output)

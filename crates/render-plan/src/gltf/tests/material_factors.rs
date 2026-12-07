@@ -118,7 +118,7 @@ fn accepts_valid_factors_outside_the_unit_interval() {
     let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
     let raw = &asset.materials()[0];
     assert_eq!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff: 2.0 });
-    assert!((raw.normal_scale + 1.0).abs() < f32::EPSILON);
+    assert_eq!(raw.normal_scale.to_bits(), (-1.0_f32).to_bits());
     assert_eq!(
         raw.emissive_factor.map(f32::to_bits),
         [1.0_f32, 0.0, 0.5].map(f32::to_bits)

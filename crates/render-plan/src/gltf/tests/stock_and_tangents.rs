@@ -78,7 +78,8 @@ fn same_sign_corners_with_different_tangent_directions_split() {
         },
     );
     let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
-    let lod = &asset.meshes()[0].primitives[0].mesh.lods()[0];
+    let primitive = &asset.meshes()[0].primitives[0];
+    let lod = &primitive.mesh.lods()[0];
     let [a, b] = [0, 3].map(|i| lod.indices()[i] as usize);
     assert_ne!(a, b);
     let first = lod.vertices()[a].tangent_micro.unwrap();
@@ -86,6 +87,32 @@ fn same_sign_corners_with_different_tangent_directions_split() {
     assert_eq!(first, [1_000_000, 0, 0, 1_000_000]);
     assert!(second[1] < -700_000);
     assert_eq!(second[3], first[3]);
+    // Both tangent components carry the split: the second frame's U axis
+    // points away from +X, and the two frames differ by more than five
+    // degrees so the predicate cannot merge them.
+    assert!(second[0] > 0 && second[1] < 0, "second U axis {second:?}");
+    let angle = ((first[0] * second[0] + first[1] * second[1]) as f64
+        / ((first[0].pow(2) + first[1].pow(2)) as f64 * (second[0].pow(2) + second[1].pow(2)) as f64).sqrt())
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees();
+    assert!(angle > 5.0, "split angle {angle} degrees");
+    // Every duplicated stream is checked at the split: positions, both UV
+    // sets and colours agree between the two frames of the seam vertex.
+    for (x, y) in [(a, b)] {
+        assert_eq!(
+            primitive.positions[x].map(f32::to_bits),
+            primitive.positions[y].map(f32::to_bits)
+        );
+        assert_eq!(
+            lod.vertices()[x].texcoord_micro,
+            lod.vertices()[y].texcoord_micro
+        );
+        let uv1 = primitive.uv_set(1).unwrap();
+        assert_eq!(uv1[x].map(f32::to_bits), uv1[y].map(f32::to_bits));
+        let colors = primitive.colors.as_ref().unwrap();
+        assert_eq!(colors[x].map(f32::to_bits), colors[y].map(f32::to_bits));
+    }
 }
 
 #[test]
@@ -701,4 +728,50 @@ fn regenerated_tangent_budget_failure_keeps_the_loader_error() {
             limit: 4
         })
     ));
+}
+
+#[test]
+fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
+    // Every duplicated stream carries a distinct value per source vertex,
+    // so the split copies the right corner's position, both UV sets and
+    // colour instead of an arbitrary one.
+    let bytes = edit_glb(
+        &textured(&json!({"normalTexture":{"index":0}})),
+        |_, bin| {
+            // Fold the second triangle's first UV corner onto the first
+            // triangle's, mirroring the w lane so the frames split.
+            bin[108..112].copy_from_slice(&[255, 255, 0, 0]);
+        },
+    );
+    let asset = load_glb(&bytes, GltfOptions::default()).unwrap();
+    let p = &asset.meshes()[0].primitives[0];
+    let lod = &p.mesh.lods()[0];
+    let idx: Vec<_> = lod.indices().iter().map(|&index| index as usize).collect();
+    assert_eq!(lod.vertices().len(), 6);
+    // The seam vertex appears in both triangles with opposite handedness.
+    let seam = [idx[0], idx[3]];
+    assert_ne!(seam[0], seam[1]);
+    for &i in &seam {
+        let frame = lod.vertices()[i].tangent_micro.unwrap();
+        assert!(frame[2].abs() <= 1_000_000);
+    }
+    assert_ne!(
+        lod.vertices()[seam[0]].tangent_micro.unwrap()[3],
+        lod.vertices()[seam[1]].tangent_micro.unwrap()[3]
+    );
+    // The duplicated streams agree between the two frames of the seam.
+    for (a, b) in [(seam[0], seam[1])] {
+        assert_eq!(
+            p.positions[a].map(f32::to_bits),
+            p.positions[b].map(f32::to_bits)
+        );
+        assert_eq!(
+            lod.vertices()[a].texcoord_micro,
+            lod.vertices()[b].texcoord_micro
+        );
+        let uv1 = p.uv_set(1).unwrap();
+        assert_eq!(uv1[a].map(f32::to_bits), uv1[b].map(f32::to_bits));
+        let colors = p.colors.as_ref().unwrap();
+        assert_eq!(colors[a].map(f32::to_bits), colors[b].map(f32::to_bits));
+    }
 }

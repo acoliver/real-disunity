@@ -179,11 +179,13 @@ mod decoder_panic_tests {
             index: 3,
             bytes: include_bytes!("test-wide.jpg"),
         };
-        let mut budget = Budget::new(TEXTURE_BYTES, 64 * 1024);
+        let mut budget = Budget::new(TEXTURE_BYTES, GltfLimits::default().max_texture_bytes);
         assert!(matches!(
-            input.decode_jpeg_with(&mut budget, 64 * 1024 * 1024, |_| panic!(
-                "simulated decoder panic"
-            )),
+            input.decode_jpeg_with(
+                &mut budget,
+                GltfLimits::default().max_image_scratch_bytes,
+                |_| panic!("simulated decoder panic")
+            ),
             Err(GltfError::JpegDecoderPanic { index: 3 })
         ));
     }

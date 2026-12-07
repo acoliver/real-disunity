@@ -358,7 +358,7 @@ fn two_active_maps_on_different_uv_sets_still_fail_strict() {
 #[test]
 fn stock_blocker_mask_compares_exact_binary_products() {
     for (factor, cutoff, changes_coverage) in [
-        (0.00204, 8.000000000000001e-6, true),
+        (0.00204, 8.000_000_000_000_001e-6, true),
         (0.75, 0.25_f64.next_down(), false),
         (0.75, 0.25, false),
         (0.75, 0.25_f64.next_up(), true),
@@ -547,9 +547,9 @@ fn check_stock_precision(inside: serde_json::Value, outside: serde_json::Value, 
 #[test]
 fn stock_major_normal_scale_rounds_and_checks_range_before_narrowing() {
     for (scale, expected) in [
-        (4.99999999e-7, 0),
-        (5.00000001e-7, 1),
-        (4.00000001, 4_000_000),
+        (4.999_999_99e-7, 0),
+        (5.000_000_01e-7, 1),
+        (4.000_000_01, 4_000_000),
     ] {
         let source = super::stock_and_tangents::with_tangents(
             &textured(&json!({"normalTexture":{"index":0,"scale":scale}})),
@@ -580,22 +580,22 @@ fn stock_major_normal_scale_rounds_and_checks_range_before_narrowing() {
 #[test]
 fn stock_major_default_equivalence_rounds_authored_factors() {
     check_stock_precision(
-        json!({"extensions":{"KHR_materials_ior":{"ior":1.50000049}}}),
-        json!({"extensions":{"KHR_materials_ior":{"ior":1.50000051}}}),
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.500_000_49}}}),
+        json!({"extensions":{"KHR_materials_ior":{"ior":1.500_000_51}}}),
         StockLoss::Extension {
             slot: "KHR_materials_ior",
         },
     );
     check_stock_precision(
-        json!({"occlusionTexture":{"index":0,"strength":0.99999951}}),
-        json!({"occlusionTexture":{"index":0,"strength":0.99999949}}),
+        json!({"occlusionTexture":{"index":0,"strength":0.999_999_51}}),
+        json!({"occlusionTexture":{"index":0,"strength":0.999_999_49}}),
         StockLoss::OcclusionStrength {
             slot: "occlusionTexture.strength",
         },
     );
     check_stock_precision(
-        json!({"extensions":{"KHR_materials_transmission":{"transmissionFactor":4.99999999e-7}}}),
-        json!({"extensions":{"KHR_materials_transmission":{"transmissionFactor":5.00000001e-7}}}),
+        json!({"extensions":{"KHR_materials_transmission":{"transmissionFactor":4.999_999_99e-7}}}),
+        json!({"extensions":{"KHR_materials_transmission":{"transmissionFactor":5.000_000_01e-7}}}),
         StockLoss::Extension {
             slot: "KHR_materials_transmission",
         },
@@ -604,7 +604,7 @@ fn stock_major_default_equivalence_rounds_authored_factors() {
 
 #[test]
 fn stock_major_occlusion_rounded_to_zero_disables_binding() {
-    for strength in [1e-7, 4.99999999e-7] {
+    for strength in [1e-7, 4.999_999_99e-7] {
         let source = textured(&json!({"occlusionTexture":{"index":0,"strength":strength}}));
         let asset = load_glb(&source, GltfOptions::default()).unwrap();
         assert_eq!(

@@ -266,12 +266,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     let materials = limits::Budget::new("materials", options.limits.max_materials).try_collect(
         document.materials().len(),
         document.materials().enumerate().map(|(index, material)| {
-            materials::load(
-                &document,
-                &material,
-                precision.get(index).copied(),
-                &mut textures,
-            )
+            materials::load(&document, &material, precision.get(index), &mut textures)
         }),
     )?;
     let default_material = document

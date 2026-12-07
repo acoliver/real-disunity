@@ -125,7 +125,7 @@ fn glb_rejects_wrong_version_duplicate_json_late_bin_and_trailing_bytes() {
 }
 
 #[test]
-fn json_depth_above_hard_ceiling_returns_limit_before_parsing() {
+fn json_depth_above_hard_ceiling_returns_invalid_limits_before_parsing() {
     let options = GltfOptions {
         limits: GltfLimits {
             max_json_depth: 128,
@@ -135,9 +135,10 @@ fn json_depth_above_hard_ceiling_returns_limit_before_parsing() {
     };
     assert!(matches!(
         load_glb(&[], options),
-        Err(GltfError::Limit {
+        Err(GltfError::InvalidLimits {
             resource: "JSON nesting depth",
-            limit: 127
+            requested: 128,
+            ceiling: 127
         })
     ));
 }

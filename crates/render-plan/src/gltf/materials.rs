@@ -142,7 +142,7 @@ pub struct GltfMaterial {
 pub(super) fn load(
     document: &Document,
     material: &Material<'_>,
-    precision: Option<StockPrecision<Option<f64>>>,
+    precision: Option<&StockPrecision<Option<f64>>>,
     textures: &mut Textures<'_>,
 ) -> Result<GltfMaterial, GltfError> {
     let pbr = material.pbr_metallic_roughness();
@@ -150,7 +150,8 @@ pub(super) fn load(
     let occlusion = material.occlusion_texture();
     // A primitive without `material` reads the crate's default, which has no
     // JSON record, so its factors take the glTF defaults.
-    let precision = precision.unwrap_or_default();
+    let defaults = StockPrecision::default();
+    let precision = precision.unwrap_or(&defaults);
     let base_color_factor = pbr.base_color_factor();
     let normal_scale = normal
         .as_ref()
@@ -163,7 +164,7 @@ pub(super) fn load(
         .as_ref()
         .map_or(1.0, gltf::material::OcclusionTexture::strength);
     let extensions = extensions::load(document, material, textures)?;
-    let pair = |authored, published| AuthoredFactor::new(authored, published);
+    let pair = AuthoredFactor::new;
     let precision = StockPrecision {
         base_color: std::array::from_fn(|i| pair(precision.base_color[i], base_color_factor[i])),
         metallic: pair(precision.metallic, metallic_factor),

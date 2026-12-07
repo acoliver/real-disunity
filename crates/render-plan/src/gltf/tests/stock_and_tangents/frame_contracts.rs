@@ -202,14 +202,17 @@ fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
 fn stock_major_regeneration_uses_authored_position_deltas() {
     use glam::Vec3;
 
-    let x = 99_999_232.0_f32;
+    let origin_x = 99_999_232.0_f32;
     let points = [
-        [x, 0.0, 0.0],
-        [x + 8.0, 0.0, 0.0],
-        [x + 8.0, 8.0, 0.0],
-        [x, 8.0, 0.0],
+        [origin_x, 0.0, 0.0],
+        [origin_x + 8.0, 0.0, 0.0],
+        [origin_x + 8.0, 8.0, 0.0],
+        [origin_x, 8.0, 0.0],
     ];
-    assert_eq!((x * 1000.0).to_bits(), ((x + 8.0) * 1000.0).to_bits());
+    assert_eq!(
+        (origin_x * 1000.0).to_bits(),
+        ((origin_x + 8.0) * 1000.0).to_bits()
+    );
     let angle = 0.5_f32;
     let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
         "KHR_texture_transform":{"rotation":angle}}}}));
@@ -227,16 +230,16 @@ fn stock_major_regeneration_uses_authored_position_deltas() {
         },
     )
     .unwrap();
-    let (_, p, raw) = asset.instances().next().unwrap();
-    let (mesh, _, losses) = p
+    let (_, primitive, raw) = asset.instances().next().unwrap();
+    let (mesh, _, losses) = primitive
         .clone()
         .into_stock_with_losses(raw, asset.white_texture)
         .unwrap();
     assert_eq!(losses, [StockLoss::RegeneratedTangents]);
-    let [a, b, _, d] = points.map(Vec3::from_array);
-    let u = ((b - a) * angle.cos() - (d - a) * angle.sin()).normalize();
-    let expected =
-        [u.x, -u.z, u.y, 1.0].map(|v| (f64::from(v) * 1_000_000.0).round().to_i64().unwrap());
+    let [origin, east, _, north] = points.map(Vec3::from_array);
+    let tangent = ((east - origin) * angle.cos() - (north - origin) * angle.sin()).normalize();
+    let expected = [tangent.x, -tangent.z, tangent.y, 1.0]
+        .map(|v| (f64::from(v) * 1_000_000.0).round().to_i64().unwrap());
     for vertex in mesh.lods()[0].vertices() {
         assert_eq!(vertex.tangent_micro, Some(expected));
     }

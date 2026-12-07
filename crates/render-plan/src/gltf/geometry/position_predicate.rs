@@ -22,8 +22,8 @@ pub(super) fn classify(source: [Vec3; 3], packed: [[i64; 3]; 3]) -> Change {
 
 fn dyadic(value: f32) -> (i32, i32) {
     let bits = value.to_bits();
-    let biased = ((bits >> 23) & 0xff) as i32;
-    let fraction = (bits & 0x7f_ffff) as i32;
+    let biased = ((bits >> 23) & 0xff).cast_signed();
+    let fraction = (bits & 0x7f_ffff).cast_signed();
     let mantissa = if biased == 0 {
         fraction
     } else {
@@ -47,13 +47,13 @@ fn classify_small(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Option
     }
     let source =
         source.map(|p| p.map(|(m, shift)| if m == 0 { 0 } else { i128::from(m) << shift }));
-    let (a, b) = edges(source);
-    let before = cross(a, b, |a, b, c, d| a * b - c * d);
+    let (first, second) = edges(source);
+    let before = cross(&first, &second, |a, b, c, d| a * b - c * d);
     if before == [0; 3] {
         return Some(Change::None);
     }
-    let (a, b) = edges(packed.map(|p| p.map(i128::from)));
-    let after = cross(a, b, |a, b, c, d| {
+    let (first, second) = edges(packed.map(|p| p.map(i128::from)));
+    let after = cross(&first, &second, |a, b, c, d| {
         a.checked_mul(*b)?.checked_sub(c.checked_mul(*d)?)
     });
     let [x, y, z] = after;
@@ -74,13 +74,13 @@ fn classify_small(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Option
 
 fn classify_wide(source: [[(i32, i32); 3]; 3], packed: [[i64; 3]; 3]) -> Change {
     let source = source.map(|p| p.map(|(m, shift)| BigInt::from(m) << shift));
-    let (a, b) = edges(source);
-    let before = cross(a, b, |a, b, c, d| a * b - c * d);
+    let (first, second) = edges(source);
+    let before = cross(&first, &second, |a, b, c, d| a * b - c * d);
     if before.iter().all(|n| n.sign() == num_bigint::Sign::NoSign) {
         return Change::None;
     }
-    let (a, b) = edges(packed.map(|p| p.map(BigInt::from)));
-    let after = cross(a, b, |a, b, c, d| a * b - c * d);
+    let (first, second) = edges(packed.map(|p| p.map(BigInt::from)));
+    let after = cross(&first, &second, |a, b, c, d| a * b - c * d);
     if after.iter().all(|n| n.sign() == num_bigint::Sign::NoSign) {
         return Change::Collapsed;
     }
@@ -102,7 +102,7 @@ where
     )
 }
 
-fn cross<T, U>(a: [T; 3], b: [T; 3], det: impl Fn(&T, &T, &T, &T) -> U) -> [U; 3] {
+fn cross<T, U>(a: &[T; 3], b: &[T; 3], det: impl Fn(&T, &T, &T, &T) -> U) -> [U; 3] {
     std::array::from_fn(|i| {
         let (j, k) = ((i + 1) % 3, (i + 2) % 3);
         det(&a[j], &b[k], &a[k], &b[j])

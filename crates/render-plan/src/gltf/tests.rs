@@ -5,6 +5,7 @@ use super::*;
 mod file_contracts;
 mod hardening;
 mod image_budgets;
+mod jpeg_contracts;
 mod json_limits;
 mod material_factors;
 mod node_and_geometry;

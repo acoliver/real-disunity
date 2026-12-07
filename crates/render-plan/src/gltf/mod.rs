@@ -220,8 +220,9 @@ pub struct GltfPrimitive {
     scope: FrameScope,
 }
 
-/// Loads self-contained binary glTF. Containment of any remaining JPEG decoder
-/// panic requires a build with `panic = "unwind"`.
+/// Loads self-contained binary glTF. The JPEG preflight returns typed errors
+/// before decoding. `catch_unwind` returns [`GltfError::JpegDecoderPanic`] if
+/// the decoder panics in a build with `panic = "unwind"`. The panic hook still runs.
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
     limits::check_json_ceilings(options.limits)?;
     check_input_size(bytes.len() as u64, options.limits)?;

@@ -18,6 +18,7 @@ pub(super) struct Textures<'a> {
     document: &'a gltf::Document,
     scratch_limit: usize,
     budget: Budget,
+    record_budget: Budget,
     pub(super) table: Vec<SceneTexture>,
     image_handles: HashMap<(usize, bool), TextureHandle>,
     content: HashMap<u64, Vec<TextureHandle>>,
@@ -30,6 +31,8 @@ impl<'a> Textures<'a> {
             document,
             scratch_limit: limits.max_image_scratch_bytes,
             budget: Budget::new(TEXTURE_BYTES, limits.max_texture_bytes),
+            // Each image has at most two colour spaces, plus a shared white texel.
+            record_budget: Budget::new("decoded texture records", document.images().len() * 2 + 1),
             table: Vec::new(),
             image_handles: HashMap::new(),
             content: HashMap::new(),
@@ -109,9 +112,8 @@ impl<'a> Textures<'a> {
             self.image_handles.insert(key, handle);
             return Ok(handle);
         }
-        let (mime, view) = match image.source() {
-            gltf::image::Source::View { view, mime_type } => (mime_type, view),
-            gltf::image::Source::Uri { .. } => return Err(GltfError::unsupported("URI images")),
+        let gltf::image::Source::View { view, mime_type } = image.source() else {
+            unreachable!("URI image passed document validation");
         };
         let bytes = self
             .blob
@@ -122,7 +124,7 @@ impl<'a> Textures<'a> {
             index: image.index(),
             bytes,
         };
-        let rgba = match mime {
+        let rgba = match mime_type {
             "image/png" => info.decode_png(&mut self.budget, self.scratch_limit),
             "image/jpeg" => info.decode_jpeg(&mut self.budget, self.scratch_limit),
             "image/ktx2" => return Err(GltfError::unsupported("KTX2 images")),
@@ -157,8 +159,8 @@ impl<'a> Textures<'a> {
         let handle = TextureHandle::from_raw(
             u32::try_from(self.table.len()).map_err(|_| GltfError::invalid("too many textures"))?,
         );
-        self.budget.reserve(&mut self.table, 1)?;
-        self.budget.reserve(bucket, 1)?;
+        self.record_budget.reserve(&mut self.table, 1)?;
+        self.record_budget.reserve(bucket, 1)?;
         self.table.push(rgba.with_mips(color_space, &self.budget)?);
         bucket.push(handle);
         Ok(handle)
@@ -406,10 +408,19 @@ impl ImageInput<'_> {
         let mask = u8::MAX >> (8 - depth);
         // The decoder unfilters and deinterlaces before this pass. Each packed row
         // ends at the image width; padding is not a palette index.
-        for row in pixels[..frame.buffer_size()].chunks_exact(frame.line_size) {
+        let invalid_size =
+            || self.error("PNG indexed output byte count does not match its dimensions");
+        let size = frame
+            .line_size
+            .checked_mul(frame.height as usize)
+            .filter(|&size| size != 0)
+            .ok_or_else(invalid_size)?;
+        let pixels = pixels.get(..size).ok_or_else(invalid_size)?;
+        for row in pixels.chunks_exact(frame.line_size) {
             for x in 0..frame.width as usize {
                 let bit = x * depth;
-                let index = usize::from((row[bit / 8] >> (8 - depth - bit % 8)) & mask);
+                let packed = row.get(bit / 8).ok_or_else(invalid_size)?;
+                let index = usize::from((packed >> (8 - depth - bit % 8)) & mask);
                 let &[r, g, b] = entries.get(index).ok_or_else(|| {
                     self.error(&format!(
                         "PNG palette index {index} exceeds {} entries",
@@ -444,7 +455,10 @@ impl ImageInput<'_> {
         let pixels =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || decoder.decode()))
                 .map_err(|_| GltfError::JpegDecoderPanic { index: self.index })?
-                .map_err(|e| self.error(&e))?;
+                .map_err(|error| match error {
+                    jpeg_decoder::Error::Unsupported(_) => self.unsupported(&error.to_string()),
+                    other => self.error(&other),
+                })?;
         if pixels.len() != length {
             return Err(self.error("JPEG output byte count does not match its frame header"));
         }

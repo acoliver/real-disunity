@@ -247,7 +247,7 @@ fn unsupported_jpeg_frames_return_unsupported_before_decode() {
     for (offset, value, coding) in [
         (1, 0xc3, "lossless"),
         (1, 0xc9, "arithmetic-coded"),
-        (4, 12, "12-bit"),
+        (1, 0xc5, "differential"),
         (9, 4, "four-component"),
     ] {
         let mut jpeg = JPEG.to_vec();

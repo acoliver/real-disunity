@@ -86,7 +86,8 @@ pub struct GltfLimits {
     pub max_images: usize,
     /// Top-level texture records (16,384).
     pub max_textures: usize,
-    /// Top-level buffer records (default one). Multiple buffers are unsupported.
+    /// Top-level buffer records (default one). Raising this above one has no effect:
+    /// multiple buffers are unsupported.
     pub max_buffers: usize,
     /// Top-level buffer view records (500,000).
     pub max_buffer_views: usize,

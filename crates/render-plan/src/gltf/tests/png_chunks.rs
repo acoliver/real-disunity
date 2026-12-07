@@ -340,3 +340,79 @@ fn png_checks_transparency_sample_values_against_the_bit_depth() {
         rejected(&assemble(&parts), "tRNS sample above IHDR bit depth");
     }
 }
+
+const ADAM7_WIDTH: usize = 33;
+const ADAM7_HEIGHT: usize = 19;
+const PALETTE: [[u8; 4]; 2] = [[255, 0, 0, 42], [0, 255, 0, 255]];
+
+fn interlaced_index(x: usize, y: usize) -> usize {
+    ((x / 3) + (y / 2)) % PALETTE.len()
+}
+
+fn interlaced_indexed() -> Vec<u8> {
+    let mut parts = chunks(&encode(png::ColorType::Indexed, png::BitDepth::Eight, &[0]));
+    parts[0].1[..4].copy_from_slice(&u32::try_from(ADAM7_WIDTH).unwrap().to_be_bytes());
+    parts[0].1[4..8].copy_from_slice(&u32::try_from(ADAM7_HEIGHT).unwrap().to_be_bytes());
+    parts[0].1[12] = 1;
+    let mut scanlines = Vec::new();
+    for (x_start, y_start, x_step, y_step) in [
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ] {
+        for y in (y_start..ADAM7_HEIGHT).step_by(y_step) {
+            scanlines.push(0);
+            for x in (x_start..ADAM7_WIDTH).step_by(x_step) {
+                scanlines.push(u8::try_from(interlaced_index(x, y)).unwrap());
+            }
+        }
+    }
+    parts[3].1 = stored_zlib(&scanlines);
+    assemble(&parts)
+}
+
+#[test]
+fn embedded_png_payload_mutations_repair_chunk_crc() {
+    let interlaced = interlaced_indexed();
+    let asset = load(&interlaced).unwrap();
+    let SceneTexture::Texels { bytes, .. } = &asset.textures()[0] else {
+        panic!("expected decoded texels");
+    };
+    let expected: Vec<_> = (0..ADAM7_HEIGHT)
+        .flat_map(|y| (0..ADAM7_WIDTH).flat_map(move |x| PALETTE[interlaced_index(x, y)]))
+        .collect();
+    assert_eq!(bytes[..expected.len()], expected);
+
+    for (fixture, png) in [
+        ("RGBA PNG", png_fixture()),
+        ("33x19 Adam7 indexed PNG", interlaced),
+    ] {
+        mutate_png_payload(fixture, &png);
+    }
+}
+
+fn mutate_png_payload(fixture: &str, png: &[u8]) {
+    let mut parts = chunks(png);
+    let locations: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .flat_map(|(chunk, (_, data))| (0..data.len()).map(move |byte| (chunk, byte)))
+        .collect();
+    let mut seed = 0x45f1_57cc_u32;
+    for trial in 0..2_000 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let (chunk, byte) = locations[(seed >> 8) as usize % locations.len()];
+        let bit = 1 << (seed & 7);
+        parts[chunk].1[byte] ^= bit;
+        let bad = assemble(&parts);
+        parts[chunk].1[byte] ^= bit;
+        assert_mutation_does_not_panic(
+            || load(&bad),
+            format_args!("{fixture}, trial {trial}, seed {seed:#010x}, chunk {chunk}, byte {byte}"),
+        );
+    }
+}

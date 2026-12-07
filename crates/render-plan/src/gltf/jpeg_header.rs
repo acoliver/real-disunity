@@ -64,6 +64,7 @@ struct ScanState {
     dc: [bool; 4],
     ac: [bool; 4],
     seen: [bool; 3],
+    avi1: bool,
 }
 
 type HeaderResult<T> = Result<T, &'static str>;
@@ -143,10 +144,17 @@ impl ScanState {
         // decoder also requires the DC table to exist for a DC refinement scan.
         let dc = !frame.progressive || spectral[0] == 0;
         let ac = !frame.progressive || spectral[1] > 0;
-        if (dc && !defined(self.dc, tables >> 4)) || (ac && !defined(self.ac, tables & 15)) {
+        if (dc && !self.huffman_defined(self.dc, tables >> 4))
+            || (ac && !self.huffman_defined(self.ac, tables & 15))
+        {
             return Err("JPEG scan uses an undefined Huffman table");
         }
         Ok(())
+    }
+
+    fn huffman_defined(&self, tables: [bool; 4], index: u8) -> bool {
+        // The decoder supplies default luma and chroma tables for AVI1 scans.
+        defined(tables, index) || (self.avi1 && index < 2)
     }
 }
 
@@ -161,17 +169,15 @@ fn defined(tables: [bool; 4], index: u8) -> bool {
     tables.get(usize::from(index)) == Some(&true)
 }
 
-// Scan data can contain FF00 and restart markers without ending a scan.
+// The decoder tolerates extra bytes between segments. Inside scans, stuffed
+// bytes and restart markers do not end the scan.
 fn next_marker(mut bytes: &[u8], entropy: bool) -> HeaderResult<(u8, &[u8])> {
     loop {
-        if entropy {
-            let offset = bytes
-                .iter()
-                .position(|&byte| byte == 0xff)
-                .ok_or("missing JPEG end marker")?;
-            bytes = &bytes[offset..];
-        }
-        let markers = bytes.strip_prefix(&[0xff]).ok_or("missing JPEG marker")?;
+        let offset = bytes
+            .iter()
+            .position(|&byte| byte == 0xff)
+            .ok_or("missing JPEG end marker")?;
+        let markers = &bytes[offset + 1..];
         let offset = markers
             .iter()
             .position(|&byte| byte != 0xff)
@@ -179,10 +185,11 @@ fn next_marker(mut bytes: &[u8], entropy: bool) -> HeaderResult<(u8, &[u8])> {
         let (&marker, rest) = markers[offset..]
             .split_first()
             .ok_or("truncated JPEG marker")?;
-        if !entropy || !matches!(marker, 0x00 | 0xd0..=0xd7) {
-            return Ok((marker, rest));
+        if marker == 0x00 || (entropy && matches!(marker, 0xd0..=0xd7)) {
+            bytes = rest;
+            continue;
         }
-        bytes = rest;
+        return Ok((marker, rest));
     }
 }
 
@@ -215,7 +222,7 @@ impl ImageInput<'_> {
                     .filter(|_| scans.seen.contains(&true))
                     .ok_or_else(|| self.error("JPEG has no frame or scan"));
             }
-            if matches!(marker, 0x00 | 0x01 | 0xd0..=0xd8) {
+            if matches!(marker, 0x01 | 0xd0..=0xd8) {
                 return Err(self.error("unexpected JPEG standalone marker"));
             }
             let (payload, next) = segment(rest).map_err(|reason| self.error(reason))?;
@@ -240,6 +247,7 @@ impl ImageInput<'_> {
                         .scan(frame, payload)
                         .map_err(|reason| self.error(reason))?;
                 }
+                0xe0 if payload.starts_with(b"AVI1\0") => scans.avi1 = true,
                 _ => {}
             }
             bytes = next;
@@ -255,6 +263,9 @@ impl ImageInput<'_> {
         else {
             return Err(self.error("truncated JPEG frame header"));
         };
+        if marker == 0xc0 && precision != 8 {
+            return Err(self.error("invalid baseline JPEG precision"));
+        }
         let coding = match marker {
             0xc3 | 0xc7 | 0xcb | 0xcf => Some("lossless JPEG"),
             0xc9 | 0xca | 0xcd | 0xce => Some("arithmetic-coded JPEG"),

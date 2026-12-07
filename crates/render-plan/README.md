@@ -274,12 +274,17 @@ The per-image scratch ceiling covers temporary decoder buffers separately from t
 Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and the CRCs of chunks it keeps. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
 Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis.
-The JPEG preflight checks component selectors and table availability through the end marker.
-Containment of any remaining JPEG decoder panic requires `panic = "unwind"`.
+The JPEG preflight checks component selectors and table availability through the end marker and returns typed errors before decoding.
+`catch_unwind` contains JPEG decoder panics in builds with `panic = "unwind"` and reports `GltfError::JpegDecoderPanic`.
+The panic hook still runs and the default hook prints the panic.
+Programs that depend on this crate with `gltf` enabled inherit the exact `png` and `jpeg-decoder` version pins because the scratch bounds depend on those decoder implementations.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
-Multiple buffers, animated PNG, and lossless, arithmetic-coded, 12-bit or four-component JPEG return `GltfError::Unsupported`.
-Optional Draco and Basis Universal are unsupported even with fallbacks.
+Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
+Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline or four-component JPEG return `GltfError::Unsupported`.
+A 12-bit baseline JPEG is malformed and returns `GltfError::Image`.
+Optional Draco, meshopt and Basis Universal are unsupported even with fallbacks.
+The loader accepts `asset.version` of `2.<minor>` when `asset.minVersion` is absent or `2.0`.
 Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.

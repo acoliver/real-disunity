@@ -143,6 +143,13 @@ public static partial class DisunityHost
 
     public static unsafe void Dispatch(ulong identity, uint message)
     {
+        var scriptType = UpdateTiming.Enabled && Scripts.ContainsKey(identity) ? Scripts[identity].GetType().Name : "host";
+        using var timing = UpdateTiming.Dispatch(scriptType, message);
+        DispatchCore(identity, message);
+    }
+
+    private static unsafe void DispatchCore(ulong identity, uint message)
+    {
         Exception? failure = null;
         try { DrainCancelled(); }
         catch (Exception error) { failure = error; }

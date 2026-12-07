@@ -74,11 +74,17 @@ public sealed partial class CanvasRenderer : NativeComponent
     /// <summary>Painter depth relative to the nearest canvas, or -1 without an active laid-out canvas.</summary>
     public int relativeDepth => Depths().relative;
 
+    private PresentationCache<(int absolute, int relative)> _depthObservation;
+
     private unsafe (int absolute, int relative) Depths()
     {
+        var handle = Handle;
+        var stamp = PresentationReadCache.CanvasDepths(gameObject);
+        if (_depthObservation.TryRead(stamp, out var value, handle)) return value;
         int absolute, relative;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_depths(DisunityHost.WorldHandle, Handle, &absolute, &relative));
-        return (absolute, relative);
+        PresentationReadInstrumentation.Record(PresentationReadKind.CanvasDepths);
+        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_depths(DisunityHost.WorldHandle, handle, &absolute, &relative));
+        return _depthObservation.Store(stamp, (absolute, relative), handle);
     }
 
     public bool hasRectClipping => Read().has_rect_clipping == 1;

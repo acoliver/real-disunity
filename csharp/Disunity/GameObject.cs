@@ -59,7 +59,11 @@ public sealed class GameObject : Object, IDisposable
     internal bool PersistsAcrossLoads { get; set; }
     public Transform Transform { get; internal set; }
     public Transform transform => Transform;
-    public T? GetComponent<T>() where T : class => DisunityHost.Components(this).OfType<T>().FirstOrDefault();
+    public T? GetComponent<T>() where T : class
+    {
+        using var timing = Disunity.Hosting.UpdateTiming.Api("GetComponent");
+        return DisunityHost.Components(this).OfType<T>().FirstOrDefault();
+    }
     /// <summary>Adds a <typeparamref name="T"/>, which may have a non-public constructor as UI components do.</summary>
     public T AddComponent<T>() where T : Component => (T)AddComponent(typeof(T));
 
@@ -320,9 +324,12 @@ public partial class Transform : Component, System.Collections.IEnumerable
     internal Transform(GameObject owner) { gameObject = owner; }
     protected Transform() { }
 
+    private PresentationCache<Vector3> _positionObservation;
+
     private unsafe DisunityObjectState Read()
     {
         DisunityObjectState state;
+        PresentationReadInstrumentation.Record(PresentationReadKind.ObjectState);
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &state));
         return state;
     }
@@ -347,8 +354,10 @@ public partial class Transform : Component, System.Collections.IEnumerable
         {
             gameObject.ThrowIfDestroyed();
             if (this is RectTransform { parent: RectTransform }) return localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
+            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent);
+            if (_positionObservation.TryRead(stamp, out var position)) return position;
             var state = Read();
-            return new Vector3(state.x, state.y, state.z);
+            return _positionObservation.Store(stamp, new Vector3(state.x, state.y, state.z));
         }
         set
         {

@@ -19,7 +19,9 @@ internal enum PresentationReadKind
     Cancellation,
     ChildEnumeration,
     RectListenerSize,
-    WorldMatrix
+    WorldMatrix,
+    ObjectState,
+    CanvasDepths
 }
 
 internal static class PresentationReadInstrumentation

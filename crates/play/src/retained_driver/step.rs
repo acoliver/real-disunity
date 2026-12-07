@@ -1,4 +1,5 @@
-use super::{CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick, Turn};
+use super::{CpuProfile, PlayError, PlayerRetainedDriver, RetainedHost, RetainedTick};
+use crate::window_script::Turn;
 
 impl PlayerRetainedDriver {
     /// Advances the game one frame and brings the viewer's scene to the frame it shows, unless a
@@ -19,6 +20,9 @@ impl PlayerRetainedDriver {
         if let Some(start) = self.viewer_started.take() {
             crate::startup::report("viewer_startup", start.elapsed());
             crate::startup::before_update(&self.gpu, self.launch_start);
+        }
+        if self.update_phase_timers {
+            self.host.profile_graphics_update(frame)?;
         }
         let advanced = {
             let _span = CpuProfile::span("game_loop");

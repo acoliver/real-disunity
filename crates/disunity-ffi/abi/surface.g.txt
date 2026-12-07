@@ -192,6 +192,7 @@ fn disunity_presentation_revisions_address(address: *mut*const u64) -> DisunityR
 fn disunity_presentation_ui_count(world: u64, draws: *mut u32, textures: *mut u32) -> DisunityResult
 fn disunity_presentation_ui_coverage(world: u64, index: u32, output: *mut DisunityCoverage, bytes: *mut u8, capacity: u32) -> DisunityResult
 fn disunity_presentation_ui_draw(world: u64, index: u32, output: *mut DisunityUiDraw, quad: *mut DisunityQuad) -> DisunityResult
+fn disunity_profile_graphics_update(world: u64, frame: u64) -> DisunityResult
 fn disunity_rect_read(world: u64, handle: u64, output: *mut DisunityRect) -> DisunityResult
 fn disunity_rect_write(world: u64, handle: u64, value: *const DisunityRect) -> DisunityResult
 fn disunity_render_texture_create(world: u64, desc: *const DisunityRenderTexture, output: *mut u64) -> DisunityResult

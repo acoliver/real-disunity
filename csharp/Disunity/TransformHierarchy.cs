@@ -58,7 +58,6 @@ public partial class Transform
         }
         if (keep is { } world && parent is RectTransform) position = world;
         MarkChanged();
-        if (moved) RectDimensionMessages.MarkSubtree(gameObject);
         if (moved) gameObject.SiblingKey = DisunityHost.NextSiblingKey();
         DisunityHost.Drain(work);
         if (moved) HierarchyMessages.Moved(gameObject, from, parent?.gameObject);

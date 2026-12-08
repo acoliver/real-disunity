@@ -4,6 +4,7 @@ use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Con
 use worldrunner_render_program::ids::{MeshId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::runtime::RuntimeStats;
 use worldrunner_render_program::unity::offscreen::frame::{
     OffscreenFrame, RenderDimension, RenderTextureSpec, SourceDimension, SourceTexture,
 };
@@ -81,6 +82,14 @@ impl Rig {
         self.state
             .build(&mut self.runtime, &self.arena, frame)
             .map_err(|refusal| refusal.error)
+    }
+
+    pub fn finish_builds(&self, before: RuntimeStats) -> (u64, u64) {
+        let after = self.runtime.stats();
+        (
+            after.draws_prepared - before.draws_prepared,
+            after.bind_groups_built - before.bind_groups_built,
+        )
     }
 
     /// Builds the frame, reads back `reads` after its operations, runs it as the one submission

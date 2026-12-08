@@ -54,7 +54,7 @@ pub(crate) use raster::StockRaster;
 pub use raster::{ColorAttachment, CompiledRaster, DepthAttachment, RasterId, RasterPass};
 #[cfg(feature = "test-support")]
 pub use raster::{StockCopyDraw, StockDraw, StockEncoderWitness};
-pub use registry::ResourceRegistry;
+pub use registry::{ResourceImportKeys, ResourceRegistry};
 pub use transfers::TextureCopy;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -79,7 +79,7 @@ pub enum ResourceLifetime {
 }
 
 /// Meaning at an exchange boundary, without prescribing a material layout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Semantic {
     Unspecified,
     LinearColor,
@@ -161,7 +161,7 @@ impl CheckedView {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AccessMode {
     Read,
     Write,

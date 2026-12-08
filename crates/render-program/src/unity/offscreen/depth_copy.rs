@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use worldrunner_render_post::AttachmentLoad;
 use worldrunner_render_post::contracts::{
-    CheckedBindings, DepthAttachment, RasterId, RasterPass, ResourceUse, Semantic, TextureBinding,
+    DepthAttachment, RasterId, RasterPass, ResourceUse, Semantic, TextureBinding,
     TextureBindingKind, TypedOperation, TypedWork, UseKind,
 };
 
@@ -90,16 +90,7 @@ impl Finish<'_> {
         let program = self
             .runtime
             .graphics_program(&stage(StageKind::Vertex)?, &stage(StageKind::Fragment)?)?;
-        let device = self.runtime.device().clone();
-        let bindings = vec![self.runtime.guarded(|| {
-            CheckedBindings::build_with_resources(
-                &device,
-                &self.tracker.registry,
-                std::slice::from_ref(&copy.source),
-                &[],
-                &[],
-            )
-        })??];
+        let bindings = vec![self.checked_group(std::slice::from_ref(&copy.source), &[], &[])?];
         let mut state = RenderState::fullscreen();
         state.colors.clear();
         state.depth = Some(DepthState {

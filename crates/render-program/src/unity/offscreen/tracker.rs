@@ -11,8 +11,8 @@ use std::ops::Range;
 
 use worldrunner_render_gpu::submission::FrameLease;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferView, CheckedView, ContractError, ResourceLifetime, ResourceRegistry,
-    Semantic, TextureRange,
+    AllocationKey, BufferView, CheckedView, ContractError, ResourceImportKeys, ResourceLifetime,
+    ResourceRegistry, Semantic, TextureRange,
 };
 
 use crate::ids::TextureId;
@@ -41,6 +41,7 @@ pub(super) struct Tracker {
     textures: HashMap<TextureId, Imported>,
     primaries: HashMap<TextureId, wgpu::Texture>,
     allocations: HashMap<wgpu::Texture, AllocationKey>,
+    generations: HashMap<AllocationKey, u64>,
     buffer_versions: HashMap<AllocationKey, u32>,
     cells: BTreeMap<(AllocationKey, u32, u32), u32>,
     counters: BTreeMap<AllocationKey, u32>,
@@ -50,12 +51,17 @@ pub(super) struct Tracker {
 
 impl Tracker {
     pub(super) fn new(lease: FrameLease) -> Self {
+        Self::reusing_keys(lease, ResourceImportKeys::default())
+    }
+
+    pub(super) fn reusing_keys(lease: FrameLease, keys: ResourceImportKeys) -> Self {
         Self {
-            registry: ResourceRegistry::default(),
+            registry: ResourceRegistry::reusing_import_keys(keys),
             lease,
             textures: HashMap::new(),
             primaries: HashMap::new(),
             allocations: HashMap::new(),
+            generations: HashMap::new(),
             buffer_versions: HashMap::new(),
             cells: BTreeMap::new(),
             counters: BTreeMap::new(),
@@ -95,6 +101,7 @@ impl Tracker {
         id: TextureId,
         color: Option<&wgpu::Texture>,
         depth: Option<&wgpu::Texture>,
+        generation: u64,
     ) -> Result<Imported, ContractError> {
         if let Some(imported) = self.textures.get(&id) {
             return Ok(*imported);
@@ -123,9 +130,19 @@ impl Tracker {
             format: texture.format(),
             depth_format: depth.map(wgpu::Texture::format),
         };
+        self.generations.extend(
+            color_key
+                .into_iter()
+                .chain(depth_key)
+                .map(|key| (key, generation)),
+        );
         self.textures.insert(id, imported);
         self.primaries.insert(id, texture.clone());
         Ok(imported)
+    }
+
+    pub(super) fn texture_generation(&self, key: AllocationKey) -> u64 {
+        self.generations.get(&key).copied().unwrap_or_default()
     }
 
     pub(super) fn import_backing(

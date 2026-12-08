@@ -245,6 +245,36 @@ fn editing_one_float_splits_equal_bytes_and_repacks_only_the_changed_block() {
 }
 
 #[test]
+fn equivalent_keyword_sets_reuse_retained_selections() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    frame.global_keywords = vec!["UNUSED_A".to_owned(), "UNUSED_B".to_owned()];
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame.global_keywords.reverse();
+    let actual = uploads(&mut rig, &frame);
+    assert_eq!(actual, cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+}
+
+#[test]
+fn changing_one_material_keyword_reselects_only_its_draws() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame
+        .materials
+        .get_mut(&MaterialId(1))
+        .unwrap()
+        .keywords
+        .push("UNUSED".to_owned());
+    let actual = uploads(&mut rig, &frame);
+    assert_eq!(actual, cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+}
+
+#[test]
 fn resizing_a_target_reselects_only_its_record() {
     let mut rig = noop();
     let mut frame = two_passes(&mut rig);

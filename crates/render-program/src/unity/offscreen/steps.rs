@@ -573,12 +573,15 @@ fn visible_draws(
 }
 
 pub(super) fn keywords<'a>(material: &'a Material, globals: Globals<'a>) -> Vec<&'a str> {
-    material
+    let mut keywords: Vec<_> = material
         .keywords
         .iter()
         .chain(globals.keywords)
         .map(String::as_str)
-        .collect()
+        .collect();
+    keywords.sort_unstable();
+    keywords.dedup();
+    keywords
 }
 
 pub(super) fn camera_draw(

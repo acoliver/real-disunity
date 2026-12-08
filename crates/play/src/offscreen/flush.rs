@@ -322,7 +322,7 @@ impl OffscreenHost {
     #[cfg(test)]
     pub fn read_screen(&mut self, frame: u64) -> Result<ScreenImage, String> {
         // The frame that stages the copy is not begun yet, so storage can still be released.
-        self.make_room_to_read(ids::screen_color());
+        self.make_room_to_read(ids::screen_color(), None);
         let handle = self
             .state
             .texture_handle(ids::screen_color())
@@ -351,8 +351,8 @@ impl OffscreenHost {
 
     /// The traces of the frames and flushes since the last call, in order, whether they were
     /// refused or not.
-    pub fn take_traces(&mut self) -> Vec<WorkTrace> {
-        std::mem::take(&mut self.traces)
+    pub fn drain_traces(&mut self) -> std::vec::Drain<'_, WorkTrace> {
+        self.traces.drain(..)
     }
 
     /// Notes one piece of work: its report's counts, the time its adaptation took and the bytes
@@ -483,6 +483,7 @@ impl OffscreenHost {
                 &adapted.report,
                 Some(error.to_string()),
             );
+            self.adapter.recycle_frame(adapted);
             return Err(error.into());
         }
         taps::arrange(&mut adapted, reads);
@@ -491,7 +492,7 @@ impl OffscreenHost {
             self.note("frame", live_before, &adapted.report, None);
             return Ok(FrameBuild {
                 built: None,
-                report: adapted.report,
+                report: self.adapter.recycle_frame(adapted),
             });
         }
         let reclaimed =
@@ -521,11 +522,11 @@ impl OffscreenHost {
         };
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note("frame", live_before, &adapted.report, error);
-        let operations = built?;
-        self.frame_writes_screen = writes_screen(&adapted.frame.records);
+        self.frame_writes_screen = built.is_ok() && writes_screen(&adapted.frame.records);
+        let report = self.adapter.recycle_frame(adapted);
         Ok(FrameBuild {
-            built: Some(operations),
-            report: adapted.report,
+            built: Some(built?),
+            report,
         })
     }
 
@@ -559,8 +560,12 @@ impl OffscreenHost {
     fn make_room_to_read(
         &mut self,
         texture: worldrunner_render_program::ids::TextureId,
+        region: Option<[u32; 4]>,
     ) -> Reclaimed {
-        let Some(bytes) = self.state.read_bytes(texture) else {
+        let Some(handle) = self.state.texture_handle(texture) else {
+            return Reclaimed::default();
+        };
+        let Ok(bytes) = self.runtime.texture_readback_bytes(handle, region) else {
             return Reclaimed::default();
         };
         // A read waits for its own submission, which follows every other, so it can wait now.

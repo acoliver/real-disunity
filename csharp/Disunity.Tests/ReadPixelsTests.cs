@@ -35,6 +35,8 @@ internal static unsafe partial class ReadPixelsTests
             Console.WriteLine("PASS: Texture2D.ReadPixels throws for a rectangle outside the render texture, a negative size and an unreadable texture, and records nothing");
             MipsFollowWhenAsked();
             BurstReadbackCosts();
+            BulkCodecParity();
+            TextureBulkTests.Allocation();
             LazyMipCosts();
             Console.WriteLine("PASS: Texture2D.ReadPixels regenerates the smaller mip levels when asked (by default), and the GPU copy waits for Apply");
         }

@@ -673,6 +673,8 @@ The offscreen module is Unity's: it resolves the player's passes and variants fr
 It lives in the adapter as `unity::offscreen` (with `unity::shader` for `ProgramShader`), behind the `unity` feature.
 `OffscreenOperations::into_pending` hands the operations and their exports to the viewer as a format-neutral `offscreen::PendingOffscreen`.
 The viewer admits them on its frame's recording and `render-scene` encodes the resulting `offscreen::AdmittedOffscreen`.
+When the original packet is consumed or discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
+This does not change how the admitted frame retains resources through submission completion.
 Neither consumer needs the adapter feature in production.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
@@ -680,6 +682,10 @@ A build makes the texture view of a range, version and view dimension of an allo
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
 `tests/program/offscreen/views.rs` pins these.
+Hosts can pass a `BuildMetrics` accumulator to `build_measured` and `check_measured` to collect CPU build timings and counts.
+Without an accumulator, the calls skip these diagnostic clocks and counters.
+`plan` includes `pack_constants`; subtract the latter when reporting exclusive times.
+The packing counters count newly packed uniform blocks, and the prototype counters count camera pipeline lookups that could not reuse a complete checked draw.
 
 Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
 Different storage-buffer binding sizes can produce different layouts for the same program and render state.

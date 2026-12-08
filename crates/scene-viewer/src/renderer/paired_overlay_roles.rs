@@ -200,6 +200,9 @@ const EXTENT: [u32; 2] = [64, 64];
 const VERTEX_COUNT: usize = 4;
 const VERTEX_STRIDE: usize = 56;
 const UNIFORM_BYTES: usize = 48;
+/// One draw instance: column-major model matrix, linear tint, then the foliage wind words, which
+/// overlay quads leave zero.
+const INSTANCE_BYTES: usize = 96;
 
 /// Independently selected middle-row backing from the installation's layer slot.
 pub enum MiddleBacking<'a> {
@@ -416,12 +419,12 @@ fn validate_geometry(draw: &Draw, index: usize) -> Result<(), RoleError> {
         || geometry.tint_bytes != f32_bytes(std::slice::from_ref(&tint))
         || geometry.corner_color_bytes != f32_bytes(&colors)
         || geometry.vertex_position_bytes.len() != VERTEX_COUNT * 12
-        || geometry.instance_bytes.len() != 80
+        || geometry.instance_bytes.len() != INSTANCE_BYTES
         || geometry.tint_bytes.len() != 16
         || geometry.corner_color_bytes.len() != 64
         || draw.vertex_uv_bytes.len() != VERTEX_COUNT * 8
         || draw.streams[0].size() != (VERTEX_COUNT * VERTEX_STRIDE) as u64
-        || draw.streams[1].size() != 80
+        || draw.streams[1].size() != INSTANCE_BYTES as u64
         || draw.streams[2].size() != 16
         || draw.streams[3].size() != 64
     {
@@ -466,6 +469,8 @@ fn validate_uniform(
     if index == 1 && middle_is_original_atlas {
         expected[12..16].copy_from_slice(&1_u32.to_le_bytes());
     }
+    // Every role draws with the identity gamma; desaturation and the distance field stay zero.
+    expected[20..24].copy_from_slice(&1_f32.to_le_bytes());
     if draw.distance_uniform_bytes != expected {
         return Err(RoleError::Uniform);
     }
@@ -480,12 +485,13 @@ fn f32_bytes<const N: usize>(values: &[[f32; N]]) -> Vec<u8> {
 }
 
 fn identity_instance() -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(80);
+    let mut bytes = Vec::with_capacity(INSTANCE_BYTES);
     for value in [
         1_f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 1., 1., 1., 1.,
     ] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+    bytes.resize(INSTANCE_BYTES, 0);
     bytes
 }
 
@@ -667,7 +673,8 @@ mod tests {
             f32_bytes(&[[0., 0.], [1., 0.], [1., 1.], [0., 1.]]).len(),
             32
         );
-        assert_eq!(identity_instance().len(), 80);
+        assert_eq!(identity_instance().len(), 96);
+        assert!(identity_instance()[80..].iter().all(|&byte| byte == 0));
         let mut uniform = [0; UNIFORM_BYTES];
         assert_eq!(uniform[8..12], 0_u32.to_le_bytes());
         assert_eq!(uniform[12..16], 0_u32.to_le_bytes());

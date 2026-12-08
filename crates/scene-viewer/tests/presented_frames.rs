@@ -12,8 +12,8 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    FrameProfile, OrbitLimits, PresentationBudget, PresentationCadence, RetainedDriver,
-    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, ViewerOptions, ViewerStart,
+    FrameProfile, OrbitLimits, PresentationBudget, RetainedDriver, RetainedEvent,
+    RetainedEventHost, RetainedHost, RetainedTick, ViewerOptions, ViewerStart,
 };
 
 const FRAMES: u64 = 240;
@@ -166,7 +166,6 @@ fn options(frames_in_flight: usize) -> ViewerOptions {
         texture_tiers: None,
         gpu_timing: false,
         adapter_callback: None,
-        cadence: PresentationCadence::Uncapped,
         ssr: None,
         render_clock: worldrunner_scene_viewer::RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),

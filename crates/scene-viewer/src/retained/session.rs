@@ -346,9 +346,6 @@ impl Content for Session<'_> {
     fn size(&self) -> [u32; 2] {
         self.host.options.size
     }
-    fn cadence(&self) -> crate::PresentationCadence {
-        self.host.options.cadence
-    }
     fn window_ready(&mut self, window: std::sync::Arc<winit::window::Window>) {
         let size = window.inner_size();
         let scale_factor = window.scale_factor();

@@ -5,7 +5,7 @@ use worldrunner_scene_viewer::cpu_profile::{CpuProfile, UpdateSpans};
 
 const PHASES: [&str; 6] = ["total", "game", "scene", "render", "wait", "other"];
 const ORIGINAL_STAGE_COUNT: usize = 12;
-const STAGES: [(&str, usize); 27] = [
+const STAGES: [(&str, usize); 28] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -32,6 +32,7 @@ const STAGES: [(&str, usize); 27] = [
     ("reclaim_poll", 4),
     ("compute_read_resolve", 4),
     ("read_resolve", 4),
+    ("read_cpu_convert", 4),
     ("settle", 4),
 ];
 
@@ -48,6 +49,9 @@ struct Report {
 
 impl Report {
     fn record(&mut self, update: &UpdateSpans<'_>) {
+        if update.rows.iter().any(|row| row.stage == "sync_drain") {
+            report_drains(update);
+        }
         let (line, phases) = format_update(update);
         eprintln!("{line}");
         if update.dropped == 0 {
@@ -120,6 +124,31 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
     (line, phases)
 }
 
+fn report_drains(update: &UpdateSpans<'_>) {
+    let mut start = None;
+    let mut drain = 0;
+    let mut stderr = std::io::stderr().lock();
+    for (index, row) in update.rows.iter().enumerate() {
+        match row.stage {
+            "sync_snapshot" => start = Some(index),
+            "sync_drain" => {
+                drain += 1;
+                for row in &update.rows[start.take().unwrap_or(index)..=index] {
+                    let _ = writeln!(
+                        stderr,
+                        "[drain-phase] f{} drain={drain} {} ns={} {}",
+                        row.frame,
+                        row.stage,
+                        row.duration.as_nanos(),
+                        row.detail.as_deref().unwrap_or_default()
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Drop for Report {
     fn drop(&mut self) {
         let mut stderr = std::io::stderr().lock();
@@ -146,6 +175,43 @@ fn summary_line(name: &str, samples: &mut [Duration]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_timed_play_span_has_an_exclusive_report_row() {
+        let sources = [
+            include_str!("gpu_player/flush.rs"),
+            include_str!("gpu_player/frame.rs"),
+            include_str!("offscreen/adapter.rs"),
+            include_str!("offscreen/adapter/reclaim.rs"),
+            include_str!("offscreen/flush.rs"),
+            include_str!("offscreen/flush/submission.rs"),
+            include_str!("offscreen/flush/synchronous.rs"),
+            include_str!("retained_driver.rs"),
+            include_str!("retained_driver/step.rs"),
+            include_str!("window_script.rs"),
+        ];
+        let reported = STAGES
+            .iter()
+            .map(|&(name, _)| name)
+            .collect::<std::collections::BTreeSet<_>>();
+        let missing = sources
+            .into_iter()
+            .flat_map(span_names)
+            .filter(|name| !reported.contains(name))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        assert!(
+            missing.is_empty(),
+            "spans without a report row: {missing:?}"
+        );
+    }
+
+    fn span_names(source: &str) -> impl Iterator<Item = &str> {
+        source
+            .split("span(\"")
+            .skip(1)
+            .filter_map(|suffix| suffix.split_once('"').map(|(name, _)| name))
+    }
 
     #[test]
     fn update_timings_attribute_ordered_graphics_without_double_counting() {

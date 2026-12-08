@@ -67,18 +67,23 @@ impl OffscreenHost {
             .state
             .texture_handle(ids::render_texture(wanted.texture))
             .ok_or(pixels::REFUSED_NO_TEXTURE)?;
+        let region = wanted.copy_region(&self.state);
         let copy = operations
             .read_runtime_texture(
                 &self.runtime,
                 handle,
                 "flush pixel readback",
                 u32::try_from(wanted.request).unwrap_or(u32::MAX),
+                region,
             )
             .map_err(|error| match error {
                 OffscreenError::Program(error) => pixels::no_copy(&error),
                 other => other.to_string(),
             })?;
-        Ok(Copied::new(wanted, copy))
+        crate::update_timing::Profile::detail("pixel_read_staging_bytes", || {
+            copy.staging_bytes().to_string()
+        });
+        Ok(Copied::new(wanted, copy, region.is_some()))
     }
 
     /// The final submission copies every bound buffer. Only changed contents return to the host.

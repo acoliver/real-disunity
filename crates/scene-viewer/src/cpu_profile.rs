@@ -13,6 +13,7 @@ thread_local! {
 
 struct Records {
     rows: Vec<CpuSpan>,
+    limit: usize,
     frame: u64,
     dropped: u64,
     covered: Duration,
@@ -63,6 +64,7 @@ impl CpuProfile {
             }
             *active = Some(Records {
                 rows: Vec::new(),
+                limit: 4096,
                 frame: 0,
                 dropped: 0,
                 covered: Duration::ZERO,
@@ -88,7 +90,9 @@ impl CpuProfile {
     pub fn begin_updates(emit: impl FnMut(UpdateSpans<'_>) + 'static) -> Option<Self> {
         let profile = Self::begin()?;
         ACTIVE.with_borrow_mut(|active| {
-            active.as_mut().expect("owned CPU recorder").updates = Some(Updates {
+            let records = active.as_mut().expect("owned CPU recorder");
+            records.limit = 8192;
+            records.updates = Some(Updates {
                 emit: Box::new(emit),
                 start: None,
                 previous: None,
@@ -214,7 +218,7 @@ impl Records {
     }
 
     fn push(&mut self, row: CpuSpan) {
-        if self.rows.len() < 4096 {
+        if self.rows.len() < self.limit {
             self.rows.push(row);
         } else {
             self.dropped = self.dropped.saturating_add(1);

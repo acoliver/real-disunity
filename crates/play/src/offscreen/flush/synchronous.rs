@@ -58,6 +58,8 @@ impl OffscreenHost {
     ) -> Result<FlushOutcome, FlushError> {
         let metrics = crate::update_timing::Profile::enabled().then(|| {
             self.runtime.profile_pipeline_cache(true);
+            self.runtime
+                .set_phase_reporter(Some(crate::update_timing::renderer_phase));
             self.runtime.stats()
         });
         let snapshot = work.snapshot;
@@ -122,12 +124,14 @@ impl OffscreenHost {
         });
         if metrics.is_some() {
             self.runtime.profile_pipeline_cache(false);
+            self.runtime.set_phase_reporter(None);
         }
         self.note("flush", live_before, &adapted.report, error);
+        let report = self.adapter.recycle_frame(adapted);
         result.map(|produced| FlushOutcome {
             writes: produced.writes,
             pixels: produced.pixels,
-            report: std::mem::take(&mut adapted.report),
+            report,
         })
     }
 
@@ -139,6 +143,20 @@ impl OffscreenHost {
     ) -> Result<Produced, FlushError> {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
+        let result = self.run_parts(snapshot, adapted, buffers, &placements, &records);
+        adapted.placements = placements;
+        adapted.frame.records = records;
+        result
+    }
+
+    fn run_parts(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        adapted: &mut Adapted,
+        buffers: &mut GpuBuffers,
+        placements: &[crate::offscreen::frame::Placed],
+        records: &[Record],
+    ) -> Result<Produced, FlushError> {
         let mut built = 0;
         let mut from = 0;
         let mut pixels = Vec::new();
@@ -150,14 +168,14 @@ impl OffscreenHost {
         {
             // The parts before the last are built and submitted now, so their planned draws are
             // dropped before the next part plans its own.
-            let mut parts = parts::split(&adapted.frame, &records, from..until, self.draw_budget);
+            let mut parts = parts::split(&adapted.frame, records, from..until, self.draw_budget);
             let last = parts.pop().unwrap_or(from..until);
-            built += self.submit_parts(&records, &parts, adapted)?;
+            built += self.submit_parts(records, &parts, adapted)?;
             from = until;
             // The first build also creates the render textures the dispatches bind.
             let skippable = index > 0 || placements.is_empty();
             let (mut operations, kept, wrote_screen) =
-                self.build_last_part(&records, last, skippable, adapted)?;
+                self.build_last_part(records, last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
             let prepared =
@@ -167,8 +185,12 @@ impl OffscreenHost {
                 Some(Probe::plan(trace, &self.state, operations.as_mut()))
             });
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
-            if let Some(wanted) = &wanted {
-                self.make_room_for_read(wanted, &mut adapted.report);
+            if let Some(wanted) = wanted {
+                let region = wanted.copy_region(&self.state);
+                adapted
+                    .report
+                    .reclaimed
+                    .add(self.make_room_to_read(ids::render_texture(wanted.texture), region));
             }
             let submitted = Instant::now();
             let result = self.submit(
@@ -369,13 +391,5 @@ impl OffscreenHost {
         };
         report.traces.push(trace);
         outcome
-    }
-
-    /// Gives back what the snapshot does not name when the budget has no room for the staging a
-    /// read of its texture takes. The frame that stages the copy is not begun yet, so storage can
-    /// still be released.
-    fn make_room_for_read(&mut self, wanted: &Wanted, report: &mut Report) {
-        let reclaimed = self.make_room_to_read(ids::render_texture(wanted.texture));
-        report.reclaimed.add(reclaimed);
     }
 }

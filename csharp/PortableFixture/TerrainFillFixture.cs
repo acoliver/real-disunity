@@ -53,6 +53,38 @@ internal sealed class TerrainFillFixture : MonoBehaviour
         _pack.SetTexture(0, "_Out", _packed);
         _pack.Dispatch(0, Slices, 1, 1);
         CheckPixels();
+        CheckReadBurst();
+    }
+
+    private void CheckReadBurst()
+    {
+        var target = _camera.targetTexture!;
+        var read = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+        var previous = RenderTexture.active;
+        RenderTexture.active = target;
+        var rect = new Rect(1, 5, 2, 2);
+        for (var slice = 0; slice < 4; slice++)
+        {
+            Graphics.CopyTexture(_array, slice, 0, target, 0, 0);
+            read.ReadPixels(rect, 0, 0);
+            var pixels = read.GetPixels32();
+            RequireColor(pixels, SliceColor(slice));
+            var changed = pixels[0];
+            changed.b = (byte)(255 - changed.b);
+            Array.Fill(pixels, changed);
+            read.SetPixels32(pixels);
+            read.Apply();
+            Graphics.Blit(read, target);
+            read.ReadPixels(rect, 0, 0);
+            RequireColor(read.GetPixels32(), changed);
+        }
+        RenderTexture.active = previous;
+    }
+
+    private static void RequireColor(Color32[] pixels, Color32 expected)
+    {
+        if (pixels.Length != 4 || pixels.Any(pixel => !pixel.Equals(expected)))
+            throw new InvalidOperationException($"Expected four pixels of {expected}, got {string.Join(", ", pixels)}");
     }
 
     private void CheckPixels()

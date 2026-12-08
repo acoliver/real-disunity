@@ -219,7 +219,6 @@ pub(crate) fn options() -> ViewerOptions {
         texture_tiers: None,
         gpu_timing: false,
         adapter_callback: None,
-        cadence: crate::PresentationCadence::default(),
         ssr: None,
         render_clock: crate::RenderClock::default(),
         game: crate::GameRendering::default(),

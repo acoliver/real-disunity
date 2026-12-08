@@ -340,7 +340,7 @@ fn a_read_with_no_room_for_its_copy_takes_it_from_a_render_texture_no_snapshot_n
     roomy.settle();
     let held = roomy.live_bytes();
 
-    // The third flush's read stages 1024 bytes, which only the large texture's 4096 can make room for.
+    // The third flush's read stages one padded row (256 bytes), which only the large texture can make room for.
     let mut host = host_with_budget(directory.path(), held);
     let (mut world, source, drawn) = two_sizes();
     flush(&mut host, &mut world);

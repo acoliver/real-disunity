@@ -222,17 +222,19 @@ impl OffscreenOperations {
 
 impl OffscreenOperations {
     /// Appends a budgeted read of a runtime texture, including a backing written earlier in
-    /// this packet. The staging read resolves against the submission that records the packet.
+    /// this packet. `region` is `[x, y, width, height]` in the first mip or `None` for the full mip.
+    /// The staging read resolves against the submission that records the packet.
     pub fn read_runtime_texture(
         &mut self,
         runtime: &crate::runtime::ProgramRuntime,
         handle: crate::runtime::TextureHandle,
         stage: &'static str,
         ordinal: u32,
+        region: Option<[u32; 4]>,
     ) -> Result<crate::runtime::PendingTargetRead, OffscreenError> {
-        use crate::readback::{LevelCopy, TextureLevel};
+        use crate::readback::LevelCopy;
         let texture = &runtime.store.texture(handle)?.texture;
-        let copy = LevelCopy::of(texture, TextureLevel::default())?;
+        let copy = LevelCopy::first(texture, region)?;
         let pending = runtime.stage_texture_read(texture, copy)?;
         let key = self.tracker.import_backing(texture)?;
         let version = self.tracker.cell(key, 0, 0);
@@ -248,7 +250,12 @@ impl OffscreenOperations {
         self.append_tail(TypedOperation::new(
             RasterId::new(StageId::new(stage, 0), ordinal),
             TypedWork::ReadbackTexture {
-                source: TextureCopy::whole(view),
+                source: TextureCopy {
+                    view,
+                    origin: region.map_or([0, 0], |[x, y, _, _]| [x, y]),
+                    extent: copy.extent(),
+                    before: None,
+                },
                 destination,
                 bytes_per_row: copy.padded_row(),
                 rows_per_image: copy.block_rows(),

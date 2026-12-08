@@ -220,23 +220,6 @@ fn cursor_requests_before_native_startup_return_typed_errors() {
 }
 
 #[test]
-fn invalid_fixed_interval_fails_before_native_startup() {
-    for interval in [std::time::Duration::ZERO, std::time::Duration::MAX] {
-        let options = crate::ViewerOptions {
-            cadence: crate::PresentationCadence::Fixed(interval),
-            ssr: None,
-            render_clock: crate::RenderClock::default(),
-            game: crate::GameRendering::default(),
-            ..crate::tests::options()
-        };
-        assert!(matches!(
-            RetainedHost::new(crate::tests::scene(false), options),
-            Err(ViewerError::InvalidOptions(_))
-        ));
-    }
-}
-
-#[test]
 fn releasing_one_physical_key_preserves_another_with_the_same_logical_key() {
     let mut host = RetainedHost::new(crate::tests::scene(false), crate::tests::options()).unwrap();
     let logical = Key::Character("z".into());

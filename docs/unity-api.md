@@ -591,6 +591,7 @@ Nothing in this section is drawn: the renderer receives no texture, shader or ma
   With no flush handler, or a flush that fails, the texels stay as they were and the call does not throw.
   `recalculateMipMaps` (true for the overload without it) requests smaller levels from the new base level. `Apply(true)` can supersede that request after another edit. The engine resolves the request before exposing smaller levels or publishing the texture. A writable view already handed out can bypass those boundaries, so requests stay synchronous while a view aliases the storage. `Apply(false)` retains the last requested smaller levels; the change reaches the GPU copy on `Apply`.
   `Apply` publishes changed contents for a texture with a renderer identity, increments the update count, and can drop readability even when there are no bytes to publish.
+  `GetPixels` and `GetPixels32` each return an independent array decoded in the stored format’s channel order.
   With no active render texture (the screen) the call throws `NotSupportedException` naming `Texture2D.ReadPixels from the screen`.
   `CopyPixels`, `Compress`, `PackTextures`, `GenerateAtlas`, `CreateExternalTexture` and `UpdateExternalTexture` throw `NotSupportedException`.
   Streaming and mipmap limits are stored or read as zero, `GetNativeTexturePtr` returns zero and `graphicsTexture` throws `NotSupportedException`.

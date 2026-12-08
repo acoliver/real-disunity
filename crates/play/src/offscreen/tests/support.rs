@@ -189,6 +189,8 @@ pub fn available(snapshot: &GraphicsSnapshot, passes: usize, textures: &[u64]) -
             })
             .collect(),
         generated_meshes: BTreeMap::new(),
+        shader_revisions: BTreeMap::new(),
+        texture_revisions: BTreeMap::new(),
         meshes: snapshot
             .renderers
             .iter()

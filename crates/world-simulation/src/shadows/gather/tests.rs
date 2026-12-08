@@ -44,19 +44,42 @@ fn source(world: &mut World, owner: ObjectHandle) -> CasterSource {
 }
 
 fn check(world: &mut World, roster: &[CasterSource]) -> usize {
-    let scan: Vec<_> = roster
-        .iter()
-        .copied()
-        .enumerate()
-        .filter_map(|(i, source)| world.gather_shadow_caster(source).map(|caster| (i, caster)))
+    let mut kept = Vec::new();
+    check_gather(world, roster, true, &mut kept)
+}
+
+fn check_gather(
+    world: &mut World,
+    roster: &[CasterSource],
+    replace: bool,
+    kept: &mut Vec<(u64, ShadowCaster)>,
+) -> usize {
+    let sources = || {
+        roster
+            .iter()
+            .copied()
+            .zip(0..)
+            .map(|(source, id)| (id, source))
+    };
+    let scan: Vec<_> = sources()
+        .filter_map(|(id, source)| {
+            world
+                .gather_shadow_caster(source)
+                .map(|caster| (id, caster))
+        })
         .collect();
     BOX_UPDATES.with(|count| count.set(0));
-    let mut kept: Vec<(usize, ShadowCaster)> = Vec::new();
-    world.visit_shadow_casters(roster.iter().copied().enumerate(), |i, caster| {
-        kept.push((i, caster));
+    CASTER_WALKS.with(|count| count.set(0));
+    let mut output = Vec::new();
+    let emitted = world.visit_shadow_casters(replace.then(sources), |id, caster| {
+        output.push((id, caster));
+        true
     });
+    if emitted {
+        *kept = output;
+    }
     let updates = BOX_UPDATES.with(std::cell::Cell::get);
-    assert_eq!(kept, scan);
+    assert_eq!(*kept, scan);
     updates
 }
 
@@ -249,4 +272,49 @@ fn perf20_shadow_staging_and_full_resync_do_not_keep_stale_boxes() {
         move_to(&mut world, owner, Vec3::X * f32::from(i));
     }
     assert_eq!(check(&mut world, &[source]), 1);
+}
+
+#[test]
+fn shadow_gather_only_walks_dirty_casters_in_a_large_hierarchy() {
+    let mut world = world();
+    let animated = object(&mut world);
+    let mut roster = Vec::new();
+    for branch in 0..16 {
+        let parent = if branch == 0 {
+            animated
+        } else {
+            object(&mut world)
+        };
+        for _ in 0..32 {
+            let owner = object(&mut world);
+            world
+                .set_parent(owner, Some(parent), ParentSpace::KeepLocal)
+                .unwrap();
+            roster.push(source(&mut world, owner));
+        }
+    }
+    let mut kept = Vec::new();
+    assert_eq!(check_gather(&mut world, &roster, true, &mut kept), 512);
+    let steady = (
+        check_gather(&mut world, &roster, false, &mut kept),
+        CASTER_WALKS.with(std::cell::Cell::get),
+    );
+    move_to(&mut world, animated, Vec3::Y);
+    let animated = (
+        check_gather(&mut world, &roster, false, &mut kept),
+        CASTER_WALKS.with(std::cell::Cell::get),
+    );
+    // Unrelated writes can wrap the presentation ledger in one update.
+    let noise = object(&mut world);
+    for i in 0_u16..4200 {
+        move_to(&mut world, noise, Vec3::X * f32::from(i));
+    }
+    let churn = (
+        check_gather(&mut world, &roster, false, &mut kept),
+        CASTER_WALKS.with(std::cell::Cell::get),
+    );
+    eprintln!(
+        "(rebuilt, walked): steady {steady:?}, animated {animated:?}, unrelated churn {churn:?}"
+    );
+    assert_eq!((steady, animated, churn), ((0, 0), (32, 32), (0, 0)));
 }

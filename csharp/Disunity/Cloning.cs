@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Reflection;
 using Disunity.Native;
 using UnityEngine;
@@ -8,6 +9,8 @@ namespace Disunity.Hosting;
 
 public static partial class DisunityHost
 {
+    private static readonly ConcurrentDictionary<Type, Lazy<FieldInfo[]>> SerializedFieldCache = new();
+
     internal static unsafe T Instantiate<T>(T original, Transform? parent, Vector3? position = null, Quaternion? rotation = null) where T : EngineObject
     {
         EnsureWorld();
@@ -97,12 +100,17 @@ public static partial class DisunityHost
         return RegisterAsset(original.Named(clone));
     }
 
-    internal static IEnumerable<FieldInfo> SerializedFields(Type type)
+    internal static FieldInfo[] SerializedFields(Type type) => SerializedFieldCache.GetOrAdd(type,
+        key => new Lazy<FieldInfo[]>(() => BuildSerializedFields(key))).Value;
+
+    private static FieldInfo[] BuildSerializedFields(Type type)
     {
+        var fields = new List<FieldInfo>();
         for (var current = type; current != null && current != typeof(MonoBehaviour); current = current.BaseType)
             foreach (var field in current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 if (!field.IsStatic && !field.IsInitOnly && !field.IsDefined(typeof(NonSerializedAttribute))
-                    && (field.IsPublic || field.IsDefined(typeof(SerializeField)) || field.IsDefined(typeof(SerializeReference)))) yield return field;
+                    && (field.IsPublic || field.IsDefined(typeof(SerializeField)) || field.IsDefined(typeof(SerializeReference)))) fields.Add(field);
+        return fields.ToArray();
     }
 
     // A curve and a gradient keep their keys in readonly lists, which the field walk skips, so they copy through their
@@ -133,7 +141,7 @@ public static partial class DisunityHost
             for (var i = 0; i < array.Length; i++) result.SetValue(CopyField(array.GetValue(i), remap, copied), i);
             return result;
         }
-        var fields = SerializedFields(type).ToArray();
+        var fields = SerializedFields(type);
         // An engine struct whose state is all private, such as LayerMask, is plain data that boxing already copied.
         if (type.IsValueType && fields.Length == 0 && type.Assembly == typeof(EngineObject).Assembly) return value;
         var isList = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>);

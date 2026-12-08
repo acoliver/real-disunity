@@ -67,11 +67,17 @@ pub unsafe extern "C" fn disunity_shadow_casters(
     capacity: u32,
     written: *mut u32,
 ) -> DisunityResult {
-    if written.is_null() || (sources.is_null() && count != 0) || (output.is_null() && capacity != 0)
+    // Null/MAX retains the roster. For this single-reader protocol, written == MAX
+    // leaves the reader's last complete result current and the output buffer untouched.
+    let retained = sources.is_null() && count == u32::MAX;
+    if written.is_null()
+        || (sources.is_null() && count != 0 && !retained)
+        || (!sources.is_null() && count == u32::MAX)
+        || (output.is_null() && capacity != 0)
     {
         return DisunityResult::invalid_argument();
     }
-    let sources = if count == 0 {
+    let sources = if retained || count == 0 {
         &[]
     } else {
         unsafe { std::slice::from_raw_parts(sources, count as usize) }
@@ -88,16 +94,18 @@ pub unsafe extern "C" fn disunity_shadow_casters(
     };
     mutate(world, |s| {
         let mut total = 0;
-        let roster = sources
-            .iter()
-            .filter_map(|input| input.resolve(&s.dispatch.components));
-        s.native.visit_shadow_casters(roster, |renderer, caster| {
-            if let Some(slot) = output.get_mut(total) {
-                slot.write(encode_caster(renderer, caster));
-            }
-            total += 1;
+        let roster = (!retained).then(|| {
+            sources
+                .iter()
+                .filter_map(|input| input.resolve(&s.dispatch.components))
         });
-        unsafe { *written = total as u32 };
+        let emitted = s.native.visit_shadow_casters(roster, |renderer, caster| {
+            let slot = output.get_mut(total);
+            total += 1;
+            slot.map(|slot| slot.write(encode_caster(renderer, caster)))
+                .is_some()
+        });
+        unsafe { *written = if emitted { total as u32 } else { u32::MAX } };
         Ok(())
     })
 }

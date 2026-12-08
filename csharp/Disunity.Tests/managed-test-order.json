@@ -24,11 +24,16 @@
     {"entry":"RectDimensionMessageTests.Run","arguments":""},
     {"entry":"RectDimensionCloneTests.Run","arguments":""},
     {"entry":"RectDimensionDeliveryTests.Run","arguments":""},
+    {"entry":"RectDimensionQueueTests.ProjectionOnly","arguments":""},
+    {"entry":"RectDimensionQueueTests.RenderOnlyRetirement","arguments":""},
     {"entry":"RectDimensionQueueTests.Run","arguments":""},
     {"entry":"RectMatrixReadTests.Run","arguments":""},
     {"entry":"HierarchyMessageTests.Run","arguments":""},
+    {"entry":"SteadyRectDimensionTests.SparseLayout","arguments":""},
     {"entry":"RectLayoutPositionTests.Run","arguments":""},
+    {"entry":"SteadyRectDimensionTests.NativeLayout","arguments":""},
     {"entry":"DestroyedRectTests.Run","arguments":""},
+    {"entry":"SteadyWorldMatrixTests.Run","arguments":""},
     {"entry":"CanvasMemberTests.Run","arguments":""},
     {"entry":"SortingLayerTests.Run","arguments":""},
     {"entry":"CanvasCameraModeTests.Run","arguments":""},
@@ -261,7 +266,8 @@
     {"entry":"ComponentTableTests.Run","arguments":""},
     {"entry":"TemplateSearchTests.Run","arguments":""},
     {"entry":"CurveCloneTests.Run","arguments":""},
-    {"entry":"PresentationReadCacheTests.Run","arguments":""}
+    {"entry":"PresentationReadCacheTests.Run","arguments":""},
+    {"entry":"PresentationBatchReadTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

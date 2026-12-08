@@ -681,6 +681,10 @@ The cache belongs to the build's tracker and goes with it, and its key holds the
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
 `tests/program/offscreen/views.rs` pins these.
 
+Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
+Different storage-buffer binding sizes can produce different layouts for the same program and render state.
+Each layout gets its own pipeline, so alternating between those layouts rebinds the draws without recreating the pipelines.
+
 Unity player offscreen work is a camera rendering into a render texture, `Graphics.Blit` with a material pass and `Graphics.CopyTexture`.
 This crate turns a frame's records of it into `worldrunner_render_post::contracts::TypedOperation`s that run the player's own programs.
 It has no recorder of its own: the operations go to the one executor, which checks hazards, budgets, cancellation and timing, and the frame's timing and statistics list them.

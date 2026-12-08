@@ -139,6 +139,7 @@ public sealed partial class Camera : Behaviour
         }
         set
         {
+            using var timing = UpdateTiming.Api("Camera.targetTexture");
             if (value is not null && !value) throw new ArgumentException("the target texture was destroyed", nameof(value));
             var id = value is null ? 0ul : value.WorldId;
             if (value is not null) lock (TargetLock) TargetTextures[id] = new WeakReference<RenderTexture>(value);

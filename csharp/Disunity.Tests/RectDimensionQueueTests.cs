@@ -101,6 +101,78 @@ internal static class RectDimensionQueueTests
         Expect.That(others.All(other => other.Sizes.Count == 1), "clean listeners receive no extra callback");
     }
 
+    [ManagedTest("RectDimensionQueueTests.ProjectionOnly", Library = LibraryUse.Before, InFullRun = true, Order = 23)]
+    internal static void ProjectionOnly()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = Rect(100);
+            var canvas = root.gameObject.AddComponent<Canvas>();
+            var camera = new GameObject().AddComponent<Camera>();
+            DisunityHost.RenderThroughCamera(canvas, camera, 30);
+            var child = Rect(50);
+            child.SetParent(root, false);
+            var watcher = child.gameObject.AddComponent<Watcher>();
+            Canvas.ForceUpdateCanvases();
+            var visits = CountVisits(() =>
+            {
+                camera.projectionMatrix = Matrix4x4.Translate(new Vector3(0.1f, 0, 0)) * camera.projectionMatrix;
+                Canvas.ForceUpdateCanvases();
+                camera.ResetProjectionMatrix();
+                Canvas.ForceUpdateCanvases();
+            });
+#if DEBUG
+            Expect.Equal(0, visits, "projection-only writes do not queue dimension listeners");
+#endif
+            Expect.Equal(1, watcher.Sizes.Count, "changing a camera projection does not resize its canvas");
+            camera.cullingMask = 1;
+            Expect.That(!RectDimensionMessages.HasPendingChange, "changing the camera mask leaves the dimension queue clean");
+            Canvas.ForceUpdateCanvases();
+            Expect.Equal(1, watcher.Sizes.Count, "changing a camera mask does not resize its canvas");
+            child.sizeDelta = new(75, 10);
+            Canvas.ForceUpdateCanvases();
+            Expect.Equal(new Vector2(75, 10), watcher.Sizes[^1], "actual size changes still reach the listener");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    [ManagedTest("RectDimensionQueueTests.RenderOnlyRetirement", Library = LibraryUse.Before, InFullRun = true, Order = 23)]
+    internal static void RenderOnlyRetirement()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var rect = Rect(100);
+            var watcher = rect.gameObject.AddComponent<Watcher>();
+            var stripe = rect.gameObject.RetirementStripe;
+            var unrelated = Enumerable.Range(0, 4096).Select(_ => new GameObject())
+                .First(owner => owner.RetirementStripe == stripe);
+            unrelated.AddComponent<SpriteRenderer>();
+            Canvas.ForceUpdateCanvases();
+            var before = PresentationReadCache.RectListener(rect.gameObject);
+            UnityEngine.Object.Destroy(unrelated);
+            Expect.Equal(before, PresentationReadCache.RectListener(rect.gameObject),
+                "retiring render-only content must not invalidate the rect sharing its stripe");
+            Canvas.ForceUpdateCanvases();
+            Expect.Equal(1, watcher.Sizes.Count, "the unrelated rectangle stays the same size");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static int CountVisits(Action action)
+    {
+        int visits = 0;
+#if DEBUG
+        RectDimensionMessages.OnListenerVisit = () => visits++;
+        try { action(); }
+        finally { RectDimensionMessages.OnListenerVisit = null; }
+#else
+        action();
+#endif
+        return visits;
+    }
+
     private static RectTransform Rect(float width)
     {
         var rect = new GameObject().AddComponent<RectTransform>();

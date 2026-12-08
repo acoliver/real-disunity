@@ -17,6 +17,10 @@ Scripts can still query the size and pivot with `ui_extent`.
 
 Constant scaling sets pixels per logical unit. Viewport matching uses the geometric interpolation of width and height ratios against a positive reference resolution. Recompute layout after viewport changes; there is no persistent layout cache to invalidate.
 
+Camera canvases size their rectangles from the viewport and canvas scale. A camera's render
+projection changes neither input, so projection writes do not invalidate rectangle observations.
+Changes to camera availability and world pose still invalidate camera-dependent layout.
+
 ## Native pointer routing and controls
 
 `InputAction::Pointer` carries physical host-pixel positions measured from the top left,

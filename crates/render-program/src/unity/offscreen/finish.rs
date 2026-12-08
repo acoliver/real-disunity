@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use worldrunner_render_post::contracts::{
     AccessMode, AllocationKey, BufferBinding, BufferBindingKind, BufferUse, BufferUseKind,
-    CheckedBindings, CheckedDraw, ContractError, FullscreenVertices, RasterPass, TypedOperation,
-    TypedWork, VertexStream,
+    CheckedBindings, CheckedDraw, ContractError, FullscreenVertices, RasterPass, SamplerBinding,
+    TextureBinding, TypedOperation, TypedWork, VertexStream,
 };
 
 use crate::draw::VertexInput;
@@ -19,6 +19,7 @@ use crate::state::{ColorState, RenderState};
 
 use super::blit_steps::BlitStep;
 use super::error::OffscreenError;
+use super::finish_cache::{DrawKey, FinishCache, GroupKey};
 use super::plan::DrawPlan;
 use super::resample::ResampleStep;
 use super::steps::{BufferReads, CameraDraw, Step, push_buffer_use};
@@ -36,6 +37,7 @@ pub(super) struct Finish<'a> {
     pub(super) runtime: &'a mut ProgramRuntime,
     pub(super) tracker: &'a mut Tracker,
     pub(super) pipelines: &'a mut HashMap<blake3::Hash, CachedPipeline>,
+    pub(super) cache: &'a mut FinishCache,
     /// The constants buffers in the registry, one for each chunk of the frame's constants.
     pub(super) constants: Vec<AllocationKey>,
 }
@@ -95,7 +97,6 @@ impl Finish<'_> {
     ) -> Result<(Vec<CheckedBindings>, Vec<BufferUse>), OffscreenError> {
         let slots = plan.entry.program.layout().slots();
         let sets = slots.iter().map(|slot| slot.set + 1).max().unwrap_or(0);
-        let device = self.runtime.device().clone();
         let mut groups = Vec::new();
         let mut uses = Vec::new();
         for set in 0..sets {
@@ -111,48 +112,75 @@ impl Finish<'_> {
                 .filter(|(s, _)| *s == set)
                 .map(|(_, binding)| binding.clone())
                 .collect();
-            let mut buffers = Vec::new();
-            for constant in plan.constants.iter().filter(|c| c.set == set) {
-                let key = *self
-                    .constants
-                    .get(constant.chunk)
-                    .ok_or(ContractError::Pipeline)?;
-                let view = self.tracker.buffer_view(
-                    key,
-                    constant.offset..constant.offset + constant.len,
-                    1,
-                )?;
-                uses.push(BufferUse::read(view.clone(), BufferUseKind::Uniform));
-                buffers.push(BufferBinding {
-                    binding: constant.binding,
-                    visibility: constant.visibility,
-                    view,
-                    kind: BufferBindingKind::Uniform,
-                    dynamic_offset: None,
-                });
-            }
-            for storage in plan.storage.iter().filter(|s| s.set == set) {
-                uses.push(BufferUse::read(
-                    storage.view.clone(),
-                    BufferUseKind::Storage,
-                ));
-                buffers.push(BufferBinding {
-                    binding: storage.binding,
-                    visibility: storage.visibility,
-                    view: storage.view.clone(),
-                    kind: BufferBindingKind::Storage(AccessMode::Read),
-                    dynamic_offset: None,
-                });
-            }
-            let registry = &self.tracker.registry;
-            let built = self.runtime.guarded(|| {
-                CheckedBindings::build_with_resources(
-                    &device, registry, &textures, &buffers, &samplers,
-                )
-            })?;
-            groups.push(built?);
+            let buffers = self.buffer_bindings(plan, set)?;
+            uses.extend(buffers.iter().map(|entry| {
+                let kind = match entry.kind {
+                    BufferBindingKind::Uniform => BufferUseKind::Uniform,
+                    BufferBindingKind::Storage(_) => BufferUseKind::Storage,
+                };
+                BufferUse::read(entry.view.clone(), kind)
+            }));
+            groups.push(self.checked_group(&textures, &buffers, &samplers)?);
         }
         Ok((groups, uses))
+    }
+
+    fn buffer_bindings(
+        &self,
+        plan: &DrawPlan,
+        set: u32,
+    ) -> Result<Vec<BufferBinding>, OffscreenError> {
+        let mut bindings = Vec::new();
+        for constant in plan.constants.iter().filter(|c| c.set == set) {
+            let key = *self
+                .constants
+                .get(constant.chunk)
+                .ok_or(ContractError::Pipeline)?;
+            let view = self.tracker.buffer_view(
+                key,
+                constant.offset..constant.offset + constant.len,
+                1,
+            )?;
+            bindings.push(BufferBinding {
+                binding: constant.binding,
+                visibility: constant.visibility,
+                view,
+                kind: BufferBindingKind::Uniform,
+                dynamic_offset: None,
+            });
+        }
+        for storage in plan.storage.iter().filter(|s| s.set == set) {
+            bindings.push(BufferBinding {
+                binding: storage.binding,
+                visibility: storage.visibility,
+                view: storage.view.clone(),
+                kind: BufferBindingKind::Storage(AccessMode::Read),
+                dynamic_offset: None,
+            });
+        }
+        Ok(bindings)
+    }
+
+    pub(super) fn checked_group(
+        &mut self,
+        textures: &[TextureBinding],
+        buffers: &[BufferBinding],
+        samplers: &[SamplerBinding],
+    ) -> Result<CheckedBindings, OffscreenError> {
+        let key = GroupKey::new(self.tracker, textures, buffers, samplers);
+        if let Some(group) = self.cache.groups.get(&key) {
+            self.runtime.counters.offscreen_group_hit();
+            return Ok(group);
+        }
+        let device = self.runtime.device();
+        let registry = &self.tracker.registry;
+        let group = self.runtime.guarded(|| {
+            CheckedBindings::build_with_resources(device, registry, textures, buffers, samplers)
+        })??;
+        self.runtime.counters.bind_group_built();
+
+        self.cache.groups.insert(key, &group);
+        Ok(group)
     }
 
     /// A draw of the camera's program: a rebinding of the pipeline an earlier draw made when its
@@ -166,23 +194,7 @@ impl Finish<'_> {
         bindings: Vec<CheckedBindings>,
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = &draw.plan.entry.program;
-        let mut state = draw
-            .plan
-            .state
-            .neutral_with_stencil(draw.front_face, draw.signature.has_stencil());
-        if draw.raster.coverage_alpha {
-            coverage_alpha(&mut state);
-        }
-        if draw.topology.is_triangles() {
-            // A depth bias is drawn for triangles only, and the pass's own state has none.
-            if let Some(depth) = state.depth.as_mut() {
-                depth.bias = draw.raster.bias;
-            }
-        }
-        let reference = state.stencil.as_ref().map(|stencil| stencil.reference);
-        if let Some(stencil) = state.stencil.as_mut() {
-            stencil.reference = 0;
-        }
+        let (state, reference) = camera_state(draw);
         let layouts = vertex_layouts(&draw.vertices.inputs);
         let colors = draw_colors(draw.signature, &state, &draw.plan.entry.color_outputs)?;
         let request = PipelineRequest {
@@ -195,8 +207,21 @@ impl Finish<'_> {
             primitive: Primitive::new(draw.topology, None),
         };
         request.check_color_outputs()?;
-        let key = request.key();
-        let checked = self.pipeline_draw(&request, key, draw, bindings)?;
+        let key = DrawKey {
+            pipeline: checked_pipeline_key("offscreen camera", &request, &bindings),
+            groups: bindings.iter().map(|group| group.group().clone()).collect(),
+            geometry: draw.geometry.clone(),
+        };
+        let checked = if let Some(checked) = self.cache.draws.get(&key) {
+            self.runtime.counters.offscreen_draw_hit();
+            checked
+        } else {
+            let checked = self.pipeline_draw(&request, key.pipeline, draw, bindings)?;
+            self.runtime.counters.draw_prepared();
+            self.cache.draws.insert(key, &checked);
+            checked
+        };
+        // Dynamic commands always reflect the current draw.
         let checked = match reference {
             Some(reference) => checked.with_stencil_reference(reference),
             None => checked,
@@ -211,7 +236,7 @@ impl Finish<'_> {
         })
     }
 
-    /// The draw of `request`, from the pipeline of `key` if an earlier draw made it.
+    /// Reuses a prototype for this request and its exact checked bind-group layouts.
     fn pipeline_draw(
         &mut self,
         request: &PipelineRequest<'_>,
@@ -221,14 +246,9 @@ impl Finish<'_> {
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = request.program;
         if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
-            match prototype.rebind(bindings.clone(), draw.geometry.clone()) {
-                Ok(rebound) => {
-                    self.runtime.counters.pipeline_hit();
-                    return Ok(rebound);
-                }
-                Err(ContractError::Pipeline) => {}
-                Err(error) => return Err(error.into()),
-            }
+            let rebound = prototype.rebind(bindings, draw.geometry.clone())?;
+            self.runtime.counters.pipeline_hit();
+            return Ok(rebound);
         }
         let modules = self.runtime.program_modules(program)?;
         let device = self.runtime.device().clone();
@@ -288,7 +308,7 @@ impl Finish<'_> {
             primitive: Primitive::TRIANGLE_LIST,
         };
         request.check_color_outputs()?;
-        let key = fullscreen_key(&request, bindings);
+        let key = checked_pipeline_key("offscreen fullscreen", &request, bindings);
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {
             self.runtime.counters.pipeline_hit();
             return Ok(pipeline.clone());
@@ -315,18 +335,11 @@ impl Finish<'_> {
     /// The draw of a resample: the source bound as a texture and a sampler, three vertices from
     /// the shader and no buffers.
     fn resample(&mut self, step: &ResampleStep) -> Result<TypedOperation, OffscreenError> {
-        let device = self.runtime.device().clone();
-        let registry = &self.tracker.registry;
-        let built = self.runtime.guarded(|| {
-            CheckedBindings::build_with_resources(
-                &device,
-                registry,
-                std::slice::from_ref(&step.texture),
-                &[],
-                std::slice::from_ref(&step.sampler),
-            )
-        })?;
-        let bindings = vec![built?];
+        let bindings = vec![self.checked_group(
+            std::slice::from_ref(&step.texture),
+            &[],
+            std::slice::from_ref(&step.sampler),
+        )?];
         let state = RenderState::fullscreen();
         let color = step.color.view.format();
         let signature = TargetSignature::new(&[color], None, 1)?;
@@ -389,10 +402,35 @@ impl Finish<'_> {
     }
 }
 
-/// Extend the camera pipeline's request key with the actual layout of each checked group. The
-/// groups themselves are rebuilt with each pass, but compatible explicit layouts share a pipeline.
-fn fullscreen_key(request: &PipelineRequest<'_>, bindings: &[CheckedBindings]) -> blake3::Hash {
-    let mut key = Key::new("offscreen fullscreen");
+fn camera_state(draw: &CameraDraw) -> (RenderState, Option<u32>) {
+    let mut state = draw
+        .plan
+        .state
+        .neutral_with_stencil(draw.front_face, draw.signature.has_stencil());
+    if draw.raster.coverage_alpha {
+        coverage_alpha(&mut state);
+    }
+    if draw.topology.is_triangles() {
+        // A depth bias is drawn for triangles only, and the pass's own state has none.
+        if let Some(depth) = state.depth.as_mut() {
+            depth.bias = draw.raster.bias;
+        }
+    }
+    let reference = state.stencil.as_ref().map(|stencil| stencil.reference);
+    if let Some(stencil) = state.stencil.as_mut() {
+        stencil.reference = 0;
+    }
+    (state, reference)
+}
+
+/// Include the ordered layout entries that checked draws require for rebinding. The groups
+/// themselves can be rebuilt with different resources and still share the same pipeline.
+fn checked_pipeline_key(
+    kind: &str,
+    request: &PipelineRequest<'_>,
+    bindings: &[CheckedBindings],
+) -> blake3::Hash {
+    let mut key = Key::new(kind);
     key.hash(request.key());
     key.value(&bindings.len());
     for binding in bindings {

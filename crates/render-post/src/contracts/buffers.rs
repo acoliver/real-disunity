@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::{AccessMode, AllocationKey, ContractError, ResourceLifetime, ResourceRegistry};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BufferView {
     pub(super) allocation: AllocationKey,
     pub(super) range: Range<u64>,
@@ -88,7 +88,12 @@ impl ResourceRegistry {
             }
             return Ok(entry.key);
         }
-        let key = super::registry::next_key();
+        let key = self
+            .prior_keys
+            .buffers
+            .get(buffer)
+            .copied()
+            .unwrap_or_else(super::registry::next_key);
         self.push_buffer(BufferAllocation {
             key,
             buffer: buffer.clone(),

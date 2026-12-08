@@ -162,6 +162,10 @@ impl PreparedObjects {
         objects
     }
 
+    pub(crate) fn skin_palette(&self) -> Option<&Buffer> {
+        self.palette.as_ref()
+    }
+
     /// Lends the scene palette through `table`, so that a skinned program of the material finds
     /// it. A static program does not declare the binding and ignores the entry.
     fn lend(&self, mut table: ImportTable) -> Arc<ImportTable> {

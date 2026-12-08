@@ -7,35 +7,26 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use worldrunner_render_post::contracts::AllocationKey;
-use worldrunner_render_post::contracts::BufferUse;
-use worldrunner_render_post::contracts::BufferUseKind;
-use worldrunner_render_post::contracts::BufferView;
-use worldrunner_render_post::contracts::ResourceLifetime;
 use worldrunner_render_post::contracts::ResourceUse;
 use worldrunner_render_post::contracts::SamplerBinding;
 use worldrunner_render_post::contracts::TextureBinding;
 
 use crate::budget::Reservation;
-use crate::draw::VertexInput;
 use crate::error::ProgramError;
-use crate::ids::MeshId;
 use crate::ids::ShaderId;
 use crate::ids::TextureId;
 use crate::layers::Layers;
 use crate::layout::Slot;
 use crate::packet::TargetSignature;
 use crate::program::GraphicsProgram;
-use crate::resources::BufferHandle;
 use crate::runtime::ProgramRuntime;
 use crate::sampler::SamplerCache;
 use crate::sampler::SamplerState;
-use crate::unity::constants::pack_layout;
 use crate::unity::shader::PassSelector;
 use crate::unity::shader::ProgramShader;
 use crate::unity::shader::Variant;
 use crate::unity::state::RenderState;
-use crate::unity::state::resolve_state;
+use crate::unity::state::resolve_state_with;
 use crate::unity::targets::BufferTarget;
 use crate::unity::targets::ConstantBufferTarget;
 use crate::unity::targets::TextureTarget;
@@ -45,24 +36,27 @@ use super::constants_plan::ConstantsPlan;
 use super::counts::DrawCounts;
 use super::defaults::DeclaredInputs;
 use super::defaults::DefaultBuffers;
-use super::defaults::Fill;
 use super::defaults::declared_inputs;
-use super::defaults::default_for;
 use super::depth_range;
 use super::dots::DotsDraw;
 use super::error::OffscreenError;
 use super::frame::UndeclaredTextures;
 use super::meshes::MeshTable;
+use super::packed_blocks::PackedBlocks;
 use super::probe::CONSTANT_ENTRY;
 use super::probe::CONSTANT_FRAGMENT;
 use super::probe::DrawFacts;
-use super::sampling::{self};
+use super::sampling;
+use super::selection::{
+    DrawSource, RetainedDraw, RetainedPlanning, Selection, SelectionKey, mesh_revision,
+};
 use super::storage_buffers::PendingStorage;
 use super::storage_buffers::check_stage_limits;
 use super::storage_buffers::require_buffers;
 use super::texel_size;
 use super::textures::TextureTable;
 use super::tracker::Tracker;
+use super::vertices::{self, VertexPlan};
 
 /// A graphics program with the parts of its parameters every draw of it needs.
 pub(super) struct ProgramEntry {
@@ -130,14 +124,6 @@ pub(super) struct DrawPlan {
     pub(super) unset: BTreeSet<String>,
 }
 
-/// The program and render state `choose` picked for a draw, and the state properties no layer
-/// supplied.
-pub(super) struct Chosen {
-    pub(super) entry: Arc<ProgramEntry>,
-    pub(super) state: RenderState,
-    unset: BTreeSet<String>,
-}
-
 /// Set in the blob number of the key of a program whose fragment stage writes a constant colour,
 /// which no shader's blob numbers reach.
 const CONSTANT_FRAGMENT_KEY: u32 = 1 << 31;
@@ -156,40 +142,10 @@ fn constant_fragment() -> Result<crate::module::StageProgram, ProgramError> {
     )?)
 }
 
-/// The first shader input number of the tables that number their inputs as the Unity 6 player's
-/// do for most variants (10,002 of 10,773 in the Old World player): the module's location is the
-/// number minus 13. A table with every number below 13 gives the locations themselves.
-const PROGRAM_INPUT_BASE: i8 = 13;
-
-/// The number to subtract from a table's shader inputs to get the module's locations.
-fn input_base(table: &[[i8; 2]]) -> Result<i8, OffscreenError> {
-    let mut inputs = table.iter().map(|pair| pair[1]);
-    let Some(first) = inputs.next() else {
-        return Ok(0);
-    };
-    let (low, high) = inputs.fold((first, first), |(low, high), input| {
-        (low.min(input), high.max(input))
-    });
-    match (low >= PROGRAM_INPUT_BASE, high >= PROGRAM_INPUT_BASE) {
-        (true, true) => Ok(PROGRAM_INPUT_BASE),
-        (false, false) => Ok(0),
-        _ => Err(OffscreenError::MixedInputNumbering { low, high }),
-    }
-}
-
-/// The vertex streams a program reads from a mesh.
-pub(super) struct VertexPlan {
-    pub(super) inputs: Vec<VertexInput>,
-    pub(super) views: Vec<BufferView>,
-    pub(super) uses: Vec<BufferUse>,
-    /// The (source channel, shader input, format) of each input that reads a constant because the
-    /// mesh lacks the channel.
-    pub(super) defaulted: Vec<(i8, i8, wgpu::VertexFormat)>,
-}
-
 /// What chooses a draw's program and feeds its parameters.
 pub(super) struct DrawSpec<'a> {
     pub(super) shader: ShaderId,
+    pub(super) source: DrawSource,
     pub(super) keywords: Vec<&'a str>,
     pub(super) selector: PassSelector,
     pub(super) layers: Layers<'a>,
@@ -212,6 +168,7 @@ pub(super) struct Services<'a> {
     pub(super) defaults: DefaultBuffers,
     pub(super) tracker: &'a mut Tracker,
     pub(super) constants: &'a mut ConstantsPlan,
+    pub(super) planning: &'a mut RetainedPlanning,
     pub(super) missing: &'a mut BTreeSet<String>,
     pub(super) counts: &'a mut DrawCounts,
     /// The reservations of the storage the frame uses, which the frame holds.
@@ -224,10 +181,47 @@ pub(super) struct Services<'a> {
 }
 
 impl Services<'_> {
-    /// Chooses the program of `spec`, packs its constants, binds its textures and samplers.
-    pub(super) fn plan_program(&mut self, spec: &DrawSpec<'_>) -> Result<DrawPlan, OffscreenError> {
-        let chosen = self.choose(spec)?;
-        self.plan_chosen(spec, chosen)
+    pub(super) fn plan_program(
+        &mut self,
+        spec: &DrawSpec<'_>,
+    ) -> Result<(DrawPlan, VertexPlan), OffscreenError> {
+        let mut retained = self.planning.take_draw();
+        let planned = self.plan_draw(spec, &mut retained);
+        self.planning.finish_draw(retained);
+        planned
+    }
+
+    fn plan_draw(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        retained: &mut RetainedDraw,
+    ) -> Result<(DrawPlan, VertexPlan), OffscreenError> {
+        let selected = match &mut retained.selection {
+            Some(held) if held.matches(self, spec) => {
+                self.runtime.counters.plans_reused();
+                held
+            }
+            selection => {
+                self.runtime.counters.plans_selected();
+                selection.insert(self.select(spec)?)
+            }
+        };
+        let plan = self.apply(spec, selected, &mut retained.blocks)?;
+        // Preserve refusal order: mesh channels are checked after bindings, as before.
+        let mut vertices = VertexPlan::default();
+        if let Some(mesh) = selected.key.source.mesh() {
+            let streams = match &mut selected.streams {
+                Some(streams) => streams,
+                empty => empty.insert(vertices::select(
+                    self.meshes.get(mesh)?,
+                    mesh,
+                    &selected.entry,
+                    self.defaults,
+                )?),
+            };
+            vertices = self.apply_vertices(mesh, streams)?;
+        }
+        Ok((plan, vertices))
     }
 
     /// Adds the names a kept draw left unset to those the frame reports. A draw left out reports
@@ -236,22 +230,18 @@ impl Services<'_> {
         self.missing.extend(plan.unset.iter().cloned());
     }
 
-    /// Packs the constants of the program `choose` picked for `spec` and binds its textures and
-    /// samplers.
-    pub(super) fn plan_chosen(
+    /// Build the frame-local bindings and check them against the current tracker.
+    fn apply(
         &mut self,
         spec: &DrawSpec<'_>,
-        chosen: Chosen,
+        chosen: &Selection,
+        blocks: &mut PackedBlocks,
     ) -> Result<DrawPlan, OffscreenError> {
-        let Chosen {
-            entry,
-            state: render_state,
-            unset,
-        } = chosen;
-        let slots = entry.program.layout().slots().to_vec();
+        let entry = &chosen.entry;
+        let slots = entry.program.layout().slots();
         let mut plan = DrawPlan {
-            entry,
-            state: render_state,
+            entry: entry.clone(),
+            state: chosen.state.clone(),
             constants: Vec::new(),
             textures: Vec::new(),
             samplers: Vec::new(),
@@ -259,22 +249,25 @@ impl Services<'_> {
             texture_uses: Vec::new(),
             facts: self.probing.then(DrawFacts::default),
             stand_ins: Vec::new(),
-            unset,
+            unset: chosen.unset.clone(),
         };
-        let entry = Arc::clone(&plan.entry);
-        // Every texture and structured buffer is looked for before anything is bound, so a draw
-        // that lacks one changes nothing in the frame.
-        self.require_textures(spec, &entry, &slots)?;
-        let storage = require_buffers(spec, &entry, &slots, self.defaults)?;
+        let mut textures = chosen.textures.iter().peekable();
         let mut sampler_states = HashMap::new();
         let mut any_unfiltered = false;
-        for slot in &slots {
+        for (index, slot) in slots.iter().enumerate() {
             match slot.ty {
                 wgpu::BindingType::Buffer { .. } => {
-                    self.bind_constants(spec, &entry, slot, &mut plan)?;
+                    self.bind_constants(spec, entry, slot, &mut plan, blocks)?;
                 }
                 wgpu::BindingType::Texture { .. } => {
-                    let read = self.bind_texture(spec, &entry, slot, &mut plan)?;
+                    let texture = textures.next_if(|texture| texture.slot == index).ok_or(
+                        OffscreenError::UnsupportedBinding {
+                            set: slot.set,
+                            binding: slot.binding,
+                            what: "a texture no parameter names",
+                        },
+                    )?;
+                    let read = self.bind_texture(spec, entry, slot, &mut plan, texture)?;
                     any_unfiltered |= read.unfiltered;
                     if let Some(sampler) = entry.samplers.get(&(slot.set, slot.binding)) {
                         let key = (slot.set, *sampler);
@@ -284,20 +277,20 @@ impl Services<'_> {
                 _ => {}
             }
         }
-        for slot in &slots {
+        for slot in slots {
             if let wgpu::BindingType::Sampler(kind) = slot.ty {
                 let states = (&sampler_states, any_unfiltered);
-                self.bind_sampler(&entry, slot, kind, states, &mut plan);
+                self.bind_sampler(entry, slot, kind, states, &mut plan);
             }
         }
-        for input in &storage {
+        for input in &chosen.storage {
             self.bind_storage(input, &mut plan)?;
         }
         Ok(plan)
     }
 
-    /// The program and render state of the pass and variant `spec` selects.
-    pub(super) fn choose(&mut self, spec: &DrawSpec<'_>) -> Result<Chosen, OffscreenError> {
+    /// Select the program and describe its inputs without touching the frame tracker.
+    fn select(&mut self, spec: &DrawSpec<'_>) -> Result<Selection, OffscreenError> {
         let started = std::time::Instant::now();
         let shader = self
             .shaders
@@ -319,12 +312,44 @@ impl Services<'_> {
             entry
         };
         self.counts.program_time += started.elapsed();
-        let mut state = resolve_state(&resolved.state, &spec.layers.values())?;
+        let mut state_reads = Vec::new();
+        let mut state = resolve_state_with(&resolved.state, |name| {
+            let value = spec.layers.value(name);
+            state_reads.push((name.to_owned(), value.cloned()));
+            value
+        })?;
         state.state.depth_compare = depth_range::depth_test(state.state.depth_compare);
-        Ok(Chosen {
+        // Refuse procedural vertex inputs before either resource preflight.
+        let inputs = entry.vertex_input_count();
+        if matches!(spec.source, DrawSource::Generated(..)) && inputs > 0 {
+            return Err(OffscreenError::ProceduralVertexInputs {
+                shader: spec.shader,
+                pass: entry.pass,
+                inputs,
+            });
+        }
+        let textures = self.select_textures(spec, &entry)?;
+        let storage = require_buffers(spec, &entry, entry.program.layout().slots(), self.defaults)?;
+        Ok(Selection {
             entry,
             state: state.state,
             unset: state.defaulted.into_iter().collect(),
+            textures,
+            storage,
+            streams: None,
+            key: SelectionKey {
+                program: key,
+                constant_fragment: self.constant_fragment,
+                source: spec.source,
+                mesh: mesh_revision(self, spec.source),
+                selector: spec.selector.clone(),
+                keywords: spec
+                    .keywords
+                    .iter()
+                    .map(|keyword| (*keyword).to_owned())
+                    .collect(),
+                state_reads,
+            },
         })
     }
 
@@ -378,9 +403,10 @@ impl Services<'_> {
     fn bind_constants(
         &mut self,
         spec: &DrawSpec<'_>,
-        entry: &ProgramEntry,
+        entry: &Arc<ProgramEntry>,
         slot: &Slot,
         plan: &mut DrawPlan,
+        blocks: &mut PackedBlocks,
     ) -> Result<(), OffscreenError> {
         // A storage buffer is not packed from the layers' values: `require_buffers` found its
         // buffer, and `bind_storage` binds it.
@@ -391,15 +417,16 @@ impl Services<'_> {
         else {
             return Ok(());
         };
-        let target = entry
+        let index = entry
             .constants
             .iter()
-            .find(|t| (t.set, t.binding) == (slot.set, slot.binding))
+            .position(|t| (t.set, t.binding) == (slot.set, slot.binding))
             .ok_or(OffscreenError::UnsupportedBinding {
                 set: slot.set,
                 binding: slot.binding,
                 what: "a uniform buffer no parameter describes",
             })?;
+        let target = &entry.constants[index];
         let min_len = usize::try_from(slot.min_size).unwrap_or(usize::MAX);
         let texel_sizes = texel_size::texel_sizes(
             self.textures,
@@ -417,11 +444,11 @@ impl Services<'_> {
         if let Some(set) = &dots {
             values.insert(0, set);
         }
-        let packed = pack_layout(&target.buffer, &[], &values, min_len)?;
+        let packed = blocks.get(entry, index, min_len, &values, &self.runtime.counters)?;
         if let Some(facts) = plan.facts.as_mut() {
-            facts.note_constants(&target.buffer, &packed, slot.visibility, &values);
+            facts.note_constants(&target.buffer, packed, slot.visibility, &values);
         }
-        plan.unset.extend(packed.missing);
+        plan.unset.extend(packed.missing.iter().cloned());
         let placed = self.constants.push(&packed.bytes)?;
         plan.constants.push(PendingConstant {
             set: slot.set,
@@ -457,89 +484,11 @@ impl Services<'_> {
             .depth
             .map(|handle| self.runtime.gpu_texture(handle))
             .transpose()?;
-        let imported = self.tracker.import(id, color.as_ref(), depth.as_ref())?;
+        let generation = info.spec.as_ref().map_or(0, |spec| spec.generation);
+        let imported = self
+            .tracker
+            .import(id, color.as_ref(), depth.as_ref(), generation)?;
         Ok((imported, info.sampler))
-    }
-
-    /// The vertex streams `entry`'s program reads from `mesh`, by its table of source channels and
-    /// the shader inputs they feed. An optional channel the mesh lacks reads a constant.
-    pub(super) fn plan_vertices(
-        &mut self,
-        mesh: MeshId,
-        entry: &ProgramEntry,
-    ) -> Result<VertexPlan, OffscreenError> {
-        let info = self.meshes.get(mesh)?;
-        self.shares
-            .push(self.runtime.store.buffer_reservation(info.buffer)?);
-        let buffer = self.runtime.gpu_buffer(info.buffer)?;
-        let key =
-            self.tracker
-                .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
-        let mut plan = VertexPlan {
-            inputs: Vec::new(),
-            views: Vec::new(),
-            uses: Vec::new(),
-            defaulted: Vec::new(),
-        };
-        let base = input_base(&entry.variant.channels.channels)?;
-        for &[source, target] in &entry.variant.channels.channels {
-            let location = u32::try_from(target - base).map_err(|_| OffscreenError::BadMesh {
-                mesh,
-                reason: format!("the shader input {target} is negative"),
-            })?;
-            if !entry.inputs.contains(location) {
-                continue;
-            }
-            let missing = OffscreenError::MissingChannel {
-                mesh,
-                channel: source,
-                input: target,
-            };
-            let (handle, key, range, stride, format) = if let Some(channel) = info.channel(source) {
-                (
-                    info.buffer,
-                    key,
-                    channel.range.clone(),
-                    channel.format.stride(),
-                    channel.format.vertex_format(),
-                )
-            } else {
-                let constant = default_for(source, location, &entry.inputs).ok_or(missing)?;
-                plan.defaulted.push((source, target, constant.format));
-                let (handle, key) = self.import_default(constant.fill)?;
-                (handle, key, 0..DefaultBuffers::LEN, 0, constant.format)
-            };
-            let view = self.tracker.buffer_view(key, range, 0)?;
-            plan.uses
-                .push(BufferUse::read(view.clone(), BufferUseKind::Vertex));
-            plan.views.push(view);
-            plan.inputs.push(VertexInput {
-                buffer: handle,
-                stride,
-                step: wgpu::VertexStepMode::Vertex,
-                attributes: vec![wgpu::VertexAttribute {
-                    format,
-                    offset: 0,
-                    shader_location: location,
-                }],
-            });
-        }
-        Ok(plan)
-    }
-
-    /// Imports the buffer of a default's `fill` for reading and has the frame hold it.
-    fn import_default(
-        &mut self,
-        fill: Fill,
-    ) -> Result<(BufferHandle, AllocationKey), OffscreenError> {
-        let handle = self.defaults.buffer(fill);
-        self.shares
-            .push(self.runtime.store.buffer_reservation(handle)?);
-        let buffer = self.runtime.gpu_buffer(handle)?;
-        let key =
-            self.tracker
-                .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
-        Ok((handle, key))
     }
 
     /// The target signature of a pass over a texture's color and depth.

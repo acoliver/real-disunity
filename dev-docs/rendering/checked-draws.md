@@ -12,6 +12,12 @@ Both constructors rebuild the pipeline layout from the actual checked groups. `C
 
 `CopyOutput::checked_draw` uses the existing nearest-copy shader. Its source must be a single-sample D2 linear-color view with the same float, renderable format as the output. It reuses the stock output-format policy and rejects unsupported output sample counts with `ContractError::CopyOutput` before GPU creation. Existing stock composition paths are unchanged.
 
+Offscreen finish reuses checked bind groups and camera draw payloads within the same arena.
+Reuse requires matching pipeline, bindings and geometry: bindings identify exact GPU allocations, texture generations and subresources, samplers, and buffer ranges, including uniform placements.
+Each build emits its current uniform uploads and ordered resource uses; pass validation still runs against that build.
+Finish drops entries it did not use, and changing arenas clears the cache.
+`ProgramRuntime::stats()` counts new groups and draws in `bind_groups_built` and `draws_prepared`, and finish reuse in `offscreen_group_hits` and `offscreen_draw_hits`.
+
 ## Rendering boundaries and ownership
 
 `TypedWork::Resolve` declares a color-only MSAA resolve boundary. It reads a stored multisampled version and writes a new single-sample version through a load/store pass with no draws. `ColorAttachment::resolve` instead resolves at the end of its authored drawing pass. Neither operation implies a hardware depth resolve.

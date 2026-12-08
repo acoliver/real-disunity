@@ -23,11 +23,22 @@ impl PlayerRetainedDriver {
         }
         if self.update_phase_timers {
             self.host.profile_graphics_update(frame)?;
+            self.host.begin_update_timings(frame);
         }
+        let views = self.update_phase_timers.then(|| self.gpu.report().planner);
         let advanced = {
             let _span = CpuProfile::span("game_loop");
             self.script.advance(&mut self.host, &turn)
         };
+        if let Some(views) = views {
+            self.host.report_update_timings()?;
+            let now = self.gpu.report().planner;
+            eprintln!(
+                "[update-views] f{frame} created={} reused={}",
+                now.views_created - views.views_created,
+                now.views_reused - views.views_reused
+            );
+        }
         if frame == 0 {
             crate::startup::first_dispatch(&self.host);
         }

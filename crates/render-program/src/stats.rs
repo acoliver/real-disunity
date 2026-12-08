@@ -17,6 +17,14 @@ pub struct RuntimeStats {
     pub pipelines_built: u64,
     /// Compatible pipeline requests reused from the runtime caches.
     pub pipeline_hits: u64,
+    /// Offscreen constant blocks packed from property values.
+    pub blocks_packed: u64,
+    /// Offscreen constant blocks reused from retained packed bytes.
+    pub blocks_reused: u64,
+    /// Offscreen draw plans selected from their inputs.
+    pub plans_selected: u64,
+    /// Offscreen draw selections reused from a previous build.
+    pub plans_reused: u64,
     /// Content keys computed for render pipeline requests. A program computes the key of each
     /// distinct request once; a request repeated in later frames reuses it.
     pub pipeline_keys_computed: u64,
@@ -26,8 +34,12 @@ pub struct RuntimeStats {
     /// bind group to `bind_groups_built`; a draw that binds a prepared set adds neither.
     pub sets_prepared: u64,
     /// Draws prepared, whether by `prepare_draw`, a material, an admission or
-    /// `prepare_imported_draw`.
+    /// `prepare_imported_draw`, or a checked offscreen draw built at finish.
     pub draws_prepared: u64,
+    /// Checked bind groups reused during offscreen finish.
+    pub offscreen_group_hits: u64,
+    /// Checked draw payloads reused during offscreen finish, bypassing prototype lookup.
+    pub offscreen_draw_hits: u64,
     /// Staging buffers made for block-image transfers: one for the first transfer and another
     /// only when a later transfer needs more room than the one held.
     pub transfer_buffers_built: u64,
@@ -42,11 +54,17 @@ pub(crate) struct Counters {
     pipeline_nanos: AtomicU64,
     pipelines: AtomicU64,
     pipeline_hits: AtomicU64,
+    blocks_packed: AtomicU64,
+    blocks_reused: AtomicU64,
+    plans_selected: AtomicU64,
+    plans_reused: AtomicU64,
     profile_pipeline_cache: AtomicBool,
     pipeline_keys: AtomicU64,
     bind_groups: AtomicU64,
     sets: AtomicU64,
     draws: AtomicU64,
+    offscreen_group_hits: AtomicU64,
+    offscreen_draw_hits: AtomicU64,
     transfer_buffers: AtomicU64,
 }
 
@@ -65,6 +83,26 @@ impl Counters {
         if self.profiling_pipeline_cache() {
             self.pipeline_hits.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn blocks_packed(&self) {
+        self.blocks_packed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn plans_selected(&self) {
+        self.plans_selected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn blocks_reused(&self) {
+        self.blocks_reused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn plans_reused(&self) {
+        self.plans_reused.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn profile_pipeline_cache(&self, enabled: bool) {
@@ -92,6 +130,16 @@ impl Counters {
         self.draws.fetch_add(1, Ordering::Relaxed);
     }
 
+    #[cfg(feature = "unity")]
+    pub(crate) fn offscreen_group_hit(&self) {
+        self.offscreen_group_hits.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn offscreen_draw_hit(&self) {
+        self.offscreen_draw_hits.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn transfer_buffer_built(&self) {
         self.transfer_buffers.fetch_add(1, Ordering::Relaxed);
     }
@@ -106,10 +154,16 @@ impl Counters {
             modules_built: self.modules.load(Ordering::Relaxed),
             pipelines_built: self.pipelines.load(Ordering::Relaxed),
             pipeline_hits: self.pipeline_hits.load(Ordering::Relaxed),
+            blocks_packed: self.blocks_packed.load(Ordering::Relaxed),
+            blocks_reused: self.blocks_reused.load(Ordering::Relaxed),
+            plans_selected: self.plans_selected.load(Ordering::Relaxed),
+            plans_reused: self.plans_reused.load(Ordering::Relaxed),
             pipeline_keys_computed: self.pipeline_keys.load(Ordering::Relaxed),
             bind_groups_built: self.bind_groups.load(Ordering::Relaxed),
             sets_prepared: self.sets.load(Ordering::Relaxed),
             draws_prepared: self.draws.load(Ordering::Relaxed),
+            offscreen_group_hits: self.offscreen_group_hits.load(Ordering::Relaxed),
+            offscreen_draw_hits: self.offscreen_draw_hits.load(Ordering::Relaxed),
             transfer_buffers_built: self.transfer_buffers.load(Ordering::Relaxed),
         }
     }

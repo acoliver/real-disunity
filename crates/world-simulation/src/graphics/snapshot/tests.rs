@@ -169,6 +169,27 @@ fn camera_motion_rebuilds_only_cameras() {
 }
 
 #[test]
+fn camera_settings_rebuild_only_cameras_without_invalidating_rect_layout() {
+    use crate::presentation_revisions::RECT;
+
+    let mut scene = Scene::new();
+    let before = scene.frame().cameras[&scene.camera].settings;
+    let rect_revision = scene.world.presentation_revisions()[RECT];
+    let settings = Camera {
+        culling_mask: 1,
+        ..before
+    };
+    scene
+        .world
+        .set_component(scene.camera, ComponentDesc::Camera(settings))
+        .unwrap();
+
+    assert_eq!(scene.world.presentation_revisions()[RECT], rect_revision);
+    assert_eq!(scene.frame().cameras[&scene.camera].settings, settings);
+    assert_eq!(scene.world.graphics.snapshot_rebuilds, ["cameras"]);
+}
+
+#[test]
 fn material_property_change_rebuilds_only_materials() {
     let mut scene = Scene::new();
     let object = object(&mut scene.world);

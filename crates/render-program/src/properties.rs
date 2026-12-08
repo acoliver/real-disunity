@@ -27,6 +27,37 @@ pub enum PropertyValue {
     Resource(Resource),
 }
 
+impl PropertyValue {
+    /// Equality for retained work: distinguish signed zero and compare NaN payloads.
+    #[cfg(feature = "unity")]
+    pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        fn floats<const N: usize>(a: &[f32; N], b: &[f32; N]) -> bool {
+            a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+        }
+        fn arrays<const N: usize>(a: &[[f32; N]], b: &[[f32; N]]) -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| floats(a, b))
+        }
+        match (self, other) {
+            (Self::Float(a), Self::Float(b)) => a.to_bits() == b.to_bits(),
+            (Self::Vector(a), Self::Vector(b)) => floats(a, b),
+            (Self::Matrix(a), Self::Matrix(b)) => floats(a, b),
+            (Self::VectorArray(a), Self::VectorArray(b)) => arrays(a, b),
+            (Self::MatrixArray(a), Self::MatrixArray(b)) => arrays(a, b),
+            _ => self == other,
+        }
+    }
+}
+
+/// Compare two property readings, including a missing value.
+#[cfg(feature = "unity")]
+pub(crate) fn same_reading(a: Option<&PropertyValue>, b: Option<&PropertyValue>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.same_bits(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// Named property values, such as a material's or the globals'.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertySet {

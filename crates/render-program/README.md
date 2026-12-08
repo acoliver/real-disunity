@@ -673,6 +673,8 @@ The offscreen module is Unity's: it resolves the player's passes and variants fr
 It lives in the adapter as `unity::offscreen` (with `unity::shader` for `ProgramShader`), behind the `unity` feature.
 `OffscreenOperations::into_pending` hands the operations and their exports to the viewer as a format-neutral `offscreen::PendingOffscreen`.
 The viewer admits them on its frame's recording and `render-scene` encodes the resulting `offscreen::AdmittedOffscreen`.
+When the original packet is consumed or discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
+This does not change how the admitted frame retains resources through submission completion.
 Neither consumer needs the adapter feature in production.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 

@@ -3,10 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use worldrunner_render_post::contracts::TypedOperation;
-
 use crate::error::ProgramError;
 use crate::ids::TextureId;
+use crate::offscreen::OperationList;
 
 use super::{
     AssemblyStorage, AuthoredProducer, ConstantsPlan, DefaultBuffers, DrawCounts, Finish,
@@ -224,17 +223,27 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         storage: &mut AssemblyStorage,
         steps: Vec<steps::Step>,
-    ) -> Result<(Vec<TypedOperation>, usize), OffscreenError> {
-        let (constants_keys, mut operations): (Vec<_>, Vec<_>) = self
-            .upload_constants(
-                runtime,
-                &mut storage.tracker,
-                &storage.constants,
-                &mut storage.shares,
-            )?
+    ) -> Result<(OperationList, usize), OffscreenError> {
+        let uploads = self.upload_constants(
+            runtime,
+            &mut storage.tracker,
+            &storage.constants,
+            &mut storage.shares,
+        )?;
+        let mut operations = self.operation_storage.take();
+        let capacity = operations.capacity();
+        let upload_count = uploads.len();
+        operations.reserve(upload_count + steps.len());
+        if operations.capacity() != capacity {
+            runtime.counters.offscreen_operation_list_grew();
+        }
+        let constants_keys = uploads
             .into_iter()
-            .unzip();
-        let upload_count = operations.len();
+            .map(|(key, upload)| {
+                operations.push(upload);
+                key
+            })
+            .collect();
         let mut finish = Finish {
             runtime,
             tracker: &mut storage.tracker,
@@ -242,10 +251,10 @@ impl OffscreenState {
             cache: &mut self.finish_cache,
             constants: constants_keys,
         };
-        let finished = finish.operations(steps);
+        let finished = finish.operations(steps, &mut operations);
         self.finish_cache
             .end(storage.tracker.registry.finish_imports());
-        operations.extend(finished?);
+        finished?;
         Ok((operations, upload_count))
     }
 

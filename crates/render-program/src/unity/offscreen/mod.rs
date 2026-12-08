@@ -122,6 +122,7 @@ pub struct OffscreenState {
     resample: Option<GraphicsProgram>,
     pipelines: HashMap<blake3::Hash, CachedPipeline>,
     finish_cache: FinishCache,
+    operation_storage: crate::offscreen::OperationStorage,
     /// The buffers the frame's constants are uploaded into, one for each chunk, with their sizes.
     constants: Vec<(BufferHandle, u64)>,
     /// The most bytes one constants buffer may hold, when the host lowers it from the default.
@@ -158,6 +159,7 @@ impl OffscreenState {
             resample: None,
             pipelines: HashMap::new(),
             finish_cache: FinishCache::default(),
+            operation_storage: crate::offscreen::OperationStorage::default(),
             constants: Vec::new(),
             constants_limit: None,
             constants_total_limit: None,

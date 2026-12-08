@@ -46,17 +46,18 @@ impl Finish<'_> {
     pub(super) fn operations(
         &mut self,
         steps: Vec<Step>,
-    ) -> Result<Vec<TypedOperation>, OffscreenError> {
-        steps
-            .into_iter()
-            .map(|step| match step {
-                Step::Ready(operation) => Ok(operation),
-                Step::Camera { id, pass, draws } => self.camera(id, pass, &draws),
-                Step::Blit(blit) => self.blit(blit),
-                Step::Resample(resample) => self.resample(&resample),
-                Step::DepthCopy(copy) => self.depth_copy(*copy),
-            })
-            .collect()
+        operations: &mut Vec<TypedOperation>,
+    ) -> Result<(), OffscreenError> {
+        for step in steps {
+            operations.push(match step {
+                Step::Ready(operation) => operation,
+                Step::Camera { id, pass, draws } => self.camera(id, pass, &draws)?,
+                Step::Blit(blit) => self.blit(blit)?,
+                Step::Resample(resample) => self.resample(&resample)?,
+                Step::DepthCopy(copy) => self.depth_copy(*copy)?,
+            });
+        }
+        Ok(())
     }
 
     fn camera(

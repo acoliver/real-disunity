@@ -120,10 +120,9 @@ pub struct Report {
 }
 
 impl ListReport {
-    /// The counts as named lines, for a report that sums frames.
-    #[must_use]
-    pub fn named(&self) -> Vec<(String, usize)> {
-        let mut lines: Vec<(String, usize)> = [
+    /// Accumulates the named counts without building a frame-local list of names.
+    pub(crate) fn accumulate_named(&self, totals: &mut BTreeMap<String, usize>) {
+        for (name, count) in [
             ("culling records", self.culls),
             ("renderers kept by culling", self.kept),
             ("renderers culled by planes", self.out_by_planes),
@@ -135,21 +134,21 @@ impl ListReport {
                 self.shadow_outside_view,
             ),
             ("lists with nothing to draw", self.empty),
-        ]
-        .into_iter()
-        .map(|(name, count)| (name.to_owned(), count))
-        .collect();
-        lines.extend(
-            self.draws_by_tag
-                .iter()
-                .map(|(tag, count)| (format!("planned draws with pass tag {tag}"), *count)),
-        );
-        lines.extend(
-            self.left_out
-                .iter()
-                .map(|(reason, count)| (format!("left out: {reason}"), *count)),
-        );
-        lines
+        ] {
+            if let Some(total) = totals.get_mut(name) {
+                *total += count;
+            } else {
+                totals.insert(name.to_owned(), count);
+            }
+        }
+        for (tag, count) in &self.draws_by_tag {
+            *totals
+                .entry(format!("planned draws with pass tag {tag}"))
+                .or_default() += count;
+        }
+        for (reason, count) in &self.left_out {
+            *totals.entry(format!("left out: {reason}")).or_default() += count;
+        }
     }
 }
 

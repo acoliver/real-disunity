@@ -1,7 +1,7 @@
 //! Repeated builds must do less work while emitting the same uploads and pixels as cold builds.
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_post::contracts::TypedWork;
+use worldrunner_render_post::contracts::{RasterId, TypedWork};
 use worldrunner_render_program::ids::{CameraId, MaterialId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
@@ -257,4 +257,77 @@ fn retained_descriptions_match_cold_rgba_across_resource_generations() {
         measured.push(described(before, rig.runtime.stats()));
     }
     assert_eq!(measured, [[0, 0, 0], [1, 0, 1]]);
+}
+
+#[test]
+fn offscreen_handoff_reuses_operation_capacity_and_matches_cold_rgba_and_order() {
+    let mut warm = Rig::new();
+    let frame = two_passes(&mut warm);
+    let first = handoff_pixels(&mut warm, &frame);
+    let before = warm.runtime.stats().offscreen_operation_list_growths;
+    assert!(before > 0, "the cold packet allocated its operation list");
+    let second = handoff_pixels(&mut warm, &frame);
+    let mut cold = Rig::new();
+    two_passes(&mut cold);
+    assert_eq!(second, handoff_pixels(&mut cold, &frame));
+    assert_eq!(first, second);
+    assert_eq!(
+        warm.runtime.stats().offscreen_operation_list_growths - before,
+        0
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HandoffWork {
+    Upload(Vec<u8>),
+    Draws(usize),
+    Readback {
+        bytes_per_row: u32,
+        rows_per_image: u32,
+    },
+}
+
+fn handoff_pixels(
+    rig: &mut Rig,
+    frame: &OffscreenFrame,
+) -> (Vec<(RasterId, HandoffWork)>, Vec<Vec<u8>>) {
+    let mut operations = rig.build(frame).unwrap();
+    let images = [TARGET, OTHER].map(|texture| operations.read_back(texture, 0, 0).unwrap());
+    let ordered: Vec<_> = operations
+        .operations()
+        .iter()
+        .map(|op| {
+            let work = match &op.work {
+                TypedWork::Upload { bytes, .. } => HandoffWork::Upload(bytes.clone()),
+                TypedWork::Draws { draws, .. } => HandoffWork::Draws(draws.len()),
+                TypedWork::ReadbackTexture {
+                    bytes_per_row,
+                    rows_per_image,
+                    ..
+                } => HandoffWork::Readback {
+                    bytes_per_row: *bytes_per_row,
+                    rows_per_image: *rows_per_image,
+                },
+                work => panic!("unexpected operation: {work:?}"),
+            };
+            (op.id, work)
+        })
+        .collect();
+    let recording = rig.gpu.authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.into_pending().admit(&recording).unwrap();
+    assert!(admitted.ids().eq(ordered.iter().map(|(id, _)| *id)));
+    admitted
+        .prepare_authored(recording)
+        .unwrap()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
+    (
+        ordered,
+        images
+            .into_iter()
+            .map(|image| image.bytes(&rig.gpu.device))
+            .collect(),
+    )
 }

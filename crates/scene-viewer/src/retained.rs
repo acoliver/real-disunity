@@ -119,7 +119,9 @@ pub enum RetainedUpdate {
     /// Later edits see the effect of earlier ones, so the last edit to an ID wins
     /// and an `Add` after a `Remove` of the same ID is accepted. If any edit is
     /// invalid, the error names its index (`object edit N`) and the host is
-    /// unchanged. An empty batch is accepted without taking a slot.
+    /// unchanged. `FrameError::MeshAlphaNotConfigured` is returned as a
+    /// typed schedule error without an edit index. An empty batch is accepted
+    /// without taking a slot.
     Objects(Vec<SceneObjectEdit>),
     /// Updates the camera while preserving temporal history.
     Camera {

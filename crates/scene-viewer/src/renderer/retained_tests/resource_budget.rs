@@ -449,3 +449,5 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
         assert_eq!(plain.effects.as_ref(), scene.effects());
     }
 }
+
+mod alpha_edits;

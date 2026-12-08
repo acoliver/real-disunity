@@ -254,7 +254,7 @@ fn assert_nonfinite_output(displayed: &[u8], samples: u32, exposure: f64) {
             displayed[0], displayed[8],
             "infinity and half max at low exposure"
         );
-        assert!((180..200).contains(&displayed[0]), "{displayed:?}");
+        assert!(displayed[0].abs_diff(188) <= 1, "{displayed:?}");
         assert_eq!(&displayed[..4], &[displayed[8], 0, 0, 255]);
         return;
     }

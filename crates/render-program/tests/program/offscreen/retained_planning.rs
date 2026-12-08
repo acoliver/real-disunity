@@ -1,0 +1,195 @@
+//! Repeated builds must do less work while emitting the same uploads and pixels as cold builds.
+
+use worldrunner_render_gpu::submission::SubmissionAuthority;
+use worldrunner_render_post::contracts::TypedWork;
+use worldrunner_render_program::ids::{CameraId, MaterialId, TextureId};
+use worldrunner_render_program::layers::TextureInput;
+use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::runtime::RuntimeStats;
+use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::shader::PassSelector;
+
+use super::camera::{CAMERA, LEFT, TARGET, halves};
+use super::rig::{Rig, source, texture};
+use crate::common::Gpu;
+
+const OTHER: TextureId = TextureId(11);
+const ALBEDO: TextureId = TextureId(12);
+const TINT: [f32; 4] = [0.75, 0.5, 0.25, 1.0];
+
+fn noop() -> Rig {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    Rig::on(Gpu {
+        device,
+        authority: SubmissionAuthority::new(queue),
+    })
+}
+
+fn two_passes(rig: &mut Rig) -> OffscreenFrame {
+    let mut frame = halves(rig, 1 << LEFT);
+    let other = CameraId(2);
+    let mut gamma = frame.cameras[&CAMERA].clone();
+    gamma.culling_mask = 1 << 2;
+    gamma.pass = PassSelector::Index(1);
+    frame.cameras.insert(other, gamma);
+    frame.render_textures.push(texture(OTHER.0, [8, 8]));
+    frame.records.push(Record::CameraRender {
+        camera: other,
+        target: OTHER,
+    });
+    for id in [1, 2] {
+        frame
+            .materials
+            .get_mut(&MaterialId(id))
+            .unwrap()
+            .properties
+            .values
+            .set("_Tint", PropertyValue::Vector(TINT));
+    }
+    frame
+        .materials
+        .get_mut(&MaterialId(2))
+        .unwrap()
+        .properties
+        .textures
+        .insert(
+            "_Albedo".to_owned(),
+            TextureInput {
+                texture: ALBEDO,
+                sampler: None,
+            },
+        );
+    put_albedo(rig, 255);
+    frame
+}
+
+fn put_albedo(rig: &mut Rig, red: u8) {
+    rig.state
+        .set_texture(
+            &mut rig.runtime,
+            &source(ALBEDO.0, [1, 1], vec![red, 255, 255, 255]),
+        )
+        .unwrap();
+}
+
+fn change_one_float(frame: &mut OffscreenFrame) {
+    let mut tint = TINT;
+    tint[0] = 0.125;
+    frame
+        .materials
+        .get_mut(&MaterialId(1))
+        .unwrap()
+        .properties
+        .values
+        .set("_Tint", PropertyValue::Vector(tint));
+}
+
+fn uploads(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
+    let operations = rig.build(frame).unwrap();
+    assert_eq!(operations.planned_draws(), 2);
+    operations
+        .operations()
+        .iter()
+        .filter_map(|op| match &op.work {
+            TypedWork::Upload { bytes, .. } => Some(bytes.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cold_uploads(frame: &OffscreenFrame, red: u8) -> Vec<Vec<u8>> {
+    let mut cold = noop();
+    two_passes(&mut cold);
+    if red != 255 {
+        put_albedo(&mut cold, red);
+    }
+    uploads(&mut cold, frame)
+}
+
+fn work(before: RuntimeStats, after: RuntimeStats) -> [u64; 4] {
+    [
+        after.blocks_packed - before.blocks_packed,
+        after.blocks_reused - before.blocks_reused,
+        after.plans_selected - before.plans_selected,
+        after.plans_reused - before.plans_reused,
+    ]
+}
+
+#[test]
+fn unchanged_two_pass_build_reuses_every_block_and_selection() {
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let first = uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    let second = uploads(&mut rig, &frame);
+    assert_eq!(second, first);
+    assert_eq!(second, cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+}
+
+#[test]
+fn editing_one_float_splits_equal_bytes_and_repacks_only_the_changed_block() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    let first = uploads(&mut rig, &frame);
+    assert_eq!(rig.build(&frame).unwrap().constants_use().shared, 1);
+    let before = rig.runtime.stats();
+    change_one_float(&mut frame);
+    let second = uploads(&mut rig, &frame);
+    assert_ne!(second, first);
+    assert_eq!(second, cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [1, 3, 0, 2]);
+}
+
+#[test]
+fn resizing_a_target_reselects_only_its_record() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame.render_textures[0].size = [12, 8];
+    assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+}
+
+#[test]
+fn replacing_a_texture_generation_reselects_only_its_reader() {
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    put_albedo(&mut rig, 64);
+    assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, 64));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+}
+
+fn rgba(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
+    rig.run(frame, &[(TARGET, 0, 0), (OTHER, 0, 0)]).unwrap()
+}
+
+#[test]
+fn retained_builds_match_cold_rgba_after_value_and_structural_changes() {
+    let mut rig = Rig::new();
+    let mut frame = two_passes(&mut rig);
+    let first = rgba(&mut rig, &frame);
+    let mut measured = Vec::new();
+    for phase in 0..3 {
+        match phase {
+            1 => change_one_float(&mut frame),
+            2 => frame.render_textures[0].size = [12, 8],
+            _ => {}
+        }
+        let before = rig.runtime.stats();
+        let actual = rgba(&mut rig, &frame);
+        measured.push(work(before, rig.runtime.stats()));
+        let mut cold = Rig::new();
+        two_passes(&mut cold);
+        assert_eq!(actual, rgba(&mut cold, &frame), "phase {phase}");
+        if phase == 0 {
+            assert_eq!(actual, first);
+        } else {
+            assert_ne!(actual[0], first[0]);
+        }
+    }
+    assert_eq!(measured, [[0, 4, 0, 2], [1, 3, 0, 2], [0, 4, 1, 1]]);
+}

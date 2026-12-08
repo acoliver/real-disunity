@@ -1,4 +1,5 @@
 //! Placing a game's passes in the frame's pass list.
+use super::plan_memo;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
 use std::collections::{BTreeSet, HashSet};
@@ -8,7 +9,7 @@ use worldrunner_render_post::{
 };
 
 /// One colour output of a game pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorOutput {
     /// One mip of one layer of a declared target, named with
     /// [`TargetDeclaration::mip`](super::TargetDeclaration::mip) (`layer(n)` is mip 0, which is the
@@ -34,7 +35,7 @@ pub enum ColorOutput {
 }
 
 /// How a game pass attaches the frame's depth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DepthAccess {
     /// Tests and writes the frame's depth. The first pass to write it clears it; Opaque then
     /// loads it, so stock objects are depth-tested against what the game drew. At
@@ -54,7 +55,7 @@ pub enum DepthAccess {
 }
 
 /// A game pass: where it sits, what it writes and which declared targets it samples.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamePassSpec {
     pub place: GamePlace,
     /// Tells apart the game's passes in one place; they run in this order.
@@ -148,6 +149,34 @@ impl GamePassSpec {
     }
 }
 
+/// What the planning walk computes for one pass: the declaration it lists, the views of the
+/// targets it attaches and samples, and the feature pass that draws in it. The views carry the
+/// written state the frame started with, so a pass that samples a target a submitted frame wrote
+/// finds its contents in the frame's binding table.
+#[derive(Clone)]
+pub(super) struct PlannedPass {
+    declared: PassDeclaration,
+    views: Vec<AttachmentView>,
+    feature: FeaturePass,
+}
+
+impl PlannedPass {
+    /// Adds the plan to the frame: its views to the binding table, then its pass to the list.
+    ///
+    /// # Errors
+    /// [`FrameError::AttachmentHazard`] when the table already names one of the views with
+    /// another texture; nothing is added then.
+    pub(super) fn place(
+        self,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut PlanningViews<'_>,
+    ) -> Result<FeaturePass, FrameError> {
+        views.extend_checked(self.views)?;
+        passes.push(self.declared);
+        Ok(self.feature)
+    }
+}
+
 impl GameTargets {
     /// Adds the pass `spec` describes to the frame's pass list and the views it names to the
     /// binding table, and returns the declaration of the feature that draws in it.
@@ -183,6 +212,17 @@ impl GameTargets {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeaturePass, FrameError> {
+        plan_memo::plan_pass(self, spec, passes, views)
+    }
+
+    /// The planning walk itself, which [`Self::plan_pass`] runs only when its memo holds no plan
+    /// for this exact spec, pass list and target state. It changes nothing: what it returns is
+    /// placed in the frame by [`PlannedPass::place`].
+    pub(super) fn plan_pass_uncached(
+        &self,
+        spec: &GamePassSpec,
+        passes: &[PassDeclaration],
+    ) -> Result<PlannedPass, FrameError> {
         let source = self.source_pass(spec, passes)?;
         let mut pass = PassDeclaration::nth(PassSlot::Game(spec.place), spec.occurrence);
         let mut added = Vec::new();
@@ -205,12 +245,14 @@ impl GameTargets {
         }
         self.check_snapshot_reads(spec.entry(), spec.snapshots)?;
         let feature = feature_pass(&pass)?;
-        views.extend_checked(added)?;
-        passes.push(pass);
         reads.extend(sampled_depth);
         reads.extend(spec.frame_reads.iter().copied());
         reads.extend(spec.snapshots.resources());
-        Ok(FeaturePass { reads, ..feature })
+        Ok(PlannedPass {
+            declared: pass,
+            views: added,
+            feature: FeaturePass { reads, ..feature },
+        })
     }
 
     /// The subresources a pass samples: every mip of each layer of `layers`, then the single

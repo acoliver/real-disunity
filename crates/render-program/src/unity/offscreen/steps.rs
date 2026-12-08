@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferUse, BufferUseKind, DrawGeometry, IndexBinding, RasterId, RasterPass,
-    ResourceLifetime, ResourceUse, TypedOperation,
+    AllocationKey, BufferUse, BufferUseKind, DrawGeometry, RasterId, RasterPass, ResourceUse,
+    TypedOperation,
 };
 
 use crate::ids::{CameraId, MaterialId, MeshId, ShaderId, TextureId};
@@ -19,7 +19,7 @@ use super::blit_steps::{BlitStep, blit_step, copy_step};
 use super::dots::{self, DotsDraw};
 use super::error::{OffscreenError, Refusal};
 use super::frame::{
-    Attachment, Attachments, Camera, CameraUiDraw, Material, OffscreenFrame, Record, SubMesh,
+    Attachment, Attachments, Camera, CameraUiDraw, Material, OffscreenFrame, Record,
 };
 use super::list_steps::{self, Loads, Written};
 use super::mips;
@@ -98,7 +98,7 @@ pub(super) struct Look<'a> {
     pub(super) globals: Globals<'a>,
     pub(super) signature: TargetSignature,
     /// What the pass writes, which its draws may not sample.
-    pub(super) written: &'a [Written],
+    pub(super) written: &'a Written,
     /// The instances of a raw buffer the draw makes, when it makes them.
     pub(super) dots: Option<DotsDraw<'a>>,
 }
@@ -323,7 +323,7 @@ fn camera_step(
         svc,
         raster_id("offscreen camera", index),
         camera,
-        target,
+        &cells,
         &draws,
     )?;
     Ok(Step::Camera {
@@ -400,14 +400,8 @@ pub(super) fn planned_draw(
     require_ui_image(look.camera_ui, material_id, &renderer.block)?;
     // A draw left out after its constants were packed leaves none of them in the frame.
     let constants_mark = svc.constants.mark();
-    let planned = camera_draw(
-        svc,
-        &spec,
-        renderer.mesh,
-        sub,
-        (look.signature, look.front_face),
-    )
-    .and_then(|draw| list_steps::refuse_feedback(draw, look.written));
+    let planned = camera_draw(svc, &spec, renderer.mesh, (look.signature, look.front_face))
+        .and_then(|draw| list_steps::refuse_feedback(draw, look.written));
     if planned.is_err() {
         svc.constants.rollback(constants_mark);
     }
@@ -591,45 +585,19 @@ pub(super) fn camera_draw(
     svc: &mut Services<'_>,
     spec: &DrawSpec<'_>,
     mesh: MeshId,
-    sub: SubMesh,
     (signature, front_face): (TargetSignature, wgpu::FrontFace),
 ) -> Result<CameraDraw, OffscreenError> {
-    let (plan, vertices) = svc.plan_program(spec)?;
-    let info = svc.meshes.get(mesh)?;
-    let buffer = svc.runtime.gpu_buffer(info.buffer)?;
-    let key = svc
-        .tracker
-        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
-    let (index, index_use) = match &info.index {
-        Some(index) => {
-            let view = svc.tracker.buffer_view(key, index.range.clone(), 0)?;
-            (
-                Some(IndexBinding {
-                    view: view.clone(),
-                    format: index.format,
-                }),
-                Some(BufferUse::read(view, BufferUseKind::Index)),
-            )
-        }
-        None => (None, None),
-    };
-    let geometry = DrawGeometry {
-        vertex_buffers: vertices.views.clone(),
-        index,
-        elements: sub.first..sub.first + sub.count,
-        base_vertex: sub.base_vertex,
-        instances: 0..1,
-    };
+    let (plan, geometry) = svc.plan_program(spec)?;
     Ok(CameraDraw {
         shader: spec.shader,
         mesh: Some(mesh),
         topology: wgpu::PrimitiveTopology::TriangleList,
         plan,
-        vertices,
-        geometry,
+        vertices: geometry.vertices,
+        geometry: geometry.geometry,
         signature,
         front_face,
-        index_use,
+        index_use: geometry.index_use,
         raster: PassRaster::default(),
     })
 }
@@ -650,14 +618,14 @@ fn camera_pass(
     svc: &mut Services<'_>,
     id: RasterId,
     camera: &Camera,
-    target: TextureId,
+    cells: &Written,
     draws: &[CameraDraw],
 ) -> Result<RasterPass, OffscreenError> {
     let loads = Loads {
         color: camera.clear_color,
         depth: camera.clear_depth.then_some(DEPTH_CLEAR),
     };
-    list_steps::attachments_pass(svc, id, &whole_target(target), &loads, draws)
+    list_steps::attachments_pass(svc, id, cells, &loads, draws)
 }
 
 /// The color and depth of a render texture at its base level: what a camera renders into.

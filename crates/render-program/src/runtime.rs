@@ -231,9 +231,9 @@ impl ProgramRuntime {
     }
 
     /// Frees released resources whose last use has completed on the GPU. Every allocation does
-    /// this first.
-    pub fn collect(&self) {
-        self.store.collect(self.authority.completed_serial());
+    /// this first. Returns whether any retired storage was collected.
+    pub fn collect(&self) -> bool {
+        self.store.collect(self.authority.completed_serial())
     }
 
     /// Admits `allocations` against the budget on top of everything live, or refuses them by

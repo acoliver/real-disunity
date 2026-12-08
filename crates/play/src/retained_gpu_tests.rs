@@ -2,11 +2,9 @@
 //! render texture and reads it back into a `Texture2D` shown in a UI image fills the image in
 //! the window, as it does in a headless run.
 //!
-//! The portable readback fixture reads its first colour while the scene loads and its second in a
-//! later `Update`, through a plain blit (no material), so no shader is involved and the expected
-//! colours are the script's colours. Their channels are 0 or 1, which stay the same through the
-//! colour-space encodings between the blit and the captured frame. The window is the windowless
-//! viewer of the other retained tests and needs a GPU adapter (lavapipe in CI).
+//! The fixture rewrites the red channel with a checker after reading each render texture. The
+//! point-sampled image is smaller than either source, so red must be the generated mip's 128,
+//! never a base texel's 0 or 255. Blue identifies the render texture that was read.
 
 use super::ui_tests::fixture_config;
 use super::ui_tests::fixture_turn;
@@ -23,8 +21,8 @@ const SIZE: u32 = 64;
 /// The update that reads the second colour is the fourth `Update` of the script: one in the
 /// scene's first step and one for each of the window's first three frames.
 const SECOND_COLOR_FRAME: u64 = 2;
-const FIRST: [u8; 3] = [255, 255, 0];
-const SECOND: [u8; 3] = [0, 255, 255];
+const FIRST: [u8; 3] = [128, 255, 0];
+const SECOND: [u8; 3] = [128, 255, 255];
 const UPDATES: u64 = 8;
 
 /// What a windowless run of the readback scene captured and what its GPU work reported.
@@ -98,15 +96,9 @@ fn pixel(image: &Capture, x: u32, y: u32) -> [u8; 4] {
     image.pixels[offset..offset + 4].try_into().unwrap()
 }
 
-/// Whether every pixel of the 24 by 24 square inside the 32 by 32 image is `color`, within 3 of
-/// each 8-bit channel.
+/// Checks the exact RGB of every pixel in the interior of the image.
 fn image_shows(image: &Capture, color: [u8; 3]) -> bool {
-    (20..44).all(|y| {
-        (20..44).all(|x| {
-            let shown = pixel(image, x, y);
-            (0..3).all(|channel| shown[channel].abs_diff(color[channel]) <= 3)
-        })
-    })
+    (20..44).all(|y| (20..44).all(|x| pixel(image, x, y)[..3] == color))
 }
 
 fn capture_of(played: &Played, frame: u64) -> &Capture {

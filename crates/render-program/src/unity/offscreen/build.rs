@@ -197,6 +197,9 @@ impl OffscreenState {
             &operations,
             &tracker,
         );
+        runtime
+            .counters
+            .tracker_views_registered(tracker.registered_views());
         let written = tracker.written_textures();
         #[cfg(feature = "test-support")]
         let original_roster = crate::offscreen::OriginalOperationRoster::freeze(

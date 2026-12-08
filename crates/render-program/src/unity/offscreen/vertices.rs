@@ -1,8 +1,12 @@
 //! Select vertex streams from immutable mesh and program descriptions, then import them anew.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use worldrunner_render_post::contracts::{BufferUse, BufferUseKind, BufferView, ResourceLifetime};
+use worldrunner_render_post::contracts::{
+    AllocationKey, BufferUse, BufferUseKind, BufferView, DrawGeometry, IndexBinding,
+    ResourceLifetime,
+};
 
 use crate::draw::VertexInput;
 use crate::ids::MeshId;
@@ -10,25 +14,43 @@ use crate::resources::BufferHandle;
 
 use super::defaults::{DefaultBuffers, default_for};
 use super::error::OffscreenError;
-use super::meshes::MeshInfo;
+use super::meshes::{IndexInfo, MeshInfo};
 use super::plan::{ProgramEntry, Services};
+use super::selection::DrawSource;
 
 type DefaultedChannel = (i8, i8, wgpu::VertexFormat);
 
 #[derive(Default)]
 pub(super) struct VertexPlan {
-    pub(super) inputs: Vec<VertexInput>,
+    pub(super) inputs: Arc<[VertexInput]>,
     pub(super) views: Vec<BufferView>,
     pub(super) uses: Vec<BufferUse>,
-    pub(super) defaulted: Vec<DefaultedChannel>,
+    pub(super) defaulted: Arc<[DefaultedChannel]>,
 }
 
-pub(super) struct VertexStream {
-    buffer: BufferHandle,
+struct VertexStream {
     range: Range<u64>,
-    stride: u64,
-    attribute: wgpu::VertexAttribute,
+    input: VertexInput,
     defaulted: Option<DefaultedChannel>,
+}
+
+/// CPU-only recipe. The selection key covers the mesh allocation (including its channel and
+/// index layout), sub-mesh slot, program and generated ranges. Default buffers live with the state.
+pub(super) struct GeometryDescription {
+    mesh: Option<BufferHandle>,
+    ranges: Vec<Range<u64>>,
+    inputs: Arc<[VertexInput]>,
+    defaulted: Arc<[DefaultedChannel]>,
+    index: Option<IndexInfo>,
+    elements: Range<u32>,
+    base_vertex: i32,
+    instances: Range<u32>,
+}
+
+pub(super) struct PlannedGeometry {
+    pub(super) vertices: VertexPlan,
+    pub(super) geometry: DrawGeometry,
+    pub(super) index_use: Option<BufferUse>,
 }
 
 /// Shader input numbers below 13 are locations; other tables start their numbering at 13.
@@ -48,7 +70,7 @@ fn input_base(table: &[[i8; 2]]) -> Result<i8, OffscreenError> {
     }
 }
 
-pub(super) fn select(
+fn select(
     info: &MeshInfo,
     mesh: MeshId,
     entry: &ProgramEntry,
@@ -91,13 +113,16 @@ pub(super) fn select(
             )
         };
         streams.push(VertexStream {
-            buffer,
             range,
-            stride,
-            attribute: wgpu::VertexAttribute {
-                format,
-                offset: 0,
-                shader_location: location,
+            input: VertexInput {
+                buffer,
+                stride,
+                step: wgpu::VertexStepMode::Vertex,
+                attributes: vec![wgpu::VertexAttribute {
+                    format,
+                    offset: 0,
+                    shader_location: location,
+                }],
             },
             defaulted,
         });
@@ -105,42 +130,119 @@ pub(super) fn select(
     Ok(streams)
 }
 
-impl Services<'_> {
-    pub(super) fn apply_vertices(
-        &mut self,
-        mesh: MeshId,
-        streams: &[VertexStream],
-    ) -> Result<VertexPlan, OffscreenError> {
-        let mesh_buffer = self.meshes.get(mesh)?.buffer;
-        self.shares
-            .push(self.runtime.store.buffer_reservation(mesh_buffer)?);
-        let buffer = self.runtime.gpu_buffer(mesh_buffer)?;
-        let mesh_key =
-            self.tracker
-                .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
-        let mut plan = VertexPlan::default();
-        for stream in streams {
-            let key = if let Some(defaulted) = stream.defaulted {
-                plan.defaulted.push(defaulted);
-                self.shares
-                    .push(self.runtime.store.buffer_reservation(stream.buffer)?);
-                let buffer = self.runtime.gpu_buffer(stream.buffer)?;
-                self.tracker
-                    .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?
-            } else {
-                mesh_key
-            };
-            let view = self.tracker.buffer_view(key, stream.range.clone(), 0)?;
-            plan.uses
-                .push(BufferUse::read(view.clone(), BufferUseKind::Vertex));
-            plan.views.push(view);
-            plan.inputs.push(VertexInput {
-                buffer: stream.buffer,
-                stride: stream.stride,
-                step: wgpu::VertexStepMode::Vertex,
-                attributes: vec![stream.attribute],
-            });
+impl GeometryDescription {
+    pub(super) fn describe(
+        svc: &Services<'_>,
+        source: DrawSource,
+        entry: &ProgramEntry,
+    ) -> Result<Self, OffscreenError> {
+        let mut geometry = Self {
+            mesh: None,
+            inputs: Arc::default(),
+            ranges: Vec::new(),
+            defaulted: Arc::default(),
+            index: None,
+            elements: 0..0,
+            base_vertex: 0,
+            instances: 0..1,
+        };
+        let Some(mesh) = source.mesh() else {
+            if let DrawSource::Generated(_, _, vertices, instances) = source {
+                geometry.elements = 0..vertices;
+                geometry.instances = 0..instances;
+            }
+            return Ok(geometry);
+        };
+        let info = svc.meshes.get(mesh)?;
+        let mut inputs = Vec::new();
+        let mut defaulted = Vec::new();
+        for stream in select(info, mesh, entry, svc.defaults)? {
+            geometry.ranges.push(stream.range);
+            inputs.push(stream.input);
+            defaulted.extend(stream.defaulted);
         }
-        Ok(plan)
+        geometry.inputs = inputs.into();
+        geometry.defaulted = defaulted.into();
+        geometry.mesh = Some(info.buffer);
+        match source {
+            DrawSource::Renderer(_, _, slot, _) => {
+                // The caller already checked that the draw has a nonempty sub-mesh.
+                let sub = info.sub_meshes[slot];
+                geometry.elements = sub.first..sub.first + sub.count;
+                geometry.base_vertex = sub.base_vertex;
+                geometry.index = info.index.as_ref().map(|index| IndexInfo {
+                    format: index.format,
+                    range: index.range.clone(),
+                });
+            }
+            DrawSource::Blit(..) => {
+                if info.index.is_some() || info.vertex_count % 3 != 0 {
+                    return Err(OffscreenError::BadMesh {
+                        mesh,
+                        reason: "a blit mesh is triangles with no index buffer".to_owned(),
+                    });
+                }
+                geometry.elements = 0..info.vertex_count;
+            }
+            DrawSource::Generated(..) => unreachable!(),
+        }
+        Ok(geometry)
     }
+
+    pub(super) fn register(
+        &self,
+        svc: &mut Services<'_>,
+    ) -> Result<PlannedGeometry, OffscreenError> {
+        let mut vertices = VertexPlan {
+            inputs: self.inputs.clone(),
+            defaulted: self.defaulted.clone(),
+            ..VertexPlan::default()
+        };
+        let mut index_binding = None;
+        let mut index_use = None;
+        if let Some(mesh) = self.mesh {
+            let mesh_key = import(svc, mesh)?;
+            for (input, range) in self.inputs.iter().zip(&self.ranges) {
+                let key = if input.buffer == mesh {
+                    mesh_key
+                } else {
+                    import(svc, input.buffer)?
+                };
+                let view = svc.tracker.buffer_view(key, range.clone(), 0)?;
+                vertices
+                    .uses
+                    .push(BufferUse::read(view.clone(), BufferUseKind::Vertex));
+                vertices.views.push(view);
+            }
+            if let Some(index) = &self.index {
+                let view = svc.tracker.buffer_view(mesh_key, index.range.clone(), 0)?;
+                index_binding = Some(IndexBinding {
+                    view: view.clone(),
+                    format: index.format,
+                });
+                index_use = Some(BufferUse::read(view, BufferUseKind::Index));
+            }
+        }
+        let geometry = DrawGeometry {
+            vertex_buffers: vertices.views.clone(),
+            index: index_binding,
+            elements: self.elements.clone(),
+            base_vertex: self.base_vertex,
+            instances: self.instances.clone(),
+        };
+        Ok(PlannedGeometry {
+            vertices,
+            geometry,
+            index_use,
+        })
+    }
+}
+
+fn import(svc: &mut Services<'_>, handle: BufferHandle) -> Result<AllocationKey, OffscreenError> {
+    svc.shares
+        .push(svc.runtime.store.buffer_reservation(handle)?);
+    let buffer = svc.runtime.gpu_buffer(handle)?;
+    Ok(svc
+        .tracker
+        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?)
 }

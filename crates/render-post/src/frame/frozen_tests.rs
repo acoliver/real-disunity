@@ -171,9 +171,9 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
         let resource = match pass.slot {
             PassSlot::BeforeAlphaDepth | PassSlot::TransparentWaterMask => "scene depth",
             PassSlot::ReflectionResolve => "before alpha depth",
-            PassSlot::ScreenSpaceAfterTransparent | PassSlot::Game(GamePlace::AfterTransparent) => {
-                crate::REFLECTION_RADIANCE
-            }
+            PassSlot::ReflectionMip(_)
+            | PassSlot::ScreenSpaceAfterTransparent
+            | PassSlot::Game(GamePlace::AfterTransparent) => crate::REFLECTION_RADIANCE,
             _ => continue,
         };
         pass.reads.push(ResourceRef::new(resource));
@@ -327,4 +327,50 @@ fn frozen_stock_alpha_snapshot_follows_caller_depth_writes() {
         alpha_order(&passes),
         Err(FrameError::StockOrder { pass, needs })
     );
+}
+
+#[test]
+fn frozen_stock_alpha_checks_late_reflection_mip_accesses() {
+    let mut passes = alpha_plan();
+    let trace = reflection_trace(passes[6].color.as_ref().unwrap());
+    let mut diagnostic = PassDeclaration::nth(PassSlot::ReflectionMip(1), 1);
+    diagnostic.color = Some(AttachmentDeclaration {
+        resource: ResourceRef::new("diagnostic radiance"),
+        ..trace.color.clone().unwrap()
+    });
+    passes.insert(6, trace);
+    passes.push(diagnostic);
+    assert_eq!(alpha_order(&passes), Ok(()));
+
+    passes.last_mut().unwrap().color = passes[7].color.clone();
+    assert_late_composition_refused(&passes);
+}
+
+#[test]
+fn frozen_stock_alpha_requires_reflection_producers_used_by_resolve() {
+    let mut passes = alpha_plan();
+    let trace = reflection_trace(passes[6].color.as_ref().unwrap());
+    let needs = trace.entry();
+    passes.push(trace);
+    let mut feature = contour_declaration(&passes);
+    feature.passes[6]
+        .reads
+        .push(ResourceRef::new(crate::REFLECTION_RADIANCE));
+    let features = [feature];
+    assert_eq!(
+        validate_frame(&passes, &features, &[]),
+        Err(FrameError::MissingProducer(ResourceRef::new(
+            crate::REFLECTION_RADIANCE
+        ))),
+    );
+    assert_eq!(
+        validate_stock_order(&passes, &features),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::STOCK_MESH_ALPHA,
+            needs,
+        })
+    );
+    let trace = passes.pop().unwrap();
+    passes.insert(6, trace);
+    assert_eq!(validate_stock_order(&passes, &features), Ok(()));
 }

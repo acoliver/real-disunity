@@ -123,6 +123,15 @@ fn validate_stock_alpha(
         .iter()
         .any(|pass| pass.slot == PassSlot::ReflectionResolve);
     let alpha_position = PassSlot::TransparentAlpha.forward_order(pre_alpha_reflections);
+    let required = if pre_alpha_reflections
+        && passes[alpha + 1..]
+            .iter()
+            .any(|pass| reflection_producer(pass.slot))
+    {
+        unresolved_reflection_reads(&passes[..alpha], features)
+    } else {
+        std::collections::BTreeSet::new()
+    };
     for (index, pass) in passes.iter().enumerate() {
         let needs = if pass.slot == PassSlot::BeforeAlphaDepth {
             passes[index + 1..].iter().find(|candidate| {
@@ -130,8 +139,15 @@ fn validate_stock_alpha(
             })
         } else if index == alpha {
             passes[alpha + 1..].iter().find(|candidate| {
-                candidate.slot == PassSlot::TransparentAlpha
-                    || candidate.slot.forward_order(pre_alpha_reflections) < alpha_position
+                if reflection_producer(candidate.slot) {
+                    candidate
+                        .written()
+                        .iter()
+                        .any(|(resource, _)| required.contains(resource))
+                } else {
+                    candidate.slot == PassSlot::TransparentAlpha
+                        || candidate.slot.forward_order(pre_alpha_reflections) < alpha_position
+                }
             })
         } else if index < alpha && pass.slot == PassSlot::AfterWaterDepth {
             Some(&passes[alpha])
@@ -148,6 +164,41 @@ fn validate_stock_alpha(
         }
     }
     Ok(())
+}
+
+const fn reflection_producer(slot: PassSlot) -> bool {
+    matches!(
+        slot,
+        PassSlot::ReflectionDepthPyramid(_)
+            | PassSlot::ReflectionTrace
+            | PassSlot::ReflectionMip(_)
+    )
+}
+
+/// Walk backwards from the resolve so an already satisfied read doesn't constrain a later writer.
+fn unresolved_reflection_reads(
+    prefix: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+) -> std::collections::BTreeSet<ResourceRef> {
+    let mut required = std::collections::BTreeSet::new();
+    for pass in prefix.iter().rev() {
+        let mut contributes = false;
+        for (resource, _) in pass.written() {
+            contributes |= required.remove(&resource);
+        }
+        if pass.entry() == PassEntry::new(PassSlot::ReflectionResolve)
+            || (contributes && reflection_producer(pass.slot))
+        {
+            required.extend(
+                features
+                    .iter()
+                    .flat_map(|feature| &feature.passes)
+                    .filter(|feature| feature.entry() == pass.entry())
+                    .flat_map(|feature| feature.reads.iter().copied()),
+            );
+        }
+    }
+    required
 }
 
 fn precedes_alpha_snapshot(

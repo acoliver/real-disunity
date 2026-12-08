@@ -90,7 +90,6 @@ fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
         },
         false,
         None,
-        &mut crate::offscreen::frame::FrameStorage::default(),
     );
     let draw = adapted
         .frame

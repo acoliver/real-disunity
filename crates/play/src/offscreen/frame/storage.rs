@@ -6,11 +6,9 @@ use std::sync::Arc;
 use worldrunner_render_program::ids::{MaterialId, RendererId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
-use worldrunner_render_program::unity::offscreen::frame::{
-    ListDraw, OffscreenFrame, Record, UndeclaredTextures,
-};
+use worldrunner_render_program::unity::offscreen::frame::{ListDraw, OffscreenFrame, Record};
 
-use super::{Available, DefaultTexture, Placed};
+use super::{Available, Placed};
 
 #[derive(Default)]
 pub(in crate::offscreen) struct FrameStorage {
@@ -38,23 +36,7 @@ impl FrameStorage {
         frame.later_reads.clear();
         frame.probe = CameraProbe::default();
         frame.taps.clear();
-        frame.undeclared_textures = UndeclaredTextures {
-            // A texture nothing sets and the shader does not declare reads the grey default,
-            // command-buffer records included: a 2D one for a 2D slot, a cube for a cube slot
-            // and a 3D one for a 3D slot.
-            d2: available
-                .default_textures
-                .contains(&DefaultTexture::Grey)
-                .then(|| DefaultTexture::Grey.id()),
-            cube: available
-                .default_textures
-                .contains(&DefaultTexture::GreyCube)
-                .then(|| DefaultTexture::GreyCube.id()),
-            d3: available
-                .default_textures
-                .contains(&DefaultTexture::Grey3d)
-                .then(|| DefaultTexture::Grey3d.id()),
-        };
+        frame.undeclared_textures = available.undeclared_textures();
         (frame, std::mem::take(&mut self.placements))
     }
 

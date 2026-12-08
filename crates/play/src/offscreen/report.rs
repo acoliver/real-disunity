@@ -37,6 +37,8 @@ impl Reclaimed {
 /// What the mapping did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    #[cfg(test)]
+    pub(crate) material_rebuilds: usize,
     /// The records the world listed.
     pub records: usize,
     /// The records of the frame, after a blit of every pass became one for each pass.

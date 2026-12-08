@@ -3,6 +3,7 @@
 use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
+use super::materials::MaterialCache;
 use super::{Adapted, Available, FrameStorage, Mapper, Settings};
 use crate::offscreen::{UiBatch, UiFrame};
 
@@ -65,17 +66,28 @@ pub fn adapt_probing(
     settings: &Settings,
     probe: bool,
 ) -> Adapted {
-    adapt_snapshot(
-        snapshot.into(),
-        available,
-        settings,
-        probe,
-        None,
-        &mut FrameStorage::default(),
-    )
+    adapt_snapshot(snapshot.into(), available, settings, probe, None)
 }
 
 pub(in crate::offscreen) fn adapt_snapshot(
+    work: FrameWork<'_>,
+    available: &Available,
+    settings: &Settings,
+    probe: bool,
+    producer: Option<ProducerSelection<'_>>,
+) -> Adapted {
+    adapt_retained(
+        work,
+        available,
+        settings,
+        probe,
+        producer,
+        &mut FrameStorage::default(),
+        None,
+    )
+}
+
+pub(in crate::offscreen) fn adapt_retained(
     FrameWork {
         snapshot,
         ui,
@@ -86,6 +98,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
     probe: bool,
     producer: Option<ProducerSelection<'_>>,
     storage: &mut FrameStorage,
+    mut materials: Option<&mut MaterialCache>,
 ) -> Adapted {
     let producer = producer.or_else(|| {
         settings
@@ -93,7 +106,10 @@ pub(in crate::offscreen) fn adapt_snapshot(
             .as_ref()
             .map(|request| (request, snapshot.work.len()))
     });
-    let mut mapper = Mapper::new(snapshot, available, settings, storage);
+    if let Some(cache) = &mut materials {
+        cache.begin_frame(snapshot, &available.default_textures);
+    }
+    let mut mapper = Mapper::new(snapshot, available, settings, storage, materials);
     if probe {
         mapper.probe_dispatch_targets();
     }

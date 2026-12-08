@@ -7,11 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, TextureId};
+use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId};
 use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Camera, Material, OffscreenFrame, Record, RenderDimension,
+    Camera, OffscreenFrame, Record, RenderDimension, UndeclaredTextures,
 };
 use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 use worldrunner_render_program::unity::shader::PassSelector;
@@ -30,27 +30,30 @@ use super::defaults::{DefaultTexture, ShaderFill, StandInLook};
 use super::environment::add_environment;
 use super::ids;
 use super::mips::AutoMips;
-use super::properties::{
-    Textures, Undeclared, bind_buffers, fallback_layer, layer, layer_with_defaults,
-    split_below_globals,
-};
+use super::properties::{Textures, layer};
 use super::record_sets::RecordSet;
 use super::script::Script;
 use super::stand_ins::StandInReason;
-use super::supplied::{SuppliedGlobal, add_supplied, host_filled};
+use super::supplied::{SuppliedGlobal, add_supplied};
 
 mod adaptation;
 mod finish;
+#[cfg(test)]
+mod material_tests;
+mod materials;
 pub(super) use finish::texture_spec;
 mod skip;
 mod storage;
 pub(super) use storage::FrameStorage;
 
 pub(crate) use adaptation::FrameWork;
+#[cfg(test)]
+pub(super) use adaptation::adapt_snapshot;
 pub use adaptation::{
     AdaptProducerError, AuthoredProducerRequest, RequestedOutput, adapt, adapt_probing,
 };
-pub(super) use adaptation::{ProducerSelection, adapt_snapshot};
+pub(super) use adaptation::{ProducerSelection, adapt_retained};
+pub(super) use materials::MaterialCache;
 
 pub use super::probe::{TEST_CLEAR, TEST_VARIANTS};
 pub use super::report::{Reclaimed, Report};
@@ -164,9 +167,11 @@ pub struct ShaderInfo {
 #[derive(Clone, Debug, Default)]
 pub struct Available {
     pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
+    pub(super) shader_revisions: BTreeMap<WorldShaderId, u64>,
     pub meshes: BTreeSet<u64>,
     pub(super) generated_meshes: BTreeMap<ComponentHandle, u64>,
     pub textures: BTreeSet<u64>,
+    pub(super) texture_revisions: BTreeMap<u64, (u64, u64)>,
     /// The stored textures the host holds no usable texture of because it could not upload them,
     /// by why. A texture the engine stored nothing of is in neither set.
     pub refused_textures: BTreeMap<u64, StandInReason>,
@@ -192,6 +197,20 @@ pub struct Available {
 }
 
 impl Available {
+    /// A grey default for each supported dimension of an unset, undeclared texture.
+    pub(super) fn undeclared_textures(&self) -> UndeclaredTextures {
+        let registered = |default: DefaultTexture| {
+            self.default_textures
+                .contains(&default)
+                .then(|| default.id())
+        };
+        UndeclaredTextures {
+            d2: registered(DefaultTexture::Grey),
+            cube: registered(DefaultTexture::GreyCube),
+            d3: registered(DefaultTexture::Grey3d),
+        }
+    }
+
     pub(super) fn mesh_identity(&self, view: &RendererView) -> Option<u64> {
         use worldrunner_world_simulation::graphics::RendererMesh;
         match view.mesh {
@@ -282,6 +301,7 @@ pub(super) struct Mapper<'a> {
     pub(super) available: &'a Available,
     pub(super) settings: &'a Settings,
     pub(super) textures: Textures<'a>,
+    materials: Option<&'a mut MaterialCache>,
     pub(super) frame: OffscreenFrame,
     pub(super) report: Report,
     /// What the frame's commands have set so far.
@@ -308,6 +328,7 @@ impl<'a> Mapper<'a> {
         available: &'a Available,
         settings: &'a Settings,
         storage: &'a mut FrameStorage,
+        materials: Option<&'a mut MaterialCache>,
     ) -> Self {
         let mut textures = Textures::new(
             &snapshot.render_textures,
@@ -336,6 +357,7 @@ impl<'a> Mapper<'a> {
             snapshot,
             available,
             settings,
+            materials,
             textures,
             frame,
             report: Report {
@@ -657,93 +679,5 @@ impl<'a> Mapper<'a> {
         } else {
             Some(self.available.shaders.get(&material.shader)?.queue)
         }
-    }
-
-    /// The frame's material for a world material that a blit or a mesh draw names, and how many
-    /// passes its shader has.
-    pub(super) fn material_and_passes(
-        &mut self,
-        id: WorldMaterialId,
-    ) -> Result<(MaterialId, usize), Skip> {
-        let material = self
-            .snapshot
-            .materials
-            .get(&id)
-            .ok_or(Skip::StaleMaterial)?;
-        let info = self
-            .available
-            .shaders
-            .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
-        Ok((self.material(id, None)?, info.passes))
-    }
-
-    /// The frame's material for a world material, with `queue` in place of its own when the
-    /// renderer has one.
-    pub(super) fn material(
-        &mut self,
-        id: WorldMaterialId,
-        queue: Option<i32>,
-    ) -> Result<MaterialId, Skip> {
-        let material = self
-            .snapshot
-            .materials
-            .get(&id)
-            .ok_or(Skip::StaleMaterial)?;
-        let info = self
-            .available
-            .shaders
-            .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
-        let own = self.material_queue(id).ok_or(Skip::ShaderUnavailable)?;
-        let (named, queue) = match queue {
-            Some(queue) => {
-                let next = u32::try_from(self.queued.len()).unwrap_or(u32::MAX);
-                let named = *self
-                    .queued
-                    .entry((id, queue))
-                    .or_insert_with(|| ids::queued_material(next));
-                (named, queue)
-            }
-            None => (ids::material(id), own),
-        };
-        if self.storage.materials_written.insert(named) {
-            let defaults: Vec<(String, TextureId)> = info
-                .texture_defaults
-                .iter()
-                .filter(|(_, texture)| self.available.default_textures.contains(texture))
-                .map(|(name, texture)| (name.clone(), texture.id()))
-                .collect();
-            let undeclared = self
-                .available
-                .default_textures
-                .contains(&DefaultTexture::Grey)
-                .then(|| Undeclared {
-                    texture: DefaultTexture::Grey.id(),
-                    declared: &info.fill.declared_textures,
-                });
-            let mut properties = layer_with_defaults(
-                &material.properties,
-                &mut self.textures,
-                &defaults,
-                undeclared,
-            );
-            bind_buffers(&mut properties, &material.buffers, &self.available.buffers);
-            let declared = fallback_layer(&material.properties, &info.fill, &mut self.textures);
-            let (fallback, below_globals) =
-                split_below_globals(declared, &host_filled(&self.settings.supplied));
-            self.frame.materials.insert(
-                named,
-                Material {
-                    shader: Some(ids::shader(material.shader)),
-                    keywords: material.keywords.clone(),
-                    properties,
-                    fallback,
-                    below_globals,
-                    render_queue: queue,
-                },
-            );
-        }
-        Ok(named)
     }
 }

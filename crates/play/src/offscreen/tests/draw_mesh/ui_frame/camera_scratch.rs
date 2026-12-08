@@ -69,7 +69,6 @@ fn camera_scratch_draw_and_copy_preserve_the_following_host_draw_state() {
         &Settings::default(),
         false,
         None,
-        &mut crate::offscreen::frame::FrameStorage::default(),
     );
     assert!(adapted.ui_error.is_none(), "{:?}", adapted.ui_error);
     let records: Vec<_> = adapted

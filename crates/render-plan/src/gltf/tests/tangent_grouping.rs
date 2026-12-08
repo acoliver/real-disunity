@@ -340,7 +340,7 @@ fn indexed_normal_chart(
         let vectors = |values: &[Vec3]| {
             values
                 .iter()
-                .flat_map(|v| v.to_array())
+                .flat_map(Vec3::to_array)
                 .flat_map(f32::to_le_bytes)
                 .collect()
         };

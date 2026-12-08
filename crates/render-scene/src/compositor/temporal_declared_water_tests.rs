@@ -212,7 +212,7 @@ fn gpu_declared_water_lists_the_snapshot_banks_once_a_caller_feature_has_read_th
             },
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 
     let (after, _) = keys(&context, &mut renderer);
     assert_eq!(after.len(), before.len() + 3, "the banks the frame wrote");
@@ -257,7 +257,7 @@ fn encode(
             PrepareError::Preparation(error) => error,
             other => panic!("the transaction did not start: {other:?}"),
         })?;
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     Ok(scene_bytes(context, renderer.renderer_mut()))
 }
 

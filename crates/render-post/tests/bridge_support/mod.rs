@@ -13,7 +13,7 @@ fn ordinary_bridge_fixtures_share_handles_but_keep_authorities_local() {
     let (first, first_authority) = gpu();
     let (second, second_authority) = gpu();
     assert_eq!(first, second);
-    assert_eq!(first_authority.queue(), second_authority.queue());
+    assert!(!first_authority.same_authority(&second_authority));
     assert!(first.features().is_empty());
     assert_eq!(first_authority.submitted_serial(), 0);
     assert_eq!(second_authority.submitted_serial(), 0);
@@ -161,5 +161,7 @@ pub fn execute(
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
 }

@@ -9,7 +9,7 @@ fn corner_normals(context: &crate::device::GpuContext, normal: u16) -> wgpu::Tex
         .flat_map(|_| [0, 0, normal, 0x3c00])
         .flat_map(u16::to_le_bytes)
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         normals.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -56,7 +56,7 @@ fn camera_projection(
         .flat_map(|matrix| matrix.to_cols_array())
         .collect();
     values.extend([1.0, 1.0, 0.07, 0.0, 10.0, 7.0, 1.0, 0.0]);
-    context.queue().write_buffer(
+    context.submission().write_buffer(
         &screen.uniform,
         0,
         &values
@@ -255,7 +255,7 @@ fn gpu_scalable_hierarchy_odd_sizes_and_single_pixel_axes() {
 }
 
 fn write_pairs(context: &crate::device::GpuContext, texture: &wgpu::Texture, words: &[u16]) {
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &words
             .iter()

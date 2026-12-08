@@ -40,7 +40,7 @@ fn install_normal(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &encoded,
         wgpu::TexelCopyBufferLayout {
@@ -91,6 +91,8 @@ fn screen_renderer(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     renderer
 }

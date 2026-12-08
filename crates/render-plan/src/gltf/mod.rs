@@ -6,6 +6,7 @@ mod geometry;
 mod image_headers;
 mod images;
 mod jpeg_header;
+mod json_memory;
 mod json_scan;
 mod limits;
 mod material_factors;
@@ -23,13 +24,14 @@ mod tangents;
 mod tests;
 mod validation;
 
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
+use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
 use thiserror::Error;
 
 use crate::{SceneMesh, SceneTexture, SceneValidationError, TextureHandle};
 
+pub use container::load_glb_path;
 pub use extensions::{
     GltfClearcoat, GltfMaterialExtensions, GltfSheen, GltfSpecular, GltfTransmission,
 };
@@ -237,7 +239,7 @@ pub struct GltfPrimitive {
 /// the decoder panics in a build with `panic = "unwind"`. The panic hook still runs.
 pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfError> {
     limits::check_json_ceilings(options.limits)?;
-    check_input_size(bytes.len() as u64, options.limits)?;
+    container::check_input_size(bytes.len() as u64, options.limits)?;
     let (json, blob) = container::parse(bytes)?;
     limits::check_limit("JSON bytes", json.len(), options.limits.max_json_bytes)?;
     let json_item_count = json_scan::scan(json, options.limits)?.finish(json)?;
@@ -250,6 +252,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
     metadata::preflight(&json)?;
     metadata::strip_custom_attributes(&mut json);
     material_factors::preserve_cutoff_boundaries(&mut json);
+    metadata::strip_extras(&mut json);
     let root =
         serde_json::from_value::<gltf::json::Root>(json).map_err(gltf::Error::Deserialize)?;
     extensions::validate_required(&root.extensions_required)?;
@@ -413,47 +416,6 @@ fn validate_accessor(accessor: &gltf::Accessor<'_>) -> Result<(), GltfError> {
         ));
     }
     Ok(())
-}
-
-fn check_input_size(length: u64, limits: GltfLimits) -> Result<(), GltfError> {
-    if length > limits.max_input_bytes as u64 {
-        return Err(GltfError::Limit {
-            resource: limits::INPUT_BYTES,
-            limit: limits.max_input_bytes,
-        });
-    }
-    Ok(())
-}
-
-pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<GltfAsset, GltfError> {
-    limits::check_json_ceilings(options.limits)?;
-    let mut file = File::open(path)?;
-    let length = file.metadata()?.len();
-    check_input_size(length, options.limits)?;
-    let budget = limits::Budget::new(limits::INPUT_BYTES, options.limits.max_input_bytes);
-    let mut bytes = budget.capacity(usize::try_from(length).map_err(|_| budget.error())?)?;
-    let mut chunk = [0; 8192];
-    loop {
-        let read = match file.read(&mut chunk) {
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result?,
-        };
-        if read == 0 {
-            break;
-        }
-        let total = bytes
-            .len()
-            .checked_add(read)
-            .ok_or_else(|| budget.error())?;
-        check_input_size(total as u64, options.limits)?;
-        budget.reserve(&mut bytes, read)?;
-        bytes.extend_from_slice(
-            chunk
-                .get(..read)
-                .ok_or_else(|| GltfError::invalid("invalid file read count"))?,
-        );
-    }
-    load_glb(&bytes, options)
 }
 
 fn select_uv<'a, T: AsRef<[[f32; 2]]>>(

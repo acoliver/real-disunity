@@ -53,7 +53,7 @@ fn player_program_and_scene_gpu_draw_composite_in_one_submitted_frame() {
         "recording must not submit"
     );
 
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,

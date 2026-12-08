@@ -1,4 +1,4 @@
-use glam::{Mat2, Vec2};
+use glam::{DMat2, DVec2, Vec2};
 use gltf::{
     Document, Material,
     material::AlphaMode,
@@ -85,11 +85,20 @@ impl Default for GltfTextureTransform {
 
 impl GltfTextureTransform {
     pub fn transform_uv(self, uv: Vec2) -> Vec2 {
-        Vec2::from_array(self.offset) + self.linear() * uv
+        self.transform_uv_f64(uv.as_dvec2()).as_vec2()
     }
 
-    pub(super) fn linear(self) -> Mat2 {
-        Mat2::from_angle(self.rotation) * Mat2::from_diagonal(Vec2::from_array(self.scale))
+    pub(super) fn transform_uv_f64(self, uv: DVec2) -> DVec2 {
+        DVec2::from_array(self.offset.map(f64::from)) + self.linear() * uv
+    }
+
+    pub(super) fn is_singular(self) -> bool {
+        self.scale.contains(&0.0)
+    }
+
+    pub(super) fn linear(self) -> DMat2 {
+        DMat2::from_angle(f64::from(self.rotation))
+            * DMat2::from_diagonal(DVec2::from_array(self.scale.map(f64::from)))
     }
 }
 

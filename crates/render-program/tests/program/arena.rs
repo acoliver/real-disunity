@@ -139,7 +139,7 @@ fn admitted_draws_record_into_the_frame_and_hold_the_arena_until_it_completes() 
     drop(pass);
     let readback = surface.copy_color(&gpu.device, &mut frame);
     assert_eq!(gpu.authority.submitted_serial(), before);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert_eq!(gpu.authority.submitted_serial(), before + 1);
 
     let bytes = read(&gpu.device, &readback);

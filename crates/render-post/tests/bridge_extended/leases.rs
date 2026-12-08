@@ -44,7 +44,7 @@ fn external_owner_rejects_expired_exports_and_tracks_prepared_and_submitted_use(
         })
         .unwrap();
     let serial = authority.submitted_serial() + 1;
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(lease.last_submission(), serial);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     owner.retire().unwrap();
@@ -86,8 +86,11 @@ fn dropping_external_owner_invalidates_prepared_work_before_submission() {
             )],
         )
         .unwrap();
-    let foreign =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(authority.queue().clone());
+    let shared = worldrunner_render_gpu::test_support::TestGpu::shared(
+        &worldrunner_render_gpu::device::DeviceRequirements::default(),
+    )
+    .unwrap();
+    let foreign = worldrunner_render_gpu::submission::SubmissionAuthority::new(shared.queue);
     assert!(
         foreign
             .prepare(&device, |encoder, _| plan

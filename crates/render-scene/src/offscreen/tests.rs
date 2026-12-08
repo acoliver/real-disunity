@@ -131,7 +131,12 @@ fn required_gpu_odd_width_custom_pass_and_repeated_readback() {
                 ..Default::default()
             });
         }
-        context.queue().submit([encoder.finish()]);
+        context
+            .submission()
+            .submit_commands([encoder.finish()])
+            .unwrap()
+            .index()
+            .unwrap();
         let image = target.read_rgba8(&context).unwrap();
         let expected = if color == wgpu::Color::RED {
             [255, 0, 0, 255]
@@ -250,7 +255,12 @@ fn required_gpu_odd_width_pixel_coordinates_survive_readback() {
         pass.set_pipeline(&pipeline);
         pass.draw(0..3, 0..1);
     }
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let image = target.read_rgba8(&context).unwrap();
     for (row, rgb) in [[255, 0, 0], [0, 255, 0], [0, 0, 255]].iter().enumerate() {
         for column in 0..65 {

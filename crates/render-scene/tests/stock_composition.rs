@@ -111,6 +111,7 @@ impl Frame {
     /// Waits for every submission and capture to finish, so the next frame is admitted.
     fn settle(&self) {
         let device = self.context.device();
+        self.context.submission().wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -176,6 +177,8 @@ impl Frame {
         self.context
             .submission()
             .submit_commands([encoder.finish()])
+            .unwrap()
+            .index()
             .unwrap();
         buffer
             .slice(..)
@@ -288,7 +291,7 @@ impl Frame {
             })
             .map_err(unwrap_preparation)
             .unwrap();
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         self.settle();
     }
 
@@ -788,7 +791,7 @@ fn gpu_a_prefix_contribution_is_encoded_with_the_prefix_and_found_completed_by_t
         })
         .map_err(unwrap_preparation)
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     frame.settle();
     assert_eq!(
         *completed.borrow(),

@@ -82,7 +82,11 @@ fn submit(unit: Unit, units: usize) -> Option<Result<(), Vec<String>>> {
             }
         }
     }
-    if let Err(error) = frame.finish().submit() {
+    if let Err(error) = frame
+        .finish()
+        .submit()
+        .and_then(|submitted| submitted.index())
+    {
         errors.lock().unwrap().push(format!("submit: {error}"));
     }
     let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());

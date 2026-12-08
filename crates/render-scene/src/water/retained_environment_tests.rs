@@ -33,7 +33,7 @@ fn uploaded_maps(
     let upload = |texture: &SceneTexture| {
         crate::upload::upload_texture(
             context.device(),
-            context.queue(),
+            context.submission(),
             &crate::texture::prepare_texture(texture).unwrap(),
         )
         .unwrap()
@@ -77,6 +77,8 @@ fn uploaded_constant_environment_matches_independent_water_split_sum() {
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         read(&context, renderer.targets().texture())
     };

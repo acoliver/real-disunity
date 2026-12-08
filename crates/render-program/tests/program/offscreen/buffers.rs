@@ -520,5 +520,48 @@ fn authored_draw_reads_a_buffer_before_dispatch_writes_the_same_buffer() {
         .flatten()
         .flat_map(f32::to_le_bytes)
         .collect::<Vec<_>>();
-    assert_eq!(output.resolve(submission).unwrap(), expected);
+    assert_eq!(
+        output.resolve(submission.index().unwrap()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn repeated_draw_lists_reuse_pipelines_for_each_buffer_layout() {
+    let mut rig = Rig::new();
+    rig.runtime.profile_pipeline_cache(true);
+    let long = colors(&mut rig, &[FIRST, SECOND, THIRD]);
+    let short = colors(&mut rig, &OTHER[..1]);
+    let mut frame = frame(
+        &mut rig,
+        reading("read", COLORS, VERTEX),
+        vec![with_buffer(long), with_buffer(short)],
+        vec![item(1, 3), item(2, 1)],
+    );
+
+    let first = render(&mut rig, &frame);
+    assert_cells(&first, [Some(OTHER[0]), Some(SECOND), Some(THIRD)]);
+    let warmed = rig.runtime.stats().pipelines_built;
+    assert_eq!(warmed, 2, "one pipeline per distinct checked layout");
+
+    let repeated = render(&mut rig, &frame);
+    assert_eq!(repeated, first);
+    assert_eq!(
+        rig.runtime.stats().pipelines_built - warmed,
+        0,
+        "the same ordered draws must create no pipelines on the second build"
+    );
+
+    let Record::Draws(list) = &mut frame.records[1] else {
+        panic!("fixture has a draw list after the clear");
+    };
+    Arc::make_mut(list).draws.truncate(1);
+    frame.render_textures[0].graphics_format = 4; // Rgba8UnormSrgb
+    frame.render_textures[0].srgb = true;
+    rig.build(&frame).unwrap();
+    assert_eq!(
+        rig.runtime.stats().pipelines_built - warmed,
+        1,
+        "one draw with a different attachment format needs one new pipeline"
+    );
 }

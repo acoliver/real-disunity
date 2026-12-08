@@ -66,6 +66,21 @@ fn json_item_budget_counts_values_and_entries_even_in_ignored_objects() {
 }
 
 #[test]
+fn small_objects_exceed_shared_json_byte_budget_before_item_ceiling() {
+    // Each entry charges four items: the array slot, object, member and value.
+    let mut json = String::from(r#"{"asset":{"version":"2.0"},"extras":["#);
+    json.push_str(&r#"{"x":0},"#.repeat(319_999));
+    json.push_str(r#"{"x":0}]}"#);
+    assert!(matches!(
+        json_scan::scan(json.as_bytes(), GltfLimits::default()),
+        Err(GltfError::Limit {
+            resource: "JSON encoded, object and typed record bytes",
+            limit
+        }) if limit == 232 * 1024 * 1024
+    ));
+}
+
+#[test]
 fn budget_rejects_reservations_over_the_limit_even_with_spare_capacity() {
     let budget = limits::Budget::new("test items", 2);
     let mut values = Vec::with_capacity(4);
@@ -143,5 +158,84 @@ fn stock_minor_unsupported_version_precedes_2x_structure_errors() {
         br#"{"$serde_json::private::RawValue":null,"asset":{"version":"3.0"}}"#,
     ] {
         assert_unsupported(load_glb(&glb(json, &[]), GltfOptions::default()), "version");
+    }
+}
+
+#[test]
+fn default_json_limits_admit_sixty_thousand_trs_nodes() {
+    let mut json = String::from(r#"{"asset":{"version":"2.0"},"nodes":["#);
+    for index in 0..60_000 {
+        if index != 0 {
+            json.push(',');
+        }
+        json.push_str(r#"{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}"#);
+    }
+    json.push_str("]}");
+    let asset = load_glb(&glb(json.as_bytes(), &[]), GltfOptions::default()).unwrap();
+    assert_eq!(asset.nodes().len(), 60_000);
+}
+
+#[test]
+fn json_limit_options_accept_exact_ceilings() {
+    let limits = GltfLimits {
+        max_json_bytes: MAX_JSON_BYTES,
+        max_json_items: MAX_JSON_ITEMS,
+        max_json_depth: MAX_JSON_DEPTH,
+        ..GltfLimits::default()
+    };
+    let bytes = triangle_glb();
+    let load = |limits| {
+        load_glb(
+            &bytes,
+            GltfOptions {
+                limits,
+                ..GltfOptions::default()
+            },
+        )
+    };
+    load(limits).unwrap();
+    for (limits, expected, cap) in [
+        (
+            GltfLimits {
+                max_json_bytes: MAX_JSON_BYTES + 1,
+                ..limits
+            },
+            "JSON bytes",
+            MAX_JSON_BYTES,
+        ),
+        (
+            GltfLimits {
+                max_json_items: MAX_JSON_ITEMS + 1,
+                ..limits
+            },
+            "JSON items",
+            MAX_JSON_ITEMS,
+        ),
+        (
+            GltfLimits {
+                max_json_depth: MAX_JSON_DEPTH + 1,
+                ..limits
+            },
+            "JSON nesting depth",
+            MAX_JSON_DEPTH,
+        ),
+    ] {
+        assert!(
+            matches!(load(limits), Err(GltfError::InvalidLimits { resource, requested, ceiling }) if resource == expected && requested == cap + 1 && ceiling == cap)
+        );
+    }
+}
+
+#[test]
+fn extras_of_any_json_type_are_ignored_at_every_record_depth() {
+    use serde_json::json;
+    for extra in [json!("x"), json!(7), json!(null), json!([1]), json!(true)] {
+        let bytes = super::hardening::edit_glb(&triangle_glb(), |doc, _| {
+            doc["extras"] = extra.clone();
+            doc["nodes"][0]["extras"] = extra.clone();
+            doc["meshes"][0]["primitives"][0]["extras"] = extra.clone();
+            doc["materials"] = json!([{ "extras": extra }]);
+        });
+        load_glb(&bytes, GltfOptions::default()).unwrap_or_else(|error| panic!("{extra}: {error}"));
     }
 }

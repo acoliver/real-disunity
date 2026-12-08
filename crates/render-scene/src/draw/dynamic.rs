@@ -69,7 +69,7 @@ impl SceneGpu {
         validate_scene_quads(quads)?;
         self.dynamic.set_quads(
             device,
-            authority.queue(),
+            authority,
             scene_dynamic_bindings(
                 &self.retained.placeholder,
                 &self.retained.sampler,
@@ -93,10 +93,10 @@ impl SceneGpu {
     ) -> Result<(), crate::dynamic::DynamicError> {
         validate_scene_quads(quads)?;
         let mut staged = crate::dynamic::DynamicGpu::default();
-        staged.set_textures(device, authority.queue(), textures)?;
+        staged.set_textures(device, authority, textures)?;
         staged.set_quads(
             device,
-            authority.queue(),
+            authority,
             scene_dynamic_bindings(
                 &self.retained.placeholder,
                 &self.retained.sampler,
@@ -150,8 +150,7 @@ impl SceneGpu {
         authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
         textures: &[worldrunner_render_plan::SceneTexture],
     ) -> Result<(), crate::dynamic::DynamicError> {
-        self.dynamic
-            .set_textures(device, authority.queue(), textures)
+        self.dynamic.set_textures(device, authority, textures)
     }
 }
 

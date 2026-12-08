@@ -61,7 +61,9 @@ fn hdr_capture(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    let image = output.read_encoded(context, submission).unwrap();
+    let image = output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap();
     let raw = read_hdr(context, &frame, size);
     (raw, image)
 }

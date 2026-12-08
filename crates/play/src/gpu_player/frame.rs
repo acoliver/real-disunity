@@ -342,7 +342,10 @@ impl PlayerGpu {
         let prepared = admitted
             .prepare_authored(frame)
             .map_err(|error| error.to_string())?;
-        let submission = prepared.submit().map_err(|error| error.to_string())?;
+        let submission = prepared
+            .submit()
+            .and_then(|submitted| submitted.index())
+            .map_err(|error| error.to_string())?;
         self.offscreen.borrow_mut().frame_submitted();
         self.device
             .poll(wgpu::PollType::Wait {

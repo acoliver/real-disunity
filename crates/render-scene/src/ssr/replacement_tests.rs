@@ -49,7 +49,7 @@ fn gpu_replacement_preserves_diffuse_and_interpolates_confidence() {
         &pipeline,
         &[],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     // The shaded colour is stored unchanged; the delta is a few f32 multiplies and adds of
     // dyadic values, so each word is within the shared half store bound of the exact value
     // (range 1).

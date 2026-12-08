@@ -17,6 +17,8 @@ pub(crate) enum ReadKind {
     Canvas,
     CanvasRenderer,
     Extent,
+    // A shared counter, outside the per-object row.
+    CameraLayout,
 }
 
 const STRIPES_PER_BLOCK: usize = OBJECT_STRIPES / 16;
@@ -120,6 +122,10 @@ impl World {
             return;
         };
         let managed = &revisions.managed;
+        if matches!(kind, ReadKind::CameraLayout) {
+            managed.camera_layout_changed();
+            return;
+        }
         if matches!(kind, ReadKind::Flags | ReadKind::Extent) {
             self.publish_subtree_change(object, kind, managed);
             return;
@@ -129,7 +135,6 @@ impl World {
             ReadKind::Rect | ReadKind::Transform | ReadKind::Canvas => {
                 self.publish_subtree_change(object, ReadKind::Extent, managed);
             }
-            ReadKind::Camera => managed.camera_layout_changed(),
             _ => {}
         }
     }

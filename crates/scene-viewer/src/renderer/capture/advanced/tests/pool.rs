@@ -30,7 +30,7 @@ fn default_capture_pool_plain_execution_after_resize_preserves_driver_error() {
     let result = renderer.streaming.captures.prepare(
         device,
         &mut host,
-        &texture,
+        crate::renderer::execution::OutputShape::of(&texture),
         &renderer.presentation.scheduler,
         true,
     );

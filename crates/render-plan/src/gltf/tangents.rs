@@ -3,8 +3,11 @@ use glam::{DMat2, DVec2, DVec3, Vec3};
 use crate::SceneVertex;
 
 use super::{
-    GltfError, GltfSpace,
-    geometry::{quantize, quantized_normal},
+    GltfError, GltfSpace, GltfTextureTransform,
+    geometry::{
+        position_predicate::{source_cross, source_derivative_numerators},
+        quantize, quantized_normal,
+    },
     limits::Budget,
 };
 
@@ -19,7 +22,10 @@ struct Frame {
 
 impl Frame {
     fn at(normal: Vec3, tangent: DVec3, bitangent: DVec3) -> Self {
-        let n = normal.as_dvec3().try_normalize().unwrap_or(DVec3::Z);
+        let n = normal
+            .as_dvec3()
+            .try_normalize()
+            .expect("tangent generation receives validated nonzero finite normals");
         let direction = (tangent - n * n.dot(tangent))
             .try_normalize()
             .unwrap_or_else(|| n.any_orthonormal_vector());
@@ -166,7 +172,7 @@ pub(super) struct Inputs<'a> {
     pub positions: &'a [Vec3],
     pub normals: Normals<'a>,
     pub uv: &'a [[f32; 2]],
-    pub linear: DMat2,
+    pub transform: GltfTextureTransform,
     pub scope: super::FrameScope,
     pub space: GltfSpace,
 }
@@ -181,14 +187,16 @@ pub(super) fn generate(
         positions,
         normals,
         uv,
-        linear,
+        transform,
         scope,
         space,
     } = inputs;
     let count = positions.len();
+    let linear = transform.linear();
     if normals.len() != count || uv.len() != count || !linear.is_finite() {
         return Err(GltfError::invalid("invalid tangent inputs"));
     }
+    let linear = (!transform.is_singular()).then_some(linear);
     let mut groups = Groups {
         frames: vertices.collect(count, std::iter::repeat_with(|| None).take(count))?,
         splits: Vec::new(),
@@ -208,28 +216,18 @@ pub(super) fn generate(
     order.sort_unstable_by_key(|&(key, i, _)| (key, i));
     for (key, triangle, tri) in order {
         let [a, b, c] = key.map(|i| i as usize);
-        let point = |i| {
-            positions
-                .get(i)
-                .copied()
-                .map(Vec3::as_dvec3)
-                .ok_or_else(invalid_index)
-        };
+        let point = |i| positions.get(i).copied().ok_or_else(invalid_index);
         let tex = |i| {
             uv.get(i)
                 .copied()
                 .map(|p: [f32; 2]| DVec2::from_array(p.map(f64::from)))
                 .ok_or_else(invalid_index)
         };
-        let origin = point(a)?;
-        let edges = [point(b)? - origin, point(c)? - origin];
+        let points = [point(a)?, point(b)?, point(c)?];
         let origin_uv = tex(a)?;
-        let uv_edges = [
-            linear * (tex(b)? - origin_uv),
-            linear * (tex(c)? - origin_uv),
-        ];
-        let (tangent, bitangent) = derivatives(edges, uv_edges);
-        let area = edges[0].cross(edges[1]).length();
+        let uv_edges = [tex(b)? - origin_uv, tex(c)? - origin_uv];
+        let (tangent, bitangent) = derivatives(points, uv_edges, linear);
+        let area = source_cross(points).length();
         for index in tri {
             let normal = normals.direction(*index as usize);
             *index = groups.vertex(
@@ -313,15 +311,17 @@ fn validated(
     Ok(tangent)
 }
 
-fn derivatives([e1, e2]: [DVec3; 2], [d1, d2]: [DVec2; 2]) -> (DVec3, DVec3) {
-    let det = d1.perp_dot(d2);
-    // Degenerate UVs have no directional derivative. The magnitude of the
-    // determinant cancels when the projected directions are normalized.
-    if det == 0.0 {
+fn derivatives(points: [Vec3; 3], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVec3, DVec3) {
+    let det = uv[0].perp_dot(uv[1]);
+    // A singular mapping has no directional derivative. For a nonsingular
+    // mapping only the orientation of its determinant survives normalization.
+    let Some(linear) = linear.filter(|_| det != 0.0) else {
         return (DVec3::ZERO, DVec3::ZERO);
-    }
-    (
-        (e1 * d2.y - e2 * d1.y) * det.signum(),
-        (e2 * d1.x - e1 * d2.x) * det.signum(),
-    )
+    };
+    let sign = det.signum() * linear.determinant().signum();
+    // Convert only after combining the exact position edges. Rounding them
+    // independently can erase the small difference that sets the direction.
+    let (tangent, bitangent) =
+        source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
+    (tangent * sign, bitangent * sign)
 }

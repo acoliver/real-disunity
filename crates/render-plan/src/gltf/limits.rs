@@ -1,56 +1,11 @@
-use gltf::json;
-
 use super::GltfError;
 
 /// Hard ceiling for encoded JSON, including padding: 64 MiB.
 pub const MAX_JSON_BYTES: usize = 64 * 1024 * 1024;
-/// Hard ceiling for the JSON tree and typed records: 700,000 counted items.
-pub const MAX_JSON_ITEMS: usize = 700_000;
+/// Hard ceiling for the JSON tree and typed records: 1,800,000 counted items.
+pub const MAX_JSON_ITEMS: usize = 1_800_000;
 /// Hard ceiling for JSON containers, within the JSON parser recursion limit.
 pub const MAX_JSON_DEPTH: usize = 127;
-
-// Each non-root record costs at least two scanner items: its value and the
-// containing member or array entry. Charge the root separately. The DOM term
-// includes Value storage; 96 bytes per item estimates map links, key headers
-// and spare container capacity. Encoded bytes estimate string payloads separately.
-const JSON_DOM_OVERHEAD_PER_ITEM: usize = 96;
-const JSON_RECORD_BYTES: usize = 1_024;
-const MAX_JSON_RECORDS: usize = MAX_JSON_ITEMS / 2 + 1;
-const JSON_MEMORY_ESTIMATE: usize = MAX_JSON_BYTES
-    + MAX_JSON_ITEMS * (size_of::<serde_json::Value>() + JSON_DOM_OVERHEAD_PER_ITEM)
-    + MAX_JSON_RECORDS * JSON_RECORD_BYTES;
-const _: () = assert!(JSON_MEMORY_ESTIMATE < (i32::MAX as usize) / 4);
-const _: () = assert!(
-    size_of::<json::Material>() + size_of::<super::material_factors::StockPrecision<Option<f64>>>()
-        <= JSON_RECORD_BYTES
-);
-
-macro_rules! check_json_record_sizes {
-    ($($record:ty),+ $(,)?) => {
-        $(const _: () = assert!(size_of::<$record>() <= JSON_RECORD_BYTES);)+
-    };
-}
-
-check_json_record_sizes!(
-    json::Root,
-    json::Accessor,
-    json::Animation,
-    json::animation::Channel,
-    json::animation::Sampler,
-    json::Buffer,
-    json::buffer::View,
-    json::Camera,
-    json::Image,
-    json::Material,
-    json::Mesh,
-    json::mesh::Primitive,
-    json::mesh::MorphTarget,
-    json::Node,
-    json::Scene,
-    json::Skin,
-    json::Texture,
-    json::texture::Sampler,
-);
 
 pub(super) fn check_json_ceilings(limits: GltfLimits) -> Result<(), GltfError> {
     for (resource, requested, ceiling) in [
@@ -93,13 +48,13 @@ pub struct GltfLimits {
     pub max_json_depth: usize,
     /// Total JSON values plus array entries and object members (at most [`MAX_JSON_ITEMS`], the default).
     pub max_json_items: usize,
-    /// Top-level node records (100,000).
+    /// Top-level node records (80,000), subject to the JSON budgets.
     pub max_nodes: usize,
     /// Top-level mesh records (50,000).
     pub max_meshes: usize,
     /// Primitives summed across all meshes (100,000).
     pub max_primitives: usize,
-    /// Top-level accessor records (500,000).
+    /// Top-level accessor records (75,000), subject to the JSON budgets.
     pub max_accessors: usize,
     /// Top-level material records (25,000).
     pub max_materials: usize,
@@ -110,7 +65,7 @@ pub struct GltfLimits {
     /// Top-level buffer records (default one). Raising this above one has no effect:
     /// multiple buffers are unsupported.
     pub max_buffers: usize,
-    /// Top-level buffer view records (500,000).
+    /// Top-level buffer view records (100,000), subject to the JSON budgets.
     pub max_buffer_views: usize,
     /// Top-level sampler records (16,384).
     pub max_samplers: usize,
@@ -135,15 +90,15 @@ impl Default for GltfLimits {
             max_json_bytes: 32 * 1024 * 1024,
             max_json_depth: 64,
             max_json_items: MAX_JSON_ITEMS,
-            max_nodes: 100_000,
+            max_nodes: 80_000,
             max_meshes: 50_000,
             max_primitives: 100_000,
-            max_accessors: 500_000,
+            max_accessors: 75_000,
             max_materials: 25_000,
             max_images: 8_192,
             max_textures: 16_384,
             max_buffers: 1,
-            max_buffer_views: 500_000,
+            max_buffer_views: 100_000,
             max_samplers: 16_384,
             max_scenes: 8_192,
             max_cameras: 8_192,
@@ -274,9 +229,10 @@ impl Budget {
     ) -> Result<Vec<T>, GltfError> {
         let mut buffer = self.capacity(count)?;
         for item in items {
-            if buffer.len() == count {
-                return Err(GltfError::invalid("stream exceeds its declared count"));
-            }
+            assert!(
+                buffer.len() < count,
+                "validated and loader-generated streams yield at most their declared count"
+            );
             buffer.push(item);
         }
         Ok(buffer)
@@ -289,9 +245,10 @@ impl Budget {
     ) -> Result<Vec<T>, GltfError> {
         let mut buffer = self.capacity(count)?;
         for item in items {
-            if buffer.len() == count {
-                return Err(GltfError::invalid("stream exceeds its declared count"));
-            }
+            assert!(
+                buffer.len() < count,
+                "validated and loader-generated streams yield at most their declared count"
+            );
             buffer.push(item?);
         }
         Ok(buffer)

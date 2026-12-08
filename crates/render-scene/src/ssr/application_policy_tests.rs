@@ -48,7 +48,7 @@ fn gpu_application_lod_matches_literal_oracles_and_default_bytes() {
                 values[34] = cutoff;
                 values[38] = downsample;
                 values[40..52].copy_from_slice(&gpu::controls(&policy));
-                context.queue().write_buffer(
+                context.submission().write_buffer(
                     &uniform,
                     0,
                     &values
@@ -91,7 +91,7 @@ pub(super) fn draw_policy(
         pipeline,
         &[group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]

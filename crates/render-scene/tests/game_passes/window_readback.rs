@@ -282,6 +282,7 @@ fn take_floats() -> Result<Option<GameWindowRead>, GameResourceError> {
 }
 
 fn poll(rig: &Rig) {
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::Wait {

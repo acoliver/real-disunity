@@ -50,7 +50,7 @@ impl Rig {
             &pipelines,
         )
         .unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let target = target(&context);
         Self {
             context,
@@ -120,6 +120,8 @@ fn an_abandoned_frame_reuses_the_finished_meshes() {
     assert_eq!(resident_count(&rig.gpu), 1);
     prepare_completed(&rig.context, &rig.gpu, &frame, 0)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(resident_count(&rig.gpu), 4);
     assert_eq!(streaming(&rig.gpu).builds.borrow().outstanding(), 0);

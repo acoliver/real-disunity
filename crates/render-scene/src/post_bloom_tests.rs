@@ -218,7 +218,7 @@ fn capture(
         &mut encoder,
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     p::Readback::new(
         context.device(),
         p::FrameConfig::new([2, 2], output.format(), 1),

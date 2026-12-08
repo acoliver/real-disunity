@@ -124,7 +124,7 @@ fn environment_maps(rig: &Rig) -> (PreparedEnvironmentMaps, wgpu::Texture) {
         AllocationBudget(4096),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let (cube, lut) = prepared.views().unwrap();
     let maps = PreparedEnvironmentMaps::from_uploaded(
         cube.texture(),

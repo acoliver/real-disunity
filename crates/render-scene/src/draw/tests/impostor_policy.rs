@@ -57,7 +57,7 @@ fn upload(context: &GpuContext, layouts: &ScenePipelines, scene: &RenderScene) -
         target_millimeters: [0, 0, 1000],
     });
     frame.unlit = true;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     gpu
 }
 #[test]
@@ -287,7 +287,7 @@ fn lit_and_backlit_packed_translucency_pixels_apply_self_ao_once_at_threshold() 
             frame.sun_irradiance = glam::Vec3::splat(0.8);
             frame.ambient_sky = glam::Vec3::splat(0.05);
             frame.ambient_ground = glam::Vec3::splat(0.05);
-            gpu.set_frame(context.queue(), frame);
+            gpu.set_frame(context.submission(), frame);
             let actual = pass_color(
                 &context,
                 &gpu,

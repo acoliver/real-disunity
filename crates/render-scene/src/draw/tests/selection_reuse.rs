@@ -44,14 +44,14 @@ fn unchanged_views_reuse_their_selection_until_an_input_changes() {
     )
     .unwrap();
     let mut render = |gpu: &mut SceneGpu| target.render(&context, gpu, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_000));
+    gpu.set_frame(context.submission(), selection_frame(5_000));
     let (near, _) = rebuilds_after(&mut gpu, &mut render);
     assert_eq!(rebuilds_after(&mut gpu, &mut render), (near.clone(), 0));
-    gpu.set_frame(context.queue(), selection_frame(50_000));
+    gpu.set_frame(context.submission(), selection_frame(50_000));
     let (_, moved) = rebuilds_after(&mut gpu, &mut render);
     assert_eq!(moved, 1);
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![0, 1]);
-    gpu.set_frame(context.queue(), selection_frame(5_000));
+    gpu.set_frame(context.submission(), selection_frame(5_000));
     let handle = gpu.instance_handles().next().unwrap();
     gpu.set_instance_visible(handle, false).unwrap();
     let (_, hidden) = rebuilds_after(&mut gpu, &mut render);
@@ -396,7 +396,7 @@ fn passes_share_one_selection_of_a_view_instead_of_copying_it() {
         &pipelines,
     )
     .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_000));
+    gpu.set_frame(context.submission(), selection_frame(5_000));
     let frame = gpu.drawing_uniform();
     let first = gpu.select_objects(None, &frame);
     let again = gpu.select_objects(None, &frame);
@@ -405,7 +405,7 @@ fn passes_share_one_selection_of_a_view_instead_of_copying_it() {
         "an unchanged view lends the selection it built"
     );
     assert!(!first.ranges.is_empty());
-    gpu.set_frame(context.queue(), selection_frame(50_000));
+    gpu.set_frame(context.submission(), selection_frame(50_000));
     let moved = gpu.select_objects(None, &gpu.drawing_uniform());
     assert!(!std::rc::Rc::ptr_eq(&first, &moved));
     assert_ne!(first.stats.drawn_per_lod, moved.stats.drawn_per_lod);

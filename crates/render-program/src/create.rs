@@ -72,15 +72,7 @@ impl ProgramRuntime {
             | wgpu::BufferUsages::INDEX
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
-        let buffer = self.guarded(|| {
-            upload_buffer(
-                &self.device,
-                self.authority.queue(),
-                label,
-                usage,
-                &contents,
-            )
-        })?;
+        let buffer = self.guarded(|| upload_buffer(&self.device, label, usage, &contents))?;
         Ok((buffer, reservation))
     }
 
@@ -125,7 +117,6 @@ impl ProgramRuntime {
         let staging = self.guarded(|| {
             upload_buffer(
                 &self.device,
-                self.authority.queue(),
                 "render-program write",
                 wgpu::BufferUsages::COPY_SRC,
                 bytes,
@@ -272,7 +263,7 @@ impl ProgramRuntime {
         let texture = self.guarded(|| {
             upload.upload(
                 &self.device,
-                self.authority.queue(),
+                &self.authority,
                 label,
                 wgpu::TextureUsages::COPY_SRC,
             )
@@ -344,7 +335,7 @@ impl ProgramRuntime {
         let texture = self.guarded(|| {
             upload.upload(
                 &self.device,
-                self.authority.queue(),
+                &self.authority,
                 label,
                 wgpu::TextureUsages::COPY_SRC,
             )

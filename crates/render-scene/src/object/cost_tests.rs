@@ -129,7 +129,7 @@ fn through_runtime(index: usize, scene: &RenderScene, cards: usize) -> (Counted,
         rig.gpu
             .draw_objects_prepared(&mut tally, &frame, selected.object_context()),
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let (counted, runs) = (tally.0, tally.1);
     assert_eq!(
         built.pipelines.object_runtime_stats(),

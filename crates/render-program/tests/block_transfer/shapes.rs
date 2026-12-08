@@ -46,7 +46,7 @@ fn a_source_region_is_addressed_by_mip_layer_and_origin() {
         .map(|at| Block::Bc4(at % 4 + 1, at / 4 + 1).bytes())
         .collect();
     let texels: Vec<u8> = level.concat();
-    runtime.authority().queue().write_texture(
+    runtime.authority().write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &runtime.gpu_texture(source).unwrap(),
             mip_level: 1,

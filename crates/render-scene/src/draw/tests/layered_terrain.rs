@@ -145,7 +145,7 @@ fn render_with_source(
     source: &str,
 ) -> Vec<u8> {
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let pipelines = ScenePipelines::with_environment(
         device,
         crate::renderer::SceneTarget {
@@ -157,14 +157,14 @@ fn render_with_source(
         None,
     );
     let mut gpu = upload_scene(device, &authority, scene, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), *frame);
+    gpu.set_frame(context.submission(), *frame);
     if cached {
         gpu.enable_terrain_pages(device, &authority, page_source())
             .unwrap();
         let mut transaction = authority.begin(device).unwrap();
         gpu.prepare_terrain_pages(device, &mut transaction, frame, [TARGET; 2])
             .unwrap();
-        transaction.finish().submit().unwrap();
+        transaction.finish().submit().unwrap().index().unwrap();
         assert!(gpu.terrain_pages_ready());
     }
     draw_pixels(context, &authority, &gpu, &pipelines)
@@ -220,7 +220,7 @@ fn draw_pixels(
             depth_or_array_layers: 1,
         },
     );
-    transaction.finish().submit().unwrap();
+    transaction.finish().submit().unwrap().index().unwrap();
     map_pixels(device, &readback)
 }
 
@@ -283,7 +283,7 @@ fn scene_policy_installs_layered_pages_and_enforces_allocation_budget() {
     let config = page_source();
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     for budget in [config.budget.0, config.settings.page_bytes()] {
         let policy =
             worldrunner_render_plan::TerrainPagePolicy::new(config.settings, config.slots, budget)
@@ -307,7 +307,7 @@ fn scene_policy_installs_layered_pages_and_enforces_allocation_budget() {
         let gpu = uploaded.unwrap();
         assert!(gpu.has_terrain_pages());
         let frame = matching_frame();
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let request = gpu
             .terrain_residency_request(&frame, [TARGET; 2])
             .unwrap()
@@ -316,7 +316,8 @@ fn scene_policy_installs_layered_pages_and_enforces_allocation_budget() {
         let mut transaction = authority.begin(context.device()).unwrap();
         gpu.prepare_terrain_pages(context.device(), &mut transaction, &frame, [TARGET; 2])
             .unwrap();
-        transaction.finish().submit().unwrap();
+        transaction.finish().submit().unwrap().index().unwrap();
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

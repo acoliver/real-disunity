@@ -4,6 +4,7 @@ use super::{
 };
 use glam::{Mat4, Vec3};
 use std::cell::RefCell;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{RenderScene, SceneDecal, SceneDecalAxis, SceneDecalWriteMask};
 
 mod channels;
@@ -40,7 +41,7 @@ pub(super) struct Decals {
     scene: RenderScene,
     entries: Vec<Entry>,
     device: wgpu::Device,
-    queue: wgpu::Queue,
+    authority: SubmissionAuthority,
     layout: wgpu::BindGroupLayout,
     palettes: RefCell<Vec<Palette>>,
     /// Every distinct material any placement names, ascending. The palette holds all of them, so
@@ -119,11 +120,11 @@ fn validate_material(material: &worldrunner_render_plan::SceneMaterial) -> Resul
 impl Decals {
     pub fn allocate(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         prepared: &super::PreparedScene,
         layout: &wgpu::BindGroupLayout,
     ) -> Result<(Self, Vec<(wgpu::Buffer, wgpu::BindGroup)>), DrawError> {
-        let slots = super::resources::allocate_frame_slots(device, queue, layout);
+        let slots = super::resources::allocate_frame_slots(device, layout);
         let buffers: Vec<_> = slots.iter().map(|_| empty_buffer(device)).collect();
         let previous: Vec<_> = slots.iter().map(|_| previous_buffer(device)).collect();
         let local_lights: Vec<_> = slots
@@ -151,7 +152,7 @@ impl Decals {
             scene: prepared.scene.clone(),
             entries: Vec::new(),
             device: device.clone(),
-            queue: queue.clone(),
+            authority: authority.clone(),
             layout: layout.clone(),
             palettes: RefCell::new(palettes),
             materials: Vec::new(),

@@ -556,6 +556,8 @@ pub fn read_texels(rig: &Rig, texture: &wgpu::Texture, bytes_per_texel: u32) -> 
     rig.context
         .submission()
         .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
         .unwrap();
     rig.read_buffer(&buffer)
 }

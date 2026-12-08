@@ -1,4 +1,4 @@
-mod position_predicate;
+pub(super) mod position_predicate;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,7 @@ use crate::{SceneMesh, SceneMeshLod, SceneVertex};
 
 use super::{
     GltfError, GltfMaterial, GltfMesh, GltfOptions, GltfPrimitive, GltfSpace, GltfTextureBinding,
-    GltfTextureTransform, Mapping,
+    Mapping,
     limits::{Budget, GeometryBudget},
     select_uv, tangents,
 };
@@ -89,7 +89,9 @@ fn load_primitive(
     data.generate_flat_normals(budget, mesh, primitive.index())?;
     let authored_tangents = data.tangents.is_some();
     let normal = material.tangent_binding(material.active_normal());
-    let tangent_uv = normal.map_or(0, |binding| binding.tex_coord);
+    let tangent_uv = material
+        .tangent_binding(material.normal)
+        .map_or(0, |binding| binding.tex_coord);
     let scope = super::FrameScope {
         mesh,
         primitive: primitive.index(),
@@ -293,11 +295,10 @@ fn read_indices(
                 .into_u32();
             let mut result = budget.capacity(accessor.count())?;
             for index in indices {
-                if result.len() == accessor.count() {
-                    return Err(GltfError::invalid(
-                        "index stream exceeds its declared count",
-                    ));
-                }
+                assert!(
+                    result.len() < accessor.count(),
+                    "the validated index iterator is bounded by its accessor count"
+                );
                 if index == reserved {
                     return Err(GltfError::invalid("reserved index value"));
                 }
@@ -392,16 +393,13 @@ impl Streams {
         self.packed_positions = reindex(&self.packed_positions, &self.indices, vertices)?;
         let mut normals = vertices.capacity(corners)?;
         for (triangle, points) in self.positions.as_chunks::<3>().0.iter().enumerate() {
-            let [a, b, c] = points.map(Vec3::as_dvec3);
-            let normal =
-                (b - a)
-                    .cross(c - a)
-                    .try_normalize()
-                    .ok_or(GltfError::DegenerateTriangle {
-                        mesh,
-                        primitive,
-                        triangle,
-                    })?;
+            let normal = position_predicate::source_cross(*points)
+                .try_normalize()
+                .ok_or(GltfError::DegenerateTriangle {
+                    mesh,
+                    primitive,
+                    triangle,
+                })?;
             normals.extend([normal.as_vec3(); 3]);
         }
         self.uv0 = self
@@ -442,15 +440,12 @@ impl Streams {
         )
         .ok_or(GltfError::Missing("material UVs"))?;
         let normals = self.normals.as_mut().ok_or(GltfError::Missing("normals"))?;
-        let linear = normal
-            .transform
-            .map_or(glam::Mat2::IDENTITY, GltfTextureTransform::linear);
         let frames = tangents::generate(
             tangents::Inputs {
                 positions: &self.positions,
                 normals: tangents::Normals::Raw(normals),
                 uv,
-                linear: linear.as_dmat2(),
+                transform: normal.transform.unwrap_or_default(),
                 scope,
                 space,
             },
@@ -585,12 +580,12 @@ pub(super) fn extend_stream<T: Copy>(
 }
 
 pub(super) fn quantize<const N: usize>(
-    values: [f32; N],
+    values: [impl Into<f64>; N],
     scale: f64,
 ) -> Result<[i64; N], GltfError> {
     let mut result = [0; N];
     for (dst, src) in result.iter_mut().zip(values) {
-        *dst = (f64::from(src) * scale)
+        *dst = (src.into() * scale)
             .round()
             .to_i64()
             .ok_or_else(|| GltfError::invalid("vertex value exceeds scene precision range"))?;

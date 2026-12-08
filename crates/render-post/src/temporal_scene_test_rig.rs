@@ -308,6 +308,8 @@ impl SceneRig {
     ) {
         self.record(index, history_valid, tail, camera)
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         self.frames.submitted();
     }

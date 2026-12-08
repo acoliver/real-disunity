@@ -3,6 +3,9 @@ use super::{GltfError, image_headers::checked_scratch, images::ImageInput};
 // Fixed tables and stream buffers in the decoder.
 const CODEC_OVERHEAD: usize = 128 * 1024;
 
+// The default libjpeg progressive script uses about ten scans.
+const MAX_PROGRESSIVE_SCANS: usize = 128;
+
 pub(super) struct JpegFrame {
     pub width: u32,
     pub height: u32,
@@ -214,6 +217,7 @@ impl ImageInput<'_> {
         let mut frame = None;
         let mut scans = ScanState::default();
         let mut entropy = false;
+        let mut scan_count = 0;
         loop {
             let (marker, rest) =
                 next_marker(bytes, entropy).map_err(|reason| self.error(reason))?;
@@ -249,6 +253,10 @@ impl ImageInput<'_> {
                     let frame = frame
                         .as_ref()
                         .ok_or_else(|| self.error("JPEG scan precedes frame"))?;
+                    scan_count += 1;
+                    if frame.progressive && scan_count > MAX_PROGRESSIVE_SCANS {
+                        return Err(self.unsupported("JPEG progressive scan count exceeds 128"));
+                    }
                     scans
                         .scan(frame, payload)
                         .map_err(|reason| self.error(reason))?;

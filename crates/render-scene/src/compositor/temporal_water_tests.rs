@@ -165,7 +165,7 @@ pub(super) fn submit_to(
             Ok::<_, FrameError>(())
         })
         .unwrap();
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
 }
 
 pub(super) fn scene_bytes(context: &GpuContext, renderer: &FrameRenderer) -> Vec<u8> {

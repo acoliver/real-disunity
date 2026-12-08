@@ -316,7 +316,7 @@ fn submit(
             .unwrap();
     }
     frame.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn submit_binary(

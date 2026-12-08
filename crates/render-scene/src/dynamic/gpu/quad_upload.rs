@@ -7,9 +7,10 @@ use crate::upload::material_group;
 use glam::{Mat4, Quat, Vec3};
 use std::{cell::OnceCell, sync::Arc};
 use wgpu::{
-    BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, Queue, Sampler, Texture, TextureView,
+    BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, Sampler, Texture, TextureView,
     TextureViewDescriptor,
 };
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Debug)]
 pub(super) struct QuadBytes {
@@ -48,7 +49,7 @@ impl QuadBytes {
 impl QuadDraw {
     pub(super) fn stage(
         device: &Device,
-        queue: &Queue,
+        authority: &SubmissionAuthority,
         bindings: &QuadBindings<'_>,
         group: &[&DynamicQuad],
         old: Option<&Self>,
@@ -59,7 +60,7 @@ impl QuadDraw {
         let texture = bindings.texture(quad.texture);
         let upload = QuadUpload {
             device,
-            queue,
+            authority,
             bindings,
             old,
         };
@@ -176,7 +177,7 @@ type StreamData<'a> = (&'a Buffer, &'a [u8]);
 
 struct QuadUpload<'a> {
     device: &'a Device,
-    queue: &'a Queue,
+    authority: &'a SubmissionAuthority,
     bindings: &'a QuadBindings<'a>,
     old: Option<&'a QuadDraw>,
 }
@@ -240,7 +241,6 @@ impl QuadUpload<'_> {
                 || {
                     upload_buffer(
                         self.device,
-                        self.queue,
                         "dynamic material",
                         BufferUsages::UNIFORM,
                         &[0; MATERIAL_UNIFORM_BYTES],
@@ -266,13 +266,13 @@ impl QuadUpload<'_> {
                 .overlay
                 .is_some_and(|overlay| overlay.write_in_place);
             if may_write && bytes.len() as u64 <= buffer.size() {
-                self.queue.write_buffer(buffer, 0, bytes);
+                self.authority.write_buffer(buffer, 0, bytes);
                 #[cfg(all(test, feature = "test-support"))]
                 super::super::gpu_work::observe(|work| work.buffer_writes += 1);
                 return buffer.clone();
             }
         }
-        upload_buffer(self.device, self.queue, label, usage, bytes)
+        upload_buffer(self.device, label, usage, bytes)
     }
 
     fn material_group(
@@ -367,18 +367,16 @@ pub(super) struct OverlayUniforms {
 }
 
 impl OverlayUniforms {
-    pub(super) fn new(device: &Device, queue: &Queue, placeholder: &Texture) -> Self {
+    pub(super) fn new(device: &Device, placeholder: &Texture) -> Self {
         Self {
             material: upload_buffer(
                 device,
-                queue,
                 "overlay material",
                 BufferUsages::UNIFORM,
                 &[0; MATERIAL_UNIFORM_BYTES],
             ),
             heights: upload_buffer(
                 device,
-                queue,
                 "overlay contact heights",
                 BufferUsages::STORAGE,
                 &[0; 48],

@@ -50,7 +50,7 @@ fn a_prepared_draw_records_into_a_pass_the_caller_opened_without_submitting() {
         before,
         "recording must not submit"
     );
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert_eq!(gpu.authority.submitted_serial(), before + 1);
 
     let bytes = read(&gpu.device, &readback);

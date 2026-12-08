@@ -207,6 +207,11 @@ A script sets values on a material, draws with it, sets others and draws again, 
 
 `GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials, so a host maps a copy like any other material and the wire encoding carries it unchanged. `World::take_offscreen` returns the copies with the work, each under the id the records name. A buffer binding in a copy names the compute buffer, and the buffer's contents are the ones the snapshot copies, as before. The records of a camera render and a renderer list read the renderers' materials as the snapshot holds them, not as of the record. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
 
+With `ui` enabled, material changes invalidate only the owners of stored `CanvasRenderer` components bound to that material, in component slot order.
+Shader changes visit the shader's materials in material slot order and apply the same rule to each material.
+Material destruction emits those events before removing the subscriptions.
+An unchanged material write keeps its usual generation increment and does not emit a UI render event.
+
 ## Camera renders and the renderers they draw
 
 `Camera.Render` into a render texture draws at once, so a script may switch an object on for the call and off after it, as a bake of tile data into a render texture does.
@@ -219,7 +224,8 @@ Editing a component advances it only when what the component contributes to draw
 
 `GraphicsSnapshot::take` lists the renderers the sets name, each once, and gives each camera render and each cull its set as indices into `renderers` (`renderer_sets`, `record_sets`, `record_renderers`).
 The world retains derived snapshot sections between takes and invalidates them from presentation changes, captured handles and graphics resource generations.
-Named cameras depend on their own and their ancestors' changes.
+The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
+Render-only camera settings refresh the snapshot without invalidating rectangle layout.
 When a captured renderer list and its structure stay the same, placement changes refresh only the views that depend on the changed objects.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
 A take still drains work, record indices and retired textures; the returned snapshot owns its data.

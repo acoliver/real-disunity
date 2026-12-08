@@ -130,12 +130,7 @@ impl DepthReducer {
             pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
         encoder.copy_buffer_to_buffer(&self.result, 0, &buffer, 0, 16);
-        Ok(PendingReduction {
-            buffer,
-            ticket,
-            transaction,
-            mapping: None,
-        })
+        Ok(PendingReduction::new(encoder, buffer, ticket, transaction))
     }
 }
 fn reduction_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -208,29 +203,39 @@ pub struct PendingReduction {
     buffer: wgpu::Buffer,
     pub ticket: ReductionTicket,
     transaction: Publications,
-    mapping: Option<std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    mapping: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
 }
 impl PendingReduction {
-    pub fn begin_mapping(&mut self) -> Result<(), SdsmError> {
+    /// Records the readback map in `encoder`, so it is requested by the submission that
+    /// copies into `buffer`, whichever thread performs it.
+    fn new(
+        encoder: &mut wgpu::CommandEncoder,
+        buffer: wgpu::Buffer,
+        ticket: ReductionTicket,
+        transaction: Publications,
+    ) -> Self {
+        let (send, mapping) = std::sync::mpsc::channel();
+        encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., move |result| {
+            let _ = send.send(result);
+        });
+        Self {
+            buffer,
+            ticket,
+            transaction,
+            mapping,
+        }
+    }
+    fn check_submitted(&self) -> Result<(), SdsmError> {
         if self.transaction.status() != TransactionStatus::Submitted {
             return Err(SdsmError::NotSubmitted);
-        }
-        if self.mapping.is_none() {
-            let (send, receive) = std::sync::mpsc::channel();
-            self.buffer
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |result| {
-                    let _ = send.send(result);
-                });
-            self.mapping = Some(receive);
         }
         Ok(())
     }
     /// Nonblocking polling never changes source-frame identity or latency.
     pub fn poll(&mut self, device: &wgpu::Device) -> Result<Option<DepthRange>, SdsmError> {
-        self.begin_mapping()?;
+        self.check_submitted()?;
         device.poll(wgpu::PollType::Poll)?;
-        match self.mapping.as_ref().expect("mapping started").try_recv() {
+        match self.mapping.try_recv() {
             Ok(result) => {
                 result?;
                 self.decode().map(Some)
@@ -244,16 +249,12 @@ impl PendingReduction {
         device: &wgpu::Device,
         submission: wgpu::SubmissionIndex,
     ) -> Result<DepthRange, SdsmError> {
-        self.begin_mapping()?;
+        self.check_submitted()?;
         device.poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
-        self.mapping
-            .as_ref()
-            .expect("mapping started")
-            .try_recv()
-            .map_err(|_| SdsmError::Callback)??;
+        self.mapping.try_recv().map_err(|_| SdsmError::Callback)??;
         self.decode()
     }
     fn decode(&mut self) -> Result<DepthRange, SdsmError> {
@@ -302,16 +303,17 @@ mod tests {
         let prepared = context
             .submission()
             .prepare(context.device(), |encoder, _| {
-                pending = Some(PendingReduction {
-                    buffer: buffer.clone(),
-                    ticket: state.ticket(0),
-                    transaction: Publications::for_encoder(encoder)?,
-                    mapping: None,
-                });
+                let transaction = Publications::for_encoder(encoder)?;
+                pending = Some(PendingReduction::new(
+                    encoder,
+                    buffer.clone(),
+                    state.ticket(0),
+                    transaction,
+                ));
                 Ok::<_, SdsmError>(())
             })
             .unwrap();
-        let submission = prepared.submit().unwrap();
+        let submission = prepared.submit().unwrap().index().unwrap();
         buffer.destroy();
         let scope = context
             .device()

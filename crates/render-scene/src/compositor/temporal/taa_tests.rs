@@ -228,7 +228,11 @@ fn begin(
 }
 
 fn submit(context: &GpuContext, renderer: &mut FrameRenderer, eye_x: i64) {
-    begin(context, renderer, eye_x).submit().unwrap();
+    begin(context, renderer, eye_x)
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
     context.device().poll(wgpu::PollType::Poll).unwrap();
 }
 

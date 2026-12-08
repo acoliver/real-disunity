@@ -1,5 +1,9 @@
-use glam::Vec2;
+mod adjustments;
+
+use glam::DVec2;
 use num_traits::ToPrimitive;
+
+use self::adjustments::{FactorAdjustments, MAX_NORMAL_SCALE};
 
 use crate::{
     SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
@@ -11,6 +15,7 @@ use super::{
     GltfAlphaMode, GltfAsset, GltfAssetParts, GltfError, GltfMaterial, GltfPrimitive,
     GltfTextureBinding, GltfTextureTransform, StockLoss,
     geometry::quantize,
+    material_factors,
     materials::{keeps_texel, millionths},
     select_uv,
     stock_frames::{FramePlan, Regenerated},
@@ -110,56 +115,6 @@ impl Prepared {
         } else {
             None
         }
-    }
-}
-
-const MAX_NORMAL_SCALE: f64 = 4.0;
-
-#[derive(Clone, Copy)]
-struct FactorAdjustments {
-    normal_scale: Option<f64>,
-    fully_masked: bool,
-}
-
-impl FactorAdjustments {
-    const NONE: Self = Self {
-        normal_scale: None,
-        fully_masked: false,
-    };
-
-    fn for_lossy(raw: &GltfMaterial) -> Self {
-        let scale = raw.normal_scale();
-        Self {
-            normal_scale: (scale.is_finite() && !(0.0..=MAX_NORMAL_SCALE).contains(&scale))
-                .then(|| scale.clamp(0.0, MAX_NORMAL_SCALE)),
-            fully_masked: matches!(raw.alpha_mode, GltfAlphaMode::Mask { cutoff } if raw.mask_cutoff(cutoff).is_finite() && raw.mask_cutoff(cutoff) > 1.0),
-        }
-    }
-
-    /// The normal binding the stock material actually uses: the raw binding
-    /// when the scale survives clamping and rounding, otherwise none. The
-    /// lossy path decides this once, after clamping, and uses it for the UV
-    /// compatibility check, the tangent plan and the back-face loss.
-    fn effective_normal(self, raw: &GltfMaterial) -> Option<GltfTextureBinding> {
-        let binding = raw.active_normal()?;
-        match self.normal_scale {
-            // Clamped to zero: the stock drops the map.
-            Some(0.0) => None,
-            // Clamped to a positive value: the stock keeps the map.
-            Some(_) => Some(binding),
-            // Unclamped: the stock keeps the binding when the scale rounds
-            // to a nonzero millionth. A scale that rounds to zero drops it.
-            None => (millionths(raw.normal_scale()) != 0.0).then_some(binding),
-        }
-    }
-
-    fn losses(self) -> impl Iterator<Item = StockLoss> {
-        [
-            self.normal_scale.map(|_| StockLoss::ClampedNormalScale),
-            self.fully_masked.then_some(StockLoss::FullyMasked),
-        ]
-        .into_iter()
-        .flatten()
     }
 }
 
@@ -390,6 +345,7 @@ impl GltfPrimitive {
             index: self.material,
             raw: material,
         };
+        conversion.validate_factors()?;
         let adjustments = FactorAdjustments::for_lossy(material);
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let normal = adjustments.effective_normal(material);
@@ -449,6 +405,7 @@ impl Conversion<'_> {
         primitive: &GltfPrimitive,
         white_texture: Option<TextureHandle>,
     ) -> Result<Prepared, StockConversionError> {
+        self.validate_factors()?;
         if let Some(loss) = extension_losses(self.raw).next() {
             return Err(self.loss_error(loss));
         }
@@ -463,6 +420,11 @@ impl Conversion<'_> {
             return Err(self.loss_error(loss));
         }
         Ok(prep)
+    }
+
+    fn validate_factors(&self) -> Result<(), StockConversionError> {
+        material_factors::validate_stock(self.raw)
+            .map_err(|field| self.error(field, material_factors::RANGE_ERROR))
     }
 
     fn loss_error(&self, loss: StockLoss) -> StockConversionError {
@@ -549,6 +511,16 @@ impl Conversion<'_> {
         let emissive = self.raw.active_emissive();
         let normal = adjustments.effective_normal(self.raw);
         let material = self.material(white_texture, emissive, adjustments, normal)?;
+        for (slot, binding) in self.raw.stock_bindings_with(normal) {
+            if let Some(transform) = binding.transform {
+                material_factors::validate_stock_transform(transform).map_err(|field| {
+                    self.error(
+                        slot,
+                        &format!("KHR_texture_transform.{field} must be finite"),
+                    )
+                })?;
+            }
+        }
         let mut bindings = self.raw.stock_bindings_with(normal);
         let Some((slot, first)) = bindings.next() else {
             return Ok(Prepared {
@@ -596,7 +568,7 @@ impl Conversion<'_> {
         quantize(
             mapping
                 .transform
-                .transform_uv(Vec2::from_array(uv))
+                .transform_uv_f64(DVec2::from_array(uv.map(f64::from)))
                 .to_array(),
             1_000_000.0,
         )
@@ -665,9 +637,6 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
-        if !(0.0..=1.0).contains(&raw.occlusion_strength()) {
-            return Err(self.error("occlusionTexture.strength", "strength is outside 0..=1"));
-        }
         mat.with_features(SceneMaterialFeatures {
             tint,
             ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,

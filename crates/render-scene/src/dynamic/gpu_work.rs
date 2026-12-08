@@ -1,26 +1,26 @@
 //! Dynamic resource operations, with counters at the GPU boundary for publish regressions.
 use crate::{texture::PreparedTexture, upload};
-use wgpu::{Buffer, BufferUsages, Device, Queue, Texture};
+use wgpu::{Buffer, BufferUsages, Device, Texture};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::texture::UploadError;
 
 pub(super) fn upload_buffer(
     device: &Device,
-    queue: &Queue,
     label: &str,
     usage: BufferUsages,
     bytes: &[u8],
 ) -> Buffer {
     #[cfg(all(test, feature = "test-support"))]
     observe(|work| work.buffer_creations += 1);
-    worldrunner_render_gpu::resource::upload_buffer(device, queue, label, usage, bytes)
+    worldrunner_render_gpu::resource::upload_buffer(device, label, usage, bytes)
 }
 
 pub(crate) fn upload_texture(
     device: &Device,
-    queue: &Queue,
+    authority: &SubmissionAuthority,
     prepared: &PreparedTexture<'_>,
 ) -> Result<Texture, UploadError> {
-    let texture = upload::upload_texture(device, queue, prepared)?;
+    let texture = upload::upload_texture(device, authority, prepared)?;
     #[cfg(all(test, feature = "test-support"))]
     observe(|work| work.texture_uploads += 1);
     Ok(texture)

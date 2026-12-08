@@ -4,7 +4,6 @@ use wgpu::util::DeviceExt;
 /// Uploads encoded bytes without an unsafe host-structure cast. Empty buffers remain valid.
 pub fn upload_buffer(
     device: &wgpu::Device,
-    _queue: &wgpu::Queue,
     label: &str,
     usage: wgpu::BufferUsages,
     bytes: &[u8],
@@ -47,11 +46,7 @@ impl PreparedMaterial {
     /// # Panics
     /// An explicit binding map must supply one number per texture. Layout compatibility and
     /// duplicate binding numbers remain wgpu validation errors under the caller's error policy.
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        descriptor: MaterialDescriptor<'_>,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, descriptor: MaterialDescriptor<'_>) -> Self {
         let MaterialDescriptor {
             label,
             layout,
@@ -67,13 +62,7 @@ impl PreparedMaterial {
                 "one binding number per texture is required"
             );
         }
-        let uniform = upload_buffer(
-            device,
-            queue,
-            label,
-            wgpu::BufferUsages::UNIFORM,
-            uniform_bytes,
-        );
+        let uniform = upload_buffer(device, label, wgpu::BufferUsages::UNIFORM, uniform_bytes);
         let mut entries = Vec::with_capacity(textures.len() + 2);
         entries.push(wgpu::BindGroupEntry {
             binding: bindings.map_or(0, |bindings| bindings.uniform),

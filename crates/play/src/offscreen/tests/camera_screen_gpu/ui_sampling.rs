@@ -231,7 +231,7 @@ fn show(context: &GpuContext, plan: &UiPresentation, binding: UiTarget) -> Vec<u
     )
     .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
-    scene.set_frame(context.queue(), FrameUniform::unlit(&view));
+    scene.set_frame(context.submission(), FrameUniform::unlit(&view));
     let overlay =
         UiOverlay::from_presentation(plan, &BTreeMap::new(), &plan.layers([SIZE; 2], 16)).unwrap();
     scene

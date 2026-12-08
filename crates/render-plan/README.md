@@ -276,19 +276,29 @@ The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the C
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
-The JSON preflight counts each value, array entry and object member, including ignored extras and extensions. It rejects reserved `serde_json` object keys after unescaping.
-JSON limits above 64 MiB, 700,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing. The default byte limit is 32 MiB.
-The JSON allocation ceiling estimates memory for the value tree, object and array overhead, typed records and string data. No 32-bit target is built or tested here.
+The JSON preflight counts each value, array entry and object member, including extras and extensions.
+It rejects reserved `serde_json` object keys after unescaping.
+The loader discards `extras` of every JSON type before the typed parse.
+JSON limits above 64 MiB, 1,800,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing.
+The default byte limit is 32 MiB and the default item limit is 1,800,000.
+A node with all three TRS fields takes 28 items before any names, links or other fields, so 60,000 such nodes fit with default options.
+The scanner also enforces a combined 232 MiB estimate for encoded string data and parser scratch, object overhead and typed record storage; files can hit that limit before reaching the item ceiling.
+The JSON allocation estimate also counts the value tree and its container capacities. Typed vectors are charged for old and new buffers coexisting during growth; the estimate does not account for that overlap in the JSON value tree or for serde's buffered copy of unknown extension payloads retained in the typed document.
+The estimate targets less than one quarter of `i32::MAX` to leave room for those unmodeled allocations, the encoded GLB buffer itself and other loader allocations. It is not a peak-memory bound. No 32-bit target is built or tested here.
+These ceilings do not make allocation failure recoverable: the JSON tree, typed records and decoder buffers allocate infallibly, so running out of memory inside the limits can abort the process.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling estimates temporary decoder memory from the pinned decoder sources, separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
 Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and the CRCs of chunks it keeps. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
 Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
+PNG decoder panics are not contained.
 Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis. Other image MIME types return `GltfError::Unsupported`.
 The JPEG preflight checks component selectors and table availability through the end marker and returns typed errors before decoding.
+Progressive JPEGs with more than 128 scans return `GltfError::Unsupported`.
 `catch_unwind` contains JPEG decoder panics in builds with `panic = "unwind"` and reports `GltfError::JpegDecoderPanic`.
 A unit test drives the decode path with a panicking closure and checks the typed error.
 The panic hook still runs and the default hook prints the panic; that is how `catch_unwind` behaves, and no test observes the hook itself.
 Programs that depend on this crate with `gltf` enabled inherit the exact `gltf`, `png` and `jpeg-decoder` version pins. Source validation and scratch estimates depend on those implementations.
+Enabling `gltf` also enables `serde_json/float_roundtrip` for the whole build, so stock conversion receives the parsed factors at their `f64` precision.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
 Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
@@ -296,7 +306,8 @@ Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit 
 A 12-bit baseline JPEG is malformed and returns `GltfError::Image`.
 Optional Draco, meshopt and Basis Universal are unsupported even with fallbacks.
 The loader accepts `asset.version` of `2.<minor>` when `asset.minVersion` is absent or `2.0`.
-Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
+Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
+Both stock conversions also check the current values they use, including caller edits, and name invalid factors in `StockConversionError`. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
 
 - `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
 - `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.
@@ -334,20 +345,23 @@ Authored material factors must be finite as `f32` and in range for their fields,
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero and greyscale; the emissive strength multiplier, IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
-The strict entry points return `StockConversionError` for these conditions, where applicable:
+Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
+
+- Base colour (including alpha), roughness, metallic, occlusion strength, emissive colour, specular factor, transmission, clearcoat and sheen colour must be finite and in `0..=1`.
+- Emissive strength and specular colour must be finite and nonnegative.
+- IOR must be finite and either zero or at least one.
+- Mask alpha cutoff must be finite and nonnegative; strict also rejects a cutoff above one.
+- Normal scale must be finite; strict also rejects values outside `0..=4`.
+- Offset, scale and rotation must be finite on each texture binding the conversion uses. The error names the binding and the transform field.
+
+Separately, the strict entry points return `StockConversionError` for these conditions, where applicable:
 
 - The requested mesh or primitive index does not exist (indexed conversion only).
 - The primitive’s material is absent from the asset tables (asset-based entry points only).
 - The alpha mode is blend.
 - There is no base-colour texture and no white albedo handle was supplied.
-- A base-colour factor component (including alpha) is non-finite or outside `0..=1`.
-- The roughness factor is non-finite or outside `0..=1`.
-- The metallic factor is non-finite or outside `0..=1`.
-- The mask cutoff is non-finite or outside `0..=1`.
-- The normal scale is non-finite or outside `0..=4`.
-- The occlusion strength is non-finite or outside `0..=1`.
 - Stock rounding changes mask coverage for any possible RGBA8 base-colour texel alpha (only opaque alpha when untextured).
 - A nonzero scale on a bound normal texture rounds to zero.
 - Active stock texture slots use different UV sets or transforms.
@@ -357,12 +371,12 @@ The strict entry points return `StockConversionError` for these conditions, wher
 - A mirrored tangent cannot be stored in stock micro-units.
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
-- A bound occlusion texture has strength strictly between zero and one.
+- A bound occlusion texture has rounded strength strictly between zero and one.
 - Effective emission is nonzero without an emissive texture.
 - Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
-- A normal texture would use a generated tangent basis instead of authored `MikkTSpace` tangents.
+- A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
 - `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.

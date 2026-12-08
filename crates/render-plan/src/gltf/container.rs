@@ -1,4 +1,6 @@
-use super::GltfError;
+use std::{fs::File, io::Read, path::Path};
+
+use super::{GltfAsset, GltfError, GltfLimits, GltfOptions, limits, load_glb};
 
 const HEADER_SIZE: usize = 12;
 const CHUNK_HEADER_SIZE: usize = 8;
@@ -57,4 +59,48 @@ fn chunk<'a>(chunks: &mut &'a [u8]) -> Result<([u8; 4], &'a [u8]), GltfError> {
 
 fn word(bytes: &[u8]) -> u32 {
     u32::from_le_bytes(bytes.try_into().expect("four-byte GLB field"))
+}
+
+pub(super) fn check_input_size(length: u64, limits: GltfLimits) -> Result<(), GltfError> {
+    if length > limits.max_input_bytes as u64 {
+        return Err(GltfError::Limit {
+            resource: limits::INPUT_BYTES,
+            limit: limits.max_input_bytes,
+        });
+    }
+    Ok(())
+}
+
+pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<GltfAsset, GltfError> {
+    limits::check_json_ceilings(options.limits)?;
+    let mut file = File::open(path)?;
+    let length = file.metadata()?.len();
+    check_input_size(length, options.limits)?;
+    let budget = limits::Budget::new(limits::INPUT_BYTES, options.limits.max_input_bytes);
+    let mut bytes = budget.capacity(usize::try_from(length).map_err(|_| budget.error())?)?;
+    let mut chunk = [0; 8192];
+    loop {
+        let read = match file.read(&mut chunk) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if read == 0 {
+            break;
+        }
+        let total = bytes
+            .len()
+            .checked_add(read)
+            .filter(|&total| isize::try_from(total).is_ok())
+            .ok_or_else(|| budget.error())?;
+        check_input_size(total as u64, options.limits)?;
+        bytes
+            .try_reserve(read)
+            .map_err(|_| budget.allocation_error())?;
+        bytes.extend_from_slice(
+            chunk
+                .get(..read)
+                .expect("File::read returns at most the length of its buffer"),
+        );
+    }
+    load_glb(&bytes, options)
 }

@@ -327,7 +327,10 @@ impl Harness {
                 Ok::<_, ViewerError>(())
             })
             .unwrap();
-        let ticket = self.flight.submit_prepared(admission, prepared).unwrap();
+        let ticket = self
+            .flight
+            .submit_prepared(admission, prepared, None)
+            .unwrap();
         let completion = crate::retained::CaptureCompletion {
             frame: self.streaming.captures.next_frame(),
             time: std::time::Duration::ZERO,
@@ -346,7 +349,7 @@ impl Harness {
             .prepare(
                 self.context.device(),
                 &mut self.host,
-                &self.output,
+                crate::renderer::execution::OutputShape::of(&self.output),
                 &self.presentation.scheduler,
                 false,
             )

@@ -184,7 +184,7 @@ fn capture(
         pass.set_bind_group(3, &group, &[]);
         gpu.draw_shadowed(&mut pass, &pipelines, &shadow_group);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     targets
         .iter()
         .map(|target| samples::read(context, target))

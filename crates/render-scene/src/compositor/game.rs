@@ -61,6 +61,7 @@ mod level_import;
 mod occlusion;
 mod pass_target;
 mod plan;
+mod plan_memo;
 mod registry;
 mod replacement;
 mod resources;
@@ -194,5 +195,9 @@ impl super::FrameRenderer {
 mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;
+#[cfg(test)]
+mod plan_memo_frame_tests;
+#[cfg(test)]
+mod plan_memo_tests;
 #[cfg(test)]
 mod tests;

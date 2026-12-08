@@ -518,3 +518,115 @@ fn oversized_sizes_are_invalid_before_the_usize_cast() {
         );
     }
 }
+
+#[test]
+fn unsupported_version_wins_over_invalid_gltf_2_fields() {
+    for (path, invalid) in [
+        (
+            "/nodes/0",
+            json!({
+                "matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1], "translation":[0,0,0]
+            }),
+        ),
+        ("/nodes/0/rotation", json!([0, 1])),
+        ("/accessors/0/componentType", json!((1_u64 << 32) + 5126)),
+        ("/buffers/0/byteLength", json!((1_u64 << 32) + 1)),
+        ("/nodes/0/mesh", json!(99)),
+    ] {
+        let bytes = edit_glb(&triangle_glb(), |doc, _| {
+            doc["asset"]["version"] = json!("3.0");
+            if path == "/nodes/0/rotation" {
+                doc["nodes"][0]["rotation"] = invalid;
+            } else {
+                *doc.pointer_mut(path).unwrap() = invalid;
+            }
+        });
+        assert_unsupported(load_glb(&bytes, GltfOptions::default()), "version");
+    }
+}
+
+#[test]
+fn buffer_byte_length_guard_accepts_u32_max_and_rejects_exactly_two_to_32() {
+    let mut doc = json!({"asset":{"version":"2.0"},"buffers":[{"byteLength":u32::MAX}]});
+    shapes::validate(&doc, GltfLimits::default()).unwrap();
+    doc["buffers"][0]["byteLength"] = json!(1_u64 << 32);
+    assert!(matches!(
+        load_glb(&glb(doc.to_string().as_bytes(), &[]), GltfOptions::default()),
+        Err(GltfError::Invalid(reason)) if reason.contains("byteLength 4294967296 exceeds u32::MAX")
+    ));
+}
+
+#[test]
+fn path_loader_enforces_the_encoded_byte_limit_and_loads_at_the_limit() {
+    use std::io::Write;
+    struct TempGlb(std::path::PathBuf);
+    impl Drop for TempGlb {
+        fn drop(&mut self) {
+            std::fs::remove_file(&self.0).expect("remove the test's GLB fixture");
+        }
+    }
+    let path = std::env::temp_dir().join(format!("render-plan-path-{}.glb", std::process::id()));
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    let path = TempGlb(path);
+    let bytes = triangle_glb();
+    file.write_all(&bytes).unwrap();
+    drop(file);
+    let mut options = GltfOptions::default();
+    let limit = bytes.len() - 1;
+    options.limits.max_input_bytes = limit;
+    assert!(matches!(
+        load_glb_path(&path.0, options),
+        Err(GltfError::Limit { resource: "input bytes", limit: found }) if found == limit
+    ));
+    options.limits.max_input_bytes += 1;
+    let asset = load_glb_path(&path.0, options).unwrap();
+    assert_eq!(
+        asset.meshes()[0].primitives[0].mesh().lods()[0].indices(),
+        [0, 1, 2]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn path_loader_reads_past_zero_reported_length() {
+    use std::{io::Write, process::Command};
+
+    struct Fifo(std::path::PathBuf);
+    impl Drop for Fifo {
+        fn drop(&mut self) {
+            std::fs::remove_file(&self.0).expect("remove the test's FIFO");
+        }
+    }
+    let path = std::env::temp_dir().join(format!("render-plan-fifo-{}", std::process::id()));
+    assert!(
+        Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fifo = Fifo(path);
+    assert_eq!(std::fs::metadata(&fifo.0).unwrap().len(), 0);
+    let bytes = edit_glb(&triangle_glb(), |doc, _| {
+        doc["extras"] = json!("x".repeat(32_768));
+    });
+    let mut options = GltfOptions::default();
+    options.limits.max_input_bytes = bytes.len();
+    let asset = std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            std::fs::File::options()
+                .write(true)
+                .open(&fifo.0)
+                .unwrap()
+                .write_all(&bytes)
+        });
+        let loaded = load_glb_path(&fifo.0, options);
+        writer.join().unwrap().unwrap();
+        loaded.unwrap()
+    });
+    assert_eq!(
+        asset.meshes()[0].primitives[0].mesh().lods()[0].indices(),
+        [0, 1, 2]
+    );
+}

@@ -57,7 +57,7 @@ fn check_scene(context: &GpuContext, terrain: bool) {
             Ok::<_, ShadowError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let images = captures
         .each_ref()
         .map(|capture| read(context, &capture.texture));

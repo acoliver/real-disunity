@@ -42,7 +42,7 @@ fn absent_tangents_and_default_normal_settings_match_stock_shading_bytes() {
     let scene = normal_scene([191, 159, 7, 255], None, &mapped_material());
     let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         FrameUniform {
             background_far_plane_meters: 0.0,
             sun_irradiance: Vec3::ZERO,
@@ -191,11 +191,11 @@ fn stored_tangents_follow_handedness_mirrored_uv_and_affine_scale_in_all_normal_
                 None,
             )
             .unwrap();
-            gpu.set_frame(context.queue(), frame_from(pose()));
+            gpu.set_frame(context.submission(), frame_from(pose()));
             let model = crate::geometry::pack_model_instance(Mat4::from_scale(scale));
             let batch = gpu.instances.batches.values().next().unwrap();
             context
-                .queue()
+                .submission()
                 .write_buffer(batch.buffer.as_deref().unwrap(), 0, &model);
             let n = Vec3::new(scale.x.recip(), 0.0, scale.z.recip()).normalize() * scale.x.signum();
             let t = Vec3::new(scale.x, 0.0, -scale.z).normalize();
@@ -229,7 +229,7 @@ fn source_channels_y_conventions_and_normal_scale_reach_every_normal_pass() {
                     let gpu =
                         upload_scene(context.device(), context.submission(), &scene, &layouts)
                             .unwrap();
-                    gpu.set_frame(context.queue(), frame_from(pose()));
+                    gpu.set_frame(context.submission(), frame_from(pose()));
                     assert_pass_normals(
                         &context,
                         &gpu,

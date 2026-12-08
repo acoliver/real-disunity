@@ -177,7 +177,7 @@ struct Overlaid {
 /// format, as the compositor does, but without depth.
 fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad]) -> Overlaid {
     let device = context.device();
-    let (queue, format) = (context.queue(), OffscreenTarget::COLOR_FORMAT);
+    let (queue, format) = (context.submission(), OffscreenTarget::COLOR_FORMAT);
     let (placeholder, _) = placeholder_with_view(device, queue);
     let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
         worldrunner_render_plan::TextureAnisotropy::default(),
@@ -253,7 +253,7 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
     };
     let staging = copy_results(device, &mut encoder, &[target]);
     let index = encoder.finish().submit().unwrap();
-    let image = read_results(device, index, staging).remove(0);
+    let image = read_results(device, index.index().unwrap(), staging).remove(0);
     Overlaid { image, drawn }
 }
 

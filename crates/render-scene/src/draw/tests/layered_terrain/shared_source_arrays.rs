@@ -79,7 +79,7 @@ fn shared_source_array_limit_is_typed_for_cache_creation_and_replacement() {
         &source,
     );
     assert_source_limit(&result.err().expect("four source layers exceed three"));
-    let full_authority = SubmissionAuthority::new(context.queue().clone());
+    let full_authority = context.submission().clone();
     let mut cache = ResidentPages::new_layered(
         context.device(),
         &full_authority,

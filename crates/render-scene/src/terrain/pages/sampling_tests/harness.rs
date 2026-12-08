@@ -121,7 +121,7 @@ fn dispatch(
         pass.dispatch_workgroups(u32::try_from(points.len()).unwrap(), 1, 1);
     }
     frame.copy_buffer_to_buffer(&output, 0, &read, 0, output.size());
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     super::super::gpu_tests::read(device, &read)
 }
 fn buffer(device: &wgpu::Device, bytes: &[u8]) -> wgpu::Buffer {

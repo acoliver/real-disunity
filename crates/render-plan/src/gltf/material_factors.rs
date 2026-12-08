@@ -1,7 +1,9 @@
 use num_traits::ToPrimitive;
 use serde_json::Value;
 
-use super::{GltfError, GltfMaterialExtensions, shapes};
+use super::{
+    GltfAlphaMode, GltfError, GltfMaterial, GltfMaterialExtensions, GltfTextureTransform, shapes,
+};
 
 pub(super) fn validate(material: &Value) -> Result<(), GltfError> {
     let pbr = &material["pbrMetallicRoughness"];
@@ -40,9 +42,7 @@ fn extensions(ext: &Value) -> Result<(), GltfError> {
         "emissiveStrength",
         nonnegative,
     )?;
-    scalar(&ext["KHR_materials_ior"], "ior", "ior", |n| {
-        n.classify() == std::num::FpCategory::Zero || n >= 1.0
-    })?;
+    scalar(&ext["KHR_materials_ior"], "ior", "ior", ior)?;
     let spec = &ext["KHR_materials_specular"];
     scalar(spec, "specularFactor", "specularFactor", unit)?;
     vector(spec, "specularColorFactor", 3, nonnegative)?;
@@ -86,10 +86,16 @@ fn nonnegative(n: f64) -> bool {
     n >= 0.0
 }
 
+fn ior(n: f64) -> bool {
+    n.classify() == std::num::FpCategory::Zero || n >= 1.0
+}
+
+fn valid_number(n: f64, valid: impl Fn(f64) -> bool) -> bool {
+    valid(n) && n.to_f32().is_some_and(f32::is_finite)
+}
+
 fn number(value: &Value, valid: impl Fn(f64) -> bool) -> bool {
-    value
-        .as_f64()
-        .is_some_and(|n| valid(n) && n.to_f32().is_some_and(f32::is_finite))
+    value.as_f64().is_some_and(|n| valid_number(n, valid))
 }
 
 fn scalar(
@@ -124,6 +130,101 @@ fn invalid(field: &str) -> GltfError {
     GltfError::Invalid(format!(
         "material factor {field} must be finite as f32 and within its glTF range"
     ))
+}
+
+pub(super) const RANGE_ERROR: &str = "factor must be finite as f32 and within its glTF range";
+
+pub(super) fn validate_stock(raw: &GltfMaterial) -> Result<(), &'static str> {
+    let p = &raw.precision;
+    current_channels("baseColorFactor", p.base_color, raw.base_color_factor, unit)?;
+    current_channels("emissiveFactor", p.emissive, raw.emissive_factor, unit)?;
+    current(
+        "metallicFactor",
+        p.metallic.current(raw.metallic_factor),
+        unit,
+    )?;
+    current(
+        "roughnessFactor",
+        p.roughness.current(raw.roughness_factor),
+        unit,
+    )?;
+    current("normalTexture.scale", raw.normal_scale(), |_| true)?;
+    current("occlusionTexture.strength", raw.occlusion_strength(), unit)?;
+    current("emissiveStrength", raw.emissive_strength(), nonnegative)?;
+    if let GltfAlphaMode::Mask { cutoff } = raw.alpha_mode {
+        current("alphaCutoff", raw.mask_cutoff(cutoff), nonnegative)?;
+    }
+    validate_stock_extensions(raw)
+}
+
+pub(super) fn validate_stock_transform(
+    transform: GltfTextureTransform,
+) -> Result<(), &'static str> {
+    for (field, values) in [
+        ("offset", transform.offset.as_slice()),
+        ("scale", transform.scale.as_slice()),
+        ("rotation", std::slice::from_ref(&transform.rotation)),
+    ] {
+        if !values.iter().all(|value| value.is_finite()) {
+            return Err(field);
+        }
+    }
+    Ok(())
+}
+
+fn validate_stock_extensions(raw: &GltfMaterial) -> Result<(), &'static str> {
+    let ext = &raw.extensions;
+    let p = &raw.precision.extension;
+    if let Some(value) = ext.ior {
+        current("ior", p.ior.current(value), ior)?;
+    }
+    if let Some(specular) = &ext.specular {
+        current("specularFactor", p.specular.current(specular.factor), unit)?;
+        current_channels(
+            "specularColorFactor",
+            p.specular_color,
+            specular.color,
+            nonnegative,
+        )?;
+    }
+    if let Some(transmission) = &ext.transmission {
+        current(
+            "transmissionFactor",
+            p.transmission.current(transmission.factor),
+            unit,
+        )?;
+    }
+    if let Some(clearcoat) = &ext.clearcoat {
+        current(
+            "clearcoatFactor",
+            p.clearcoat.current(clearcoat.factor),
+            unit,
+        )?;
+    }
+    if let Some(sheen) = &ext.sheen {
+        current_channels("sheenColorFactor", p.sheen_color, sheen.color, unit)?;
+    }
+    Ok(())
+}
+
+fn current_channels<const N: usize>(
+    field: &'static str,
+    precision: [AuthoredFactor; N],
+    values: [f32; N],
+    valid: impl Fn(f64) -> bool,
+) -> Result<(), &'static str> {
+    for (value, precision) in values.into_iter().zip(precision) {
+        current(field, precision.current(value), &valid)?;
+    }
+    Ok(())
+}
+
+fn current(
+    field: &'static str,
+    value: f64,
+    valid: impl Fn(f64) -> bool,
+) -> Result<(), &'static str> {
+    valid_number(value, valid).then_some(()).ok_or(field)
 }
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -73,13 +73,13 @@ fn verify_frames(context: &GpuContext, targets: &mut [OffscreenTarget], frames: 
     {
         assert_eq!(
             instances
-                .read_encoded(context.device(), Some(ticket.submission()))
+                .read_encoded(context.device(), Some(ticket.submission().unwrap()))
                 .unwrap(),
             expected
         );
         assert_eq!(
             uniform
-                .read_encoded(context.device(), Some(ticket.submission()))
+                .read_encoded(context.device(), Some(ticket.submission().unwrap()))
                 .unwrap(),
             bytes
         );
@@ -88,7 +88,7 @@ fn verify_frames(context: &GpuContext, targets: &mut [OffscreenTarget], frames: 
         let [width, height] = target.color_attachment().size();
         assert_eq!(
             target
-                .read_encoded_slot(context, slot, ticket.submission())
+                .read_encoded_slot(context, slot, ticket.submission().unwrap())
                 .unwrap()
                 .pixels
                 .len(),
@@ -151,7 +151,9 @@ fn encode_frame(
     target.encode_readback_slot(slot, &mut encoder).unwrap();
     assert!(target.encode_readback_slot(slot, &mut encoder).is_err());
     Encoded {
-        ticket: flight.submit_prepared(admission, encoder.finish()).unwrap(),
+        ticket: flight
+            .submit_prepared(admission, encoder.finish(), None)
+            .unwrap(),
         instances,
         uniform,
         expected,

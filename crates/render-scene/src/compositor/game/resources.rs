@@ -401,7 +401,7 @@ impl GameResources {
         let texture = match declaration.texels {
             Some(texels) => census.track_texture(
                 ResourceClass::Texture,
-                upload(&self.device, self.authority.queue(), declaration, texels)?,
+                upload(&self.device, &self.authority, declaration, texels)?,
             ),
             None => census.create_texture(&self.device, ResourceClass::Texture, &descriptor),
         };

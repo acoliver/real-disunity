@@ -89,7 +89,7 @@ fn cleared_depth(context: &GpuContext) -> wgpu::Texture {
             ..wgpu::RenderPassDescriptor::default()
         }));
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     depth
 }
 
@@ -129,7 +129,6 @@ fn bind<const N: usize>(context: &GpuContext, uniforms: [Vec<u8>; N]) -> [BindGr
     uniforms.map(|bytes| {
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
-            context.queue(),
             "capture shadow uniform",
             wgpu::BufferUsages::UNIFORM,
             &bytes,

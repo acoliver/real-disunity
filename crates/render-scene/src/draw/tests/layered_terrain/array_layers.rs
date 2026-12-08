@@ -60,16 +60,16 @@ pub(super) fn scene_with_slots(slots: u32) -> RenderScene {
 
 fn policy_pixels(context: &GpuContext, scene: &RenderScene) -> Vec<u8> {
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let pipelines =
         ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(device, &authority, scene, &pipelines).unwrap();
     let frame = matching_frame();
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let mut transaction = authority.begin(device).unwrap();
     gpu.prepare_terrain_pages(device, &mut transaction, &frame, [TARGET; 2])
         .unwrap();
-    transaction.finish().submit().unwrap();
+    transaction.finish().submit().unwrap().index().unwrap();
     assert!(gpu.terrain_pages_ready());
     draw_pixels(context, &authority, &gpu, &pipelines)
 }
@@ -94,7 +94,7 @@ fn layered_policy_above_device_array_limit_fails_before_upload_with_both_counts(
     let scene = scene_with_slots(slots);
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let error = PreparedScene::new(&scene)
         .and_then(|prepared| {
             SceneGpu::upload(context.device(), &authority, prepared, &pipelines, None)

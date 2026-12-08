@@ -3,8 +3,9 @@
 use super::operations::ProgramEntry;
 use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
-    AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment, RasterId,
-    RasterPass, ResourceRegistry, ResourceUse, TextureRange, TypedOperation, TypedWork, UseKind,
+    AccessMode, AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment,
+    RasterId, RasterPass, ResourceRegistry, ResourceUse, TextureRange, TypedOperation, TypedWork,
+    UseKind,
 };
 use super::{
     buffers::BufferVersions,
@@ -13,7 +14,8 @@ use super::{
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
-    FeaturePass, FrameEntries, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
+    FeaturePass, FrameEntries, FrameError, PassDeclaration, PassEntry, PassSlot, ResourceRef,
+    StageId,
     frame::{EntryFeatures, Product, Textures},
 };
 
@@ -385,9 +387,13 @@ pub(crate) fn compile_entries(
     let mut native_outputs = Vec::new();
     let mut pending = map_with_capacity(views.len());
     let mut alpha_color = None;
+    let mut resolve = None;
     for work in entries.ordered() {
         match work {
             AuthoredEntry::Feature(pass) => {
+                if pass.entry() == PassEntry::new(PassSlot::ReflectionResolve) {
+                    resolve = Some((passes.len(), reads.len()));
+                }
                 if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
                     alpha_color = pass.color.as_ref().map(|color| color.resource);
                 }
@@ -420,6 +426,11 @@ pub(crate) fn compile_entries(
             }
         }
     }
+    if alpha_color.is_some()
+        && let Some((ordered, declared)) = resolve
+    {
+        validate_resolve_inputs(entries, ordered, &reads[declared], &passes)?;
+    }
     if let Some(imports) = imports {
         registry.validate_reads(imports.final_reads, &mut timeline.textures)?;
     }
@@ -429,6 +440,42 @@ pub(crate) fn compile_entries(
         reads,
         native_outputs,
     })
+}
+
+/// A retained version can satisfy ordinary sampling. It cannot stand in for a write the
+/// frame schedules after its stock resolve.
+fn validate_resolve_inputs(
+    entries: FrameEntries<'_>,
+    resolve: usize,
+    reads: &[crate::SampledRead],
+    passes: &[StockPass],
+) -> Result<(), FrameError> {
+    let overlaps_read = |usage: &ResourceUse| {
+        usage.access != AccessMode::Read
+            && reads.iter().any(|read| {
+                usage.view.view().texture() == read.texture()
+                    && usage.view.range().overlaps(read.range())
+            })
+    };
+    let first_late = resolve + 1;
+    for (entry, pass) in entries
+        .ordered()
+        .skip(first_late)
+        .zip(&passes[first_late..])
+    {
+        let writes_input = match pass {
+            StockPass::Raster(pass) => pass.accesses().iter().any(overlaps_read),
+            StockPass::Compute(pass) => pass.uses.iter().any(overlaps_read),
+            StockPass::Program(pass) => pass.texture_writes().any(overlaps_read),
+        };
+        if writes_input {
+            return Err(FrameError::StockOrder {
+                pass: PassEntry::new(PassSlot::ReflectionResolve),
+                needs: entry.entry(),
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

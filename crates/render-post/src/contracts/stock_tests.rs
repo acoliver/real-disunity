@@ -389,3 +389,164 @@ fn native_copy_view(
             .unwrap(),
     )
 }
+
+#[test]
+fn frozen_resolve_rejects_retained_input_from_later_declared_writer() {
+    let fixture = RetainedResolve::new();
+    let mut mip = declaration(PassSlot::ReflectionMip(1), fixture.radiance);
+    mip.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    let mut passes = [
+        fixture.opaque.clone(),
+        fixture.resolve.clone(),
+        mip,
+        fixture.alpha.clone(),
+    ];
+    assert_eq!(
+        fixture
+            .compile(
+                FrameEntries::Declared(&passes),
+                &ResourceRegistry::default()
+            )
+            .err(),
+        Some(FrameError::StockOrder {
+            pass: fixture.resolve.entry(),
+            needs: passes[2].entry()
+        }),
+    );
+    passes.swap(1, 2);
+    fixture
+        .compile(
+            FrameEntries::Declared(&passes),
+            &ResourceRegistry::default(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn frozen_resolve_rejects_retained_input_from_later_native_writer() {
+    let fixture = RetainedResolve::new();
+    let mut registry = ResourceRegistry::default();
+    let staging = texture(&fixture.device);
+    let source_key = registry
+        .import(
+            &staging,
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            Some(0),
+            &[],
+        )
+        .unwrap();
+    let source = TextureCopy::whole(
+        registry
+            .view(
+                source_key,
+                TextureRange::single(0, 0, wgpu::TextureAspect::All),
+                0,
+            )
+            .unwrap(),
+    );
+    let key = registry
+        .import(
+            fixture.views[1].texture(),
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            Some(0),
+            &[],
+        )
+        .unwrap();
+    let destination = TextureCopy::whole(
+        registry
+            .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
+            .unwrap(),
+    );
+    let operation = TypedOperation::new(
+        RasterId::new(StageId::new("native radiance producer", 0), 0),
+        TypedWork::CopyTexture {
+            source,
+            destination,
+        },
+    );
+    let entry = PassEntry::new(PassSlot::GameProgram);
+    let mip = AuthoredEntry::Program {
+        entry,
+        operation: &operation,
+    };
+    let entries = [
+        AuthoredEntry::Feature(&fixture.opaque),
+        AuthoredEntry::Feature(&fixture.resolve),
+        mip,
+        AuthoredEntry::Feature(&fixture.alpha),
+    ];
+    let schedule = |entries| FrameEntries::Mixed {
+        entries,
+        imports: ProgramImports {
+            registry: &registry,
+            original_packet: None,
+            final_reads: &[],
+        },
+    };
+    assert_eq!(
+        fixture.compile(schedule(&entries), &registry).err(),
+        Some(FrameError::StockOrder {
+            pass: fixture.resolve.entry(),
+            needs: entry,
+        })
+    );
+    let mut early = entries;
+    early.swap(1, 2);
+    fixture.compile(schedule(&early), &registry).unwrap();
+}
+
+struct RetainedResolve {
+    device: wgpu::Device,
+    views: [AttachmentView; 2],
+    opaque: PassDeclaration,
+    resolve: PassDeclaration,
+    alpha: PassDeclaration,
+    radiance: ResourceRef,
+}
+
+impl RetainedResolve {
+    fn new() -> Self {
+        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let radiance = ResourceRef::new(crate::REFLECTION_RADIANCE);
+        let opaque = declaration(PassSlot::Opaque, DESTINATION);
+        let resolve = declaration(PassSlot::ReflectionResolve, DESTINATION);
+        let mut alpha = declaration(PassSlot::TransparentAlpha, DESTINATION);
+        alpha.occurrence = PassEntry::STOCK_MESH_ALPHA.occurrence();
+        alpha.color.as_mut().unwrap().load = AttachmentLoad::Load;
+        let views = [
+            AttachmentView::new(DESTINATION, &texture(&device)).unwrap(),
+            AttachmentView::new(radiance, &texture(&device))
+                .unwrap()
+                .with_retained_contents(),
+        ];
+        Self {
+            device,
+            views,
+            opaque,
+            resolve,
+            alpha,
+            radiance,
+        }
+    }
+
+    fn compile(
+        &self,
+        entries: FrameEntries<'_>,
+        registry: &ResourceRegistry,
+    ) -> Result<StockRaster, FrameError> {
+        let mut resolve = FeaturePass::new(PassSlot::ReflectionResolve);
+        resolve.reads.push(self.radiance);
+        compile_entries(
+            &self.device,
+            entries,
+            &self.views,
+            &[FeatureDeclaration {
+                effects: vec![],
+                passes: vec![resolve],
+            }],
+            &mut registry.clone(),
+        )
+    }
+}

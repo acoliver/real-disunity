@@ -23,6 +23,7 @@ pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
 pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
+pub(crate) use frozen::LATE_ALPHA_REFLECTION;
 pub(crate) use frozen::validate_stock_order;
 pub use game::{GamePlace, SampledRead};
 pub(crate) use index::{EntryFeatures, Textures};

@@ -285,3 +285,107 @@ fn invalid_dispatch_refuses_the_whole_authored_segment_before_recording() {
     frame.finish().cancel();
     assert_eq!(authority.submitted_serial(), 0);
 }
+
+#[test]
+fn frozen_stock_alpha_guards_against_native_reflection_composition() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let (radiance, scene_color, diagnostic) =
+        (texture(&device), texture(&device), texture(&device));
+    let radiance_ref = ResourceRef::new(crate::REFLECTION_RADIANCE);
+    let mut producer = declaration(PassSlot::Opaque, radiance_ref);
+    producer
+        .additional_colors
+        .push(declaration(PassSlot::Opaque, DESTINATION).color.unwrap());
+    let mut alpha = declaration(PassSlot::TransparentAlpha, DESTINATION);
+    alpha.occurrence = PassEntry::STOCK_MESH_ALPHA.occurrence();
+    alpha.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    let views = [
+        AttachmentView::new(radiance_ref, &radiance).unwrap(),
+        AttachmentView::new(DESTINATION, &scene_color).unwrap(),
+    ];
+    let mut chain = crate::PostChain::new(
+        &device,
+        crate::FrameConfig::new([4, 4], FORMAT, 1),
+        crate::Resources::default(),
+        crate::CopyOutput::new(&device, FORMAT),
+        crate::SceneDepth::Independent,
+    )
+    .unwrap();
+    let authority = worldrunner_render_gpu::submission::SubmissionAuthority::new(queue);
+    let mut encode = |late: bool, target, write_version| -> Result<(), FrameError> {
+        let mut registry = ResourceRegistry::default();
+        let source = native_copy_view(&mut registry, &radiance, 0);
+        let destination = native_copy_view(&mut registry, target, write_version);
+        let operation = TypedOperation::new(
+            RasterId::new(StageId::new("mixed reflection copy", 0), 0),
+            TypedWork::CopyTexture {
+                source,
+                destination,
+            },
+        );
+        let mut entries = [
+            AuthoredEntry::Feature(&producer),
+            AuthoredEntry::Feature(&alpha),
+            AuthoredEntry::Program {
+                entry: PassEntry::new(PassSlot::GameProgram),
+                operation: &operation,
+            },
+        ];
+        if !late {
+            entries.swap(1, 2);
+        }
+        let mut encoder = authority.begin(&device).unwrap();
+        chain.encode_frozen(
+            &device,
+            &mut encoder,
+            &crate::FramePlan {
+                entries: FrameEntries::Mixed {
+                    entries: &entries,
+                    imports: ProgramImports {
+                        registry: &registry,
+                        original_packet: None,
+                        final_reads: &[],
+                    },
+                },
+                views: &views,
+                requested: &[],
+            },
+            &mut [],
+        )?;
+        encoder.finish().cancel();
+        Ok(())
+    };
+    encode(false, &scene_color, 1).unwrap();
+    encode(true, &diagnostic, 0).unwrap();
+    assert!(matches!(
+        encode(true, &scene_color, 2),
+        Err(FrameError::UnsupportedEffect(
+            "late reflection resolve with stock mesh alpha"
+        ))
+    ));
+}
+
+fn native_copy_view(
+    registry: &mut ResourceRegistry,
+    texture: &wgpu::Texture,
+    version: u32,
+) -> TextureCopy {
+    let key = registry
+        .import(
+            texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            None,
+            &[],
+        )
+        .unwrap();
+    TextureCopy::whole(
+        registry
+            .view(
+                key,
+                TextureRange::single(0, 0, wgpu::TextureAspect::All),
+                version,
+            )
+            .unwrap(),
+    )
+}

@@ -14,6 +14,9 @@ use super::{
     FeatureDeclaration, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot, ResourceRef,
 };
 
+pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
+    FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha");
+
 /// Refuses a frozen plan whose entries are listed in an order the stock passes cannot run in.
 ///
 /// # Errors
@@ -133,9 +136,7 @@ fn validate_stock_alpha(
         } else if index < alpha && pass.slot == PassSlot::AfterWaterDepth {
             Some(&passes[alpha])
         } else if index > alpha && is_late_reflection_resolve(pass, scene_color, features) {
-            return Err(FrameError::UnsupportedEffect(
-                "late reflection resolve with stock mesh alpha",
-            ));
+            return Err(LATE_ALPHA_REFLECTION);
         } else {
             None
         };

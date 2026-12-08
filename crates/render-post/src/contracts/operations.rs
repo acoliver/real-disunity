@@ -599,6 +599,13 @@ impl ProgramEntry {
         }
     }
 
+    pub(super) fn texture_reads(&self) -> impl Iterator<Item = &ResourceUse> {
+        self.accesses
+            .0
+            .iter()
+            .filter(|usage| usage.access != super::AccessMode::Write)
+    }
+
     pub(super) fn texture_writes(&self) -> impl Iterator<Item = &ResourceUse> {
         self.accesses
             .0

@@ -51,6 +51,7 @@ public static partial class Graphics
     private static void RecordBlit(string overload, Texture? source, RenderTexture? dest, Material? mat, int pass, Vector2? scale = null,
         Vector2? offset = null, int depthSlice = 0, bool mustHaveMaterial = false)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Api("GraphicsBlit");
         if (mustHaveMaterial)
         {
             ArgumentNullException.ThrowIfNull(mat);

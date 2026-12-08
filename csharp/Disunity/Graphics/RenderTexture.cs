@@ -186,6 +186,7 @@ public partial class RenderTexture : Texture
 
     public bool Create()
     {
+        using var timing = UpdateTiming.Api("RenderTexture.Create");
         if (_desc.width <= 0 || _desc.height <= 0) return false;
         _created = true;
         if (!DisunityHost.IsLoaded) return true;

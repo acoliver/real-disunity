@@ -9,8 +9,10 @@ internal static class ComponentQueries
 {
     public static IEnumerable<Component> On(GameObject owner, Type type)
     {
+        using var timing = UpdateTiming.Api("GetComponent");
         ArgumentNullException.ThrowIfNull(type);
-        return DisunityHost.Components(owner).Distinct().Where(type.IsInstanceOfType);
+        foreach (var component in DisunityHost.Components(owner).Distinct().Where(type.IsInstanceOfType))
+            yield return component;
     }
 
     /// <summary>The object and then its descendants, depth first in sibling order.</summary>

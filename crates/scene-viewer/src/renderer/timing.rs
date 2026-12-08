@@ -1,5 +1,5 @@
 use super::{GpuContext, Renderer, ViewerError};
-use crate::{GpuTiming, GpuTimingUnavailable, RetainedHost};
+use crate::{GpuTiming, RetainedHost};
 use worldrunner_render_scene::device::DeviceRequest;
 #[cfg(test)]
 mod test_hooks;
@@ -61,46 +61,153 @@ pub(crate) async fn shared_context(
 
 impl Renderer {
     pub(super) fn collect_timing(&self, host: &mut RetainedHost) -> Result<(), ViewerError> {
-        if !host.options.gpu_timing {
-            return Ok(());
-        }
-        let missing = features().difference(self.context.device().features());
-        if !missing.is_empty() {
-            host.gpu_timing =
-                GpuTiming::Unavailable(GpuTimingUnavailable::MissingFeatures(missing));
-            return Ok(());
-        }
-        if matches!(host.gpu_timing, GpuTiming::Disabled) {
-            host.gpu_timing = GpuTiming::Pending;
-        }
-        if let Some(frame) = self.presentation.scheduler.take_timings()?.pop() {
-            host.gpu_timing = observation(frame);
-        }
-        Ok(())
+        collect(host, self.context.device().features(), || {
+            self.presentation.scheduler.take_timings()
+        })
     }
 }
 
-fn observation(frame: crate::FrameTiming) -> GpuTiming {
-    match frame.passes.iter().find(|pass| pass.duration_ns.is_none()) {
-        Some(pass) => GpuTiming::Unavailable(GpuTimingUnavailable::InvalidTimestampPair {
-            frame_id: frame.frame_id,
-            pass_id: pass.pass_id,
-        }),
-        None => GpuTiming::Complete(frame),
+/// Hands the host every frame one timer take returns, in the timer's completion order.
+fn collect(
+    host: &mut RetainedHost,
+    device: wgpu::Features,
+    take: impl FnOnce() -> Result<Vec<crate::FrameTiming>, worldrunner_render_post::TimingError>,
+) -> Result<(), ViewerError> {
+    if !host.options.gpu_timing {
+        return Ok(());
     }
+    let missing = features().difference(device);
+    if !missing.is_empty() {
+        host.gpu_timing.status = GpuTiming::MissingFeatures(missing);
+        return Ok(());
+    }
+    host.gpu_timing.status = GpuTiming::Enabled;
+    host.gpu_timing.deliver(take()?);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{FrameGpuTiming, FrameTiming, PassEntry, PassId, PassSlot, PassTiming};
 
-    #[test]
-    fn device_without_timestamp_feature_reports_exact_missing_feature() {
+    const TIMESTAMP_QUERY_ONLY: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY;
+
+    fn host(requested: bool) -> RetainedHost {
         let mut host = crate::RetainedHost::new(
             crate::renderer::retained_tests::source(),
             crate::tests::options(),
         )
         .unwrap();
+        host.options.gpu_timing = requested;
+        host
+    }
+
+    fn frame(frame_id: u64, duration_ns: Option<f64>) -> FrameTiming {
+        FrameTiming {
+            frame_id,
+            passes: vec![PassTiming {
+                pass_id: PassId::Geometry(PassEntry::new(PassSlot::Opaque)),
+                duration_ns,
+                exclusive_ns: duration_ns,
+            }],
+        }
+    }
+
+    /// The timer returns every frame it completed since its previous take, and the viewer takes
+    /// on two paths per loop (event-loop polling and before each frame). The host must keep all
+    /// of them until the driver takes them, oldest first, whether two frames completed in one
+    /// timer take or in two takes between the driver's.
+    #[test]
+    fn every_frame_completed_between_driver_takes_reaches_the_host_in_completion_order() {
+        let mut host = host(true);
+        let timestamps = TIMESTAMP_QUERY_ONLY;
+        collect(&mut host, timestamps, || {
+            Ok(vec![frame(0, Some(1.)), frame(1, Some(2.))])
+        })
+        .unwrap();
+        collect(&mut host, timestamps, || Ok(vec![frame(2, Some(3.))])).unwrap();
+        collect(&mut host, timestamps, || Ok(vec![frame(3, Some(4.))])).unwrap();
+        assert_eq!(host.gpu_timing(), GpuTiming::Enabled);
+        assert_eq!(
+            host.take_gpu_timings(),
+            [(0, 1.), (1, 2.), (2, 3.), (3, 4.)]
+                .map(|(id, ns)| FrameGpuTiming::Complete(frame(id, Some(ns))))
+        );
+        assert!(host.take_gpu_timings().is_empty());
+        collect(&mut host, timestamps, || Ok(vec![frame(4, Some(5.))])).unwrap();
+        assert_eq!(
+            host.take_gpu_timings()
+                .iter()
+                .map(FrameGpuTiming::frame_id)
+                .collect::<Vec<_>>(),
+            [4]
+        );
+    }
+
+    #[test]
+    fn unusable_counter_pairs_are_typed_and_keep_their_place_among_completed_frames() {
+        let mut host = host(true);
+        let pass_id = PassId::Geometry(PassEntry::new(PassSlot::Opaque));
+        collect(&mut host, TIMESTAMP_QUERY_ONLY, || {
+            Ok(vec![frame(6, Some(1.)), frame(7, None), frame(8, Some(1.))])
+        })
+        .unwrap();
+        assert_eq!(
+            host.take_gpu_timings(),
+            [
+                FrameGpuTiming::Complete(frame(6, Some(1.))),
+                FrameGpuTiming::InvalidTimestampPair {
+                    frame_id: 7,
+                    pass_id,
+                },
+                FrameGpuTiming::Complete(frame(8, Some(1.))),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_driver_that_never_takes_keeps_only_the_newest_bounded_frames() {
+        let mut host = host(true);
+        let total = u64::try_from(crate::MAX_UNTAKEN_GPU_TIMINGS).unwrap() + 3;
+        for id in 0..total {
+            collect(&mut host, TIMESTAMP_QUERY_ONLY, || {
+                Ok(vec![frame(id, Some(1.))])
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            host.take_gpu_timings()
+                .iter()
+                .map(FrameGpuTiming::frame_id)
+                .collect::<Vec<_>>(),
+            (3..total).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn missing_features_and_disabled_requests_never_take_from_the_timer() {
+        let mut requested = host(true);
+        collect(&mut requested, wgpu::Features::empty(), || {
+            panic!("a device without timestamps has no timer")
+        })
+        .unwrap();
+        assert_eq!(
+            requested.gpu_timing(),
+            GpuTiming::MissingFeatures(wgpu::Features::TIMESTAMP_QUERY)
+        );
+        assert!(requested.take_gpu_timings().is_empty());
+        let mut disabled = host(false);
+        collect(&mut disabled, TIMESTAMP_QUERY_ONLY, || {
+            panic!("a disabled request has no timer")
+        })
+        .unwrap();
+        assert_eq!(disabled.gpu_timing(), GpuTiming::Disabled);
+    }
+
+    #[test]
+    fn device_without_timestamp_feature_reports_exact_missing_feature() {
+        let mut host = host(false);
         let renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
         assert!(
             !renderer
@@ -113,39 +220,13 @@ mod tests {
         renderer.collect_timing(&mut host).unwrap();
         assert_eq!(
             host.gpu_timing(),
-            &GpuTiming::Unavailable(GpuTimingUnavailable::MissingFeatures(
-                wgpu::Features::TIMESTAMP_QUERY
-            ))
-        );
-    }
-
-    #[test]
-    fn unusable_counter_pairs_are_typed_unavailable_instead_of_completed_measurements() {
-        let pass_id = crate::PassId::Geometry(crate::PassEntry::new(crate::PassSlot::Opaque));
-        let result = observation(crate::FrameTiming {
-            frame_id: 7,
-            passes: vec![crate::PassTiming {
-                pass_id,
-                duration_ns: None,
-                exclusive_ns: None,
-            }],
-        });
-        assert_eq!(
-            result,
-            GpuTiming::Unavailable(GpuTimingUnavailable::InvalidTimestampPair {
-                frame_id: 7,
-                pass_id,
-            })
+            GpuTiming::MissingFeatures(wgpu::Features::TIMESTAMP_QUERY)
         );
     }
 
     #[test]
     fn disabled_request_does_not_enable_queries_on_the_device_or_renderer() {
-        let mut host = crate::RetainedHost::new(
-            crate::renderer::retained_tests::source(),
-            crate::tests::options(),
-        )
-        .unwrap();
+        let mut host = host(false);
         let renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
         assert!(!renderer.context.device().features().contains(features()));
         assert_eq!(

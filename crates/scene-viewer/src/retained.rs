@@ -37,7 +37,8 @@ pub use work::{
 };
 mod timing;
 pub use timing::{
-    FrameTiming, GpuTiming, GpuTimingUnavailable, PassEntry, PassId, PassSlot, PassTiming, StageId,
+    FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
+    PassTiming, StageId,
 };
 mod statistics;
 pub use statistics::{
@@ -306,7 +307,7 @@ pub struct RetainedHost {
     work: work::WorkServices,
     timers: timers::Timers,
     audio: AudioService,
-    pub(crate) gpu_timing: GpuTiming,
+    pub(crate) gpu_timing: timing::GpuTimings,
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     pub(crate) captures: capture::Captures,
     pub(crate) capture_pool: u64,

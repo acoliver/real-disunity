@@ -585,3 +585,48 @@ fn path_loader_enforces_the_encoded_byte_limit_and_loads_at_the_limit() {
         [0, 1, 2]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn path_loader_reads_past_zero_reported_length() {
+    use std::{io::Write, process::Command};
+
+    struct Fifo(std::path::PathBuf);
+    impl Drop for Fifo {
+        fn drop(&mut self) {
+            std::fs::remove_file(&self.0).expect("remove the test's FIFO");
+        }
+    }
+    let path = std::env::temp_dir().join(format!("render-plan-fifo-{}", std::process::id()));
+    assert!(
+        Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fifo = Fifo(path);
+    assert_eq!(std::fs::metadata(&fifo.0).unwrap().len(), 0);
+    let bytes = edit_glb(&triangle_glb(), |doc, _| {
+        doc["extras"] = json!("x".repeat(32_768))
+    });
+    let mut options = GltfOptions::default();
+    options.limits.max_input_bytes = bytes.len();
+    let asset = std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            std::fs::File::options()
+                .write(true)
+                .open(&fifo.0)
+                .unwrap()
+                .write_all(&bytes)
+        });
+        let loaded = load_glb_path(&fifo.0, options);
+        writer.join().unwrap().unwrap();
+        loaded.unwrap()
+    });
+    assert_eq!(
+        asset.meshes()[0].primitives[0].mesh().lods()[0].indices(),
+        [0, 1, 2]
+    );
+}

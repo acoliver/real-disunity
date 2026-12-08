@@ -90,9 +90,12 @@ pub fn load_glb_path(path: impl AsRef<Path>, options: GltfOptions) -> Result<Glt
         let total = bytes
             .len()
             .checked_add(read)
+            .filter(|&total| isize::try_from(total).is_ok())
             .ok_or_else(|| budget.error())?;
         check_input_size(total as u64, options.limits)?;
-        budget.reserve(&mut bytes, read)?;
+        bytes
+            .try_reserve(read)
+            .map_err(|_| budget.allocation_error())?;
         bytes.extend_from_slice(
             chunk
                 .get(..read)

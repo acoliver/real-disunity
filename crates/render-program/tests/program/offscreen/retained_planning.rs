@@ -1,11 +1,14 @@
 //! Repeated builds must do less work while emitting the same uploads and pixels as cold builds.
 
+use std::time::{Duration, Instant};
+
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::contracts::{RasterId, TypedWork};
 use worldrunner_render_program::ids::{CameraId, MaterialId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::RuntimeStats;
+use worldrunner_render_program::unity::offscreen::BuildMetrics;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::shader::PassSelector;
 
@@ -154,6 +157,62 @@ fn registered_uses(rig: &mut Rig, frame: &OffscreenFrame) -> (u64, usize) {
         })
         .sum();
     (rig.runtime.stats().tracker_views_registered - before, uses)
+}
+
+#[test]
+fn measured_build_records_all_phases_inside_the_build_and_counts_prototype_reuse() {
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let cold = measured_build(&mut rig, &frame);
+    assert_eq!(cold.camera_passes.get(), 2);
+    assert_eq!(cold.planned_draws.get(), 2);
+    assert_eq!(cold.uniform_blocks_packed.get(), 4);
+    assert!(cold.bytes_packed.get() > 0);
+    assert_eq!(cold.pipeline_prototype_hits.get(), 0);
+    assert_eq!(cold.pipeline_prototype_misses.get(), 2);
+
+    let warm = measured_build(&mut rig, &frame);
+    assert_eq!(warm.uniform_blocks_packed.get(), 0);
+    assert_eq!(warm.bytes_packed.get(), 0);
+    assert_eq!(warm.pipeline_prototype_hits.get(), 0);
+    assert_eq!(warm.pipeline_prototype_misses.get(), 0);
+
+    // Replacing the texture invalidates its checked bind group and draw, not their pipeline.
+    put_albedo(&mut rig, 64);
+    let rebound = measured_build(&mut rig, &frame);
+    assert_eq!(rebound.pipeline_prototype_hits.get(), 1);
+    assert_eq!(rebound.pipeline_prototype_misses.get(), 0);
+}
+
+fn measured_build(rig: &mut Rig, frame: &OffscreenFrame) -> BuildMetrics {
+    let metrics = BuildMetrics::default();
+    let started = Instant::now();
+    let operations = rig
+        .state
+        .build_measured(&mut rig.runtime, &rig.arena, frame, Some(&metrics))
+        .unwrap();
+    let build = started.elapsed();
+    for (name, elapsed) in [
+        ("targets", metrics.targets.get()),
+        ("plan", metrics.plan.get()),
+        ("pack_constants", metrics.pack_constants.get()),
+        ("upload", metrics.upload.get()),
+        ("finish", metrics.finish.get()),
+    ] {
+        assert!(elapsed > Duration::ZERO, "no time recorded for {name}");
+    }
+    let packing = metrics.pack_constants.get();
+    let exclusive_plan = metrics.plan.get().checked_sub(packing).unwrap();
+    assert!(
+        metrics.targets.get()
+            + exclusive_plan
+            + packing
+            + metrics.upload.get()
+            + metrics.finish.get()
+            <= build
+    );
+    assert_eq!(operations.planned_draws(), 2);
+    metrics
 }
 
 #[test]

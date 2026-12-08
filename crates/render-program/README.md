@@ -682,6 +682,10 @@ A build makes the texture view of a range, version and view dimension of an allo
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
 `tests/program/offscreen/views.rs` pins these.
+Hosts can pass a `BuildMetrics` accumulator to `build_measured` and `check_measured` to collect CPU build timings and counts.
+Without an accumulator, the calls skip these diagnostic clocks and counters.
+`plan` includes `pack_constants`; subtract the latter when reporting exclusive times.
+The packing counters count newly packed uniform blocks, and the prototype counters count camera pipeline lookups that could not reuse a complete checked draw.
 
 Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
 Different storage-buffer binding sizes can produce different layouts for the same program and render state.

@@ -18,6 +18,7 @@ use crate::runtime::ProgramRuntime;
 use crate::state::{ColorState, RenderState};
 
 use super::blit_steps::BlitStep;
+use super::build_metrics::BuildMetrics;
 use super::error::OffscreenError;
 use super::finish_cache::{DrawKey, FinishCache, GroupKey};
 use super::plan::DrawPlan;
@@ -34,6 +35,7 @@ pub(super) enum CachedPipeline {
 
 /// The state turning steps into operations needs, borrowed from the offscreen state.
 pub(super) struct Finish<'a> {
+    pub(super) metrics: Option<&'a BuildMetrics>,
     pub(super) runtime: &'a mut ProgramRuntime,
     pub(super) tracker: &'a mut Tracker,
     pub(super) pipelines: &'a mut HashMap<blake3::Hash, CachedPipeline>,
@@ -248,8 +250,18 @@ impl Finish<'_> {
         let program = request.program;
         if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
             let rebound = prototype.rebind(bindings, draw.geometry.clone())?;
+            if let Some(metrics) = self.metrics {
+                metrics
+                    .pipeline_prototype_hits
+                    .set(metrics.pipeline_prototype_hits.get() + 1);
+            }
             self.runtime.counters.pipeline_hit();
             return Ok(rebound);
+        }
+        if let Some(metrics) = self.metrics {
+            metrics
+                .pipeline_prototype_misses
+                .set(metrics.pipeline_prototype_misses.get() + 1);
         }
         let modules = self.runtime.program_modules(program)?;
         let device = self.runtime.device().clone();

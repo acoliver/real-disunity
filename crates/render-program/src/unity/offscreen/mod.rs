@@ -11,6 +11,7 @@
 
 mod blit_steps;
 mod build;
+mod build_metrics;
 mod constants_plan;
 mod counts;
 mod defaults;
@@ -87,6 +88,7 @@ struct PlannedRecords {
     selected_range: Option<std::ops::Range<usize>>,
 }
 
+pub use build_metrics::BuildMetrics;
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
 pub use operations::{
@@ -138,7 +140,8 @@ pub struct OffscreenState {
 /// than this is uploaded in several buffers.
 const CONSTANTS_CHUNK: u64 = 32 << 20;
 
-struct AssemblyStorage {
+struct AssemblyStorage<'a> {
+    metrics: Option<&'a BuildMetrics>,
     tracker: Tracker,
     constants: ConstantsPlan,
     missing: BTreeSet<String>,
@@ -365,9 +368,10 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
-        storage: &mut AssemblyStorage,
+        storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
         let mut services = Services {
+            metrics: storage.metrics,
             runtime,
             shaders: &mut self.shaders,
             programs: &mut self.programs,

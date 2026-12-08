@@ -5,12 +5,12 @@ use super::{
     ResourceRegistry, TextureBinding, bindings::BindingMetadata,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BufferBindingKind {
     Uniform,
     Storage(AccessMode),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BufferBinding {
     pub binding: u32,
     pub visibility: wgpu::ShaderStages,

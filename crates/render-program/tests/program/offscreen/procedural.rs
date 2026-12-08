@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, ShaderId, TextureId};
-use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::layers::{PropertyLayer, TextureInput};
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::StandInDraws;
 use worldrunner_render_program::unity::offscreen::frame::{
@@ -278,4 +278,100 @@ fn a_procedural_equal_draw_with_another_reference_draws_nowhere() {
         "the marking draw's own color"
     );
     assert!(columns_are(&image, (4, 8), CLEAR));
+}
+
+fn two_sampled_draws(rig: &mut Rig, sampled: TextureId) -> OffscreenFrame {
+    let other = TextureId(7);
+    rig.state.add_shader(MARK, generated(0.0, true, |_| {}));
+    rig.state.add_shader(TEST, generated(1.0, true, |_| {}));
+    rig.state
+        .set_texture(&mut rig.runtime, &source(other.0, [1, 1], BLUE.to_vec()))
+        .unwrap();
+    let bound = |shader, texture| {
+        let mut material = material(shader, [1.0; 4], 0.0);
+        material.properties.textures.insert(
+            "_Source".to_owned(),
+            TextureInput {
+                texture,
+                sampler: None,
+            },
+        );
+        material
+    };
+    OffscreenFrame {
+        render_textures: vec![texture(TARGET.0, [4, 4])],
+        materials: BTreeMap::from([
+            (MaterialId(1), bound(MARK, sampled)),
+            (MaterialId(2), bound(TEST, other)),
+        ]),
+        records: vec![clear([0.0; 4]), draw(2), draw(1)],
+        ..OffscreenFrame::default()
+    }
+}
+
+#[test]
+fn finish_reuses_unchanged_offscreen_builds() {
+    let (mut rig, frame) = grey_rig(Some(GREY));
+    let initial = rig.runtime.stats();
+    drop(rig.build(&frame).unwrap());
+    assert_eq!(rig.finish_builds(initial), (1, 1));
+    let cold = rig.runtime.stats();
+    drop(rig.build(&frame).unwrap());
+    assert_eq!(rig.finish_builds(cold), (0, 0));
+    let warm = rig.runtime.stats();
+    assert_eq!(warm.offscreen_group_hits - cold.offscreen_group_hits, 1);
+    assert_eq!(warm.offscreen_draw_hits - cold.offscreen_draw_hits, 1);
+}
+
+#[test]
+fn finish_rebuilds_only_draws_sampling_a_replaced_texture() {
+    let mut rig = Rig::new();
+    let frame = two_sampled_draws(&mut rig, GREY);
+    rig.state
+        .set_texture(&mut rig.runtime, &source(GREY.0, [1, 1], RED.to_vec()))
+        .unwrap();
+    drop(rig.build(&frame).unwrap());
+    let cold = rig.runtime.stats();
+    rig.state
+        .set_texture(&mut rig.runtime, &source(GREY.0, [1, 1], CLEAR.to_vec()))
+        .unwrap();
+    let image = rig.run(&frame, &[(TARGET, 0, 0)]).unwrap().remove(0);
+    assert_eq!(pixel(&image, 4, (0, 0)), CLEAR);
+    assert_eq!(pixel(&image, 4, (3, 0)), BLUE);
+    assert_eq!(rig.finish_builds(cold), (1, 1));
+}
+
+#[test]
+fn finish_never_samples_a_stale_render_texture_after_resize() {
+    let mut rig = Rig::new();
+    let mut frame = two_sampled_draws(&mut rig, GREY);
+    frame.render_textures.push(texture(GREY.0, [2, 2]));
+    let clear_source = |color| Record::Clear {
+        target: whole(GREY),
+        clear: Clear {
+            color: Some(color),
+            depth: None,
+            stencil: None,
+        },
+    };
+    frame.records.insert(0, clear_source([1.0, 0.0, 0.0, 1.0]));
+    let first = rig.run(&frame, &[(TARGET, 0, 0)]).unwrap().remove(0);
+    assert_eq!(pixel(&first, 4, (0, 0)), RED);
+    let cold = rig.runtime.stats();
+    frame.render_textures[1].size = [8, 4];
+    frame.render_textures[1].generation += 1;
+    frame.records[0] = clear_source([1.0, 1.0, 0.0, 1.0]);
+    let resized = rig.run(&frame, &[(TARGET, 0, 0)]).unwrap().remove(0);
+    assert_eq!(pixel(&resized, 4, (0, 0)), CLEAR, "new backing was cleared");
+    assert_eq!(pixel(&resized, 4, (3, 0)), BLUE);
+    assert_eq!(rig.finish_builds(cold), (1, 1));
+
+    // A descriptor generation can also change while storage stays compatible.
+    let backing = rig.state.texture_handle(GREY).unwrap();
+    let warm = rig.runtime.stats();
+    frame.render_textures[1].generation += 1;
+    let next = rig.run(&frame, &[(TARGET, 0, 0)]).unwrap().remove(0);
+    assert_eq!(rig.state.texture_handle(GREY), Some(backing));
+    assert_eq!(next, resized);
+    assert_eq!(rig.finish_builds(warm), (1, 1));
 }

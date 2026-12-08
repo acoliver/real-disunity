@@ -5,7 +5,7 @@ use super::{
     ResourceUse, Semantic, TextureRange, UseKind,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextureBindingKind {
     Sampled(wgpu::TextureSampleType),
     Storage(wgpu::StorageTextureAccess),

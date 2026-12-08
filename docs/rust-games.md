@@ -265,12 +265,13 @@ The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a sce
 
 ### Make a mesh translucent
 
-Import the blend types from `worldrunner::scene::plan` and set the material alpha mode:
+Set the material alpha mode and enable mesh alpha on the `SceneEffects` you supply to the scene:
 
 ```rust
-use worldrunner::scene::plan::{SceneAlphaMode, SceneBlend, SceneBlendKind};
+use worldrunner::scene::plan::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneEffects};
 
 let glass_alpha = SceneAlphaMode::Blend(SceneBlend::new(SceneBlendKind::Straight));
+let effects = SceneEffects::with_mesh_alpha(effects, true);
 ```
 
 Use `glass_alpha` for `SceneMaterialParts::alpha_mode` and call

@@ -22,7 +22,7 @@ A `RenderScene` holds meshes, materials, textures, object placements, optional t
 
 - **Materials** are metallic-roughness, opaque, alpha-masked or blended, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
 - **Meshes** can have several LOD levels with distance ceilings, and any level can be a camera-facing billboard card. Objects can be added, moved, hidden and removed every frame without re-uploading the scene.
-- **Terrain** is a rectangular heightfield with blended materials. Large terrains can stream adaptive material pages based on screen-space detail.
+- **Terrain** is a rectangular heightfield with material layers blended by terrain weights. This layer blending is separate from mesh alpha blending. Large terrains can stream adaptive material pages based on screen-space detail.
 - **Local lights** are point and spot sources with linear RGB radiance, finite range, and 32-bit receiver masks.
 - **Shadows** come from one directional light with one to four cascades, as fixed coverage boxes or camera-distance splits. Far cascades can refresh less often than the near one to save GPU time.
 - **Water** bodies are rectangles, basin heightfields or authored meshes, with refraction, absorption, animated or texture-driven normals and flow, and environment reflections.
@@ -38,7 +38,7 @@ The renderer combines texture alpha with the material's alpha factor and blends 
 `Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
 `Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
 Fog attenuates additive light without adding fog colour per layer.
-Celestial meshes reject blended materials at scene validation.
+Scene validation refuses `SceneAlphaMode::Blend` on terrain surfaces with `SceneValidationError::TerrainBlendMaterial` and on celestial meshes with `SceneValidationError::CelestialBlendMaterial`.
 The fixed-function blend sum can overflow the half-float scene target.
 The HDR post stages cap positive overflow at 65,504 on the first read before filtering, metering or temporal accumulation.
 In every frame that runs Gaussian bloom, its first reduction uses four additional texel loads per sample to check for overflow, even when none is present.

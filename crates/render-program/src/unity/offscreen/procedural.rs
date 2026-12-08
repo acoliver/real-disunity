@@ -15,7 +15,7 @@ use crate::packet::TargetSignature;
 use super::error::OffscreenError;
 use super::frame::{OffscreenFrame, ProceduralDraw};
 use super::list_steps::{self, Loads};
-use super::plan::{DrawSpec, Services, VertexPlan};
+use super::plan::{DrawSpec, Services};
 use super::raster::{self, PassRaster};
 use super::steps::{CameraDraw, Globals, Step, counted, keywords, raster_id};
 
@@ -57,6 +57,12 @@ pub(super) fn procedural_step(
     for selector in passes {
         let spec = DrawSpec {
             shader,
+            source: super::selection::DrawSource::Generated(
+                draw.material,
+                draw.topology,
+                draw.vertices,
+                draw.instances,
+            ),
             keywords: keywords(material, globals),
             selector: selector.clone(),
             layers: Layers::new(&layers),
@@ -98,29 +104,13 @@ fn generated(
     draw: &ProceduralDraw,
     signature: TargetSignature,
 ) -> Result<CameraDraw, OffscreenError> {
-    // The vertex stage is checked before any constant or texture is planned, so a pass that reads
-    // vertex inputs is refused by that cause even when it also lacks a texture.
-    let chosen = svc.choose(spec)?;
-    let inputs = chosen.entry.vertex_input_count();
-    if inputs > 0 {
-        return Err(OffscreenError::ProceduralVertexInputs {
-            shader: spec.shader,
-            pass: chosen.entry.pass,
-            inputs,
-        });
-    }
-    let plan = svc.plan_chosen(spec, chosen)?;
+    let (plan, vertices) = svc.plan_program(spec)?;
     Ok(CameraDraw {
         shader: spec.shader,
         mesh: None,
         topology: draw.topology,
         plan,
-        vertices: VertexPlan {
-            inputs: Vec::new(),
-            views: Vec::new(),
-            uses: Vec::new(),
-            defaulted: Vec::new(),
-        },
+        vertices,
         geometry: DrawGeometry {
             vertex_buffers: Vec::new(),
             index: None,

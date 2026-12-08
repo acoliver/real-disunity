@@ -27,6 +27,7 @@ mod procedural;
 mod raster_override;
 mod resample;
 mod resolve;
+mod retained_planning;
 mod rig;
 mod sampler;
 mod shapes;

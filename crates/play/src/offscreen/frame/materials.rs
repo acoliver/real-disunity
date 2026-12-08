@@ -1,6 +1,7 @@
 //! Maps material-owned layers once per dependency revision. Draw-owned values remain per frame.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::sync::Arc;
 
 use worldrunner_render_program::ids::MaterialId;
 use worldrunner_render_program::runtime::BufferHandle;
@@ -22,7 +23,7 @@ use crate::offscreen::supplied::host_filled;
 
 #[derive(Default)]
 pub(in crate::offscreen) struct MaterialCache {
-    entries: BTreeMap<WorldMaterialId, Mapped>,
+    pub(super) entries: BTreeMap<WorldMaterialId, Mapped>,
     defaults: BTreeSet<DefaultTexture>,
 }
 
@@ -42,13 +43,13 @@ impl MaterialCache {
     }
 }
 
-struct Mapped {
+pub(super) struct Mapped {
     generation: u64,
     shader: ShaderId,
     shader_revision: u64,
     textures: Vec<TextureRevision>,
     buffers: Vec<Option<BufferHandle>>,
-    material: Material,
+    pub(super) material: Arc<Material>,
     notes: TextureNotes,
 }
 
@@ -172,7 +173,7 @@ impl Mapped {
             shader_revision: source.shader_revision(),
             textures: source.texture_revisions().collect(),
             buffers: source.buffers().collect(),
-            material,
+            material: Arc::new(material),
             notes: local.into_notes(),
         }
     }
@@ -233,40 +234,47 @@ impl Mapper<'_> {
             available: self.available,
             snapshot: self.snapshot,
         };
-        let mut mapped = self.map_material(id, &source);
-        if let Some(queue) = queue {
-            mapped.render_queue = queue;
+        let (mapped, cached) = self.map_material(id, &source);
+        if !cached || !self.frame.materials.contains_key(&named) {
+            let mut value = mapped.as_ref().clone();
+            if let Some(queue) = queue {
+                value.render_queue = queue;
+            }
+            self.frame.materials.insert(named, value);
         }
-        self.frame.materials.insert(named, mapped);
         Ok(named)
     }
 
-    fn map_material(&mut self, id: WorldMaterialId, source: &Source<'_>) -> Material {
+    fn map_material(&mut self, id: WorldMaterialId, source: &Source<'_>) -> (Arc<Material>, bool) {
         let Some(cache) = &mut self.materials else {
             #[cfg(test)]
             {
                 self.report.material_rebuilds += 1;
             }
-            return source.build(&mut self.textures, &host_filled(&self.settings.supplied));
+            let material = source.build(&mut self.textures, &host_filled(&self.settings.supplied));
+            return (Arc::new(material), false);
         };
         let entry = cache.entries.entry(id);
-        let held = match entry {
-            Entry::Occupied(entry) if entry.get().matches(source) => entry.into_mut(),
+        let (held, cached) = match entry {
+            Entry::Occupied(entry) if entry.get().matches(source) => (entry.into_mut(), true),
             entry => {
                 #[cfg(test)]
                 {
                     self.report.material_rebuilds += 1;
                 }
-                entry
-                    .insert_entry(Mapped::new(
-                        source,
-                        &self.textures,
-                        &host_filled(&self.settings.supplied),
-                    ))
-                    .into_mut()
+                (
+                    entry
+                        .insert_entry(Mapped::new(
+                            source,
+                            &self.textures,
+                            &host_filled(&self.settings.supplied),
+                        ))
+                        .into_mut(),
+                    false,
+                )
             }
         };
         self.textures.apply_notes(&held.notes);
-        held.material.clone()
+        (Arc::clone(&held.material), cached)
     }
 }

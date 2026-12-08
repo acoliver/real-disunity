@@ -151,7 +151,12 @@ fn a_dimension_code_the_world_does_not_define_is_refused_by_name_and_the_rest_is
         .request_texture_pixels(plain, 0, 0, SIDE, SIDE)
         .unwrap();
     let mut snapshot = snapshot(&mut world);
-    snapshot.render_textures.get_mut(&odd).unwrap().dimension = 9;
+    snapshot
+        .render_textures
+        .make_mut()
+        .get_mut(&odd)
+        .unwrap()
+        .dimension = 9;
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Quad,

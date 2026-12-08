@@ -237,11 +237,11 @@ fn every_location() -> GraphicsSnapshot {
         buffers: Vec::new(),
         generation: 1,
     };
-    snapshot.materials.insert(
+    snapshot.materials.make_mut().insert(
         worldrunner_world_simulation::graphics::MaterialId::from_bits(1 << 32 | 1),
         material,
     );
-    snapshot.renderers.push(RendererView {
+    snapshot.renderers.make_mut().push(RendererView {
         local_to_world: [0.0; 16],
         mesh: worldrunner_world_simulation::graphics::RendererMesh::Asset(5),
         layer: 0,
@@ -254,7 +254,7 @@ fn every_location() -> GraphicsSnapshot {
         property_block: Some(properties.clone()),
         slot_blocks: std::collections::BTreeMap::new(),
     });
-    *snapshot.work = vec![
+    *snapshot.work.make_mut() = vec![
         OffscreenWork::SetGlobal(PropertyValue::VectorArray(
             "_Ordered".into(),
             vec![vector(9.0)],

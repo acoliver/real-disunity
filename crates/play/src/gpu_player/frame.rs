@@ -136,16 +136,13 @@ impl PlayerGpu {
         capture: Capture<'_>,
     ) -> Result<Option<BuiltOperations>, PlayError> {
         let prior_ui = self.flushed_ui.take();
-        let mut snapshot = {
+        let snapshot = {
             let _phase = crate::update_timing::Profile::span("presentation_snapshot");
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("snapshot");
             // The host advances the applied serial only after its section cache accepts the take.
             host.graphics_snapshot()?
         };
         let host_work_count = snapshot.work.len();
-        if let Some(ui) = ui {
-            ui.register(&mut snapshot);
-        }
         self.ui_atlas.set(None);
         self.begin(delivery);
         let reads = self.reads_due(delivery);

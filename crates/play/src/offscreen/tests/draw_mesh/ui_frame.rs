@@ -99,6 +99,50 @@ fn plan(draws: Vec<UiDraw>) -> (UiPresentation, UiLayers) {
     (plan, layers)
 }
 
+#[test]
+fn steady_ui_updates_share_the_world_render_textures() {
+    let mut world = world();
+    let red = flat(&mut world, [1., 0., 0., 1.]);
+    let (plan, layers) = plan(vec![quad(
+        Some(material(&world, red)),
+        None,
+        [0., 0., 2., 2.],
+    )]);
+    let frame = UiFrame::new(&plan, &layers, [SIDE, SIDE]).unwrap();
+    let cached = snapshot(&mut world);
+    let mut ready = available(&cached, 1, &[]);
+    for mesh in frame.meshes() {
+        ready.meshes.insert(mesh);
+        ready.sub_meshes.insert(mesh, vec![6]);
+    }
+    let mut copies = 0;
+    for _ in 0..2 {
+        let update = cached.clone();
+        let adapted = adapt_snapshot(
+            FrameWork {
+                snapshot: &update,
+                ui: Some(&frame),
+                batch: crate::offscreen::UiBatch::Whole,
+            },
+            &ready,
+            &Settings::default(),
+            false,
+            None,
+        );
+        for id in [atlas_id(), scratch_id()] {
+            assert!(
+                adapted
+                    .frame
+                    .render_textures
+                    .iter()
+                    .any(|spec| spec.id == ids::render_texture(id))
+            );
+        }
+        copies += usize::from(!update.render_textures.ptr_eq(&cached.render_textures));
+    }
+    assert_eq!(copies, 0, "deep copies in two unchanged UI updates");
+}
+
 /// What a flush of the frame's work and then the UI frame left in the atlas, rows bottom first.
 struct Atlas {
     texels: Vec<[u8; 4]>,
@@ -130,7 +174,6 @@ fn frame_snapshot(
         plan.draws.iter().filter_map(|d| d.material).map(|m| m.id),
     );
     let own = frame_snapshot.work.len();
-    frame.register(&mut frame_snapshot);
     (frame, frame_snapshot, own)
 }
 
@@ -164,15 +207,25 @@ fn read_atlas(
     meshes: &dyn crate::offscreen::assets::Assets,
 ) -> Vec<[u8; 4]> {
     let [width, height] = frame.atlas_size();
-    *frame_snapshot.work = vec![OffscreenWork::ReadPixels {
+    frame_snapshot.work = vec![OffscreenWork::ReadPixels {
         request: READ,
         texture: atlas_id(),
         x: 0,
         y: 0,
         width,
         height,
-    }];
-    let read = host.flush(&frame_snapshot, meshes).unwrap();
+    }]
+    .into();
+    let read = host
+        .flush_work(
+            FrameWork {
+                snapshot: &frame_snapshot,
+                ui: Some(frame),
+                batch: crate::offscreen::UiBatch::Prefix(&mut Default::default()),
+            },
+            &frame.assets(meshes),
+        )
+        .unwrap();
     let answer = read
         .pixels
         .iter()

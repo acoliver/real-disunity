@@ -1,7 +1,4 @@
-use std::{
-    ops::{Deref, DerefMut},
-    sync::Arc,
-};
+use std::{ops::Deref, sync::Arc};
 
 /// An immutable snapshot section shared by the producer, cache and readers.
 /// Local edits are copy-on-write and cannot change a frozen take.
@@ -32,8 +29,9 @@ impl<T> Deref for SharedSection<T> {
     }
 }
 
-impl<T: Clone> DerefMut for SharedSection<T> {
-    fn deref_mut(&mut self) -> &mut T {
+impl<T: Clone> SharedSection<T> {
+    /// Edits the section, cloning its contents if another snapshot shares them.
+    pub fn make_mut(&mut self) -> &mut T {
         Arc::make_mut(&mut self.0)
     }
 }

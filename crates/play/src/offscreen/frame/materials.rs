@@ -68,7 +68,7 @@ struct Source<'a> {
     material: &'a WorldMaterial,
     info: &'a ShaderInfo,
     available: &'a Available,
-    snapshot: &'a GraphicsSnapshot,
+    render_textures: super::RenderTextures<'a>,
 }
 
 impl Source<'_> {
@@ -88,9 +88,8 @@ impl Source<'_> {
             .map(|(_, slot)| match slot.texture {
                 TextureRef::Render(id) => TextureRevision::Render(
                     id,
-                    self.snapshot
-                        .render_textures
-                        .get(&id)
+                    self.render_textures
+                        .get(id)
                         .map(|texture| texture.generation),
                 ),
                 TextureRef::Asset(id) => TextureRevision::Stored {
@@ -231,7 +230,7 @@ impl Mapper<'_> {
             material,
             info,
             available: self.available,
-            snapshot: self.snapshot,
+            render_textures: self.textures.render,
         };
         let mut mapped = self.map_material(id, &source);
         if let Some(queue) = queue {

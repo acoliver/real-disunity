@@ -386,7 +386,7 @@ impl Mapper<'_> {
         match *target {
             TargetRef::None => Ok(None),
             TargetRef::Render(id) => {
-                if self.snapshot.render_textures.contains_key(&id) {
+                if self.textures.render.get(id).is_some() {
                     Ok(Some(ids::render_texture(id)))
                 } else {
                     Err(Skip::StaleTarget)
@@ -490,9 +490,8 @@ impl Mapper<'_> {
     /// What a texture of the frame is: a temporary the commands allocated, the screen or a render
     /// texture of the snapshot.
     pub(super) fn described(&self, texture: TextureId) -> Option<&WorldRenderTexture> {
-        self.held(texture).or_else(|| {
-            ids::render_texture_of(texture).and_then(|id| self.snapshot.render_textures.get(&id))
-        })
+        self.held(texture)
+            .or_else(|| ids::render_texture_of(texture).and_then(|id| self.textures.render.get(id)))
     }
 
     /// What a texture the frame holds is: a temporary the commands allocated or the screen.

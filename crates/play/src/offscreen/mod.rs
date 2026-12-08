@@ -79,6 +79,7 @@ mod raster;
 mod record_names;
 mod record_sets;
 mod records;
+mod render_textures;
 mod report;
 mod screen;
 mod script;

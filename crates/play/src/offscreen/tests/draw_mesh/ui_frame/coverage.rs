@@ -111,7 +111,6 @@ fn player_layers(
         panic!("expected the player UI update")
     };
     let frame = player.frame().unwrap();
-    frame.register(&mut snapshot);
     let directory = tempfile::tempdir().unwrap();
     let gpu = on_device(
         context.device().clone(),

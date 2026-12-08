@@ -303,7 +303,6 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
 fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
     let mut snapshot = super::snapshot(world);
     snapshot.include_materials(world, frame.runs.iter().map(|run| run.material));
-    frame.register(&mut snapshot);
     snapshot
 }
 
@@ -347,7 +346,7 @@ fn assert_final_canvas(
         final_batch.report.examples
     );
     let [width, height] = frame.atlas_size();
-    snapshot.work.push(OffscreenWork::ReadPixels {
+    snapshot.work.make_mut().push(OffscreenWork::ReadPixels {
         request: 1,
         texture: atlas_id(),
         x: 0,
@@ -355,7 +354,14 @@ fn assert_final_canvas(
         width,
         height,
     });
-    let atlas_readback = host.flush(&snapshot, assets).unwrap();
+    let atlas_readback = flush_canvas_batch(
+        host,
+        &snapshot,
+        frame,
+        UiBatch::Prefix(&mut Default::default()),
+        assets,
+    )
+    .unwrap();
     assert_eq!(atlas_readback.pixels.len(), 1);
     let rgba = &atlas_readback.pixels[0].rgba[..4];
     assert_eq!(

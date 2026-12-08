@@ -151,7 +151,7 @@ impl Mapper<'_> {
             self.frame.render_textures.push(spec);
         }
         for id in used {
-            let texture = &self.snapshot.render_textures[&id];
+            let texture = self.textures.render.get(id).expect("mapped render texture");
             self.note_format(texture.format);
             self.frame
                 .render_textures

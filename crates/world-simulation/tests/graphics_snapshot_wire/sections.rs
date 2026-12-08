@@ -228,7 +228,7 @@ fn batch_list_draw_and_global_records_replay_in_their_original_order() {
     let material = *snapshot.materials.keys().next().unwrap();
     let buffer = *snapshot.compute_buffers.keys().next().unwrap();
     let list = 0x0102_0304_0506_0708;
-    snapshot.work.extend([
+    snapshot.work.make_mut().extend([
         OffscreenWork::SetGlobalKeyword {
             name: "ORDER_A".into(),
             enabled: true,
@@ -288,7 +288,7 @@ fn referenced_batch_columns_are_required() {
     let mut snapshot = full_snapshot();
     let material = *snapshot.materials.keys().next().unwrap();
     let buffer = *snapshot.compute_buffers.keys().next().unwrap();
-    snapshot.work.push(OffscreenWork::DrawMeshBatch {
+    snapshot.work.make_mut().push(OffscreenWork::DrawMeshBatch {
         mesh: 1,
         material,
         submesh: 0,

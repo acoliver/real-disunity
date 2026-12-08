@@ -69,15 +69,14 @@ impl RetainedSnapshot {
         if self.texture_revision == revision {
             return;
         }
-        self.textures
-            .retain(|id, _| world.render_texture(*id).is_ok());
+        let textures = self.textures.make_mut();
+        textures.retain(|id, _| world.render_texture(*id).is_ok());
         for (id, texture) in world.render_textures() {
-            if self
-                .textures
+            if textures
                 .get(&id)
                 .is_none_or(|old| old.generation != texture.generation)
             {
-                self.textures.insert(id, *texture);
+                textures.insert(id, *texture);
             }
         }
         self.texture_revision = revision;

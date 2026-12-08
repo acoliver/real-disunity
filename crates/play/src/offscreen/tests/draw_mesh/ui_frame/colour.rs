@@ -104,9 +104,9 @@ fn compare_canvas_pixels([vertex_alpha, tint_alpha]: [f32; 2], expected_alpha: u
     screen.corner_colors = Some([vertex; 4]);
     screen.color = tint;
     let (plan, layers) = plan(vec![screen]);
-    let (frame, mut snapshot, _) = frame_snapshot(&mut world, &plan, &layers);
+    let (mut frame, snapshot, _) = frame_snapshot(&mut world, &plan, &layers);
     // Give the screen scratch and atlas the same linear storage format as the world target.
-    for texture in snapshot.render_textures.values_mut().filter(|tex| tex.srgb) {
+    for texture in frame.render_textures_mut() {
         texture.format = 8; // R8G8B8A8_UNorm
         texture.srgb = false;
     }

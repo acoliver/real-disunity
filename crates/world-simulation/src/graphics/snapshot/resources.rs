@@ -52,10 +52,11 @@ pub(super) fn read_materials(
         };
         if let Ok(shader) = world.shader(material.shader) {
             read.shaders
+                .make_mut()
                 .entry(material.shader)
                 .or_insert_with(|| shader.clone());
         }
-        read.materials.insert(id, material.clone());
+        read.materials.make_mut().insert(id, material.clone());
     }
     read
 }
@@ -213,9 +214,15 @@ impl ResourceSections {
         self.update_lighting_state(world, frame.start.as_ref(), snapshot);
         snapshot.shaders.clone_from(&self.selected.shaders);
         snapshot.materials.clone_from(&self.selected.materials);
-        (*snapshot.compute_shaders).clone_from(&self.compute.shaders);
-        (*snapshot.compute_buffers).clone_from(&self.buffers);
-        snapshot.compute_buffers.extend(
+        snapshot
+            .compute_shaders
+            .make_mut()
+            .clone_from(&self.compute.shaders);
+        snapshot
+            .compute_buffers
+            .make_mut()
+            .clone_from(&self.buffers);
+        snapshot.compute_buffers.make_mut().extend(
             self.compute
                 .buffers
                 .iter()
@@ -256,11 +263,14 @@ impl ResourceSections {
     }
 
     fn refresh_live_materials(&mut self, world: &World, names: &BTreeSet<MaterialId>) {
-        self.selected.materials.retain(|id, _| names.contains(id));
-        self.selected.shaders.clear();
+        self.selected
+            .materials
+            .make_mut()
+            .retain(|id, _| names.contains(id));
+        self.selected.shaders.make_mut().clear();
         for &id in names {
             let Ok(material) = world.material(id) else {
-                self.selected.materials.remove(&id);
+                self.selected.materials.make_mut().remove(&id);
                 continue;
             };
             if self
@@ -269,11 +279,15 @@ impl ResourceSections {
                 .get(&id)
                 .is_none_or(|held| held.generation != material.generation)
             {
-                self.selected.materials.insert(id, material.clone());
+                self.selected
+                    .materials
+                    .make_mut()
+                    .insert(id, material.clone());
             }
             if let Ok(shader) = world.shader(material.shader) {
                 self.selected
                     .shaders
+                    .make_mut()
                     .entry(material.shader)
                     .or_insert_with(|| shader.clone());
             }
@@ -323,7 +337,7 @@ impl ResourceSections {
                 self.global = Some(live.clone());
                 rebuilt(world, "globals");
             }
-            (*snapshot.global).clone_from(&self.global);
+            snapshot.global.make_mut().clone_from(&self.global);
         }
         let key = world.environment_key();
         if self.environment_key != key {
@@ -335,7 +349,10 @@ impl ResourceSections {
                 .changed(Group::Environment);
             rebuilt(world, "environment");
         }
-        (*snapshot.environment).clone_from(&self.environment);
+        snapshot
+            .environment
+            .make_mut()
+            .clone_from(&self.environment);
     }
 }
 
@@ -353,12 +370,13 @@ fn copy_frame_materials(
         if let Ok(shader) = world.shader(material.shader) {
             snapshot
                 .shaders
+                .make_mut()
                 .entry(material.shader)
                 .or_insert_with(|| shader.clone());
         }
         for buffer in material_buffers(material) {
-            super::copy_buffer(&mut snapshot.compute_buffers, world, buffer);
+            super::copy_buffer(snapshot.compute_buffers.make_mut(), world, buffer);
         }
-        snapshot.materials.insert(id, material.clone());
+        snapshot.materials.make_mut().insert(id, material.clone());
     }
 }

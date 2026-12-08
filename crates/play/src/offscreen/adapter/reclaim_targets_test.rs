@@ -41,7 +41,7 @@ fn named_targets_include_global_material_and_draw_block_references_only() {
         1,
         "the global is held from an earlier take"
     );
-    let named = named_targets(&snapshot);
+    let named = named_targets(&(&snapshot).into());
 
     assert_eq!(
         named,

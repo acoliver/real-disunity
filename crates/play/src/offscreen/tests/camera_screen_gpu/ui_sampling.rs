@@ -130,8 +130,7 @@ fn assert_atlas_sampling(
         .unwrap();
     let mut snapshot = snapshot(world);
     snapshot.include_materials(world, materials);
-    frame.register(&mut snapshot);
-    snapshot.work.push(OffscreenWork::ReadPixels {
+    snapshot.work.make_mut().push(OffscreenWork::ReadPixels {
         request: ATLAS_READ,
         texture: atlas_id(),
         x,

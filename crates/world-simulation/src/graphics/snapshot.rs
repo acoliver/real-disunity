@@ -255,7 +255,7 @@ impl GraphicsSnapshot {
         snapshot.materials = materials.materials;
         snapshot.copy_material_buffers(world);
         let compute = ComputeNames::from_work(&frame.work).read(world);
-        snapshot.compute_buffers.extend(compute.buffers);
+        snapshot.compute_buffers.make_mut().extend(compute.buffers);
         snapshot.compute_shaders = compute.shaders.into();
         Ok(snapshot)
     }
@@ -284,10 +284,12 @@ impl GraphicsSnapshot {
                 continue;
             };
             if let Ok(shader) = world.shader(material.shader) {
-                self.shaders.insert(material.shader, shader.clone());
+                self.shaders
+                    .make_mut()
+                    .insert(material.shader, shader.clone());
             }
             added_material(id, material.generation);
-            self.materials.insert(id, material.clone());
+            self.materials.make_mut().insert(id, material.clone());
             added = true;
         }
         if !added {
@@ -309,7 +311,7 @@ impl GraphicsSnapshot {
             .flat_map(|material| material.buffers.iter().map(|(_, buffer)| *buffer))
             .collect();
         for buffer in bound {
-            copy_buffer(&mut self.compute_buffers, world, buffer);
+            copy_buffer(self.compute_buffers.make_mut(), world, buffer);
         }
     }
 }
@@ -567,16 +569,20 @@ impl Frame {
     fn copy_into(&self, snapshot: &mut GraphicsSnapshot) {
         snapshot
             .render_textures
+            .make_mut()
             .extend(self.retired.iter().map(|(&id, &texture)| (id, texture)));
         if !self.work.is_empty() {
-            (*snapshot.record_sets).clone_from(&self.captured.records);
+            snapshot
+                .record_sets
+                .make_mut()
+                .clone_from(&self.captured.records);
         }
-        (*snapshot.work).clone_from(&self.work);
+        snapshot.work.make_mut().clone_from(&self.work);
     }
 
     fn attach_to(self, snapshot: &mut GraphicsSnapshot) {
         if !self.retired.is_empty() {
-            snapshot.render_textures.extend(self.retired);
+            snapshot.render_textures.make_mut().extend(self.retired);
         }
         if !self.work.is_empty() {
             snapshot.record_sets = self.captured.records.into();

@@ -285,10 +285,10 @@ impl OffscreenAdapter {
         let snapshot = work.snapshot;
         // A render texture the script destroyed has nothing left to draw; its storage goes back
         // to the budget before this snapshot's textures are made.
-        let mut live_targets: BTreeSet<_> = snapshot
-            .render_textures
-            .keys()
-            .map(|id| ids::render_texture(*id))
+        let mut live_targets: BTreeSet<_> = work
+            .render_textures()
+            .ids()
+            .map(ids::render_texture)
             .collect();
         let temporaries = temporary_ids(&snapshot.work);
         live_targets.extend(temporaries.iter().copied());
@@ -310,7 +310,7 @@ impl OffscreenAdapter {
         live_targets.extend(screen.iter().copied());
         gpu.state.retain_render_textures(gpu.runtime, &live_targets);
         self.stamp_targets(
-            reclaim::named_targets(snapshot)
+            reclaim::named_targets(work)
                 .into_iter()
                 .chain(temporaries)
                 .chain(screen)

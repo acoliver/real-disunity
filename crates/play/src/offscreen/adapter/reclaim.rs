@@ -14,9 +14,7 @@ use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{OffscreenError, OffscreenState};
-use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, RendererView, ShaderProperties, TextureRef,
-};
+use worldrunner_world_simulation::graphics::{RendererView, ShaderProperties, TextureRef};
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
@@ -81,7 +79,9 @@ enum Holding {
 }
 
 /// The live or retained retired render textures named by the snapshot, excluding temporaries.
-pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> {
+pub(super) fn named_targets(work: &super::FrameWork<'_>) -> BTreeSet<TextureId> {
+    let snapshot = work.snapshot;
+    let render_textures = work.render_textures();
     let mut referenced = BTreeSet::new();
     let mut collect_targets =
         |properties: &ShaderProperties| {
@@ -114,7 +114,7 @@ pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> 
     // Use the retained snapshot's generations and its already-selected retired rows.
     referenced
         .into_iter()
-        .filter(|id| snapshot.render_textures.contains_key(id))
+        .filter(|id| render_textures.get(*id).is_some())
         .map(ids::render_texture)
         .collect()
 }

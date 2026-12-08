@@ -412,8 +412,8 @@ Creation, resize, capture recipes and retained settings changes use the selected
 policy. Rejections remain typed as `ViewerError::Configuration(ConfigurationError::Budget {
 required, budget })`. The required bytes include renderer generations that
 coexist during replacement. No rendering quality is reduced to fit the budget.
-When a retained edit first needs the pre-alpha reflection depth, its admission uses the same budget.
-A budget refusal restores the host tables, leaves the published scene in place, and cancels the queued generations that were accepted against the refused edit and their captures.
+A retained settings edit that enables pre-alpha reflection depth uses the same budget.
+If configuration refuses the edit, the last published generation stays unchanged and the retained session ends.
 
 Desktop and windowless retained hosts reserve the configured capture-recipe pool in
 the initial inventory, reducing the headroom available to renderer targets even

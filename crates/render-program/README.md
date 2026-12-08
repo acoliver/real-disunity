@@ -687,6 +687,12 @@ Without an accumulator, the calls skip these diagnostic clocks and counters.
 `plan` includes `pack_constants`; subtract the latter when reporting exclusive times.
 The packing counters count newly packed uniform blocks, and the prototype counters count camera pipeline lookups that could not reuse a complete checked draw.
 
+Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
+A DOTS storage slot retains the window's size class, and every build binds and validates the current batch's buffer and exact window.
+Draws with the same PGlobals layout, global layer and view can share packed constants within the build when their effective property readings agree.
+Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.
+A sampled texture's generation can invalidate its read description without invalidating a write-only attachment that still has the same allocation.
+
 Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
 Different storage-buffer binding sizes can produce different layouts for the same program and render state.
 Each layout gets its own pipeline, so alternating between those layouts rebinds the draws without recreating the pipelines.

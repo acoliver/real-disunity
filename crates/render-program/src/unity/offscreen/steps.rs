@@ -16,11 +16,9 @@ use crate::packet::TargetSignature;
 use crate::unity::shader::{PassSelector, ResolveError};
 
 use super::blit_steps::{BlitStep, blit_step, copy_step};
-use super::dots::{self, DotsDraw};
+use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
-use super::frame::{
-    Attachment, Attachments, Camera, CameraUiDraw, Material, OffscreenFrame, Record,
-};
+use super::frame::{Attachment, Attachments, Camera, CameraUiDraw, OffscreenFrame, Record};
 use super::list_steps::{self, Loads, Written};
 use super::mips;
 use super::pass_report::{pass_report, program_probes};
@@ -386,9 +384,13 @@ pub(super) fn planned_draw(
             slot,
             renderer.mesh,
         ),
-        keywords: draw_keywords(material, look),
+        keywords: svc.keywords((material_id, material), look.globals, look.dots.is_some()),
         selector: look.selector.clone(),
         layers: Layers::new(&layers),
+        global_scope: super::packed_blocks::GlobalScope {
+            globals: &look.globals.layer.values,
+            view: Some(&look.values.values),
+        },
         dots: look.dots,
     };
     let Some(sub) = svc.meshes.get(renderer.mesh)?.sub_meshes.get(slot).copied() else {
@@ -407,14 +409,6 @@ pub(super) fn planned_draw(
     }
     require_ui_bindings(look.camera_ui, material_id, &planned)?;
     counted(svc, &spec, planned)
-}
-
-fn draw_keywords<'a>(material: &'a Material, look: &Look<'a>) -> Vec<&'a str> {
-    let mut keywords = keywords(material, look.globals);
-    if look.dots.is_some() {
-        dots::select_variant(&mut keywords);
-    }
-    keywords
 }
 
 fn require_ui_image(
@@ -570,18 +564,6 @@ fn visible_draws(
         .into_iter()
         .map(|(_, material, renderer, slot)| (material, renderer, slot))
         .collect())
-}
-
-pub(super) fn keywords<'a>(material: &'a Material, globals: Globals<'a>) -> Vec<&'a str> {
-    let mut keywords: Vec<_> = material
-        .keywords
-        .iter()
-        .chain(globals.keywords)
-        .map(String::as_str)
-        .collect();
-    keywords.sort_unstable();
-    keywords.dedup();
-    keywords
 }
 
 pub(super) fn camera_draw(

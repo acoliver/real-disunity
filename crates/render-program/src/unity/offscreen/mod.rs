@@ -25,6 +25,7 @@ mod finish;
 mod finish_cache;
 mod format;
 pub mod frame;
+mod keywords;
 mod list_steps;
 mod meshes;
 mod mips;
@@ -134,6 +135,7 @@ pub struct OffscreenState {
     constants_total_limit: Option<u64>,
     retired_constants: Vec<BufferHandle>,
     planning: selection::RetainedPlanning,
+    keyword_sets: keywords::KeywordSets,
 }
 
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
@@ -168,6 +170,7 @@ impl OffscreenState {
             constants_total_limit: None,
             retired_constants: Vec::new(),
             planning: selection::RetainedPlanning::default(),
+            keyword_sets: keywords::KeywordSets::default(),
         }
     }
 
@@ -384,6 +387,9 @@ impl OffscreenState {
             tracker: &mut storage.tracker,
             constants: &mut storage.constants,
             planning: &mut self.planning,
+            global_blocks: packed_blocks::GlobalBlocks::default(),
+            keyword_sets: &mut self.keyword_sets,
+            prepared_keywords: keywords::PreparedKeywords::default(),
             missing: &mut storage.missing,
             counts: &mut storage.counts,
             shares: &mut storage.shares,

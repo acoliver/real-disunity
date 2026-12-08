@@ -41,16 +41,19 @@ pub(super) struct StorageInput {
     visibility: wgpu::ShaderStages,
     min_size: u64,
     name: String,
-    buffer: BufferHandle,
-    /// The bytes of the buffer the slot reads, or `None` for the whole of it.
-    window: Option<Range<u64>>,
+    source: StorageSource,
     range: Option<Range<u64>>,
+}
+
+#[derive(PartialEq, Eq)]
+enum StorageSource {
+    Whole(BufferHandle),
+    Dots { size_class: u64 },
 }
 
 impl StorageInput {
     pub(super) fn matches(&self, spec: &DrawSpec<'_>, defaults: DefaultBuffers) -> bool {
-        source(spec, &self.name, defaults)
-            .is_some_and(|(buffer, window)| self.buffer == buffer && self.window == window)
+        source(spec, &self.name, defaults).as_ref() == Some(&self.source)
     }
 }
 
@@ -92,22 +95,17 @@ pub(super) fn check_stage_limits(
 
 /// The buffer slot `name` reads and the bytes of it, in the order a DOTS batch, the layers and a
 /// DOTS draw's placeholder are asked.
-fn source(
-    spec: &DrawSpec<'_>,
-    name: &str,
-    defaults: DefaultBuffers,
-) -> Option<(BufferHandle, Option<Range<u64>>)> {
-    let from_batch = spec
-        .dots
-        .and_then(|dots| dots.buffer(name))
-        .map(|(buffer, window)| (buffer, Some(window)));
-    from_batch
-        .or_else(|| spec.layers.buffer(name).map(|buffer| (buffer, None)))
-        .or_else(|| {
-            spec.dots?;
-            let placeholder = DotsDraw::placeholder(name, defaults)?;
-            Some((placeholder, None))
-        })
+fn source(spec: &DrawSpec<'_>, name: &str, defaults: DefaultBuffers) -> Option<StorageSource> {
+    if let Some((_, window)) = spec.dots.and_then(|dots| dots.buffer(name)) {
+        let len = window.end.saturating_sub(window.start);
+        return Some(StorageSource::Dots {
+            size_class: len.checked_next_power_of_two().unwrap_or(u64::MAX),
+        });
+    }
+    spec.layers
+        .buffer(name)
+        .or_else(|| DotsDraw::placeholder(name, defaults).filter(|_| spec.dots.is_some()))
+        .map(StorageSource::Whole)
 }
 
 /// The buffer each storage slot of the program reads, found in the layers by the slot's
@@ -150,18 +148,16 @@ pub(super) fn require_buffers(
                 "is a writable storage buffer, which offscreen draws do not bind".to_owned(),
             ));
         }
-        let (buffer, window) =
-            source(spec, name, defaults).ok_or_else(|| OffscreenError::MissingBuffer {
-                name: name.to_owned(),
-            })?;
+        let source = source(spec, name, defaults).ok_or_else(|| OffscreenError::MissingBuffer {
+            name: name.to_owned(),
+        })?;
         inputs.push(StorageInput {
             set: slot.set,
             binding: slot.binding,
             visibility: slot.visibility,
             min_size: slot.min_size,
             name: name.to_owned(),
-            buffer,
-            window,
+            source,
             range: None,
         });
     }
@@ -172,16 +168,36 @@ impl Services<'_> {
     /// Binds the window of the buffer of `input`, read only, to the stages its slot declares.
     pub(super) fn bind_storage(
         &mut self,
+        spec: &DrawSpec<'_>,
         input: &mut StorageInput,
         plan: &mut DrawPlan,
     ) -> Result<(), OffscreenError> {
+        let (handle, window) = match input.source {
+            StorageSource::Whole(handle) => (handle, None),
+            StorageSource::Dots { .. } => {
+                // Selection retains the binding shape. Each build must import the newly uploaded
+                // allocation and validate this draw's exact window against it.
+                let (handle, window) = spec
+                    .dots
+                    .and_then(|dots| dots.buffer(&input.name))
+                    .ok_or_else(|| OffscreenError::MissingBuffer {
+                        name: input.name.clone(),
+                    })?;
+                (handle, Some(window))
+            }
+        };
         self.shares
-            .push(self.runtime.store.buffer_reservation(input.buffer)?);
-        let buffer = self.runtime.gpu_buffer(input.buffer)?;
-        if input.range.is_none() {
-            input.range = Some(self.window_of(input, buffer.size())?);
-        }
-        let range = input.range.clone().expect("the buffer range was checked");
+            .push(self.runtime.store.buffer_reservation(handle)?);
+        let buffer = self.runtime.gpu_buffer(handle)?;
+        let range = if let Some(window) = window {
+            self.window_of(input, window, buffer.size())?
+        } else if let Some(range) = &input.range {
+            range.clone()
+        } else {
+            let range = self.window_of(input, 0..buffer.size(), buffer.size())?;
+            input.range = Some(range.clone());
+            range
+        };
         let key =
             self.tracker
                 .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
@@ -199,9 +215,13 @@ impl Services<'_> {
 
     /// The bytes of a buffer of `len` bytes that `input`'s slot binds, which the slot's shader
     /// can read in full and a device can bind where they start.
-    fn window_of(&self, input: &StorageInput, len: u64) -> Result<Range<u64>, OffscreenError> {
+    fn window_of(
+        &self,
+        input: &StorageInput,
+        range: Range<u64>,
+        len: u64,
+    ) -> Result<Range<u64>, OffscreenError> {
         let at = (input.set, input.binding);
-        let range = input.window.clone().unwrap_or(0..len);
         if range.start > range.end || range.end > len {
             return Err(refused(
                 &input.name,

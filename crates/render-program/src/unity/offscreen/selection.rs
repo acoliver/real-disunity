@@ -11,6 +11,7 @@ use crate::unity::shader::PassSelector;
 use crate::unity::state::RenderState;
 
 use super::frame::{Attachment, OffscreenFrame, Record};
+use super::keywords::KeywordSetId;
 use super::list_steps::AttachmentViews;
 use super::packed_blocks::PackedBlocks;
 use super::plan::{DrawSpec, ProgramEntry, Services};
@@ -19,12 +20,27 @@ use super::texture_binding::ChosenTexture;
 use super::textures::TextureTable;
 use super::vertices::GeometryDescription;
 
-/// Source textures get a new handle on replacement. Render textures may also publish a new
-/// generation without reallocating. Attachment handles cover storage and descriptor changes.
+/// Attachment recipes depend on storage and its descriptor, both covered by the handles.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct TextureRevision {
+struct AttachmentRevision {
     color: Option<TextureHandle>,
     depth: Option<TextureHandle>,
+}
+
+impl AttachmentRevision {
+    fn read(textures: &TextureTable, id: TextureId) -> Option<Self> {
+        let info = textures.get(id).ok()?;
+        Some(Self {
+            color: info.color,
+            depth: info.depth,
+        })
+    }
+}
+
+/// Sampled recipes also depend on the texture's sampler generation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct TextureRevision {
+    allocation: AttachmentRevision,
     generation: Option<u64>,
 }
 
@@ -32,8 +48,10 @@ impl TextureRevision {
     pub(super) fn read(textures: &TextureTable, id: TextureId) -> Option<Self> {
         let info = textures.get(id).ok()?;
         Some(Self {
-            color: info.color,
-            depth: info.depth,
+            allocation: AttachmentRevision {
+                color: info.color,
+                depth: info.depth,
+            },
             generation: info.spec.as_ref().map(|spec| spec.generation),
         })
     }
@@ -69,8 +87,8 @@ enum RecordKind {
 pub(super) struct RecordKey {
     kind: RecordKind,
     /// Color order, then depth. Keep the depth separate from the color list.
-    colors: Vec<(Attachment, Option<TextureRevision>)>,
-    depth: Option<(Attachment, Option<TextureRevision>)>,
+    colors: Vec<(Attachment, Option<AttachmentRevision>)>,
+    depth: Option<(Attachment, Option<AttachmentRevision>)>,
     source: Option<(TextureId, Option<TextureRevision>)>,
 }
 
@@ -82,7 +100,7 @@ impl RecordKey {
             depth: None,
             source: None,
         };
-        let revision = |a: Attachment| (a, TextureRevision::read(textures, a.texture));
+        let revision = |a: Attachment| (a, AttachmentRevision::read(textures, a.texture));
         let whole = |texture| revision(Attachment { texture, mip: 0 });
         match record {
             Record::CameraRender { camera, target } => {
@@ -206,7 +224,7 @@ pub(super) struct SelectionKey {
     pub(super) source: DrawSource,
     pub(super) mesh: Option<BufferHandle>,
     pub(super) selector: PassSelector,
-    pub(super) keywords: Vec<String>,
+    pub(super) keywords: KeywordSetId,
     pub(super) state_reads: Vec<(String, Option<PropertyValue>)>,
 }
 
@@ -218,7 +236,7 @@ impl Selection {
             && key.source == spec.source
             && key.mesh == mesh_revision(svc, spec.source)
             && key.selector == spec.selector
-            && key.keywords.iter().map(String::as_str).eq(spec.keywords.iter().copied())
+            && key.keywords == spec.keywords
             // `add_shader` removes the program entry; an old entry can never validate again.
             && svc.programs.get(&key.program).is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
             && key.state_reads.iter().all(|(name, value)| same_reading(spec.layers.value(name), value.as_ref()))

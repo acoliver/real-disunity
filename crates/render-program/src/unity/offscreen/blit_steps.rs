@@ -14,7 +14,7 @@ use super::frame::{Attachment, Attachments, OffscreenFrame, Record};
 use super::list_steps::{self, Loads};
 use super::plan::{DrawPlan, DrawSpec, Services};
 use super::resample::resample_step;
-use super::steps::{Globals, Step, keywords, raster_id, require_render_texture};
+use super::steps::{Globals, Step, raster_id, require_render_texture};
 use super::textures::TextureInfo;
 use super::vertices::VertexPlan;
 
@@ -58,9 +58,13 @@ pub(super) fn blit_step(
     let spec = DrawSpec {
         shader,
         source: super::selection::DrawSource::Blit(material_id, mesh),
-        keywords: keywords(material, globals),
+        keywords: svc.keywords((material_id, material), globals, false),
         selector: PassSelector::Index(pass),
         layers: Layers::new(&layers),
+        global_scope: super::packed_blocks::GlobalScope {
+            globals: &globals.layer.values,
+            view: None,
+        },
         dots: None,
     };
     let (plan, geometry) = svc.plan_program(&spec)?;

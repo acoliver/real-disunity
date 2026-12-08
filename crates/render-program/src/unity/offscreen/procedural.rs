@@ -15,7 +15,7 @@ use super::frame::{OffscreenFrame, ProceduralDraw};
 use super::list_steps::{self, Loads};
 use super::plan::{DrawSpec, Services};
 use super::raster::{self, PassRaster};
-use super::steps::{CameraDraw, Globals, Step, counted, keywords, raster_id};
+use super::steps::{CameraDraw, Globals, Step, counted, raster_id};
 
 /// The raster step of a procedural draw: one draw for each pass that plans, into the draw's
 /// attachments, loading what they hold.
@@ -61,9 +61,13 @@ pub(super) fn procedural_step(
                 draw.vertices,
                 draw.instances,
             ),
-            keywords: keywords(material, globals),
+            keywords: svc.keywords((draw.material, material), globals, false),
             selector: selector.clone(),
             layers: Layers::new(&layers),
+            global_scope: super::packed_blocks::GlobalScope {
+                globals: &globals.layer.values,
+                view: Some(&draw.values.values),
+            },
             dots: None,
         };
         let mark = svc.constants.mark();

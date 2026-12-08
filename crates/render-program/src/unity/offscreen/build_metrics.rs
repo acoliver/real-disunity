@@ -14,6 +14,8 @@ pub struct BuildMetrics {
     pub finish: Cell<Duration>,
     pub camera_passes: Cell<usize>,
     pub planned_draws: Cell<usize>,
+    /// Material/global keyword sets prepared for draws.
+    pub material_preparations: Cell<usize>,
     pub uniform_blocks_packed: Cell<usize>,
     pub bytes_packed: Cell<usize>,
     pub pipeline_prototype_hits: Cell<usize>,

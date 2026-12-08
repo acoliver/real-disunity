@@ -13,8 +13,8 @@ use worldrunner_render_post::contracts::TextureBinding;
 
 use crate::budget::Reservation;
 use crate::error::ProgramError;
-use crate::ids::ShaderId;
 use crate::ids::TextureId;
+use crate::ids::{MaterialId, ShaderId};
 use crate::layers::Layers;
 use crate::layout::Slot;
 use crate::packet::TargetSignature;
@@ -41,9 +41,10 @@ use super::defaults::declared_inputs;
 use super::depth_range;
 use super::dots::DotsDraw;
 use super::error::OffscreenError;
-use super::frame::UndeclaredTextures;
+use super::frame::{Material, UndeclaredTextures};
+use super::keywords::{KeywordSetId, KeywordSets, PreparedKeywords};
 use super::meshes::MeshTable;
-use super::packed_blocks::PackedBlocks;
+use super::packed_blocks::{GlobalBlocks, GlobalScope, PackedBlocks};
 use super::probe::CONSTANT_ENTRY;
 use super::probe::CONSTANT_FRAGMENT;
 use super::probe::DrawFacts;
@@ -51,6 +52,7 @@ use super::sampling;
 use super::selection::{
     DrawSource, RetainedDraw, RetainedPlanning, Selection, SelectionKey, mesh_revision,
 };
+use super::steps::Globals;
 use super::storage_buffers::PendingStorage;
 use super::storage_buffers::check_stage_limits;
 use super::storage_buffers::require_buffers;
@@ -147,9 +149,10 @@ fn constant_fragment() -> Result<crate::module::StageProgram, ProgramError> {
 pub(super) struct DrawSpec<'a> {
     pub(super) shader: ShaderId,
     pub(super) source: DrawSource,
-    pub(super) keywords: Vec<&'a str>,
+    pub(super) keywords: KeywordSetId,
     pub(super) selector: PassSelector,
     pub(super) layers: Layers<'a>,
+    pub(super) global_scope: GlobalScope<'a>,
     /// The instances of a raw buffer the draw makes, when it makes them.
     pub(super) dots: Option<DotsDraw<'a>>,
 }
@@ -171,6 +174,9 @@ pub(super) struct Services<'a> {
     pub(super) tracker: &'a mut Tracker,
     pub(super) constants: &'a mut ConstantsPlan,
     pub(super) planning: &'a mut RetainedPlanning,
+    pub(super) global_blocks: GlobalBlocks,
+    pub(super) keyword_sets: &'a mut KeywordSets,
+    pub(super) prepared_keywords: PreparedKeywords,
     pub(super) missing: &'a mut BTreeSet<String>,
     pub(super) counts: &'a mut DrawCounts,
     /// The reservations of the storage the frame uses, which the frame holds.
@@ -183,6 +189,21 @@ pub(super) struct Services<'a> {
 }
 
 impl Services<'_> {
+    pub(super) fn keywords(
+        &mut self,
+        material: (MaterialId, &Material),
+        globals: Globals<'_>,
+        instanced: bool,
+    ) -> KeywordSetId {
+        self.prepared_keywords.get(
+            self.keyword_sets,
+            material,
+            globals.keywords,
+            instanced,
+            self.metrics,
+        )
+    }
+
     pub(super) fn plan_program(
         &mut self,
         spec: &DrawSpec<'_>,
@@ -305,7 +326,7 @@ impl Services<'_> {
             }
         }
         for input in &mut chosen.storage {
-            self.bind_storage(input, &mut plan)?;
+            self.bind_storage(spec, input, &mut plan)?;
         }
         Ok(plan)
     }
@@ -317,7 +338,7 @@ impl Services<'_> {
             .shaders
             .get_mut(&spec.shader)
             .ok_or(OffscreenError::UnknownShader(spec.shader))?;
-        let resolved = shader.resolve(&spec.selector, &spec.keywords)?;
+        let resolved = shader.resolve(&spec.selector, &self.keyword_sets.names(spec.keywords))?;
         let blob = if self.constant_fragment {
             resolved.blob | CONSTANT_FRAGMENT_KEY
         } else {
@@ -365,11 +386,7 @@ impl Services<'_> {
                 source: spec.source,
                 mesh: mesh_revision(self, spec.source),
                 selector: spec.selector.clone(),
-                keywords: spec
-                    .keywords
-                    .iter()
-                    .map(|keyword| (*keyword).to_owned())
-                    .collect(),
+                keywords: spec.keywords,
                 state_reads,
             },
         })
@@ -467,14 +484,18 @@ impl Services<'_> {
         if let Some(set) = &dots {
             values.insert(0, set);
         }
-        let packed = blocks.get(
+        let counters = &self.runtime.counters;
+        let packed = match self.global_blocks.get(
+            spec.global_scope,
             entry,
-            index,
-            min_len,
+            (index, min_len),
             &values,
-            &self.runtime.counters,
+            counters,
             self.metrics,
-        )?;
+        )? {
+            Some(shared) => shared,
+            None => blocks.get(entry, index, min_len, &values, counters, self.metrics)?,
+        };
         if let Some(facts) = plan.facts.as_mut() {
             facts.note_constants(&target.buffer, packed, slot.visibility, &values);
         }

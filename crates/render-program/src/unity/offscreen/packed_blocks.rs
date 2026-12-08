@@ -16,6 +16,109 @@ pub(super) struct PackedBlocks {
     blocks: HashMap<(u32, u32), Block>,
 }
 
+/// The immutable global and view layers used by a draw in this build.
+#[derive(Clone, Copy)]
+pub(super) struct GlobalScope<'a> {
+    pub(super) globals: &'a PropertySet,
+    pub(super) view: Option<&'a PropertySet>,
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+struct ScopeKey {
+    globals: *const PropertySet,
+    view: Option<*const PropertySet>,
+}
+
+/// Shared `PGlobals` blocks are local to a build. Layout ids cover identical layouts even when different
+/// programs declare them; addresses identify immutable inputs only within this build.
+#[derive(Default)]
+pub(super) struct GlobalBlocks {
+    layout_ids: HashMap<*const BufferLayout, usize>,
+    layouts: Vec<BufferLayout>,
+    blocks: HashMap<(ScopeKey, usize, usize), SharedReads>,
+}
+
+struct SharedReads {
+    first: Block,
+    /// When the first draw has an override, the ordinary global/view reads can still share.
+    base: Option<Block>,
+}
+
+impl GlobalBlocks {
+    fn layout_id(&mut self, layout: &BufferLayout) -> usize {
+        *self
+            .layout_ids
+            .entry(std::ptr::from_ref(layout))
+            .or_insert_with(|| {
+                self.layouts
+                    .iter()
+                    .position(|held| held == layout)
+                    .unwrap_or_else(|| {
+                        self.layouts.push(layout.clone());
+                        self.layouts.len() - 1
+                    })
+            })
+    }
+
+    pub(super) fn get(
+        &mut self,
+        scope: GlobalScope<'_>,
+        entry: &Arc<ProgramEntry>,
+        (index, min_len): (usize, usize),
+        layers: &[&PropertySet],
+        counters: &Counters,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<Option<&PackedConstants>, ConstantError> {
+        use std::collections::hash_map::Entry;
+
+        let layout = &entry.constants[index].buffer;
+        if !layout
+            .name
+            .resolve(&[])
+            .is_ok_and(|name| name.starts_with("PGlobals"))
+        {
+            return Ok(None);
+        }
+        let key = ScopeKey {
+            globals: std::ptr::from_ref(scope.globals),
+            view: scope.view.map(std::ptr::from_ref),
+        };
+        let layout_id = self.layout_id(layout);
+        let held = match self.blocks.entry((key, layout_id, min_len)) {
+            Entry::Occupied(block) => block.into_mut(),
+            Entry::Vacant(block) => {
+                let first = Block::pack(entry, index, min_len, layers, counters, metrics)?;
+                return Ok(Some(
+                    &block.insert(SharedReads { first, base: None }).first.packed,
+                ));
+            }
+        };
+        if held.first.matches_values(layout, layers) {
+            counters.blocks_reused();
+            return Ok(Some(&held.first.packed));
+        }
+        if held.base.is_some() {
+            let base = held
+                .base
+                .as_ref()
+                .filter(|base| base.matches_values(layout, layers));
+            if base.is_some() {
+                counters.blocks_reused();
+            }
+            return Ok(base.map(|base| &base.packed));
+        }
+        let base = [scope.view.unwrap_or(scope.globals), scope.globals];
+        if !readings(layout, layers)
+            .zip(readings(layout, &base))
+            .all(|(actual, base)| same_reading(actual, base))
+        {
+            return Ok(None);
+        }
+        let packed = Block::pack(entry, index, min_len, layers, counters, metrics)?;
+        Ok(Some(&held.base.insert(packed).packed))
+    }
+}
+
 struct Block {
     entry: Arc<ProgramEntry>,
     index: usize,
@@ -69,9 +172,13 @@ impl Block {
         self.min_len == min_len
             && ((Arc::ptr_eq(entry, &self.entry) && index == self.index)
                 || *buffer == self.entry.constants[self.index].buffer)
-            && readings(buffer, layers)
-                .zip(&self.sources)
-                .all(|(current, retained)| same_reading(current, retained.as_ref()))
+            && self.matches_values(buffer, layers)
+    }
+
+    fn matches_values(&self, buffer: &BufferLayout, layers: &[&PropertySet]) -> bool {
+        readings(buffer, layers)
+            .zip(&self.sources)
+            .all(|(current, retained)| same_reading(current, retained.as_ref()))
     }
 
     fn pack(

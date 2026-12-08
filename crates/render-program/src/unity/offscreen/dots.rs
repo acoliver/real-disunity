@@ -49,13 +49,6 @@ const GLOBAL_VALUE_PREFIX: &str = "unity_DOTS_";
 const MEMBER_PREFIX: &str = "unity_DOTSInstancing";
 const METADATA_TAG: &str = "_Metadata";
 
-/// Adds the keyword of the DOTS variant to a draw's keywords.
-pub(super) fn select_variant(keywords: &mut Vec<&str>) {
-    if !keywords.contains(&KEYWORD) {
-        keywords.push(KEYWORD);
-    }
-}
-
 /// Whether a list of the frame draws a batch.
 pub(super) fn frame_has_batch(frame: &OffscreenFrame) -> bool {
     frame.records.iter().any(|record| match record {

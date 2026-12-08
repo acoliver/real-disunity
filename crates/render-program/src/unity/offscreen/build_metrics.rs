@@ -1,0 +1,38 @@
+//! Optional CPU measurements for the ordered offscreen builder.
+
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+/// Additive measurements for a caller's build, including any refusal probes and rebuilds.
+/// `plan` includes `pack_constants`; the caller excludes it when reporting exclusive time.
+#[derive(Default)]
+pub struct BuildMetrics {
+    pub targets: Cell<Duration>,
+    pub plan: Cell<Duration>,
+    pub pack_constants: Cell<Duration>,
+    pub upload: Cell<Duration>,
+    pub finish: Cell<Duration>,
+    pub camera_passes: Cell<usize>,
+    pub planned_draws: Cell<usize>,
+    pub uniform_blocks_packed: Cell<usize>,
+    pub bytes_packed: Cell<usize>,
+    pub pipeline_prototype_hits: Cell<usize>,
+    pub pipeline_prototype_misses: Cell<usize>,
+}
+
+/// Each hot-path span accumulates in place instead of emitting one profiler row per block.
+pub(super) struct BuildSpan<'a>(Option<(&'a Cell<Duration>, Instant)>);
+
+impl<'a> BuildSpan<'a> {
+    pub(super) fn start(time: Option<&'a Cell<Duration>>) -> Self {
+        Self(time.map(|time| (time, Instant::now())))
+    }
+}
+
+impl Drop for BuildSpan<'_> {
+    fn drop(&mut self) {
+        if let Some((time, start)) = self.0 {
+            time.set(time.get() + start.elapsed());
+        }
+    }
+}

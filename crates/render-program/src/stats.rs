@@ -46,6 +46,8 @@ pub struct RuntimeStats {
     pub draws_prepared: u64,
     /// Checked bind groups reused during offscreen finish.
     pub offscreen_group_hits: u64,
+    /// Growths of the backing allocation for the ordered offscreen operation list.
+    pub offscreen_operation_list_growths: u64,
     /// Checked draw payloads reused during offscreen finish, bypassing prototype lookup.
     pub offscreen_draw_hits: u64,
     /// Staging buffers made for block-image transfers: one for the first transfer and another
@@ -76,6 +78,7 @@ pub(crate) struct Counters {
     sets: AtomicU64,
     draws: AtomicU64,
     offscreen_group_hits: AtomicU64,
+    offscreen_operation_list_growths: AtomicU64,
     offscreen_draw_hits: AtomicU64,
     transfer_buffers: AtomicU64,
 }
@@ -174,6 +177,12 @@ impl Counters {
         self.offscreen_draw_hits.fetch_add(1, Ordering::Relaxed);
     }
 
+    #[cfg(feature = "unity")]
+    pub(crate) fn offscreen_operation_list_grew(&self) {
+        self.offscreen_operation_list_growths
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn transfer_buffer_built(&self) {
         self.transfer_buffers.fetch_add(1, Ordering::Relaxed);
     }
@@ -201,6 +210,9 @@ impl Counters {
             sets_prepared: self.sets.load(Ordering::Relaxed),
             draws_prepared: self.draws.load(Ordering::Relaxed),
             offscreen_group_hits: self.offscreen_group_hits.load(Ordering::Relaxed),
+            offscreen_operation_list_growths: self
+                .offscreen_operation_list_growths
+                .load(Ordering::Relaxed),
             offscreen_draw_hits: self.offscreen_draw_hits.load(Ordering::Relaxed),
             transfer_buffers_built: self.transfer_buffers.load(Ordering::Relaxed),
         }

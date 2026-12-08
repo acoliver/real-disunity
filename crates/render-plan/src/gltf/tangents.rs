@@ -296,7 +296,7 @@ fn validated(
         vertex,
         triangle,
     };
-    let tangent = quantize(
+    let mut tangent = quantize(
         space
             .direction(frame.direction)
             .extend(if frame.negative { -1.0 } else { 1.0 })
@@ -308,6 +308,9 @@ fn validated(
     if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
         return Err(error());
     }
+    // Keep the +V sign for grouping. Flip even undefined signs on output so
+    // a collapsed triangle retains uniform W when it shares a valid frame.
+    tangent[3] = -tangent[3];
     Ok(tangent)
 }
 
@@ -321,7 +324,7 @@ fn derivatives(points: [Vec3; 3], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVe
     let sign = det.signum() * linear.determinant().signum();
     // Convert only after combining the exact position edges. Rounding them
     // independently can erase the small difference that sets the direction.
-    let (du, dv) = source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
-    // The normal map's +Y axis points along decreasing mapped V in the authored basis.
-    (du * sign, dv * -sign)
+    let (tangent, bitangent) =
+        source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
+    (tangent * sign, bitangent * sign)
 }

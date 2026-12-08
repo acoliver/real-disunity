@@ -26,6 +26,31 @@ internal static class ShadowGatherParity
         ExpectParity(2);
     }
 
+    internal static void RetainHierarchyAcrossUpdates()
+    {
+        var animated = new GameObject("animated parent");
+        var stationary = new GameObject("static parent");
+        for (var i = 0; i < 128; i++)
+        {
+            var cube = Cube();
+            cube.transform.SetParent(i < 4 ? animated.transform : stationary.transform, false);
+        }
+        var first = ShadowCasterCache.Get();
+        DisunityHost.Step(0);
+        var steady = ShadowCasterCache.Get();
+        animated.transform.localPosition = Vector3.right;
+        DisunityHost.Step(0);
+        ExpectParity(128);
+        var cubeRenderer = animated.GetComponentInChildren<MeshRenderer>()!;
+        cubeRenderer.enabled = false;
+        ExpectParity(127);
+        cubeRenderer.gameObject.layer = 9;
+        cubeRenderer.enabled = true;
+        cubeRenderer.GetComponent<MeshFilter>()!.sharedMesh = MeshWithBounds();
+        ExpectParity(128);
+        Expect.That(ReferenceEquals(first, steady), "an unchanged update retains the caster array");
+    }
+
     private static void Fixtures()
     {
         var skin = new GameObject("skin").AddComponent<SkinnedMeshRenderer>();

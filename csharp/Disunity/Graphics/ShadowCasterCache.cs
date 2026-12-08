@@ -7,7 +7,7 @@ namespace UnityEngine.Rendering;
 /// The shadow casters of the world, each renderer as its world box, shadow casting mode and layer, gathered once and shared by
 /// every <see cref="ScriptableRenderContext.Cull"/> that asks until the world changes. Camera.Render can nest during an update,
 /// so the frame number shares one gather across those pipeline runs; managed scene edits invalidate it immediately. A frame
-/// advance, renderer addition or destruction also changes its stamp, and unloading the world drops it.
+/// advance checks the native dirty set. Renderer roster changes replace its sources; unloading drops it.
 /// </summary>
 internal static class ShadowCasterCache
 {
@@ -17,7 +17,8 @@ internal static class ShadowCasterCache
 
     private static Stamp _stamp;
     private static RosterStamp _rosterStamp;
-    private static DisunityShadowSource[]? _sources;
+    private static DisunityShadowCaster[] _lastResult = [];
+    private static bool _hasRoster;
     private static DisunityShadowCaster[] _buffer = [];
     private static DisunityShadowCaster[]? _casters;
 
@@ -55,7 +56,7 @@ internal static class ShadowCasterCache
 
     internal static void InvalidateSources()
     {
-        _sources = null;
+        _hasRoster = false;
         Invalidate();
     }
 
@@ -63,28 +64,33 @@ internal static class ShadowCasterCache
     {
         InvalidateSources();
         _buffer = [];
+        _lastResult = [];
     }
 
     private static unsafe DisunityShadowCaster[] Gather(RosterStamp stamp)
     {
         Gathers++;
-        if (_sources is null || _rosterStamp != stamp)
+        DisunityShadowSource[]? replacement = null;
+        if (!_hasRoster || _rosterStamp != stamp)
         {
-            _sources = DisunityHost.ShadowSources();
-            _rosterStamp = stamp;
+            replacement = DisunityHost.ShadowSources();
+            // At most one output per roster entry. Reserve the upper bound in one crossing.
+            if (_buffer.Length < replacement.Length) Array.Resize(ref _buffer, replacement.Length);
         }
-        // At most one output per roster entry. Reserve the upper bound to skip capacity probing.
-        if (_buffer.Length < _sources.Length) Array.Resize(ref _buffer, _sources.Length);
         uint written;
-        fixed (DisunityShadowSource* sources = _sources)
+        fixed (DisunityShadowSource* sources = replacement)
         fixed (DisunityShadowCaster* output = _buffer)
         {
 #if DEBUG
             OnGatherNativeCall?.Invoke();
 #endif
-            DisunityHost.ThrowIfError(NativeBindings.disunity_shadow_casters(stamp.World, sources, (uint)_sources.Length,
+            var count = replacement is null ? uint.MaxValue : (uint)replacement.Length;
+            DisunityHost.ThrowIfError(NativeBindings.disunity_shadow_casters(stamp.World, sources, count,
                 output, (uint)_buffer.Length, &written));
         }
-        return _buffer.AsSpan(0, (int)written).ToArray();
+        _hasRoster = true;
+        _rosterStamp = stamp;
+        if (written != uint.MaxValue) _lastResult = _buffer.AsSpan(0, (int)written).ToArray();
+        return _lastResult;
     }
 }

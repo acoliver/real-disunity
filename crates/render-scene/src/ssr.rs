@@ -438,7 +438,7 @@ impl ReflectionFeature<'_> {
             passes: Vec::new(),
             effects: vec!["SSR"],
         };
-        forward::schedule(&ssr.forward_products, passes, views)?;
+        forward::schedule(&ssr.forward_products, passes, views, self.before_alpha)?;
         declaration.passes.extend(ssr.final_depth.schedule(
             self.receiver_depth(),
             passes,

@@ -358,7 +358,7 @@ fn assert_final_canvas(
         host,
         &snapshot,
         frame,
-        crate::offscreen::UiBatch::Prefix(&mut Default::default()),
+        crate::offscreen::UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
         assets,
     )
     .unwrap();
@@ -469,7 +469,7 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         &mut host,
         &suffix,
         &frame,
-        UiBatch::Prefix(&mut Default::default()),
+        UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
         &frame.assets(&assets),
     )
     .unwrap();

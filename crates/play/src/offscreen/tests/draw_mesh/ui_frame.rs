@@ -221,7 +221,9 @@ fn read_atlas(
             FrameWork {
                 snapshot: &frame_snapshot,
                 ui: Some(frame),
-                batch: crate::offscreen::UiBatch::Prefix(&mut Default::default()),
+                batch: crate::offscreen::UiBatch::Prefix(
+                    &mut crate::offscreen::UiProgress::default(),
+                ),
             },
             &frame.assets(meshes),
         )

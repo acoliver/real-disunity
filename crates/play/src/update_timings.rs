@@ -148,6 +148,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_timed_play_span_has_an_exclusive_report_row() {
+        let sources = [
+            include_str!("gpu_player/flush.rs"),
+            include_str!("gpu_player/frame.rs"),
+            include_str!("offscreen/adapter.rs"),
+            include_str!("offscreen/adapter/reclaim.rs"),
+            include_str!("offscreen/flush.rs"),
+            include_str!("offscreen/flush/submission.rs"),
+            include_str!("offscreen/flush/synchronous.rs"),
+            include_str!("retained_driver.rs"),
+            include_str!("retained_driver/step.rs"),
+            include_str!("window_script.rs"),
+        ];
+        let reported = STAGES
+            .iter()
+            .map(|&(name, _)| name)
+            .collect::<std::collections::BTreeSet<_>>();
+        let missing = sources
+            .into_iter()
+            .flat_map(span_names)
+            .filter(|name| !reported.contains(name))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        assert!(
+            missing.is_empty(),
+            "spans without a report row: {missing:?}"
+        );
+    }
+
+    fn span_names(source: &str) -> impl Iterator<Item = &str> {
+        source
+            .split("span(\"")
+            .skip(1)
+            .filter_map(|suffix| suffix.split_once('"').map(|(name, _)| name))
+    }
+
+    #[test]
     fn update_timings_attribute_ordered_graphics_without_double_counting() {
         let profile = CpuProfile::begin_updates(|update| {
             let (line, phases) = format_update(&update);

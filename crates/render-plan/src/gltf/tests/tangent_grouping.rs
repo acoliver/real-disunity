@@ -109,7 +109,6 @@ fn options(space: GltfSpace, max_vertices: usize) -> GltfOptions {
             max_vertices,
             ..GltfLimits::default()
         },
-        ..GltfOptions::default()
     }
 }
 

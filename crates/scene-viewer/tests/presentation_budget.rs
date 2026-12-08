@@ -5,8 +5,8 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    FrameProfile, OrbitLimits, PresentationBudget, PresentationCadence, RenderClock,
-    RetainedDriver, RetainedHost, RetainedTick, ViewerError, ViewerOptions, ViewerStart,
+    FrameProfile, OrbitLimits, PresentationBudget, RenderClock, RetainedDriver, RetainedHost,
+    RetainedTick, ViewerError, ViewerOptions, ViewerStart,
 };
 
 struct Driver(bool);
@@ -78,7 +78,6 @@ fn options() -> ViewerOptions {
         texture_tiers: None,
         gpu_timing: false,
         adapter_callback: None,
-        cadence: PresentationCadence::default(),
         ssr: None,
         render_clock: RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),

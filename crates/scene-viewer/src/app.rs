@@ -8,7 +8,7 @@ use winit::{
 };
 use worldrunner_render_scene::Viewport;
 
-use crate::{PresentationCadence, ViewerError, renderer::Renderer};
+use crate::{ViewerError, renderer::Renderer};
 
 mod accessibility;
 mod cadence;
@@ -43,7 +43,6 @@ pub(super) trait Content {
     fn window_on_top(&self) -> bool {
         false
     }
-    fn cadence(&self) -> PresentationCadence;
     fn window_ready(&mut self, _window: Arc<Window>) {}
     #[cfg(target_os = "android")]
     fn window_detached(&mut self) {}
@@ -137,7 +136,6 @@ struct App<'a> {
     /// The device the first renderer draws on, when the start made one before the window.
     shared: Option<crate::renderer::Shared>,
     suspended: bool,
-    deadline: cadence::Deadline,
 }
 
 impl<'a> App<'a> {
@@ -149,7 +147,6 @@ impl<'a> App<'a> {
             proxy: None,
             shared: None,
             suspended: false,
-            deadline: cadence::Deadline::new(Instant::now()),
         }
     }
 
@@ -176,7 +173,6 @@ impl<'a> App<'a> {
         {
             event_loop.exit();
         }
-        self.deadline.finish(Instant::now());
         Ok(())
     }
 }
@@ -330,16 +326,10 @@ impl ApplicationHandler<UserEvent> for App<'_> {
         let active =
             host.visibility_allows_drawing() && !self.suspended && renderer.viewport.is_some();
         let occluded = host.occluded;
-        let (redraw, flow) = cadence::schedule(
-            self.content.cadence(),
-            Instant::now(),
-            &mut self.deadline,
-            active,
-            pending,
-            renderer.frame_slot_free(),
-        );
+        let (redraw, flow) =
+            cadence::schedule(Instant::now(), active, pending, renderer.frame_slot_free());
         if redraw && occluded {
-            // The cadence must not depend on native redraw delivery for a hidden window.
+            // Presentation must not depend on native redraw delivery for a hidden window.
             if let Err(error) = self.redraw(event_loop) {
                 self.fail(event_loop, error);
             }

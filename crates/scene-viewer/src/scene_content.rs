@@ -1,4 +1,4 @@
-use crate::{OrbitCamera, PresentationCadence, SceneContent, ViewerError, ViewerOptions};
+use crate::{OrbitCamera, SceneContent, ViewerError, ViewerOptions};
 use worldrunner_render_plan::RenderScene;
 
 #[cfg(test)]
@@ -68,13 +68,6 @@ pub(crate) fn validate(scene: &RenderScene, options: &ViewerOptions) -> Result<(
     if options.activity_reason.as_ref().is_empty() {
         return Err(ViewerError::InvalidOptions(
             "activity reason must be nonempty",
-        ));
-    }
-    if let PresentationCadence::Fixed(interval) = options.cadence
-        && (interval.is_zero() || std::time::Instant::now().checked_add(interval).is_none())
-    {
-        return Err(ViewerError::InvalidOptions(
-            "frame interval must be positive and representable",
         ));
     }
     if !(1..=3).contains(&options.frames_in_flight) {

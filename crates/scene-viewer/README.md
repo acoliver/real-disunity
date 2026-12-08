@@ -1,8 +1,9 @@
 # Desktop and windowless scene host
 
-`ViewerOptions` configures the scene host, including `RetainedHost`. Presentation
-cadence controls when a frame is requested; surface present mode controls how the
-window system presents it.
+`ViewerOptions` configures the scene host, including `RetainedHost`. A frame is
+requested whenever the renderer admits it; pacing is the surface present mode's:
+a vsync mode paces frames at the display, and an uncapped mode leaves them
+uncapped.
 
 For measurement runs, call `host.with_window_on_top(true)` after either
 `RetainedHost` constructor to keep the desktop window above ordinary windows

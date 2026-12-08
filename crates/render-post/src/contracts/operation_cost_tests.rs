@@ -33,6 +33,24 @@ fn executor_cost_compile_preserves_operation_and_draw_storage() {
     assert_eq!(copied, 0, "operation and draw vectors deep-copied");
 }
 
+#[test]
+fn retired_compiled_operations_return_empty_operation_storage() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let rig = Rig::with_device(device, queue);
+    let pass = rig.pass("recycle");
+    let operations = vec![TypedOperation::new(pass.id, TypedWork::Raster(pass))];
+    let capacity = operations.capacity();
+    let mut compiled = rig
+        .registry
+        .compile_operations(&rig.device, operations)
+        .unwrap();
+
+    let recycled = compiled.take_reusable_operations();
+
+    assert!(recycled.is_empty());
+    assert_eq!(recycled.capacity(), capacity);
+}
+
 fn storage(operations: &[TypedOperation]) -> (usize, usize) {
     let TypedWork::Draws { draws, .. } = &operations[0].work else {
         panic!("expected a draw operation");

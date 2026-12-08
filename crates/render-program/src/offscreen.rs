@@ -120,6 +120,8 @@ impl PendingOffscreen {
         mut self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<AdmittedOffscreen, AdmissionError> {
+        #[cfg(feature = "unity")]
+        let operation_storage = self.operations.storage();
         let compiled = self.registry.compile_operations_with_reads(
             &self.device,
             std::mem::take(&mut *self.operations),
@@ -144,6 +146,8 @@ impl PendingOffscreen {
             registry: self.registry,
             lease: self.lease,
             pins: Pins::new(&self.authority, self.shares),
+            #[cfg(feature = "unity")]
+            operation_storage,
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -173,6 +177,8 @@ pub struct AdmittedOffscreen {
     registry: ResourceRegistry,
     lease: FrameLease,
     pins: Pins,
+    #[cfg(feature = "unity")]
+    operation_storage: Option<OperationStorage>,
 
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
@@ -185,6 +191,15 @@ pub struct AdmittedOffscreen {
 impl std::fmt::Debug for AdmittedOffscreen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AdmittedOffscreen").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "unity")]
+impl Drop for AdmittedOffscreen {
+    fn drop(&mut self) {
+        if let Some(storage) = &self.operation_storage {
+            storage.recycle(self.compiled.take_reusable_operations());
+        }
     }
 }
 

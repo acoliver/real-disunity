@@ -320,6 +320,13 @@ impl CompiledOperations {
         &self.operations
     }
 
+    /// Removes operation payloads and returns their backing allocation for reuse after retirement.
+    pub fn take_reusable_operations(&mut self) -> Vec<TypedOperation> {
+        let mut operations = std::mem::take(&mut self.operations);
+        operations.clear();
+        operations
+    }
+
     /// Sampled reads validated after the last operation.
     pub fn trailing_reads(&self) -> &[ResourceUse] {
         &self.reads

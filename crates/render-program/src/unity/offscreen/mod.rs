@@ -28,6 +28,7 @@ mod list_steps;
 mod meshes;
 mod mips;
 mod operations;
+mod packed_blocks;
 mod pass_report;
 mod plan;
 mod probe;
@@ -37,6 +38,7 @@ mod raster;
 mod readback;
 mod resample;
 mod sampling;
+mod selection;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;
@@ -46,6 +48,7 @@ mod texel_size;
 mod texture_binding;
 mod textures;
 mod tracker;
+mod vertices;
 mod views;
 
 use std::collections::{BTreeSet, HashMap};
@@ -127,6 +130,7 @@ pub struct OffscreenState {
     /// runtime's budget has left.
     constants_total_limit: Option<u64>,
     retired_constants: Vec<BufferHandle>,
+    planning: selection::RetainedPlanning,
 }
 
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
@@ -158,6 +162,7 @@ impl OffscreenState {
             constants_limit: None,
             constants_total_limit: None,
             retired_constants: Vec::new(),
+            planning: selection::RetainedPlanning::default(),
         }
     }
 
@@ -372,6 +377,7 @@ impl OffscreenState {
             defaults,
             tracker: &mut storage.tracker,
             constants: &mut storage.constants,
+            planning: &mut self.planning,
             missing: &mut storage.missing,
             counts: &mut storage.counts,
             shares: &mut storage.shares,
@@ -388,7 +394,9 @@ impl OffscreenState {
             &mut services,
             frame,
             selected.map(|(producer, _)| producer.record_index),
-        )?;
+        );
+        services.planning.finish_frame(frame.records.len());
+        let planned = planned?;
         Ok(PlannedRecords {
             steps: planned.steps,
             taps: planned.taps,

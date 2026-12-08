@@ -1,9 +1,9 @@
 //! Gather the world-space boxes of the managed renderer roster, preserving its ordering.
 use crate::shadows::DisunityShadowCaster;
-use crate::{DisunityResult, callbacks::mutate, physics::component, store::Session};
+use crate::{DisunityResult, bindings::ComponentBindings, callbacks::mutate};
 use glam::Vec3;
 use std::mem::MaybeUninit;
-use worldrunner_world_simulation::shadows::{CasterSource, LocalBounds};
+use worldrunner_world_simulation::shadows::{CasterSource, LocalBounds, ShadowCaster};
 
 /// Managed renderer identity and the compatibility state that determines its local bounds.
 #[repr(C)]
@@ -22,19 +22,26 @@ pub struct DisunityShadowSource {
     pub extent_z: f32,
 }
 
-fn gather(s: &Session, input: &DisunityShadowSource) -> Option<DisunityShadowCaster> {
-    let caster = s.native.gather_shadow_caster(CasterSource {
-        renderer: component(s, input.renderer).ok()?,
-        filter: component(s, input.filter).ok(),
-        skin_mesh: input.skin_mesh,
-        skin_bounds: (input.has_skin_bounds != 0).then(|| LocalBounds {
-            center: Vec3::new(input.center_x, input.center_y, input.center_z),
-            extents: Vec3::new(input.extent_x, input.extent_y, input.extent_z),
-        }),
-        sprite_mode: input.sprite_mode,
-    })?;
-    Some(DisunityShadowCaster {
-        renderer: input.renderer,
+impl DisunityShadowSource {
+    fn resolve(&self, components: &ComponentBindings) -> Option<(u64, CasterSource)> {
+        let renderer = components.get(&self.renderer).copied()?;
+        let source = CasterSource {
+            renderer,
+            filter: components.get(&self.filter).copied(),
+            skin_mesh: self.skin_mesh,
+            skin_bounds: (self.has_skin_bounds != 0).then(|| LocalBounds {
+                center: Vec3::new(self.center_x, self.center_y, self.center_z),
+                extents: Vec3::new(self.extent_x, self.extent_y, self.extent_z),
+            }),
+            sprite_mode: self.sprite_mode,
+        };
+        Some((self.renderer, source))
+    }
+}
+
+fn encode_caster(renderer: u64, caster: ShadowCaster) -> DisunityShadowCaster {
+    DisunityShadowCaster {
+        renderer,
         min_x: caster.min.x,
         min_y: caster.min.y,
         min_z: caster.min.z,
@@ -43,7 +50,7 @@ fn gather(s: &Session, input: &DisunityShadowSource) -> Option<DisunityShadowCas
         max_z: caster.max.z,
         casting_mode: caster.casting_mode,
         layer: caster.layer,
-    })
+    }
 }
 
 /// Counts or writes eligible casters in input order. A short buffer receives a prefix and `written`
@@ -81,12 +88,15 @@ pub unsafe extern "C" fn disunity_shadow_casters(
     };
     mutate(world, |s| {
         let mut total = 0;
-        for caster in sources.iter().filter_map(|input| gather(s, input)) {
+        let roster = sources
+            .iter()
+            .filter_map(|input| input.resolve(&s.dispatch.components));
+        s.native.visit_shadow_casters(roster, |renderer, caster| {
             if let Some(slot) = output.get_mut(total) {
-                slot.write(caster);
+                slot.write(encode_caster(renderer, caster));
             }
             total += 1;
-        }
+        });
         unsafe { *written = total as u32 };
         Ok(())
     })

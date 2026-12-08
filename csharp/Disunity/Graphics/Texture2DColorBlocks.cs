@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace UnityEngine;
 
 public sealed partial class Texture2D
@@ -17,19 +19,22 @@ public sealed partial class Texture2D
         MarkPixelsChanged();
     }
 
-    private void ReadColorBlock<T>(PixelBlock block, int level, Span<T> colors, TexelFormats.Decoder<T> decode)
+    private void ReadColorBlock(PixelBlock block, int level, Span<Color> colors)
     {
         if (colors.IsEmpty) return;
         var pitch = LevelWidth(level);
         var size = TexelFormats.BytesPerPixel(_format);
         var bytes = LevelBytes(level);
-        if (block.Width == pitch)
-        {
-            decode(bytes.Slice(block.Offset(0, pitch) * size, colors.Length * size), colors);
-            return;
-        }
         for (var row = 0; row < block.Height; row++)
-            decode(bytes.Slice(block.Offset(row, pitch) * size, block.Width * size), colors.Slice(row * block.Width, block.Width));
+        {
+            var source = bytes.Slice(block.Offset(row, pitch) * size, block.Width * size);
+            var target = colors.Slice(row * block.Width, block.Width);
+            if (_format == TextureFormat.RGBAFloat && BitConverter.IsLittleEndian)
+                source.CopyTo(MemoryMarshal.AsBytes(target));
+            else
+                for (var x = 0; x < target.Length; x++)
+                    target[x] = TexelFormats.Read(_format, source.Slice(x * size, size));
+        }
     }
 
     private void WriteColorBlock(PixelBlock block, int level, ReadOnlySpan<Color> colors)

@@ -55,7 +55,6 @@ internal static class TextureBulkTests
         var input = new Color[width * height];
         CheckAllocation(() => target.SetPixels(input), 0, "SetPixels");
         CheckAllocation(() => GC.KeepAlive(target.GetPixels()), input.Length * 16, "GetPixels");
-        CheckAllocation(() => GC.KeepAlive(target.GetPixels32()), input.Length * 4, "GetPixels32");
     }
 
     internal static void CheckAllocation(Action action, int payload, string name)

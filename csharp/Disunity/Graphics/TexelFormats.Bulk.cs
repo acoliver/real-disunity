@@ -8,9 +8,8 @@ namespace UnityEngine;
 internal static partial class TexelFormats
 {
     internal delegate void Encoder(ReadOnlySpan<Color> source, Span<byte> target);
-    internal delegate void Decoder<T>(ReadOnlySpan<byte> source, Span<T> target);
 
-    private readonly record struct BulkCodec(Encoder Encode, Decoder<Color> Decode, Decoder<Color32> Decode32);
+    private readonly record struct BulkCodec(Encoder Encode);
 
     private static readonly Dictionary<TextureFormat, BulkCodec> BulkCodecs = new()
     {
@@ -23,25 +22,21 @@ internal static partial class TexelFormats
         [TextureFormat.RHalf] = Codec<Wide<HalfWord, R>>(), [TextureFormat.RGHalf] = Codec<Wide<HalfWord, Rg>>(),
         [TextureFormat.RGBAHalf] = Codec<Wide<HalfWord, Rgba>>(),
         [TextureFormat.RFloat] = Codec<Wide<FloatWord, R>>(), [TextureFormat.RGFloat] = Codec<Wide<FloatWord, Rg>>(),
-        [TextureFormat.RGBAFloat] = Codec<Wide<FloatWord, Rgba>>() with { Encode = EncodeFloat, Decode = DecodeFloat },
+        [TextureFormat.RGBAFloat] = Codec<Wide<FloatWord, Rgba>>() with { Encode = EncodeFloat },
         [TextureFormat.RGB565] = Codec<Packed<Rgb565>>(), [TextureFormat.RGBA4444] = Codec<Packed<Rgba4444>>(),
         [TextureFormat.ARGB4444] = Codec<Packed<Argb4444>>(),
     };
 
     internal static Encoder BulkEncoder(TextureFormat format) => BulkCodecs[format].Encode;
-    internal static Decoder<Color> BulkDecoder(TextureFormat format) => BulkCodecs[format].Decode;
-    internal static Decoder<Color32> BulkDecoder32(TextureFormat format) => BulkCodecs[format].Decode32;
 
     private interface IPixel
     {
         static abstract int Size { get; }
-        static abstract Color Read(ref byte pixel);
         static abstract void Write(ref byte pixel, Color color);
-        static abstract Color32 Read32(ref byte pixel);
     }
 
     private static BulkCodec Codec<T>() where T : struct, IPixel =>
-        new(EncodeRow<T>, DecodeRow<T>, DecodeRow32<T>);
+        new(EncodeRow<T>);
 
     private static void EncodeRow<T>(ReadOnlySpan<Color> source, Span<byte> target) where T : struct, IPixel
     {
@@ -49,28 +44,10 @@ internal static partial class TexelFormats
         for (var i = 0; i < source.Length; i++) T.Write(ref Unsafe.Add(ref first, i * T.Size), source[i]);
     }
 
-    private static void DecodeRow<T>(ReadOnlySpan<byte> source, Span<Color> target) where T : struct, IPixel
-    {
-        ref var first = ref MemoryMarshal.GetReference(source[..checked(target.Length * T.Size)]);
-        for (var i = 0; i < target.Length; i++) target[i] = T.Read(ref Unsafe.Add(ref first, i * T.Size));
-    }
-
-    private static void DecodeRow32<T>(ReadOnlySpan<byte> source, Span<Color32> target) where T : struct, IPixel
-    {
-        ref var first = ref MemoryMarshal.GetReference(source[..checked(target.Length * T.Size)]);
-        for (var i = 0; i < target.Length; i++) target[i] = T.Read32(ref Unsafe.Add(ref first, i * T.Size));
-    }
-
     private static void EncodeFloat(ReadOnlySpan<Color> source, Span<byte> target)
     {
         if (BitConverter.IsLittleEndian) MemoryMarshal.AsBytes(source).CopyTo(target);
         else EncodeRow<Wide<FloatWord, Rgba>>(source, target);
-    }
-
-    private static void DecodeFloat(ReadOnlySpan<byte> source, Span<Color> target)
-    {
-        if (BitConverter.IsLittleEndian) source.CopyTo(MemoryMarshal.AsBytes(target));
-        else DecodeRow<Wide<FloatWord, Rgba>>(source, target);
     }
 
     private static void EncodeRgba(ReadOnlySpan<Color> source, Span<byte> target)

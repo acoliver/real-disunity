@@ -77,31 +77,9 @@ internal static partial class TexelFormats
         public static int Alpha => 0;
     }
 
-    private static readonly float[] ByteColors = MakeByteColors();
-
-    private static float[] MakeByteColors()
-    {
-        var colors = new float[256];
-        for (var i = 0; i < colors.Length; i++) colors[i] = Unorm8((byte)i);
-        return colors;
-    }
-
     private readonly struct Bytes<T> : IPixel where T : struct, IChannels
     {
         public static int Size => T.Count;
-
-        public static Color Read(ref byte p)
-        {
-            var c = Read32(ref p);
-            return new(ByteColors[c.r], ByteColors[c.g], ByteColors[c.b], ByteColors[c.a]);
-        }
-
-        public static Color32 Read32(ref byte p) => new(
-            Get(ref p, T.Red, T.Red < 0 ? (byte)255 : (byte)0),
-            Get(ref p, T.Green, T.Red < 0 ? (byte)255 : (byte)0),
-            Get(ref p, T.Blue, T.Red < 0 ? (byte)255 : (byte)0), Get(ref p, T.Alpha, 255));
-
-        private static byte Get(ref byte p, int channel, byte missing) => channel < 0 ? missing : Unsafe.Add(ref p, channel);
 
         public static void Write(ref byte p, Color c)
         {
@@ -120,16 +98,12 @@ internal static partial class TexelFormats
     private interface IWord
     {
         static abstract int Size { get; }
-        static abstract float Read(ref byte p);
         static abstract void Write(ref byte p, float value);
     }
 
     private readonly struct Wide<TWord, T> : IPixel where TWord : struct, IWord where T : struct, IChannels
     {
         public static int Size => TWord.Size * T.Count;
-        public static Color Read(ref byte p) => new(Get(ref p, T.Red, 0), Get(ref p, T.Green, 0), Get(ref p, T.Blue, 0), Get(ref p, T.Alpha, 1));
-        public static Color32 Read32(ref byte p) => Read(ref p);
-        private static float Get(ref byte p, int channel, float missing) => channel < 0 ? missing : TWord.Read(ref Unsafe.Add(ref p, channel * TWord.Size));
 
         public static void Write(ref byte p, Color c)
         {
@@ -148,26 +122,22 @@ internal static partial class TexelFormats
     private readonly struct UNorm16 : IWord
     {
         public static int Size => 2;
-        public static float Read(ref byte p) => Load16(ref p) / 65535f;
         public static void Write(ref byte p, float value) => Store16(ref p, ToUnorm16(value));
     }
 
     private readonly struct HalfWord : IWord
     {
         public static int Size => 2;
-        public static float Read(ref byte p) => (float)BitConverter.UInt16BitsToHalf(Load16(ref p));
         public static void Write(ref byte p, float value) => Store16(ref p, BitConverter.HalfToUInt16Bits((Half)value));
     }
 
     private readonly struct FloatWord : IWord
     {
         public static int Size => 4;
-        public static float Read(ref byte p) => BitConverter.Int32BitsToSingle(LittleEndian(Unsafe.ReadUnaligned<int>(ref p)));
         public static void Write(ref byte p, float value) => Unsafe.WriteUnaligned(ref p, LittleEndian(BitConverter.SingleToInt32Bits(value)));
         private static int LittleEndian(int value) => BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value);
     }
 
-    private static ushort Load16(ref byte p) => LittleEndian16(Unsafe.ReadUnaligned<ushort>(ref p));
     private static void Store16(ref byte p, ushort value) => Unsafe.WriteUnaligned(ref p, LittleEndian16(value));
     private static ushort LittleEndian16(ushort value) => BitConverter.IsLittleEndian ? value : BinaryPrimitives.ReverseEndianness(value);
 
@@ -185,14 +155,6 @@ internal static partial class TexelFormats
     private readonly struct Packed<T> : IPixel where T : struct, IPacked
     {
         public static int Size => 2;
-        public static Color Read(ref byte p)
-        {
-            var v = Load16(ref p);
-            return new(Channel(v, T.RedShift, T.RedMax), Channel(v, T.GreenShift, T.GreenMax),
-                Channel(v, T.BlueShift, T.BlueMax), T.AlphaShift < 0 ? 1 : Channel(v, T.AlphaShift, 15));
-        }
-        private static float Channel(ushort value, int shift, int max) => ((value >> shift) & max) / (float)max;
-        public static Color32 Read32(ref byte pixel) => Read(ref pixel);
         public static void Write(ref byte p, Color c) => Store16(ref p, (ushort)(
             (Bits(c.r, T.RedMax) << T.RedShift) | (Bits(c.g, T.GreenMax) << T.GreenShift) |
             (Bits(c.b, T.BlueMax) << T.BlueShift) | (T.AlphaShift < 0 ? 0 : Bits(c.a, 15) << T.AlphaShift)));

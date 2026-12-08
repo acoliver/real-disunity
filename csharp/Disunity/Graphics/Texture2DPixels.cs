@@ -95,13 +95,23 @@ public sealed partial class Texture2D
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(GetPixels));
         ObserveMip(level);
         var colors = new Color[count];
-        ReadColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors);
+        ReadColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors, TexelFormats.BulkDecoder(_format));
         return colors;
     }
 
     public Color32[] GetPixels32() => GetPixels32(0);
 
-    public Color32[] GetPixels32(int miplevel) => Array.ConvertAll(GetPixels(miplevel), color => (Color32)color);
+    public Color32[] GetPixels32(int miplevel)
+    {
+        using var timing = UpdateTiming.Measure("texture_get_pixels");
+        RequirePixels(nameof(GetPixels32));
+        var level = CheckLevel(miplevel, nameof(GetPixels32));
+        ObserveMip(level);
+        var block = new PixelBlock(0, 0, LevelWidth(level), LevelHeight(level));
+        var colors = new Color32[block.Width * block.Height];
+        ReadColorBlock(block, level, colors, TexelFormats.BulkDecoder32(_format));
+        return colors;
+    }
 
     public void SetPixels(Color[] colors) => SetPixels(colors, 0);
 

@@ -37,7 +37,7 @@ const MAX_TEXTURE_BYTES: u32 = 1 << 29;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityTextureInfo {
     pub identity: u64,
-    /// Starts at 1 and rises by one each time the identity is stored again.
+    /// Starts at 1 and rises on another store. A 2D store of identical data keeps the generation.
     pub generation: u64,
     pub format: u32,
     pub width: u32,
@@ -179,7 +179,7 @@ fn check_depth_and_format(info: &DisunityTextureInfo) -> Result<(), &'static str
     Ok(())
 }
 
-/// Keeps a texture's bytes for the host and raises its generation.
+/// Keeps a texture's bytes for the host. A 2D texture advances only when its description or bytes change.
 ///
 /// # Safety
 /// `info` is readable for one record; `bytes` is readable for `length` bytes, or null when
@@ -200,23 +200,34 @@ pub unsafe extern "C" fn disunity_texture_store(
         check_info(identity, &info, length)?;
         check_shape(&info, length)?;
         let payload = if length == 0 {
-            Vec::new()
+            &[]
         } else {
-            unsafe { std::slice::from_raw_parts(bytes, length as usize) }.to_vec()
+            unsafe { std::slice::from_raw_parts(bytes, length as usize) }
         };
         let held = s.textures.get(&identity);
-        let generation = held.map_or(1, |held| held.info.generation + 1);
+        let info = DisunityTextureInfo { present: 1, ..info };
+        if info.dimension == dimension::TEX_2D
+            && held.is_some_and(|held| {
+                held.info
+                    == DisunityTextureInfo {
+                        generation: held.info.generation,
+                        ..info
+                    }
+                    && held.bytes == payload
+            })
+        {
+            return Ok(());
+        }
         let sampler = held.map_or(DEFAULT_SAMPLER, |held| held.sampler);
         let info = DisunityTextureInfo {
-            generation,
-            present: 1,
+            generation: held.map_or(1, |held| held.info.generation + 1),
             ..info
         };
         s.textures.insert(
             identity,
             StoredTexture {
                 info,
-                bytes: payload,
+                bytes: payload.to_vec(),
                 sampler,
             },
         );

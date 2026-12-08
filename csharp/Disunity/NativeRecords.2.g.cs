@@ -38,7 +38,7 @@ namespace Disunity.Native
     {
         public ulong identity;
         /// <summary>
-        ///  Starts at 1 and rises by one each time the identity is stored again.
+        ///  Starts at 1 and rises on another store. A 2D store of identical data keeps the generation.
         /// </summary>
         public ulong generation;
         public uint format;

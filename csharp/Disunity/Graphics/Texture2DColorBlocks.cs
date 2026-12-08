@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace UnityEngine;
 
 public sealed partial class Texture2D
@@ -13,28 +11,25 @@ public sealed partial class Texture2D
 
     private void ReplaceBytes(ReadOnlySpan<byte> source, Span<byte> destination)
     {
-        if (!(_pixelsDirty && (_mipsDirty || _mipCount <= 1)) && source.SequenceEqual(destination)) return;
+        if (!CanOverwritePixels && source.SequenceEqual(destination)) return;
         PreservePendingBase();
         source.CopyTo(destination);
         MarkPixelsChanged();
     }
 
-    private void ReadColorBlock(PixelBlock block, int level, Span<Color> colors)
+    private void ReadColorBlock<T>(PixelBlock block, int level, Span<T> colors, TexelFormats.Decoder<T> decode)
     {
         if (colors.IsEmpty) return;
         var pitch = LevelWidth(level);
         var size = TexelFormats.BytesPerPixel(_format);
         var bytes = LevelBytes(level);
-        for (var row = 0; row < block.Height; row++)
+        if (block.Width == pitch)
         {
-            var source = bytes.Slice(block.Offset(row, pitch) * size, block.Width * size);
-            var target = colors.Slice(row * block.Width, block.Width);
-            if (_format == TextureFormat.RGBAFloat && BitConverter.IsLittleEndian)
-                source.CopyTo(MemoryMarshal.AsBytes(target));
-            else
-                for (var x = 0; x < target.Length; x++)
-                    target[x] = TexelFormats.Read(_format, source.Slice(x * size, size));
+            decode(bytes.Slice(block.Offset(0, pitch) * size, colors.Length * size), colors);
+            return;
         }
+        for (var row = 0; row < block.Height; row++)
+            decode(bytes.Slice(block.Offset(row, pitch) * size, block.Width * size), colors.Slice(row * block.Width, block.Width));
     }
 
     private void WriteColorBlock(PixelBlock block, int level, ReadOnlySpan<Color> colors)
@@ -44,28 +39,36 @@ public sealed partial class Texture2D
         var pitch = LevelWidth(level);
         var size = TexelFormats.BytesPerPixel(_format);
         var bytes = LevelBytes(level);
-        for (var row = 0; row < block.Height; row++)
+        var encode = TexelFormats.BulkEncoder(_format);
+        if (block.Width == pitch)
         {
-            var target = bytes.Slice(block.Offset(row, pitch) * size, block.Width * size);
-            var source = colors.Slice(row * block.Width, block.Width);
-            if (_format == TextureFormat.RGBAFloat && BitConverter.IsLittleEndian)
-                ReplaceBytes(MemoryMarshal.AsBytes(source), target);
-            else
-                WriteColorRow(source, target, size);
+            var count = block.Width * block.Height;
+            WriteColorRun(colors[..count], bytes.Slice(block.Offset(0, pitch) * size, count * size), encode, size);
+            return;
         }
+        for (var row = 0; row < block.Height; row++)
+            WriteColorRun(colors.Slice(row * block.Width, block.Width), bytes.Slice(block.Offset(row, pitch) * size, block.Width * size), encode, size);
     }
 
-    private void WriteColorRow(ReadOnlySpan<Color> colors, Span<byte> target, int size)
+    private bool CanOverwritePixels => _pixelsDirty && (_mipsDirty || _mipCount <= 1);
+
+    private void WriteColorRun(ReadOnlySpan<Color> colors, Span<byte> target, TexelFormats.Encoder encode, int size)
     {
-        Span<byte> encoded = stackalloc byte[size];
-        var x = 0;
-        // Compare only until the first changed texel. A clean texture can keep its published copy.
-        for (; x < colors.Length && !(_pixelsDirty && (_mipsDirty || _mipCount <= 1)); x++)
+        if (!CanOverwritePixels)
         {
-            TexelFormats.Write(_format, encoded, colors[x]);
-            ReplaceBytes(encoded, target.Slice(x * size, size));
+            // Preserve the published bytes and any pending mip source until we see a change.
+            const int chunk = 64;
+            Span<byte> scratch = stackalloc byte[chunk * size];
+            while (!CanOverwritePixels && !colors.IsEmpty)
+            {
+                var count = Math.Min(chunk, colors.Length);
+                var encoded = scratch[..(count * size)];
+                encode(colors[..count], encoded);
+                ReplaceBytes(encoded, target[..encoded.Length]);
+                colors = colors[count..];
+                target = target[encoded.Length..];
+            }
         }
-        for (; x < colors.Length; x++)
-            TexelFormats.Write(_format, target.Slice(x * size, size), colors[x]);
+        if (!colors.IsEmpty) encode(colors, target);
     }
 }

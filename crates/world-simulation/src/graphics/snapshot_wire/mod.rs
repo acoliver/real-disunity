@@ -8,6 +8,7 @@ mod array_parts;
 mod codec;
 mod command_parts;
 mod context_parts;
+mod delta;
 mod environment_parts;
 mod generated_parts;
 mod graphics_parts;
@@ -20,6 +21,7 @@ mod sections;
 
 use super::{GraphicsSnapshot, OffscreenWork};
 use codec::{Reader, Wire, Writer};
+pub use delta::{CachedSection, DeltaEntry, DeltaFrame, DeltaKind, apply_delta, encode_delta};
 
 /// Version of the packed frame envelope. Payload versions belong to each section.
 pub const WIRE_VERSION: u32 = 31;
@@ -153,6 +155,8 @@ pub fn decode_work(bytes: &[u8]) -> Result<OffscreenWork, WireError> {
     Ok(work)
 }
 
+#[cfg(test)]
+mod delta_tests;
 mod frame;
 #[cfg(test)]
 mod frame_tests;

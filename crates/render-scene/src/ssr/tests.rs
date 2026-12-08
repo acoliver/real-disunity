@@ -550,3 +550,6 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
 
 #[path = "sky_tests.rs"]
 mod sky_tests;
+
+#[path = "alpha_source_tests.rs"]
+mod alpha_source_tests;

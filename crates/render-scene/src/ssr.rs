@@ -301,11 +301,11 @@ impl Ssr {
         mut water: Option<water::Inputs>,
         before_alpha: bool,
     ) -> Result<ReflectionFeature<'a>, FrameError> {
-        let PassPlan { passes, views } = plan;
-        let color = crate::water::planning::opaque_source(passes, views, config, false)?.clone();
+        use crate::water::planning::snapshot_source;
+
+        let color = snapshot_source(plan, config, false, before_alpha)?.clone();
         if let Some(inputs) = &mut water {
-            inputs.depth =
-                crate::water::planning::opaque_source(passes, views, config, true)?.resource();
+            inputs.depth = snapshot_source(plan, config, true, before_alpha)?.resource();
         }
         Ok(ReflectionFeature {
             ssr: self,

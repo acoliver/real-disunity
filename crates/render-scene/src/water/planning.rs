@@ -19,7 +19,7 @@ pub(crate) struct SnapshotFrame<'a> {
     pub raw: bool,
 }
 
-/// The Opaque pass's views the snapshots are taken from. A view is present when the request
+/// The scene views the snapshots are taken from. A view is present when the request
 /// snapshots it.
 #[derive(Clone, Copy)]
 struct SnapshotSources<'a> {
@@ -53,15 +53,35 @@ pub(crate) fn opaque_source<'a>(
     config: FrameConfig,
     depth: bool,
 ) -> Result<&'a AttachmentView, FrameError> {
-    let opaque = passes
+    snapshot_source(PassPlan { passes, views }, config, depth, false)
+}
+
+pub(crate) fn snapshot_source<'a>(
+    plan: PassPlan<'a>,
+    config: FrameConfig,
+    depth: bool,
+    before_alpha: bool,
+) -> Result<&'a AttachmentView, FrameError> {
+    let entry = if before_alpha {
+        PassEntry::STOCK_MESH_ALPHA
+    } else {
+        PassEntry::new(PassSlot::Opaque)
+    };
+    let source = plan
+        .passes
         .iter()
-        .find(|pass| pass.slot == PassSlot::Opaque)
-        .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?;
-    let attachment = if depth { &opaque.depth } else { &opaque.color }
+        .find(|pass| {
+            if before_alpha {
+                pass.entry() == entry
+            } else {
+                pass.slot == PassSlot::Opaque
+            }
+        })
+        .ok_or(FrameError::MissingPass(entry))?;
+    let attachment = if depth { &source.depth } else { &source.color }
         .as_ref()
-        .ok_or(FrameError::AttachmentContract(PassEntry::new(
-            PassSlot::Opaque,
-        )))?;
+        .ok_or(FrameError::AttachmentContract(source.entry()))?;
+    let views = plan.views;
     let view = views
         .iter()
         .find(|view| view.resource() == attachment.resource)
@@ -84,9 +104,7 @@ pub(crate) fn opaque_source<'a>(
             .usage()
             .contains(wgpu::TextureUsages::TEXTURE_BINDING)
     {
-        return Err(FrameError::AttachmentContract(PassEntry::new(
-            PassSlot::Opaque,
-        )));
+        return Err(FrameError::AttachmentContract(source.entry()));
     }
     Ok(view)
 }
@@ -119,7 +137,7 @@ fn snapshot_request(reads: &[ResourceRef], water: bool, before_alpha: bool) -> S
     }
 }
 
-/// The Opaque pass's colour and depth views, as far as `request` snapshots them.
+/// The colour and depth views requested by the snapshot plan.
 fn sources(
     plan: PassPlan<'_>,
     config: FrameConfig,
@@ -128,13 +146,12 @@ fn sources(
     if request.color && config.format != wgpu::TextureFormat::Rgba16Float {
         return Err(FrameError::UnsupportedEffect("snapshots require HDR"));
     }
-    let PassPlan { passes, views } = plan;
     let color = request
         .color
-        .then(|| opaque_source(passes, views, config, false).cloned())
+        .then(|| snapshot_source(plan, config, false, request.before_alpha).cloned())
         .transpose()?;
     let depth = (request.depth || request.final_depth || request.before_alpha)
-        .then(|| opaque_source(passes, views, config, true).cloned())
+        .then(|| snapshot_source(plan, config, true, request.before_alpha).cloned())
         .transpose()?;
     Ok((color, depth))
 }

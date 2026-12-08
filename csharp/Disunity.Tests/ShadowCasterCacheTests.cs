@@ -43,6 +43,7 @@ internal static class ShadowCasterCacheTests
         InFreshWorld(GatherPinsCasterRecordsAndOrder);
         Console.WriteLine("PASS: shadow gathering preserves eligible caster bounds, modes, layers and order");
         InFreshWorld(ShadowGatherParity.MatchManagedGather);
+        InFreshWorld(ShadowGatherParity.RetainHierarchyAcrossUpdates);
         Console.WriteLine("PASS: batch parity for nested transforms and all renderer kinds");
         InFreshWorld(WorldChangesInvalidateTheSharedGather);
         Console.WriteLine("PASS: transform and renderer changes invalidate the shared shadow gather");

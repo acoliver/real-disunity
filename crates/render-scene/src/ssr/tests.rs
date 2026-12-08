@@ -132,7 +132,7 @@ fn upload(context: &GpuContext, texture: &wgpu::Texture, values: &[f32]) {
     } else {
         8
     };
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -215,7 +215,7 @@ fn upload_hierarchy(context: &GpuContext, ssr: &Ssr, size: [u32; 2], depths: Vec
         let mut encoder = context.submission().begin(context.device()).unwrap();
         ssr.final_depth
             .encode_for_test(context.device(), &mut encoder, &ssr.source_depth);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         return;
     }
     let mut level_size = size;
@@ -299,7 +299,7 @@ fn draw_trace(
         &ssr.trace,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &ssr.reflections[0])
 }
 fn mirror_data(
@@ -514,8 +514,9 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
                 },
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -544,7 +545,7 @@ fn gpu_production_plan_uses_requested_snapshots_and_rejects_missing_inputs() {
             &mut [], FrameInput { uniform: frame(), shadow: None }),
         Err(FrameError::AttachmentContract(entry)) if entry == PassEntry::new(PassSlot::Opaque)
     ));
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 #[path = "sky_tests.rs"]

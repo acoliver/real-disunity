@@ -57,7 +57,7 @@ fn advance(context: &GpuContext, gpu: &SceneGpu, submit: bool) -> bool {
         })
         .unwrap();
     if submit {
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
     } else {
         prepared.cancel();
     }
@@ -72,6 +72,8 @@ fn check_replacement(edits: &[(usize, i32)], expected: usize) {
     let frame = frame_from(pose());
     prepare_completed(&context, &old, &frame, 0)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     wait(&context);
     assert_eq!(resident_count(&old), 4);
@@ -159,6 +161,8 @@ fn tight_budget_pair(context: &GpuContext) -> (ScenePipelines, SceneGpu, SceneGp
     let old = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     prepare_completed(context, &old, &frame_from(pose()), 0)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     wait(context);
     let next = SceneGpu::upload(

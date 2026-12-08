@@ -220,7 +220,7 @@ fn fill_yellow(device: &wgpu::Device, authority: &SubmissionAuthority, texture: 
         })],
         ..Default::default()
     }));
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]

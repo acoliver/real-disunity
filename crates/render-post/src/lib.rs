@@ -514,7 +514,11 @@ fn submit_frame<E: std::fmt::Debug>(
     queue: &wgpu::Queue,
     record: impl FnOnce(&mut wgpu::CommandEncoder) -> Result<(), E>,
 ) -> wgpu::SubmissionIndex {
-    record_frame(device, queue, record).submit().unwrap()
+    record_frame(device, queue, record)
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap()
 }
 
 #[cfg(test)]

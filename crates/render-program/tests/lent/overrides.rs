@@ -426,7 +426,7 @@ fn an_override_sets_a_constant_of_a_compute_pipeline_too() {
         let pending = runtime.read_buffer(&mut frame, output).unwrap();
         let index = frame.finish().submit().unwrap();
         pending
-            .resolve(index)
+            .resolve(index.index().unwrap())
             .unwrap()
             .chunks_exact(4)
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))

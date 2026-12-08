@@ -194,7 +194,7 @@ fn gpu_a_flush_of_settled_batches_writes_stages_and_counts_nothing() {
     .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let handles: Vec<_> = gpu.instance_handles().collect();
     let mut target = retained_target(&context);
     let initial = target.render(&context, &mut gpu, &pipelines).unwrap();
@@ -241,7 +241,7 @@ fn gpu_transform_visibility_growth_and_removal_use_sparse_writes() {
     .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let handles: Vec<_> = gpu.instance_handles().collect();
     let mut target = retained_target(&context);
     let initial = target.render(&context, &mut gpu, &pipelines).unwrap();
@@ -397,7 +397,7 @@ fn gpu_encoder_growth_preserves_unchanged_instances_and_new_edits() {
     readback.encode(&mut encoder, buffer).unwrap();
     let submission = encoder.finish().submit().unwrap();
     let bytes = readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap();
     assert_eq!(
         bytes, batch.bytes,

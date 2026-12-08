@@ -122,7 +122,7 @@ fn derived_budget_tracks_all_live_generations_and_shared_reservations() {
     assert_eq!(config.budget(), AllocationBudget(336));
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(flight),
+            submission_index: Some(flight.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -246,7 +246,7 @@ fn replacement_peak_and_retirement_follow_queue_completion() {
     ));
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(flight),
+            submission_index: Some(flight.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -369,7 +369,7 @@ fn a_counted_configuration_counts_gpu_generations_until_they_retire() {
     assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 40);
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(flight),
+            submission_index: Some(flight.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -477,7 +477,7 @@ fn a_kept_backing_counts_once_and_a_replaced_backing_counts_beside_it_until_it_r
     ));
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(flight),
+            submission_index: Some(flight.index().unwrap()),
             timeout: None,
         })
         .unwrap();

@@ -263,7 +263,7 @@ pub(super) fn render_resident(
     pipelines: &ScenePipelines,
     frame: &FrameUniform,
 ) -> Capture {
-    gpu.set_frame(context.queue(), *frame);
+    gpu.set_frame(context.submission(), *frame);
     capture(context, |encoder, color, depth| {
         draw(context.device(), encoder, gpu, pipelines, color, depth);
     })
@@ -328,7 +328,7 @@ pub(super) fn capture_into(
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     Capture {
         color: read(device, &buffers[0]),
         depth: read(device, &buffers[1]),

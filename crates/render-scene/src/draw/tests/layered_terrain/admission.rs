@@ -67,7 +67,7 @@ fn source_binding_size_rejection_precedes_gpu_allocations_and_validation() {
     assert!(matches!(
         source.operations(
             &device,
-            authority.queue(),
+            &authority,
             &mut ResourceRegistry::default(),
             &[[0.0; 2]]
         ),

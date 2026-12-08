@@ -1,7 +1,6 @@
 //! Programs over a set the pass owner binds, and the counts of what the runtime built to
 //! prepare them.
 
-use wgpu::util::DeviceExt;
 use worldrunner_render_program::binding::{
     BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout, StorageAccess,
 };
@@ -391,8 +390,9 @@ fn an_unfilterable_lent_texture_is_read_by_a_shader_that_cannot_declare_it() {
     )
     .unwrap();
     let level = 0.25_f32;
-    let texture = gpu.device.create_texture_with_data(
-        gpu.authority.queue(),
+    let texture = worldrunner_render_gpu::test_support::create_texture_with_data(
+        &gpu.device,
+        &gpu.authority,
         &wgpu::TextureDescriptor {
             label: Some("ambient"),
             size: wgpu::Extent3d {

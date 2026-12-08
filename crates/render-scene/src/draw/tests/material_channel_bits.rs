@@ -97,7 +97,7 @@ fn assert_bits(negative_zero: bool) {
         } else {
             pose()
         };
-        gpu.set_frame(context.queue(), frame_from(camera));
+        gpu.set_frame(context.submission(), frame_from(camera));
         let pixels = super::super::foliage::pass_color(
             &context,
             &gpu,

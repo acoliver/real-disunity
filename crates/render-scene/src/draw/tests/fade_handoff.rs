@@ -88,7 +88,7 @@ pub(super) fn mask(
 ) -> Vec<u8> {
     let gpu = upload_scene(context.device(), context.submission(), scene, layouts).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: [0, -distance, 1000],
             target_millimeters: [0, 0, 1000],
@@ -281,7 +281,7 @@ fn assert_reference_mask(
     let gpu = upload_scene(context.device(), context.submission(), &scene, layouts).unwrap();
     let height = placement.basis_millionths[2][2] / 1000;
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: eye,
             target_millimeters: [0, 0, height],

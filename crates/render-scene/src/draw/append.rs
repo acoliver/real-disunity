@@ -529,7 +529,6 @@ impl SceneGpu {
             ));
         }
         self.admit_skins(&prepared)?;
-        let queue = authority.queue();
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {
@@ -550,7 +549,7 @@ impl SceneGpu {
                 heights: &self.retained.contact_heights,
                 view: &lookup,
             };
-            new_material_uploads(device, queue, &inputs, &prepared.materials)
+            new_material_uploads(device, &inputs, &prepared.materials)
         };
         let meshes = self
             .arena
@@ -594,11 +593,7 @@ impl SceneGpu {
             return Err(needs_rebuild("texture", index, "it is not resident"));
         }
         let bytes = replacement.texture.as_prepared().payload_bytes();
-        let texture = upload_texture(
-            device,
-            authority.queue(),
-            &replacement.texture.as_prepared(),
-        )?;
+        let texture = upload_texture(device, authority, &replacement.texture.as_prepared())?;
         let texture = authority.census().track_texture(
             worldrunner_render_gpu::census::ResourceClass::Texture,
             texture,
@@ -699,7 +694,6 @@ impl SceneGpu {
 /// One uniform buffer and one table of imports for each new material.
 fn new_material_uploads(
     device: &Device,
-    queue: &wgpu::Queue,
     inputs: &GroupInputs<'_>,
     materials: &[worldrunner_render_plan::SceneMaterial],
 ) -> (Vec<wgpu::Buffer>, Vec<LentMaterial>) {
@@ -708,7 +702,7 @@ fn new_material_uploads(
     let mut tables = Vec::with_capacity(materials.len());
     for material in materials {
         let bytes = crate::pipeline::MaterialUniform::from_material(material).to_bytes();
-        let uniform = upload_buffer(device, queue, "material", BufferUsages::UNIFORM, &bytes);
+        let uniform = upload_buffer(device, "material", BufferUsages::UNIFORM, &bytes);
         let sampler = samplers.get(device, material);
         tables.push(LentMaterial {
             table: material_imports(inputs, material, &uniform, sampler),

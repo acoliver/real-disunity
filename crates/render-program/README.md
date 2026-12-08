@@ -439,7 +439,7 @@ let mut frame = authority.begin(&device)?;      // SubmitError::Busy or DeviceLo
 runtime.clear_target(&mut frame, target, [0.0; 4], 1.0)?;
 runtime.draw(&mut frame, &request)?;
 let pending = runtime.read_target(&mut frame, target)?;
-let submission = frame.finish().submit()?;       // the one submission
+let submission = frame.finish().submit()?.index()?; // the one submission, once on the queue
 let image = pending.resolve(submission)?;        // waits for that submission, bounded
 ```
 
@@ -680,6 +680,10 @@ A build makes the texture view of a range, version and view dimension of an allo
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
 `tests/program/offscreen/views.rs` pins these.
+
+Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
+Different storage-buffer binding sizes can produce different layouts for the same program and render state.
+Each layout gets its own pipeline, so alternating between those layouts rebinds the draws without recreating the pipelines.
 
 Unity player offscreen work is a camera rendering into a render texture, `Graphics.Blit` with a material pass and `Graphics.CopyTexture`.
 This crate turns a frame's records of it into `worldrunner_render_post::contracts::TypedOperation`s that run the player's own programs.

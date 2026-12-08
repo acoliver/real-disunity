@@ -218,7 +218,7 @@ fn check_pages(
     repeat: u32,
 ) {
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = crate::terrain::pages::residency_tests::settings().parts();
     parts.upload_bytes_per_frame = 1008;
     let settings = TerrainPageSettings::new(parts).unwrap();
@@ -267,7 +267,7 @@ fn check_pages(
         }
         let buffer =
             super::mip_tests::copy(device, &mut frame, &cache, [0, slot], settings.extent());
-        frame.finish().submit().unwrap();
+        frame.finish().submit().unwrap().index().unwrap();
         let actual = super::mip_tests::unpack(device, &buffer, settings.extent());
         for texel in actual {
             for (channel, (actual, expected)) in texel.into_iter().zip(&expected).enumerate() {
@@ -357,7 +357,7 @@ pub(super) fn execute_shader(
     let (output, mut operations) = source
         .operations_for(
             device,
-            context.queue(),
+            context.submission(),
             &mut registry,
             super::PageSamples {
                 positions,
@@ -390,7 +390,12 @@ pub(super) fn execute_shader(
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})
         .unwrap();
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     read(device, &buffer)
 }
 

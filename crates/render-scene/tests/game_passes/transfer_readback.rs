@@ -679,6 +679,7 @@ fn take(read: GameReadback) -> Result<Option<TargetImage>, GameResourceError> {
 }
 
 fn poll(rig: &Rig) {
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::Wait {

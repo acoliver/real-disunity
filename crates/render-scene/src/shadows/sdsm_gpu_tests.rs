@@ -35,7 +35,7 @@ pub(crate) fn source(
     let depth = texture(wgpu::TextureFormat::R32Float);
     let normals = texture(wgpu::TextureFormat::Rgba16Float);
     let write = |texture: &wgpu::Texture, bytes: &[u8], pitch| {
-        context.queue().write_texture(
+        context.submission().write_texture(
             texture.as_image_copy(),
             bytes,
             wgpu::TexelCopyBufferLayout {
@@ -265,7 +265,7 @@ fn gpu_dropped_prepared_reduction_cannot_start_mapping() {
         .unwrap();
     drop(frame);
     assert!(matches!(
-        pending.unwrap().begin_mapping(),
+        pending.unwrap().poll(context.device()),
         Err(SdsmError::NotSubmitted)
     ));
 }
@@ -332,7 +332,7 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
             Ok::<_, SdsmError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let mut pending = pending.unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let depth = loop {

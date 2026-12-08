@@ -223,7 +223,7 @@ fn released_resources_stay_counted_while_an_admitted_draw_can_still_use_them() {
     admitted.record(&mut pass);
     drop(pass);
     let readback = surface.copy_color(&gpu.device, &mut frame);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     let bytes = read(&gpu.device, &readback);
     assert_eq!(pixel(&bytes, 32, 32), [0, 255, 0, 255]);
 
@@ -258,7 +258,7 @@ fn a_draw_dropped_while_its_frame_is_unsubmitted_is_counted_until_that_frame_com
         "the frame that recorded the draw holds the bytes while its use is pending"
     );
     let readback = surface.copy_color(&gpu.device, &mut frame);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 
     let bytes = read(&gpu.device, &readback);
     assert_eq!(pixel(&bytes, 32, 32), [0, 255, 0, 255]);
@@ -340,7 +340,7 @@ fn a_prepared_draw_that_outlives_its_runtime_keeps_the_renderers_bytes_until_its
         "the frame that recorded the draw holds the bytes after the draw and the runtime are gone"
     );
     let readback = surface.copy_color(&gpu.device, &mut frame);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 
     let bytes = read(&gpu.device, &readback);
     assert_eq!(pixel(&bytes, 32, 32), [0, 255, 0, 255]);
@@ -451,7 +451,7 @@ fn the_buffers_of_an_immediate_draw_cannot_be_released_while_its_frame_is_unsubm
     );
 
     let before = gpu.authority.submitted_serial();
-    frame.submit().unwrap();
+    frame.submit().unwrap().index().unwrap();
     assert_eq!(gpu.authority.submitted_serial(), before + 1);
     assert!(
         runtime.release_buffer(draw.input.buffer).unwrap(),
@@ -476,8 +476,9 @@ fn an_immediate_draws_bytes_stay_counted_through_its_frame_after_the_runtime_is_
         "the frame that recorded the draw holds the bytes while its use is pending"
     );
 
-    frame.submit().unwrap();
+    frame.submit().unwrap().index().unwrap();
     assert_eq!(renderer.held(), ARENA, "submitted, not yet completed");
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -527,7 +528,8 @@ fn the_target_of_an_immediate_draw_stays_counted_through_its_frame_after_the_run
         "the frame that drew into the target holds the first arena's reservation as well"
     );
 
-    frame.submit().unwrap();
+    frame.submit().unwrap().index().unwrap();
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -630,6 +632,7 @@ fn record_write(gpu: &Gpu, runtime: &mut ProgramRuntime) -> Recorded {
 }
 
 fn completes(gpu: &Gpu) {
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -645,7 +648,7 @@ fn resources_are_busy_until_the_frame_is_submitted(record: Record) {
         "an unsubmitted frame may use the resource, so its serial is not known yet"
     );
     let before = gpu.authority.submitted_serial();
-    recorded.frame.submit().unwrap();
+    recorded.frame.submit().unwrap().index().unwrap();
     assert_eq!(gpu.authority.submitted_serial(), before + 1);
     assert!(
         (recorded.release)(&mut runtime).unwrap(),
@@ -667,7 +670,7 @@ fn bytes_stay_counted_through_the_frame_after_the_runtime_is_gone(record: Record
         "the frame that recorded the call holds the bytes while its use is pending"
     );
 
-    recorded.frame.submit().unwrap();
+    recorded.frame.submit().unwrap().index().unwrap();
     assert_eq!(renderer.held(), ARENA, "submitted, not yet completed");
     completes(&gpu);
     assert_eq!(renderer.held(), 0, "the completed frame freed the bytes");
@@ -705,7 +708,7 @@ fn staging_stays_counted_until_the_frame_completes(record: Record) {
         recorded.before,
         runtime.live_bytes()
     );
-    recorded.frame.submit().unwrap();
+    recorded.frame.submit().unwrap().index().unwrap();
     assert!(runtime.live_bytes() > recorded.before, "submitted");
     completes(&gpu);
     runtime.collect();

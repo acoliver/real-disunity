@@ -83,7 +83,7 @@ pub(super) fn resolve_capture_prepared(
         &ssr.resolve,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &target)
 }
 #[test]
@@ -243,5 +243,5 @@ pub(super) fn prepare_forward(context: &GpuContext, ssr: &Ssr) {
             multiview_mask: None,
         });
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }

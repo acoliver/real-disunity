@@ -355,7 +355,7 @@ pub(super) fn render(
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     Image {
         color: read(device, &buffers[0]),
         depth: read(device, &buffers[1]),

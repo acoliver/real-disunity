@@ -401,7 +401,7 @@ fn a_camera_a_blit_a_copy_and_a_scene_draw_run_in_the_frames_one_submission() {
         before,
         "recording must not submit"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,
@@ -441,7 +441,7 @@ fn a_cancelled_frame_submits_nothing_and_the_next_frame_does_not_see_its_offscre
     let mut next = authority.begin(fixture.context.device()).unwrap();
     fixture.encode(&mut next).unwrap();
     let readback = fixture.output_copy(&mut next);
-    next.finish().submit().unwrap();
+    next.finish().submit().unwrap().index().unwrap();
     let image = fixture.read(&readback);
     assert_eq!(image.pixel(30, 20), RED);
     player
@@ -499,7 +499,7 @@ fn a_draw_prepared_for_another_target_refuses_the_frame_by_name_and_takes_its_of
     let mut next = authority.begin(fixture.context.device()).unwrap();
     fixture.encode(&mut next).unwrap();
     let readback = fixture.output_copy(&mut next);
-    next.finish().submit().unwrap();
+    next.finish().submit().unwrap().index().unwrap();
     assert_eq!(authority.submitted_serial(), before + 1);
     let image = fixture.read(&readback);
     assert_eq!(image.pixel(30, 20), RED, "the stock scene drew");

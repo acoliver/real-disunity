@@ -1,9 +1,9 @@
 use std::{sync::mpsc, time::Duration};
-use worldrunner_render_gpu::{device::*, texture::*};
+use worldrunner_render_gpu::{device::*, submission::SubmissionAuthority, texture::*};
 
 fn read_level(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    authority: &SubmissionAuthority,
     texture: &wgpu::Texture,
     level: u32,
     layer: u32,
@@ -47,7 +47,11 @@ fn read_level(
             depth_or_array_layers: 1,
         },
     );
-    queue.submit([encoder.finish()]);
+    authority
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     mapped_rows(device, &buffer, pitch, row_bytes)
 }
 
@@ -77,12 +81,13 @@ fn real_gpu_preserves_raw_integer_bc_mips_layers_reduction_and_cube_bytes() {
     );
     assert_eq!(device.limits().max_bind_groups, 8);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    check_arrays(&device, &queue);
-    check_cube(&device, &queue);
+    let authority = SubmissionAuthority::new(queue);
+    check_arrays(&device, &authority);
+    check_cube(&device, &authority);
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 
-fn check_arrays(device: &wgpu::Device, queue: &wgpu::Queue) {
+fn check_arrays(device: &wgpu::Device, authority: &SubmissionAuthority) {
     for format in [
         wgpu::TextureFormat::R8Uint,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -110,7 +115,7 @@ fn check_arrays(device: &wgpu::Device, queue: &wgpu::Queue) {
             .unwrap()
             .upload(
                 device,
-                queue,
+                authority,
                 "array contract",
                 wgpu::TextureUsages::COPY_SRC,
             )
@@ -120,7 +125,7 @@ fn check_arrays(device: &wgpu::Device, queue: &wgpu::Queue) {
                 assert_eq!(
                     read_level(
                         device,
-                        queue,
+                        authority,
                         &texture,
                         u32::try_from(level).unwrap(),
                         u32::try_from(layer).unwrap()
@@ -130,11 +135,11 @@ fn check_arrays(device: &wgpu::Device, queue: &wgpu::Queue) {
                 );
             }
         }
-        check_reduction(device, queue, format, &layers, &mip_sets);
+        check_reduction(device, authority, format, &layers, &mip_sets);
     }
 }
 
-fn check_cube(device: &wgpu::Device, queue: &wgpu::Queue) {
+fn check_cube(device: &wgpu::Device, authority: &SubmissionAuthority) {
     let sources: Vec<_> = (0..6).map(|face| vec![face + 1; 1024]).collect();
     let mips: Vec<_> = sources
         .iter()
@@ -153,7 +158,7 @@ fn check_cube(device: &wgpu::Device, queue: &wgpu::Queue) {
         .unwrap()
         .upload(
             device,
-            queue,
+            authority,
             "cube contract",
             wgpu::TextureUsages::COPY_SRC,
         )
@@ -164,7 +169,7 @@ fn check_cube(device: &wgpu::Device, queue: &wgpu::Queue) {
     });
     for (face, mips) in mips.iter().enumerate() {
         assert_eq!(
-            read_level(device, queue, &cube, 0, u32::try_from(face).unwrap()),
+            read_level(device, authority, &cube, 0, u32::try_from(face).unwrap()),
             mips[1].bytes
         );
     }
@@ -201,7 +206,7 @@ fn mapped_rows(
 
 fn check_reduction(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    authority: &SubmissionAuthority,
     format: wgpu::TextureFormat,
     layers: &[TextureLayer<'_>],
     mip_sets: &[Vec<MipLevel<'_>>],
@@ -211,7 +216,7 @@ fn check_reduction(
             .unwrap()
             .upload(
                 device,
-                queue,
+                authority,
                 "reduced contract",
                 wgpu::TextureUsages::COPY_SRC,
             )
@@ -221,7 +226,7 @@ fn check_reduction(
             (6, 10, 4)
         );
         assert_eq!(
-            read_level(device, queue, &reduced, 0, 1),
+            read_level(device, authority, &reduced, 0, 1),
             mip_sets[1][1].bytes
         );
     }
@@ -237,7 +242,9 @@ fn texture_store_reuses_content_only_within_its_device_context() {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let bytes = [17, 83, 201, 255];
-    let mut store = CanonicalTextureStore::new(&device, &queue);
+    let queue_identity = queue.clone();
+    let authority = SubmissionAuthority::new(queue);
+    let mut store = CanonicalTextureStore::new(&device, &authority);
     let first = stored_pixel(&mut store, "caller:content-a");
     let shared = store
         .get_or_upload(
@@ -247,23 +254,24 @@ fn texture_store_reuses_content_only_within_its_device_context() {
             || panic!("a cache hit must not prepare/upload again"),
         )
         .unwrap();
-    assert_eq!(read_level(&device, &queue, &shared, 0, 0), bytes);
+    assert_eq!(read_level(&device, &authority, &shared, 0, 0), bytes);
     assert_eq!(first, shared);
     let distinct = stored_pixel(&mut store, "caller:content-b");
     assert_ne!(first, distinct);
     let (other_device, other_queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     assert_ne!(device, other_device);
-    assert_ne!(queue, other_queue);
-    let mut other = CanonicalTextureStore::new(&other_device, &other_queue);
+    assert_ne!(queue_identity, other_queue);
+    let other_authority = SubmissionAuthority::new(other_queue);
+    let mut other = CanonicalTextureStore::new(&other_device, &other_authority);
     let independent = stored_pixel(&mut other, "caller:content-a");
     assert_ne!(first, independent);
     assert_eq!(
-        read_level(&other_device, &other_queue, &independent, 0, 0),
+        read_level(&other_device, &other_authority, &independent, 0, 0),
         bytes
     );
     drop(store);
-    assert_eq!(read_level(&device, &queue, &shared, 0, 0), bytes);
+    assert_eq!(read_level(&device, &authority, &shared, 0, 0), bytes);
 }
 
 fn stored_pixel(

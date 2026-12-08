@@ -202,7 +202,7 @@ pub(super) fn draw(
             Ok::<_, ViewerError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     target.read_rgba8(context).unwrap()
 }
 
@@ -535,6 +535,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
 
     let settle = |context: &GpuContext| {
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {
@@ -577,6 +578,8 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         );
         prepare_stream_frame(&context, &mut resident, &mut presentation, &host)
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         settle(&context);
     }

@@ -5,8 +5,6 @@ use super::{
     BASE_COLOR, ComputeBufferId, GraphicsError, MAIN_COLOR, MAIN_TEXTURE, MaterialId,
     PropertyValue, ShaderId, ShaderProperties, TextureRef, TextureSlot,
 };
-#[cfg(feature = "ui")]
-use crate::ComponentDesc;
 use crate::{World, WorldError};
 
 /// Most keywords, or disabled passes, that a material or the global state holds.
@@ -54,6 +52,63 @@ pub enum MaterialEdit {
     ClearProperties,
 }
 
+impl WorldMaterial {
+    fn apply_edit(&mut self, edit: MaterialEdit) -> Result<bool, GraphicsError> {
+        match edit {
+            MaterialEdit::Shader(shader) => {
+                Ok(std::mem::replace(&mut self.shader, shader) != shader)
+            }
+            MaterialEdit::RenderQueue(queue) => {
+                Ok(std::mem::replace(&mut self.render_queue, queue) != queue)
+            }
+            MaterialEdit::Keyword { name, enabled } => {
+                switch_name(&mut self.keywords, &name, enabled)
+            }
+            MaterialEdit::Pass { name, enabled } => {
+                switch_name(&mut self.disabled_passes, &name, !enabled)
+            }
+            MaterialEdit::Property(value) => {
+                if self.properties.holds_value(&value) {
+                    return Ok(false);
+                }
+                self.properties.set(value)?;
+                Ok(true)
+            }
+            MaterialEdit::Buffer { name, buffer } => self.edit_buffer(name, buffer),
+            MaterialEdit::ClearProperties => {
+                let changed = !self.properties.is_empty() || !self.buffers.is_empty();
+                self.properties = ShaderProperties::default();
+                self.buffers.clear();
+                Ok(changed)
+            }
+        }
+    }
+
+    fn edit_buffer(
+        &mut self,
+        name: String,
+        buffer: Option<ComputeBufferId>,
+    ) -> Result<bool, GraphicsError> {
+        match (
+            self.buffers.binary_search_by(|(held, _)| held.cmp(&name)),
+            buffer,
+        ) {
+            (Ok(index), Some(buffer)) => {
+                Ok(std::mem::replace(&mut self.buffers[index].1, buffer) != buffer)
+            }
+            (Ok(index), None) => {
+                self.buffers.remove(index);
+                Ok(true)
+            }
+            (Err(_), Some(buffer)) => {
+                upsert(&mut self.buffers, name, buffer)?;
+                Ok(true)
+            }
+            (Err(_), None) => Ok(false),
+        }
+    }
+}
+
 /// The shader state every draw sees next to its material: global keywords and properties.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlobalShaderState {
@@ -83,21 +138,28 @@ impl GlobalShaderState {
 }
 
 /// Adds or removes `name` in a sorted list of names.
-fn switch_name(list: &mut Vec<String>, name: &str, present: bool) -> Result<(), GraphicsError> {
+fn switch_name(list: &mut Vec<String>, name: &str, present: bool) -> Result<bool, GraphicsError> {
     check_name(name)?;
     match list.binary_search_by(|held| held.as_str().cmp(name)) {
         Ok(index) if !present => {
             list.remove(index);
+            Ok(true)
         }
         Err(index) if present => {
             if list.len() >= MAX_KEYWORDS {
                 return Err(GraphicsError::TooManyKeywords);
             }
             list.insert(index, name.to_owned());
+            Ok(true)
         }
-        _ => {}
+        _ => Ok(false),
     }
-    Ok(())
+}
+
+// Graphics ids store slot in the low half. Order by slot first, as Slab::iter does.
+#[cfg(feature = "ui")]
+fn material_slot_order(material: MaterialId) -> u64 {
+    material.to_bits().rotate_left(u32::BITS)
 }
 
 // Keep both colour inputs: a renderer block can override one name while still reading the other.
@@ -126,7 +188,10 @@ impl World {
             generation: 1,
         };
         let id = MaterialId(self.graphics.materials.insert(material)?);
+        #[cfg(feature = "ui")]
+        self.index_material_shader(shader, id);
         self.graphics.material_membership += 1;
+        #[cfg(feature = "ui")]
         self.note_ui_material_change(id);
         self.note_mesh_material_change();
         Ok(id)
@@ -142,32 +207,26 @@ impl World {
             .materials
             .get_mut(id.0)
             .ok_or(GraphicsError::StaleMaterial)?;
+        #[cfg(feature = "ui")]
+        let old_shader = material.shader;
         let before = mesh_inputs(&material.properties);
-        match edit {
-            MaterialEdit::Shader(shader) => material.shader = shader,
-            MaterialEdit::RenderQueue(queue) => material.render_queue = queue,
-            MaterialEdit::Keyword { name, enabled } => {
-                switch_name(&mut material.keywords, &name, enabled)?;
-            }
-            MaterialEdit::Pass { name, enabled } => {
-                switch_name(&mut material.disabled_passes, &name, !enabled)?;
-            }
-            MaterialEdit::Property(value) => material.properties.set(value)?,
-            MaterialEdit::Buffer {
-                name,
-                buffer: Some(buffer),
-            } => upsert(&mut material.buffers, name, buffer)?,
-            MaterialEdit::Buffer { name, buffer: None } => {
-                material.buffers.retain(|(held, _)| *held != name);
-            }
-            MaterialEdit::ClearProperties => {
-                material.properties = ShaderProperties::default();
-                material.buffers.clear();
-            }
-        }
+        let changed = material.apply_edit(edit)?;
         material.generation += 1;
         let mesh_changed = mesh_inputs(&material.properties) != before;
-        self.note_ui_material_change(id);
+        #[cfg(feature = "ui")]
+        {
+            let new_shader = material.shader;
+            if old_shader != new_shader {
+                self.unindex_material_shader(old_shader, id);
+                self.index_material_shader(new_shader, id);
+            }
+        }
+        #[cfg(feature = "ui")]
+        if changed {
+            self.note_ui_material_change(id);
+        }
+        #[cfg(not(feature = "ui"))]
+        let _ = changed;
         if mesh_changed {
             self.note_mesh_material_change();
         }
@@ -243,14 +302,21 @@ impl World {
     /// Removes a material. Renderers and offscreen work that name it keep the stale id. The active
     /// pass is cleared when it was the material's.
     pub fn destroy_material(&mut self, id: MaterialId) -> Result<(), WorldError> {
-        self.graphics
+        let material = self
+            .graphics
             .materials
             .remove(id.0)
-            .map(drop)
-            .ok_or(WorldError::Graphics(GraphicsError::StaleMaterial))?;
+            .ok_or(GraphicsError::StaleMaterial)?;
         self.graphics.material_membership += 1;
         self.clear_active_pass_of(id);
-        self.note_ui_material_change(id);
+        #[cfg(feature = "ui")]
+        {
+            self.note_ui_material_change(id);
+            self.forget_material_renderers(id);
+            self.unindex_material_shader(material.shader, id);
+        }
+        #[cfg(not(feature = "ui"))]
+        drop(material);
         self.note_mesh_material_change();
         Ok(())
     }
@@ -267,43 +333,62 @@ impl World {
             .expect("mesh material epoch overflow");
     }
 
+    #[cfg(feature = "ui")]
     pub(crate) fn note_ui_shader_change(&mut self, shader: ShaderId) {
-        let materials = self
-            .graphics
-            .materials
-            .iter()
-            .filter_map(|(id, material)| (material.shader == shader).then_some(MaterialId(id)))
-            .collect::<Vec<_>>();
-        for material in materials {
+        for material in self.shader_material_ids(shader) {
             self.note_ui_material_change(material);
         }
     }
 
+    #[cfg(feature = "ui")]
     fn note_ui_material_change(&mut self, id: MaterialId) {
-        #[cfg(feature = "ui")]
+        for owner in self.component_store().material_renderer_owners(id) {
+            self.note_presentation_event(
+                owner,
+                crate::presentation_revisions::PresentationKind::Render,
+                false,
+            );
+        }
+    }
+
+    #[cfg(feature = "ui")]
+    fn index_material_shader(&mut self, shader: ShaderId, material: MaterialId) {
+        self.graphics
+            .shader_materials
+            .entry(shader)
+            .or_default()
+            .insert(material_slot_order(material));
+    }
+
+    #[cfg(feature = "ui")]
+    fn unindex_material_shader(&mut self, shader: ShaderId, material: MaterialId) {
+        if let std::collections::btree_map::Entry::Occupied(mut entry) =
+            self.graphics.shader_materials.entry(shader)
         {
-            let owners = self
-                .component_store()
-                .iter(self.identity)
-                .filter_map(|(_, component)| {
-                    matches!(
-                        &component.desc,
-                        ComponentDesc::CanvasRenderer(renderer)
-                            if renderer.world_material == Some(id)
-                    )
-                    .then_some(component.object)
-                })
-                .collect::<Vec<_>>();
-            for owner in owners {
-                self.note_presentation_event(
-                    owner,
-                    crate::presentation_revisions::PresentationKind::Render,
-                    false,
-                );
+            entry.get_mut().remove(&material_slot_order(material));
+            if entry.get().is_empty() {
+                entry.remove();
             }
         }
-        #[cfg(not(feature = "ui"))]
-        let _ = id;
+    }
+
+    #[cfg(feature = "ui")]
+    fn shader_material_ids(&self, shader: ShaderId) -> Vec<MaterialId> {
+        self.graphics
+            .shader_materials
+            .get(&shader)
+            .into_iter()
+            .flat_map(|materials| {
+                materials
+                    .iter()
+                    .map(|bits| MaterialId(bits.rotate_right(u32::BITS)))
+            })
+            .collect()
+    }
+
+    #[cfg(all(test, feature = "ui"))]
+    fn material_renderer_owners(&self, material: MaterialId) -> Vec<crate::ObjectHandle> {
+        self.component_store().material_renderer_owners(material)
     }
 
     pub fn material(&self, id: MaterialId) -> Result<&WorldMaterial, WorldError> {
@@ -360,3 +445,6 @@ impl World {
         }
     }
 }
+#[cfg(all(test, feature = "ui"))]
+#[path = "material_index_tests.rs"]
+mod material_index_tests;

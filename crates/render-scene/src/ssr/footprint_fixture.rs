@@ -296,7 +296,7 @@ fn commit(context: &GpuContext, ssr: &Ssr, target: &wgpu::Texture) {
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     feature.commit(&mut prepare);
     prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn reduce(context: &GpuContext, ssr: &Ssr, size: [u32; 2]) {
@@ -325,7 +325,7 @@ fn reduce(context: &GpuContext, ssr: &Ssr, size: [u32; 2]) {
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn attachment(view: &wgpu::TextureView) -> wgpu::RenderPassColorAttachment<'_> {
@@ -354,7 +354,7 @@ fn render(
         pipeline,
         groups,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn fill(context: &GpuContext, target: &wgpu::Texture, expression: &str) {

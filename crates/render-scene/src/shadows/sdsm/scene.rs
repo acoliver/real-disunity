@@ -429,9 +429,7 @@ impl ShadowedScene {
             })
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
         prepared.submit()?;
-        let mut pending = pending.expect("encoded reduction");
-        pending.begin_mapping()?;
-        state.pending.push(pending);
+        state.pending.push(pending.expect("encoded reduction"));
         Ok(current)
     }
 }
@@ -577,6 +575,7 @@ where
 }
 
 fn drain_capture(context: &GpuContext) -> Result<(), ShadowError> {
+    context.submission().wait_submitted()?;
     context
         .device()
         .poll(wgpu::PollType::Wait {

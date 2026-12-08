@@ -167,7 +167,7 @@ impl StreamResidency {
                             || Rc::new(bindings.allocate(&self.device, frame.size())),
                             |old| old.planes,
                         );
-                        planes.write(self.authority.queue(), frame);
+                        planes.write(&self.authority, frame);
                         cell.insert(StreamSlot {
                             planes,
                             revision: frame.key().revision,
@@ -353,14 +353,14 @@ impl PlaneBindings {
 }
 
 impl StreamPlaneSet {
-    fn write(&self, queue: &gpu::Queue, frame: &UiStreamFrame) {
+    fn write(&self, writer: &SubmissionAuthority, frame: &UiStreamFrame) {
         for ((texture, size), bytes) in self
             .textures
             .iter()
             .zip(plane_sizes(frame.size()))
             .zip(frame.planes())
         {
-            queue.write_texture(
+            writer.write_texture(
                 texture.as_image_copy(),
                 bytes,
                 gpu::TexelCopyBufferLayout {

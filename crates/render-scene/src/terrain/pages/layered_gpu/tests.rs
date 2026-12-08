@@ -1,6 +1,6 @@
 use super::*;
 use crate::terrain::pages::{gpu_tests::read, layered::LayeredReference, residency_tests::context};
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::*;
 
 pub(super) fn fixture(
@@ -105,7 +105,7 @@ pub(super) fn execute(
     let device = context.device();
     let mut registry = ResourceRegistry::default();
     let (output, mut operations) = source
-        .operations(device, context.queue(), &mut registry, positions)
+        .operations(device, context.submission(), &mut registry, positions)
         .unwrap();
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -129,7 +129,12 @@ pub(super) fn execute(
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})
         .unwrap();
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     read(device, &buffer)
 }
 #[test]
@@ -179,7 +184,7 @@ fn layered_pages_publish_three_products_and_evict_atomically() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = crate::terrain::pages::residency_tests::settings().parts();
     parts.upload_bytes_per_frame = 1008;
     let settings = TerrainPageSettings::new(parts).unwrap();
@@ -214,7 +219,7 @@ fn layered_pages_publish_three_products_and_evict_atomically() {
     let serial = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(serial),
+            submission_index: Some(serial.index().unwrap()),
             timeout: Some(std::time::Duration::from_secs(30)),
         })
         .unwrap();
@@ -229,7 +234,7 @@ fn layered_admission_includes_height_inputs_and_upload_staging() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let (terrain, resources) = fixture(
         TerrainSplatFilter::Spiral14,
         TerrainColorizationChannels::Rgb,
@@ -288,7 +293,7 @@ fn layered_admission_includes_height_inputs_and_upload_staging() {
     let serial = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(serial),
+            submission_index: Some(serial.index().unwrap()),
             timeout: Some(std::time::Duration::from_secs(30)),
         })
         .unwrap();

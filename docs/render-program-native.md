@@ -125,7 +125,7 @@ let mut frame = authority.begin(&device)?;
 runtime.clear_target(&mut frame, target, [0.0; 4], 1.0)?;
 runtime.draw_material(&mut frame, target, &draw)?;
 let pending = runtime.read_target(&mut frame, target)?;
-let submission = frame.finish().submit()?;
+let submission = frame.finish().submit()?.index()?;
 let image = pending.resolve(submission)?;
 
 assert_eq!(image.pixel(2, 2), [64, 128, 191, 255]);

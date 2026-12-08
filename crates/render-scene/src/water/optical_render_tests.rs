@@ -37,7 +37,7 @@ fn renderer(
         &frame,
         0.25,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     wait(context.device());
     renderer
 }

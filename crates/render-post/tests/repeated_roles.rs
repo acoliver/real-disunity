@@ -191,7 +191,7 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
             .zip([[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]])
     {
         let pixels = readback
-            .read_encoded(&device, Some(submission.clone()))
+            .read_encoded(&device, Some(submission.clone().index().unwrap()))
             .unwrap();
         assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
     }

@@ -5,7 +5,7 @@ fn terrain_pages_gpu_outer_edge_keeps_exact_endpoint_at_maximum_depth() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.maximum_depth = 16;
     parts.interior = [4, 4];
@@ -41,7 +41,7 @@ fn terrain_pages_gpu_outer_edge_keeps_exact_endpoint_at_maximum_depth() {
         let submission = frame.finish().submit().unwrap();
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();

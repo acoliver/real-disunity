@@ -220,7 +220,7 @@ fn draw_mixed(
     encode_trace(context, &mut encoder, ssr, water, depth, opaque);
     encode_reductions(context, &mut encoder, ssr);
     let output = encode_resolve(context, &mut encoder, ssr, water, depth);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let banks = pyramid::bank_count(&ssr.settings);
     let strict_mips = read_mip_bank(context, ssr, 0);
     let relaxed_mips = (banks == 2).then(|| read_mip_bank(context, ssr, 1));
@@ -497,7 +497,7 @@ fn read_mip_layer(context: &GpuContext, ssr: &Ssr, index: usize, bank: u32) -> V
             depth_or_array_layers: 1,
         },
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read_layer(context, &copy, 0)
 }
 
@@ -521,7 +521,7 @@ fn read_layer(context: &GpuContext, texture: &wgpu::Texture, layer: u32) -> Vec<
         .unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 

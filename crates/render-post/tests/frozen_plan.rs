@@ -108,7 +108,7 @@ impl Rig {
             &mut features,
         );
         if result.is_ok() {
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
         }
         Outcome {
             result,

@@ -13,7 +13,7 @@ fn live_layered_and_cached_anisotropic_footprints_agree() {
     for level in [1, 2, 4, 8, 16] {
         let source = fixture(level);
         assert_eq!(source.anisotropy.level(), level);
-        let authority = SubmissionAuthority::new(context.queue().clone());
+        let authority = context.submission().clone();
         let mut parts = settings().parts();
         parts.interior = [32, 16];
         parts.border = 4;
@@ -43,7 +43,7 @@ fn live_layered_and_cached_anisotropic_footprints_agree() {
         context
             .device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();

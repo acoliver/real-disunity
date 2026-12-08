@@ -154,7 +154,7 @@ fn coverage(context: &GpuContext, enabled: Option<bool>, samples: u32) -> Vec<u8
         view_projection: glam::Mat4::IDENTITY,
         ..frame_from(pose())
     };
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let background = background(context, &pipelines, &frame);
     let color = attachment(device, TextureFormat::Rgba8Unorm, samples);
     let resolved = attachment(device, TextureFormat::Rgba8Unorm, 1);
@@ -199,7 +199,7 @@ fn finish(
         },
         output.size(),
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     map_pixels(device, &readback)
 }
 
@@ -303,7 +303,7 @@ fn metadata_prepass_and_shadow_keep_hard_cutoff_bytes() {
             &pipelines,
         )
         .unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         super::foliage::geometry_sources()
             .iter()
             .enumerate()
@@ -339,7 +339,7 @@ fn background(context: &GpuContext, pipelines: &ScenePipelines, frame: &FrameUni
     let scene = build(texture, &material(SceneAlphaMode::Opaque, true), quad(), 1);
     let gpu = upload_scene(context.device(), context.submission(), &scene, pipelines).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         FrameUniform {
             view_projection: glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 0.5)),
             ..*frame

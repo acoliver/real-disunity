@@ -290,7 +290,12 @@ pub(super) fn raw_depth(context: &GpuContext, depth: &wgpu::Texture) -> Vec<u8> 
         },
         depth.size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &buffer)
         .chunks_exact(row as usize)
         .flat_map(|bytes| bytes[..SIZE[0] as usize * 4].iter().copied())

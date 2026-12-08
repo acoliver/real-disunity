@@ -58,7 +58,7 @@ fn visibility_source() -> String {
 fn constant_projection(context: &GpuContext, fixture: &ShadowedScene, q: [f64; 2]) {
     super::selection::upload_probe(context, fixture, true, 1, 0.0);
     let translation = [q[0] / 128.0 - 1.0, 1.0 - q[1] / 128.0, 0.5, 1.0];
-    context.queue().write_buffer(
+    context.submission().write_buffer(
         &fixture.map.uniform,
         48,
         &translation
@@ -70,7 +70,7 @@ fn constant_projection(context: &GpuContext, fixture: &ShadowedScene, q: [f64; 2
     // One coverage-selected map with no bias or plane gradient, 80% strength.
     for (offset, value) in [(268, 0.2f32), (280, 0.0f32)] {
         context
-            .queue()
+            .submission()
             .write_buffer(&fixture.map.uniform, offset, &value.to_le_bytes());
     }
 }

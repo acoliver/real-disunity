@@ -21,7 +21,7 @@ impl Fixture {
         mut sample: impl FnMut(PageKey, [f64; 2]) -> Vec<super::super::composition::LayerSample>,
     ) -> Self {
         let device = context.device();
-        let authority = SubmissionAuthority::new(context.queue().clone());
+        let authority = context.submission().clone();
         let mut parts = settings().parts();
         parts.interior = [32, 16];
         parts.border = 4;
@@ -44,7 +44,7 @@ impl Fixture {
             let submission = frame.finish().submit().unwrap();
             device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
+                    submission_index: Some(submission.index().unwrap()),
                     timeout: None,
                 })
                 .unwrap();
@@ -63,7 +63,7 @@ impl Fixture {
         points: &[[f32; 4]],
         mode: Mode,
     ) -> Vec<u8> {
-        let authority = SubmissionAuthority::new(context.queue().clone());
+        let authority = context.submission().clone();
         sample_with(
             context.device(),
             &authority,

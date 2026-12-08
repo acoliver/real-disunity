@@ -177,6 +177,7 @@ fn unique_position(listed: &[PassId], id: PassId) -> usize {
 /// Checks one timing record, preserving the offscreen names and prefix contract. Geometry
 /// entries must appear exactly once, in the supplied order, after every admitted operation.
 pub(super) fn check_timing(fixture: &Fixture, ids: &[RasterId], geometry: &[PassEntry]) {
+    fixture.context.submission().wait_submitted().unwrap();
     fixture
         .context
         .device()
@@ -250,7 +251,7 @@ fn public_stock_composition_forwards_admitted_offscreen_work() {
         before,
         "recording must not submit"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,

@@ -56,6 +56,8 @@ fn small_upload(device: &wgpu::Device, queue: &wgpu::Queue, limit: u64) {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(
         read(device, queue, &target),
@@ -98,6 +100,8 @@ fn growing_uploads(device: &wgpu::Device, queue: &wgpu::Queue, limit: u64) {
                 })
                 .unwrap()
                 .submit()
+                .unwrap()
+                .index()
                 .unwrap();
             targets
         })

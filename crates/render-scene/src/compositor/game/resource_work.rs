@@ -320,7 +320,7 @@ impl GameResources {
         };
         let submitted = matches!(
             &read.state,
-            ReadState::Recorded { frame, .. } if frame.status() == TransactionStatus::Submitted
+            ReadState::Recorded { frame, .. } if frame.on_queue()
         );
         if submitted
             && let ReadState::Recorded { pending, .. } =

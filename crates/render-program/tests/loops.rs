@@ -507,7 +507,7 @@ fn run(stage: &StageProgram, inputs: Option<&[u32]>, count: usize) -> Vec<u32> {
     let pending = runtime.read_buffer(&mut frame, output).unwrap();
     let index = frame.finish().submit().unwrap();
     pending
-        .resolve(index)
+        .resolve(index.index().unwrap())
         .unwrap()
         .chunks_exact(4)
         .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))

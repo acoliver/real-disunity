@@ -57,12 +57,18 @@ pub(crate) fn frames(
         if pending.len() >= in_flight {
             device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: pending.pop_front(),
+                    submission_index: pending
+                        .pop_front()
+                        .map(|submitted| submitted.index().unwrap()),
                     timeout: Some(std::time::Duration::from_secs(30)),
                 })
                 .unwrap();
         }
         created.push(authority.upload_staging().chunks_created);
+    }
+    // Callers read `destination` with a submission of their own, after every frame's.
+    if let Some(last) = pending.back() {
+        last.index().unwrap();
     }
     created
 }
@@ -159,6 +165,8 @@ fn an_upload_larger_than_a_chunk_lands_whole_and_is_reused() {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         assert_eq!(read(&device, &queue, &target), bytes);
     }
@@ -180,6 +188,8 @@ fn an_empty_upload_stages_nothing() {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(authority.upload_staging().uploads, 0);
 }

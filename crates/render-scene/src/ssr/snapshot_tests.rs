@@ -60,7 +60,7 @@ fn snapshot(
         &snapshots.depth_pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn commit_camera(context: &GpuContext, ssr: &Ssr, target: &wgpu::Texture) {
@@ -76,7 +76,7 @@ fn commit_camera(context: &GpuContext, ssr: &Ssr, target: &wgpu::Texture) {
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     feature.commit(&mut prepare);
     prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn depths(context: &GpuContext, config: FrameConfig, metres: &str) -> wgpu::Texture {

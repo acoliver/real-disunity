@@ -154,7 +154,7 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
                 &snapshots.depth_pipeline,
                 &group,
             );
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             let result = super::regressions::resolve(
                 &context,
                 &ssr,

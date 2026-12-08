@@ -141,7 +141,7 @@ fn checked_mips_layers_and_versions_reach_all_snapshot_producers() {
                 },
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(probe.0, 1);
         assert_checked_snapshot(&context, &mut renderer, &frame);
     }
@@ -223,7 +223,7 @@ fn independent_readers_omit_unused_attachments_and_producers() {
                     },
                 )
                 .unwrap();
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             assert_eq!(probe.0, 1);
             assert_only_producer(
                 &context,
@@ -304,7 +304,7 @@ fn malformed_water_plans_return_errors_before_preparation_or_uploads() {
         &frame,
         0.5,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     draw_water_slot(&context, &renderer, 0);
     let before = read(&context, renderer.targets().texture());
     let cases = invalid_plans(&color, &depth);
@@ -334,7 +334,7 @@ fn malformed_water_plans_return_errors_before_preparation_or_uploads() {
         );
         assert_eq!(result, Err(expected));
         assert_eq!(probe.0, 0);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(read(&context, renderer.targets().texture()), before);
         assert!(renderer.opaque_snapshot().is_none());
         assert!(renderer.post_water_depth().is_none());

@@ -60,6 +60,14 @@ impl<'a> Layers<'a> {
             .collect()
     }
 
+    /// The first value for `name`, in the same order as `values`.
+    #[cfg(feature = "unity")]
+    pub(crate) fn value(&self, name: &str) -> Option<&'a crate::properties::PropertyValue> {
+        self.highest_first
+            .iter()
+            .find_map(|layer| layer.values.get(name))
+    }
+
     /// Why the texture [`texture`](Self::texture) gives for `name` is a stand-in. `None` for a real
     /// texture and for a name no layer sets a texture for.
     ///

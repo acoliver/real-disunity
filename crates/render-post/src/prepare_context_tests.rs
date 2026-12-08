@@ -35,7 +35,7 @@ fn a_region_copy_reads_bytes_uploaded_earlier_in_the_same_context() {
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let mut expected = vec![0xEE; 32];
     expected[20..32].copy_from_slice(&pattern[8..20]);
     expected[..4].copy_from_slice(&pattern[..4]);
@@ -129,7 +129,7 @@ fn a_dispatch_reads_earlier_uploads_and_later_copies_read_its_output() {
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let expected: Vec<u8> = words
         .iter()
         .flat_map(|word| (word * 2).to_le_bytes())
@@ -274,7 +274,7 @@ fn a_prepared_operation_records_after_the_uploads_staged_before_it() {
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(bytes(&device, &queue, &destination), pattern);
 }
 
@@ -308,7 +308,7 @@ fn a_refused_retention_and_a_context_outside_preparation_stage_nothing() {
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(bytes(&device, &queue, &destination), vec![1; 16]);
 }
 

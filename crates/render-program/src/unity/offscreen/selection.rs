@@ -1,0 +1,224 @@
+//! Retained selections contain only CPU descriptions and resource names/handles. Applying one
+//! still imports resources, checks their current state and builds new tracker views.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
+use crate::properties::{PropertyValue, same_reading};
+use crate::resources::{BufferHandle, TextureHandle};
+use crate::unity::shader::PassSelector;
+use crate::unity::state::RenderState;
+
+use super::frame::{Attachment, OffscreenFrame, Record};
+use super::packed_blocks::PackedBlocks;
+use super::plan::{DrawSpec, ProgramEntry, Services};
+use super::storage_buffers::StorageInput;
+use super::texture_binding::ChosenTexture;
+use super::textures::TextureTable;
+use super::vertices::VertexStream;
+
+/// Source textures get a new handle on replacement. Render textures may also publish a new
+/// generation without reallocating. Attachment handles cover storage and descriptor changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct TextureRevision {
+    color: Option<TextureHandle>,
+    depth: Option<TextureHandle>,
+    generation: Option<u64>,
+}
+
+impl TextureRevision {
+    pub(super) fn read(textures: &TextureTable, id: TextureId) -> Option<Self> {
+        let info = textures.get(id).ok()?;
+        Some(Self {
+            color: info.color,
+            depth: info.depth,
+            generation: info.spec.as_ref().map(|spec| spec.generation),
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DrawSource {
+    Renderer(MaterialId, RendererId, usize, MeshId),
+    Blit(MaterialId, MeshId),
+    Generated(MaterialId, wgpu::PrimitiveTopology, u32, u32),
+}
+
+impl DrawSource {
+    pub(super) fn mesh(self) -> Option<MeshId> {
+        match self {
+            Self::Renderer(_, _, _, mesh) | Self::Blit(_, mesh) => Some(mesh),
+            Self::Generated(..) => None,
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum RecordKind {
+    Camera(CameraId, Option<(u32, wgpu::FrontFace)>),
+    List(wgpu::FrontFace),
+    Generated(wgpu::FrontFace),
+    Blit,
+    Other,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct RecordKey {
+    kind: RecordKind,
+    /// Color order, then depth. Keep the depth separate from the color list.
+    colors: Vec<(Attachment, Option<TextureRevision>)>,
+    depth: Option<(Attachment, Option<TextureRevision>)>,
+    source: Option<(TextureId, Option<TextureRevision>)>,
+}
+
+impl RecordKey {
+    pub(super) fn read(textures: &TextureTable, frame: &OffscreenFrame, record: &Record) -> Self {
+        let mut key = Self {
+            kind: RecordKind::Other,
+            colors: Vec::new(),
+            depth: None,
+            source: None,
+        };
+        let revision = |a: Attachment| (a, TextureRevision::read(textures, a.texture));
+        let whole = |texture| revision(Attachment { texture, mip: 0 });
+        match record {
+            Record::CameraRender { camera, target } => {
+                let desc = frame
+                    .cameras
+                    .get(camera)
+                    .map(|c| (c.culling_mask, c.front_face));
+                key.kind = RecordKind::Camera(*camera, desc);
+                key.colors.push(whole(*target));
+            }
+            Record::Blit { source, target, .. } => {
+                key.kind = RecordKind::Blit;
+                key.colors.push(whole(*target));
+                key.source = Some((*source, TextureRevision::read(textures, *source)));
+            }
+            Record::Draws(list) => {
+                key.kind = RecordKind::List(list.front_face);
+                key.colors
+                    .extend(list.target.colors.iter().copied().map(revision));
+                key.depth = list.target.depth.map(revision);
+            }
+            Record::Procedural(draw) => {
+                key.kind = RecordKind::Generated(draw.front_face);
+                key.colors
+                    .extend(draw.target.colors.iter().copied().map(revision));
+                key.depth = draw.target.depth.map(revision);
+            }
+            _ => {}
+        }
+        key
+    }
+}
+
+#[derive(Default)]
+pub(super) struct RetainedPlanning {
+    records: Vec<RetainedRecord>,
+    record: usize,
+    draw: usize,
+}
+
+#[derive(Default)]
+struct RetainedRecord {
+    key: Option<RecordKey>,
+    draws: Vec<RetainedDraw>,
+}
+
+#[derive(Default)]
+pub(super) struct RetainedDraw {
+    pub(super) selection: Option<Selection>,
+    pub(super) blocks: PackedBlocks,
+}
+
+impl RetainedPlanning {
+    pub(super) fn begin_record(&mut self, index: usize, key: RecordKey) {
+        if self.records.len() <= index {
+            self.records.resize_with(index + 1, RetainedRecord::default);
+        }
+        self.record = index;
+        self.draw = 0;
+        let record = &mut self.records[index];
+        if record.key.as_ref() != Some(&key) {
+            for draw in &mut record.draws {
+                draw.selection = None;
+            }
+            record.key = Some(key);
+        }
+    }
+
+    pub(super) fn take_draw(&mut self) -> RetainedDraw {
+        let draws = &mut self.records[self.record].draws;
+        if self.draw == draws.len() {
+            draws.push(RetainedDraw::default());
+        }
+        std::mem::take(&mut draws[self.draw])
+    }
+
+    pub(super) fn finish_draw(&mut self, draw: RetainedDraw) {
+        self.records[self.record].draws[self.draw] = draw;
+        self.draw += 1;
+    }
+
+    pub(super) fn finish_record(&mut self) {
+        self.records[self.record].draws.truncate(self.draw);
+    }
+
+    pub(super) fn finish_frame(&mut self, records: usize) {
+        self.records.truncate(records);
+    }
+}
+
+pub(super) struct Selection {
+    pub(super) entry: Arc<ProgramEntry>,
+    pub(super) state: RenderState,
+    pub(super) unset: BTreeSet<String>,
+    pub(super) textures: Vec<ChosenTexture>,
+    pub(super) storage: Vec<StorageInput>,
+    pub(super) streams: Option<Vec<VertexStream>>,
+    pub(super) key: SelectionKey,
+}
+
+pub(super) struct SelectionKey {
+    pub(super) program: (ShaderId, usize, u32),
+    pub(super) constant_fragment: bool,
+    pub(super) source: DrawSource,
+    pub(super) mesh: Option<BufferHandle>,
+    pub(super) selector: PassSelector,
+    pub(super) keywords: Vec<String>,
+    pub(super) state_reads: Vec<(String, Option<PropertyValue>)>,
+}
+
+impl Selection {
+    pub(super) fn matches(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
+        let key = &self.key;
+        key.program.0 == spec.shader
+            && key.constant_fragment == svc.constant_fragment
+            && key.source == spec.source
+            && key.mesh == mesh_revision(svc, spec.source)
+            && key.selector == spec.selector
+            && key.keywords.iter().map(String::as_str).eq(spec.keywords.iter().copied())
+            // `add_shader` removes the program entry; an old entry can never validate again.
+            && svc.programs.get(&key.program).is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
+            && key.state_reads.iter().all(|(name, value)| same_reading(spec.layers.value(name), value.as_ref()))
+            && self.resources_match(svc, spec)
+    }
+
+    fn resources_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
+        let slots = self.entry.program.layout().slots();
+        self.textures
+            .iter()
+            .all(|texture| texture.matches(svc, spec, &slots[texture.slot]))
+            && self
+                .storage
+                .iter()
+                .all(|buffer| buffer.matches(spec, svc.defaults))
+    }
+}
+
+pub(super) fn mesh_revision(svc: &Services<'_>, source: DrawSource) -> Option<BufferHandle> {
+    let mesh = svc.meshes.get(source.mesh()?).ok()?;
+    Some(mesh.buffer)
+}

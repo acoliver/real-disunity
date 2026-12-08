@@ -133,7 +133,7 @@ fn render_edge(context: &GpuContext, frame: &FrameRenderer) -> Vec<f32> {
         pass.set_pipeline(&pipeline);
         pass.draw(0..6, 0..1);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let bytes = Readback::new(device, FrameConfig::new([SIZE, SIZE], HDR, 1), 1_000_000)
         .unwrap()
         .read(device, context.submission(), targets.texture())

@@ -123,7 +123,7 @@ fn final_depth_partial_bins_are_conservative_at_every_level() {
     let mut encoder = context.submission().begin(context.device()).unwrap();
     ssr.final_depth
         .encode_for_test(context.device(), &mut encoder, &input);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     for texture in ssr.final_depth.textures() {
         let bytes = read(&context, texture);
         let actual: Vec<_> = bytes

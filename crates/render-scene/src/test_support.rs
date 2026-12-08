@@ -275,12 +275,12 @@ mod gpu_tests {
     #[test]
     fn upload_only_session_finishes_fixture_writes_before_next_session() {
         struct UploadOnDrop<'a> {
-            queue: &'a wgpu::Queue,
+            authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
             buffer: &'a wgpu::Buffer,
         }
         impl Drop for UploadOnDrop<'_> {
             fn drop(&mut self) {
-                self.queue.write_buffer(self.buffer, 0, &[1, 2, 3, 4]);
+                self.authority.write_buffer(self.buffer, 0, &[1, 2, 3, 4]);
             }
         }
 
@@ -299,7 +299,7 @@ mod gpu_tests {
                 mapped_at_creation: false,
             });
             let _fixture = UploadOnDrop {
-                queue: context.queue(),
+                authority: context.submission(),
                 buffer: &buffer,
             };
         }
@@ -309,7 +309,7 @@ mod gpu_tests {
         assert_eq!(context.device(), &device);
         // map_async also flushes uploads, so readback alone would mask a missing teardown submit.
         let completed = COMPLETED_UPLOAD_QUEUES.with(|completed| completed.borrow_mut().take());
-        assert_eq!(completed.unwrap(), [context.queue().clone()]);
+        assert_eq!(completed.unwrap().len(), 1);
         let (sender, receiver) = std::sync::mpsc::channel();
         buffer
             .slice(..)

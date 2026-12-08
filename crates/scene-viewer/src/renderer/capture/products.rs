@@ -194,7 +194,7 @@ impl Products {
     }
     pub(in crate::renderer) fn new(
         device: &wgpu::Device,
-        output: &wgpu::Texture,
+        output: crate::renderer::execution::OutputShape,
         scene: &wgpu::Texture,
         outputs: &[CaptureOutput],
         spare: Option<Capture>,
@@ -202,7 +202,7 @@ impl Products {
         let display = if outputs.contains(&CaptureOutput::Srgb8) {
             Some(match spare {
                 Some(image) if image.matches(output) => image,
-                _ => Capture::for_texture(device, output)?,
+                _ => Capture::for_output(device, output)?,
             })
         } else {
             None

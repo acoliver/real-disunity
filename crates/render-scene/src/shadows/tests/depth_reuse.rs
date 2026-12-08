@@ -276,7 +276,7 @@ fn capture(
     readback.encode(&mut encoder, color.texture()).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 

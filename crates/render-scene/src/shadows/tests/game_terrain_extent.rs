@@ -53,7 +53,8 @@ fn render_prefix_then_suffix(
             renderer.encode_fitted(context, &view(), attachments, encoder, input)
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-    prepared.submit()?;
+    prepared.submit()?.index()?;
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

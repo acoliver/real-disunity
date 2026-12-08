@@ -102,7 +102,7 @@ fn probe(context: &crate::device::GpuContext, source: &str, rough: bool) -> Vec<
         });
     let ao = super::passes::texture(context.device(), [2, 2], wgpu::TextureFormat::Rg32Float);
     let values = [0.125_f32, 2.0, 0.25, 2.0, 0.75, 4.0, 0.875, 4.0];
-    context.queue().write_texture(
+    context.submission().write_texture(
         ao.as_image_copy(),
         &values
             .into_iter()
@@ -163,7 +163,7 @@ fn draw_probe(
         pass.set_bind_group(3, groups.1, &[]);
         pass.draw(0..3, 0..1);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]

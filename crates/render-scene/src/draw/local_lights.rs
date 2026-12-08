@@ -1,4 +1,5 @@
 use std::{cell::RefCell, rc::Rc};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use glam::Vec3;
 use worldrunner_render_plan::{
@@ -61,9 +62,14 @@ impl PackedLights {
             .is_none_or(|bytes| !Rc::ptr_eq(bytes, &self.bytes))
     }
 
-    pub(super) fn write(&self, queue: &wgpu::Queue, slot: usize, buffer: &wgpu::Buffer) {
+    pub(super) fn write(
+        &self,
+        authority: &SubmissionAuthority,
+        slot: usize,
+        buffer: &wgpu::Buffer,
+    ) {
         if self.pending(slot) {
-            queue.write_buffer(buffer, 0, &self.bytes);
+            authority.write_buffer(buffer, 0, &self.bytes);
             self.uploaded[slot].borrow_mut().bytes = Some(self.bytes.clone());
         }
     }

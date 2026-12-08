@@ -4,6 +4,7 @@
 //! for a 3D texture).
 use super::resources::GameResourceError;
 use std::hash::{Hash, Hasher};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::texture::{
     MipLevel, TextureKind, TextureLayer, TextureUpload, UploadError, level_layout, packed_mips,
 };
@@ -261,7 +262,7 @@ pub(super) fn unsampleable(
 /// scene textures' upload plan (a volume's for a 3D texture).
 pub(super) fn upload(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    authority: &SubmissionAuthority,
     declaration: &GameTextureDeclaration<'_>,
     texels: &[u8],
 ) -> Result<wgpu::Texture, GameResourceError> {
@@ -277,7 +278,7 @@ pub(super) fn upload(
             texels,
         )
         .and_then(|levels| VolumeUpload::new(declaration.format, &levels))
-        .and_then(|plan| plan.upload(device, queue, label, wgpu::TextureUsages::empty()))
+        .and_then(|plan| plan.upload(device, authority, label, wgpu::TextureUsages::empty()))
         .map_err(upload_error);
     }
     let levels = declaration.packed_levels()?;
@@ -314,7 +315,7 @@ pub(super) fn upload(
         _ => TextureKind::D2,
     };
     TextureUpload::new(&layers, 0, kind)
-        .and_then(|plan| plan.upload(device, queue, label, copy_usage(declaration.format)))
+        .and_then(|plan| plan.upload(device, authority, label, copy_usage(declaration.format)))
         .map_err(upload_error)
 }
 

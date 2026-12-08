@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use wgpu::util::DeviceExt;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
@@ -102,8 +101,9 @@ fn depth_texture(gpu: &Gpu) -> wgpu::Texture {
     let bytes: Vec<u8> = (0..SIZE)
         .flat_map(|_| CODES.iter().flat_map(|code| code.to_le_bytes()))
         .collect();
-    gpu.device.create_texture_with_data(
-        gpu.authority.queue(),
+    worldrunner_render_gpu::test_support::create_texture_with_data(
+        &gpu.device,
+        &gpu.authority,
         &wgpu::TextureDescriptor {
             label: Some("shadow"),
             size: wgpu::Extent3d {

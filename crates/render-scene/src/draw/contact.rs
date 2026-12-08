@@ -1,4 +1,4 @@
-use wgpu::{Buffer, BufferUsages, Device, Queue};
+use wgpu::{Buffer, BufferUsages, Device};
 use worldrunner_render_plan::{RenderScene, SceneTerrain, TerrainLodPolicy};
 
 use super::DrawError;
@@ -22,15 +22,10 @@ pub(super) fn prepare(scene: &RenderScene) -> Result<Vec<u8>, DrawError> {
     Ok(bytes)
 }
 
-pub(super) fn height_buffer(
-    device: &Device,
-    queue: &Queue,
-    bytes: &[u8],
-) -> Result<Buffer, DrawError> {
+pub(super) fn height_buffer(device: &Device, bytes: &[u8]) -> Result<Buffer, DrawError> {
     validate_size(bytes.len() as u64, &device.limits())?;
     Ok(worldrunner_render_gpu::resource::upload_buffer(
         device,
-        queue,
         "contact heights",
         BufferUsages::STORAGE,
         bytes,

@@ -117,11 +117,23 @@ pub(super) fn upsert<T>(
     Ok(())
 }
 
-fn find<T: Clone>(list: &[(String, T)], name: &str) -> Option<T> {
+fn find_ref<'a, T>(list: &'a [(String, T)], name: &str) -> Option<&'a T> {
     let index = list
         .binary_search_by(|(held, _)| held.as_str().cmp(name))
         .ok()?;
-    Some(list[index].1.clone())
+    Some(&list[index].1)
+}
+
+fn find<T: Clone>(list: &[(String, T)], name: &str) -> Option<T> {
+    find_ref(list, name).cloned()
+}
+
+fn same_floats(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+fn same_array<const N: usize>(a: &[[f32; N]], b: &[[f32; N]]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_floats(a, b))
 }
 
 /// The union of two lists sorted by name; where both hold a name, `over` wins. The result is not
@@ -211,6 +223,35 @@ impl PropertyValue {
 }
 
 impl ShaderProperties {
+    // Shader inputs can distinguish signed zero. Compare only the value being written.
+    pub(super) fn holds_value(&self, value: &PropertyValue) -> bool {
+        match value {
+            PropertyValue::Float(name, value) => self
+                .float(name)
+                .is_some_and(|held| held.to_bits() == value.to_bits()),
+            PropertyValue::Int(name, value) => self.int(name) == Some(*value),
+            PropertyValue::Vector(name, value) => {
+                find_ref(&self.vectors, name).is_some_and(|held| same_floats(held, value))
+            }
+            PropertyValue::Matrix(name, value) => {
+                find_ref(&self.matrices, name).is_some_and(|held| same_floats(held, value))
+            }
+            PropertyValue::Texture(name, value) => {
+                find_ref(&self.textures, name).is_some_and(|held| {
+                    held.texture == value.texture
+                        && same_floats(&held.scale, &value.scale)
+                        && same_floats(&held.offset, &value.offset)
+                })
+            }
+            PropertyValue::VectorArray(name, value) => {
+                find_ref(&self.vector_arrays, name).is_some_and(|held| same_array(held, value))
+            }
+            PropertyValue::MatrixArray(name, value) => {
+                find_ref(&self.matrix_arrays, name).is_some_and(|held| same_array(held, value))
+            }
+        }
+    }
+
     /// Stores a value, replacing the one of the same kind and name.
     pub fn set(&mut self, value: PropertyValue) -> Result<(), GraphicsError> {
         value.validate()?;

@@ -86,7 +86,7 @@ fn new_renderer(
         exposure_reset: std::rc::Rc::default(),
         temporal: std::rc::Rc::default(),
         ssao: metadata
-            .map(|prepass| prepass.metadata(device, context.queue(), settings.frame.size))
+            .map(|prepass| prepass.metadata(device, context.submission(), settings.frame.size))
             .transpose()?,
         ssr: None,
         ssao_requested: settings.ssao,
@@ -166,7 +166,7 @@ fn restore_timing(
         renderer.chain.restore_timing(timing);
     } else {
         renderer
-            .configure_timing(context.device(), context.queue(), mode)
+            .configure_timing(context.device(), context.submission(), mode)
             .map_err(|error| PostError::Allocation(error.to_string()))?;
     }
     Ok(())

@@ -200,7 +200,7 @@ pub(super) fn depth_layers(context: &GpuContext, renderer: &ShadowedScene) -> Ve
                 .unwrap()
         })
         .collect();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     copies
         .iter()
         .map(|copy| {
@@ -210,6 +210,7 @@ pub(super) fn depth_layers(context: &GpuContext, renderer: &ShadowedScene) -> Ve
                 .map_async(wgpu::MapMode::Read, move |result| {
                     let _ = send.send(result);
                 });
+            context.submission().wait_submitted().unwrap();
             context
                 .device()
                 .poll(wgpu::PollType::Wait {

@@ -191,9 +191,7 @@ impl crate::compositor::FrameRenderer {
         if self.game.features > 0 {
             self.game_textures
                 .publish(|| FrameSceneTextures::new(gpu.lent_textures(), self.water_normals()));
-            self.game
-                .meshes
-                .publish(|| super::FrameSceneMeshes::new(gpu.lent_meshes()));
+            self.game.meshes.publish(|| gpu.game_meshes());
             if let Some(engine) = &self.game.engine {
                 engine.publish_scene(super::SceneSources {
                     textures: gpu.lent_textures(),

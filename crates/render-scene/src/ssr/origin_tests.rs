@@ -18,7 +18,7 @@ fn clear_color(context: &GpuContext, texture: &wgpu::Texture, color: wgpu::Color
         occlusion_query_set: None,
         multiview_mask: None,
     }));
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 fn sample_depth(context: &GpuContext, config: FrameConfig) -> wgpu::Texture {
     let texture = context.device().create_texture(&wgpu::TextureDescriptor {
@@ -51,7 +51,7 @@ fn sample_depth(context: &GpuContext, config: FrameConfig) -> wgpu::Texture {
         occlusion_query_set: None,
         multiview_mask: None,
     }));
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     texture
 }
 fn probe_source(samples: u32, incident: bool) -> String {
@@ -133,7 +133,7 @@ fn probe(
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &ssr.reflections[0])
 }
 #[test]

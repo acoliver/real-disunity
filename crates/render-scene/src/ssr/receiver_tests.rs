@@ -42,7 +42,7 @@ fn gpu_scalable_gather_application_ao_uses_receiver_and_consumed_metre_depths() 
     let ssr = gather_ssr(&context);
     assert_eq!(ssr.application_ao.format(), wgpu::TextureFormat::Rg32Float);
     let values = [0.125_f32, 2.0, 0.25, 2.0, 0.75, 4.0, 0.875, 4.0];
-    context.queue().write_texture(
+    context.submission().write_texture(
         ssr.application_ao.as_image_copy(),
         &values
             .into_iter()
@@ -84,7 +84,7 @@ fn gpu_scalable_gather_application_ao_uses_receiver_and_consumed_metre_depths() 
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     feature.commit(&mut prepare);
     prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let inputs = super::numerical::resolve_inputs(&ssr, &ssr.hierarchy[0]);
     let group = gpu::group(context.device(), &ssr.resolve, Some(&ssr.uniform), &inputs);
     super::application_policy_tests::draw_policy(&context, &ssr.resolve, &group, &target);

@@ -66,6 +66,21 @@ fn json_item_budget_counts_values_and_entries_even_in_ignored_objects() {
 }
 
 #[test]
+fn small_objects_exceed_shared_json_byte_budget_before_item_ceiling() {
+    // Each entry charges four items: the array slot, object, member and value.
+    let mut json = String::from(r#"{"asset":{"version":"2.0"},"extras":["#);
+    json.push_str(&r#"{"x":0},"#.repeat(319_999));
+    json.push_str(r#"{"x":0}]}"#);
+    assert!(matches!(
+        json_scan::scan(json.as_bytes(), GltfLimits::default()),
+        Err(GltfError::Limit {
+            resource: "JSON encoded, object and typed record bytes",
+            limit
+        }) if limit == 232 * 1024 * 1024
+    ));
+}
+
+#[test]
 fn budget_rejects_reservations_over_the_limit_even_with_spare_capacity() {
     let budget = limits::Budget::new("test items", 2);
     let mut values = Vec::with_capacity(4);

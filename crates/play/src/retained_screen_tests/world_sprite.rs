@@ -61,8 +61,9 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
         rgba([0, 255, 255]),
         guard,
         guard,
-        rgba([255, 0, 255]),
-        rgba(WHITE),
+        // RGBA32 alpha 192 passes the cutout and combines with the 0.5 tint to make 96/255.
+        [255, 0, 255, 192],
+        [255, 255, 255, 192],
         guard,
         guard,
     ];
@@ -117,8 +118,8 @@ fn retained_world_sprite_draws_in_the_camera_stack() {
     let default_pixels = [&raw, composed].map(|image| [image.rgb(54, 44), image.rgb(42, 44)]);
     assert_eq!(
         (default_draws, default_pixels),
-        (1, [[[0, 187, 187], [0, 0, 187]]; 2]),
-        "default pass count and raw/composited pixels: white and magenta texels times half-alpha green over blue; {:?}",
+        (1, [[[0, 165, 207], [0, 0, 207]]; 2]),
+        "default pass count and raw/composited pixels: RGBA32 alpha 192 times half-alpha green over blue; {:?}",
         report.failures
     );
     assert_eq!(report.list_draws, 3, "one opaque draw and two sprite draws");

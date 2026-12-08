@@ -287,7 +287,7 @@ fn validate_dynamic_limits(
 ) -> Result<(), ContractError> {
     if let TypedWork::Draws { draws, .. } = &operation.work {
         for draw in draws {
-            let groups: Vec<_> = draw.bindings.iter().collect();
+            let groups: Vec<_> = draw.bindings().iter().collect();
             super::layout_limits::validate(device, &groups)?;
         }
         return Ok(());

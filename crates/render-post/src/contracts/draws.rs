@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::{CheckedBindings, ContractError, RasterPass, ResourceRegistry};
 #[cfg(feature = "test-support")]
@@ -7,17 +8,22 @@ mod atlas_attestation;
 /// Immutable draw packet. Providers return packets, never encoder callbacks.
 #[derive(Clone, Debug)]
 pub struct CheckedDraw {
+    data: Arc<DrawData>,
+    stencil_reference: Option<u32>,
+    scissor: Option<[u32; 4]>,
+    viewport: Option<[f32; 4]>,
+}
+
+#[derive(Clone, Debug)]
+struct DrawData {
     pipeline: wgpu::RenderPipeline,
-    pub(super) bindings: Vec<CheckedBindings>,
+    bindings: Vec<CheckedBindings>,
     targets: Vec<Option<wgpu::ColorTargetState>>,
     depth: Option<wgpu::DepthStencilState>,
     samples: u32,
     geometry: super::DrawGeometry,
     vertex_abi: Vec<super::geometry::VertexAbi>,
     primitive: wgpu::PrimitiveState,
-    stencil_reference: Option<u32>,
-    scissor: Option<[u32; 4]>,
-    viewport: Option<[f32; 4]>,
     #[cfg(feature = "test-support")]
     sample_mask: u64,
     #[cfg(feature = "test-support")]
@@ -73,7 +79,7 @@ impl CheckedDraw {
             layout: Some(&layout),
             ..descriptor.clone()
         };
-        Ok(Self {
+        let data = DrawData {
             pipeline: device.create_render_pipeline(&descriptor),
             bindings,
             targets: descriptor
@@ -85,29 +91,38 @@ impl CheckedDraw {
             geometry,
             vertex_abi,
             primitive: descriptor.primitive,
-            stencil_reference: None,
-            scissor: None,
-            viewport: None,
             #[cfg(feature = "test-support")]
             sample_mask: descriptor.multisample.mask,
             #[cfg(feature = "test-support")]
             alpha_to_coverage_enabled: descriptor.multisample.alpha_to_coverage_enabled,
+        };
+        Ok(Self {
+            data: Arc::new(data),
+            stencil_reference: None,
+            scissor: None,
+            viewport: None,
         })
+    }
+
+    pub(super) fn bindings(&self) -> &[CheckedBindings] {
+        &self.data.bindings
     }
 
     /// Actual color target write masks retained from the checked pipeline descriptor.
     pub fn color_write_masks(&self) -> impl Iterator<Item = Option<wgpu::ColorWrites>> + '_ {
-        self.targets
+        self.data
+            .targets
             .iter()
             .map(|target| target.as_ref().map(|target| target.write_mask))
     }
 
     /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
     pub fn has_indexed_color_write(&self, slot: usize) -> bool {
-        self.geometry.index.is_some()
-            && self.geometry.elements.start < self.geometry.elements.end
-            && self.geometry.instances.start < self.geometry.instances.end
+        self.data.geometry.index.is_some()
+            && self.data.geometry.elements.start < self.data.geometry.elements.end
+            && self.data.geometry.instances.start < self.data.geometry.instances.end
             && self
+                .data
                 .targets
                 .get(slot)
                 .and_then(Option::as_ref)
@@ -121,36 +136,36 @@ impl CheckedDraw {
     #[cfg(feature = "test-support")]
     pub fn checked_atlas_attestation(&self) -> Option<(Range<u32>, Range<u32>)> {
         let facts = atlas_attestation::DescriptorFacts {
-            targets: &self.targets,
-            has_depth_stencil: self.depth.is_some(),
-            primitive: self.primitive,
+            targets: &self.data.targets,
+            has_depth_stencil: self.data.depth.is_some(),
+            primitive: self.data.primitive,
             multisample: wgpu::MultisampleState {
-                count: self.samples,
-                mask: self.sample_mask,
-                alpha_to_coverage_enabled: self.alpha_to_coverage_enabled,
+                count: self.data.samples,
+                mask: self.data.sample_mask,
+                alpha_to_coverage_enabled: self.data.alpha_to_coverage_enabled,
             },
-            vertex_layout_count: self.vertex_abi.len(),
-            binding_count: self.bindings.len(),
-            vertex_buffer_count: self.geometry.vertex_buffers.len(),
-            has_index_buffer: self.geometry.index.is_some(),
-            base_vertex: self.geometry.base_vertex,
-            vertex_range: self.geometry.elements.clone(),
-            instance_range: self.geometry.instances.clone(),
+            vertex_layout_count: self.data.vertex_abi.len(),
+            binding_count: self.data.bindings.len(),
+            vertex_buffer_count: self.data.geometry.vertex_buffers.len(),
+            has_index_buffer: self.data.geometry.index.is_some(),
+            base_vertex: self.data.geometry.base_vertex,
+            vertex_range: self.data.geometry.elements.clone(),
+            instance_range: self.data.geometry.instances.clone(),
             has_pass_overrides: self.stencil_reference.is_some()
                 || self.scissor.is_some()
                 || self.viewport.is_some(),
         };
         facts.matches().then(|| {
             (
-                self.geometry.elements.clone(),
-                self.geometry.instances.clone(),
+                self.data.geometry.elements.clone(),
+                self.data.geometry.instances.clone(),
             )
         })
     }
     /// Clones the actual pipeline created and retained by this checked draw.
     #[cfg(feature = "test-support")]
     pub fn pipeline_identity(&self) -> wgpu::RenderPipeline {
-        self.pipeline.clone()
+        self.data.pipeline.clone()
     }
     /// The stencil reference the draw sets on the pass before it draws. The pipeline's stencil
     /// test and `Replace` operations read it; a draw that sets none leaves the pass's reference,
@@ -195,20 +210,23 @@ impl CheckedDraw {
         bindings: Vec<CheckedBindings>,
         geometry: super::DrawGeometry,
     ) -> Result<Self, ContractError> {
-        if bindings.len() != self.bindings.len()
+        if bindings.len() != self.data.bindings.len()
             || bindings
                 .iter()
-                .zip(&self.bindings)
+                .zip(&self.data.bindings)
                 .any(|(new, old)| new.layout_entries() != old.layout_entries())
-            || strip_format_mismatch(&self.primitive, &geometry)
+            || strip_format_mismatch(&self.data.primitive, &geometry)
         {
             return Err(ContractError::Pipeline);
         }
-        geometry.check_shape(self.vertex_abi.len())?;
-        geometry.check_ranges(&self.vertex_abi)?;
+        geometry.check_shape(self.data.vertex_abi.len())?;
+        geometry.check_ranges(&self.data.vertex_abi)?;
         Ok(Self {
-            bindings,
-            geometry,
+            data: Arc::new(DrawData {
+                bindings,
+                geometry,
+                ..(*self.data).clone()
+            }),
             ..self.clone()
         })
     }
@@ -218,17 +236,17 @@ impl CheckedDraw {
         pass: &RasterPass,
         buffers: &[super::BufferUse],
     ) -> Result<(), ContractError> {
-        self.geometry.validate(registry, buffers)?;
-        self.geometry.check_ranges(&self.vertex_abi)?;
-        if self.targets.len() != pass.colors.len() {
+        self.data.geometry.validate(registry, buffers)?;
+        self.data.geometry.check_ranges(&self.data.vertex_abi)?;
+        if self.data.targets.len() != pass.colors.len() {
             return Err(ContractError::Pipeline);
         }
-        for (target, attachment) in self.targets.iter().zip(&pass.colors) {
+        for (target, attachment) in self.data.targets.iter().zip(&pass.colors) {
             match (target, attachment) {
                 (Some(target), Some(attachment)) => {
                     let allocation = registry.allocation(attachment.view.allocation())?;
                     if target.format != attachment.view.format()
-                        || self.samples != allocation.texture.sample_count()
+                        || self.data.samples != allocation.texture.sample_count()
                     {
                         return Err(ContractError::Pipeline);
                     }
@@ -237,11 +255,11 @@ impl CheckedDraw {
                 _ => return Err(ContractError::Pipeline),
             }
         }
-        match (&self.depth, &pass.depth) {
+        match (&self.data.depth, &pass.depth) {
             (Some(state), Some(attachment)) => {
                 let texture = &registry.allocation(attachment.view.allocation())?.texture;
                 if state.format != attachment.view.format()
-                    || self.samples != texture.sample_count()
+                    || self.data.samples != texture.sample_count()
                     || (attachment.read_only && state.depth_write_enabled == Some(true))
                 {
                     return Err(ContractError::Pipeline);
@@ -250,7 +268,7 @@ impl CheckedDraw {
             (None, None) => {}
             _ => return Err(ContractError::Pipeline),
         }
-        for binding in &self.bindings {
+        for binding in &self.data.bindings {
             binding.validate(registry, pass)?;
         }
         Ok(())
@@ -263,7 +281,7 @@ impl CheckedDraw {
     }
 
     pub(super) fn encode_commands(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.data.pipeline);
         if let Some(reference) = self.stencil_reference {
             pass.set_stencil_reference(reference);
         }
@@ -273,14 +291,14 @@ impl CheckedDraw {
         if let Some([x, y, width, height]) = self.scissor {
             pass.set_scissor_rect(x, y, width, height);
         }
-        for (index, binding) in self.bindings.iter().enumerate() {
+        for (index, binding) in self.data.bindings.iter().enumerate() {
             pass.set_bind_group(
                 u32::try_from(index).expect("bounded binding count"),
                 binding.group(),
                 binding.dynamic_offsets(),
             );
         }
-        self.geometry.encode(pass);
+        self.data.geometry.encode(pass);
     }
 
     #[cfg(feature = "test-support")]
@@ -292,8 +310,8 @@ impl CheckedDraw {
             draw_identity: std::ptr::from_ref(self).addr(),
             checked_draw: self.clone(),
             pipeline: self.pipeline_identity(),
-            geometry: self.geometry.clone(),
-            bindings: self.bindings.clone(),
+            geometry: self.data.geometry.clone(),
+            bindings: self.data.bindings.clone(),
             atlas_ranges: self.checked_atlas_attestation(),
             live_pass,
         }

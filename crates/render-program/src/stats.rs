@@ -25,6 +25,14 @@ pub struct RuntimeStats {
     pub plans_selected: u64,
     /// Offscreen draw selections reused from a previous build.
     pub plans_reused: u64,
+    /// Immutable draw geometry descriptions built.
+    pub geometry_described: u64,
+    /// Attachment view descriptions built.
+    pub attachments_described: u64,
+    /// Draw resource read descriptions built.
+    pub reads_described: u64,
+    /// Current checked texture and buffer views requested from the frame tracker.
+    pub tracker_views_registered: u64,
     /// Content keys computed for render pipeline requests. A program computes the key of each
     /// distinct request once; a request repeated in later frames reuses it.
     pub pipeline_keys_computed: u64,
@@ -58,6 +66,10 @@ pub(crate) struct Counters {
     blocks_reused: AtomicU64,
     plans_selected: AtomicU64,
     plans_reused: AtomicU64,
+    geometry_described: AtomicU64,
+    attachments_described: AtomicU64,
+    reads_described: AtomicU64,
+    tracker_views_registered: AtomicU64,
     profile_pipeline_cache: AtomicBool,
     pipeline_keys: AtomicU64,
     bind_groups: AtomicU64,
@@ -103,6 +115,28 @@ impl Counters {
     #[cfg(feature = "unity")]
     pub(crate) fn plans_reused(&self) {
         self.plans_reused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn geometry_described(&self, count: u64) {
+        self.geometry_described.fetch_add(count, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn attachments_described(&self, count: u64) {
+        self.attachments_described
+            .fetch_add(count, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn reads_described(&self, count: u64) {
+        self.reads_described.fetch_add(count, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn tracker_views_registered(&self, count: u64) {
+        self.tracker_views_registered
+            .fetch_add(count, Ordering::Relaxed);
     }
 
     pub(crate) fn profile_pipeline_cache(&self, enabled: bool) {
@@ -158,6 +192,10 @@ impl Counters {
             blocks_reused: self.blocks_reused.load(Ordering::Relaxed),
             plans_selected: self.plans_selected.load(Ordering::Relaxed),
             plans_reused: self.plans_reused.load(Ordering::Relaxed),
+            geometry_described: self.geometry_described.load(Ordering::Relaxed),
+            attachments_described: self.attachments_described.load(Ordering::Relaxed),
+            reads_described: self.reads_described.load(Ordering::Relaxed),
+            tracker_views_registered: self.tracker_views_registered.load(Ordering::Relaxed),
             pipeline_keys_computed: self.pipeline_keys.load(Ordering::Relaxed),
             bind_groups_built: self.bind_groups.load(Ordering::Relaxed),
             sets_prepared: self.sets.load(Ordering::Relaxed),

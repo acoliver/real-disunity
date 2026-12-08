@@ -34,6 +34,12 @@ pub struct Textures<'a> {
     stored: &'a BTreeSet<u64>,
     /// The stored textures the host could not upload, by why.
     refused: &'a BTreeMap<u64, StandInReason>,
+    notes: TextureNotes,
+}
+
+/// Texture and fallback accounting for one material or an entire frame.
+#[derive(Default)]
+pub(super) struct TextureNotes {
     used: BTreeSet<RenderTextureId>,
     /// Properties that named no texture the frame can read, by `name: reason`.
     unresolved: BTreeMap<String, usize>,
@@ -55,9 +61,29 @@ impl<'a> Textures<'a> {
             render,
             stored,
             refused,
-            used: BTreeSet::new(),
-            unresolved: BTreeMap::new(),
-            filled: BTreeMap::new(),
+            notes: TextureNotes::default(),
+        }
+    }
+
+    pub(super) fn without_notes(&self) -> Self {
+        Self::new(self.render, self.stored, self.refused)
+    }
+
+    pub(super) fn into_notes(self) -> TextureNotes {
+        self.notes
+    }
+
+    pub(super) fn apply_notes(&mut self, notes: &TextureNotes) {
+        self.notes.used.extend(notes.used.iter().copied());
+        for (name, count) in &notes.unresolved {
+            if let Some(total) = self.notes.unresolved.get_mut(name) {
+                *total += count;
+            } else {
+                self.notes.unresolved.insert(name.clone(), *count);
+            }
+        }
+        for (rule, count) in &notes.filled {
+            *self.notes.filled.entry(rule).or_default() += count;
         }
     }
 
@@ -72,7 +98,7 @@ impl<'a> Textures<'a> {
             | TextureRef::Global(_)
             | TextureRef::Temporary(_) => None,
             TextureRef::Render(id) => self.render.get(&id).map(|description| {
-                self.used.insert(id);
+                self.notes.used.insert(id);
                 (
                     ids::render_texture(id),
                     Some(sampler_of_world(&description.sampler)),
@@ -124,6 +150,7 @@ impl<'a> Textures<'a> {
     /// Counts a property under `reason`, the text of why it names no texture the frame can read.
     fn count_unresolved(&mut self, name: &str, reason: &str) {
         *self
+            .notes
             .unresolved
             .entry(format!("{name}: {reason}"))
             .or_default() += 1;
@@ -132,19 +159,19 @@ impl<'a> Textures<'a> {
     /// The properties that named no texture the frame can read, by `name: reason`.
     #[must_use]
     pub fn unresolved(&self) -> &BTreeMap<String, usize> {
-        &self.unresolved
+        &self.notes.unresolved
     }
 
     /// The values the fallback layers were given so far, by the rule that gave them.
     #[must_use]
     pub fn filled(&self) -> &BTreeMap<&'static str, usize> {
-        &self.filled
+        &self.notes.filled
     }
 
     /// The render textures named so far.
     #[must_use]
     pub fn used(&self) -> &BTreeSet<RenderTextureId> {
-        &self.used
+        &self.notes.used
     }
 }
 
@@ -356,7 +383,7 @@ pub fn fallback_layer(
 ) -> PropertyLayer {
     let held = values(properties);
     let mut layer = PropertyLayer::default();
-    let mut note = |rule: &'static str| *textures.filled.entry(rule).or_default() += 1;
+    let mut note = |rule: &'static str| *textures.notes.filled.entry(rule).or_default() += 1;
     let slots = properties
         .textures
         .iter()

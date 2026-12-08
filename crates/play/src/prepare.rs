@@ -218,6 +218,28 @@ fn profile_arguments(directory: &Path) -> Vec<String> {
     }
 }
 
+/// The `cargo build` that puts the silent Wwise library in the Cargo profile directory
+/// `directory`. It builds into that directory's target directory, whatever
+/// `CARGO_TARGET_DIR` the caller set for the player's own output.
+fn substitute_build(root: &Path, directory: &Path) -> Command {
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command
+        .args([
+            "build",
+            "--locked",
+            "--jobs",
+            "2",
+            "-p",
+            "worldrunner-silent-wwise",
+        ])
+        .args(profile_arguments(directory))
+        .current_dir(root);
+    if let Some(target) = directory.parent() {
+        command.env("CARGO_TARGET_DIR", target);
+    }
+    command
+}
+
 /// Makes sure the engine's substitute native libraries sit beside `ffi_library`, building the
 /// silent Wwise library into its profile directory when it is not there. A player that
 /// ships no `AkSoundEngine` library for this platform loads it from there.
@@ -227,19 +249,7 @@ fn ensure_substitutes(root: &Path, ffi_library: &Path) -> Result<(), PlayError> 
     if library.is_file() {
         return Ok(());
     }
-    run(
-        Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--locked",
-                "--jobs",
-                "2",
-                "-p",
-                "worldrunner-silent-wwise",
-            ])
-            .args(profile_arguments(directory))
-            .current_dir(root),
-    )?;
+    run(&mut substitute_build(root, directory))?;
     if library.is_file() {
         Ok(())
     } else {
@@ -288,6 +298,21 @@ mod tests {
             profile_arguments(Path::new("/work/target/release")),
             ["--profile", "release"]
         );
+    }
+
+    #[test]
+    fn the_substitute_builds_into_the_engine_library_target_directory() {
+        // A caller (a test, the gate) may point CARGO_TARGET_DIR elsewhere for the player's
+        // own output; the substitute must still land beside the engine library.
+        let command = substitute_build(Path::new("/repo"), Path::new("/gate/target/release"));
+        let target = command
+            .get_envs()
+            .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+            .and_then(|(_, value)| value);
+        assert_eq!(target, Some(std::ffi::OsStr::new("/gate/target")));
+        let arguments: Vec<_> = command.get_args().collect();
+        assert!(arguments.ends_with(&["--profile".as_ref(), "release".as_ref()]));
+        assert_eq!(command.get_current_dir(), Some(Path::new("/repo")));
     }
 
     #[test]

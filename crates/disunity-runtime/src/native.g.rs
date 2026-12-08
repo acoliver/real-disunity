@@ -549,7 +549,7 @@ pub struct DisunityTileCell {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityTextureInfo {
     pub identity: u64,
-    /// Starts at 1 and rises on another store. A 2D store of identical data keeps the generation.
+    /// Starts at 1 and rises by one each time the identity is stored again.
     pub generation: u64,
     pub format: u32,
     pub width: u32,

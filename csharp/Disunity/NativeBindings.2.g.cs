@@ -420,7 +420,7 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_tilemap_set_cells", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_tilemap_set_cells(ulong world, ulong handle, DisunityTileCell* cells, uint count);
         /// <summary>
-        ///  Keeps a texture's bytes for the host. A 2D texture advances only when its description or bytes change.
+        ///  Keeps a texture's bytes for the host and raises its generation.
         ///
         ///  # Safety
         ///  `info` is readable for one record; `bytes` is readable for `length` bytes, or null when

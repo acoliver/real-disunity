@@ -37,7 +37,7 @@ const MAX_TEXTURE_BYTES: u32 = 1 << 29;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityTextureInfo {
     pub identity: u64,
-    /// Starts at 1 and rises on another store. A 2D store of identical data keeps the generation.
+    /// Starts at 1 and rises by one each time the identity is stored again.
     pub generation: u64,
     pub format: u32,
     pub width: u32,
@@ -179,7 +179,7 @@ fn check_depth_and_format(info: &DisunityTextureInfo) -> Result<(), &'static str
     Ok(())
 }
 
-/// Keeps a texture's bytes for the host. A 2D texture advances only when its description or bytes change.
+/// Keeps a texture's bytes for the host and raises its generation.
 ///
 /// # Safety
 /// `info` is readable for one record; `bytes` is readable for `length` bytes, or null when
@@ -205,22 +205,10 @@ pub unsafe extern "C" fn disunity_texture_store(
             unsafe { std::slice::from_raw_parts(bytes, length as usize) }
         };
         let held = s.textures.get(&identity);
-        let info = DisunityTextureInfo { present: 1, ..info };
-        if info.dimension == dimension::TEX_2D
-            && held.is_some_and(|held| {
-                held.info
-                    == DisunityTextureInfo {
-                        generation: held.info.generation,
-                        ..info
-                    }
-                    && held.bytes == payload
-            })
-        {
-            return Ok(());
-        }
         let sampler = held.map_or(DEFAULT_SAMPLER, |held| held.sampler);
         let info = DisunityTextureInfo {
             generation: held.map_or(1, |held| held.info.generation + 1),
+            present: 1,
             ..info
         };
         s.textures.insert(

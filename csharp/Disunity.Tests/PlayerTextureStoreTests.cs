@@ -15,7 +15,6 @@ internal static class PlayerTextureStoreTests
         {
             StoresTheBytesWhenTheTextureTakesAnIdentity();
             StoresAgainOnApplyAndOnlyOnceAnIdentityExists();
-            WritableViewPublishesOnlyChangedBytes();
             ReportsSrgbTexturesAsNotLinear();
             MarksAtlasesHoldingDistanceFields();
         }
@@ -70,30 +69,6 @@ internal static class PlayerTextureStoreTests
         var next = TwoPixelTexture(linear: true).RendererIdentity;
         Expect.That(next == probe + 1, "Apply on a texture without an identity does not give it one");
         Console.WriteLine("PASS: Apply stores a texture again once it has an identity and gives none");
-    }
-
-    [ManagedTest("texture-publication", Library = LibraryUse.Before, Early = true)]
-    public static void RunPublication()
-    {
-        DisunityHost.LoadWorld();
-        try { WritableViewPublishesOnlyChangedBytes(); }
-        finally { DisunityHost.UnloadWorld(); }
-    }
-
-    private static void WritableViewPublishesOnlyChangedBytes()
-    {
-        var texture = TwoPixelTexture(linear: true);
-        var identity = texture.RendererIdentity;
-        var view = texture.GetRawTextureData<byte>();
-        texture.Apply(false);
-        Expect.Equal(1UL, Read(identity).Info.generation, "an untouched writable view does not republish");
-        view[1] = 99;
-        texture.Apply(false);
-        var (info, bytes) = Read(identity);
-        Expect.Equal(2UL, info.generation, "editing through the view publishes on Apply");
-        Expect.Equal((byte)99, bytes[1], "published byte is the latest view edit");
-        texture.Apply(false);
-        Expect.Equal(2UL, Read(identity).Info.generation, "a second Apply does not republish the same bytes");
     }
 
     private static void ReportsSrgbTexturesAsNotLinear()

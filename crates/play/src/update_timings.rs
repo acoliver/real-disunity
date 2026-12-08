@@ -5,7 +5,7 @@ use worldrunner_scene_viewer::cpu_profile::{CpuProfile, UpdateSpans};
 
 const PHASES: [&str; 6] = ["total", "game", "scene", "render", "wait", "other"];
 const ORIGINAL_STAGE_COUNT: usize = 12;
-const STAGES: [(&str, usize); 27] = [
+const STAGES: [(&str, usize); 28] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -32,6 +32,7 @@ const STAGES: [(&str, usize); 27] = [
     ("reclaim_poll", 4),
     ("compute_read_resolve", 4),
     ("read_resolve", 4),
+    ("read_cpu_convert", 4),
     ("settle", 4),
 ];
 
@@ -48,6 +49,9 @@ struct Report {
 
 impl Report {
     fn record(&mut self, update: &UpdateSpans<'_>) {
+        if update.rows.iter().any(|row| row.stage == "sync_drain") {
+            report_drains(update);
+        }
         let (line, phases) = format_update(update);
         eprintln!("{line}");
         if update.dropped == 0 {
@@ -118,6 +122,31 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
         let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
     }
     (line, phases)
+}
+
+fn report_drains(update: &UpdateSpans<'_>) {
+    let mut start = None;
+    let mut drain = 0;
+    let mut stderr = std::io::stderr().lock();
+    for (index, row) in update.rows.iter().enumerate() {
+        match row.stage {
+            "sync_snapshot" => start = Some(index),
+            "sync_drain" => {
+                drain += 1;
+                for row in &update.rows[start.take().unwrap_or(index)..=index] {
+                    let _ = writeln!(
+                        stderr,
+                        "[drain-phase] f{} drain={drain} {} ns={} {}",
+                        row.frame,
+                        row.stage,
+                        row.duration.as_nanos(),
+                        row.detail.as_deref().unwrap_or_default()
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Drop for Report {

@@ -111,6 +111,7 @@ public sealed partial class Texture2D : Texture
         if (offsets[mips] > Array.MaxLength) throw new NotSupportedException($"Texture2D of {offsets[mips]} bytes is too large");
         if (_viewed && _data.Length > 0) (_retired ??= []).Add(_data);
         _viewed = false;
+        DiscardPendingMips();
         MarkPixelsChanged();
         _data = GC.AllocateArray<byte>((int)offsets[mips], pinned: true);
         (_width, _height, _format, _graphics, _mipCount, _offsets) = (width, height, format, graphics, mips, offsets);
@@ -192,6 +193,7 @@ public sealed partial class Texture2D : Texture
     internal override Object CloneAsset()
     {
         var copy = new Texture2D(_width, _height, _format, _graphics, _mipCount, _limitGroup, ignoreMipmapLimit) { _readable = _readable };
+        EnsureMips();
         _data.CopyTo(copy._data, 0);
         copy.CopySamplerFrom(this);
         return Named(copy);
@@ -220,6 +222,7 @@ public sealed partial class Texture2D : Texture
     public byte[] GetRawTextureData()
     {
         RequireReadable(nameof(GetRawTextureData));
+        EnsureMips();
         return (byte[])_data.Clone();
     }
 
@@ -240,6 +243,7 @@ public sealed partial class Texture2D : Texture
 
     private unsafe NativeArray<T> View<T>(int offset, int bytes) where T : struct
     {
+        EnsureMips();
         _viewed = true;
         var start = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(_data)) + offset;
         return NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray<T>(start, bytes / UnsafeUtility.SizeOf<T>(), Allocator.None);
@@ -265,7 +269,10 @@ public sealed partial class Texture2D : Texture
         RequireReadable(nameof(LoadRawTextureData));
         if (data.Length != _data.Length)
             throw new ArgumentException($"Texture2D.LoadRawTextureData: {data.Length} bytes given, the texture holds {_data.Length}");
-        ReplaceBytes(data, _data);
+        if (_pendingMips is null && data.SequenceEqual(_data)) return;
+        DiscardPendingMips();
+        data.CopyTo(_data);
+        MarkPixelsChanged();
     }
 
     public void SetPixelData<T>(T[] data, int mipLevel, int sourceDataStartIndex = 0) where T : struct
@@ -285,6 +292,7 @@ public sealed partial class Texture2D : Texture
         var from = checked((long)startIndex * elementSize);
         if (startIndex < 0 || source.Length - from < target.Length)
             throw new ArgumentException($"Texture2D.SetPixelData: mip {level} needs {target.Length} bytes from element {startIndex}, {Math.Max(0, source.Length - from)} given");
+        ObserveMip(level);
         ReplaceBytes(source.Slice((int)from, target.Length), target);
     }
 }

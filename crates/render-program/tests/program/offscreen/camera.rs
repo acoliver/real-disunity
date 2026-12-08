@@ -123,12 +123,23 @@ fn a_camera_draws_the_renderers_its_mask_selects_over_its_clear_color() {
 #[test]
 fn a_mask_with_both_layers_draws_both_renderers() {
     let mut rig = Rig::new();
-    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
+    let mut frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
     let image = render(&mut rig, &frame);
     assert_eq!(pixel(&image, 8, (0, 0)), RED);
     assert_eq!(pixel(&image, 8, (3, 7)), RED);
     assert_eq!(pixel(&image, 8, (4, 0)), BLUE);
     assert_eq!(pixel(&image, 8, (7, 7)), BLUE);
+    let cold = rig.runtime.stats();
+    assert_eq!(render(&mut rig, &frame), image, "warm frame RGBA bytes");
+    assert_eq!(rig.finish_builds(cold), (0, 0));
+
+    // Updating bytes in the same uniform slot requires an upload, with no new binding.
+    frame.materials.get_mut(&MaterialId(1)).unwrap().properties =
+        layer(&[("_Tint", [0.0, 1.0, 0.0, 1.0])]);
+    let updated = render(&mut rig, &frame);
+    assert_eq!(pixel(&updated, 8, (0, 0)), super::rig::GREEN);
+    assert_eq!(pixel(&updated, 8, (7, 7)), BLUE);
+    assert_eq!(rig.finish_builds(cold), (0, 0));
 }
 
 #[test]

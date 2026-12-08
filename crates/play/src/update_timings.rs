@@ -121,6 +121,15 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
         };
         let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
     }
+    for row in update
+        .rows
+        .iter()
+        .filter(|row| row.stage == "offscreen_build_metrics")
+    {
+        if let Some(detail) = &row.detail {
+            let _ = write!(line, " {detail}");
+        }
+    }
     (line, phases)
 }
 
@@ -278,6 +287,53 @@ mod tests {
         assert_eq!(phases[1], Duration::from_millis(7));
         assert_eq!(phases[3], Duration::from_millis(13));
         assert_eq!(phases[5], Duration::ZERO);
+    }
+    #[test]
+    fn steady_update_report_includes_build_spans_and_cache_counts() {
+        let fields = [
+            "offscreen_offer_targets=0.001000",
+            "offscreen_offer_plan=0.002000",
+            "offscreen_offer_pack_constants=0.003000",
+            "offscreen_offer_upload=0.004000",
+            "offscreen_offer_finish=0.005000",
+            "blocks_packed=1",
+            "blocks_reused=2",
+            "plans_selected=3",
+            "plans_reused=4",
+            "descriptions_rebuilt=5",
+            "descriptions_reused=6",
+            "pipelines_built=7",
+            "pipeline_hit=8",
+        ];
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "offscreen_build_metrics",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(
+                    concat!(
+                        "offscreen_offer_targets=0.001000 offscreen_offer_plan=0.002000 ",
+                        "offscreen_offer_pack_constants=0.003000 offscreen_offer_upload=0.004000 ",
+                        "offscreen_offer_finish=0.005000 blocks_packed=1 blocks_reused=2 ",
+                        "plans_selected=3 plans_reused=4 descriptions_rebuilt=5 ",
+                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8"
+                    )
+                    .into(),
+                ),
+            }],
+            dropped: 0,
+        });
+        for field in fields {
+            assert!(
+                line.split_whitespace().any(|word| word == field),
+                "missing {field}: {line}"
+            );
+        }
     }
 
     #[test]

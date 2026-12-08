@@ -56,7 +56,7 @@ use super::storage_buffers::require_buffers;
 use super::texel_size;
 use super::textures::TextureTable;
 use super::tracker::Tracker;
-use super::vertices::{self, VertexPlan};
+use super::vertices::{GeometryDescription, PlannedGeometry};
 
 /// A graphics program with the parts of its parameters every draw of it needs.
 pub(super) struct ProgramEntry {
@@ -184,7 +184,7 @@ impl Services<'_> {
     pub(super) fn plan_program(
         &mut self,
         spec: &DrawSpec<'_>,
-    ) -> Result<(DrawPlan, VertexPlan), OffscreenError> {
+    ) -> Result<(DrawPlan, PlannedGeometry), OffscreenError> {
         let mut retained = self.planning.take_draw();
         let planned = self.plan_draw(spec, &mut retained);
         self.planning.finish_draw(retained);
@@ -195,7 +195,7 @@ impl Services<'_> {
         &mut self,
         spec: &DrawSpec<'_>,
         retained: &mut RetainedDraw,
-    ) -> Result<(DrawPlan, VertexPlan), OffscreenError> {
+    ) -> Result<(DrawPlan, PlannedGeometry), OffscreenError> {
         let selected = match &mut retained.selection {
             Some(held) if held.matches(self, spec) => {
                 self.runtime.counters.plans_reused();
@@ -207,21 +207,19 @@ impl Services<'_> {
             }
         };
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
-        // Preserve refusal order: mesh channels are checked after bindings, as before.
-        let mut vertices = VertexPlan::default();
-        if let Some(mesh) = selected.key.source.mesh() {
-            let streams = match &mut selected.streams {
-                Some(streams) => streams,
-                empty => empty.insert(vertices::select(
-                    self.meshes.get(mesh)?,
-                    mesh,
-                    &selected.entry,
-                    self.defaults,
-                )?),
-            };
-            vertices = self.apply_vertices(mesh, streams)?;
+        if !std::mem::replace(&mut selected.reads_described, true) {
+            self.runtime.counters.reads_described(1);
         }
-        Ok((plan, vertices))
+        // Preserve refusal order: mesh channels are checked after bindings.
+        let geometry = match &mut selected.geometry {
+            Some(geometry) => geometry,
+            empty => {
+                let described = GeometryDescription::describe(self, spec.source, &selected.entry)?;
+                self.runtime.counters.geometry_described(1);
+                empty.insert(described)
+            }
+        };
+        Ok((plan, geometry.register(self)?))
     }
 
     /// Adds the names a kept draw left unset to those the frame reports. A draw left out reports
@@ -234,7 +232,7 @@ impl Services<'_> {
     fn apply(
         &mut self,
         spec: &DrawSpec<'_>,
-        chosen: &Selection,
+        chosen: &mut Selection,
         blocks: &mut PackedBlocks,
     ) -> Result<DrawPlan, OffscreenError> {
         let entry = &chosen.entry;
@@ -251,7 +249,7 @@ impl Services<'_> {
             stand_ins: Vec::new(),
             unset: chosen.unset.clone(),
         };
-        let mut textures = chosen.textures.iter().peekable();
+        let mut textures = chosen.textures.iter_mut().peekable();
         let mut sampler_states = HashMap::new();
         let mut any_unfiltered = false;
         for (index, slot) in slots.iter().enumerate() {
@@ -283,7 +281,7 @@ impl Services<'_> {
                 self.bind_sampler(entry, slot, kind, states, &mut plan);
             }
         }
-        for input in &chosen.storage {
+        for input in &mut chosen.storage {
             self.bind_storage(input, &mut plan)?;
         }
         Ok(plan)
@@ -336,7 +334,8 @@ impl Services<'_> {
             unset: state.defaulted.into_iter().collect(),
             textures,
             storage,
-            streams: None,
+            geometry: None,
+            reads_described: false,
             key: SelectionKey {
                 program: key,
                 constant_fragment: self.constant_fragment,

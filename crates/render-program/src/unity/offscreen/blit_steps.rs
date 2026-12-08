@@ -1,17 +1,17 @@
 //! The steps of a blit and of a texture copy: a blit with a material waits for the constants
 //! buffer, a plain blit and a copy are ready as they are planned.
 
-use worldrunner_render_post::AttachmentLoad;
 use worldrunner_render_post::contracts::{
     ColorAttachment, RasterId, TextureCopy, TypedOperation, TypedWork,
 };
 
-use crate::ids::{MaterialId, MeshId, TextureId};
+use crate::ids::{MaterialId, TextureId};
 use crate::layers::{Layers, PropertyLayer, TextureInput};
 use crate::unity::shader::PassSelector;
 
 use super::error::OffscreenError;
-use super::frame::{OffscreenFrame, Record};
+use super::frame::{Attachment, Attachments, OffscreenFrame, Record};
+use super::list_steps::{self, Loads};
 use super::plan::{DrawPlan, DrawSpec, Services};
 use super::resample::resample_step;
 use super::steps::{Globals, Step, keywords, raster_id, require_render_texture};
@@ -63,28 +63,31 @@ pub(super) fn blit_step(
         layers: Layers::new(&layers),
         dots: None,
     };
-    let (plan, vertices) = svc.plan_program(&spec)?;
+    let (plan, geometry) = svc.plan_program(&spec)?;
+    let vertices = geometry.vertices;
     svc.counts.note_defaulted(&vertices.defaulted);
     svc.counts.note_stand_ins(&plan.stand_ins);
     svc.keep_unset(&plan);
-    let count = blit_vertex_count(svc, mesh)?;
-    let (imported, _) = svc.import(target)?;
-    let color = imported
-        .color
-        .ok_or(OffscreenError::NoColorAttachment(target))?;
-    let (before, after) = svc.tracker.write(color, 0, 0);
-    let view = svc
-        .tracker
-        .cell_view(color, (0, 0), wgpu::TextureAspect::All, after)?;
-    let colors = vec![Some(ColorAttachment {
-        view,
-        before: Some(before),
-        load: AttachmentLoad::Load,
-        store: wgpu::StoreOp::Store,
-        resolve: None,
-    })];
+    let count = geometry.geometry.elements.end;
+    let id = raster_id("offscreen blit", index);
+    let attachments = Attachments::single(
+        Some(Attachment {
+            texture: target,
+            mip: 0,
+        }),
+        None,
+    );
+    let written = list_steps::written(svc, &attachments)?;
+    let loads = Loads {
+        color: None,
+        depth: None,
+    };
+    let colors = list_steps::attachments_pass(svc, id, &written, &loads, &[])?.colors;
+    if colors.is_empty() {
+        return Err(OffscreenError::NoColorAttachment(target));
+    }
     Ok(Step::Blit(BlitStep {
-        id: raster_id("offscreen blit", index),
+        id,
         colors,
         plan,
         vertices,
@@ -109,17 +112,6 @@ fn source_layer(
         },
     );
     Ok(layer)
-}
-
-fn blit_vertex_count(svc: &Services<'_>, mesh: MeshId) -> Result<u32, OffscreenError> {
-    let info = svc.meshes.get(mesh)?;
-    if info.index.is_some() || info.vertex_count % 3 != 0 {
-        return Err(OffscreenError::BadMesh {
-            mesh,
-            reason: "a blit mesh is triangles with no index buffer".to_owned(),
-        });
-    }
-    Ok(info.vertex_count)
 }
 
 /// A blit with no material copies the texture when the sizes and formats agree, and otherwise

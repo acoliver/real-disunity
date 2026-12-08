@@ -116,6 +116,17 @@ pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> 
 }
 
 impl OffscreenAdapter {
+    pub(in crate::offscreen) fn collect_ready(&mut self, runtime: &ProgramRuntime) {
+        // The viewer polls its device before driving content. Use its shared authority's
+        // completion watermark; no second poll is needed at offer time.
+        self.collections += u64::from(runtime.collect());
+    }
+
+    #[cfg(test)]
+    pub(in crate::offscreen) fn collections(&self) -> u64 {
+        self.collections
+    }
+
     /// Notes that the snapshot names the meshes and textures given. A mesh that holds no storage
     /// and that the snapshot does not name is forgotten: the engine gives it again when it is
     /// named, and nothing is lost by reading it again.
@@ -191,7 +202,6 @@ impl OffscreenAdapter {
         frame: &OffscreenFrame,
         settling: Settling,
     ) -> Reclaimed {
-        runtime.collect();
         let needed = state.new_render_texture_bytes(runtime, &frame.render_textures);
         self.make_room_for(state, runtime, needed, settling)
     }
@@ -206,7 +216,9 @@ impl OffscreenAdapter {
         needed: u64,
         settling: Settling,
     ) -> Reclaimed {
-        runtime.collect();
+        // Adaptation may have retired storage after the offer began. Give it back before
+        // deciding whether to evict any live holdings.
+        self.collect_ready(runtime);
         let free = runtime.budget().0.saturating_sub(runtime.live_bytes());
         if needed <= free {
             return Reclaimed::default();
@@ -281,6 +293,7 @@ impl OffscreenAdapter {
             }
         }
         settling.collect(runtime);
+        self.collections += 1;
         reclaimed
     }
 }

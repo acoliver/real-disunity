@@ -545,12 +545,10 @@ impl OffscreenHost {
     }
 
     /// Frees the storage released meanwhile that the GPU has finished with, without waiting for
-    /// anything. A window's frames are submitted by the viewer, so the host cannot wait for them;
-    /// the runtime frees only what a completed submission was the last to use.
+    /// anything. The viewer polls its shared submission authority before driving content; the
+    /// offer frees only storage at or below that completion watermark.
     pub fn collect_completed(&mut self) {
-        // A poll that fails leaves the completed count where it was, which frees less.
-        let _ = self.runtime.device().poll(wgpu::PollType::Poll);
-        self.runtime.collect();
+        self.adapter.collect_ready(&self.runtime);
     }
 
     /// Gives back what the snapshot does not name when the budget has no room for the staging a

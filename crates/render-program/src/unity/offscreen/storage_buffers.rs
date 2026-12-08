@@ -44,6 +44,7 @@ pub(super) struct StorageInput {
     buffer: BufferHandle,
     /// The bytes of the buffer the slot reads, or `None` for the whole of it.
     window: Option<Range<u64>>,
+    range: Option<Range<u64>>,
 }
 
 impl StorageInput {
@@ -161,6 +162,7 @@ pub(super) fn require_buffers(
             name: name.to_owned(),
             buffer,
             window,
+            range: None,
         });
     }
     Ok(inputs)
@@ -170,18 +172,22 @@ impl Services<'_> {
     /// Binds the window of the buffer of `input`, read only, to the stages its slot declares.
     pub(super) fn bind_storage(
         &mut self,
-        input: &StorageInput,
+        input: &mut StorageInput,
         plan: &mut DrawPlan,
     ) -> Result<(), OffscreenError> {
         self.shares
             .push(self.runtime.store.buffer_reservation(input.buffer)?);
         let buffer = self.runtime.gpu_buffer(input.buffer)?;
-        let len = buffer.size();
-        let range = self.window_of(input, len)?;
+        if input.range.is_none() {
+            input.range = Some(self.window_of(input, buffer.size())?);
+        }
+        let range = input.range.clone().expect("the buffer range was checked");
         let key =
             self.tracker
                 .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?;
-        let view = self.tracker.buffer_view(key, range, 0)?;
+        let view = self
+            .tracker
+            .buffer_view(key, range, self.tracker.buffer_version(key))?;
         plan.storage.push(PendingStorage {
             set: input.set,
             binding: input.binding,

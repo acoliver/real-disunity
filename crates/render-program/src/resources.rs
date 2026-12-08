@@ -1,7 +1,7 @@
 //! Buffers, textures and render targets the runtime owns, named by handles.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use worldrunner_render_gpu::submission::{FrameOwner, Publications, SubmissionAuthority};
@@ -174,7 +174,7 @@ pub(crate) struct Store {
     buffers: HashMap<u64, Held<BufferEntry>>,
     textures: HashMap<u64, Held<TextureEntry>>,
     targets: HashMap<u64, Held<TargetEntry>>,
-    retired: Mutex<Vec<Retired>>,
+    retired: Mutex<VecDeque<Retired>>,
 }
 
 fn held<T>(entry: T, reservation: Reservation) -> Held<T> {
@@ -284,23 +284,28 @@ impl Store {
     }
 
     fn retire<T: Send + Sync + 'static>(
-        &self,
+        &mut self,
         removed: Option<Held<T>>,
         last_submission: u64,
     ) -> bool {
         let Some(removed) = removed else { return false };
+        // Releases are exclusive and take the current submitted serial, so they are ordered.
         self.retired
-            .lock()
+            .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((last_submission, Box::new(removed)));
+            .push_back((last_submission, Box::new(removed)));
         true
     }
 
-    /// Frees released resources whose last possible use has completed.
-    pub(crate) fn collect(&self, completed: u64) {
-        self.retired
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(last_submission, _)| *last_submission > completed);
+    /// Drops the completed prefix. Checking the oldest retirement is enough to skip all work
+    /// on an empty or still-in-flight queue, including when a caller polls repeatedly.
+    pub(crate) fn collect(&self, completed: u64) -> bool {
+        let mut retired = self.retired.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut collected = false;
+        while retired.front().is_some_and(|(last, _)| *last <= completed) {
+            retired.pop_front();
+            collected = true;
+        }
+        collected
     }
 }

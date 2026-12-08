@@ -369,7 +369,7 @@ impl Finish<'_> {
             .vertices
             .views
             .iter()
-            .zip(&blit.vertices.inputs)
+            .zip(blit.vertices.inputs.iter())
             .map(|(view, input)| VertexStream {
                 view: view.clone(),
                 stride: input.stride,

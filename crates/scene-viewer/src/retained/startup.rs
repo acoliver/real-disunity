@@ -54,11 +54,7 @@ impl RetainedHost {
             timers: super::timers::Timers::default(),
             audio: super::AudioService::default(),
             statistics: None,
-            gpu_timing: if options.gpu_timing {
-                super::GpuTiming::Pending
-            } else {
-                super::GpuTiming::Disabled
-            },
+            gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
             captures: capture::Captures::default(),
             capture_pool,
             offscreen: super::offscreen_slot::OffscreenSlot::default(),

@@ -768,16 +768,24 @@ leaves rendering commands and pixels unchanged. The host uses the existing
 `PassTimer` and the stock compositor's pass-level timestamp writes. Only
 `TIMESTAMP_QUERY` is required; inside-encoder and inside-pass writes are not used.
 
-`RetainedHost::gpu_timing()` and `RetainedEventHost::gpu_timing()` expose
-`Disabled`, `Pending`, `Unavailable(GpuTimingUnavailable)`, or `Complete(FrameTiming)`.
-Startup continues when timing is unavailable so an optional observation cannot
-prevent a game from rendering. Missing features produce `Unavailable(MissingFeatures(...))`,
-with no zero-valued measurements substituted. A backend that advertises timestamps but
-returns all-zero or reversed counters reports `Unavailable(InvalidTimestampPair { frame_id, pass_id })`.
-A map or callback failure returns `ViewerError::Timing` instead of hiding the error.
+`RetainedHost::gpu_timing()` and `RetainedEventHost::gpu_timing()` report the
+status: `Disabled`, `Enabled`, or `MissingFeatures(features)`. Startup continues when
+timing is unavailable so an optional observation cannot prevent a game from rendering;
+missing features deliver no frames, with no zero-valued measurements substituted.
 
-A completed sample identifies its source `frame_id`, independent of the latest
-submission statistics. Capture recipe timings identify each rendered subframe; later
+`RetainedHost::take_gpu_timings()` and `RetainedEventHost::take_gpu_timings()` return
+every frame whose timestamps completed since the previous call, oldest first, as
+`FrameGpuTiming::Complete(FrameTiming)` or, when a backend that advertises timestamps
+returns all-zero or reversed counters, `FrameGpuTiming::InvalidTimestampPair { frame_id, pass_id }`.
+The viewer collects completed frames while polling the event loop and before each frame,
+and several can complete between two presented frames on a GPU-bound host; the host keeps
+all of them until the driver takes them, so a driver that takes once per presented frame
+receives every timed frame. Untaken frames are bounded by `MAX_UNTAKEN_GPU_TIMINGS`
+(oldest discarded first). A map or callback failure returns `ViewerError::Timing`
+instead of hiding the error.
+
+Each delivered frame identifies its source `frame_id`, the `frame` of that frame's
+statistics and `Presented` event, independent of the latest submission statistics. Capture recipe timings identify each rendered subframe; later
 subframes have distinct IDs, while the capture result retains its initial source ID.
 Each pass retains its existing `PassId`: geometry uses `PassSlot` (shadows,
 metadata/prepass, AO, opaque, SSR and water), output stages use `StageId`, and
@@ -787,8 +795,8 @@ Depth fitting adds `sdsm receiver initialize` and `sdsm receiver reduce` stages 
 level zero to the same geometry/output sample, including same-frame captures.
 Durations are nanoseconds using the queue timestamp period. All-zero or reversed
 pairs yield `None`; wgpu does not expose the counter modulus. Equal nonzero counters
-yield zero nanoseconds because a pass can be shorter than timer resolution. The host reports that sample as typed unavailable
-instead of presenting it as a completed measurement.
+yield zero nanoseconds because a pass can be shorter than timer resolution. The host delivers a frame
+with an invalid pair as `InvalidTimestampPair` instead of presenting it as a completed measurement.
 
 The ring holds seven unread frames (twice the most frames in flight, plus one), so a
 GPU-bound host with three frames in flight times every frame; at most 1024 pass pairs

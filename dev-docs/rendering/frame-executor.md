@@ -246,10 +246,10 @@ pass in which they draw. The command encoder is shared by the frame rather than
 created separately for each pass.
 
 Desktop and windowless retained hosts accept `ViewerOptions::gpu_timing`. They
-request the adapter's timestamp capability before device creation and expose the
-latest completed sample through `RetainedHost::gpu_timing()`, separately from
-submission statistics. Unsupported capability produces a typed unavailable
-observation while rendering continues. The [scene host contract](../../crates/scene-viewer/README.md#gpu-pass-timing)
+request the adapter's timestamp capability before device creation and hand the
+driver every completed frame, oldest first, through `RetainedHost::take_gpu_timings()`,
+separately from submission statistics. Unsupported capability is reported by
+`RetainedHost::gpu_timing()` as `MissingFeatures` while rendering continues. The [scene host contract](../../crates/scene-viewer/README.md#gpu-pass-timing)
 describes the observation states and pass identities. Depth-fitted geometry
 begins timing in its owned metadata submission; output composition resolves the
 same sample after the remaining passes.

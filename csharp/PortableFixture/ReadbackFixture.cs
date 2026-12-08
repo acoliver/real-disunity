@@ -2,21 +2,16 @@ using UnityEngine;
 using Disunity.Hosting;
 namespace PortableFixture;
 
-/// <summary>A UI image that shows a Texture2D the script fills from the GPU: it blits a one texel colored texture into a render
-/// texture with no material, so no shader is involved, and reads the render texture back with ReadPixels, which flushes and waits for the host's answer. The first color
-/// is read while the scene loads and the second in the fourth Update, so a host that answers flushes shows the first color
-/// from the first frame and the second from a later one, and a host that does not leaves the texture at its zero texels. The
-/// colors use only the channel values 0 and 1, which survive any color-space encoding between the blit and the screen.</summary>
+/// <summary>Reads two render targets into mipped textures. A checker in the base level disappears only
+/// when the 32-pixel image samples a smaller mip; the blue channel identifies the first or second readback.</summary>
 public sealed class ReadbackFixture : MonoBehaviour
 {
-    private const int Side = 4;
     private const int SecondColorUpdate = 4;
     private static readonly Color First = new(1f, 1f, 0f, 1f);
     private static readonly Color Second = new(0f, 1f, 1f, 1f);
 
     private Texture2D _source = null!;
-    private RenderTexture _drawn = null!;
-    private Texture2D _target = null!;
+    private CanvasRenderer _renderer = null!;
     private int _updates;
 
     public static void Create()
@@ -32,30 +27,39 @@ public sealed class ReadbackFixture : MonoBehaviour
         var holder = DisunityHost.CreateGameObject();
         var pass = holder.AddComponent<ReadbackFixture>();
         pass._source = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
-        pass._drawn = new RenderTexture(Side, Side, 0);
-        pass._target = new Texture2D(Side, Side, TextureFormat.RGBA32, false, true);
-        var renderer = rect.gameObject.AddComponent<CanvasRenderer>();
-        renderer.SetMesh(Quad());
-        renderer.SetTexture(pass._target);
-        pass.Read(First);
+        pass._renderer = rect.gameObject.AddComponent<CanvasRenderer>();
+        pass._renderer.SetMesh(Quad());
+        pass.Read(First, 2048);
     }
 
     private void Update()
     {
-        _updates++;
-        if (_updates == SecondColorUpdate) Read(Second);
+        if (++_updates == SecondColorUpdate) Read(Second, 512);
     }
 
-    private void Read(Color color)
+    private void Read(Color color, int side)
     {
         _source.SetPixel(0, 0, color);
         _source.Apply();
-        Graphics.Blit(_source, _drawn);
+        var drawn = new RenderTexture(side, side, 0);
+        Graphics.Blit(_source, drawn);
         var previous = RenderTexture.active;
-        RenderTexture.active = _drawn;
-        _target.ReadPixels(new Rect(0, 0, Side, Side), 0, 0);
-        RenderTexture.active = previous;
-        _target.Apply();
+        var target = new Texture2D(side, side, TextureFormat.RGBA32, true) { filterMode = FilterMode.Point };
+        try
+        {
+            RenderTexture.active = drawn;
+            target.ReadPixels(new Rect(0, 0, side, side), 0, 0);
+        }
+        finally { RenderTexture.active = previous; }
+        UnityEngine.Object.Destroy(drawn);
+        var colors = target.GetPixels();
+        for (var y = 0; y < side; y++)
+            for (var x = 0; x < side; x++)
+                colors[y * side + x].r = (x ^ y) & 1;
+        target.SetPixels(colors);
+        target.Apply(true);
+        target.Apply(true);
+        _renderer.SetTexture(target);
     }
 
     private static Mesh Quad() => new()

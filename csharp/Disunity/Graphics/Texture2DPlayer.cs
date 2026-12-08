@@ -24,6 +24,7 @@ public sealed partial class Texture2D
     {
         using var timing = UpdateTiming.Measure("texture_publication");
         if (_width == 0 || _height == 0) return;
+        EnsureMips();
         UpdateTiming.UploadedBytes(_data.Length);
         StoreRecord(new DisunityTextureInfo
         {
@@ -48,6 +49,7 @@ public sealed partial class Texture2D
     {
         get
         {
+            EnsureMips();
             MarkPixelsChanged();
             return _data;
         }

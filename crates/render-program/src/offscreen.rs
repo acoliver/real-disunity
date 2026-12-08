@@ -13,7 +13,7 @@ pub(crate) trait PendingProducer: Send + Sync {
 
 use worldrunner_render_gpu::submission::{FrameLease, Publications, SubmissionAuthority};
 use worldrunner_render_post::contracts::{
-    CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse, TypedOperation,
+    CompiledOperations, ContractError, RasterId, ResourceRegistry, ResourceUse,
 };
 use worldrunner_render_post::{
     AuthoredEntry, PassEntry, PassSlot, ProgramImports, ProgramSegment, ResourceRef,
@@ -31,6 +31,11 @@ mod terminal_path;
 #[cfg(feature = "unity")]
 pub(crate) use terminal::TerminalCheck;
 
+mod operation_list;
+pub(crate) use operation_list::OperationList;
+#[cfg(feature = "unity")]
+pub(crate) use operation_list::OperationStorage;
+
 /// A checked export and the precise texture it names in the frame plan.
 pub(crate) struct Export {
     pub(crate) resource: ResourceRef,
@@ -43,7 +48,7 @@ pub struct PendingOffscreen {
     pub(crate) authority: SubmissionAuthority,
     pub(crate) lease: FrameLease,
     pub(crate) registry: ResourceRegistry,
-    pub(crate) operations: Vec<TypedOperation>,
+    pub(crate) operations: OperationList,
     pub(crate) reads: Vec<ResourceUse>,
     pub(crate) exports: Vec<Export>,
     pub(crate) shares: Vec<Arc<Reservation>>,

@@ -32,6 +32,7 @@ use crate::unity::targets::ConstantBufferTarget;
 use crate::unity::targets::TextureTarget;
 use worldrunner_unity_serialized::shader_parameters::ResourceKind;
 
+use super::build_metrics::{BuildMetrics, BuildSpan};
 use super::constants_plan::ConstantsPlan;
 use super::counts::DrawCounts;
 use super::defaults::DeclaredInputs;
@@ -155,6 +156,7 @@ pub(super) struct DrawSpec<'a> {
 
 /// The parts of the state a draw is planned from, borrowed from it together.
 pub(super) struct Services<'a> {
+    pub(super) metrics: Option<&'a BuildMetrics>,
     pub(super) runtime: &'a mut ProgramRuntime,
     pub(super) shaders: &'a mut HashMap<ShaderId, ProgramShader>,
     pub(super) programs: &'a mut HashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
@@ -425,6 +427,7 @@ impl Services<'_> {
                 binding: slot.binding,
                 what: "a uniform buffer no parameter describes",
             })?;
+        let _pack_span = BuildSpan::start(self.metrics.map(|metrics| &metrics.pack_constants));
         let target = &entry.constants[index];
         let min_len = usize::try_from(slot.min_size).unwrap_or(usize::MAX);
         let texel_sizes = texel_size::texel_sizes(
@@ -443,7 +446,14 @@ impl Services<'_> {
         if let Some(set) = &dots {
             values.insert(0, set);
         }
-        let packed = blocks.get(entry, index, min_len, &values, &self.runtime.counters)?;
+        let packed = blocks.get(
+            entry,
+            index,
+            min_len,
+            &values,
+            &self.runtime.counters,
+            self.metrics,
+        )?;
         if let Some(facts) = plan.facts.as_mut() {
             facts.note_constants(&target.buffer, packed, slot.visibility, &values);
         }

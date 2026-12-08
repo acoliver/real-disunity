@@ -1,11 +1,14 @@
 //! Repeated builds must do less work while emitting the same uploads and pixels as cold builds.
 
+use std::time::{Duration, Instant};
+
 use worldrunner_render_gpu::submission::SubmissionAuthority;
-use worldrunner_render_post::contracts::TypedWork;
+use worldrunner_render_post::contracts::{RasterId, TypedWork};
 use worldrunner_render_program::ids::{CameraId, MaterialId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::RuntimeStats;
+use worldrunner_render_program::unity::offscreen::BuildMetrics;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::shader::PassSelector;
 
@@ -157,6 +160,62 @@ fn registered_uses(rig: &mut Rig, frame: &OffscreenFrame) -> (u64, usize) {
 }
 
 #[test]
+fn measured_build_records_all_phases_inside_the_build_and_counts_prototype_reuse() {
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let cold = measured_build(&mut rig, &frame);
+    assert_eq!(cold.camera_passes.get(), 2);
+    assert_eq!(cold.planned_draws.get(), 2);
+    assert_eq!(cold.uniform_blocks_packed.get(), 4);
+    assert!(cold.bytes_packed.get() > 0);
+    assert_eq!(cold.pipeline_prototype_hits.get(), 0);
+    assert_eq!(cold.pipeline_prototype_misses.get(), 2);
+
+    let warm = measured_build(&mut rig, &frame);
+    assert_eq!(warm.uniform_blocks_packed.get(), 0);
+    assert_eq!(warm.bytes_packed.get(), 0);
+    assert_eq!(warm.pipeline_prototype_hits.get(), 0);
+    assert_eq!(warm.pipeline_prototype_misses.get(), 0);
+
+    // Replacing the texture invalidates its checked bind group and draw, not their pipeline.
+    put_albedo(&mut rig, 64);
+    let rebound = measured_build(&mut rig, &frame);
+    assert_eq!(rebound.pipeline_prototype_hits.get(), 1);
+    assert_eq!(rebound.pipeline_prototype_misses.get(), 0);
+}
+
+fn measured_build(rig: &mut Rig, frame: &OffscreenFrame) -> BuildMetrics {
+    let metrics = BuildMetrics::default();
+    let started = Instant::now();
+    let operations = rig
+        .state
+        .build_measured(&mut rig.runtime, &rig.arena, frame, Some(&metrics))
+        .unwrap();
+    let build = started.elapsed();
+    for (name, elapsed) in [
+        ("targets", metrics.targets.get()),
+        ("plan", metrics.plan.get()),
+        ("pack_constants", metrics.pack_constants.get()),
+        ("upload", metrics.upload.get()),
+        ("finish", metrics.finish.get()),
+    ] {
+        assert!(elapsed > Duration::ZERO, "no time recorded for {name}");
+    }
+    let packing = metrics.pack_constants.get();
+    let exclusive_plan = metrics.plan.get().checked_sub(packing).unwrap();
+    assert!(
+        metrics.targets.get()
+            + exclusive_plan
+            + packing
+            + metrics.upload.get()
+            + metrics.finish.get()
+            <= build
+    );
+    assert_eq!(operations.planned_draws(), 2);
+    metrics
+}
+
+#[test]
 fn unchanged_two_pass_build_reuses_every_block_and_selection() {
     let mut rig = noop();
     let frame = two_passes(&mut rig);
@@ -257,4 +316,77 @@ fn retained_descriptions_match_cold_rgba_across_resource_generations() {
         measured.push(described(before, rig.runtime.stats()));
     }
     assert_eq!(measured, [[0, 0, 0], [1, 0, 1]]);
+}
+
+#[test]
+fn offscreen_handoff_reuses_operation_capacity_and_matches_cold_rgba_and_order() {
+    let mut warm = Rig::new();
+    let frame = two_passes(&mut warm);
+    let first = handoff_pixels(&mut warm, &frame);
+    let before = warm.runtime.stats().offscreen_operation_list_growths;
+    assert!(before > 0, "the cold packet allocated its operation list");
+    let second = handoff_pixels(&mut warm, &frame);
+    let mut cold = Rig::new();
+    two_passes(&mut cold);
+    assert_eq!(second, handoff_pixels(&mut cold, &frame));
+    assert_eq!(first, second);
+    assert_eq!(
+        warm.runtime.stats().offscreen_operation_list_growths - before,
+        0
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HandoffWork {
+    Upload(Vec<u8>),
+    Draws(usize),
+    Readback {
+        bytes_per_row: u32,
+        rows_per_image: u32,
+    },
+}
+
+fn handoff_pixels(
+    rig: &mut Rig,
+    frame: &OffscreenFrame,
+) -> (Vec<(RasterId, HandoffWork)>, Vec<Vec<u8>>) {
+    let mut operations = rig.build(frame).unwrap();
+    let images = [TARGET, OTHER].map(|texture| operations.read_back(texture, 0, 0).unwrap());
+    let ordered: Vec<_> = operations
+        .operations()
+        .iter()
+        .map(|op| {
+            let work = match &op.work {
+                TypedWork::Upload { bytes, .. } => HandoffWork::Upload(bytes.clone()),
+                TypedWork::Draws { draws, .. } => HandoffWork::Draws(draws.len()),
+                TypedWork::ReadbackTexture {
+                    bytes_per_row,
+                    rows_per_image,
+                    ..
+                } => HandoffWork::Readback {
+                    bytes_per_row: *bytes_per_row,
+                    rows_per_image: *rows_per_image,
+                },
+                work => panic!("unexpected operation: {work:?}"),
+            };
+            (op.id, work)
+        })
+        .collect();
+    let recording = rig.gpu.authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.into_pending().admit(&recording).unwrap();
+    assert!(admitted.ids().eq(ordered.iter().map(|(id, _)| *id)));
+    admitted
+        .prepare_authored(recording)
+        .unwrap()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
+    (
+        ordered,
+        images
+            .into_iter()
+            .map(|image| image.bytes(&rig.gpu.device))
+            .collect(),
+    )
 }

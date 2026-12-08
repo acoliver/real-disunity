@@ -71,3 +71,4 @@ The normal configuration budget covers the allocation on startup and replacement
 With reflections disabled, the capability adds no storage.
 A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
 The retained host reads the capability from `SceneEffects::with_mesh_alpha`; changing it takes the settings rebuild path.
+A retained settings edit the configuration refuses is terminal for the host, as for every settings edit.

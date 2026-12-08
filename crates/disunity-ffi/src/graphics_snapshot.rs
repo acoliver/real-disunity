@@ -84,6 +84,7 @@ pub extern "C" fn disunity_profile_graphics_report(world: u64) -> crate::Disunit
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_graphics_snapshot(
     world: u64,
+    _applied_serial: u64,
     buffer: *mut u8,
     capacity: u32,
     length: *mut u32,

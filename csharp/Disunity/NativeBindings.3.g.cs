@@ -499,7 +499,7 @@ namespace Disunity.Native
         ///  writable for one value.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_graphics_snapshot", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_graphics_snapshot(ulong world, byte* buffer, uint capacity, uint* length);
+        internal static extern DisunityResult disunity_graphics_snapshot(ulong world, ulong appliedSerial, byte* buffer, uint capacity, uint* length);
         /// <summary>
         ///  Records the per-frame messages (bit 0 `FixedUpdate`, bit 1 `Update`, bit 2 `LateUpdate`) that
         ///  the script bound to `identity` defines. The script then receives only those messages. A script

@@ -33,10 +33,10 @@ internal static unsafe partial class CommandWireReader
     internal static byte[] Snapshot(ulong world)
     {
         uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, null, 0, &length));
+        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, 0, null, 0, &length));
         var bytes = new byte[length];
         fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, pointer, length, &length));
+            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, 0, pointer, length, &length));
         return bytes;
     }
 

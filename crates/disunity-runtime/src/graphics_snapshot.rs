@@ -14,7 +14,8 @@ use crate::native::DisunityResult;
 use crate::{DisunityHost, GpuFlush, HostError};
 
 /// `disunity_graphics_snapshot`: world, buffer, capacity and the length written.
-pub(crate) type SnapshotCall = unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> DisunityResult;
+pub(crate) type SnapshotCall =
+    unsafe extern "C" fn(u64, u64, *mut u8, u32, *mut u32) -> DisunityResult;
 
 thread_local! {
     static PROFILE_FRAME: Cell<Option<u64>> = const { Cell::new(None) };
@@ -30,10 +31,10 @@ fn fetch(
 ) -> Result<GraphicsSnapshot, HostError> {
     let mut length = 0_u32;
     // SAFETY: a zero capacity writes only the length; `length` is writable for one value.
-    check(unsafe { call(world, std::ptr::null_mut(), 0, &mut length) })?;
+    check(unsafe { call(world, 0, std::ptr::null_mut(), 0, &mut length) })?;
     let mut bytes = vec![0_u8; length as usize];
     // SAFETY: `bytes` holds `length` writable bytes, the capacity passed.
-    check(unsafe { call(world, bytes.as_mut_ptr(), length, &mut length) })?;
+    check(unsafe { call(world, 0, bytes.as_mut_ptr(), length, &mut length) })?;
     bytes.truncate(length as usize);
     let frame = PROFILE_FRAME.get();
     let started = frame.map(|_| Instant::now());

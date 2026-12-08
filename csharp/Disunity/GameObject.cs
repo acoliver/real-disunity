@@ -59,11 +59,7 @@ public sealed class GameObject : Object, IDisposable
     internal bool PersistsAcrossLoads { get; set; }
     public Transform Transform { get; internal set; }
     public Transform transform => Transform;
-    public T? GetComponent<T>() where T : class
-    {
-        using var timing = Disunity.Hosting.UpdateTiming.Api("GetComponent");
-        return DisunityHost.Components(this).OfType<T>().FirstOrDefault();
-    }
+    public T? GetComponent<T>() where T : class => (T?)(object?)ComponentQueries.First(this, typeof(T));
     /// <summary>Adds a <typeparamref name="T"/>, which may have a non-public constructor as UI components do.</summary>
     public T AddComponent<T>() where T : Component => (T)AddComponent(typeof(T));
 
@@ -205,17 +201,17 @@ public sealed class GameObject : Object, IDisposable
     }
 
 
-    public Component? GetComponent(Type type) => ComponentQueries.On(this, type).FirstOrDefault();
+    public Component? GetComponent(Type type) => ComponentQueries.First(this, type);
 
     public bool TryGetComponent<T>([MaybeNullWhen(false)] out T component)
     {
-        component = (T?)(object?)ComponentQueries.On(this, typeof(T)).FirstOrDefault();
+        component = (T?)(object?)ComponentQueries.First(this, typeof(T));
         return component is not null;
     }
 
     public bool TryGetComponent(Type type, [MaybeNullWhen(false)] out Component component)
     {
-        component = ComponentQueries.On(this, type).FirstOrDefault();
+        component = ComponentQueries.First(this, type);
         return component is not null;
     }
 
@@ -232,10 +228,10 @@ public sealed class GameObject : Object, IDisposable
     internal Component AttachNew(Type componentType) =>
         DisunityHost.AttachComponent(this, (Component)Activator.CreateInstance(componentType, nonPublic: true)!);
 
-    public Component[] GetComponents(Type type) => ComponentQueries.On(this, type).ToArray();
-    public T[] GetComponents<T>() => ComponentQueries.On(this, typeof(T)).Cast<T>().ToArray();
-    public void GetComponents(Type type, List<Component> results) => ComponentQueries.Fill(results, ComponentQueries.On(this, type));
-    public void GetComponents<T>(List<T> results) => ComponentQueries.Fill(results, ComponentQueries.On(this, typeof(T)));
+    public Component[] GetComponents(Type type) => ComponentQueries.All<Component>(this, type);
+    public T[] GetComponents<T>() => ComponentQueries.All<T>(this, typeof(T));
+    public void GetComponents(Type type, List<Component> results) => ComponentQueries.Fill(this, type, results);
+    public void GetComponents<T>(List<T> results) => ComponentQueries.Fill(this, typeof(T), results);
 
     public Component? GetComponentInChildren(Type type) => GetComponentInChildren(type, false);
     public Component? GetComponentInChildren(Type type, bool includeInactive) => ComponentQueries.InChildren(this, type, includeInactive).FirstOrDefault();

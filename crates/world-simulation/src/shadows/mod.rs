@@ -17,13 +17,14 @@ mod directional;
 mod frame;
 mod gather;
 mod local;
+mod roster;
 
 use glam::{Mat4, Vec3, Vec4};
 
 pub use directional::{DirectionalSplit, directional_split};
-pub(crate) use gather::ShadowBoxes;
 pub use gather::{CasterSource, LocalBounds};
 pub use local::{point_split, spot_split};
+pub(crate) use roster::ShadowRoster;
 
 /// The shadow casting mode value of a renderer that casts no shadow.
 pub const CASTS_NO_SHADOW: u32 = 0;

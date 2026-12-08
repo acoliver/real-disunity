@@ -56,12 +56,12 @@ pub(crate) fn opaque_source<'a>(
     snapshot_source(PassPlan { passes, views }, config, depth, false)
 }
 
-pub(crate) fn snapshot_source<'a>(
-    plan: PassPlan<'a>,
+pub(crate) fn snapshot_source(
+    plan: PassPlan<'_>,
     config: FrameConfig,
     depth: bool,
     before_alpha: bool,
-) -> Result<&'a AttachmentView, FrameError> {
+) -> Result<&AttachmentView, FrameError> {
     let entry = if before_alpha {
         PassEntry::STOCK_MESH_ALPHA
     } else {

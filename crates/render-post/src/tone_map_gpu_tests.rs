@@ -36,7 +36,7 @@ pub(crate) fn half_words_within_one_step(actual: u16, expected: u16) -> bool {
     actual & 0x8000 == 0 && expected & 0x8000 == 0 && actual.abs_diff(expected) <= 1
 }
 
-fn encode(value: f64) -> f64 {
+pub(crate) fn encode(value: f64) -> f64 {
     if value <= 0.003_130_8 {
         value * 12.92
     } else {

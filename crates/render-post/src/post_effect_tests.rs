@@ -440,7 +440,7 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
 }
 
 // Use the production reader stages directly: the public tone map requires a half-float scene.
-pub(super) struct OverflowReadback(crate::hdr_post::HdrPost);
+pub(super) struct OverflowReadback(crate::hdr_post::HdrPost, f64);
 
 impl StageFactory for OverflowReadback {
     fn build(
@@ -454,7 +454,7 @@ impl StageFactory for OverflowReadback {
             targets,
             0,
             wgpu::TextureFormat::Rgba8UnormSrgb,
-            1.0,
+            self.1,
             ToneMap::Reinhard,
         ))
     }
@@ -466,11 +466,23 @@ impl OverflowReadback {
         settings: &HdrPostSettings,
         size: [u32; 2],
     ) -> PostChain<Self> {
+        Self::with_exposure(device, settings, size, 1.0)
+    }
+
+    fn with_exposure(
+        device: &wgpu::Device,
+        settings: &HdrPostSettings,
+        size: [u32; 2],
+        exposure: f64,
+    ) -> PostChain<Self> {
         PostChain::new(
             device,
             FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1),
             Resources::default(),
-            Self(crate::hdr_post::HdrPost::new(device, settings).unwrap()),
+            Self(
+                crate::hdr_post::HdrPost::new(device, settings).unwrap(),
+                exposure,
+            ),
             crate::SceneDepth::Independent,
         )
         .unwrap()
@@ -493,6 +505,29 @@ impl OverflowReadback {
             Ok::<_, PostError>(())
         });
         out
+    }
+}
+
+#[test]
+fn gpu_and_cpu_tone_mapping_agree_on_capped_scene_input() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let exposure = 1.0 / 65_504.0_f64;
+    let c = OverflowReadback::with_exposure(&device, &HdrPostSettings::default(), [2, 1], exposure);
+    let out = OverflowReadback::step(
+        &c,
+        &device,
+        &queue,
+        "let v=select(80000.0,bitcast<f32>(0x7f800000u),p.x>1.0);return vec4<f32>(v,v,v,1.0);",
+    );
+    let bytes = pixels(&device, &queue, &out);
+    assert_eq!(&bytes[..4], &bytes[4..]);
+    for (pixel, radiance) in bytes.chunks_exact(4).zip([80_000.0, f64::INFINITY]) {
+        let expected = ToneMapOutput::evaluate(radiance, exposure);
+        let encoded = crate::tone_map_gpu_tests::encode(expected) * 255.0;
+        assert!(
+            (f64::from(pixel[0]) - encoded).abs() <= 1.0,
+            "radiance={radiance}, CPU={encoded}, GPU={pixel:?}"
+        );
     }
 }
 

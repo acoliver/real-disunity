@@ -69,7 +69,10 @@ pub(super) fn arrange(adapted: &mut Adapted, reads: &[TargetRead]) {
             listing(first.frame, index, record, &adapted.frame.render_textures)
         );
     }
-    adapted.frame.taps = reads.iter().map(|read| read.record).collect();
+    adapted
+        .frame
+        .taps
+        .extend(reads.iter().map(|read| read.record));
     adapted.report.reads = reads
         .iter()
         .filter_map(|read| {

@@ -11,7 +11,7 @@ use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, 
 use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Camera, Material, OffscreenFrame, Record, RenderDimension, UndeclaredTextures,
+    Camera, Material, OffscreenFrame, Record, RenderDimension,
 };
 use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 use worldrunner_render_program::unity::shader::PassSelector;
@@ -43,6 +43,8 @@ mod adaptation;
 mod finish;
 pub(super) use finish::texture_spec;
 mod skip;
+mod storage;
+pub(super) use storage::FrameStorage;
 
 pub(crate) use adaptation::FrameWork;
 pub use adaptation::{
@@ -285,6 +287,7 @@ pub(super) struct Mapper<'a> {
     /// What the frame's commands have set so far.
     pub(super) script: Script,
     pub(super) placements: Vec<Placed>,
+    pub(super) storage: &'a mut FrameStorage,
     pub(super) authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
     cameras: BTreeMap<(ComponentHandle, [u32; 2], u32), CameraId>,
     /// The renderer sets of the snapshot's camera renders, by their index in the snapshot.
@@ -304,32 +307,14 @@ impl<'a> Mapper<'a> {
         snapshot: &'a GraphicsSnapshot,
         available: &'a Available,
         settings: &'a Settings,
+        storage: &'a mut FrameStorage,
     ) -> Self {
         let mut textures = Textures::new(
             &snapshot.render_textures,
             &available.textures,
             &available.refused_textures,
         );
-        let mut frame = OffscreenFrame {
-            // A texture nothing sets and the shader does not declare reads the grey default,
-            // command-buffer records included: a 2D one for a 2D slot, a cube for a cube slot
-            // and a 3D one for a 3D slot.
-            undeclared_textures: UndeclaredTextures {
-                d2: available
-                    .default_textures
-                    .contains(&DefaultTexture::Grey)
-                    .then(|| DefaultTexture::Grey.id()),
-                cube: available
-                    .default_textures
-                    .contains(&DefaultTexture::GreyCube)
-                    .then(|| DefaultTexture::GreyCube.id()),
-                d3: available
-                    .default_textures
-                    .contains(&DefaultTexture::Grey3d)
-                    .then(|| DefaultTexture::Grey3d.id()),
-            },
-            ..OffscreenFrame::default()
-        };
+        let (mut frame, placements) = storage.begin(available);
         if let Some(global) = &snapshot.global {
             frame.globals = layer(&global.properties, &mut textures);
             frame.global_keywords.clone_from(&global.keywords);
@@ -359,7 +344,8 @@ impl<'a> Mapper<'a> {
                 ..Report::default()
             },
             script,
-            placements: Vec::new(),
+            placements,
+            storage,
             authored_producer: None,
             cameras: BTreeMap::new(),
             sets: BTreeMap::new(),
@@ -721,7 +707,7 @@ impl<'a> Mapper<'a> {
             }
             None => (ids::material(id), own),
         };
-        if !self.frame.materials.contains_key(&named) {
+        if self.storage.materials_written.insert(named) {
             let defaults: Vec<(String, TextureId)> = info
                 .texture_defaults
                 .iter()

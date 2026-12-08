@@ -3,7 +3,7 @@
 use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
-use super::{Adapted, Available, Mapper, Settings};
+use super::{Adapted, Available, FrameStorage, Mapper, Settings};
 use crate::offscreen::{UiBatch, UiFrame};
 
 /// A host snapshot and the optional UI work authored while mapping it.
@@ -65,7 +65,14 @@ pub fn adapt_probing(
     settings: &Settings,
     probe: bool,
 ) -> Adapted {
-    adapt_snapshot(snapshot.into(), available, settings, probe, None)
+    adapt_snapshot(
+        snapshot.into(),
+        available,
+        settings,
+        probe,
+        None,
+        &mut FrameStorage::default(),
+    )
 }
 
 pub(in crate::offscreen) fn adapt_snapshot(
@@ -78,6 +85,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
     settings: &Settings,
     probe: bool,
     producer: Option<ProducerSelection<'_>>,
+    storage: &mut FrameStorage,
 ) -> Adapted {
     let producer = producer.or_else(|| {
         settings
@@ -85,7 +93,7 @@ pub(in crate::offscreen) fn adapt_snapshot(
             .as_ref()
             .map(|request| (request, snapshot.work.len()))
     });
-    let mut mapper = Mapper::new(snapshot, available, settings);
+    let mut mapper = Mapper::new(snapshot, available, settings, storage);
     if probe {
         mapper.probe_dispatch_targets();
     }

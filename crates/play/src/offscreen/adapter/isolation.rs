@@ -236,22 +236,25 @@ fn probe_records(
     frame: &mut OffscreenFrame,
     mut keep: impl FnMut(&OffscreenFrame, &Record) -> bool,
 ) {
-    let records = std::mem::take(&mut frame.records);
-    let mut kept = Vec::new();
+    let mut records = std::mem::take(&mut frame.records);
+    let mut kept = 0;
     // A record stands alone with the globals that were in force for it.
     let mut globals = None;
-    for record in records {
+    for index in 0..records.len() {
+        let record = &records[index];
         if matches!(record, Record::Globals(_)) {
             globals = Some(record.clone());
-            kept.push(record);
-            continue;
+        } else {
+            let work = globals.iter().cloned().chain([record.clone()]).collect();
+            if !check_part(frame, work, |part| keep(part, record)) {
+                continue;
+            }
         }
-        let work = globals.iter().cloned().chain([record.clone()]).collect();
-        if check_part(frame, work, |part| keep(part, &record)) {
-            kept.push(record);
-        }
+        records.swap(index, kept);
+        kept += 1;
     }
-    frame.records = kept;
+    records.truncate(kept);
+    frame.records = records;
 }
 
 #[cfg(test)]

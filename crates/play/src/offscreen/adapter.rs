@@ -25,6 +25,7 @@ use worldrunner_world_simulation::graphics::{
 use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
+use super::frame::FrameStorage;
 use super::frame::{
     Adapted, Available, BLIT_MESH, PASS_TAG, ProducerSelection, Report, Settings, ShaderInfo,
     adapt_snapshot,
@@ -91,6 +92,7 @@ pub struct OffscreenAdapter {
     collections: u64,
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
+    frame_storage: FrameStorage,
 }
 
 /// A stored mesh or texture the adapter has read: the generation, the generation of the sampler
@@ -135,6 +137,7 @@ impl OffscreenAdapter {
             epoch: 0,
             collections: 0,
             targets: BTreeMap::new(),
+            frame_storage: FrameStorage::default(),
         }
     }
 
@@ -253,6 +256,7 @@ impl OffscreenAdapter {
             &self.settings,
             inputs.probe,
             inputs.producer,
+            &mut self.frame_storage,
         );
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         for spec in &adapted.frame.render_textures {
@@ -260,6 +264,12 @@ impl OffscreenAdapter {
         }
         adapted.report.absorb_failures(notes);
         adapted
+    }
+
+    pub(super) fn recycle_frame(&mut self, adapted: Adapted) -> Report {
+        self.frame_storage
+            .recycle(adapted.frame, adapted.placements);
+        adapted.report
     }
 
     fn retain_targets(&mut self, work: &FrameWork<'_>, gpu: &mut Gpu<'_>) -> BTreeSet<TextureId> {

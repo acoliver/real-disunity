@@ -153,7 +153,7 @@ impl Mapper<'_> {
         };
         let renderer = ids::mesh_draw_renderer(self.script.mesh_draws);
         self.script.mesh_draws += 1;
-        self.frame.renderers.insert(
+        self.insert_renderer(
             renderer,
             Renderer {
                 mesh: ids::mesh(mesh),
@@ -168,23 +168,22 @@ impl Mapper<'_> {
             },
         );
         let slot = usize::try_from(submesh).unwrap_or(usize::MAX);
+        let mut draws = self.storage.draws.pop().unwrap_or_default();
+        draws.extend(selectors.into_iter().map(|pass| ListDraw {
+            renderer,
+            slot,
+            material: Some(named),
+            pass,
+            instances: prepared.instances.clone(),
+            per_draw: PropertyLayer::default(),
+        }));
         Ok(vec![Record::Draws(Arc::new(DrawList {
             camera_ui: None,
             raster,
             target,
             values,
             front_face: IMAGE_FRONT_FACE,
-            draws: selectors
-                .into_iter()
-                .map(|pass| ListDraw {
-                    renderer,
-                    slot,
-                    material: Some(named),
-                    pass,
-                    instances: prepared.instances.clone(),
-                    per_draw: PropertyLayer::default(),
-                })
-                .collect(),
+            draws,
         }))])
     }
 

@@ -51,9 +51,7 @@ impl Mapper<'_> {
             }
             match self.renderer(view) {
                 Ok(renderer) => {
-                    self.frame
-                        .renderers
-                        .insert(RendererId(index as u64), renderer);
+                    self.insert_renderer(RendererId(index as u64), renderer);
                 }
                 Err(skip) => *self.report.renderers_skipped.entry(skip).or_default() += 1,
             }
@@ -74,12 +72,16 @@ impl Mapper<'_> {
         // A slot with no material draws nothing, but the frame's slots are positional: a gap
         // before a drawn slot cannot be said, so that renderer is left out. Slots after the last
         // drawn one are simply not listed.
-        let mut slots = Vec::new();
+        let mut slots = self.storage.slots.pop().unwrap_or_default();
         let mut gap = false;
         let mut cause = None;
         for slot in &view.materials {
             match slot.map(|id| self.material(id, view.render_queue)) {
-                Some(Ok(_)) if gap => return Err(RendererSkip::EmptySlot),
+                Some(Ok(_)) if gap => {
+                    slots.clear();
+                    self.storage.slots.push(slots);
+                    return Err(RendererSkip::EmptySlot);
+                }
                 Some(Ok(named)) => slots.push(named),
                 Some(Err(skip)) => {
                     cause.get_or_insert(RendererSkip::of_material(skip));
@@ -89,6 +91,7 @@ impl Mapper<'_> {
             }
         }
         if slots.is_empty() {
+            self.storage.slots.push(slots);
             return Err(cause.unwrap_or(RendererSkip::NoMaterial));
         }
         let block = view
@@ -110,6 +113,11 @@ impl Mapper<'_> {
                 view.rendering_layer_mask,
             ),
         })
+    }
+
+    pub(in crate::offscreen) fn insert_renderer(&mut self, id: RendererId, renderer: Renderer) {
+        self.storage.renderers_written.insert(id);
+        self.frame.renderers.insert(id, renderer);
     }
 
     /// Notes that the frame holds a render texture of `code`.
@@ -169,6 +177,7 @@ impl Mapper<'_> {
                     .or_default() += 1;
             }
         }
+        self.storage.discard_unwritten(&mut self.frame);
         Adapted {
             frame: self.frame,
             report: self.report,

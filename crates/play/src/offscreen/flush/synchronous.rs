@@ -124,10 +124,11 @@ impl OffscreenHost {
             self.runtime.profile_pipeline_cache(false);
         }
         self.note("flush", live_before, &adapted.report, error);
+        let report = self.adapter.recycle_frame(adapted);
         result.map(|produced| FlushOutcome {
             writes: produced.writes,
             pixels: produced.pixels,
-            report: std::mem::take(&mut adapted.report),
+            report,
         })
     }
 
@@ -139,6 +140,20 @@ impl OffscreenHost {
     ) -> Result<Produced, FlushError> {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
+        let result = self.run_parts(snapshot, adapted, buffers, &placements, &records);
+        adapted.placements = placements;
+        adapted.frame.records = records;
+        result
+    }
+
+    fn run_parts(
+        &mut self,
+        snapshot: &GraphicsSnapshot,
+        adapted: &mut Adapted,
+        buffers: &mut GpuBuffers,
+        placements: &[crate::offscreen::frame::Placed],
+        records: &[Record],
+    ) -> Result<Produced, FlushError> {
         let mut built = 0;
         let mut from = 0;
         let mut pixels = Vec::new();
@@ -150,14 +165,14 @@ impl OffscreenHost {
         {
             // The parts before the last are built and submitted now, so their planned draws are
             // dropped before the next part plans its own.
-            let mut parts = parts::split(&adapted.frame, &records, from..until, self.draw_budget);
+            let mut parts = parts::split(&adapted.frame, records, from..until, self.draw_budget);
             let last = parts.pop().unwrap_or(from..until);
-            built += self.submit_parts(&records, &parts, adapted)?;
+            built += self.submit_parts(records, &parts, adapted)?;
             from = until;
             // The first build also creates the render textures the dispatches bind.
             let skippable = index > 0 || placements.is_empty();
             let (mut operations, kept, wrote_screen) =
-                self.build_last_part(&records, last, skippable, adapted)?;
+                self.build_last_part(records, last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
             let prepared =

@@ -352,6 +352,7 @@ fn fresh_non_overlapping_runs_share_one_scratch_pass() {
         &Settings::default(),
         false,
         None,
+        &mut crate::offscreen::frame::FrameStorage::default(),
     );
     assert!(adapted.ui_error.is_none(), "{:?}", adapted.ui_error);
     let atlas_target = ids::render_texture(atlas_id());

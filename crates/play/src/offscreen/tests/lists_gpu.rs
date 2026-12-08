@@ -43,7 +43,7 @@ fn quad(world: &mut World, tint: [f32; 4], place: [f32; 4]) {
 /// The commands of a pipeline that clears `drawn` to `clear`, sets a camera up for it and draws
 /// the forward list of everything its culling keeps. A camera render into `unrelated` makes the
 /// world copy the renderers, as it copies only those of the layers that camera renders name.
-fn pipeline(
+pub(super) fn pipeline(
     world: &mut World,
     drawn: RenderTextureId,
     unrelated: RenderTextureId,

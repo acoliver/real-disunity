@@ -437,7 +437,8 @@ fn relief_occluder_fixture() -> RenderScene {
     let material = |alpha_mode| {
         SceneMaterial::new(SceneMaterialParts {
             albedo: TextureHandle::from_raw(texture),
-            normal: None,
+            normal: matches!(alpha_mode, SceneAlphaMode::Blend(_))
+                .then_some(TextureHandle::from_raw(texture + 1)),
             roughness_metallic: None,
             ambient_occlusion: None,
             self_illumination: None,
@@ -463,8 +464,8 @@ fn relief_occluder_fixture() -> RenderScene {
     meshes.extend([relief.geometry().meshes()[0].clone(), card(None)]);
     let mut objects = base.geometry().objects().to_vec();
     for (index, position, scale) in [
-        (0, [OFFSET[0], OFFSET[1], 650], 2_000_000),
-        (1, [OFFSET[0] - 850, OFFSET[1] - 1_400, 1_400], 850_000),
+        (0, [OFFSET[0], OFFSET[1] - 4_900, 650], 1_350_000),
+        (1, [OFFSET[0] - 550, OFFSET[1] - 5_600, 1_200], 600_000),
     ] {
         objects.push(
             SceneObject::new(

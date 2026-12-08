@@ -541,7 +541,9 @@ fn read_bloom_output(
         .unwrap();
     target.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    target.read_encoded(context, submission).unwrap()
+    target
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
 }
 
 fn assert_isolated_overflow_bloom(context: &GpuContext, base: &RenderScene) {

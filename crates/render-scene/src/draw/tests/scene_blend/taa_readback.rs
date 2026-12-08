@@ -126,7 +126,9 @@ fn read_frames(context: &GpuContext, depth_write: bool) -> (f32, f32, Vec<[f32; 
             .unwrap();
         target.encode_readback(&mut encoder).unwrap();
         let submission = encoder.finish().submit().unwrap();
-        let image = target.read_encoded(context, submission).unwrap();
+        let image = target
+            .read_encoded(context, submission.index().unwrap())
+            .unwrap();
         let mixed = pixel(&image, TARGET / 2, TARGET / 2);
         assert!(
             mixed[0] > 50 && mixed[2] > 50,

@@ -244,6 +244,7 @@ fn select_frame(
                     .iter_mut()
                     .map(|(matrix, selection)| (*matrix, selection))
                     .collect::<Vec<_>>(),
+                super::test_hooks::tasks(),
                 4,
             );
         },
@@ -280,7 +281,11 @@ fn assert_camera_matches_scan(
                     casters_only,
                     ..Selection::default()
                 };
-                placements.select_each(&mut [(frame.camera, &mut selection)], 1);
+                placements.select_each(
+                    &mut [(frame.camera, &mut selection)],
+                    super::test_hooks::tasks(),
+                    1,
+                );
                 assert_eq!(
                     summary(&selection),
                     summary(&scan(

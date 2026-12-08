@@ -318,11 +318,13 @@ Both stock conversions also check the current values they use, including caller 
 - UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
   Authored normals and tangents must form usable directions after quantization. A non-finite frame lane, invalid tangent sign, zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   If a primitive omits `NORMAL`, the loader checks the tangent accessor structure, ignores its payload and generates flat normals. Zero-area faces return an error with the mesh, primitive and triangle indices.
-  Generated tangents use an area-weighted per-vertex basis with a five-degree split and a separate frame for each handedness. This basis differs from MikkTSpace.
-  Before averaging, each corner's tangent direction is `+dP/dU` projected onto its normal plane, and its output W is the sign of `dot(cross(N, T), -dP/dV)` in the normal texture's mapped coordinates when the dot product is nonzero.
-  The stored bitangent `cross(N, T) * W` is perpendicular to the averaged tangent and need not be parallel to `-dP/dV`.
-  Collapsed UVs use an orthonormal fallback.
-  Fallback-only groups, vertices no triangle reaches, and frames with a zero handedness dot product emit W = -1, so collapsed corners can share a sign with compatible corners from nondegenerate triangles.
+  Generated tangents assign handedness per corner before averaging, using the normal texture's mapped UVs.
+  The corner tangent `T_corner` is `+dP/dU` projected onto the normal plane and normalized. A nonzero handedness dot product sets W to the sign of `dot(cross(N, T_corner), -dP/dV)`.
+  If the projected tangent vanishes, the corner uses an orthonormal fallback direction and still uses `dP/dV` to determine handedness.
+  A corner with zero derivatives (collapsed UVs or a singular UV mapping) uses the orthonormal fallback with W = -1. A vertex no triangle reaches also emits that fallback with W = -1.
+  A zero handedness dot product emits W = -1 with the corner's tangent direction, whether projected or fallback.
+  Corners at a vertex group by handedness and a five-degree direction test. Each group stores the normalized area-weighted average of its tangent directions and keeps its W.
+  The stored bitangent `cross(N, T) * W` need not point toward decreasing V for every triangle contributing to the average. This basis differs from MikkTSpace.
   Generated and regenerated frames must pass the scene frame check after quantization.
   `tangents_generated()` reports the loader's choice. Strict conversion rejects a generated basis for a normal map; lossy conversion reports `StockLoss::GeneratedTangents`.
   With a normal map, any UV rotation (including quarter turns) or UV-set change replaces authored tangents. Strict conversion rejects that change; lossy conversion reports `StockLoss::RegeneratedTangents`.

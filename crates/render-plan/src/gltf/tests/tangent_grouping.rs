@@ -266,9 +266,8 @@ fn off_axis_authored_and_generated_frames_agree_under_stock_mirrors() {
             let a = stock_mesh(&authored, 0, scale).unwrap();
             let g = stock_mesh(&generated, 0, scale).unwrap();
             let expected = frame_in_space(frame, space, 1);
-            let generated_expected = frame_in_space(frame, space, -GENERATED_W_FACTOR);
             assert_stock_quad(&a, expected, space, scale, "authored");
-            assert_stock_quad(&g, generated_expected, space, scale, "generated");
+            assert_stock_quad(&g, expected, space, scale, "generated");
         }
     }
 }
@@ -294,4 +293,172 @@ fn assert_stock_quad(
     assert_eq!(lod.indices(), QUAD_INDICES);
     assert_eq!(lod.vertices().len(), 4);
     assert_eq!(frames, [expected; 4], "{space:?} {scale:?} {path}");
+}
+
+const UNIT_CHART: [[u16; 2]; 3] = [[0, 0], [MAX_UV, 0], [0, MAX_UV]];
+const SKEW_POSITIONS: [Vec3; 5] = [
+    Vec3::ZERO,
+    Vec3::X,
+    Vec3::new(1.0, 0.01, 0.0),
+    Vec3::new(1.0, 0.06, 0.0),
+    Vec3::Y,
+];
+const SKEW_INDICES: [u16; 6] = [0, 1, 2, 0, 3, 4];
+
+fn unit_chart_triangle(normal: Vec3, v_edge: Vec3, unreferenced: bool) -> Vec<u8> {
+    let points = [Vec3::ZERO, Vec3::X, v_edge, Vec3::new(1.0, 1.0, 0.0)];
+    let normals = [normal, Vec3::Z, Vec3::Z, Vec3::Z];
+    let uv = [UNIT_CHART[0], UNIT_CHART[1], UNIT_CHART[2], [MAX_UV; 2]];
+    let n = if unreferenced { 4 } else { 3 };
+    indexed_normal_chart(&points[..n], &normals[..n], &uv[..n], &[0, 1, 2])
+}
+
+fn skew_chart() -> Vec<u8> {
+    let [origin, u, v] = UNIT_CHART;
+    indexed_normal_chart(
+        &SKEW_POSITIONS,
+        &[Vec3::Z; 5],
+        &[origin, u, v, u, v],
+        &SKEW_INDICES,
+    )
+}
+
+fn indexed_normal_chart(
+    positions: &[Vec3],
+    normals: &[Vec3],
+    uv: &[[u16; 2]],
+    indices: &[u16],
+) -> Vec<u8> {
+    let base = textured(&json!({"normalTexture":{"index":0}}));
+    edit_glb(&base, |doc, bin| {
+        let mut append = |accessor: usize, count, data: Vec<u8>| {
+            doc["bufferViews"][accessor]["byteOffset"] = json!(bin.len());
+            doc["bufferViews"][accessor]["byteLength"] = json!(data.len());
+            doc["accessors"][accessor]["count"] = json!(count);
+            bin.extend(data);
+        };
+        let vectors = |values: &[Vec3]| {
+            values
+                .iter()
+                .flat_map(|v| v.to_array())
+                .flat_map(f32::to_le_bytes)
+                .collect()
+        };
+        append(0, positions.len(), vectors(positions));
+        append(1, normals.len(), vectors(normals));
+        append(
+            2,
+            uv.len(),
+            uv.iter().flatten().flat_map(|v| v.to_le_bytes()).collect(),
+        );
+        append(
+            5,
+            indices.len(),
+            indices.iter().flat_map(|i| i.to_le_bytes()).collect(),
+        );
+        let bounds = |combine: fn(Vec3, Vec3) -> Vec3| {
+            positions
+                .iter()
+                .copied()
+                .reduce(combine)
+                .unwrap()
+                .to_array()
+        };
+        doc["accessors"][0]["min"] = json!(bounds(Vec3::min));
+        doc["accessors"][0]["max"] = json!(bounds(Vec3::max));
+        doc["meshes"][0]["primitives"][0]["attributes"] =
+            json!({"POSITION":0,"NORMAL":1,"TEXCOORD_0":2});
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+    })
+}
+
+const TANGENT_X: [i64; 4] = [UNIT, 0, 0, UNIT];
+const TRIANGLE_INDICES: &[u32] = &[0, 1, 2];
+
+#[test]
+fn unreferenced_vertex_gets_fallback_frame() {
+    let source = unit_chart_triangle(Vec3::Z, Vec3::Y, true);
+    assert_triangle_frames(&source, &[TANGENT_X, TANGENT_X, TANGENT_X, FALLBACK]);
+}
+
+#[test]
+fn zero_handedness_dot_keeps_projected_tangent() {
+    // At vertex 0, N and dP/dV are both +Y, so the dot is zero with T = +X.
+    let source = unit_chart_triangle(Vec3::Y, Vec3::Y, false);
+    assert_triangle_frames(&source, &[TANGENT_X; 3]);
+}
+
+#[test]
+fn zero_projection_uses_fallback_direction_and_keeps_v_handedness() {
+    // At vertex 0, N and dP/dU are both +X. With fallback T = +Y,
+    // cross(N, T) = +Z has negative dot with dP/dV = (0, 1, -1).
+    let source = unit_chart_triangle(Vec3::X, Vec3::new(0.0, 1.0, -1.0), false);
+    assert_triangle_frames(&source, &[[0, UNIT, 0, -UNIT], TANGENT_X, TANGENT_X]);
+}
+
+#[test]
+fn averaged_tangent_can_point_its_bitangent_toward_increasing_v() {
+    let source = skew_chart();
+    for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+        let asset = load_glb(&source, options(space, GltfLimits::default().max_vertices)).unwrap();
+        let primitive = &asset.meshes()[0].primitives[0];
+        assert!(primitive.tangents_generated());
+        let mesh = primitive.mesh();
+        let tilted = [998_205, 59_892, 0, UNIT];
+        assert_chart_frames(
+            mesh,
+            &[0, 1, 2, 0, 3, 4],
+            &[
+                [998_240, 59_300, 0, UNIT],
+                TANGENT_X,
+                TANGENT_X,
+                tilted,
+                tilted,
+            ],
+            space,
+        );
+        let origin = &mesh.lods()[0].vertices()[0];
+        let [x, y, z, w] = origin.tangent_micro.unwrap();
+        let tangent = glam::I64Vec3::new(x, y, z).as_dvec3() / 1_000_000.0;
+        let normal = glam::I64Vec3::from_array(origin.normal_micro).as_dvec3() / 1_000_000.0;
+        let bitangent = normal.cross(tangent) * (w.to_f64().unwrap() / 1_000_000.0);
+        // The unit charts make each triangle's second edge its dP/dV.
+        let [first_v, second_v] = [2, 4].map(|i| {
+            space
+                .direction(SKEW_POSITIONS[i] - SKEW_POSITIONS[0])
+                .as_dvec3()
+        });
+        // This pins the documented limit of the per-corner sign convention:
+        // after averaging, the shared bitangent can point toward increasing V.
+        assert!(bitangent.dot(first_v) > 0.0);
+        assert!(bitangent.dot(second_v) < 0.0);
+    }
+}
+
+fn assert_triangle_frames(source: &[u8], main_frames: &[[i64; 4]]) {
+    for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+        let asset = load_glb(source, options(space, GltfLimits::default().max_vertices)).unwrap();
+        let primitive = &asset.meshes()[0].primitives[0];
+        assert!(primitive.tangents_generated());
+        assert_chart_frames(primitive.mesh(), TRIANGLE_INDICES, main_frames, space);
+    }
+}
+
+fn assert_chart_frames(
+    mesh: &SceneMesh,
+    indices: &[u32],
+    main_frames: &[[i64; 4]],
+    space: GltfSpace,
+) {
+    let lod = &mesh.lods()[0];
+    assert_eq!(lod.indices(), indices, "{space:?} indices");
+    assert_eq!(
+        lod.vertices().len(),
+        main_frames.len(),
+        "{space:?} vertex count"
+    );
+    for (vertex, &frame) in lod.vertices().iter().zip(main_frames) {
+        let expected = frame_in_space(frame, space, GENERATED_W_FACTOR);
+        assert_eq!(vertex.tangent_micro, Some(expected), "{space:?} frame");
+    }
 }

@@ -25,16 +25,32 @@ fn generated_frames_from_collapsed_uvs_pass_the_shared_predicate() {
     // frame stays valid and generated-tangent reporting still applies.
     let source = textured(&json!({"normalTexture":{"index":0,"extensions":{
         "KHR_texture_transform":{"scale":[0.0,0.0]}}}}));
-    let asset = load_glb(&source, GltfOptions::default()).unwrap();
-    let primitive = &asset.meshes()[0].primitives[0];
-    for vertex in primitive.mesh.lods()[0].vertices() {
-        let tangent = vertex.tangent_micro.unwrap();
-        assert!(crate::SceneVertex::tangent_frame_is_valid(
-            vertex.normal_micro,
-            tangent
-        ));
+    for (space, expected) in [
+        (GltfSpace::Authored, [0, 1_000_000, 0, -1_000_000]),
+        (GltfSpace::EngineScene, [0, 0, 1_000_000, -1_000_000]),
+    ] {
+        let options = GltfOptions {
+            space,
+            ..GltfOptions::default()
+        };
+        let asset = load_glb(&source, options).unwrap();
+        let primitive = &asset.meshes()[0].primitives[0];
+        for vertex in primitive.mesh.lods()[0].vertices() {
+            let tangent = vertex.tangent_micro.unwrap();
+            assert!(crate::SceneVertex::tangent_frame_is_valid(
+                vertex.normal_micro,
+                tangent
+            ));
+        }
+        assert!(primitive.tangents_generated());
+        assert_eq!(
+            (
+                primitive.mesh.lods()[0].indices(),
+                mesh_frames(primitive.mesh())
+            ),
+            (&[0, 1, 2, 0, 2, 3][..], vec![Some(expected); 4]),
+        );
     }
-    assert!(primitive.tangents_generated());
 }
 
 #[test]

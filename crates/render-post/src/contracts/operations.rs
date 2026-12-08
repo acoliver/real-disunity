@@ -1,3 +1,6 @@
+mod program_entry;
+pub(super) use program_entry::ProgramEntry;
+
 #[cfg(feature = "test-support")]
 pub(crate) mod native_trace;
 #[cfg(feature = "test-support")]
@@ -167,6 +170,8 @@ mod live_draw_tests {
 
 use wgpu::util::DeviceExt;
 
+use super::operation_validation::Accesses;
+
 use super::{
     BufferUse, BufferView, CheckedBindings, ContractError, FullscreenVertices, RasterId,
     RasterPass, ResourceRegistry, ResourceUse, TextureCopy,
@@ -256,26 +261,31 @@ impl TypedOperation {
             _ => None,
         }
     }
-    pub(super) fn bindings(&self) -> Vec<&CheckedBindings> {
-        let mut result: Vec<_> = match &self.work {
-            TypedWork::Compute { bindings, .. } => {
-                bindings.iter().map(|(_, group)| group).collect()
-            }
-            _ => self
-                .raster()
-                .map_or_else(Vec::new, |pass| pass.bindings.iter().collect()),
+    pub(super) fn raster_bindings(&self) -> &[CheckedBindings] {
+        self.raster().map_or(&[], |pass| &pass.bindings)
+    }
+
+    pub(super) fn bindings(&self) -> impl Iterator<Item = &CheckedBindings> {
+        let compute = match &self.work {
+            TypedWork::Compute { bindings, .. } => bindings.as_slice(),
+            _ => &[],
         };
-        if let TypedWork::Draws { draws, .. } = &self.work {
-            result.extend(draws.iter().flat_map(super::CheckedDraw::bindings));
-        }
-        result
+        let draws = match &self.work {
+            TypedWork::Draws { draws, .. } => draws.as_slice(),
+            _ => &[],
+        };
+        self.raster_bindings()
+            .iter()
+            .chain(compute.iter().map(|(_, group)| group))
+            .chain(draws.iter().flat_map(|draw| draw.bindings()))
     }
 }
 /// Immutable compiled bytes and resource handles. Revalidation precedes every encoding.
 pub struct CompiledOperations {
     pub(super) operations: Vec<TypedOperation>,
     pub(super) labels: Vec<String>,
-    pub(super) accesses: Vec<(Vec<ResourceUse>, Vec<BufferUse>)>,
+    pub(super) accesses: Vec<Accesses>,
+    pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
     pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
 }
@@ -310,6 +320,11 @@ impl CompiledOperations {
         &self.operations
     }
 
+    /// Sampled reads validated after the last operation.
+    pub fn trailing_reads(&self) -> &[ResourceUse] {
+        &self.reads
+    }
+
     fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
         self.staging
             .get_or_init(|| stage_uploads(&self.device, &self.operations))
@@ -327,16 +342,18 @@ impl CompiledOperations {
 
     /// Validated accesses for one typed operation. Detached later reads have no operation index.
     pub fn operation_accesses(&self, index: usize) -> Option<(&[ResourceUse], &[BufferUse])> {
-        self.operations.get(index)?;
-        let (textures, buffers) = self.accesses.get(index)?;
-        Some((textures, buffers))
+        Some(
+            self.accesses
+                .get(index)?
+                .observed(self.operations.get(index)?),
+        )
     }
 
     /// Whether only the named operation writes this buffer, including writes via an alias.
     pub fn has_exclusive_buffer_writer(&self, writer: RasterId, buffer: &BufferView) -> bool {
         let mut found = false;
-        for (operation, (_, accesses)) in self.operations.iter().zip(&self.accesses) {
-            for usage in accesses {
+        for (operation, accesses) in self.operations.iter().zip(&self.accesses) {
+            for usage in accesses.buffers(operation) {
                 let same_key = usage.view.allocation() == buffer.allocation();
                 let same_handle = usage.view.buffer() == buffer.buffer();
                 if usage.access == super::AccessMode::Read || !(same_key || same_handle) {
@@ -360,19 +377,7 @@ impl CompiledOperations {
     ) -> Result<(), ContractError> {
         #[cfg(feature = "test-support")]
         let mut trace = native_trace::begin(self, encoder);
-        let preflight = (|| {
-            super::capture::validate_writes(encoder, self.write_keys())?;
-            for (textures, buffers) in &self.accesses {
-                for usage in textures {
-                    registry.check_view(&usage.view)?;
-                    usage.view.retain_lease(encoder)?;
-                }
-                for usage in buffers {
-                    registry.check_buffer(&usage.view)?;
-                }
-            }
-            Ok::<(), ContractError>(())
-        })();
+        let preflight = self.preflight(registry, encoder);
         preflight.inspect_err(|_| {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
@@ -390,36 +395,17 @@ impl CompiledOperations {
                 .and_then(|trace| trace.begin_emission(encoder));
             operation.encode(
                 encoder,
-                staging[index].as_ref(),
-                stamp.as_ref(),
-                &self.labels[index],
-                None,
+                OperationEncoding {
+                    staging: staging[index].as_ref(),
+                    stamp: stamp.as_ref(),
+                    label: &self.labels[index],
+                    context: None,
+                },
                 &mut draw,
             );
             #[cfg(feature = "test-support")]
-            let emission_token = trace
-                .as_ref()
-                .and_then(|trace| trace.commit_emission(emission, encoder));
-            #[cfg(feature = "test-support")]
             if let Some(trace) = trace.as_mut() {
-                let Some((textures, buffers)) = self.accesses.get(index) else {
-                    native_trace::refusal();
-                    continue;
-                };
-                let Some(staging) = staging.get(index) else {
-                    native_trace::refusal();
-                    continue;
-                };
-                trace.append(&native_trace::Append {
-                    packet: self,
-                    operation,
-                    index,
-                    textures,
-                    buffers,
-                    staging: staging.as_ref(),
-                    emission_token,
-                    encoder,
-                });
+                trace.after_compiled(self, index, staging, emission, encoder);
             }
         }
         #[cfg(feature = "test-support")]
@@ -428,15 +414,45 @@ impl CompiledOperations {
         }
         Ok(())
     }
+    fn preflight(
+        &self,
+        registry: &ResourceRegistry,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), ContractError> {
+        super::capture::validate_writes(encoder, self.write_keys())?;
+        for (operation, accesses) in self.operations.iter().zip(&self.accesses) {
+            for usage in accesses.textures(operation) {
+                registry.check_view(usage.view)?;
+                usage.view.retain_lease(encoder)?;
+            }
+            for usage in accesses.buffers(operation) {
+                registry.check_buffer(&usage.view)?;
+            }
+        }
+        for usage in &self.reads {
+            registry.check_view(&usage.view)?;
+            usage.view.retain_lease(encoder)?;
+        }
+        Ok(())
+    }
 }
+struct OperationEncoding<'a> {
+    staging: Option<&'a wgpu::Buffer>,
+    stamp: Option<&'a crate::timing::Stamp>,
+    label: &'a str,
+    context: Option<&'a crate::DrawContext>,
+}
+
 impl TypedOperation {
     fn encode(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        staging: Option<&wgpu::Buffer>,
-        stamp: Option<&crate::timing::Stamp>,
-        label: &str,
-        context: Option<&crate::DrawContext>,
+        OperationEncoding {
+            staging,
+            stamp,
+            label,
+            context,
+        }: OperationEncoding<'_>,
         draw: &mut impl FnMut(RasterId, &mut wgpu::RenderPass<'_>),
     ) {
         let _ = context;
@@ -454,20 +470,12 @@ impl TypedOperation {
                 source,
                 destination,
             } => {
-                let pass = RasterPass {
-                    id: self.id,
-                    colors: vec![Some(super::ColorAttachment {
-                        view: source.clone(),
-                        before: Some(source.version()),
-                        load: crate::AttachmentLoad::Load,
-                        store: wgpu::StoreOp::Store,
-                        resolve: Some(destination.clone()),
-                    })],
-                    depth: None,
-                    uses: Vec::new(),
-                    bindings: Vec::new(),
-                };
-                pass.encode_named(encoder, stamp, label, |_| {});
+                resolve_pass(self.id, source, destination).encode_named(
+                    encoder,
+                    stamp,
+                    label,
+                    |_| {},
+                );
             }
             TypedWork::Raster(pass) => {
                 pass.encode_named(encoder, stamp, label, |render| {
@@ -576,87 +584,23 @@ impl TypedOperation {
         }
     }
 }
-pub(super) struct ProgramEntry {
-    staging: Option<wgpu::Buffer>,
-    accesses: super::operation_validation::Accesses,
-}
-
-impl ProgramEntry {
-    #[cfg(test)]
-    pub(super) fn upload_staging(&self) -> Option<&wgpu::Buffer> {
-        self.staging.as_ref()
-    }
-
-    pub(super) fn new(
-        device: &wgpu::Device,
-        operation: &TypedOperation,
-        accesses: super::operation_validation::Accesses,
-        staged: Option<&wgpu::Buffer>,
-    ) -> Self {
-        Self {
-            staging: staged.cloned().or_else(|| stage_upload(device, operation)),
-            accesses,
-        }
-    }
-
-    pub(super) fn texture_writes(&self) -> impl Iterator<Item = &ResourceUse> {
-        self.accesses
-            .0
-            .iter()
-            .filter(|usage| usage.access != super::AccessMode::Read)
-    }
-
-    pub(super) fn validate_writes(
-        &self,
-        encoder: &wgpu::CommandEncoder,
-    ) -> Result<(), ContractError> {
-        for usage in &self.accesses.0 {
-            usage.view.retain_lease(encoder)?;
-        }
-        let textures = self.texture_writes().map(|usage| usage.view.allocation());
-        let buffers = self
-            .accesses
-            .1
-            .iter()
-            .filter(|usage| usage.access != super::AccessMode::Read)
-            .map(|usage| usage.view.allocation());
-        super::capture::validate_writes(
-            encoder,
-            textures.chain(buffers).map(super::capture::write_key),
-        )
-    }
-
-    pub(super) fn encode(
-        &self,
-        operation: &TypedOperation,
-        context: &crate::DrawContext,
-        encoder: &mut wgpu::CommandEncoder,
-        stamp: Option<&crate::timing::Stamp>,
-        #[cfg(feature = "test-support")] trace: Option<&mut native_trace::ProgramTrace<'_>>,
-    ) {
-        let label = crate::PassId::Geometry(context.entry).encoder_label();
-        #[cfg(feature = "test-support")]
-        crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
-        #[cfg(feature = "test-support")]
-        let emission = trace.as_ref().and_then(|trace| trace.before(encoder));
-        operation.encode(
-            encoder,
-            self.staging.as_ref(),
-            stamp,
-            label.as_ref(),
-            Some(context),
-            &mut |_, _| unreachable!("validated typed work"),
-        );
-        #[cfg(feature = "test-support")]
-        if let Some(trace) = trace {
-            trace.after(
-                operation,
-                &self.accesses,
-                self.staging.as_ref(),
-                emission,
-                encoder,
-            );
-        }
+fn resolve_pass(
+    id: RasterId,
+    source: &super::CheckedView,
+    destination: &super::CheckedView,
+) -> RasterPass {
+    RasterPass {
+        id,
+        colors: vec![Some(super::ColorAttachment {
+            view: source.clone(),
+            before: Some(source.version()),
+            load: crate::AttachmentLoad::Load,
+            store: wgpu::StoreOp::Store,
+            resolve: Some(destination.clone()),
+        })],
+        depth: None,
+        uses: Vec::new(),
+        bindings: Vec::new(),
     }
 }
 

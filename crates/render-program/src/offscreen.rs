@@ -117,8 +117,8 @@ impl PendingOffscreen {
     ) -> Result<AdmittedOffscreen, AdmissionError> {
         let compiled = self.registry.compile_operations_with_reads(
             &self.device,
-            &self.operations,
-            &self.reads,
+            self.operations,
+            self.reads,
         )?;
         #[cfg(feature = "unity")]
         let ordinary_indices = self
@@ -137,7 +137,6 @@ impl PendingOffscreen {
             compiled,
             ordinary_indices,
             registry: self.registry,
-            reads: self.reads,
             lease: self.lease,
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "test-support")]
@@ -167,7 +166,6 @@ pub struct AdmittedOffscreen {
     compiled: CompiledOperations,
     ordinary_indices: Option<Vec<usize>>,
     registry: ResourceRegistry,
-    reads: Vec<ResourceUse>,
     lease: FrameLease,
     pins: Pins,
 
@@ -205,7 +203,7 @@ impl AdmittedOffscreen {
     pub fn imports(&self) -> ProgramImports<'_> {
         ProgramImports {
             registry: &self.registry,
-            final_reads: &self.reads,
+            final_reads: self.compiled.trailing_reads(),
             original_packet: Some(&self.compiled),
         }
     }

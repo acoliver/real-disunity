@@ -115,6 +115,47 @@ fn work(before: RuntimeStats, after: RuntimeStats) -> [u64; 4] {
     ]
 }
 
+fn described(before: RuntimeStats, after: RuntimeStats) -> [u64; 3] {
+    [
+        after.geometry_described - before.geometry_described,
+        after.attachments_described - before.attachments_described,
+        after.reads_described - before.reads_described,
+    ]
+}
+
+#[test]
+fn frame_two_registers_cold_views_and_uses_without_describing_them_again() {
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let cold = registered_uses(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    assert!(cold.0 > 0 && cold.1 > 0);
+    assert_eq!(described(RuntimeStats::default(), before), [2, 2, 2]);
+    assert_eq!(registered_uses(&mut rig, &frame), cold);
+    assert_eq!(described(before, rig.runtime.stats()), [0, 0, 0]);
+}
+
+fn registered_uses(rig: &mut Rig, frame: &OffscreenFrame) -> (u64, usize) {
+    let before = rig.runtime.stats().tracker_views_registered;
+    let operations = rig.build(frame).unwrap();
+    let uses = operations
+        .operations()
+        .iter()
+        .map(|op| {
+            let raster = match &op.work {
+                TypedWork::Draws { pass, .. } => {
+                    pass.uses.len()
+                        + pass.colors.iter().flatten().count()
+                        + usize::from(pass.depth.is_some())
+                }
+                _ => 0,
+            };
+            op.textures.len() + op.buffers.len() + raster
+        })
+        .sum();
+    (rig.runtime.stats().tracker_views_registered - before, uses)
+}
+
 #[test]
 fn unchanged_two_pass_build_reuses_every_block_and_selection() {
     let mut rig = noop();
@@ -161,6 +202,7 @@ fn replacing_a_texture_generation_reselects_only_its_reader() {
     put_albedo(&mut rig, 64);
     assert_eq!(uploads(&mut rig, &frame), cold_uploads(&frame, 64));
     assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+    assert_eq!(described(before, rig.runtime.stats()), [1, 0, 1]);
 }
 
 fn rgba(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
@@ -192,4 +234,27 @@ fn retained_builds_match_cold_rgba_after_value_and_structural_changes() {
         }
     }
     assert_eq!(measured, [[0, 4, 0, 2], [1, 3, 0, 2], [0, 4, 1, 1]]);
+}
+
+#[test]
+fn retained_descriptions_match_cold_rgba_across_resource_generations() {
+    let mut rig = Rig::new();
+    let frame = two_passes(&mut rig);
+    let first = rgba(&mut rig, &frame);
+    let mut measured = Vec::new();
+    for red in [255, 64] {
+        let before = rig.runtime.stats();
+        let mut cold = Rig::new();
+        two_passes(&mut cold);
+        if red != 255 {
+            put_albedo(&mut rig, red);
+            put_albedo(&mut cold, red);
+        }
+        let actual = rgba(&mut rig, &frame);
+        assert_eq!(actual, rgba(&mut cold, &frame));
+        assert_eq!(actual[0], first[0]);
+        assert_eq!(actual[1] == first[1], red == 255);
+        measured.push(described(before, rig.runtime.stats()));
+    }
+    assert_eq!(measured, [[0, 0, 0], [1, 0, 1]]);
 }

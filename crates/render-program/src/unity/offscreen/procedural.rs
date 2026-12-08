@@ -7,8 +7,6 @@
 //! range `0..instances`, in the draw's topology. A pass whose vertex stage declares vertex inputs
 //! is refused by name, since nothing feeds them; there is no constant stand-in.
 
-use worldrunner_render_post::contracts::DrawGeometry;
-
 use crate::layers::{Layers, PropertyLayer};
 use crate::packet::TargetSignature;
 
@@ -86,7 +84,7 @@ pub(super) fn procedural_step(
     let pass = list_steps::attachments_pass(
         svc,
         raster_id("offscreen procedural", index),
-        &target,
+        &cells,
         &loads,
         &draws,
     )?;
@@ -104,20 +102,14 @@ fn generated(
     draw: &ProceduralDraw,
     signature: TargetSignature,
 ) -> Result<CameraDraw, OffscreenError> {
-    let (plan, vertices) = svc.plan_program(spec)?;
+    let (plan, geometry) = svc.plan_program(spec)?;
     Ok(CameraDraw {
         shader: spec.shader,
         mesh: None,
         topology: draw.topology,
         plan,
-        vertices,
-        geometry: DrawGeometry {
-            vertex_buffers: Vec::new(),
-            index: None,
-            elements: 0..draw.vertices,
-            base_vertex: 0,
-            instances: 0..draw.instances,
-        },
+        vertices: geometry.vertices,
+        geometry: geometry.geometry,
         signature,
         front_face: draw.front_face,
         index_use: None,

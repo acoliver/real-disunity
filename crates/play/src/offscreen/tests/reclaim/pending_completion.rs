@@ -68,3 +68,41 @@ fn assert_pending_reclaim(room: &mut Room, live: u64, serial: u64, b_only: &Grap
     assert_eq!(room.runtime.live_bytes(), live);
     assert!(!room.device.1.settled_through(serial));
 }
+
+#[test]
+fn viewer_offers_collect_only_newly_completed_storage() {
+    let mut room = Room::new(64 << 20);
+    for _ in 0..3 {
+        room.adapter.collect_ready(&room.runtime);
+    }
+    let idle = room.adapter.collections();
+    room.submit_for_viewer(&blitting_from(A, 4));
+    let holding = room.runtime.live_bytes();
+    assert_eq!(
+        room.state
+            .release_source_texture(&mut room.runtime, ids::stored_texture(A).unwrap()),
+        Some(TEXTURE_BYTES),
+    );
+    room.runtime
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    assert_eq!(room.runtime.live_bytes(), holding);
+    room.adapter.collect_ready(&room.runtime);
+    assert_eq!(room.runtime.live_bytes(), holding - TEXTURE_BYTES);
+    room.adapter.collect_ready(&room.runtime);
+    assert_eq!((idle, room.adapter.collections()), (0, 1));
+}
+
+#[test]
+fn viewer_pressure_collects_even_without_a_new_completion() {
+    let base = base_bytes();
+    let mut room = Room::new(base + TEXTURE_BYTES + 1024);
+    room.adapt_for_viewer(&naming(&[A], 4));
+    let before = room.adapter.collections();
+    let next = room.adapt_for_viewer(&naming(&[B], 4)).report;
+    assert_eq!(over_budget(&next), 0);
+    assert_eq!(next.reclaimed.bytes, TEXTURE_BYTES);
+    assert_eq!(room.runtime.live_bytes(), base + TEXTURE_BYTES);
+    assert_eq!(room.adapter.collections() - before, 1);
+}

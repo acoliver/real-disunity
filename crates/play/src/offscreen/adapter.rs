@@ -88,6 +88,7 @@ pub struct OffscreenAdapter {
     variants_made: bool,
     /// Counts the snapshots adapted, so a stored mesh or texture knows how long ago it was named.
     epoch: u64,
+    collections: u64,
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
 }
@@ -132,6 +133,7 @@ impl OffscreenAdapter {
             block_sources: true,
             variants_made: false,
             epoch: 0,
+            collections: 0,
             targets: BTreeMap::new(),
         }
     }

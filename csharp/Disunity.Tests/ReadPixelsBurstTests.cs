@@ -15,6 +15,29 @@ internal static unsafe partial class ReadPixelsTests
             DisunityHost.ThrowIfError(NativeBindings.disunity_render_texture_pixels_write(world, request, pixels, (uint)_pattern.Length));
     }
 
+    [ManagedTest("texture-bulk-parity", Library = LibraryUse.Before, Early = true)]
+    public static void RunBulkParity()
+    {
+        DisunityHost.LoadWorld();
+        try { BulkCodecParity(); }
+        finally { Unregister(); RenderTexture.active = null; DisunityHost.UnloadWorld(); }
+    }
+
+    private static void BulkCodecParity()
+    {
+        Begin(Mode.Pattern);
+        try
+        {
+            TextureBulkTests.ReadbackParity((input, target, width, height) =>
+            {
+                _pattern = input;
+                RenderTexture.active = new RenderTexture(width, height, 0);
+                target.ReadPixels(new Rect(0, 0, width, height), 1, 1, false);
+            });
+        }
+        finally { _pattern = []; }
+    }
+
     private static Color Pattern(int x, int y) => new((x % 17 + 0.5f) / 255f, (y % 23 + 0.5f) / 255f, -0.25f, 1.25f);
 
     private static void PreparePattern(int size)
@@ -43,7 +66,7 @@ internal static unsafe partial class ReadPixelsTests
             }
     }
 
-    private static Dictionary<string, (long Calls, long Value)> Observe(Action action)
+    internal static Dictionary<string, (long Calls, long Value)> Observe(Action action)
     {
         var original = Console.Error;
         using var output = new StringWriter();

@@ -200,15 +200,14 @@ pub unsafe extern "C" fn disunity_texture_store(
         check_info(identity, &info, length)?;
         check_shape(&info, length)?;
         let payload = if length == 0 {
-            Vec::new()
+            &[]
         } else {
-            unsafe { std::slice::from_raw_parts(bytes, length as usize) }.to_vec()
+            unsafe { std::slice::from_raw_parts(bytes, length as usize) }
         };
         let held = s.textures.get(&identity);
-        let generation = held.map_or(1, |held| held.info.generation + 1);
         let sampler = held.map_or(DEFAULT_SAMPLER, |held| held.sampler);
         let info = DisunityTextureInfo {
-            generation,
+            generation: held.map_or(1, |held| held.info.generation + 1),
             present: 1,
             ..info
         };
@@ -216,7 +215,7 @@ pub unsafe extern "C" fn disunity_texture_store(
             identity,
             StoredTexture {
                 info,
-                bytes: payload,
+                bytes: payload.to_vec(),
                 sampler,
             },
         );

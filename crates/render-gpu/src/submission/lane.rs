@@ -10,8 +10,8 @@
 //! A job that panics, or any job once device loss has been reported, records the loss in the
 //! authority's shared slot; every later job fails with that message instead of running.
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::thread::JoinHandle;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
+use std::thread::ThreadId;
 
 pub(super) use super::Completion;
 
@@ -116,10 +116,14 @@ impl<I: Clone> SubmittedCell<I> {
 }
 
 /// The lane thread and the sending end of its job queue. Dropping it lets the thread run every
-/// job already pushed, then joins it.
+/// job already pushed, then waits for the thread to finish.
 pub(super) struct Lane<T: LaneTarget> {
     sender: Option<mpsc::Sender<Job<T>>>,
-    thread: Option<JoinHandle<()>>,
+    /// Disconnects once the lane loop has returned (or unwound). In a mutex only so the lane is
+    /// `Sync`; nothing else receives on it.
+    finished: Mutex<mpsc::Receiver<()>>,
+    /// The lane loop's thread, set when the loop starts.
+    thread: Arc<OnceLock<ThreadId>>,
 }
 impl<T: LaneTarget> std::fmt::Debug for Lane<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -131,13 +135,18 @@ impl<T: LaneTarget> Lane<T> {
     /// sets it itself when a job panics.
     pub(super) fn spawn(target: T, lost: Arc<Mutex<Option<String>>>) -> Self {
         let (sender, jobs) = mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("render submission lane".into())
-            .spawn(move || run(target, &jobs, &lost))
-            .expect("spawn the render submission lane");
+        let (running, finished) = mpsc::channel::<()>();
+        let thread = Arc::new(OnceLock::new());
+        let lane_thread = Arc::clone(&thread);
+        start(move || {
+            let _running = running;
+            lane_thread.get_or_init(|| std::thread::current().id());
+            run(target, &jobs, &lost);
+        });
         Self {
             sender: Some(sender),
-            thread: Some(thread),
+            finished: Mutex::new(finished),
+            thread,
         }
     }
     pub(super) fn push(&self, job: Job<T>) {
@@ -150,16 +159,47 @@ impl<T: LaneTarget> Lane<T> {
 impl<T: LaneTarget> Drop for Lane<T> {
     fn drop(&mut self) {
         drop(self.sender.take());
-        let Some(thread) = self.thread.take() else {
-            return;
-        };
         // The last authority can drop inside a completion callback that the lane's own submit
         // dispatched; the thread then ends by itself once the queue is drained.
-        if thread.thread().id() != std::thread::current().id() {
-            // Job panics are caught and recorded as device loss inside the thread.
-            let _ = thread.join();
+        if self.thread.get() != Some(&std::thread::current().id()) {
+            // Job panics are caught and recorded as device loss inside the thread, so the loop
+            // returns; the only message is the disconnect.
+            let finished = self
+                .finished
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner);
+            let _ = finished.recv();
         }
     }
+}
+
+const LANE_NAME: &str = "render submission lane";
+
+/// Starts the lane loop in the user-interactive quality-of-service class. A `std::thread` starts
+/// in the default class while the application's main thread is user-interactive, so under CPU
+/// contention the scheduler can run other processes ahead of the lane the main thread waits on.
+/// `pthread_set_qos_class_self_np` is unsafe, which this crate forbids; a serial dispatch queue
+/// with a user-interactive attribute runs the loop on a thread of that class through a safe API.
+#[cfg(target_vendor = "apple")]
+fn start(lane: impl FnOnce() + Send + 'static) {
+    use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr};
+    use objc2_foundation::{NSString, NSThread};
+    let attribute = DispatchQueueAttr::with_qos_class(None, DispatchQoS::UserInteractive, 0);
+    DispatchQueue::new(LANE_NAME, Some(&attribute)).exec_async(move || {
+        let thread = NSThread::currentThread();
+        thread.setName(Some(&NSString::from_str(LANE_NAME)));
+        lane();
+        // The worker returns to libdispatch's pool.
+        thread.setName(None);
+    });
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn start(lane: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(LANE_NAME.into())
+        .spawn(lane)
+        .expect("spawn the render submission lane");
 }
 
 fn run<T: LaneTarget>(mut target: T, jobs: &mpsc::Receiver<Job<T>>, lost: &Mutex<Option<String>>) {

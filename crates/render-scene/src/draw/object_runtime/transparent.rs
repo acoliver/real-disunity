@@ -36,10 +36,12 @@ impl SceneGpu {
         pipelines: &ScenePipelines,
         frame: &FrameUniform,
     ) -> Result<(), FrameError> {
-        let selected = self.selected_pipelines(pipelines, frame);
-        let context = selected.alpha_context();
+        let mut context = None;
         for &(index, material, geometry) in self.drawn_pairs().iter() {
             if let Some(blend) = self.objects.blend(material) {
+                let context = context.get_or_insert_with(|| {
+                    self.selected_pipelines(pipelines, frame).alpha_context()
+                });
                 let variant = context.blend(blend.kind, blend.depth_write);
                 self.objects
                     .pipeline(&variant, index, material, geometry)

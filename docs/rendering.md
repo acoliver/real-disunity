@@ -40,7 +40,8 @@ The renderer combines texture alpha with the material's alpha factor and blends 
 Fog attenuates additive light without adding fog colour per layer.
 Celestial meshes reject blended materials at scene validation.
 The fixed-function blend sum can overflow the half-float scene target.
-The HDR post stages saturate positive overflow at the first read before filtering, metering or temporal accumulation.
+The HDR post stages cap positive overflow at 65,504 on the first read before filtering, metering or temporal accumulation.
+In every frame that runs Gaussian bloom, its first reduction uses four additional texel loads per sample to check for overflow, even when none is present.
 Gaussian bloom uses half-float intermediates, which can still overflow with large tints or weights.
 
 The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.

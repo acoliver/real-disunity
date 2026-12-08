@@ -211,13 +211,34 @@ impl Services<'_> {
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
         if !std::mem::replace(&mut selected.reads_described, true) {
             self.runtime.counters.reads_described(1);
+            if let Some(metrics) = self.metrics {
+                metrics
+                    .descriptions_rebuilt
+                    .set(metrics.descriptions_rebuilt.get() + 1);
+            }
+        } else if let Some(metrics) = self.metrics {
+            metrics
+                .descriptions_reused
+                .set(metrics.descriptions_reused.get() + 1);
         }
         // Preserve refusal order: mesh channels are checked after bindings.
         let geometry = match &mut selected.geometry {
-            Some(geometry) => geometry,
+            Some(geometry) => {
+                if let Some(metrics) = self.metrics {
+                    metrics
+                        .descriptions_reused
+                        .set(metrics.descriptions_reused.get() + 1);
+                }
+                geometry
+            }
             empty => {
                 let described = GeometryDescription::describe(self, spec.source, &selected.entry)?;
                 self.runtime.counters.geometry_described(1);
+                if let Some(metrics) = self.metrics {
+                    metrics
+                        .descriptions_rebuilt
+                        .set(metrics.descriptions_rebuilt.get() + 1);
+                }
                 empty.insert(described)
             }
         };

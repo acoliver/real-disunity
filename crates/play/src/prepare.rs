@@ -175,10 +175,19 @@ pub(crate) fn dotnet_host() -> std::ffi::OsString {
 }
 
 pub(crate) fn dotnet(args: &[&std::ffi::OsStr]) -> Result<(), PlayError> {
-    run(Command::new(dotnet_host())
+    run(&mut dotnet_build(args)).map(drop)
+}
+
+/// The `dotnet build` the player runs on its managed projects. It builds the Release
+/// configuration: a Debug build marks the engine assembly non-optimisable, so the JIT would
+/// run every engine method with minimal optimisation for the whole game.
+fn dotnet_build(args: &[&std::ffi::OsStr]) -> Command {
+    let mut command = Command::new(dotnet_host());
+    command
         .args(["build", "--warnaserror", "--nologo", "-v", "quiet"])
-        .args(args))
-    .map(drop)
+        .args(["--configuration", "Release"])
+        .args(args);
+    command
 }
 
 /// The installed font that stands in for a Unity package font.
@@ -313,6 +322,22 @@ mod tests {
         let arguments: Vec<_> = command.get_args().collect();
         assert!(arguments.ends_with(&["--profile".as_ref(), "release".as_ref()]));
         assert_eq!(command.get_current_dir(), Some(Path::new("/repo")));
+    }
+
+    #[test]
+    fn managed_builds_are_optimised() {
+        // A Debug build marks Disunity.Engine non-optimisable, so the JIT runs every engine
+        // method with minimal optimisation and never tiers it up.
+        let command = dotnet_build(&["project.csproj".as_ref()]);
+        let arguments: Vec<_> = command.get_args().collect();
+        let release = arguments
+            .windows(2)
+            .any(|pair| pair[0] == "--configuration" && pair[1] == "Release");
+        assert!(release, "{arguments:?}");
+        assert_eq!(
+            arguments.last(),
+            Some(&std::ffi::OsStr::new("project.csproj"))
+        );
     }
 
     #[test]

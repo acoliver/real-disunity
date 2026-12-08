@@ -119,7 +119,7 @@ pub struct World {
     pub(crate) graphics: crate::graphics::GraphicsState,
     #[cfg(feature = "ui")]
     pub(crate) ui_canvas_orders: crate::ui::CanvasOrders,
-    pub(crate) shadow_boxes: crate::shadows::ShadowBoxes,
+    pub(crate) shadow_roster: crate::shadows::ShadowRoster,
     pub(crate) shadow_mesh_bounds: std::collections::BTreeMap<u64, crate::shadows::LocalBounds>,
 }
 
@@ -188,7 +188,7 @@ impl World {
             next_presentation_change: 0,
             mesh_objects: crate::presentation::mesh_objects::MeshObjectCache::default(),
             lifetime: crate::lifetime::Lifetime::default(),
-            shadow_boxes: crate::shadows::ShadowBoxes::default(),
+            shadow_roster: crate::shadows::ShadowRoster::default(),
             shadow_mesh_bounds: std::collections::BTreeMap::new(),
             lifecycle: crate::lifecycle::Lifecycle::default(),
             objects: Arena::new(settings.max_objects, LimitKind::Objects),

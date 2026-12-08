@@ -15,7 +15,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    OffscreenError, OffscreenOperations, OffscreenState,
+    BuildMetrics, OffscreenError, OffscreenOperations, OffscreenState,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, OffscreenWork, PropertyValue, RendererView, ShaderId as WorldShaderId,
@@ -563,7 +563,9 @@ pub fn build(
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
-    let operations = match state.build(runtime, arena, &adapted.frame) {
+    let metrics = crate::update_timing::Profile::enabled().then(BuildMetrics::default);
+    let before = metrics.as_ref().map(|_| runtime.stats());
+    let operations = match state.build_measured(runtime, arena, &adapted.frame, metrics.as_ref()) {
         Ok(operations) => operations,
         Err(first) => {
             let copies = snapshot_copy_count(&adapted.frame);
@@ -584,6 +586,31 @@ pub fn build(
         phases.build += started.elapsed();
     }
     note_build(&mut adapted.report, &operations);
+    if let (Some(metrics), Some(before)) = (metrics, before) {
+        let after = runtime.stats();
+        crate::update_timing::Profile::detail("offscreen_build_metrics", || {
+            format!(
+                "offscreen_offer_targets={:.6} offscreen_offer_plan={:.6} offscreen_offer_pack_constants={:.6} offscreen_offer_upload={:.6} offscreen_offer_finish={:.6} blocks_packed={} blocks_reused={} plans_selected={} plans_reused={} descriptions_rebuilt={} descriptions_reused={} pipelines_built={} pipeline_hit={}",
+                metrics.targets.get().as_secs_f64(),
+                metrics
+                    .plan
+                    .get()
+                    .saturating_sub(metrics.pack_constants.get())
+                    .as_secs_f64(),
+                metrics.pack_constants.get().as_secs_f64(),
+                metrics.upload.get().as_secs_f64(),
+                metrics.finish.get().as_secs_f64(),
+                after.blocks_packed - before.blocks_packed,
+                after.blocks_reused - before.blocks_reused,
+                after.plans_selected - before.plans_selected,
+                after.plans_reused - before.plans_reused,
+                metrics.descriptions_rebuilt.get(),
+                metrics.descriptions_reused.get(),
+                after.pipelines_built - before.pipelines_built,
+                after.pipeline_hits - before.pipeline_hits,
+            )
+        });
+    }
     Ok(operations)
 }
 

@@ -2,9 +2,16 @@ using Disunity.Hosting;
 
 namespace UnityEngine;
 
-/// <summary>Searches components in attachment order, with the transform first.</summary>
+/// <summary>The searches behind the GetComponent family of <see cref="GameObject"/> and <see cref="Component"/>.
+/// Components come in attachment order, the transform first. A search below or above an object includes
+/// inactive objects only when asked, as Unity's does. The single-object searches walk the component lists
+/// directly: the game calls them hundreds of thousands of times while it loads, so they must not allocate.</summary>
 internal static class ComponentQueries
 {
+    // Matches gathered before the result array is sized. Nothing a search calls runs game code, so one buffer per
+    // thread cannot be reentered.
+    [ThreadStatic] private static Component[]? _matches;
+
     public static Component? First(GameObject owner, Type type)
     {
         using var timing = UpdateTiming.Api("GetComponent");
@@ -29,9 +36,19 @@ internal static class ComponentQueries
     {
         using var timing = UpdateTiming.Api("GetComponent");
         ArgumentNullException.ThrowIfNull(type);
-        var count = Count(owner, type);
+        var scripts = DisunityHost.ScriptsOf(owner);
+        var native = DisunityHost.ComponentsOf(owner);
+        var capacity = 1 + scripts.Count + native.Count;
+        var matches = _matches is { } buffer && buffer.Length >= capacity ? buffer : _matches = new Component[capacity];
+        var count = 0;
+        AddUnique(owner.transform, type, matches, ref count);
+        for (var i = 0; i < scripts.Count; i++)
+            if (scripts[i].Life < ComponentLife.Hidden) AddUnique(scripts[i], type, matches, ref count);
+        for (var i = 0; i < native.Count; i++)
+            if (native[i].Life < ComponentLife.Hidden) AddUnique(native[i], type, matches, ref count);
         var results = new T[count];
-        Copy(owner, type, results);
+        for (var i = 0; i < count; i++) results[i] = (T)(object)matches[i];
+        System.Array.Clear(matches, 0, count);
         return results;
     }
 
@@ -55,50 +72,17 @@ internal static class ComponentQueries
         for (var i = 0; i < matches.Length; i++) yield return matches[i];
     }
 
-    private static int Count(GameObject owner, Type type)
-    {
-        var count = type.IsInstanceOfType(owner.transform) ? 1 : 0;
-        var scripts = DisunityHost.ScriptsOf(owner);
-        var native = DisunityHost.ComponentsOf(owner);
-        for (var i = 0; i < scripts.Count; i++)
-        {
-            var value = scripts[i];
-            if (value.Life < ComponentLife.Hidden && type.IsInstanceOfType(value) && !ReferenceEquals(value, owner.transform)) count++;
-        }
-        for (var i = 0; i < native.Count; i++)
-        {
-            var value = native[i];
-            if (value.Life >= ComponentLife.Hidden || !type.IsInstanceOfType(value) || ReferenceEquals(value, owner.transform)) continue;
-            var duplicate = false;
-            for (var script = 0; script < scripts.Count; script++) duplicate |= ReferenceEquals(value, scripts[script]);
-            if (!duplicate) count++;
-        }
-        return count;
-    }
-
-    private static void Copy<T>(GameObject owner, Type type, T[] results)
-    {
-        var count = 0;
-        var scripts = DisunityHost.ScriptsOf(owner);
-        var native = DisunityHost.ComponentsOf(owner);
-        AddUnique(owner.transform, type, results, ref count);
-        for (var i = 0; i < scripts.Count; i++)
-            if (scripts[i].Life < ComponentLife.Hidden) AddUnique(scripts[i], type, results, ref count);
-        for (var i = 0; i < native.Count; i++)
-            if (native[i].Life < ComponentLife.Hidden) AddUnique(native[i], type, results, ref count);
-    }
-
     private static void Add<T>(Component value, Type type, List<T> results)
     {
         if (value.Life < ComponentLife.Hidden && type.IsInstanceOfType(value) && !Contains(results, value)) results.Add((T)(object)value);
     }
 
-    private static void AddUnique<T>(Component value, Type type, T[] results, ref int count)
+    private static void AddUnique(Component value, Type type, Component[] matches, ref int count)
     {
         if (!type.IsInstanceOfType(value)) return;
         for (var i = 0; i < count; i++)
-            if (ReferenceEquals(results[i], value)) return;
-        results[count++] = (T)(object)value;
+            if (ReferenceEquals(matches[i], value)) return;
+        matches[count++] = value;
     }
 
     public static void Fill<T>(List<T> results, IEnumerable<Component> found)
@@ -135,12 +119,18 @@ internal static class ComponentQueries
         for (Transform? current = start.transform; current is not null; current = current.parent) yield return current.gameObject;
     }
 
+    // A search starts at its caller: the caller and each descendant it reaches through active objects count as
+    // active when they are active themselves, whatever the objects above the caller are. A caller under an inactive
+    // parent finds its own active subtree, as the original game's run needs when it builds interface elements under
+    // a hidden container, and a prefab template or an object under construction, which is not in the scene, finds
+    // its active children (the engine's choice).
     public static IEnumerable<Component> InChildren(GameObject root, Type type, bool includeInactive) =>
         (includeInactive ? Descendants(root) : ActiveDescendants(root)).SelectMany(value => On(value, type));
 
     public static IEnumerable<Component> InParents(GameObject start, Type type, bool includeInactive) =>
         (includeInactive ? Ancestors(start) : ActiveAncestors(start)).SelectMany(value => On(value, type));
 
+    /// <summary>The descendants a search finds, depth first in sibling order, skipping each inactive subtree.</summary>
     private static IEnumerable<GameObject> ActiveDescendants(GameObject root)
     {
         if (!root.activeSelf) yield break;
@@ -156,6 +146,7 @@ internal static class ComponentQueries
         }
     }
 
+    /// <summary>The ancestors a search finds: those whose own chain up to the root is active.</summary>
     private static IEnumerable<GameObject> ActiveAncestors(GameObject start)
     {
         var chain = Ancestors(start).ToList();

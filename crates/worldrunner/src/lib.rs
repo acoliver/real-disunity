@@ -97,3 +97,7 @@ pub mod scene {
     #[cfg(feature = "scene-viewer")]
     pub use worldrunner_scene_viewer as viewer;
 }
+
+/// GPU-free native glTF 2.0 content loader.
+#[cfg(feature = "gltf")]
+pub use worldrunner_render_plan::gltf;

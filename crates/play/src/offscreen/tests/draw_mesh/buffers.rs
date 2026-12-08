@@ -25,6 +25,8 @@ use super::{
     stored, target,
 };
 
+mod pool;
+
 const PROPERTIES: &str = "_Properties";
 
 const FIRST: [u8; 4] = [200, 40, 90, 255];

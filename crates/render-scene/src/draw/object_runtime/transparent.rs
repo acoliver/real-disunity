@@ -57,7 +57,7 @@ impl SceneGpu {
         sink.recorder.transparent = true;
         let mut drawn = ObjectDraws::new(ObjectRecording::Ranged);
         for (_, range) in &sorted {
-            self.record_lod_range(&mut sink, range, &mut drawn);
+            self.record_lod_range::<true>(&mut sink, range, &mut drawn);
         }
         sink.finish_in_order();
         sorted.clear();

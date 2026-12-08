@@ -22,6 +22,7 @@ pub(crate) struct ScheduleCompletion<'a> {
 }
 
 pub(crate) struct ShadowSchedule {
+    pub mesh_alpha: bool,
     pub passes: Vec<PassDeclaration>,
     pub views: Vec<AttachmentView>,
     pub declaration: FeatureDeclaration,
@@ -130,15 +131,29 @@ impl ShadowSchedule {
             debug_assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Reuse);
             self.card_reject_depth();
         }
-        let shadow_layers: Vec<_> = self
+        let blend_depth_write = gpu.blend_depth_write();
+        self.mesh_alpha = blend_depth_write.is_some();
+        if let Some(depth_write) = blend_depth_write {
+            self.declare_blends(depth_write);
+        }
+        self.celestial(gpu, device, size);
+        Ok(())
+    }
+
+    fn declare_blends(&mut self, depth_write: bool) {
+        #[cfg(test)]
+        crate::blend_work_tests::SHADOW_READ_LISTS.with(|n| n.set(n.get() + 1));
+        let shadow_layers = self
             .views
             .iter()
             .map(AttachmentView::resource)
-            .filter(|resource| resource.name == "shadow depth")
-            .collect();
-        super::base::declare_blends(gpu, &mut self.passes, &mut self.declaration, shadow_layers);
-        self.celestial(gpu, device, size);
-        Ok(())
+            .filter(|resource| resource.name == "shadow depth");
+        super::base::declare_blends(
+            depth_write,
+            &mut self.passes,
+            &mut self.declaration,
+            shadow_layers,
+        );
     }
 
     /// Attaches the Opaque depth read-only and declares the pass's sampled read of it, for
@@ -208,6 +223,7 @@ impl ShadowSchedule {
         views.push(depth.with_resource(depth_id)?);
         declaration.passes.push(opaque_feature);
         Ok(Self {
+            mesh_alpha: false,
             passes,
             views,
             declaration,

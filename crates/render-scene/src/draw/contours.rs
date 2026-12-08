@@ -96,7 +96,7 @@ impl SceneGpu {
                     &mut scratch,
                 );
                 // The camera's compacted instance indices do not address original skin streams.
-                self.record_lod_range(&mut sink, &selected, &mut drawn);
+                self.record_lod_range::<false>(&mut sink, &selected, &mut drawn);
                 sink.finish();
             }
         }

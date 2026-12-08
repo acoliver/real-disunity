@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use wgpu::{BufferUsages, Device, TextureView, TextureViewDescriptor};
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_plan::{
-    RenderScene, SceneAppend, SceneFadeCoverage, SceneMaterial, SceneMesh, SceneTexture,
-    SkeletonHandle, TextureHandle,
+    RenderScene, SceneAppend, SceneFadeCoverage, SceneMaterial, SceneTexture, SkeletonHandle,
+    TextureHandle,
 };
 
 use super::resources::{GroupInputs, material_imports, table_index, upload_textures};

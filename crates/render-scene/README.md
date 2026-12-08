@@ -1152,6 +1152,9 @@ It includes the pre-alpha reflection depth write when stock mesh alpha and SSR n
 `capture_effect_keys` lists effect writes for suffixes without stock mesh alpha.
 Include `SceneGpu::instance_history_key` only in the colour suffix contract; the prefix and geometry uploads do not publish last-colour instance state.
 
+Stock frames use the resident placement summary to select alpha work.
+A blend material that no resident placement uses does not trigger material filtering, alpha shadow reads, or pre-alpha reflection planning.
+
 Caller attachment bindings include the current view's retained-content permission. Changing that permission on the same texture resolves the bindings again. A `Load` without an earlier producer requires `AttachmentView::with_retained_contents()` on the current frame's view; a previously cached retained view cannot authorize it. Refusal occurs before feature preparation or submission. The two permission transitions are covered in `src/compositor/frozen_tests/retained_permission.rs`.
 
 The public composition regressions in `tests/stock_composition.rs` and its `stock_composition` children cover sampled stock depth and lit colour, prefix completion and retry behavior, and retained operations. The operation test checks one callback across prefix and suffix recording, no submission before the caller submits once, and exact red RGB through a readback copied in that encoder. The retry tests retain their distinct-backing and same-backing load-contract refusal controls; `stock_camera_taa.rs` keeps the warm velocity-to-plain regression.

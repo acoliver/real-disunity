@@ -52,6 +52,7 @@ mod paired_pre_layout;
 #[cfg(feature = "test-support")]
 mod paired_pre_state;
 pub(crate) mod pass_plan;
+pub(crate) use frame_input::ComposedFrameInput;
 pub use frame_input::FrameInput;
 pub use pass_plan::PassPlan;
 #[cfg(test)]
@@ -644,11 +645,11 @@ impl FrameRenderer {
         plan: PassPlan<'_>,
         program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
         features: &mut [BorrowedFeature<'_>],
-        input: &FrameInput<'_>,
+        input: &ComposedFrameInput<'_>,
     ) -> Result<(), FrameError> {
         let config = self.targets().config();
-        let frame = &input.uniform;
-        let shadow = input.shadow;
+        let frame = &input.frame.uniform;
+        let shadow = input.frame.shadow;
         self.game_camera
             .set(&FrameCamera::of(frame, self.frame_slot));
         self.validate_environment_conventions(frame.specular_convention)?;
@@ -688,6 +689,7 @@ impl FrameRenderer {
             shadow: shadow.is_some(),
         };
         let authored = stock_plan::Authored {
+            mesh_alpha: input.mesh_alpha,
             passes,
             views,
             features: &declarations,

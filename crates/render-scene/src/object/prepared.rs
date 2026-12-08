@@ -245,6 +245,8 @@ impl PreparedObjects {
     }
 
     pub(crate) fn accepts(&self, context: &Context, material: usize) -> bool {
+        #[cfg(test)]
+        crate::blend_work_tests::PAIR_FILTERS.with(|n| n.set(n.get() + 1));
         if context.is_caster() {
             self.casts_shadow(material)
         } else {
@@ -298,6 +300,7 @@ impl PreparedObjects {
         &self,
         context: &Context,
         pairs: &Rc<[Pair]>,
+        filter_alpha: bool,
     ) -> Result<(), ProgramError> {
         let id = context.id();
         if self
@@ -308,12 +311,10 @@ impl PreparedObjects {
         {
             return Ok(());
         }
-        for &(index, material, geometry) in pairs.iter() {
-            if !self.accepts(context, material) {
-                continue;
-            }
-            let (recorded_index, recorded_material) = self.recorded_as(context, index, material);
-            self.pipeline(context, recorded_index, recorded_material, geometry)?;
+        if filter_alpha {
+            self.prepare_pair_pipelines::<true>(context, pairs)?;
+        } else {
+            self.prepare_pair_pipelines::<false>(context, pairs)?;
         }
         let mut prepared = self.prepared.borrow_mut();
         prepared.retain(|list| list.id != id && list.context.alive());
@@ -322,6 +323,21 @@ impl PreparedObjects {
             context: context.downgrade(),
             pairs: Rc::clone(pairs),
         });
+        Ok(())
+    }
+
+    fn prepare_pair_pipelines<const FILTER_ALPHA: bool>(
+        &self,
+        context: &Context,
+        pairs: &[Pair],
+    ) -> Result<(), ProgramError> {
+        for &(index, material, geometry) in pairs {
+            if FILTER_ALPHA && !self.accepts(context, material) {
+                continue;
+            }
+            let (index, material) = self.recorded_as(context, index, material);
+            self.pipeline(context, index, material, geometry)?;
+        }
         Ok(())
     }
 

@@ -29,7 +29,7 @@ use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, Prepar
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
-use super::{DrawnObjects, SceneGpu, SelectionPublication, ShadowCascade};
+use super::{DrawnObjects, ObjectDraws, SceneGpu, SelectionPublication, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::program::Context;
@@ -445,6 +445,8 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
     }
 
     fn accepts(&self, material: usize) -> bool {
+        #[cfg(test)]
+        crate::blend_work_tests::DRAW_FILTERS.with(|n| n.set(n.get() + 1));
         if self.recorder.transparent {
             self.recorder.objects.blend(material).is_some()
         } else {
@@ -485,7 +487,7 @@ impl SceneGpu {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: None,
@@ -510,7 +512,7 @@ impl SceneGpu {
         let view = self.begin_objects(pass, frame_group, shadow);
         let mut scratch = self.sink_scratch.borrow_mut();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: shadow,
@@ -520,6 +522,19 @@ impl SceneGpu {
         );
         sink.finish();
         self.end_objects(view, shadow, objects).selection
+    }
+
+    fn record_stock_selection(
+        &self,
+        sink: &mut impl DrawSink,
+        view: SelectionView<'_>,
+        ranges: &[super::visibility::SelectedRange],
+    ) -> ObjectDraws {
+        if self.uses_stock_mesh_alpha() {
+            self.record_selection::<true>(sink, view, ranges)
+        } else {
+            self.record_selection::<false>(sink, view, ranges)
+        }
     }
 
     /// Prepares the pipelines of the pairs of pipeline key and material that the scene's batches
@@ -549,7 +564,7 @@ impl SceneGpu {
         context: &Context,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         self.objects
-            .prepare_pairs(context, &self.drawn_pairs())
+            .prepare_pairs(context, &self.drawn_pairs(), self.uses_stock_mesh_alpha())
             .map_err(
                 |error| worldrunner_render_post::FrameError::FeaturePreparation {
                     feature: "objects",

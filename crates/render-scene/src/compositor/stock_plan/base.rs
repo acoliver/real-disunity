@@ -19,6 +19,7 @@ pub(crate) struct SceneInputs<'a> {
 
 /// The authored base of a scene frame.
 pub(crate) struct Base {
+    pub mesh_alpha: bool,
     pub declaration: FeatureDeclaration,
     pub passes: Vec<PassDeclaration>,
     pub views: Vec<AttachmentView>,
@@ -61,7 +62,10 @@ pub(crate) fn unshadowed(
     ];
     crate::compositor::declare_velocity(&mut opaque, &mut views, velocity)?;
     let mut passes = vec![opaque];
-    declare_blends(gpu, &mut passes, &mut declaration, []);
+    let blend_depth_write = gpu.blend_depth_write();
+    if let Some(depth_write) = blend_depth_write {
+        declare_blends(depth_write, &mut passes, &mut declaration, []);
+    }
     gpu.plan_celestial(
         device,
         color.size(),
@@ -70,6 +74,7 @@ pub(crate) fn unshadowed(
         &mut declaration,
     );
     Ok(Base {
+        mesh_alpha: blend_depth_write.is_some(),
         declaration,
         passes,
         views,
@@ -77,14 +82,11 @@ pub(crate) fn unshadowed(
 }
 
 pub(super) fn declare_blends(
-    gpu: &crate::draw::SceneGpu,
+    depth_write: bool,
     passes: &mut Vec<PassDeclaration>,
     declaration: &mut FeatureDeclaration,
     reads: impl IntoIterator<Item = worldrunner_render_post::ResourceRef>,
 ) {
-    let Some(depth_write) = gpu.blend_depth_write() else {
-        return;
-    };
     let opaque = passes
         .iter()
         .find(|pass| pass.slot == PassSlot::Opaque)
@@ -110,6 +112,8 @@ pub(super) fn declare_blends(
 }
 
 pub(super) fn has_stock_mesh_alpha(passes: &[PassDeclaration]) -> bool {
+    #[cfg(test)]
+    crate::blend_work_tests::PASS_SCANS.with(|n| n.set(n.get() + 1));
     passes
         .iter()
         .any(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)

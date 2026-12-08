@@ -225,7 +225,8 @@ impl FrameEncoding<'_> {
         let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
         let (declaration, frame) = (stock.declaration(), stock.frame());
         let offscreen = stock.take_offscreen_operations();
-        self.0.encode_frame(
+        let mesh_alpha = stock.mesh_alpha;
+        self.0.encode_authored_frame(
             device,
             encoder,
             PassPlan {
@@ -237,9 +238,12 @@ impl FrameEncoding<'_> {
                 declaration,
                 prepared: &mut stock,
             }],
-            FrameInput {
-                uniform: frame,
-                shadow: None,
+            &super::super::ComposedFrameInput {
+                frame: FrameInput {
+                    uniform: frame,
+                    shadow: None,
+                },
+                mesh_alpha: Some(mesh_alpha),
             },
         )
     }

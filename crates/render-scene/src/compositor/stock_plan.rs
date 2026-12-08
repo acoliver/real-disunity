@@ -39,6 +39,8 @@ use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration};
 /// The schedule of a frame: what every frame with the same key submits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LogicalSchedule {
+    /// Reflections and their inputs are needed ahead of the stock alpha pass.
+    pub before_alpha: bool,
     /// Every pass of the frame in submission order.
     pub passes: Vec<PassDeclaration>,
     /// The caller's feature declarations, with the colour layout of the pass each draws in.

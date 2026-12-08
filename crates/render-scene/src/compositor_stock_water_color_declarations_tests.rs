@@ -97,6 +97,7 @@ fn stock_water_declarations_preserve_opaque_color_and_load_it_after_snapshot() {
         shadow: false,
     };
     let authored = stock_plan::Authored {
+        mesh_alpha: Some(base.mesh_alpha),
         passes: &base.passes,
         views: &base.views,
         features: std::slice::from_ref(&base.declaration),

@@ -241,6 +241,7 @@ fn validate_effects(
 /// )?;
 /// ```
 pub struct StockSceneFeature<'a> {
+    pub(super) mesh_alpha: bool,
     feature: SceneFeature<'a>,
     declaration: FeatureDeclaration,
     passes: Vec<PassDeclaration>,
@@ -436,6 +437,7 @@ fn finish_stock_scene<'a>(
     )?;
     let offscreen = draw.offscreen.take();
     Ok(StockSceneFeature {
+        mesh_alpha: plan.mesh_alpha,
         feature: draw.into_feature(contour),
         declaration: plan.declaration,
         passes: plan.passes,

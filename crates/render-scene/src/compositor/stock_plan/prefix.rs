@@ -38,6 +38,7 @@ impl FrameRenderer {
             shadow: false,
         };
         let authored = Authored {
+            mesh_alpha: Some(false),
             passes: &[],
             views: &[],
             features: &[],

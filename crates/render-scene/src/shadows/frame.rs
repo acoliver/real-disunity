@@ -1,5 +1,5 @@
 use crate::compositor::pass_plan::PassPlanMut;
-use crate::compositor::{ColorDepth, FrameInput, PassPlan};
+use crate::compositor::{ColorDepth, ComposedFrameInput, FrameInput, PassPlan};
 
 use super::{
     BorrowedFeature, CascadeFitting, CasterScene, DirectionalShadowSettings, FrameUniform,
@@ -266,7 +266,7 @@ impl ShadowFrameResources<'_> {
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
         };
-        scheduler.encode_frame(
+        scheduler.encode_authored_frame(
             context.device(),
             encoder,
             PassPlan {
@@ -278,9 +278,12 @@ impl ShadowFrameResources<'_> {
                 declaration: schedule.declaration,
                 prepared: &mut feature,
             }],
-            FrameInput {
-                uniform: scene.frame,
-                shadow: Some(&map.group),
+            &ComposedFrameInput {
+                frame: FrameInput {
+                    uniform: scene.frame,
+                    shadow: Some(&map.group),
+                },
+                mesh_alpha: Some(schedule.mesh_alpha),
             },
         )?;
         Ok(())

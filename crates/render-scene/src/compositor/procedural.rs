@@ -1,7 +1,7 @@
 //! Transient world triangles in the forward frame's existing transparent-alpha slot.
 mod pipeline;
 
-use super::{FrameInput, FrameRenderer, PassPlan, PassTarget};
+use super::{ComposedFrameInput, FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use worldrunner_render_plan::world_procedural::{WorldProceduralFrame, WorldProceduralMaterial};
@@ -70,8 +70,30 @@ impl FrameRenderer {
         features: &mut [BorrowedFeature<'_>],
         input: FrameInput<'_>,
     ) -> Result<(), FrameError> {
+        self.encode_authored_frame(
+            device,
+            encoder,
+            plan,
+            program,
+            features,
+            &ComposedFrameInput {
+                frame: input,
+                mesh_alpha: None,
+            },
+        )
+    }
+
+    pub(crate) fn encode_authored_frame(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        plan: PassPlan<'_>,
+        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
+        features: &mut [BorrowedFeature<'_>],
+        input: &ComposedFrameInput<'_>,
+    ) -> Result<(), FrameError> {
         let Some(frame) = self.procedural.frame.clone() else {
-            return self.encode_composed_frame(device, encoder, plan, program, features, &input);
+            return self.encode_composed_frame(device, encoder, plan, program, features, input);
         };
         let (pass, declaration) = schedule(plan.passes)?;
         let mut draw = Feature {
@@ -79,8 +101,8 @@ impl FrameRenderer {
             frame,
             resources: self.procedural.resources.clone(),
             camera: [
-                input.uniform.view_projection,
-                input.uniform.view * input.uniform.view_projection.inverse(),
+                input.frame.uniform.view_projection,
+                input.frame.uniform.view * input.frame.uniform.view_projection.inverse(),
             ],
             slot: self.frame_slot,
             draw: None,
@@ -102,7 +124,7 @@ impl FrameRenderer {
             passes: &passes,
             views: plan.views,
         };
-        self.encode_composed_frame(device, encoder, plan, program, &mut combined, &input)
+        self.encode_composed_frame(device, encoder, plan, program, &mut combined, input)
     }
 }
 

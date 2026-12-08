@@ -64,3 +64,6 @@ mod tolerance_tests;
 
 pub mod simulation;
 pub mod sky;
+
+#[cfg(test)]
+mod blend_work_tests;

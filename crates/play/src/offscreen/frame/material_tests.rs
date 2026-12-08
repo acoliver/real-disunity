@@ -101,6 +101,7 @@ impl Scene {
             &settings,
             false,
             None,
+            &mut crate::offscreen::frame::FrameStorage::default(),
             Some(&mut self.cache),
         );
         (retained, adapt(&snapshot, &available, &settings))

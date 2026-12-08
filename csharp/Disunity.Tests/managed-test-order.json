@@ -106,6 +106,8 @@
     {"entry":"EventTests.Run","arguments":""},
     {"entry":"SingularReparentTests.Run","arguments":""},
     {"entry":"FieldBinderTests.Run","arguments":""},
+    {"entry":"FieldBinderHotPathTests.Allocation","arguments":""},
+    {"entry":"FieldBinderHotPathTests.ErrorPath","arguments":""},
     {"entry":"SerializedCollectionTests.Run","arguments":""},
     {"entry":"ManagedReferenceTests.Run","arguments":""},
     {"entry":"EnvironmentTests.Run","arguments":""},

@@ -110,6 +110,12 @@ intervals. Windowless sessions freeze the host clock at initialization; use
 and update ticks. Shader time remains independent. See the
 [delivery and clock contract](../../dev-docs/rendering/frame-executor.md#retained-host-timers).
 
+## Retained resource replacement
+
+`RetainedUpdate::Resources` validates the proposed resources and meshes against the
+live object table before publishing a new scene snapshot. A rejected replacement
+leaves the cached snapshot, pending object edits, and readiness generations unchanged.
+
 ## Picking the presented scene
 
 `RetainedHost::pick([x, y], include)` and `RetainedEventHost::pick` query the

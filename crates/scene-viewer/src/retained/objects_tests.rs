@@ -229,3 +229,49 @@ fn refusing_alpha_disable_leaves_stale_objects_unmaterialized() {
         before
     );
 }
+
+#[test]
+fn refusing_blended_resources_leaves_stale_objects_unmaterialized() {
+    use crate::renderer::retained_tests::resource_budget::reflection_source_with_unused_blend;
+    use worldrunner_render_plan::SceneResources;
+    use worldrunner_render_post::FrameError::MeshAlphaNotConfigured;
+
+    let mut host = host();
+    host.apply(RetainedUpdate::Objects(vec![add(5, 50)]))
+        .unwrap();
+    let before = (
+        host.objects_stale,
+        host.scene().clone(),
+        host.objects().collect::<Vec<_>>(),
+        host.accepted_generation(),
+        host.ready_generation(),
+        host.preparations_in_flight(),
+    );
+    assert!(before.0);
+    let blend = reflection_source_with_unused_blend()
+        .resources()
+        .materials()[1];
+    let error = host
+        .apply(RetainedUpdate::Resources {
+            resources: SceneResources::new(
+                host.scene().resources().textures().to_vec(),
+                vec![blend],
+            )
+            .unwrap(),
+            meshes: host.scene().geometry().meshes().to_vec(),
+        })
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        ViewerError::Schedule(MeshAlphaNotConfigured)
+    ));
+    assert_eq!(
+        (host.objects_stale, host.scene() == &before.1),
+        (true, true),
+        "refusal must preserve both the stale flag and the cached scene"
+    );
+    assert_eq!(host.objects().collect::<Vec<_>>(), before.2);
+    assert_eq!(host.accepted_generation(), before.3);
+    assert_eq!(host.ready_generation(), before.4);
+    assert_eq!(host.preparations_in_flight(), before.5);
+}

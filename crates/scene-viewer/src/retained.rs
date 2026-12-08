@@ -528,56 +528,40 @@ impl RetainedHost {
 
     /// Settings and resource updates, which read or replace the whole scene.
     fn apply_settings_or_resources(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
-        if let RetainedUpdate::Settings(next) = &update {
-            crate::scene_content::validate_mesh_alpha(
-                self.scene(),
-                Some(next),
-                self.objects.values().copied(),
-            )?;
-        }
-        self.materialize_objects()?;
-        let mut effects = self.scene().effects().cloned();
-        let mut replacement = None;
-        let rebuild = match &update {
+        let (scene, rebuild) = match &update {
             RetainedUpdate::Settings(next) => {
+                crate::scene_content::validate_mesh_alpha(
+                    self.scene(),
+                    Some(next),
+                    self.objects.values().copied(),
+                )?;
                 let rebuild = readiness::resource_settings_changed(self.scene().effects(), next);
-                effects = Some(*next.clone());
-                rebuild
+                let scene = self
+                    .scene()
+                    .with_objects_and_effects(
+                        self.objects.values().copied().collect(),
+                        Some(*next.clone()),
+                    )
+                    .map_err(|error| ViewerError::Driver(error.to_string()))?;
+                (scene, rebuild)
             }
-            RetainedUpdate::Resources {
-                resources: next,
-                meshes: next_meshes,
-            } => {
-                replacement = Some((next.clone(), next_meshes.clone()));
-                true
+            RetainedUpdate::Resources { resources, meshes } => {
+                let scene = self.snapshot(
+                    resources.clone(),
+                    meshes.clone(),
+                    &self.objects,
+                    self.scene().effects().cloned(),
+                )?;
+                crate::validate(&scene, &self.options)?;
+                (scene, true)
             }
             _ => unreachable!("object, camera, terrain and decal updates are accepted earlier"),
         };
-        let scene = self.edited_scene(replacement, &self.objects, effects)?;
         worldrunner_render_scene::draw::validate_decal_materials(&scene)?;
         self.scene = Some(scene);
+        self.objects_stale = false;
         self.enqueue(update, rebuild);
         Ok(())
-    }
-
-    fn edited_scene(
-        &self,
-        replacement: Option<(
-            worldrunner_render_plan::SceneResources,
-            Vec<worldrunner_render_plan::SceneMesh>,
-        )>,
-        objects: &BTreeMap<ObjectId, SceneObject>,
-        effects: Option<SceneEffects>,
-    ) -> Result<RenderScene, ViewerError> {
-        if let Some((resources, meshes)) = replacement {
-            let scene = self.snapshot(resources, meshes, objects, effects)?;
-            crate::validate(&scene, &self.options)?;
-            Ok(scene)
-        } else {
-            self.scene()
-                .with_objects_and_effects(objects.values().copied().collect(), effects)
-                .map_err(|error| ViewerError::Driver(error.to_string()))
-        }
     }
 
     fn validate_camera(

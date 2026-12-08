@@ -12,6 +12,11 @@ wgpu.workspace = true
 thiserror.workspace = true
 pollster.workspace = true
 
+# The submission lane's user-interactive QoS through safe libdispatch and NSThread calls.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+dispatch2 = { version = "=0.3.1", default-features = false, features = ["std"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSString", "NSThread"] }
+
 [features]
 # Shared GPU handles and display-output bounds for tests, not production builds.
 test-support = []
@@ -19,6 +24,9 @@ test-support = []
 [dev-dependencies]
 tempfile.workspace = true
 worldrunner-render-gpu = { path = ".", features = ["test-support"] }
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSObjCRuntime"] }
 
 [lints]
 workspace = true

@@ -499,6 +499,11 @@ impl World {
         &self.components
     }
 
+    #[cfg(feature = "ui")]
+    pub(crate) fn forget_material_renderers(&mut self, material: crate::graphics::MaterialId) {
+        self.components.forget_material_renderers(material);
+    }
+
     /// Removes a stored component. A handle whose component is already gone only drops its
     /// pending retirement mark: every other step reads the component by handle first, and the
     /// arena removes only the slot's current occupant.

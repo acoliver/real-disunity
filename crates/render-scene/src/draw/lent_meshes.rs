@@ -39,6 +39,14 @@ impl SceneGpu {
 
     /// Every resident scene mesh by table index, as one shared snapshot that stays the same
     /// object until an append or a mesh replacement changes the table.
+    pub(crate) fn game_meshes(&self) -> crate::compositor::FrameSceneMeshes {
+        crate::compositor::FrameSceneMeshes::new(
+            self.lent_meshes(),
+            self.objects.skin_palette().cloned(),
+            self.instances.skin.pose_ranges(),
+        )
+    }
+
     pub(crate) fn lent_meshes(&self) -> Rc<[LentMesh]> {
         self.retained
             .lent_meshes

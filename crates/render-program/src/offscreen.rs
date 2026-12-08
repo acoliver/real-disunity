@@ -117,12 +117,12 @@ impl PendingOffscreen {
     /// Fails for invalid operations or reads, a failed observation check, a retired arena, or
     /// an `encoder` that is not recording a frame of the producer's submission authority.
     pub fn admit(
-        self,
+        mut self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<AdmittedOffscreen, AdmissionError> {
         let compiled = self.registry.compile_operations_with_reads(
             &self.device,
-            self.operations,
+            std::mem::take(&mut *self.operations),
             self.reads,
         )?;
         #[cfg(feature = "unity")]

@@ -124,6 +124,7 @@ impl World {
         kind: PresentationKind,
         deleted: bool,
     ) {
+        self.shadow_roster.note_object(object, kind, deleted);
         self.next_presentation_change = self
             .next_presentation_change
             .checked_add(1)

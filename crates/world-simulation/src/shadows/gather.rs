@@ -1,7 +1,4 @@
 use crate::presentation::{SpriteRenderer, sprite_corners};
-use crate::presentation_revisions::{
-    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
-};
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, RendererKind, World, WorldError};
 use glam::{Mat4, Vec3};
 
@@ -12,7 +9,7 @@ pub struct LocalBounds {
 }
 
 /// Mesh selection and renderer settings that the managed component still owns.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CasterSource {
     pub renderer: ComponentHandle,
     pub filter: Option<ComponentHandle>,
@@ -22,19 +19,19 @@ pub struct CasterSource {
 }
 
 #[derive(Clone, Copy)]
-enum Shape<'a> {
+pub(super) enum Shape<'a> {
     Mesh(LocalBounds),
     Sprite(&'a SpriteRenderer),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ShapeKey {
+pub(super) enum ShapeKey {
     Mesh { center: [u32; 3], extents: [u32; 3] },
     Sprite { edges: Option<[u32; 4]>, flips: u8 },
 }
 
 impl Shape<'_> {
-    fn key(self) -> ShapeKey {
+    pub(super) fn key(self) -> ShapeKey {
         match self {
             Self::Mesh(bounds) => ShapeKey::Mesh {
                 center: bounds.center.to_array().map(f32::to_bits),
@@ -49,7 +46,7 @@ impl Shape<'_> {
         }
     }
 
-    fn world_box(self, world: &World, owner: ObjectHandle) -> Option<(Vec3, Vec3)> {
+    pub(super) fn world_box(self, world: &World, owner: ObjectHandle) -> Option<(Vec3, Vec3)> {
         world.active_in_hierarchy(owner).ok()?.then_some(())?;
         let matrix = world.world_matrix(owner).ok()?;
         #[cfg(test)]
@@ -66,100 +63,18 @@ impl Shape<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct CachedBox {
-    generation: u32,
-    shape: ShapeKey,
-    bounds: Option<(Vec3, Vec3)>,
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct ShadowBoxes {
-    cursor: PresentationCursor,
-    // One row per component slot, allocated up to the highest caster slot used.
-    renderers: Vec<Option<CachedBox>>,
-}
-
-impl ShadowBoxes {
-    fn sync(&mut self, world: &World) {
-        if self.cursor.0 == world.next_presentation_change {
-            return;
-        }
-        match world.changes_since(self.cursor, PresentationKinds::ALL) {
-            PresentationChanges::FullResync { cursor } => {
-                self.renderers.clear();
-                self.cursor = cursor;
-            }
-            PresentationChanges::Changes { cursor, changes } => {
-                let roots: Vec<_> = changes
-                    .into_iter()
-                    .filter(|change| {
-                        !change.deleted
-                            && matches!(
-                                change.kind,
-                                PresentationKind::Hierarchy
-                                    | PresentationKind::Activity
-                                    | PresentationKind::Transform
-                            )
-                    })
-                    .map(|change| change.object)
-                    .collect();
-                for owner in world.descendants(&roots).into_iter().chain(roots) {
-                    self.invalidate_owner(world, owner);
-                }
-                self.cursor = cursor;
-            }
-        }
-    }
-
-    fn invalidate_owner(&mut self, world: &World, owner: ObjectHandle) {
-        if let Ok(object) = world.live_object(owner) {
-            for handle in &object.components {
-                if let Some(row) = self.renderers.get_mut(handle.0.slot as usize) {
-                    *row = None;
-                }
-            }
-        }
-    }
-
-    fn bounds(
-        &mut self,
-        world: &World,
-        owner: ObjectHandle,
-        renderer: ComponentHandle,
-        shape: Shape<'_>,
-    ) -> Option<(Vec3, Vec3)> {
-        let index = renderer.0.slot as usize;
-        if self.renderers.len() <= index {
-            self.renderers.resize(index + 1, None);
-        }
-        #[cfg(test)]
-        BOX_CACHE_LOOKUPS.with(|count| count.set(count.get() + 1));
-        let cached = &mut self.renderers[index];
-        let generation = renderer.0.generation;
-        let key = shape.key();
-        // The shape can change outside the presentation ledger. A retired renderer's slot
-        // can also be reused for a different owner, which must not inherit its old box.
-        if let Some(entry) = cached
-            && entry.generation == generation
-            && entry.shape == key
-        {
-            return entry.bounds;
-        }
-        let bounds = shape.world_box(world, owner);
-        *cached = Some(CachedBox {
-            generation,
-            shape: key,
-            bounds,
-        });
-        bounds
+impl PartialEq for LocalBounds {
+    fn eq(&self, other: &Self) -> bool {
+        Shape::Mesh(*self).key() == Shape::Mesh(*other).key()
     }
 }
 
 impl World {
     /// Update the local bounds of a mesh named by its instance id, independent of triangle uploads.
     pub fn set_shadow_mesh_bounds(&mut self, mesh: u64, bounds: LocalBounds) {
-        self.shadow_mesh_bounds.insert(mesh, bounds);
+        if self.shadow_mesh_bounds.insert(mesh, bounds) != Some(bounds) {
+            self.shadow_roster.note_mesh(mesh);
+        }
     }
 
     /// A stale renderer or an ineligible renderer has no caster record. The shadow query applies
@@ -168,34 +83,7 @@ impl World {
         self.shadow_caster(source, |owner, shape| shape.world_box(self, owner))
     }
 
-    /// Visits eligible sources in roster order, preserving their caller-provided identities.
-    pub fn visit_shadow_casters<T>(
-        &mut self,
-        sources: impl Iterator<Item = (T, CasterSource)>,
-        mut visit: impl FnMut(T, super::ShadowCaster),
-    ) {
-        if self.staging.is_some() {
-            // Pending events are invisible to the ledger and may be discarded on rollback.
-            for (id, source) in sources {
-                if let Some(caster) = self.gather_shadow_caster(source) {
-                    visit(id, caster);
-                }
-            }
-            return;
-        }
-        let mut cache = std::mem::take(&mut self.shadow_boxes);
-        cache.sync(self);
-        for (id, source) in sources {
-            if let Some(caster) = self.shadow_caster(source, |owner, shape| {
-                cache.bounds(self, owner, source.renderer, shape)
-            }) {
-                visit(id, caster);
-            }
-        }
-        self.shadow_boxes = cache;
-    }
-
-    fn shadow_caster(
+    pub(super) fn shadow_caster(
         &self,
         source: CasterSource,
         bounds: impl FnOnce(ObjectHandle, Shape<'_>) -> Option<(Vec3, Vec3)>,
@@ -227,7 +115,31 @@ impl World {
         owner: ObjectHandle,
         kind: RendererKind,
     ) -> Option<LocalBounds> {
-        let mesh = match kind {
+        let mesh = self.caster_mesh(source, owner, kind)?;
+        self.shadow_mesh_bounds.get(&mesh).map(|stored| {
+            if kind == RendererKind::Skinned {
+                source.skin_bounds.unwrap_or(*stored)
+            } else {
+                *stored
+            }
+        })
+    }
+
+    pub(super) fn selected_shadow_mesh(&self, source: CasterSource) -> Option<u64> {
+        let component = self.component(source.renderer).ok()?;
+        let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
+            return None;
+        };
+        self.caster_mesh(source, component.object, renderer.kind)
+    }
+
+    fn caster_mesh(
+        &self,
+        source: CasterSource,
+        owner: ObjectHandle,
+        kind: RendererKind,
+    ) -> Option<u64> {
+        Some(match kind {
             RendererKind::Mesh => {
                 let filter = self.component(source.filter?).ok()?;
                 let ComponentDesc::MeshFilter(filter_desc) = filter.desc else {
@@ -240,13 +152,6 @@ impl World {
             }
             RendererKind::Skinned if source.skin_mesh != 0 => source.skin_mesh,
             RendererKind::Skinned | RendererKind::Particle => return None,
-        };
-        self.shadow_mesh_bounds.get(&mesh).map(|stored| {
-            if kind == RendererKind::Skinned {
-                source.skin_bounds.unwrap_or(*stored)
-            } else {
-                *stored
-            }
         })
     }
 
@@ -287,6 +192,6 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
-    static BOX_CACHE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static CASTER_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BOX_UPDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

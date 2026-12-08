@@ -18,6 +18,8 @@ pub struct BuildMetrics {
     pub bytes_packed: Cell<usize>,
     pub pipeline_prototype_hits: Cell<usize>,
     pub pipeline_prototype_misses: Cell<usize>,
+    pub descriptions_rebuilt: Cell<usize>,
+    pub descriptions_reused: Cell<usize>,
 }
 
 /// Each hot-path span accumulates in place instead of emitting one profiler row per block.

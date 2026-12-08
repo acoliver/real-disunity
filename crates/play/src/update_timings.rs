@@ -4,7 +4,8 @@ use std::{io::Write as _, time::Duration};
 use worldrunner_scene_viewer::cpu_profile::{CpuProfile, UpdateSpans};
 
 const PHASES: [&str; 6] = ["total", "game", "scene", "render", "wait", "other"];
-const STAGES: [(&str, usize); 12] = [
+const ORIGINAL_STAGE_COUNT: usize = 12;
+const STAGES: [(&str, usize); 27] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -17,6 +18,21 @@ const STAGES: [(&str, usize); 12] = [
     ("viewer_poll", 4),
     ("viewer_render", 3),
     ("viewer_scene", 2),
+    ("driver_step", 2),
+    ("presentation_snapshot", 2),
+    ("adapter_mapping", 2),
+    ("sync_snapshot", 2),
+    ("material_uploads", 3),
+    ("build", 3),
+    ("sync_drain", 3),
+    ("admission", 3),
+    ("encode", 3),
+    ("gpu_submit", 3),
+    ("apply_cpu_results", 3),
+    ("reclaim_poll", 4),
+    ("compute_read_resolve", 4),
+    ("read_resolve", 4),
+    ("settle", 4),
 ];
 
 pub(super) fn begin() -> CpuProfile {
@@ -32,61 +48,76 @@ struct Report {
 
 impl Report {
     fn record(&mut self, update: &UpdateSpans<'_>) {
-        let mut stages = [Duration::ZERO; STAGES.len()];
-        let mut phases = [Duration::ZERO; PHASES.len()];
-        let mut meshes = "0";
-        let mut screen = false;
-        let mut advance = Duration::ZERO;
-        let mut drains = Duration::ZERO;
-        let mut drain_calls = 0;
-        for row in update.rows {
-            match row.stage {
-                "meshes" => meshes = row.detail.as_deref().unwrap_or("0"),
-                "game_screen_write" => screen = true,
-                "sync_drain" => {
-                    drains += row.duration;
-                    drain_calls += 1;
-                }
-                stage => {
-                    if stage == "game_loop" {
-                        advance += row.duration;
-                    }
-                    if let Some(index) = STAGES.iter().position(|&(name, _)| name == stage) {
-                        stages[index] += row.exclusive;
-                        phases[STAGES[index].1] += row.exclusive;
-                    }
-                }
-            }
-        }
-        phases[0] = update.total;
-        phases[5] = update.total.saturating_sub(phases[1..5].iter().sum());
-        let occupied = if screen { "current" } else { "unchanged" };
-        let mut line = format!(
-            "[upd] F{} t={:.6} meshes={meshes} screen={occupied} dropped={} gap={:.6}",
-            update.frame,
-            update.elapsed.as_secs_f64(),
-            update.dropped,
-            update.gap.as_secs_f64(),
-        );
-        for (name, value) in PHASES
-            .into_iter()
-            .zip(phases)
-            .chain(STAGES.into_iter().map(|(name, _)| name).zip(stages))
-        {
-            use std::fmt::Write as _;
-            let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
-        }
-        eprintln!(
-            "{line} advance={:.6} sync_drain={:.6} drains={drain_calls}",
-            advance.as_secs_f64(),
-            drains.as_secs_f64()
-        );
+        let (line, phases) = format_update(update);
+        eprintln!("{line}");
         if update.dropped == 0 {
             for (samples, duration) in self.samples.iter_mut().zip(phases) {
                 samples.push(duration);
             }
         }
     }
+}
+
+fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()]) {
+    use std::fmt::Write as _;
+
+    let mut stages = [Duration::ZERO; STAGES.len()];
+    let mut phases = [Duration::ZERO; PHASES.len()];
+    let mut meshes = "0";
+    let mut screen = false;
+    let mut advance = Duration::ZERO;
+    let mut drains = Duration::ZERO;
+    let mut drain_calls = 0;
+    for row in update.rows {
+        match row.stage {
+            "meshes" => meshes = row.detail.as_deref().unwrap_or("0"),
+            "game_screen_write" => screen = true,
+            "sync_drain" => {
+                drains += row.duration;
+                drain_calls += 1;
+            }
+            "game_loop" => advance += row.duration,
+            _ => {}
+        }
+        if let Some(index) = STAGES.iter().position(|&(name, _)| name == row.stage) {
+            stages[index] += row.exclusive;
+            phases[STAGES[index].1] += row.exclusive;
+        }
+    }
+    phases[0] = update.total;
+    phases[5] = update.total.saturating_sub(phases[1..5].iter().sum());
+    let occupied = if screen { "current" } else { "unchanged" };
+    let mut line = format!(
+        "[upd] F{} t={:.6} meshes={meshes} screen={occupied} dropped={} gap={:.6}",
+        update.frame,
+        update.elapsed.as_secs_f64(),
+        update.dropped,
+        update.gap.as_secs_f64(),
+    );
+    let mut fields = STAGES.into_iter().map(|(name, _)| name).zip(stages);
+    for (name, value) in PHASES
+        .into_iter()
+        .zip(phases)
+        .chain(fields.by_ref().take(ORIGINAL_STAGE_COUNT))
+    {
+        let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
+    }
+    let _ = write!(
+        line,
+        " advance={:.6} sync_drain={:.6} drains={drain_calls}",
+        advance.as_secs_f64(),
+        drains.as_secs_f64()
+    );
+    for (stage, value) in fields {
+        // The existing sync_drain field reports inclusive time for load-burst attribution.
+        let name = if stage == "sync_drain" {
+            "sync_drain_exclusive"
+        } else {
+            stage
+        };
+        let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
+    }
+    (line, phases)
 }
 
 impl Drop for Report {
@@ -115,6 +146,73 @@ fn summary_line(name: &str, samples: &mut [Duration]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_timings_attribute_ordered_graphics_without_double_counting() {
+        let profile = CpuProfile::begin_updates(|update| {
+            let (line, phases) = format_update(&update);
+            let field = |name: &str| {
+                line.split_whitespace()
+                    .filter_map(|word| word.split_once('='))
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.parse::<f64>().unwrap())
+            };
+            assert!(
+                field("build").is_some_and(|seconds| seconds >= 0.005),
+                "ordered graphics build missing from update: {line}"
+            );
+            assert!(phases[3] >= Duration::from_millis(5));
+            assert!(phases[5] < Duration::from_millis(1), "{line}");
+            assert_eq!(phases[0], phases[1..].iter().sum());
+        })
+        .unwrap();
+        CpuProfile::start_updates();
+        CpuProfile::start_update(42);
+        {
+            let _offer = CpuProfile::span("offscreen_offer");
+            let _build = CpuProfile::span("build");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        CpuProfile::complete_update();
+        drop(profile);
+    }
+
+    #[test]
+    fn update_timings_preserve_inclusive_load_burst_fields() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let row = |stage, ms, exclusive_ms| CpuSpan {
+            stage,
+            frame: 42,
+            duration: Duration::from_millis(ms),
+            exclusive: Duration::from_millis(exclusive_ms),
+            detail: None,
+        };
+        let total = Duration::from_millis(20);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 42,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[
+                row("game_loop", 20, 7),
+                row("sync_drain", 10, 2),
+                row("sync_drain", 3, 3),
+                row("build", 8, 8),
+            ],
+            dropped: 0,
+        });
+        assert!(
+            line.contains(
+                " viewer_scene=0.000000 advance=0.020000 sync_drain=0.013000 drains=2 driver_step="
+            ),
+            "{line}"
+        );
+        assert!(line.contains(" sync_drain_exclusive=0.005000 "), "{line}");
+        assert_eq!(phases[1], Duration::from_millis(7));
+        assert_eq!(phases[3], Duration::from_millis(13));
+        assert_eq!(phases[5], Duration::ZERO);
+    }
 
     #[test]
     fn update_timings_summary_uses_midpoint_median_and_nearest_rank_p90() {

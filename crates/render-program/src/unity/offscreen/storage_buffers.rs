@@ -46,6 +46,13 @@ pub(super) struct StorageInput {
     window: Option<Range<u64>>,
 }
 
+impl StorageInput {
+    pub(super) fn matches(&self, spec: &DrawSpec<'_>, defaults: DefaultBuffers) -> bool {
+        source(spec, &self.name, defaults)
+            .is_some_and(|(buffer, window)| self.buffer == buffer && self.window == window)
+    }
+}
+
 /// The refusal of the buffer `name` at set `set` and `binding`.
 fn refused(name: &str, (set, binding): (u32, u32), why: String) -> OffscreenError {
     OffscreenError::UnsupportedBuffer {

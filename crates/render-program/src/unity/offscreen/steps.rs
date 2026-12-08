@@ -24,12 +24,13 @@ use super::frame::{
 use super::list_steps::{self, Loads, Written};
 use super::mips;
 use super::pass_report::{pass_report, program_probes};
-use super::plan::{DrawPlan, DrawSpec, Services, VertexPlan};
+use super::plan::{DrawPlan, DrawSpec, Services};
 use super::raster::PassRaster;
 use super::readback::TapRead;
 use super::resample::ResampleStep;
 use super::tap;
 use super::tracker::Tracker;
+use super::vertices::VertexPlan;
 use super::{CameraCauses, CameraDraws, UnmatchedPasses};
 
 pub(super) struct PlannedSteps {
@@ -184,8 +185,11 @@ fn plan_one<'a>(
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
-    plan_record(svc, frame, (index, record), globals, steps)
-        .map_err(|error| Refusal::at(index, error))
+    let key = super::selection::RecordKey::read(svc.textures, frame, record);
+    svc.planning.begin_record(index, key);
+    let result = plan_record(svc, frame, (index, record), globals, steps);
+    svc.planning.finish_record();
+    result.map_err(|error| Refusal::at(index, error))
 }
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that
@@ -376,6 +380,12 @@ pub(super) fn planned_draw(
     .collect();
     let spec = DrawSpec {
         shader,
+        source: super::selection::DrawSource::Renderer(
+            material_id,
+            renderer_id,
+            slot,
+            renderer.mesh,
+        ),
         keywords: draw_keywords(material, look),
         selector: look.selector.clone(),
         layers: Layers::new(&layers),
@@ -584,8 +594,7 @@ pub(super) fn camera_draw(
     sub: SubMesh,
     (signature, front_face): (TargetSignature, wgpu::FrontFace),
 ) -> Result<CameraDraw, OffscreenError> {
-    let plan = svc.plan_program(spec)?;
-    let vertices = svc.plan_vertices(mesh, &plan.entry)?;
+    let (plan, vertices) = svc.plan_program(spec)?;
     let info = svc.meshes.get(mesh)?;
     let buffer = svc.runtime.gpu_buffer(info.buffer)?;
     let key = svc

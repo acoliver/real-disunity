@@ -17,6 +17,14 @@ pub struct RuntimeStats {
     pub pipelines_built: u64,
     /// Compatible pipeline requests reused from the runtime caches.
     pub pipeline_hits: u64,
+    /// Offscreen constant blocks packed from property values.
+    pub blocks_packed: u64,
+    /// Offscreen constant blocks reused from retained packed bytes.
+    pub blocks_reused: u64,
+    /// Offscreen draw plans selected from their inputs.
+    pub plans_selected: u64,
+    /// Offscreen draw selections reused from a previous build.
+    pub plans_reused: u64,
     /// Content keys computed for render pipeline requests. A program computes the key of each
     /// distinct request once; a request repeated in later frames reuses it.
     pub pipeline_keys_computed: u64,
@@ -42,6 +50,10 @@ pub(crate) struct Counters {
     pipeline_nanos: AtomicU64,
     pipelines: AtomicU64,
     pipeline_hits: AtomicU64,
+    blocks_packed: AtomicU64,
+    blocks_reused: AtomicU64,
+    plans_selected: AtomicU64,
+    plans_reused: AtomicU64,
     profile_pipeline_cache: AtomicBool,
     pipeline_keys: AtomicU64,
     bind_groups: AtomicU64,
@@ -65,6 +77,26 @@ impl Counters {
         if self.profiling_pipeline_cache() {
             self.pipeline_hits.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn blocks_packed(&self) {
+        self.blocks_packed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn plans_selected(&self) {
+        self.plans_selected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn blocks_reused(&self) {
+        self.blocks_reused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn plans_reused(&self) {
+        self.plans_reused.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn profile_pipeline_cache(&self, enabled: bool) {
@@ -106,6 +138,10 @@ impl Counters {
             modules_built: self.modules.load(Ordering::Relaxed),
             pipelines_built: self.pipelines.load(Ordering::Relaxed),
             pipeline_hits: self.pipeline_hits.load(Ordering::Relaxed),
+            blocks_packed: self.blocks_packed.load(Ordering::Relaxed),
+            blocks_reused: self.blocks_reused.load(Ordering::Relaxed),
+            plans_selected: self.plans_selected.load(Ordering::Relaxed),
+            plans_reused: self.plans_reused.load(Ordering::Relaxed),
             pipeline_keys_computed: self.pipeline_keys.load(Ordering::Relaxed),
             bind_groups_built: self.bind_groups.load(Ordering::Relaxed),
             sets_prepared: self.sets.load(Ordering::Relaxed),

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Disunity.Hosting;
 using UnityEngine;
@@ -6,7 +7,7 @@ using UnityEngine.Rendering;
 
 namespace PortableFixture;
 
-internal static class AuthoredFlushFixture
+internal static unsafe class AuthoredFlushFixture
 {
     internal static void Run()
     {
@@ -43,8 +44,10 @@ internal static class AuthoredFlushFixture
         var last = WorldGraphics.RecordReadPixels(input.WorldId, 0, 0, 4, 4);
         WorldCompute.Flush();
 
-        if (!(first < invalid && invalid < last) || WorldGraphics.TakePixels(invalid, 64) is not null)
-            throw new InvalidOperationException("ReadPixels request identity or refusal was lost");
+        if (!(first < invalid && invalid < last))
+            throw new InvalidOperationException("ReadPixels request identity order was lost");
+        if (TakePixels(invalid).Length != 0)
+            throw new InvalidOperationException("ReadPixels refusal was lost");
         CheckPixels(first, [0, 1, 0, 1]);
         CheckPixels(last, [0, 0, 1, 1]);
         var words = new uint[16];
@@ -76,8 +79,31 @@ internal static class AuthoredFlushFixture
 
     private static void CheckPixels(ulong request, float[] expected)
     {
-        var pixels = WorldGraphics.TakePixels(request, 64);
-        if (pixels is null || pixels.Where((value, at) => value != expected[at % 4]).Any())
-            throw new InvalidOperationException($"Unexpected pixels for {request}: {string.Join(", ", pixels ?? [])}");
+        var pixels = TakePixels(request);
+        if (pixels.Length != 64 || pixels.Where((value, at) => value != expected[at % 4]).Any())
+            throw new InvalidOperationException($"Unexpected pixels for {request}: {string.Join(", ", pixels)}");
+    }
+
+    private static float[] TakePixels(ulong request)
+    {
+        var result = new Visit();
+        WorldGraphics.TakePixels(request, &CopyPixels, &result);
+        if (result.Count > 64) throw new InvalidOperationException("ReadPixels answered with too many floats");
+        return new ReadOnlySpan<float>(result.Pixels, result.Count).ToArray();
+    }
+
+    private struct Visit
+    {
+        internal fixed float Pixels[64];
+        internal int Count;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CopyPixels(void* context, float* rgba, uint count)
+    {
+        var result = (Visit*)context;
+        result->Count = (int)count;
+        if (count <= 64)
+            new ReadOnlySpan<float>(rgba, (int)count).CopyTo(new Span<float>(result->Pixels, 64));
     }
 }

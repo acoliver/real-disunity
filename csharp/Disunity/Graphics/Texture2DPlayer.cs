@@ -22,13 +22,16 @@ public sealed partial class Texture2D
     /// texture takes its identity and on <see cref="Apply(bool, bool)"/>. A texture of no size has nothing to draw.</summary>
     internal override void StoreForRenderer()
     {
+        using var timing = UpdateTiming.Measure("texture_publication");
         if (_width == 0 || _height == 0) return;
+        UpdateTiming.UploadedBytes(_data.Length);
         StoreRecord(new DisunityTextureInfo
         {
             format = (uint)_format, width = (uint)_width, height = (uint)_height, mips = (uint)_mipCount,
             linear = GraphicsFormats.IsSrgb(_graphics) ? 0u : 1u, distance_spread = DistanceSpread,
             dimension = (uint)TextureDimension.Tex2D,
         }, _data);
+        _pixelsDirty = false;
     }
 
     /// <summary>Marks the texture as holding distance fields of this spread, storing it again for the renderer when the
@@ -41,7 +44,14 @@ public sealed partial class Texture2D
     }
 
     /// <summary>The raw bytes, which a player's pixels are read into.</summary>
-    internal Span<byte> PixelBytes => _data;
+    internal Span<byte> PixelBytes
+    {
+        get
+        {
+            MarkPixelsChanged();
+            return _data;
+        }
+    }
 
     /// <summary>Makes a zeroed texture of the planned size, format and mip count, whose raw size must equal
     /// <see cref="PlayerTexture.DataSize"/>. Failures name the texture.</summary>

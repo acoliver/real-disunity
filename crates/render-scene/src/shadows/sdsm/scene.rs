@@ -99,6 +99,7 @@ impl ShadowedScene {
         frame: HostFrame<'_>,
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<Option<AdoptedFit>, ShadowError> {
+        scheduler.validate_scene_mesh_alpha(&self.gpu)?;
         let mut state = self
             .depth_fitting
             .take()

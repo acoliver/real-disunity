@@ -482,43 +482,6 @@ fn ssr_blend_configured_encoding_requires_mesh_alpha() {
 }
 
 #[test]
-fn ssr_blend_configured_fitted_capture_requires_mesh_alpha() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let (mut frame, _) = at_opaque_budget(&context);
-    let [color, depth] = configured_attachments(&frame);
-    let scene = super::fitted_shadows::source(true, true, true);
-    let mut shadow = super::fitted_shadows::fitted_scene(&context, &scene);
-    let pose = CameraPose {
-        eye_millimeters: [0, -1000, 6000],
-        target_millimeters: [0, 0, 0],
-    };
-    let result = frame.encoding().render_depth_fitted(
-        &context,
-        &view(pose, TARGET),
-        ColorDepth {
-            color: &color,
-            depth: &depth,
-        },
-        crate::shadows::sdsm::HostFrame {
-            source_frame: Some(0),
-            same_frame_capture: true,
-            terms: &[],
-        },
-        &mut shadow,
-    );
-    let error =
-        result.expect_err("configured fitted capture accepted an undeclared alpha capability");
-    let crate::shadows::ShadowError::Schedule(error) = error else {
-        panic!("{error:?}");
-    };
-    assert_eq!(
-        error,
-        worldrunner_render_post::FrameError::MeshAlphaNotConfigured
-    );
-}
-
-#[test]
 fn configured_mesh_alpha_is_charged_before_any_scene() {
     use crate::compositor::ConfiguredFrameRenderer;
     use worldrunner_render_gpu::configuration::{AllocationBudget, ConfigurationError};
@@ -611,3 +574,5 @@ fn ssr_blend_rejected_settings_leave_the_live_renderer_usable() {
     renderer.reconfigure(&context, settings).unwrap();
     assert_eq!(renderer.generation(), before + 1);
 }
+
+mod refusal;

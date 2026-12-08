@@ -192,13 +192,16 @@ impl FrameRenderer {
     ///
     /// # Errors
     /// `FrameError::UnsupportedEffect("stock depth prefix needs screen-space metadata")` when the
-    /// renderer has none: no SSAO, reflections or depth fitting were configured.
+    /// renderer has none: no SSAO, reflections or depth fitting were configured. A blended
+    /// mesh on a configured renderer without the mesh-alpha capability returns
+    /// [`FrameError::MeshAlphaNotConfigured`].
     pub fn stock_depth_prefix(
         &mut self,
         device: &wgpu::Device,
         scene: PrefixScene<'_>,
     ) -> Result<StockDepthPrefix, FrameError> {
         let PrefixScene { gpu, pipelines } = scene;
+        self.validate_scene_mesh_alpha(gpu)?;
         if self.ssao.is_none() {
             return Err(FrameError::UnsupportedEffect(
                 "stock depth prefix needs screen-space metadata",

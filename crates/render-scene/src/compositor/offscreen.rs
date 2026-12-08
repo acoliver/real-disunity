@@ -52,7 +52,7 @@ pub(super) struct PlayerWork {
 
 /// Takes the offscreen operations admitted to `gpu`, for a path that draws no player programs of
 /// its own (the shadowed one), and retains their arena and storage on `encoder`. They are taken
-/// whether or not the frame goes on to be accepted, so a refused frame leaves none behind.
+/// once scene capability validation succeeds, even if subsequent encoding fails.
 ///
 /// # Errors
 /// By name when the arena of the offscreen work retired or the frame belongs to another

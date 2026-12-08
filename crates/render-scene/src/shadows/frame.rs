@@ -84,6 +84,7 @@ impl ShadowedScene {
     ) -> Result<(), ShadowError> {
         self.refuse_programs()?;
         let FitInput { scheduler, fitting } = input;
+        scheduler.validate_scene_mesh_alpha(&self.gpu)?;
         let offscreen = crate::compositor::offscreen::take_offscreen(&mut self.gpu, encoder)?;
         self.update_caster_pipelines(context);
         let mut replacement = self.replacement_map(context)?;
@@ -144,7 +145,7 @@ impl ShadowFrameResources<'_> {
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<SceneFrame, ShadowError> {
         let ColorDepth { color, depth } = attachments;
-        ShadowedScene::validate_scheduler(scheduler, self.pipelines, self.effects, self.gpu)?;
+        ShadowedScene::validate_scheduler(scheduler, self.pipelines, self.effects)?;
         scheduler.prepare_receiver_gradients(
             context.device(),
             self.gpu,

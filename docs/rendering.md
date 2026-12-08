@@ -41,7 +41,7 @@ Fog attenuates additive light without adding fog colour per layer.
 Scene validation refuses `SceneAlphaMode::Blend` on terrain surfaces with `SceneValidationError::TerrainBlendMaterial` and on celestial meshes with `SceneValidationError::CelestialBlendMaterial`.
 The fixed-function blend sum can overflow the half-float scene target.
 The HDR post stages cap positive overflow at 65,504 on the first read before filtering, metering or temporal accumulation.
-In every frame that runs Gaussian bloom, its first reduction uses four additional texel loads per sample to check for overflow, even when none is present.
+The `QuarterTexelAfterAverage` Gaussian bloom reduction uses four additional texel loads per sample at the first reduction to check for overflow, even when none is present. The explicit-tap reduction caps the samples it already loads.
 Gaussian bloom uses half-float intermediates, which can still overflow with large tints or weights.
 
 The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.
@@ -51,7 +51,7 @@ For a retained scene, use `SceneEffects::with_mesh_alpha(true)`; changing the se
 A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
 When screen-space reflections are enabled, the configured capability costs three single-sample `R32Float` textures at the internal render extent, or 12 bytes per render pixel.
 The raw `FrameRenderer` is unbudgeted.
-TAA and temporal upscaling use the final device depth for motion selection, while the velocity target contains opaque motion. A depth-writing pane can therefore supply the depth next to the motion of an object behind it. The SSR-only pre-alpha snapshot is resolved linear depth and does not preserve the device depth or MSAA sample identity that temporal motion selection needs.
+A depth-writing blended surface writes depth and no velocity. Temporal anti-aliasing and temporal upscaling reproject with that surface’s depth and the motion of what is behind it. The SSR-only pre-alpha snapshot is resolved linear depth and does not preserve the device depth or MSAA sample identity that temporal motion selection needs.
 Blends use material ambient occlusion and compute shadow receiver gradients at their own surface.
 The shadow fit uses whole-mesh bounds, so a non-casting blended slot can widen the fit of a mesh with other shadow-casting slots.
 Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.

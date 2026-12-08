@@ -347,43 +347,125 @@ fn gpu_forced_relief_card_reject_removes_the_cards() {
 fn scene_blend_depth_write_with_paired_relief_rejection() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
+    let base = relief_occluder_fixture();
+    let objects = base.geometry().objects();
+    let [card, occluder] = objects[objects.len() - 2..] else {
+        unreachable!()
+    };
+    let background = &objects[..objects.len() - 2];
+    let mut pose = receiver_pose();
+    pose.eye_millimeters[1] = OFFSET[1] - 8_000;
+    let frame = |extra: &[SceneObject]| {
+        let source = base
+            .with_objects_and_effects([background, extra].concat(), base.effects().cloned())
+            .unwrap();
+        frame_at_pose_motion(
+            &context,
+            &source,
+            Some(ReceiverReference::ForcedCardReject),
+            0.0,
+            pose,
+            false,
+        )
+    };
+    let empty = frame(&[]);
+    let card_only = frame(&[card]);
+    let blocker = frame(&[occluder]);
+    let both = frame(&[card, occluder]);
+    assert!(differing_bytes(&blocker, &both)[0] > 100);
+    check_relief_coverage(&[empty, card_only, blocker, both]);
+}
+
+fn check_relief_coverage(frames: &[Vec<Vec<u8>>; 4]) {
+    let [empty, card, blocker, both] = frames;
+    let mut visible = 0;
+    let mut occluded = 0;
+    let depth = |frame: &[Vec<u8>], index: usize| {
+        f32::from_le_bytes(frame[1][index * 4..index * 4 + 4].try_into().unwrap())
+    };
+    for (i, card_color) in card[0].chunks_exact(8).enumerate() {
+        let card_depth = depth(card, i);
+        let empty_depth = depth(empty, i);
+        if card_depth >= empty_depth {
+            continue;
+        }
+        let blocker_depth = depth(blocker, i);
+        let actual_color = &both[0][i * 8..i * 8 + 8];
+        if blocker_depth < card_depth {
+            assert_eq!(depth(both, i), blocker_depth, "occluded card depth at {i}");
+            assert_eq!(
+                actual_color,
+                &blocker[0][i * 8..i * 8 + 8],
+                "occluded card color at {i}"
+            );
+            occluded += 1;
+        } else if blocker_depth == empty_depth && card_color != &empty[0][i * 8..i * 8 + 8] {
+            assert_eq!(depth(both, i), card_depth, "visible relief depth at {i}");
+            assert_eq!(actual_color, card_color, "visible relief color at {i}");
+            visible += 1;
+        }
+    }
+    assert!(
+        visible > 16 && occluded > 16,
+        "covered {visible}, occluded {occluded}"
+    );
+}
+
+fn relief_occluder_fixture() -> RenderScene {
+    use worldrunner_render_plan::{SceneBlend, SceneBlendKind};
     let base = fixture();
+    let relief = impostor::relief_scene();
     let mut textures = base.resources().textures().to_vec();
+    let texture = u32::try_from(textures.len()).unwrap();
+    textures.extend_from_slice(relief.resources().textures());
     let mut materials = base.resources().materials().to_vec();
-    let mut meshes = base.geometry().meshes().to_vec();
-    let mut objects = base.geometry().objects().to_vec();
-    let texture = TextureHandle::from_raw(u32::try_from(textures.len()).unwrap());
-    let material = MaterialHandle::from_raw(u32::try_from(materials.len()).unwrap());
-    let mesh = MeshHandle::from_raw(u32::try_from(meshes.len()).unwrap());
-    textures.push(white_texture());
-    materials.push(
+    let material_at = u32::try_from(materials.len()).unwrap();
+    let atlas = SceneImpostor::new(SceneImpostorLayout::AzimuthElevation, [4, 1], 0, true)
+        .unwrap()
+        .with_relief(TextureHandle::from_raw(texture + 2), 300)
+        .unwrap();
+    let material = |alpha_mode| {
         SceneMaterial::new(SceneMaterialParts {
-            albedo: texture,
+            albedo: TextureHandle::from_raw(texture),
             normal: None,
             roughness_metallic: None,
             ambient_occlusion: None,
-            self_illumination: Some(texture),
+            self_illumination: None,
             roughness_micro: 800_000,
             metalness_micro: 0,
-            alpha_mode: SceneAlphaMode::Blend(worldrunner_render_plan::SceneBlend {
-                depth_write: true,
-                ..worldrunner_render_plan::SceneBlend::new(
-                    worldrunner_render_plan::SceneBlendKind::Straight,
-                )
-            }),
+            alpha_mode,
             double_sided: true,
         })
         .unwrap()
+    };
+    materials.push(
+        material(SceneAlphaMode::Blend(SceneBlend {
+            depth_write: true,
+            ..SceneBlend::new(SceneBlendKind::Straight)
+        }))
+        .with_impostor(atlas)
         .with_alpha_factor(500_000)
         .unwrap(),
     );
-    meshes.push(quad());
-    objects.push(SceneObject::new(
-        SceneTransform::from_uniform_scale([OFFSET[0], OFFSET[1], 1200], 2_000_000),
-        mesh,
-        material,
-    ));
-    let source = RenderScene::new(SceneParts {
+    materials.push(material(SceneAlphaMode::Opaque));
+    let mut meshes = base.geometry().meshes().to_vec();
+    let mesh_at = u32::try_from(meshes.len()).unwrap();
+    meshes.extend([relief.geometry().meshes()[0].clone(), card(None)]);
+    let mut objects = base.geometry().objects().to_vec();
+    for (index, position, scale) in [
+        (0, [OFFSET[0], OFFSET[1], 650], 2_000_000),
+        (1, [OFFSET[0] - 850, OFFSET[1] - 1_400, 1_400], 850_000),
+    ] {
+        objects.push(
+            SceneObject::new(
+                SceneTransform::from_uniform_scale(position, scale),
+                MeshHandle::from_raw(mesh_at + index),
+                MaterialHandle::from_raw(material_at + index),
+            )
+            .with_casts_shadow(false),
+        );
+    }
+    RenderScene::new(SceneParts {
         resources: SceneResources::new(textures, materials).unwrap(),
         geometry: SceneGeometry::new(meshes, objects).unwrap(),
         terrain: base.terrain().cloned(),
@@ -391,11 +473,5 @@ fn scene_blend_depth_write_with_paired_relief_rejection() {
     })
     .unwrap()
     .with_decals(base.decals().to_vec())
-    .unwrap();
-    let mut pose = receiver_pose();
-    pose.eye_millimeters[1] = OFFSET[1] - 8_000;
-    let reference = Some(ReceiverReference::ForcedCardReject);
-    let reference_pixels = frame_at_pose_motion(&context, &base, reference, 0.0, pose, false);
-    let blended = frame_at_pose_motion(&context, &source, reference, 0.0, pose, false);
-    assert!(differing_bytes(&reference_pixels, &blended)[0] > 100);
+    .unwrap()
 }

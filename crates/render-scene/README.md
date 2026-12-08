@@ -898,7 +898,7 @@ first resolves stored colour samples, then applies the scene contract's linear
 to the same exposed input. At this output boundary,
 negative radiance (including negative infinity) and NaN map to zero. Positive
 infinity and finite values above 65,504 read as 65,504 before bloom and exposure.
-Zero exposure maps every radiance input to zero, including positive infinity.
+Zero exposure maps all scene radiance to zero, including positive infinity. Bloom and vignette can still contribute to the output.
 WGSL does not guarantee that NaN and infinity survive texture loads or arithmetic.
 This policy is verified on Metal and the lavapipe Vulkan CI job, rather than guaranteed by the language.
 The final sRGB attachment performs the only output transfer conversion. No gamma

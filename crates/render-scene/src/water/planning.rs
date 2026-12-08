@@ -48,7 +48,7 @@ pub(crate) struct DeviceCopies {
 }
 
 pub(crate) fn opaque_source<'a>(
-    passes: &[PassDeclaration],
+    passes: &'a [PassDeclaration],
     views: &'a [AttachmentView],
     config: FrameConfig,
     depth: bool,
@@ -80,7 +80,7 @@ pub(crate) fn snapshot_source<'a>(
         .ok_or(FrameError::MissingPass(entry))?;
     let attachment = if depth { &source.depth } else { &source.color }
         .as_ref()
-        .ok_or(FrameError::AttachmentContract(source.entry()))?;
+        .ok_or(FrameError::AttachmentContract(entry))?;
     let views = plan.views;
     let view = views
         .iter()
@@ -104,7 +104,7 @@ pub(crate) fn snapshot_source<'a>(
             .usage()
             .contains(wgpu::TextureUsages::TEXTURE_BINDING)
     {
-        return Err(FrameError::AttachmentContract(source.entry()));
+        return Err(FrameError::AttachmentContract(entry));
     }
     Ok(view)
 }

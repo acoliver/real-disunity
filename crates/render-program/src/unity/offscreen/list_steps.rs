@@ -4,6 +4,8 @@
 //! and the globals in force at its place in the frame, and keeps what the attachments hold. A clear
 //! sets the parts of the attachments it names. Each is one raster pass.
 
+use std::sync::Arc;
+
 use worldrunner_render_post::AttachmentLoad;
 use worldrunner_render_post::contracts::{
     AllocationKey, ColorAttachment, DepthAttachment, RasterId, RasterPass, TextureRange,
@@ -22,7 +24,7 @@ use super::raster::{self, PassRaster};
 use super::steps::{
     CameraDraw, Globals, Look, Step, planned_draw, push_use, raster_id, require_render_texture,
 };
-use super::tracker::Imported;
+use super::textures::TextureTable;
 
 /// What a pass does with its attachments before it draws: the color and the depth to clear to,
 /// or `None` to keep what they hold.
@@ -136,63 +138,98 @@ pub(super) fn signature(
     })
 }
 
-/// A part of a texture a pass writes: the texture, the storage it is in and the levels and
-/// layers.
-pub(super) struct Written {
+/// An attachment's immutable view. The record key covers each texture's identity, allocations,
+/// generation and requested mip. Depth paired with color always uses mip zero.
+struct AttachmentView {
     texture: TextureId,
-    key: AllocationKey,
     range: TextureRange,
+    depth: bool,
 }
 
-/// The mip a depth attachment writes: a depth buffer under a color texture is the one mip
-/// `usable` kept it for.
-fn depth_mip(imported: Imported, attachment: Attachment) -> u32 {
-    if imported.color.is_some() {
-        0
-    } else {
-        attachment.mip
+pub(super) struct AttachmentViews(Vec<AttachmentView>);
+
+impl AttachmentViews {
+    fn describe(textures: &TextureTable, target: &Attachments) -> Result<Self, OffscreenError> {
+        let view = |texture, mip, depth| AttachmentView {
+            texture,
+            range: TextureRange::single(mip, 0, wgpu::TextureAspect::All),
+            depth,
+        };
+        let mut views = Vec::new();
+        for color in &target.colors {
+            if textures.get(color.texture)?.color.is_some() {
+                views.push(view(color.texture, color.mip, false));
+            }
+        }
+        if let Some(depth) = target.depth {
+            let info = textures.get(depth.texture)?;
+            if info.depth.is_some() {
+                let mip = if info.color.is_some() { 0 } else { depth.mip };
+                views.push(view(depth.texture, mip, true));
+            }
+        }
+        Ok(Self(views))
     }
 }
 
-/// What a pass over `target` writes, as `attachments_pass` writes it.
+/// A current allocation for each attachment descriptor, used for feedback checks and writes.
+pub(super) struct Written {
+    descriptions: Arc<AttachmentViews>,
+    allocations: Vec<AllocationKey>,
+}
+
+impl Written {
+    fn iter(&self) -> impl Iterator<Item = (&AttachmentView, AllocationKey)> {
+        self.descriptions
+            .0
+            .iter()
+            .zip(self.allocations.iter().copied())
+    }
+}
+
 pub(super) fn written(
     svc: &mut Services<'_>,
     target: &Attachments,
-) -> Result<Vec<Written>, OffscreenError> {
-    let cell = |texture, key, mip| Written {
-        texture,
-        key,
-        range: TextureRange::single(mip, 0, wgpu::TextureAspect::All),
+) -> Result<Written, OffscreenError> {
+    let descriptions = match svc.planning.attachment_views() {
+        Some(views) => views.clone(),
+        empty => {
+            let views = AttachmentViews::describe(svc.textures, target)?;
+            svc.runtime.counters.attachments_described(1);
+            empty.insert(Arc::new(views)).clone()
+        }
     };
-    let mut cells = Vec::new();
-    for attachment in &target.colors {
-        let (imported, _) = svc.import(attachment.texture)?;
-        if let Some(key) = imported.color {
-            cells.push(cell(attachment.texture, key, attachment.mip));
-        }
-    }
-    if let Some(attachment) = target.depth {
-        let (imported, _) = svc.import(attachment.texture)?;
-        if let Some(key) = imported.depth {
-            let mip = depth_mip(imported, attachment);
-            cells.push(cell(attachment.texture, key, mip));
-        }
-    }
-    Ok(cells)
+    let allocations = descriptions
+        .0
+        .iter()
+        .map(|view| {
+            let (imported, _) = svc.import(view.texture)?;
+            let key = if view.depth {
+                imported.depth
+            } else {
+                imported.color
+            };
+            key.ok_or(OffscreenError::NoColorAttachment(view.texture))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Written {
+        descriptions,
+        allocations,
+    })
 }
 
 /// `draw`, or the refusal naming the texture when it samples levels of a texture that its pass
 /// writes. The contract refuses such a pass whole, so the draw is left out where it is planned.
 pub(super) fn refuse_feedback(
     draw: CameraDraw,
-    written: &[Written],
+    written: &Written,
 ) -> Result<CameraDraw, OffscreenError> {
     for usage in &draw.plan.texture_uses {
         let view = &usage.view;
         let looped = written
             .iter()
-            .find(|cell| cell.key == view.allocation() && cell.range.overlaps(view.range()));
-        if let Some(cell) = looped {
+            .find(|(cell, key)| *key == view.allocation() && cell.range.overlaps(view.range()));
+        if let Some((cell, _)) = looped {
             return Err(OffscreenError::FeedbackLoop(cell.texture));
         }
     }
@@ -213,7 +250,7 @@ fn primary(target: &Attachments) -> Option<TextureId> {
 pub(super) fn attachments_pass(
     svc: &mut Services<'_>,
     id: RasterId,
-    target: &Attachments,
+    written: &Written,
     loads: &Loads,
     draws: &[CameraDraw],
 ) -> Result<RasterPass, OffscreenError> {
@@ -223,77 +260,56 @@ pub(super) fn attachments_pass(
             push_use(&mut uses, usage.clone());
         }
     }
-    // Each color is written on its own, so it takes the next version of its own storage and a
-    // later pass reads it as that write left it.
     let mut colors = Vec::new();
-    for attachment in &target.colors {
-        colors.extend(color_attachment(svc, *attachment, loads.color)?);
+    let mut depth = None;
+    for (attachment, key) in written.iter() {
+        let (view, before) = write_attachment(svc, attachment, key)?;
+        if attachment.depth {
+            depth = Some(DepthAttachment {
+                view,
+                before: loads.depth.is_none().then_some(before),
+                load: loads.depth.map_or(AttachmentLoad::Load, |value| {
+                    AttachmentLoad::ClearDepth(depth_range::depth_clear(value))
+                }),
+                store: wgpu::StoreOp::Store,
+                read_only: false,
+            });
+        } else {
+            let load = loads.color.map_or(AttachmentLoad::Load, |c| {
+                AttachmentLoad::ClearColor(wgpu::Color {
+                    r: c[0],
+                    g: c[1],
+                    b: c[2],
+                    a: c[3],
+                })
+            });
+            colors.push(Some(ColorAttachment {
+                view,
+                before: loads.color.is_none().then_some(before),
+                load,
+                store: wgpu::StoreOp::Store,
+                resolve: None,
+            }));
+        }
     }
-    let depth = depth_attachment(svc, target, loads.depth)?;
     Ok(RasterPass {
         id,
-        colors: colors.into_iter().map(Some).collect(),
+        colors,
         depth,
         uses,
         bindings: Vec::new(),
     })
 }
 
-fn color_attachment(
+fn write_attachment(
     svc: &mut Services<'_>,
-    attachment: Attachment,
-    clear: Option<[f64; 4]>,
-) -> Result<Option<ColorAttachment>, OffscreenError> {
-    let (imported, _) = svc.import(attachment.texture)?;
-    let Some(key) = imported.color else {
-        return Ok(None);
-    };
-    let (before, after) = svc.tracker.write(key, attachment.mip, 0);
-    let view = svc
-        .tracker
-        .cell_view(key, (attachment.mip, 0), wgpu::TextureAspect::All, after)?;
-    Ok(Some(ColorAttachment {
-        view,
-        before: clear.is_none().then_some(before),
-        load: clear.map_or(AttachmentLoad::Load, |c| {
-            AttachmentLoad::ClearColor(wgpu::Color {
-                r: c[0],
-                g: c[1],
-                b: c[2],
-                a: c[3],
-            })
-        }),
-        store: wgpu::StoreOp::Store,
-        resolve: None,
-    }))
-}
-
-fn depth_attachment(
-    svc: &mut Services<'_>,
-    target: &Attachments,
-    clear: Option<f32>,
-) -> Result<Option<DepthAttachment>, OffscreenError> {
-    let Some(attachment) = target.depth else {
-        return Ok(None);
-    };
-    let (imported, _) = svc.import(attachment.texture)?;
-    let Some(key) = imported.depth else {
-        return Ok(None);
-    };
-    let mip = depth_mip(imported, attachment);
-    let (before, after) = svc.tracker.write(key, mip, 0);
-    let view = svc
-        .tracker
-        .cell_view(key, (mip, 0), wgpu::TextureAspect::All, after)?;
-    Ok(Some(DepthAttachment {
-        view,
-        before: clear.is_none().then_some(before),
-        load: clear.map_or(AttachmentLoad::Load, |depth| {
-            AttachmentLoad::ClearDepth(depth_range::depth_clear(depth))
-        }),
-        store: wgpu::StoreOp::Store,
-        read_only: false,
-    }))
+    attachment: &AttachmentView,
+    key: AllocationKey,
+) -> Result<(worldrunner_render_post::contracts::CheckedView, u32), OffscreenError> {
+    let range = &attachment.range;
+    let (before, after) = svc.tracker.write(key, range.mips.start, range.layers.start);
+    let view = svc.tracker.shared_view(key, range.clone(), after, None)?;
+    Ok((view, before))
 }
 
 /// A clear of the parts of the attachments it names, or nothing when none of them has the part.
@@ -319,10 +335,11 @@ pub(super) fn clear_step(
     if loads.color.is_none() && loads.depth.is_none() {
         return Ok(None);
     }
+    let cells = written(svc, &target)?;
     let pass = attachments_pass(
         svc,
         raster_id("offscreen clear", index),
-        &target,
+        &cells,
         &loads,
         &[],
     )?;
@@ -360,7 +377,7 @@ fn list_draws(
     globals: Globals<'_>,
     list: &DrawList,
     (signature, raster): (TargetSignature, PassRaster),
-    cells: &[Written],
+    cells: &Written,
 ) -> Result<Vec<CameraDraw>, OffscreenError> {
     let mut draws = Vec::new();
     for item in &list.draws {
@@ -469,7 +486,7 @@ pub(super) fn list_step(
     let pass = attachments_pass(
         svc,
         raster_id("offscreen list", index),
-        &target,
+        &cells,
         &loads,
         &draws,
     )?;

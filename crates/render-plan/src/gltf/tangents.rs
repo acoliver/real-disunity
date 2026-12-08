@@ -321,7 +321,7 @@ fn derivatives(points: [Vec3; 3], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVe
     let sign = det.signum() * linear.determinant().signum();
     // Convert only after combining the exact position edges. Rounding them
     // independently can erase the small difference that sets the direction.
-    let (tangent, bitangent) =
-        source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
-    (tangent * sign, bitangent * sign)
+    let (du, dv) = source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
+    // The normal map's +Y axis points along decreasing mapped V in the authored basis.
+    (du * sign, dv * -sign)
 }

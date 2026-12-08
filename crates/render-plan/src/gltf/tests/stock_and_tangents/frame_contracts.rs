@@ -162,7 +162,7 @@ fn distinct_source_vertices_at_a_tangent_split_keep_their_streams() {
     // The seam vertex appears in both triangles with opposite handedness.
     let seam = [idx[0], idx[3]];
     assert_ne!(seam[0], seam[1]);
-    for (triangle, expected) in [[1_000_000, 0, 0, 1_000_000], [0, 1_000_000, 0, -1_000_000]]
+    for (triangle, expected) in [[1_000_000, 0, 0, -1_000_000], [0, 1_000_000, 0, 1_000_000]]
         .into_iter()
         .enumerate()
     {
@@ -238,7 +238,7 @@ fn stock_major_regeneration_uses_authored_position_deltas() {
     assert_eq!(losses, [StockLoss::RegeneratedTangents]);
     let [origin, east, _, north] = points.map(Vec3::from_array);
     let tangent = ((east - origin) * angle.cos() - (north - origin) * angle.sin()).normalize();
-    let expected = [tangent.x, -tangent.z, tangent.y, 1.0]
+    let expected = [tangent.x, -tangent.z, tangent.y, -1.0]
         .map(|v| (f64::from(v) * 1_000_000.0).round().to_i64().unwrap());
     for vertex in mesh.lods()[0].vertices() {
         assert_eq!(vertex.tangent_micro, Some(expected));

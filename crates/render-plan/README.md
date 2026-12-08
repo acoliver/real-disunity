@@ -319,6 +319,7 @@ Both stock conversions also check the current values they use, including caller 
   Authored normals and tangents must form usable directions after quantization. A non-finite frame lane, invalid tangent sign, zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
   If a primitive omits `NORMAL`, the loader checks the tangent accessor structure, ignores its payload and generates flat normals. Zero-area faces return an error with the mesh, primitive and triangle indices.
   Generated tangents use an area-weighted per-vertex basis with a five-degree split and a separate frame for each handedness. This basis differs from MikkTSpace.
+  For nondegenerate mappings, generated and regenerated tangents point along increasing U, with W chosen so `cross(N, T) * W` points toward decreasing V in the normal texture’s mapped coordinates.
   Collapsed UVs use an orthonormal fallback. Generated and regenerated frames must pass the scene frame check after quantization.
   `tangents_generated()` reports the loader's choice. Strict conversion rejects a generated basis for a normal map; lossy conversion reports `StockLoss::GeneratedTangents`.
   With a normal map, any UV rotation (including quarter turns) or UV-set change replaces authored tangents. Strict conversion rejects that change; lossy conversion reports `StockLoss::RegeneratedTangents`.

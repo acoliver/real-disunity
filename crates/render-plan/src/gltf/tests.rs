@@ -252,7 +252,7 @@ fn generates_tangents_for_the_normal_texture_uv_set() {
     assert!(
         vertices
             .iter()
-            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, -1_000_000]))
+            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, 1_000_000]))
     );
 }
 

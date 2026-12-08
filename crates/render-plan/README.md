@@ -298,6 +298,7 @@ Progressive JPEGs with more than 128 scans return `GltfError::Unsupported`.
 A unit test drives the decode path with a panicking closure and checks the typed error.
 The panic hook still runs and the default hook prints the panic; that is how `catch_unwind` behaves, and no test observes the hook itself.
 Programs that depend on this crate with `gltf` enabled inherit the exact `gltf`, `png` and `jpeg-decoder` version pins. Source validation and scratch estimates depend on those implementations.
+Enabling `gltf` also enables `serde_json/float_roundtrip` for the whole build, so stock conversion receives the parsed factors at their `f64` precision.
 `jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
 Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
 Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
@@ -344,20 +345,22 @@ Both stock conversions also check the current values they use, including caller 
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero and greyscale; the emissive strength multiplier, IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
-The strict entry points return `StockConversionError` for these conditions, where applicable:
+Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
+
+- Base colour (including alpha), roughness, metallic, occlusion strength, emissive colour, specular factor, transmission, clearcoat and sheen colour must be finite and in `0..=1`.
+- Emissive strength and specular colour must be finite and nonnegative.
+- IOR must be finite and either zero or at least one.
+- Mask alpha cutoff must be finite and nonnegative; strict also rejects a cutoff above one.
+- Normal scale must be finite; strict also rejects values outside `0..=4`.
+
+Separately, the strict entry points return `StockConversionError` for these conditions, where applicable:
 
 - The requested mesh or primitive index does not exist (indexed conversion only).
 - The primitive’s material is absent from the asset tables (asset-based entry points only).
 - The alpha mode is blend.
 - There is no base-colour texture and no white albedo handle was supplied.
-- A base-colour factor component (including alpha) is non-finite or outside `0..=1`.
-- The roughness factor is non-finite or outside `0..=1`.
-- The metallic factor is non-finite or outside `0..=1`.
-- The mask cutoff is non-finite or outside `0..=1`.
-- The normal scale is non-finite or outside `0..=4`.
-- The occlusion strength is non-finite or outside `0..=1`.
 - Stock rounding changes mask coverage for any possible RGBA8 base-colour texel alpha (only opaque alpha when untextured).
 - A nonzero scale on a bound normal texture rounds to zero.
 - Active stock texture slots use different UV sets or transforms.
@@ -367,12 +370,12 @@ The strict entry points return `StockConversionError` for these conditions, wher
 - A mirrored tangent cannot be stored in stock micro-units.
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
-- A bound occlusion texture has strength strictly between zero and one.
+- A bound occlusion texture has rounded strength strictly between zero and one.
 - Effective emission is nonzero without an emissive texture.
 - Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
-- A normal texture would use a generated tangent basis instead of authored `MikkTSpace` tangents.
+- A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
 - `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.

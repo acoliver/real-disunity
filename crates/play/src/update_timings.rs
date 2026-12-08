@@ -58,6 +58,9 @@ impl Report {
                 }
             }
         }
+        if drain_calls != 0 {
+            report_drains(update);
+        }
         phases[0] = update.total;
         phases[5] = update.total.saturating_sub(phases[1..5].iter().sum());
         let occupied = if screen { "current" } else { "unchanged" };
@@ -85,6 +88,31 @@ impl Report {
             for (samples, duration) in self.samples.iter_mut().zip(phases) {
                 samples.push(duration);
             }
+        }
+    }
+}
+
+fn report_drains(update: &UpdateSpans<'_>) {
+    let mut start = None;
+    let mut drain = 0;
+    let mut stderr = std::io::stderr().lock();
+    for (index, row) in update.rows.iter().enumerate() {
+        match row.stage {
+            "sync_snapshot" => start = Some(index),
+            "sync_drain" => {
+                drain += 1;
+                for row in &update.rows[start.take().unwrap_or(index)..=index] {
+                    let _ = writeln!(
+                        stderr,
+                        "[drain-phase] f{} drain={drain} {} ns={} {}",
+                        row.frame,
+                        row.stage,
+                        row.duration.as_nanos(),
+                        row.detail.as_deref().unwrap_or_default()
+                    );
+                }
+            }
+            _ => {}
         }
     }
 }

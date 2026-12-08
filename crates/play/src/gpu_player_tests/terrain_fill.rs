@@ -50,8 +50,8 @@ fn explicit_camera_burst_reads_every_array_slice_in_order() {
     assert!(result.is_ok(), "{result:?}; {report:?}");
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert!(report.failures.is_empty(), "{:?}", report.failures);
-    assert_eq!(report.flushes, 1);
-    assert_eq!(report.pixel_reads, 1);
+    assert_eq!(report.flushes, 9);
+    assert_eq!(report.pixel_reads, 9);
     assert_eq!(dropped, 0);
     let mut scans = rows
         .iter()
@@ -63,10 +63,27 @@ fn explicit_camera_burst_reads_every_array_slice_in_order() {
         .split_whitespace()
         .map(|count| count.parse().unwrap())
         .collect();
-    assert!(scans.next().is_none(), "one adapter pass at ReadPixels");
+    assert_eq!(scans.count(), 8, "one adapter pass at each following read");
     assert!(counts[0] >= 32, "the camera burst must reach the adapter");
     assert_eq!(
         counts[1], counts[0],
         "one target reference inspection per record"
+    );
+    let staged: Vec<u64> = rows
+        .iter()
+        .filter(|row| row.stage == "pixel_read_staging_bytes")
+        .map(|row| row.detail.as_deref().unwrap().parse().unwrap())
+        .collect();
+    let alignment = u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    assert_eq!(staged.len(), 9);
+    assert_eq!(
+        staged[0],
+        256 * 4 * 8,
+        "the first read covers all packed slices"
+    );
+    assert_eq!(
+        staged[1..],
+        [alignment * 2; 8],
+        "each follow-up stages only two requested rows"
     );
 }

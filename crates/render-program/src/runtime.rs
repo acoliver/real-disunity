@@ -104,6 +104,7 @@ pub use crate::stats::RuntimeStats;
 /// shader modules, bind groups and the sampler are not counted: render-gpu's allocation sets
 /// describe buffer, texture and readback storage only.
 pub struct ProgramRuntime {
+    pub(crate) phase_reporter: Option<PhaseReporter>,
     pub(crate) device: wgpu::Device,
     pub(crate) authority: SubmissionAuthority,
     pub(crate) store: Store,
@@ -129,10 +130,34 @@ pub struct ProgramRuntime {
     pub(crate) block_staging: Mutex<Option<crate::block_transfer::Staging>>,
 }
 
+/// Receives a completed renderer wall-time span on the calling thread.
+pub type PhaseReporter = fn(&'static str, std::time::Duration);
+
+pub(crate) struct PhaseSpan(Option<(PhaseReporter, &'static str, std::time::Instant)>);
+
+impl PhaseSpan {
+    pub(crate) fn start(reporter: Option<PhaseReporter>, name: &'static str) -> Self {
+        Self(reporter.map(|report| (report, name, std::time::Instant::now())))
+    }
+}
+
+impl Drop for PhaseSpan {
+    fn drop(&mut self) {
+        if let Some((report, name, start)) = self.0 {
+            report(name, start.elapsed());
+        }
+    }
+}
+
 /// Gives each runtime its own number, so a handle from another runtime is refused.
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(1);
 
 impl ProgramRuntime {
+    /// Sets an optional phase timing sink; disabled phases do not read the clock.
+    pub fn set_phase_reporter(&mut self, reporter: Option<PhaseReporter>) {
+        self.phase_reporter = reporter;
+    }
+
     #[must_use]
     pub fn new(
         device: wgpu::Device,
@@ -151,6 +176,7 @@ impl ProgramRuntime {
             device,
             authority,
             store: Store::default(),
+            phase_reporter: None,
             registry: Registry::new(NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed)),
             ledger: Ledger::default(),
             budget,

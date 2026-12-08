@@ -2,7 +2,7 @@
 //!
 //! The world lists an `OffscreenWork::ReadPixels` where the script asked, and the flush runs it
 //! after the work listed before it: the work up to it is submitted with a copy of the render
-//! texture's first mip recorded last, the copy is read when the submission is done, and the
+//! texture's requested rectangle recorded last. The copy is read when the submission is done and the
 //! rectangle comes out as four floats a texel (red, green, blue, alpha) as the texture stores
 //! them, with no decoding, so an sRGB texture answers its stored values.
 //!
@@ -90,6 +90,16 @@ impl Wanted {
             rect: [x, y, width, height],
         })
     }
+
+    pub(super) fn copy_region(
+        self,
+        state: &worldrunner_render_program::unity::offscreen::OffscreenState,
+    ) -> Option<[u32; 4]> {
+        let (format, _) = state.texture_storage(super::ids::render_texture(self.texture))?;
+        // Depth and block-compressed copies keep their original whole-level format diagnostics.
+        (!format.is_depth_stencil_format() && format.block_dimensions() == (1, 1))
+            .then_some(self.rect)
+    }
 }
 
 /// Whether a `GraphicsFormat` code names a format of integer texels (unsigned or signed).
@@ -109,7 +119,10 @@ pub(super) struct Copied {
 }
 
 impl Copied {
-    pub(super) fn new(wanted: Wanted, copy: PendingTargetRead) -> Self {
+    pub(super) fn new(mut wanted: Wanted, copy: PendingTargetRead, cropped: bool) -> Self {
+        if cropped {
+            wanted.rect[..2].fill(0);
+        }
         Self { wanted, copy }
     }
 
@@ -122,6 +135,7 @@ impl Copied {
         let image = copy
             .resolve(submission.clone())
             .map_err(|_| REFUSED_NOT_READ)?;
+        let _copy = crate::update_timing::Profile::span("read_cpu_convert");
         let rgba =
             rect_rgba(&image.bytes, image.format, image.size, wanted.rect).ok_or_else(|| {
                 if is_integer_texture(image.format) {

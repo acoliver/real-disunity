@@ -7,6 +7,7 @@ use worldrunner_render_post::contracts::TypedOperation;
 
 use crate::error::ProgramError;
 use crate::ids::TextureId;
+use crate::runtime::PhaseSpan;
 
 use super::{
     AssemblyStorage, AuthoredProducer, ConstantsPlan, DefaultBuffers, DrawCounts, Finish,
@@ -138,8 +139,16 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
-        let defaults = self.prepare_targets(runtime, arena, frame)?;
-        let planned = self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref())?;
+        let reporter = runtime.phase_reporter;
+        let defaults = {
+            let _phase = PhaseSpan::start(reporter, "build_targets");
+            self.prepare_targets(runtime, arena, frame)?
+        };
+        let planned = {
+            let _phase = PhaseSpan::start(reporter, "build_plan");
+            self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref())?
+        };
+        let _phase = PhaseSpan::start(reporter, "build_finish");
         self.finish_assembly(runtime, arena, frame, selected, planned)
     }
 
@@ -222,6 +231,7 @@ impl OffscreenState {
         storage: &mut AssemblyStorage,
         steps: Vec<steps::Step>,
     ) -> Result<(Vec<TypedOperation>, usize), OffscreenError> {
+        let packing = PhaseSpan::start(runtime.phase_reporter, "build_pack");
         let (constants_keys, mut operations): (Vec<_>, Vec<_>) = self
             .upload_constants(
                 runtime,
@@ -231,6 +241,7 @@ impl OffscreenState {
             )?
             .into_iter()
             .unzip();
+        drop(packing);
         let upload_count = operations.len();
         let mut finish = Finish {
             runtime,

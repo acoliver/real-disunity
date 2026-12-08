@@ -38,9 +38,6 @@ const MILLIMETERS_PER_METER: f64 = 1_000.0;
 /// Micro-units in one whole unit.
 const MICRO_SCALE: f64 = 1_000_000.0;
 
-/// Frames with sin(angle) <= 1e-6 are unusable at f32 precision, regardless of scale.
-const MIN_FRAME_SINE: f32 = 1e-6;
-
 /// Bytes occupied by one packed vertex, as a buffer length.
 pub(crate) const VERTEX_BYTES: usize = 56;
 
@@ -158,18 +155,11 @@ fn pack_tangent(
         return Ok(());
     };
     let invalid = GeometryError::InvalidTangent { index };
-    if w != -1_000_000 && w != 1_000_000 {
+    if !SceneVertex::tangent_frame_is_valid(vertex.normal_micro, [x, y, z, w]) {
         return Err(invalid);
     }
     let normal = Vec3::from_array(vertex.normal_micro.map(micro_to_unit));
     let tangent = Vec3::new(micro_to_unit(x), micro_to_unit(y), micro_to_unit(z));
-    let tangent_direction = tangent.try_normalize().ok_or(invalid)?;
-    // Test authored directions before the fit can make a parallel pair appear independent.
-    if normal.normalize().cross(tangent_direction).length_squared()
-        <= MIN_FRAME_SINE * MIN_FRAME_SINE
-    {
-        return Err(invalid);
-    }
     let normal = (normal * normal_scale).normalize();
     let tangent = tangent / normal_scale;
     let tangent = (tangent - normal * normal.dot(tangent))

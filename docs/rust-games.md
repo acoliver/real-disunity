@@ -19,6 +19,7 @@ worldrunner = { git = "https://github.com/acoliver/real-disunity", rev = "<commi
 | --- | --- |
 | `simulation` | `worldrunner::simulation`: the native world, physics and input. CPU only. |
 | `ui` | Canvas, RectTransform and text layout in `worldrunner::ui`. CPU only. |
+| `gltf` | `worldrunner::gltf`: CPU-only loading of self-contained glTF assets. |
 | `scene` | `worldrunner::scene`: render planning, the GPU renderer, post-processing and headless capture. |
 | `scene-viewer` | `worldrunner::scene::viewer`: a desktop window that presents a scene. Implies `scene`. |
 | `world` (default) | World documents, deterministic world generation and save files. |
@@ -301,6 +302,36 @@ fade the lamp to half intensity. To restrict an object's receivers, use
 The `SceneDirection` points from the lamp into the scene. The angles are
 half-angles in millidegrees with `0 <= inner < outer <= 90_000`, and the
 angular exponent is positive and measured in millionths.
+
+## Loading glTF
+
+Enable the `gltf` feature to load self-contained GLB assets directly. It does not require a GPU or an import step. Enable `scene` as well to render the loaded data.
+
+```rust
+use worldrunner::gltf::{GltfOptions, GltfSpace, load_glb_path};
+
+fn inspect(path: &std::path::Path) -> Result<(), worldrunner::gltf::GltfError> {
+    let asset = load_glb_path(path, GltfOptions { space: GltfSpace::EngineScene, ..GltfOptions::default() })?;
+    for (world, primitive, material) in asset.instances() {
+        println!("{:?}: {} vertices at {:?}",
+            material.name, primitive.positions().len(), world.w_axis.truncate());
+    }
+    Ok(())
+}
+```
+
+- `load_glb` takes a byte slice. `load_glb_path` reads a file. The returned asset owns the node, mesh, material and texture tables. Use `node_named`, `mesh_named` and `world_transform` to select parts, or `instances` to iterate primitives for every mesh-bearing node in file order, including nodes outside the default glTF scene. Use `scenes`, `default_scene` and `scene_instances` to select one scene instead.
+- `GltfSpace::Authored` keeps the floating-point positions, bounds and node translations Y-up in metres. `GltfSpace::EngineScene` rotates them to right-handed Z-up and scales them to millimetres. The axis change preserves winding. Separately, rounding to the whole millimetres stored by `SceneMesh` can collapse or reverse individual triangles. For scene placement after loading with `EngineScene`, pass the world matrix to `SceneTransform::from_matrix(world, 1.0)`.
+- `GltfOptions::limits` bounds one load. Raising `max_buffers` above one has no effect because multiple buffers are unsupported. Defaults are 256 MiB encoded input, 512 MiB of decoded RGBA8 textures including mips, four million vertices including generated splits, and twelve million indices. The texture budget charges each source image once per colour space before decoding, including images that deduplicate after decoding.
+- Textures are decoded from embedded PNG or JPEG into RGBA8 with a complete mip chain. Base colour, emissive, specular colour and sheen colour use sRGB; scalar and data maps use linear. Identical decoded images share a texture handle within a colour space. Samplers belong to texture bindings, not decoded texture table entries. Texture bindings expose their sampler, UV set and `KHR_texture_transform`. The loader retains full-precision UV0, UV1, any higher UV set a material references, and the first vertex colour stream. A missing referenced UV set is a load error.
+- When the normal map needs generated tangents, the loader uses its effective UV set and transform. A clearcoat normal map supplies the basis if there is no active core normal map. The area-weighted basis differs from MikkTSpace. Corners with different signs or directions more than five degrees from the group's first frame get separate vertices, with the retained streams remapped together.
+- Loading retains raw bindings, alpha mode, emissive RGB and strength, and material extension parameters. `asset.space()` reports the coordinate space, and `asset.into_parts()` moves the scene, mesh, material, texture, node and world-transform tables, the default scene index and required extension list out without cloning.
+- For stock rendering, use `asset.stock_primitive(mesh, primitive)` to copy a mesh, or `asset.into_parts()` and `parts.take_stock_primitive(mesh, primitive)` to move it. Both resolve the primitive's own material and white texture. `primitive.into_stock(material, white_texture)` is a material override.
+- See [strict stock checks](../crates/render-plan/README.md#strict-stock-checks) for the exact conditions. An omitted sampler filter selects the stock default; the mask check covers the texel alphas, not filtered samples; and the strict tangent check verifies the tangents the file authored, not the ones an exporter computed. Use `asset.validate_stock(primitive)` to check without taking ownership. Use `primitive.into_stock_with_losses(material, white_texture)` to accept the reported approximations. Blend and conflicting UV mappings still return `StockConversionError`.
+- Stock supports opaque and masked coverage. It omits emission at zero effective strength and the occlusion binding when its strength rounds to zero millionths. Lossy stock conversion samples occlusion at full strength for intermediate values. With the renderer’s specular occlusion option enabled, stock also attenuates direct light with ambient occlusion, which glTF does not specify. Lossy stock conversion approximates active textured emission with the texture's red channel tinted by albedo. It does not reproduce glTF emissive RGB or strength.
+- Draco, KTX2, meshopt, sparse accessors, skins, animations, morph targets, non-triangle modes, multiple buffers and URI resources return `GltfError::Unsupported`. Optional Draco, meshopt and Basis Universal remain unsupported even with fallbacks. Differential JPEG is also unsupported. Missing or malformed mesh, buffer, or image data returns a typed load error.
+
+Use the [headless viewer example](../crates/worldrunner/examples/gltf-viewer.rs) to see how to submit meshes and material handles to the stock renderer: `cargo run -p worldrunner --no-default-features --features gltf,scene --example gltf-viewer -- asset.glb capture.png`. The viewer frames and renders the default scene, the first scene if no default is declared, or all nodes if the asset has no scenes.
 
 ## Next steps
 

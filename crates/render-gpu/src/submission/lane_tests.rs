@@ -333,3 +333,80 @@ fn dropping_the_lane_runs_every_job_pushed_before_the_drop() {
     assert_eq!((first.wait(), second.wait()), (Ok(1), Ok(2)));
     assert_eq!(events.lock().unwrap().last(), Some(&Present(20)));
 }
+
+/// The last authority can drop inside a completion the lane's own submit runs; the lane must not
+/// wait for itself, and still runs the jobs queued behind that submission.
+#[test]
+fn dropping_the_lane_on_its_own_thread_does_not_wait_for_itself() {
+    let slot = Arc::new(Mutex::new(None::<Lane<Recorder>>));
+    let hold = Arc::new(Barrier::new(2));
+    let rig = Rig::new(Some(Arc::clone(&hold)), None);
+    let Rig { lane, events, .. } = rig;
+    let submitted = Arc::<SubmittedCell<u32>>::default();
+    let (dropped, on_lane) = mpsc::channel();
+    let taken = Arc::clone(&slot);
+    lane.push(Job::Submit(SubmitJob {
+        commands: 1,
+        transaction: 0,
+        present: None,
+        completion: Box::new(move || {
+            drop(taken.lock().unwrap().take());
+            dropped.send(()).unwrap();
+        }),
+        submitted: Arc::clone(&submitted),
+    }));
+    lane.push(Job::Write(2));
+    *slot.lock().unwrap() = Some(lane);
+    // The submit is held until the lane is in the slot, so the completion is its last owner.
+    hold.wait();
+    on_lane
+        .recv_timeout(Duration::from_secs(10))
+        .expect("dropping the lane inside its own completion never returned");
+    assert!(slot.lock().unwrap().is_none());
+    assert_eq!(submitted.wait(), Ok(1));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while events.lock().unwrap().last() != Some(&Write(2)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the queued write never ran"
+        );
+        std::thread::yield_now();
+    }
+}
+
+/// The lane runs in the main thread's user-interactive class, so CPU contention does not schedule
+/// it behind other processes, and keeps its name for profilers.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn the_lane_runs_at_user_interactive_qos_under_its_name() {
+    use objc2_foundation::{NSQualityOfService, NSThread};
+    struct Probe(mpsc::Sender<(NSQualityOfService, Option<String>)>);
+    impl LaneTarget for Probe {
+        type Write = ();
+        type Commands = ();
+        type Finished = ();
+        type Staged = ();
+        type Present = ();
+        type Index = ();
+        fn write(&mut self, (): ()) {
+            let thread = NSThread::currentThread();
+            let name = thread.name().map(|name| name.to_string());
+            self.0.send((thread.qualityOfService(), name)).unwrap();
+        }
+        fn finish(&mut self, (): ()) {}
+        fn unmap(&mut self, _: u64) {}
+        fn submit(&mut self, (): (), _: Completion) {}
+        fn remap(&mut self, (): ()) {}
+        fn present(&mut self, (): ()) {}
+    }
+    let (sender, seen) = mpsc::channel();
+    let lane = Lane::spawn(Probe(sender), Arc::default());
+    lane.push(Job::Write(()));
+    assert_eq!(
+        seen.recv_timeout(Duration::from_secs(10)).unwrap(),
+        (
+            NSQualityOfService::UserInteractive,
+            Some("render submission lane".into())
+        )
+    );
+}

@@ -11,7 +11,7 @@ pub fn encode_program_segment(
     }
     let raster =
         crate::contracts::stock::compile_entries(device, schedule, &[], &[], &mut registry)?;
-    raster.preflight_programs(encoder)?;
+    raster.preflight_programs(schedule, encoder)?;
     record_schedule(
         schedule,
         &raster,
@@ -53,8 +53,7 @@ fn record_schedule(
             crate::AuthoredEntry::Program { operation, .. } => {
                 raster.encode_program(
                     index,
-                    operation,
-                    &crate::DrawContext::new(entry),
+                    (operation, &crate::DrawContext::new(entry)),
                     encoder,
                     stamp.as_ref(),
                     #[cfg(feature = "test-support")]
@@ -120,7 +119,7 @@ impl<F: StageFactory> PostChain<F> {
                 plan.views,
                 &raster.native_outputs,
             )?;
-            raster.preflight_programs(encoder)?;
+            raster.preflight_programs(plan.entries, encoder)?;
         }
         let compute = self.prepare_features(
             device,

@@ -312,6 +312,9 @@ impl ResourceRegistry {
         Ok(entry)
     }
     pub fn check_view(&self, view: &CheckedView) -> Result<(), ContractError> {
+        self.checked_view(view).map(|_| ())
+    }
+    pub(super) fn checked_view(&self, view: &CheckedView) -> Result<&Allocation, ContractError> {
         let entry = self.allocation(view.allocation)?;
         if let Some(lease) = &view.lease {
             lease.check().map_err(ContractError::Lease)?;
@@ -326,7 +329,8 @@ impl ResourceRegistry {
         if entry.texture != *view.view.texture() {
             return Err(ContractError::Identity(view.allocation));
         }
-        validate_range(entry, &view.range)
+        validate_range(entry, &view.range)?;
+        Ok(entry)
     }
     pub fn view(
         &self,

@@ -300,3 +300,40 @@ fn join_rejects_divergent_replacements_with_the_same_key() {
     assert_eq!(joined.replace_buffer(key, &buffer(&device)).unwrap(), new);
     assert!(matches!(joined.join(&native), Err(ContractError::Identity(key)) if key == new));
 }
+
+#[test]
+fn executor_cost_sampled_validation_probes_once_and_rechecks_versions_and_identity() {
+    use super::{ResourceUse, UseKind, validation::Versions};
+
+    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let mut registry = ResourceRegistry::default();
+    let key = import(&mut registry, &texture(&device), MUTABLE);
+    let read = |registry: &ResourceRegistry, key, version| {
+        ResourceUse::read(
+            registry
+                .view(
+                    key,
+                    TextureRange::single(0, 0, wgpu::TextureAspect::All),
+                    version,
+                )
+                .unwrap(),
+            UseKind::Sampled,
+        )
+    };
+    let validate = |registry: &ResourceRegistry, usage| {
+        registry.validate_accesses(&device, &[usage], &mut Versions::default())
+    };
+    let old = read(&registry, key, 1);
+    PROBES.set(0);
+    validate(&registry, old.clone()).unwrap();
+    let probes = PROBES.get();
+    let wrong = read(&registry, key, 2);
+    assert!(
+        matches!(validate(&registry, wrong), Err(ContractError::Producer(rejected)) if rejected == key)
+    );
+    registry.replace(key, &texture(&device)).unwrap();
+    assert!(
+        matches!(validate(&registry, old), Err(ContractError::StaleAllocation(stale)) if stale == key)
+    );
+    assert_eq!(probes, 1, "allocation-key probes for one sampled read");
+}

@@ -61,6 +61,13 @@ impl CheckedBindings {
         registry: &ResourceRegistry,
         pass: &RasterPass,
     ) -> Result<(), ContractError> {
+        self.validate_uses(registry, &pass.uses)
+    }
+    pub(super) fn validate_uses(
+        &self,
+        registry: &ResourceRegistry,
+        uses: &[ResourceUse],
+    ) -> Result<(), ContractError> {
         for entry in &self.0.entries {
             registry.check_view(&entry.view)?;
             let (kind, access) = match entry.kind {
@@ -73,7 +80,7 @@ impl CheckedBindings {
                 }
                 TextureBindingKind::Storage(_) => (UseKind::Storage, AccessMode::ReadWrite),
             };
-            if !covered(&pass.uses, &entry.view, kind, access) {
+            if !covered(uses, &entry.view, kind, access) {
                 return Err(ContractError::Binding(entry.view.allocation));
             }
         }

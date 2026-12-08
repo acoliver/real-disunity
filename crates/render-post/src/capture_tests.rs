@@ -55,8 +55,8 @@ fn compile_capture(f: &Fixture) -> CompiledCapture {
         .registry
         .compile_capture(
             &f.device,
-            std::slice::from_ref(&prefix_op),
-            std::slice::from_ref(&suffix_op),
+            vec![prefix_op.clone()],
+            vec![suffix_op.clone()],
             &[f.key],
         )
         .unwrap();
@@ -110,7 +110,7 @@ fn compiled_capture_preserves_ids_and_reads_prefix_before_suffix() {
                 let value = u32::from_le_bytes(bytes.as_slice().try_into().unwrap()) + 1;
                 let prepared = f
                     .registry
-                    .compile_operations(&f.device, &[f.upload(1, value)])
+                    .compile_operations(&f.device, vec![f.upload(1, value)])
                     .unwrap();
                 prepared
                     .encode(&f.registry, encoder, None, |_, _| {})
@@ -136,7 +136,7 @@ fn compiled_capture_rejects_undeclared_writes_and_unowned_overlap() {
     let upload = f.upload(0, 123);
     let capture = f
         .registry
-        .compile_capture(&f.device, std::slice::from_ref(&upload), &[], &[])
+        .compile_capture(&f.device, vec![upload.clone()], Vec::new(), &[])
         .unwrap();
     let undeclared = f.authority.begin_capture(
         &f.device,
@@ -154,6 +154,6 @@ fn compiled_capture_rejects_undeclared_writes_and_unowned_overlap() {
     ));
     let overlap = f
         .registry
-        .compile_capture(&f.device, &[upload], &[f.upload(1, 456)], &[]);
+        .compile_capture(&f.device, vec![upload], vec![f.upload(1, 456)], &[]);
     assert!(matches!(overlap, Err(ContractError::CaptureWrite(_))));
 }

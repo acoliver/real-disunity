@@ -429,15 +429,19 @@ impl RenderScene {
     fn validate_terrain_materials(&self, material_limit: u64) -> Result<(), SceneValidationError> {
         if let Some(terrain) = &self.terrain {
             for surface in terrain.surfaces() {
+                let material = surface.material();
                 require_handle(
                     "terrain surfaces",
-                    surface.material().raw(),
+                    material.raw(),
                     "material",
                     material_limit,
                 )?;
+                let description = &self.resources.materials()[material.raw() as usize];
+                if matches!(description.alpha_mode(), SceneAlphaMode::Blend(_)) {
+                    return Err(SceneValidationError::TerrainBlendMaterial { material });
+                }
                 if terrain.layered_source().is_none() {
-                    self.resources.materials()[surface.material().raw() as usize]
-                        .require_default_channels("terrain palette")?;
+                    description.require_default_channels("terrain palette")?;
                 }
             }
         }

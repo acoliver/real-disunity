@@ -10,6 +10,8 @@ publish.workspace = true
 [features]
 default = []
 simulation = ["dep:worldrunner-world-simulation"]
+# Stock conversion uses the parsed f64 factors at quantization and alpha coverage boundaries.
+gltf = ["dep:gltf", "dep:png", "dep:miniz_oxide", "dep:crc32fast", "dep:jpeg-decoder", "dep:num-traits", "dep:num-bigint", "serde_json/float_roundtrip"]
 
 [dependencies]
 worldrunner-camera = { path = "../camera" }
@@ -21,6 +23,20 @@ worldrunner-material = { path = "../material" }
 worldrunner-texture = { path = "../texture" }
 worldrunner-world-schema = { path = "../world-schema" }
 thiserror.workspace = true
+# The loader pre-validates the index fields and validation hooks of gltf 1.4.1.
+gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_emissive_strength", "KHR_materials_specular", "extensions", "KHR_materials_transmission", "KHR_materials_ior", "KHR_texture_transform"], optional = true }
+# The glTF scratch bounds in src/gltf/{image_headers,jpeg_header}.rs depend on the
+# PNG and JPEG decoder implementations at these exact versions.
+png = { version = "=0.18.1", optional = true }
+miniz_oxide = { version = "0.8", default-features = false, optional = true }
+crc32fast = { version = "1.5.0", optional = true }
+num-bigint = { version = "0.4.8", optional = true }
+num-traits = { version = "0.2.19", default-features = false, optional = true }
+jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "gltf-check"
+required-features = ["gltf"]

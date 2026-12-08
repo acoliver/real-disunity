@@ -14,6 +14,7 @@ public sealed partial class Texture2D
     private void ReplaceBytes(ReadOnlySpan<byte> source, Span<byte> destination)
     {
         if (!(_pixelsDirty && (_mipsDirty || _mipCount <= 1)) && source.SequenceEqual(destination)) return;
+        PreservePendingBase();
         source.CopyTo(destination);
         MarkPixelsChanged();
     }
@@ -39,6 +40,7 @@ public sealed partial class Texture2D
     private void WriteColorBlock(PixelBlock block, int level, ReadOnlySpan<Color> colors)
     {
         if (block.Width == 0 || block.Height == 0) return;
+        ObserveMip(level);
         var pitch = LevelWidth(level);
         var size = TexelFormats.BytesPerPixel(_format);
         var bytes = LevelBytes(level);

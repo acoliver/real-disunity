@@ -39,7 +39,7 @@ public sealed partial class Texture2D
             request = WorldGraphics.RecordReadPixels(from.WorldId, (uint)(x + left - destX), (uint)(y + bottom - destY), (uint)blockWidth, (uint)blockHeight);
         using (UpdateTiming.Measure("texture_read_pixels_outer_flush")) WorldCompute.Flush();
         if (TakeReadback(request, new PixelBlock(left, bottom, blockWidth, blockHeight)) && recalculateMipMaps)
-            RegenerateMips("texture_read_pixels_mips");
+            RequestMips("texture_read_pixels_mips");
     }
 
     private sealed class Readback(Texture2D target, PixelBlock block)

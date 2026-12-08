@@ -3,22 +3,22 @@
 
 use std::collections::BTreeSet;
 
-use worldrunner_render_post::contracts::TypedOperation;
-
 use crate::error::ProgramError;
 use crate::ids::TextureId;
-use crate::runtime::PhaseSpan;
+use crate::offscreen::OperationList;
 
+use super::build_metrics::BuildSpan;
 use super::{
-    AssemblyStorage, AuthoredProducer, ConstantsPlan, DefaultBuffers, DrawCounts, Finish,
-    OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
+    AssemblyStorage, AuthoredProducer, BuildMetrics, ConstantsPlan, DefaultBuffers, DrawCounts,
+    Finish, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
     ProgramArena, ProgramRuntime, Refusal, Tracker, constants_use, dots, make_producer_plan,
     producer, steps,
 };
 
-struct PlannedAssembly {
-    storage: AssemblyStorage,
+struct PlannedAssembly<'a> {
+    storage: AssemblyStorage<'a>,
     records: PlannedRecords,
+    draws: usize,
 }
 
 impl OffscreenState {
@@ -40,7 +40,21 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
     ) -> Result<OffscreenOperations, Refusal> {
-        let (operations, written) = self.assemble(runtime, arena, frame, None)?;
+        self.build_measured(runtime, arena, frame, None)
+    }
+
+    /// Builds as [`build`](Self::build) does, accumulating optional CPU metrics.
+    ///
+    /// # Errors
+    /// The errors of [`build`](Self::build).
+    pub fn build_measured(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<OffscreenOperations, Refusal> {
+        let (operations, written) = self.assemble(runtime, arena, frame, None, metrics)?;
         self.textures.mark_written(written);
         Ok(operations)
     }
@@ -105,7 +119,8 @@ impl OffscreenState {
             )
             .into());
         }
-        let (mut operations, written) = self.assemble(runtime, arena, frame, selected.clone())?;
+        let (mut operations, written) =
+            self.assemble(runtime, arena, frame, selected.clone(), None)?;
         operations.freeze_terminal(screen)?;
         self.textures.mark_written(written);
         Ok((operations, selected.map(|(_, observation)| observation)))
@@ -124,7 +139,21 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
     ) -> Result<(), OffscreenError> {
-        self.assemble(runtime, arena, frame, None)
+        self.check_measured(runtime, arena, frame, None)
+    }
+
+    /// Checks as [`check`](Self::check) does, accumulating optional CPU metrics.
+    ///
+    /// # Errors
+    /// The errors of [`check`](Self::check).
+    pub fn check_measured(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<(), OffscreenError> {
+        self.assemble(runtime, arena, frame, None, metrics)
             .map(|_operations| ())
             .map_err(|refusal| refusal.error)
     }
@@ -138,34 +167,34 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+        metrics: Option<&BuildMetrics>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
-        let reporter = runtime.phase_reporter;
-        let defaults = {
-            let _phase = PhaseSpan::start(reporter, "build_targets");
-            self.prepare_targets(runtime, arena, frame)?
-        };
-        let planned = {
-            let _phase = PhaseSpan::start(reporter, "build_plan");
-            self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref())?
-        };
-        let _phase = PhaseSpan::start(reporter, "build_finish");
+        let targets = BuildSpan::start(metrics.map(|metrics| &metrics.targets));
+        let defaults = self.prepare_targets(runtime, arena, frame)?;
+        drop(targets);
+        let plan = BuildSpan::start(metrics.map(|metrics| &metrics.plan));
+        let planned =
+            self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref(), metrics)?;
+        drop(plan);
         self.finish_assembly(runtime, arena, frame, selected, planned)
     }
 
-    fn plan_assembly(
+    fn plan_assembly<'a>(
         &mut self,
         runtime: &mut ProgramRuntime,
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
-    ) -> Result<PlannedAssembly, Refusal> {
+        metrics: Option<&'a BuildMetrics>,
+    ) -> Result<PlannedAssembly<'a>, Refusal> {
         let alignment = runtime
             .device()
             .limits()
             .min_uniform_buffer_offset_alignment;
         let lease = arena.lease();
         let mut storage = AssemblyStorage {
+            metrics,
             tracker: Tracker::reusing_keys(lease.clone(), self.finish_cache.begin(&lease)),
             constants: ConstantsPlan::new(alignment, self.constants_limits(runtime)),
             missing: BTreeSet::new(),
@@ -173,7 +202,20 @@ impl OffscreenState {
             shares: Vec::new(),
         };
         let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
-        Ok(PlannedAssembly { storage, records })
+        let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
+        if let Some(metrics) = metrics {
+            metrics
+                .camera_passes
+                .set(metrics.camera_passes.get() + storage.counts.cameras.len());
+            metrics
+                .planned_draws
+                .set(metrics.planned_draws.get() + draws);
+        }
+        Ok(PlannedAssembly {
+            storage,
+            records,
+            draws,
+        })
     }
 
     fn finish_assembly(
@@ -182,12 +224,12 @@ impl OffscreenState {
         arena: &ProgramArena,
         frame: &OffscreenFrame,
         selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
-        planned: PlannedAssembly,
+        planned: PlannedAssembly<'_>,
     ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
         let mut storage = planned.storage;
         let records = planned.records;
-        let planned_draws = records.steps.iter().map(steps::Step::planned_draws).sum();
         let (operations, upload_count) = self.finish_steps(runtime, &mut storage, records.steps)?;
+        let _finish_span = BuildSpan::start(storage.metrics.map(|metrics| &metrics.finish));
         let tracker = storage.tracker;
         let producer = make_producer_plan(
             selected,
@@ -217,7 +259,7 @@ impl OffscreenState {
             missing: storage.missing.into_iter().collect(),
             counts: storage.counts,
             constants_use: constants_use(&storage.constants),
-            planned_draws,
+            planned_draws: planned.draws,
             taps: records.taps,
             terminal: None,
             terminal_image: None,
@@ -231,32 +273,45 @@ impl OffscreenState {
     fn finish_steps(
         &mut self,
         runtime: &mut ProgramRuntime,
-        storage: &mut AssemblyStorage,
+        storage: &mut AssemblyStorage<'_>,
         steps: Vec<steps::Step>,
-    ) -> Result<(Vec<TypedOperation>, usize), OffscreenError> {
-        let packing = PhaseSpan::start(runtime.phase_reporter, "build_pack");
-        let (constants_keys, mut operations): (Vec<_>, Vec<_>) = self
-            .upload_constants(
-                runtime,
-                &mut storage.tracker,
-                &storage.constants,
-                &mut storage.shares,
-            )?
+    ) -> Result<(OperationList, usize), OffscreenError> {
+        let metrics = storage.metrics;
+        let upload_span = BuildSpan::start(metrics.map(|metrics| &metrics.upload));
+        let uploads = self.upload_constants(
+            runtime,
+            &mut storage.tracker,
+            &storage.constants,
+            &mut storage.shares,
+        )?;
+        let mut operations = self.operation_storage.take();
+        let capacity = operations.capacity();
+        let upload_count = uploads.len();
+        operations.reserve(upload_count + steps.len());
+        if operations.capacity() != capacity {
+            runtime.counters.offscreen_operation_list_grew();
+        }
+        let constants_keys = uploads
             .into_iter()
-            .unzip();
-        drop(packing);
-        let upload_count = operations.len();
+            .map(|(key, upload)| {
+                operations.push(upload);
+                key
+            })
+            .collect();
+        drop(upload_span);
+        let _finish_span = BuildSpan::start(metrics.map(|metrics| &metrics.finish));
         let mut finish = Finish {
+            metrics,
             runtime,
             tracker: &mut storage.tracker,
             pipelines: &mut self.pipelines,
             cache: &mut self.finish_cache,
             constants: constants_keys,
         };
-        let finished = finish.operations(steps);
+        let finished = finish.operations(steps, &mut operations);
         self.finish_cache
             .end(storage.tracker.registry.finish_imports());
-        operations.extend(finished?);
+        finished?;
         Ok((operations, upload_count))
     }
 

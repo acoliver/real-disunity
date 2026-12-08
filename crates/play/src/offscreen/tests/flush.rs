@@ -895,7 +895,7 @@ fn a_render_texture_too_big_for_the_budget_is_dropped_and_the_rest_of_the_frame_
         outcome.report.failures.get("record:UnusableRenderTexture"),
         Some(&1)
     );
-    let traces = host.take_traces();
+    let traces: Vec<_> = host.drain_traces().collect();
     let trace = traces.last().unwrap();
     assert_eq!((trace.records, trace.built), (2, 1));
     // One whole-frame refusal, then each of the two render textures built alone. The record that
@@ -924,7 +924,7 @@ fn render_textures_that_each_fit_the_budget_but_not_together_keep_the_first_and_
         outcome.report.failures.get("rendertexture:Program"),
         Some(&2)
     );
-    let traces = host.take_traces();
+    let traces: Vec<_> = host.drain_traces().collect();
     let trace = traces.last().unwrap();
     assert_eq!((trace.records, trace.built), (3, 1));
     // The whole frame was refused once and the three render textures were built alone; none of

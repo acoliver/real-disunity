@@ -9,7 +9,9 @@ use crate::budget::Reservation;
 use crate::ids::{CameraId, TextureId};
 #[cfg(feature = "test-support")]
 use crate::offscreen::OriginalOperationRoster;
-use crate::offscreen::{AdmissionError, AdmittedOffscreen, Export, PendingOffscreen};
+use crate::offscreen::{
+    AdmissionError, AdmittedOffscreen, Export, OperationList, PendingOffscreen,
+};
 #[cfg(feature = "test-support")]
 use worldrunner_render_post::AttachmentLoad;
 #[cfg(feature = "test-support")]
@@ -29,7 +31,7 @@ pub struct OffscreenOperations {
     pub(super) authority: SubmissionAuthority,
     pub(super) lease: FrameLease,
     pub(super) tracker: Tracker,
-    pub(super) operations: Vec<TypedOperation>,
+    pub(super) operations: OperationList,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) exports: Vec<Export>,
     pub(super) shares: Vec<Arc<Reservation>>,
@@ -508,7 +510,7 @@ impl OffscreenOperations {
             authority: runtime.authority().clone(),
             lease: arena.lease(),
             tracker: Tracker::new(arena.lease()),
-            operations: Vec::new(),
+            operations: OperationList::default(),
             reads: Vec::new(),
             exports: Vec::new(),
             shares: Vec::new(),

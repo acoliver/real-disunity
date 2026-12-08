@@ -351,8 +351,8 @@ impl OffscreenHost {
 
     /// The traces of the frames and flushes since the last call, in order, whether they were
     /// refused or not.
-    pub fn take_traces(&mut self) -> Vec<WorkTrace> {
-        std::mem::take(&mut self.traces)
+    pub fn drain_traces(&mut self) -> std::vec::Drain<'_, WorkTrace> {
+        self.traces.drain(..)
     }
 
     /// Notes one piece of work: its report's counts, the time its adaptation took and the bytes

@@ -131,6 +131,8 @@ pub fn read_mip(rig: &Rig, texture: &wgpu::Texture, (layer, mip): (u32, u32)) ->
     rig.context
         .submission()
         .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
         .unwrap();
     let bytes = rig.read_buffer(&staging);
     let bytes = &bytes;

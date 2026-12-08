@@ -1,33 +1,38 @@
 //! The one-texel textures the engine lends as neutral inputs.
 use super::EnginePlaceholder;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 impl EnginePlaceholder {
     /// The texture of this placeholder, with its texel written. Rgba8 placeholders go through
     /// the stock upload; the zero placeholders are made here in their own formats.
-    pub(super) fn create(self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+    pub(super) fn create(
+        self,
+        device: &wgpu::Device,
+        authority: &SubmissionAuthority,
+    ) -> wgpu::Texture {
         use wgpu::TextureDimension::{D2, D3};
         use wgpu::TextureFormat::{R8Unorm, R16Float, Rg8Unorm};
         match self {
-            Self::White => crate::upload::placeholder_texture(device, queue),
-            Self::Black => texel(device, queue, [0, 0, 0, 255]),
-            Self::FlatNormal => texel(device, queue, [128, 128, 255, 255]),
-            Self::ZeroR16Float => zero(device, queue, R16Float, D2),
-            Self::ZeroR8 => zero(device, queue, R8Unorm, D2),
-            Self::ZeroRg8 => zero(device, queue, Rg8Unorm, D2),
-            Self::ZeroRg8Volume => zero(device, queue, Rg8Unorm, D3),
+            Self::White => crate::upload::placeholder_texture(device, authority),
+            Self::Black => texel(device, authority, [0, 0, 0, 255]),
+            Self::FlatNormal => texel(device, authority, [128, 128, 255, 255]),
+            Self::ZeroR16Float => zero(device, authority, R16Float, D2),
+            Self::ZeroR8 => zero(device, authority, R8Unorm, D2),
+            Self::ZeroRg8 => zero(device, authority, Rg8Unorm, D2),
+            Self::ZeroRg8Volume => zero(device, authority, Rg8Unorm, D3),
         }
     }
 }
 
-fn texel(device: &wgpu::Device, queue: &wgpu::Queue, texel: [u8; 4]) -> wgpu::Texture {
-    crate::upload::texel_texture(device, queue, "engine placeholder", texel)
+fn texel(device: &wgpu::Device, authority: &SubmissionAuthority, texel: [u8; 4]) -> wgpu::Texture {
+    crate::upload::texel_texture(device, authority, "engine placeholder", texel)
 }
 
 /// A 1x1x1 texture of `format` whose one texel is all zero bits, which is 0 in every channel
 /// of the unorm and float formats the placeholders use.
 fn zero(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    authority: &SubmissionAuthority,
     format: wgpu::TextureFormat,
     dimension: wgpu::TextureDimension,
 ) -> wgpu::Texture {
@@ -49,7 +54,7 @@ fn zero(
     let block = format
         .block_copy_size(None)
         .expect("a color format has a texel size");
-    queue.write_texture(
+    authority.write_texture(
         texture.as_image_copy(),
         &vec![0; block as usize],
         wgpu::TexelCopyBufferLayout {

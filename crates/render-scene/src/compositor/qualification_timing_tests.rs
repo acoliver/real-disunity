@@ -84,7 +84,7 @@ impl FrameEnvelope {
                 "frame envelope staging",
                 wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             ),
-            period_ns: context.queue().get_timestamp_period(),
+            period_ns: context.submission().timestamp_period(),
         })
     }
 

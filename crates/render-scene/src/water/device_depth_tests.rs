@@ -145,7 +145,7 @@ fn gpu_the_device_depth_snapshot_keeps_the_nearest_sample_of_each_pixel() {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
 
         let mut readback = Readback::new(
             device,

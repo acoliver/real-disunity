@@ -91,7 +91,7 @@ fn show(
         return Err(error);
     }
     let output = fixture.output_copy(&mut recording);
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     Ok(fixture.read(&output))
 }
 

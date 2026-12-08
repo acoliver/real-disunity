@@ -145,7 +145,7 @@ impl Moving {
         if let Some(view) = view {
             self.renderer.encode_output(&mut encoder, view).unwrap();
         }
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         self.frame += 1;
     }
 

@@ -87,6 +87,8 @@ fn multiple_heights_order_independently_of_body_order_at_every_supported_sample_
             )
             .finish()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
             outputs.push(read(&context, renderer.targets().texture()));
             let bytes = read(&context, renderer.post_water_depth().unwrap().texture());
@@ -116,6 +118,7 @@ fn multiple_heights_order_independently_of_body_order_at_every_supported_sample_
             );
             renderer.resize(context.device(), [16, 16]).unwrap();
             assert_eq!(renderer.water.as_ref().unwrap().settings.len(), 2);
+            context.submission().wait_submitted().unwrap();
             context
                 .device()
                 .poll(wgpu::PollType::wait_indefinitely())
@@ -157,6 +160,8 @@ fn empty_bodies_do_not_enable_water_or_snapshots() {
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     assert!(renderer.opaque_snapshot().is_none());
     assert_eq!(

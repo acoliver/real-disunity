@@ -239,7 +239,12 @@ pub(crate) fn evaluate_source(
         pass.dispatch_workgroups(1, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 16);
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     read_values(device, &readback)
 }
 
@@ -251,7 +256,9 @@ fn frame_buffer(context: &GpuContext, frame: &crate::frame::FrameUniform) -> wgp
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    context.queue().write_buffer(&buffer, 0, &frame.to_bytes());
+    context
+        .submission()
+        .write_buffer(&buffer, 0, &frame.to_bytes());
     buffer
 }
 

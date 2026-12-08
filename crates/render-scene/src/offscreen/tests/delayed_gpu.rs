@@ -11,8 +11,13 @@ fn required_gpu_callback_can_be_pending_after_another_wait_poll_returns() {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    context.queue().write_buffer(&buffer, 0, &[0x42; 256]);
-    let submission = context.queue().submit([]);
+    context.submission().write_buffer(&buffer, 0, &[0x42; 256]);
+    let submission = context
+        .submission()
+        .submit_commands([])
+        .unwrap()
+        .index()
+        .unwrap();
     let (send, recv) = mpsc::sync_channel(1);
     let (entered, entered_recv) = mpsc::sync_channel(1);
     let (release, release_recv) = mpsc::sync_channel(1);
@@ -37,7 +42,7 @@ fn required_gpu_callback_can_be_pending_after_another_wait_poll_returns() {
             |timeout| {
                 entered_recv.recv_timeout(timeout).unwrap();
                 device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
+                    submission_index: Some(submission.clone()),
                     timeout: Some(timeout),
                 })
             },

@@ -55,7 +55,7 @@ impl CaptureObserver {
 struct Lease {
     authority: SubmissionAuthority,
     frozen: Arc<dyn Any + Send + Sync>,
-    last: Option<wgpu::SubmissionIndex>,
+    last: Option<super::Submitted>,
     serial: u64,
     observer: CaptureObserver,
     active: Arc<std::sync::atomic::AtomicBool>,
@@ -83,7 +83,11 @@ impl Lease {
         self.authority.check_device()?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         device.poll(wgpu::PollType::Wait {
-            submission_index: self.last.clone(),
+            submission_index: self
+                .last
+                .as_ref()
+                .map(super::Submitted::index)
+                .transpose()?,
             timeout: Some(std::time::Duration::from_secs(30)),
         })?;
         // Another thread's poll may still be running the callback that records this serial.
@@ -92,9 +96,9 @@ impl Lease {
         self.authority.check_device()?;
         Ok(())
     }
-    fn submitted(&mut self, submission: wgpu::SubmissionIndex) {
+    fn submitted(&mut self, submission: super::Submitted) {
+        self.serial = submission.serial();
         self.last = Some(submission);
-        self.serial = self.authority.submitted_serial();
     }
 }
 impl Drop for Lease {

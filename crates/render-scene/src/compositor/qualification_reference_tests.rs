@@ -74,7 +74,7 @@ pub(super) fn reference(
         ),
         frame(eye_x, big).view_projection,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let limit = 8 * u64::from(big[0]) * u64::from(big[1]) + (1 << 20);
     let bytes = Readback::new(device, FrameConfig::new(big, HDR, 1), limit)
         .unwrap()

@@ -52,7 +52,7 @@ impl Rig {
         let mut frame = authority.begin(&device)?;
         let request = self.setup.request(&self.state, inputs, geometry);
         let result = self.runtime.draw(&mut frame, &request);
-        frame.finish().submit()?;
+        frame.finish().submit()?.index()?;
         result
     }
 

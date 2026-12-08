@@ -268,7 +268,7 @@ fn submit_pass(
         });
         record(&mut pass);
     }
-    frame.finish().submit().unwrap()
+    frame.finish().submit().unwrap().index().unwrap()
 }
 
 fn render_with(

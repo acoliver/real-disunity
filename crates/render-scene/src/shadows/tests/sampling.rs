@@ -140,7 +140,7 @@ fn render(
         })
         .unwrap();
     target
-        .read_encoded(context, prepared.submit().unwrap())
+        .read_encoded(context, prepared.submit().unwrap().index().unwrap())
         .unwrap()
 }
 
@@ -157,7 +157,7 @@ fn gpu_strength_and_receiver_bias_have_independent_visibility_oracles() {
     for (reduction, expected) in [(0.0_f32, 0_u8), (0.2, 124), (0.5, 188), (1.0, 255)] {
         super::selection::upload_probe(&context, &renderer, false, 4, 0.0);
         context
-            .queue()
+            .submission()
             .write_buffer(&renderer.map.uniform, 268, &reduction.to_le_bytes());
         let image = super::selection::render_probe(&context, &renderer, &probe);
         assert!(
@@ -169,7 +169,7 @@ fn gpu_strength_and_receiver_bias_have_independent_visibility_oracles() {
     }
     super::selection::upload_probe(&context, &renderer, false, 4, 0.0);
     context
-        .queue()
+        .submission()
         .write_buffer(&renderer.map.uniform, 320, &0.51_f32.to_le_bytes());
     let biased = super::selection::render_probe(&context, &renderer, &probe);
     assert_eq!(

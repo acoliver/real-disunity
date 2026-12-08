@@ -116,7 +116,7 @@ impl Scene {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         Ok(())
     }
 
@@ -150,6 +150,6 @@ impl Scene {
                 ..Default::default()
             });
         }
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 }

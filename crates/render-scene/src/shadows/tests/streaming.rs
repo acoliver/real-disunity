@@ -133,6 +133,7 @@ fn ordinary_shadowed_frame_refines_multilevel_terrain_once_per_frame() {
     });
     assert_eq!(first.len(), 1);
     assert_one_selection(&first, 4);
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -170,6 +171,7 @@ fn streamed_shadow_depth_matches_forward_surface_and_default_shadow() {
     );
     let baseline = capture_scene(&context, &streamed, &view()).unwrap();
     assert_shadow(&actual, &baseline, Vec3::new(-0.9, 0.0, 0.0));
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -253,7 +255,7 @@ fn streamed_ssao_ssr_prepass_depth_equals_forward_depth_in_shadowed_frame() {
             )
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(
         depth_bytes(&context, &depth),
         depth_bytes(&context, &frame.ssao.as_ref().unwrap().depth)
@@ -295,11 +297,12 @@ fn depth_bytes(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         .unwrap();
     let submission = prepared.submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
 fn wait(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

@@ -191,7 +191,7 @@ impl World {
         self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
         if let Some(&root) = nodes.first() {
-            if presentation_changes != 0 {
+            if crate::presentation_revisions::affects_rect_layout(presentation_changes) {
                 self.note_managed_change(root, crate::managed_revisions::ReadKind::Extent);
             }
             self.note_presentation_components(root, presentation_changes, true);

@@ -52,7 +52,9 @@ fn run(context: &GpuContext, source: &RenderScene, games: &[StockReplacement]) -
             .unwrap();
         output.encode_readback(&mut encoder).unwrap();
         let submission = encoder.finish().submit().unwrap();
-        output.read_encoded(context, submission).unwrap();
+        output
+            .read_encoded(context, submission.index().unwrap())
+            .unwrap();
         last = Some(captured(context, &renderer));
     }
     last.expect("at least one frame")

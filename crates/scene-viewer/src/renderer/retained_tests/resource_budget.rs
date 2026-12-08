@@ -137,6 +137,7 @@ impl Budgeted {
     }
 
     fn retire(&mut self) {
+        self.context.submission().wait_submitted().unwrap();
         self.context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

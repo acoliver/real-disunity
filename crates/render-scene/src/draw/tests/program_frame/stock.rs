@@ -22,7 +22,7 @@ fn submitted(fixture: &mut Fixture, programs: bool) -> Image {
     }
     fixture.encode(&mut recording).unwrap();
     let readback = fixture.output_copy(&mut recording);
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     fixture.read(&readback)
 }
 
@@ -74,7 +74,7 @@ fn a_cancelled_program_frame_leaves_the_target_and_the_published_counters_unchan
     );
     let mut inspect = authority.begin(fixture.context.device()).unwrap();
     let readback = fixture.copy_output(&mut inspect);
-    inspect.finish().submit().unwrap();
+    inspect.finish().submit().unwrap().index().unwrap();
     assert_eq!(fixture.read(&readback).bytes(), baseline.bytes());
 
     // The control: the same frame submitted does change both.

@@ -101,7 +101,7 @@ fn stored_depth(context: &GpuContext, hidden: u8) -> wgpu::Texture {
             .to_le_bytes()
         })
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &texels,
         wgpu::TexelCopyBufferLayout {
@@ -157,6 +157,8 @@ fn written_lanes(
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     let mut readback = Readback::new(device, FrameConfig::new([2, 2], TARGET, 1), 4096).unwrap();
     let pixels = readback

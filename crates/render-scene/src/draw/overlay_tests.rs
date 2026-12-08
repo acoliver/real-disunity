@@ -120,7 +120,7 @@ fn overlay_republish_rebinds_layers_without_uploading_the_stand_in() {
     let mut overlay = plan();
     overlay.layer = Some(1);
     fixture.publish(overlay);
-    let atlas = crate::upload::placeholder_texture(&fixture.device, fixture.authority.queue());
+    let atlas = crate::upload::placeholder_texture(&fixture.device, &fixture.authority);
     for atlas in [Some(&atlas), None] {
         let work = measure(|| {
             fixture

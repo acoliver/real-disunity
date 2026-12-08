@@ -133,7 +133,7 @@ impl<'a> Rig<'a> {
                 Ok::<_, FrameError>(())
             })
             .unwrap();
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
         self.readback
             .read(device, self.context.submission(), &self.output)
             .unwrap()

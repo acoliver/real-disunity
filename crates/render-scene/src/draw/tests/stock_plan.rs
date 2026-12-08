@@ -237,7 +237,7 @@ impl<'a> Rig<'a> {
                 FrameUniform::new(&view, self.source.effects()).unwrap(),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 
     /// The colour snapshot bank of `slot`, which the renderer allocates when a frame first

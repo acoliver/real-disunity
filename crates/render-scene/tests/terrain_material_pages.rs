@@ -73,7 +73,7 @@ fn terrain_pages_capture_waits_and_two_configurations_render_exact_border_bytes(
         )
         .unwrap();
         gpu.set_frame(
-            context.queue(),
+            context.submission(),
             worldrunner_render_scene::frame::FrameUniform::unlit(&view),
         );
         assert!(!gpu.terrain_pages_ready());

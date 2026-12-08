@@ -126,7 +126,7 @@ fn fitted_color(context: &GpuContext, independent: bool) -> Vec<u8> {
     readback.encode(&mut encoder, color.texture()).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -199,11 +199,17 @@ fn read_ids(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         },
         texture.size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let slice = buffer.slice(..);
     slice.map_async(wgpu::MapMode::Read, |result| {
         result.expect("the readback buffer maps");
     });
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -317,7 +323,7 @@ fn depth_fitted_frame(context: &GpuContext, source: &RenderScene, computed: bool
     let contours = frame
         .encode_contour_capture(context.device(), &mut encoder)
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Fitted {
         contours: contours.map(|ids| read_ids(context, &ids)),
         color: read(context, color.texture()),

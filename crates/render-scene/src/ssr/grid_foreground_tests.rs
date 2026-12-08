@@ -14,7 +14,7 @@ fn production_depths(context: &GpuContext) -> Vec<Vec<f64>> {
     upload(context, &input, &depths);
     let mut encoder = context.submission().begin(context.device()).unwrap();
     hierarchy.encode_for_test(context.device(), &mut encoder, &input);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     hierarchy
         .textures()
         .iter()

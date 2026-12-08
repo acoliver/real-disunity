@@ -105,7 +105,7 @@ fn a_still_view_selects_again_after_its_mesh_is_replaced() {
     frame.unlit = true;
     frame.camera_position = glam::Vec3::new(0.0, 0.0, 5.001);
     frame.camera_position_millimeters = [0, 0, 5_001];
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![0, 1]);
     let replacement =

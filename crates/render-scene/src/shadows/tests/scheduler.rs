@@ -20,7 +20,7 @@ pub(super) fn uniforms(context: &GpuContext, renderer: &ShadowedScene) -> Vec<Ve
         .iter_mut()
         .map(|capture| {
             capture
-                .read_encoded(context.device(), Some(submission.clone()))
+                .read_encoded(context.device(), Some(submission.clone().index().unwrap()))
                 .unwrap()
         })
         .collect()
@@ -55,7 +55,7 @@ fn rejected_shadow_contract_preserves_uniforms_and_published_frame() {
             if entry == PassEntry::new(PassSlot::Opaque)
     ));
     assert_eq!(renderer.gpu.current_frame(), None);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(uniforms(&context, &renderer), before);
 }
 
@@ -132,7 +132,7 @@ fn rejected_cascade_reconfiguration_keeps_the_old_array_and_uniforms() {
             )
             .is_err()
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(renderer.map.depth.layers(), 1);
     assert_eq!(uniforms(&context, &renderer), before);
     render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();

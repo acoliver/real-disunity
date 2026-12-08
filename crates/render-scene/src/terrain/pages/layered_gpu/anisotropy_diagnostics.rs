@@ -27,7 +27,9 @@ pub(super) fn report(
         writeln!(text, "{label} raw packed records={values:?}").unwrap();
     }
     for source in sources {
-        let resident = source.resident(context.device(), context.queue()).unwrap();
+        let resident = source
+            .resident(context.device(), context.submission())
+            .unwrap();
         writeln!(
             text,
             "requested anisotropy={} actual created sampler descriptors={:?}",

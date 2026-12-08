@@ -13,7 +13,7 @@ fn blocking_b1_odd_non_affine_neighbors_remain_continuous() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [3, 3];
     parts.border = 4;
@@ -41,7 +41,7 @@ fn blocking_b1_odd_non_affine_neighbors_remain_continuous() {
         let submission = frame.finish().submit().unwrap();
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();
@@ -173,7 +173,7 @@ fn warm_cache_scene(
     let submission = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -235,7 +235,7 @@ fn blocking_b5_antipodal_mips_have_a_defined_source_direction() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [4, 4];
     parts.border = 2;
@@ -273,7 +273,7 @@ fn blocking_b5_antipodal_mips_have_a_defined_source_direction() {
         &expected,
         0,
     );
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(cache.lookup(PageKey::ROOT, 0).is_some());
     super::readback_tests::assert_reads(device, &reads, &expected);
 }

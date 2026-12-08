@@ -125,7 +125,12 @@ fn exclusive_time_is_converted_once_from_exact_ticks() {
 #[test]
 fn gpu_overfull_pass_lists_drop_whole_samples_and_release_timing_admission() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
-    let mut timer = PassTimer::new(&device, &queue, TimingMode::Optional).unwrap();
+    let mut timer = PassTimer::new(
+        &device,
+        &crate::test_authority(&queue),
+        TimingMode::Optional,
+    )
+    .unwrap();
     if timer.support() == TimingSupport::Unsupported {
         return;
     }
@@ -147,7 +152,7 @@ fn gpu_overfull_pass_lists_drop_whole_samples_and_release_timing_admission() {
     timer.begin_frame(8);
     assert!(timer.active.is_some());
     timer.finish_frame(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     device.poll(wgpu::PollType::Poll).unwrap();
 }
 
@@ -159,7 +164,12 @@ fn gpu_overfull_pass_lists_drop_whole_samples_and_release_timing_admission() {
 #[test]
 fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
-    let mut timer = PassTimer::new(&device, &queue, TimingMode::Optional).unwrap();
+    let mut timer = PassTimer::new(
+        &device,
+        &crate::test_authority(&queue),
+        TimingMode::Optional,
+    )
+    .unwrap();
     if timer.support() == TimingSupport::Unsupported {
         eprintln!("timestamp capability branch: Unsupported");
         return;
@@ -173,7 +183,7 @@ fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes(
         timestamp_writes: Some(stamp.compute()),
     }));
     timer.finish_frame(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         1,
@@ -188,7 +198,10 @@ fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes(
         1,
         "nothing is resolved before the sampled submission completes"
     );
+    // `take_ready` only pushes the resolve to the authority's lane; an unindexed poll waits only
+    // for work the lane has already put on the queue.
     let wait = || {
+        authority.wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -224,7 +237,12 @@ fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes(
 #[test]
 fn gpu_an_untransacted_frame_resolves_after_its_own_submission_not_earlier_work() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
-    let mut timer = PassTimer::new(&device, &queue, TimingMode::Optional).unwrap();
+    let mut timer = PassTimer::new(
+        &device,
+        &crate::test_authority(&queue),
+        TimingMode::Optional,
+    )
+    .unwrap();
     if timer.support() == TimingSupport::Unsupported {
         eprintln!("timestamp capability branch: Unsupported");
         return;
@@ -291,7 +309,12 @@ fn gpu_an_untransacted_frame_resolves_after_its_own_submission_not_earlier_work(
 #[test]
 fn gpu_a_resolve_refused_for_good_is_reported_and_releases_its_slot() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
-    let mut timer = PassTimer::new(&device, &queue, TimingMode::Optional).unwrap();
+    let mut timer = PassTimer::new(
+        &device,
+        &crate::test_authority(&queue),
+        TimingMode::Optional,
+    )
+    .unwrap();
     if timer.support() == TimingSupport::Unsupported {
         eprintln!("timestamp capability branch: Unsupported");
         return;
@@ -305,7 +328,7 @@ fn gpu_a_resolve_refused_for_good_is_reported_and_releases_its_slot() {
         timestamp_writes: Some(stamp.compute()),
     }));
     timer.finish_frame(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -324,6 +347,52 @@ fn gpu_a_resolve_refused_for_good_is_reported_and_releases_its_slot() {
     }
 }
 
+/// A GPU-bound host with the most frames in flight the admission allows times every frame. Such a
+/// host takes timings at the start of each frame, as the viewer does, and learns that a frame
+/// completed only when its admission waits for the oldest frame in flight. Here the "GPU" is a
+/// queue of finished encoders: the oldest reaches the device (a no-op device, so this runs without
+/// a GPU) only when the admission waits for it. A sampled frame then holds its slot from its own
+/// begin until the frame `in_flight + 2` later begins. With a ring of three, two of every five
+/// frames were declined (the lake flight with three frames in flight carried timings on 3 of 5
+/// rows).
+#[test]
+fn a_gpu_bound_host_with_the_most_frames_in_flight_times_every_frame() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_features: wgpu::Features::TIMESTAMP_QUERY,
+        ..wgpu::DeviceDescriptor::default()
+    });
+    let authority = crate::test_authority(&queue);
+    let mut timer = PassTimer::new(&device, &authority, TimingMode::Required).unwrap();
+    let in_flight = worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT;
+    let mut on_gpu = std::collections::VecDeque::new();
+    let mut timed_frames = Vec::new();
+    let frame_count = 40;
+    for frame in 0..frame_count {
+        timed_frames.extend(timer.take_ready().unwrap().iter().map(|t| t.frame_id));
+        if on_gpu.len() == in_flight {
+            queue.submit([on_gpu.pop_front().unwrap()]);
+            authority.wait_submitted().unwrap();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        timer.begin_frame(frame);
+        let stamp = timer.stamp(PassId::Resolve);
+        drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("sampled pass"),
+            timestamp_writes: stamp.as_ref().map(Stamp::compute),
+        }));
+        timer.finish_frame(&mut encoder);
+        on_gpu.push_back(encoder.finish());
+    }
+    assert_eq!(
+        timer.dropped_frames(),
+        0,
+        "frames declined by a full ring; timed: {timed_frames:?}"
+    );
+    let settled = frame_count - u64::try_from(in_flight).unwrap() - 2;
+    assert_eq!(timed_frames, (0..settled).collect::<Vec<_>>());
+}
+
 fn device(features: wgpu::Features) -> (wgpu::Device, wgpu::Queue) {
     crate::gpu_tests::gpu_with_optional_features(features)
 }
@@ -331,19 +400,31 @@ fn device(features: wgpu::Features) -> (wgpu::Device, wgpu::Queue) {
 fn unavailable_optional_is_unsupported_and_required_fails() {
     let (device, queue) = device(wgpu::Features::empty());
     assert_eq!(
-        PassTimer::new(&device, &queue, TimingMode::Optional)
-            .unwrap()
-            .support(),
+        PassTimer::new(
+            &device,
+            &crate::test_authority(&queue),
+            TimingMode::Optional
+        )
+        .unwrap()
+        .support(),
         TimingSupport::Unsupported
     );
     assert!(matches!(
-        PassTimer::new(&device, &queue, TimingMode::Required),
+        PassTimer::new(
+            &device,
+            &crate::test_authority(&queue),
+            TimingMode::Required
+        ),
         Err(TimingError::Unsupported)
     ));
     assert_eq!(
-        PassTimer::new(&device, &queue, TimingMode::Disabled)
-            .unwrap()
-            .support(),
+        PassTimer::new(
+            &device,
+            &crate::test_authority(&queue),
+            TimingMode::Disabled
+        )
+        .unwrap()
+        .support(),
         TimingSupport::Disabled
     );
     assert_eq!(ticks_to_ns(100, 125, 2.5), Some(62.5));
@@ -403,7 +484,11 @@ fn gpu_timing_covers_executor_order_and_unread_ring_never_blocks_rendering() {
     )
     .unwrap();
     let support = chain
-        .configure_timing(&device, &queue, TimingMode::Optional)
+        .configure_timing(
+            &device,
+            &crate::test_authority(&queue),
+            TimingMode::Optional,
+        )
         .unwrap();
     eprintln!("timestamp capability branch: {support:?}");
     let available = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
@@ -451,7 +536,11 @@ fn gpu_timing_names_a_repeated_role_by_occurrence_and_keeps_the_first_name() {
     )
     .unwrap();
     let support = chain
-        .configure_timing(&device, &queue, TimingMode::Optional)
+        .configure_timing(
+            &device,
+            &crate::test_authority(&queue),
+            TimingMode::Optional,
+        )
         .unwrap();
     eprintln!("timestamp capability branch: {support:?}");
     let available = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
@@ -576,7 +665,8 @@ fn render_frames(
     output_view: &wgpu::TextureView,
 ) {
     let mut submission = None;
-    for frame_id in 10..18 {
+    // Five frames more than the ring holds: the unread ring declines them and rendering goes on.
+    for frame_id in 10..10 + TIMING_RING_SIZE as u64 + 5 {
         let mut encoder =
             worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone())
                 .begin(device)
@@ -602,7 +692,7 @@ fn render_frames(
     }
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: submission,
+            submission_index: submission.map(|submitted| submitted.index().unwrap()),
             timeout: Some(std::time::Duration::from_secs(10)),
         })
         .unwrap();
@@ -620,7 +710,7 @@ fn assert_results(
         assert_eq!(chain.dropped_timing_frames(), 5);
         assert_eq!(
             frames.iter().map(|f| f.frame_id).collect::<Vec<_>>(),
-            [10, 11, 12]
+            (10..10 + TIMING_RING_SIZE as u64).collect::<Vec<_>>()
         );
         let expected: Vec<_> = passes
             .iter()
@@ -664,7 +754,7 @@ fn assert_results(
         let submitted = encoder.finish().submit().unwrap();
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submitted),
+                submission_index: Some(submitted.index().unwrap()),
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
@@ -678,7 +768,12 @@ fn assert_results(
 #[test]
 fn gpu_synthetic_counter_wraps_are_unavailable_counted_and_release_slots() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
-    let mut timer = PassTimer::new(&device, &queue, TimingMode::Optional).unwrap();
+    let mut timer = PassTimer::new(
+        &device,
+        &crate::test_authority(&queue),
+        TimingMode::Optional,
+    )
+    .unwrap();
     eprintln!("wrap timing capability branch: {:?}", timer.support());
     if timer.support() == TimingSupport::Unsupported {
         return;

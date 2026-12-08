@@ -182,7 +182,7 @@ fn submit<T>(
     let mut frame = authority.begin(&device)?;
     let value = record(runtime, &mut frame)?;
     let index = frame.finish().submit()?;
-    Ok((value, index))
+    Ok((value, index.index().unwrap()))
 }
 
 /// Two triangles covering `[x0, y0]..[x1, y1]` of clip space.

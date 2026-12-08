@@ -136,6 +136,8 @@ fn assert_submission(
         .prepare(context.device(), encode)
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
 }
 

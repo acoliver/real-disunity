@@ -81,7 +81,7 @@ fn scalable_response_exponent_and_intensity_are_independent() {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        context.queue().write_buffer(
+        context.submission().write_buffer(
             &uniform,
             0,
             &values
@@ -128,7 +128,7 @@ fn gpu_scalable_zero_bias_strength_matches_production_reference() {
         values[48] = 1.0;
         values[49] = super::super::scalar(u64::from(micro)) / 1_000_000.0;
         values[54] = 1.0;
-        context.queue().write_buffer(
+        context.submission().write_buffer(
             &uniform,
             0,
             &values
@@ -169,7 +169,7 @@ fn gpu_scalable_projected_tap_radius_respects_camera_projection() {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        context.queue().write_buffer(
+        context.submission().write_buffer(
             &uniform,
             0,
             &values

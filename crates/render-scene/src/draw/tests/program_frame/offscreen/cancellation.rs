@@ -77,7 +77,7 @@ fn submit_and_read_element(
         .gpu
         .offer_program_entries(operations.admit(&recording).unwrap());
     fixture.encode(&mut recording).unwrap();
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     element.bytes(&device)
 }
 

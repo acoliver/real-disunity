@@ -1,8 +1,8 @@
 use super::{
-    GpuContext, ViewerError,
-    execution::{ReadyFrame, SurfaceExecution, SurfaceOutput},
+    FrameOutput, GpuContext, ViewerError,
+    execution::{AdmittedFrame, Output, OutputFrame, ReadyFrame, SurfaceExecution, SurfaceOutput},
 };
-use worldrunner_render_gpu::flight::{AdmissionError, CompletionTicket, FrameAdmission};
+use worldrunner_render_gpu::flight::{Admission, AdmissionError, CompletionTicket, FrameAdmission};
 use worldrunner_render_gpu::submission::PreparedFrame;
 #[cfg(all(test, target_os = "linux"))]
 mod test_hooks;
@@ -48,7 +48,7 @@ impl Execution {
         &mut self,
         context: &GpuContext,
         output: SurfaceOutput,
-    ) -> Result<Option<ReadyFrame>, ViewerError> {
+    ) -> Result<Option<AdmittedFrame>, ViewerError> {
         match self {
             Self::Surface(surface) => surface.acquire(context, output),
             Self::Offscreen { texture, flight } => {
@@ -57,26 +57,35 @@ impl Execution {
                     Err(AdmissionError::WouldBlock) => return Ok(None),
                     Err(error) => return Err(ViewerError::Gpu(error.to_string())),
                 };
-                Ok(Some(ReadyFrame {
+                Ok(Some(AdmittedFrame {
                     admission,
-                    frame: super::execution::OutputFrame {
+                    output: Output::Now(OutputFrame {
                         texture: texture.clone(),
                         surface: None,
-                    },
+                    }),
                 }))
             }
         }
     }
+    /// The surface's next drawable for a frame admitted with [`Output::NextDrawable`], which only
+    /// a surface admits.
+    pub fn acquire_drawable(&mut self, context: &GpuContext) -> Result<OutputFrame, ViewerError> {
+        match self {
+            Self::Surface(surface) => surface.acquire_drawable(context),
+            Self::Offscreen { .. } => {
+                unreachable!("an offscreen execution admits frames with their output texture")
+            }
+        }
+    }
     pub fn submit_prepared(
-        &self,
+        &mut self,
         ready: ReadyFrame,
         prepared: PreparedFrame,
-        context: &GpuContext,
     ) -> Result<CompletionTicket, ViewerError> {
         match self {
-            Self::Surface(surface) => surface.submit_prepared(ready, prepared, context),
+            Self::Surface(surface) => surface.submit_prepared(ready, prepared),
             Self::Offscreen { flight, .. } => flight
-                .submit_prepared(ready.admission, prepared)
+                .submit_prepared(ready.admission, prepared, None)
                 .map_err(|e| ViewerError::Gpu(e.to_string())),
         }
     }
@@ -101,11 +110,29 @@ impl Execution {
         };
         Ok(Some(ReadyFrame {
             admission,
-            frame: super::execution::OutputFrame {
+            frame: OutputFrame {
                 texture: texture(context.device(), size, format),
                 surface: None,
             },
         }))
+    }
+    /// Submits an encoded frame with the output it drew into. A windowed frame that has no
+    /// drawable was drawn offscreen.
+    pub fn submit_frame(
+        &mut self,
+        windowed: bool,
+        admission: Admission,
+        frame: Option<OutputFrame>,
+        prepared: PreparedFrame,
+    ) -> Result<(CompletionTicket, FrameOutput), ViewerError> {
+        let frame = frame.expect("an encoded frame has its output");
+        let output = if windowed && frame.surface.is_none() {
+            FrameOutput::Offscreen
+        } else {
+            FrameOutput::Presented
+        };
+        let ticket = self.submit_prepared(ReadyFrame { admission, frame }, prepared)?;
+        Ok((ticket, output))
     }
     pub fn submit_capture(
         &self,
@@ -113,7 +140,7 @@ impl Execution {
         prepared: PreparedFrame,
     ) -> Result<CompletionTicket, ViewerError> {
         self.flight()
-            .submit_prepared(ready.admission, prepared)
+            .submit_prepared(ready.admission, prepared, None)
             .map_err(|e| ViewerError::Gpu(e.to_string()))
     }
     pub fn take_recreated(&mut self) -> bool {
@@ -123,6 +150,42 @@ impl Execution {
         }
     }
 }
+/// What a frame draws its output into.
+pub(super) enum FrameTarget<'a> {
+    View(&'a wgpu::TextureView),
+    /// The surface's next drawable, acquired into the slot once every pass that does not draw
+    /// into it is recorded.
+    Drawable(&'a mut Option<OutputFrame>),
+}
+impl<'a> FrameTarget<'a> {
+    pub(super) fn new(
+        view: Option<&'a wgpu::TextureView>,
+        drawable: &'a mut Option<OutputFrame>,
+    ) -> Self {
+        match view {
+            Some(view) => Self::View(view),
+            None => Self::Drawable(drawable),
+        }
+    }
+    /// The view the output passes draw into, acquiring the drawable now if that is the target.
+    pub(super) fn view<'v>(
+        self,
+        execution: &mut Execution,
+        context: &GpuContext,
+        acquired: &'v mut Option<wgpu::TextureView>,
+    ) -> Result<&'v wgpu::TextureView, ViewerError>
+    where
+        'a: 'v,
+    {
+        Ok(match self {
+            Self::View(view) => view,
+            Self::Drawable(slot) => {
+                acquired.insert(slot.insert(execution.acquire_drawable(context)?).view())
+            }
+        })
+    }
+}
+
 pub(super) fn texture(
     device: &wgpu::Device,
     size: [u32; 2],

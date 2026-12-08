@@ -6,7 +6,8 @@ use crate::dynamic::{DynamicError, gpu_work::upload_texture, sampling::create_sa
 use crate::simulation::{UiOverlay, UiTarget};
 use crate::texture::prepare_texture;
 use std::collections::HashMap;
-use wgpu::{Device, Queue, Sampler, Texture};
+use wgpu::{Device, Sampler, Texture};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{SceneTexture, TextureSampler};
 
 #[derive(Clone, Debug, Default)]
@@ -88,7 +89,7 @@ impl DynamicGpu {
     pub(crate) fn stage_overlay_images(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        authority: &SubmissionAuthority,
         plan: OverlayImagePlan<'_>,
         residency: &mut super::StreamResidency,
     ) -> Result<(), DynamicError> {
@@ -104,7 +105,7 @@ impl DynamicGpu {
         for (source, still) in overlay.textures.iter().zip(plan.stills) {
             let texture = match still {
                 StillImage::Resident(texture) => texture,
-                StillImage::Upload(prepared) => upload_texture(device, queue, &prepared)?,
+                StillImage::Upload(prepared) => upload_texture(device, authority, &prepared)?,
             };
             self.textures.push(texture);
             self.samplers.push(cache.sampler(device, source.sampler()));
@@ -114,7 +115,7 @@ impl DynamicGpu {
         }
         #[cfg(all(feature = "test-support", target_os = "linux"))]
         self.capture_overlay_layer_stand_in(overlay);
-        self.external = cache.resolve_targets(device, queue, &overlay.targets, targets);
+        self.external = cache.resolve_targets(device, authority, &overlay.targets, targets);
         if let Some((slot, texture)) = overlay.layer.zip(atlas) {
             self.layer = Some(slot);
             self.overlay_atlas = Some(texture.clone());
@@ -150,7 +151,7 @@ impl OverlayTextureCache {
     fn resolve_targets(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        authority: &SubmissionAuthority,
         ids: &[worldrunner_world_simulation::graphics::RenderTextureId],
         targets: &[UiTarget],
     ) -> Vec<ExternalTexture> {
@@ -163,7 +164,7 @@ impl OverlayTextureCache {
                 let (texture, sampler) = offered.unwrap_or_else(|| {
                     let transparent = self
                         .transparent
-                        .get_or_insert_with(|| transparent_texel(device, queue));
+                        .get_or_insert_with(|| transparent_texel(device, authority));
                     (transparent.clone(), TextureSampler::default())
                 });
                 ExternalTexture {
@@ -175,7 +176,7 @@ impl OverlayTextureCache {
     }
 }
 
-fn transparent_texel(device: &Device, queue: &Queue) -> Texture {
+fn transparent_texel(device: &Device, authority: &SubmissionAuthority) -> Texture {
     use worldrunner_render_plan::{TexelFormat, TextureColorSpace};
     let texel = SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,
@@ -186,5 +187,5 @@ fn transparent_texel(device: &Device, queue: &Queue) -> Texture {
         bytes: vec![0; 4].into(),
     };
     let prepared = prepare_texture(&texel).expect("valid transparent texel");
-    upload_texture(device, queue, &prepared).expect("transparent texel fits any device")
+    upload_texture(device, authority, &prepared).expect("transparent texel fits any device")
 }

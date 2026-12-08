@@ -49,7 +49,7 @@ fn draw(context: &GpuContext, target: &wgpu::Texture, output: &str) {
         &pipeline,
         &[],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 pub(super) fn prepare(context: &GpuContext, ssr: &Ssr, target: &wgpu::Texture) {

@@ -5,6 +5,7 @@
 use super::*;
 use crate::compositor::{FrameInput, PassPlan};
 use std::{cell::RefCell, rc::Rc};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{
     AttachmentLoad, BorrowedFeature, DrawContext, FeatureDeclaration, FrameError, PassDeclaration,
     PassSlot, PrepareContext, PreparedFeature,
@@ -161,12 +162,12 @@ fn reads_snapshot() -> FeatureDeclaration {
 }
 
 /// Writes the caller feature's tint, whose red channel differs on every frame.
-fn write_tint(queue: &wgpu::Queue, tint: &wgpu::Buffer, red: f32) {
+fn write_tint(authority: &SubmissionAuthority, tint: &wgpu::Buffer, red: f32) {
     let bytes: Vec<u8> = [red, 0.125, 0.0625, 1.0]
         .into_iter()
         .flat_map(f32::to_le_bytes)
         .collect();
-    queue.write_buffer(tint, 0, &bytes);
+    authority.write_buffer(tint, 0, &bytes);
 }
 
 fn caller_views(device: &wgpu::Device, format: wgpu::TextureFormat) -> [AttachmentView; 2] {
@@ -235,7 +236,7 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
         (0.75, 0x3a00),
     ];
     for (index, (red, bits)) in frames.into_iter().enumerate() {
-        write_tint(context.queue(), &tint, red);
+        write_tint(context.submission(), &tint, red);
         let bound = Rc::new(RefCell::new(None));
         let mut sampler = Sampler(bound.clone());
         let mut encoder = context.submission().begin(device).unwrap();
@@ -264,7 +265,7 @@ fn gpu_caller_snapshot_reader_without_screen_space_effects_hits_from_the_second_
                 },
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
 
         let frame_number = index + 1;
         let bank = renderer

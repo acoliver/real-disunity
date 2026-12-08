@@ -258,7 +258,7 @@ fn render_selected_environment(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     renderer
 }
 fn environment(context: &GpuContext) -> crate::sky::preparation::PreparedEnvironmentMaps {
@@ -309,7 +309,7 @@ fn environment_convention(
     } else {
         bytes.repeat(6)
     };
-    context.queue().write_texture(
+    context.submission().write_texture(
         source.as_image_copy(),
         &faces,
         TexelCopyBufferLayout {
@@ -332,7 +332,7 @@ fn environment_convention(
         worldrunner_render_gpu::configuration::AllocationBudget(1_000_000),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     maps
 }
 fn channel(context: &GpuContext, texture: &Texture, sample: u32, component: u32) -> Vec<f32> {
@@ -376,7 +376,7 @@ fn channel_view(context: &GpuContext, view: &wgpu::TextureView, source: &str) ->
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
         FrameConfig::new([32, 32], TextureFormat::R32Float, 1),

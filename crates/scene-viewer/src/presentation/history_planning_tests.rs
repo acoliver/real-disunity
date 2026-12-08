@@ -87,6 +87,7 @@ fn fresh_peak(context: &GpuContext, options: &crate::ViewerOptions, next: Viewpo
 }
 
 fn collect(context: &GpuContext, presentation: &mut Presentation) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -157,6 +158,8 @@ fn post_enable_disable_and_collected_replacement_match_live_budget() {
         .unwrap()
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert!(context.submission().submitted_serial() > context.submission().completed_serial());
     options.frame_profile = FrameProfile::HdrNativeRcas {

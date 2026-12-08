@@ -26,7 +26,7 @@ use super::{GameLevel, GameResourceError, GameResources, Work};
 use crate::compositor::game::GameTargets;
 use std::collections::VecDeque;
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
-use worldrunner_render_gpu::submission::{Publications, TransactionStatus};
+use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_post::contracts::AsyncReadback;
 use worldrunner_render_program::runtime::ExternalHold;
 
@@ -367,7 +367,7 @@ impl WindowRing {
             let slot = &mut self.slots[index];
             let submitted = matches!(
                 &slot.state,
-                SlotState::Recorded { frame, .. } if frame.status() == TransactionStatus::Submitted
+                SlotState::Recorded { frame, .. } if frame.on_queue()
             );
             if submitted
                 && let SlotState::Recorded { request, .. } =

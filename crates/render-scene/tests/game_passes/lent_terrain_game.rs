@@ -557,7 +557,7 @@ impl Run {
         )
         .unwrap();
         let frame = FrameUniform::unlit(&view(SIZE));
-        self.rig.gpu.set_frame(self.rig.context.queue(), frame);
+        self.rig.gpu.set_frame(self.rig.context.submission(), frame);
     }
 
     pub(super) fn append_texture(&mut self) {

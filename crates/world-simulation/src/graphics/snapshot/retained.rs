@@ -5,8 +5,8 @@ use rustc_hash::FxHashSet;
 use super::renderers::RetainedRenderers;
 use super::resources::ResourceSections;
 use super::{
-    CameraView, Frame, GraphicsSnapshot, WorldLight, camera_names, camera_views, light_views,
-    rebuilt,
+    Camera, CameraView, Frame, GraphicsSnapshot, WorldLight, camera_component, camera_names,
+    camera_views, light_views, rebuilt,
 };
 use crate::graphics::{
     CameraBuffers, MaterialId, OffscreenWork, RenderTextureId, WorldRenderTexture,
@@ -87,7 +87,7 @@ impl RetainedSnapshot {
 #[derive(Clone)]
 struct SceneSections {
     cursor: PresentationCursor,
-    cameras: Option<SceneSection<CameraKey, Cameras>>,
+    cameras: Option<SceneSection<BTreeMap<ComponentHandle, CameraInputs>, Cameras>>,
     lights: Option<SceneSection<LightKey, Vec<WorldLight>>>,
     renderers: Option<RetainedRenderers>,
 }
@@ -102,8 +102,9 @@ struct SceneSection<K, V> {
 type Cameras = BTreeMap<ComponentHandle, CameraView>;
 
 #[derive(Clone, PartialEq)]
-struct CameraKey {
-    handles: BTreeMap<ComponentHandle, Option<CameraBuffers>>,
+struct CameraInputs {
+    settings: Camera,
+    buffers: Option<CameraBuffers>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -198,17 +199,25 @@ impl SceneSections {
         changes: &[PresentationChange],
     ) -> &Cameras {
         let rev = world.presentation_revisions();
-        let handles = camera_names(work)
-            .map(|handle| (handle, world.camera_buffers(handle)))
+        let key: BTreeMap<_, _> = camera_names(work)
+            .filter_map(|handle| {
+                let (_, settings) = camera_component(world, handle)?;
+                Some((
+                    handle,
+                    CameraInputs {
+                        settings: *settings,
+                        buffers: world.camera_buffers(handle),
+                    },
+                ))
+            })
             .collect();
-        let key = CameraKey { handles };
         if self
             .cameras
             .as_ref()
             .is_none_or(|old| old.key != key || old.poses.camera_changed(changes))
         {
             let mut poses = PoseDependencies::new(rev[TRANSFORM]);
-            let value = camera_views(world, key.handles.keys().copied(), |world, object| {
+            let value = camera_views(world, key.keys().copied(), |world, object| {
                 poses.add(world, object);
             });
             self.cameras = Some(SceneSection { key, value, poses });

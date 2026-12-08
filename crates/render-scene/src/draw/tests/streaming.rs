@@ -45,7 +45,7 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     .unwrap();
     let mut gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
     let frame = frame_from(pose());
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let abandoned = context
         .submission()
         .prepare(device, |encoder, _| {
@@ -67,9 +67,10 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     assert_eq!(resident_count(&gpu), 4);
     let mut base =
         upload_scene(device, context.submission(), &terrain_scene(1), &pipelines).unwrap();
-    base.set_frame(context.queue(), frame);
+    base.set_frame(context.submission(), frame);
     let default = target.render(&context, &mut base, &pipelines).unwrap();
     assert_eq!(streamed, default);
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -122,6 +123,7 @@ fn streaming_admits_contact_pages_and_capture_publications() {
         )
         .unwrap();
     assert!(crate::draw::PreparedScene::new(&contacted).is_ok());
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -184,7 +186,7 @@ fn withheld_completion(budget: u32) {
         };
         let prepared = prepare_completed(&context, &gpu, &near, 0);
         assert_iteration_counts(budget, index, streaming(&gpu).allocation_counts());
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         let (allocated, pending, retired) = streaming(&gpu).allocation_counts();
         assert!(allocated + pending + retired <= budget as usize);
         saw_retired |= retired > 0;
@@ -199,7 +201,7 @@ fn withheld_completion(budget: u32) {
         streaming(&gpu).allocation_counts(),
         if budget == 5 { (4, 1, 0) } else { (1, 0, 0) }
     );
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(resident_count(&gpu), 1);
 }
 
@@ -222,7 +224,7 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
     let target = target(&context);
     let mut renderer = crate::compositor::FrameRenderer::new(context.device());
     let frame = frame_from(pose());
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let prepared = context
         .submission()
         .prepare(context.device(), |encoder, _| {
@@ -318,6 +320,8 @@ fn geometry_dependency_waits_for_submitted_chunks_and_rejects_other_sources() {
     assert!(!gpu.terrain_geometry_ready(&request).unwrap());
     prepare_completed(&context, &gpu, &frame, 0)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert!(gpu.terrain_geometry_ready(&request).unwrap());
     let pipelines =
@@ -372,6 +376,7 @@ fn target(context: &GpuContext) -> OffscreenTarget {
 }
 
 fn wait(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

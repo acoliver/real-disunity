@@ -84,7 +84,7 @@ fn existing_preparation_paths_match_base_half_float_arithmetic() {
             ),
         }
         .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_base_output(&context, &maps);
     }
 }

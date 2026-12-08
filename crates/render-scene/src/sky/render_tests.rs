@@ -192,7 +192,7 @@ pub(super) fn render_frame(
         usage: wgpu::BufferUsages::UNIFORM,
     });
     let frame = crate::draw::decals::empty_group(device, &frame_layout, &uniform);
-    let white = crate::upload::placeholder_texture(device, context.queue());
+    let white = crate::upload::placeholder_texture(device, context.submission());
     let sky = Sky::new(
         device,
         &frame_layout,
@@ -218,7 +218,7 @@ pub(super) fn render_frame(
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     targets.read(device)
 }
 fn target(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Texture {

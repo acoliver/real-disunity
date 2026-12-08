@@ -52,7 +52,10 @@ impl OffscreenHost {
             admitted.prepare_authored(frame)?
         };
         let _span = crate::update_timing::Profile::span("gpu_submit");
-        Ok(prepared.submit().map_err(ProgramError::from)?)
+        Ok(prepared
+            .submit()
+            .and_then(|submitted| submitted.index())
+            .map_err(ProgramError::from)?)
     }
 
     fn copy_for(

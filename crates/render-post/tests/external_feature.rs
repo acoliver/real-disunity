@@ -119,7 +119,9 @@ fn external_features_draw_in_registration_order_in_one_frame_submission() {
     readback.encode(&mut encoder, &output).unwrap();
     let submission = encoder.finish().submit().unwrap();
     assert_eq!(*events.borrow(), [20, 21, 19, 10, 11, 9, 0, 1]);
-    let pixels = readback.read_encoded(&device, Some(submission)).unwrap();
+    let pixels = readback
+        .read_encoded(&device, Some(submission.index().unwrap()))
+        .unwrap();
     assert!(
         pixels
             .chunks_exact(4)

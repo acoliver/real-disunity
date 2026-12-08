@@ -219,6 +219,8 @@ fn response_render_source(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     vec![
         read(context, renderer.targets().texture()),

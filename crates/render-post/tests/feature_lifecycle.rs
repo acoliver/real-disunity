@@ -149,7 +149,7 @@ fn checked_nonzero_subresources_are_valid_in_generic_executor() {
             &mut [],
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 

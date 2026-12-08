@@ -109,7 +109,7 @@ fn material_slots_preserve_packed_geometry_and_default_pixels() {
     for source in [&default, &explicit] {
         let mut gpu =
             upload_scene(context.device(), context.submission(), source, &pipelines).unwrap();
-        gpu.set_frame(context.queue(), selection_frame(5_000));
+        gpu.set_frame(context.submission(), selection_frame(5_000));
         let image = target.render(&context, &mut gpu, &pipelines).unwrap();
         assert!(image.pixels.chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
         if let Some(reference) = &reference {
@@ -143,9 +143,9 @@ fn selected_level_changes_material_topology_and_pipeline() {
         },
     )
     .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_000));
+    gpu.set_frame(context.submission(), selection_frame(5_000));
     let near = target.render(&context, &mut gpu, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_001));
+    gpu.set_frame(context.submission(), selection_frame(5_001));
     let far = target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![0, 1]);
     assert!(far.pixels.chunks_exact(4).any(|p| p == [0, 255, 0, 255]));
@@ -174,7 +174,7 @@ fn the_runtime_path_records_the_commands_of_a_level_with_two_material_slots() {
     .unwrap();
     gpu.flush_instances(context.device(), context.submission())
         .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_001));
+    gpu.set_frame(context.submission(), selection_frame(5_001));
     let frame = gpu.drawing_frame_group();
     let mut runtime = Tally::default();
     drop(gpu.draw_objects_prepared(&mut runtime, &frame, pipelines.object_context()));
@@ -199,7 +199,7 @@ fn slot_cutouts_have_the_same_silhouette_in_every_geometry_pass() {
         &pipelines,
     )
     .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_001));
+    gpu.set_frame(context.submission(), selection_frame(5_001));
     let mut reference = None;
     for (index, source) in geometry_sources().iter().enumerate() {
         let entry = if index == 3 {
@@ -299,7 +299,7 @@ fn transition_complement_keeps_the_preceding_levels_material() {
         .unwrap();
         let mut frame = frame_from(pose());
         frame.unlit = true;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let image = target.render(&context, &mut gpu, &pipelines).unwrap();
         let coloured: Vec<_> = image
             .pixels

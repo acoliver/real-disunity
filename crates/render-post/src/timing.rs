@@ -4,8 +4,15 @@
 //! authority, made once the sampled submission has completed. Metal resolves incomplete or stale
 //! samples when the resolve shares the sampled submission (issue 9f99236ea41c).
 use std::sync::mpsc;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
-pub const TIMING_RING_SIZE: usize = 3;
+/// Timing slots, one per frame whose timestamps are not yet read back. A sampled frame holds its
+/// slot until its resolve has completed and been read. On a GPU-bound host up to
+/// [`MAX_FRAMES_IN_FLIGHT`](worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT) later frames
+/// begin before the frame completes (admission waits for the oldest frame in flight), and its
+/// resolve, a later submission, completes behind up to as many frames already on the queue. The
+/// last slot is for the frame that begins before the take that reads the resolve.
+pub const TIMING_RING_SIZE: usize = 2 * worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT + 1;
 const MAX_PASSES: u32 = 1024;
 const BUFFER_BYTES: u64 = MAX_PASSES as u64 * 16;
 
@@ -193,8 +200,8 @@ impl Stamp {
     }
 }
 
-/// Three unread frames are retained. When full, new timing samples are declined,
-/// not rendering. Frames exceeding 1024 passes are dropped whole with the same counter.
+/// [`TIMING_RING_SIZE`] unread frames are retained, enough for a GPU-bound host with the most
+/// frames in flight to time every frame. When full, new timing samples are declined, not rendering. Frames exceeding 1024 passes are dropped whole with the same counter.
 /// All-zero and reversed query pairs retain their IDs but have no duration and
 /// increment `unavailable_passes`. Counter width is not exposed by wgpu,
 /// so wrap cannot be resolved portably. Valid pairs require end >= begin, at least
@@ -220,7 +227,7 @@ pub struct PassTimer {
 impl PassTimer {
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        writer: &SubmissionAuthority,
         mode: TimingMode,
     ) -> Result<Self, TimingError> {
         let available = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
@@ -232,9 +239,7 @@ impl PassTimer {
         };
         Ok(Self {
             device: device.clone(),
-            untransacted: worldrunner_render_gpu::submission::SubmissionAuthority::new(
-                queue.clone(),
-            ),
+            untransacted: writer.clone(),
             support,
             slots: if support == TimingSupport::Supported {
                 (0..TIMING_RING_SIZE).map(|_| Slot::new(device)).collect()
@@ -246,7 +251,7 @@ impl PassTimer {
             sequence: 0,
             dropped: 0,
             unavailable: 0,
-            period_ns: f64::from(queue.get_timestamp_period()),
+            period_ns: f64::from(writer.timestamp_period()),
         })
     }
     pub const fn support(&self) -> TimingSupport {

@@ -138,6 +138,7 @@ fn bytes_of_a_released_resource_return_once_the_work_that_used_it_has_finished()
     })
     .unwrap();
     assert!(runtime.release_target(used).unwrap());
+    gpu.authority.wait_submitted().unwrap();
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -189,6 +190,7 @@ fn a_pending_readback_holds_its_staging_bytes_until_it_is_resolved_or_dropped_an
     })
     .unwrap();
     drop(dropped);
+    //TheframethatrecordedthecopyholdsthestaginguntiltheGPUhascompletedit.gpu.authority.wait_submitted().unwrap();
     // The frame that recorded the copy holds the staging until the GPU has completed it.
     gpu.device
         .poll(wgpu::PollType::wait_indefinitely())

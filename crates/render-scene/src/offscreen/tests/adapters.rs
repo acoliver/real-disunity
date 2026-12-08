@@ -14,7 +14,7 @@ fn gpu_scene_capture_matches_a_retained_target_render_bytes() {
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         FrameUniform::new(&view, scene.effects()).unwrap(),
     );
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
@@ -35,7 +35,7 @@ fn gpu_render_refuses_pipelines_built_for_the_target_colour_format() {
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         FrameUniform::new(&view, scene.effects()).unwrap(),
     );
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();

@@ -263,6 +263,65 @@ pub fn largest_submitting_count<E>(
     (submitted, Some(refusal))
 }
 
+/// `wgpu::util::DeviceExt::create_texture_with_data` with the texel writes on `authority`'s
+/// submission lane, so they stay ordered with the authority's submissions.
+pub fn create_texture_with_data(
+    device: &Device,
+    authority: &crate::submission::SubmissionAuthority,
+    desc: &wgpu::TextureDescriptor<'_>,
+    order: wgpu::util::TextureDataOrder,
+    data: &[u8],
+) -> wgpu::Texture {
+    let mut desc = desc.to_owned();
+    desc.usage |= wgpu::TextureUsages::COPY_DST;
+    let texture = device.create_texture(&desc);
+    let block_size = desc.format.block_copy_size(None).unwrap_or(4);
+    let (block_width, block_height) = desc.format.block_dimensions();
+    let layers = desc.array_layer_count();
+    let (outer, inner) = match order {
+        wgpu::util::TextureDataOrder::LayerMajor => (layers, desc.mip_level_count),
+        wgpu::util::TextureDataOrder::MipMajor => (desc.mip_level_count, layers),
+    };
+    let mut offset = 0;
+    for first in 0..outer {
+        for second in 0..inner {
+            let (layer, mip) = match order {
+                wgpu::util::TextureDataOrder::LayerMajor => (first, second),
+                wgpu::util::TextureDataOrder::MipMajor => (second, first),
+            };
+            let mut size = desc.mip_level_size(mip).unwrap();
+            if desc.dimension != wgpu::TextureDimension::D3 {
+                size.depth_or_array_layers = 1;
+            }
+            let physical = size.physical_size(desc.format);
+            let rows = physical.height / block_height;
+            let bytes_per_row = physical.width / block_width * block_size;
+            let end = offset + (bytes_per_row * rows * size.depth_or_array_layers) as usize;
+            authority.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &data[offset..end],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(rows),
+                },
+                physical,
+            );
+            offset = end;
+        }
+    }
+    texture
+}
+
 // Loss, foreign-queue and retirement tests must own their device's polling lifecycle.
 #[cfg(test)]
 pub(crate) fn fresh_device() -> (Device, Queue) {

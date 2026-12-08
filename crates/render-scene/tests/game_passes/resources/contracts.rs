@@ -127,6 +127,7 @@ fn replacing_the_renderer_releases_the_old_resources_and_refuses_their_handles()
     rig.render().unwrap();
     let old_tint = kept("resources.first", |kept| kept.tint.unwrap());
     forget_generation();
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -145,6 +146,7 @@ fn replacing_the_renderer_releases_the_old_resources_and_refuses_their_handles()
     );
     drop(fresh);
     forget_generation();
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -160,6 +162,7 @@ fn replacing_the_renderer_releases_the_old_resources_and_refuses_their_handles()
     removed.game_passes = GamePasses::new();
     rig.renderer.reconfigure(&rig.context, removed).unwrap();
     rig.render().unwrap();
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

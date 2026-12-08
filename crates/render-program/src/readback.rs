@@ -255,7 +255,9 @@ impl PendingTargetRead {
     }
 
     /// Starts reading the copy without waiting, through render-post's [`AsyncReadback`]: call
-    /// it once the frame that recorded the copy has been submitted.
+    /// it once the frame that recorded the copy is on the queue
+    /// ([`Publications::on_queue`](worldrunner_render_gpu::submission::Publications::on_queue)
+    /// or [`Submitted::index`](worldrunner_render_gpu::submission::Submitted::index)).
     /// [`MappingTargetRead::try_finish`] gives the image once the GPU has completed that frame
     /// and the host has polled the device.
     ///

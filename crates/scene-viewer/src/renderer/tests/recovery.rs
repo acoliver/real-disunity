@@ -78,6 +78,10 @@ fn assert_lost_and_outdated_recovery(renderer: &mut Renderer, device: &wgpu::Dev
 
 fn assert_suboptimal_presentation(renderer: &mut Renderer, device: &wgpu::Device) {
     for _ in 0..8 {
+        // The renderer's last frame holds its drawable until the lane presents it, and a surface
+        // has one acquired drawable at a time; this acquire bypasses the renderer, so it waits
+        // for the lane as `SurfaceExecution::acquire_drawable` does.
+        renderer.context.submission().wait_submitted().unwrap();
         let frame = match renderer
             .execution
             .surface_mut()

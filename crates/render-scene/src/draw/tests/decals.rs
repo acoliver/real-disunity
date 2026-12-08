@@ -171,7 +171,10 @@ pub(super) fn capture_with_renderer(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    output.read_encoded(context, submission).unwrap().pixels
+    output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
+        .pixels
 }
 
 // Ray/plane intersection and scalar box distances are independent of the GPU encoder.
@@ -580,7 +583,7 @@ fn prepare_root_page(context: &GpuContext, gpu: &SceneGpu, frame: &FrameUniform)
     let mut transaction = context.submission().begin(context.device()).unwrap();
     gpu.prepare_terrain_pages(context.device(), &mut transaction, frame, [TARGET; 2])
         .unwrap();
-    transaction.finish().submit().unwrap();
+    transaction.finish().submit().unwrap().index().unwrap();
 }
 
 #[path = "decal_maps.rs"]

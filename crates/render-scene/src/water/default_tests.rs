@@ -35,6 +35,8 @@ fn default_output(context: &GpuContext, legacy: bool) -> Vec<Vec<u8>> {
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     let mut outputs = vec![read(context, renderer.targets().texture())];
     outputs.extend(

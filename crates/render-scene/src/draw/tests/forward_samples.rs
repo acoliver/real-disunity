@@ -101,7 +101,12 @@ pub(crate) fn read(context: &GpuContext, texture: &Texture) -> Vec<u8> {
         pass.dispatch_workgroups(width, height, samples);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let pixels = map_pixels(device, &readback);
     assert!(
         pixels
@@ -182,7 +187,7 @@ fn screen_view(context: &GpuContext, layers: u32) -> TextureView {
         let bytes: Vec<_> = (0..size * size * layers)
             .flat_map(|i| [180 + u8::try_from(i % 31).unwrap(), 91, 47, 255])
             .collect();
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
                 mip_level: level,

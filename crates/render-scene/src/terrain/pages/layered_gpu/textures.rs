@@ -1,5 +1,6 @@
 use super::{LayeredError, LayeredGpuError, LayeredGpuSource};
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneTexture;
 use worldrunner_render_post::contracts::{
     BufferView, CheckedSampler, ContractError, ResourceLifetime, ResourceRegistry, SamplerBinding,
@@ -176,14 +177,14 @@ impl LayeredGpuSource {
     pub(crate) fn resident(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
     ) -> Result<std::sync::Arc<ResidentSource>, LayeredGpuError> {
         let mut residents = self.resident.lock().expect("source residency lock");
         if let Some(resident) = residents.get(device) {
             return Ok(resident.clone());
         }
         self.validate_device(device)?;
-        let resident = std::sync::Arc::new(self.upload_source(device, queue)?);
+        let resident = std::sync::Arc::new(self.upload_source(device, authority)?);
         residents.insert(device.clone(), resident.clone());
         Ok(resident)
     }
@@ -191,14 +192,13 @@ impl LayeredGpuSource {
     fn upload_source(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
     ) -> Result<ResidentSource, LayeredGpuError> {
         let buffers = [&self.parameters, &self.grid, &self.images]
             .into_iter()
             .map(|bytes| {
                 worldrunner_render_gpu::resource::upload_buffer(
                     device,
-                    queue,
                     "resident layered metadata",
                     wgpu::BufferUsages::STORAGE,
                     bytes,
@@ -213,7 +213,7 @@ impl LayeredGpuSource {
                 .collect();
             textures.push(crate::upload::upload_palette_array(
                 device,
-                queue,
+                authority,
                 "resident layered textures",
                 &prepared,
             )?);
@@ -245,10 +245,10 @@ impl LayeredGpuSource {
     pub(super) fn import_source(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         registry: &mut ResourceRegistry,
     ) -> Result<Vec<BufferView>, LayeredGpuError> {
-        self.resident(device, queue)?
+        self.resident(device, authority)?
             .buffers
             .iter()
             .map(|buffer| {

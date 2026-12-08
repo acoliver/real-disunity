@@ -225,7 +225,7 @@ fn resident_light_set_changes_colour_and_can_be_cleared() {
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         FrameUniform::new(&view, scene.effects()).unwrap(),
     );
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();

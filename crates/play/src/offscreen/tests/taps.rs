@@ -48,7 +48,7 @@ fn submit(
     let submission = encoder.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();

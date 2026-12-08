@@ -339,6 +339,7 @@ impl OffscreenHost {
         let submission = encoder
             .finish()
             .submit()
+            .and_then(|submitted| submitted.index())
             .map_err(|error| ProgramError::from(error).to_string())?;
         let image = copy
             .resolve(submission)
@@ -534,6 +535,8 @@ impl OffscreenHost {
     /// last one's temporaries.
     pub fn settle(&mut self) {
         let _span = crate::update_timing::Profile::span("settle");
+        // Waiting covers only work the lane has handed to the queue.
+        let _ = self.runtime.authority().wait_submitted();
         let waited = self.runtime.device().poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: None,

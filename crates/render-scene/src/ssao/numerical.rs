@@ -8,7 +8,7 @@ fn metadata(context: &GpuContext, size: [u32; 2], values: &[[u16; 4]]) -> wgpu::
         .flatten()
         .flat_map(|word| word.to_le_bytes())
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -51,7 +51,7 @@ fn upload_camera(context: &GpuContext, screen: &SceneMetadata) {
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     screen.upload(&mut prepare, &frame);
     let _uploads = prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn gpu_linear_depth_is_view_metres_not_device_or_radial_depth() {
             multiview_mask: None,
         });
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let output = passes::texture(context.device(), [3, 1], wgpu::TextureFormat::R32Float);
     let pipeline = passes::pipeline(context.device(), include_str!("linear.wgsl"));
     let group = passes::group(

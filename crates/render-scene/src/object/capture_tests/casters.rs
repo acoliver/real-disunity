@@ -102,7 +102,6 @@ fn object_casters_write_the_depth_of_the_cascades_that_cover_cards() {
         };
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
-            context.queue(),
             "capture caster frame",
             wgpu::BufferUsages::UNIFORM,
             &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
@@ -161,7 +160,6 @@ fn ribbon_map(
     let matrix = ribbon_light();
     let buffer = worldrunner_render_gpu::resource::upload_buffer(
         device,
-        context.queue(),
         "skinned caster frame",
         wgpu::BufferUsages::UNIFORM,
         &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
@@ -216,7 +214,6 @@ fn recorded_casters(
     let matrix = map((0.0, 1.75), 2.8);
     let buffer = worldrunner_render_gpu::resource::upload_buffer(
         device,
-        context.queue(),
         "counted caster frame",
         wgpu::BufferUsages::UNIFORM,
         &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
@@ -233,7 +230,7 @@ fn recorded_casters(
         &live,
         crate::draw::ShadowCascade { index: 0, matrix },
     ));
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     tally.0
 }
 

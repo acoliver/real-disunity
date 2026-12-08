@@ -61,6 +61,10 @@ impl Settling {
         {
             let _phase = crate::update_timing::Profile::span("reclaim_poll");
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
+            if self == Self::Wait {
+                // Waiting covers only work the lane has handed to the queue.
+                let _ = runtime.authority().wait_submitted();
+            }
             let _ = runtime.device().poll(self.poll_type());
         }
         runtime.collect();

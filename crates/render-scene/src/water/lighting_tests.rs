@@ -75,6 +75,8 @@ fn water_fog_composes_only_the_camera_segment_at_every_supported_sample_count() 
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         let output = read(&context, renderer.targets().texture());
         let center = (16 * 32 + 16) * 8;
@@ -162,6 +164,8 @@ fn sh9_diffuse_reaches_water_scattering_at_every_supported_sample_count() {
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         let output = read(&context, renderer.targets().texture());
         let center = (16 * 32 + 16) * 8;

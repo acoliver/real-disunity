@@ -400,6 +400,7 @@ fn frame_of(game: LevelGame) -> Delivered {
             assert_eq!(asked.resources.take_read_back(read).unwrap(), None);
         }
     });
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::Wait {

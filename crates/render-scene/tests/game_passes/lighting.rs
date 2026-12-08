@@ -283,7 +283,7 @@ fn a_frame_with_ambient_occlusion_lends_the_filtered_occlusion_its_receivers_sam
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = rig.read_half(rig.renderer.targets().texture());
     let pixel = image[20 * SIZE[0] as usize + 3];
     assert_eq!(
@@ -336,7 +336,7 @@ fn a_frame_computes_the_occlusion_no_stock_receiver_samples_for_the_pass_that_de
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = rig.read_half(rig.renderer.targets().texture());
     let occlusion = seen.lock().unwrap().occlusion.last().unwrap().clone();
     let occlusion = occlusion

@@ -121,7 +121,7 @@ fn replaced_shadow_map_stays_counted_through_submission_completion() {
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();

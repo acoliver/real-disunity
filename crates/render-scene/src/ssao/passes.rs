@@ -1,6 +1,7 @@
 use crate::compositor::forward_order::forward_position;
 use crate::compositor::pass_plan::PassPlanMut;
 use crate::frame::metadata::FrameProduct;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 #[path = "kernels.rs"]
 mod kernels;
 #[path = "scalable.rs"]
@@ -140,7 +141,10 @@ pub(crate) struct ScreenPasses {
 /// none. Receivers clamp their load into the texture, so every one reads 1.0, which is what the
 /// neutral kernel (zero intensity) and its box filter write at every covered pixel. Only
 /// uncovered pixels, which no receiver reads, can come out one ulp below 1.0 from the division.
-pub(crate) fn neutral_occlusion(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+pub(crate) fn neutral_occlusion(
+    device: &wgpu::Device,
+    authority: &SubmissionAuthority,
+) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("neutral ambient occlusion"),
         size: wgpu::Extent3d {
@@ -157,7 +161,7 @@ pub(crate) fn neutral_occlusion(device: &wgpu::Device, queue: &wgpu::Queue) -> w
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
+    authority.write_texture(
         texture.as_image_copy(),
         &1.0f32.to_le_bytes(),
         wgpu::TexelCopyBufferLayout {

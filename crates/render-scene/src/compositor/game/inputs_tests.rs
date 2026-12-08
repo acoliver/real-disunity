@@ -153,6 +153,8 @@ fn gpu_the_geometry_only_encode_lends_no_occlusion_and_no_environment() {
         })
         .expect("the geometry-only frame encodes")
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(
         *seen.lock().unwrap(),

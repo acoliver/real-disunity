@@ -62,8 +62,8 @@ struct SourceProducts {
 }
 
 impl ResidentPages {
-    pub(in crate::terrain::pages) fn queue(&self) -> &wgpu::Queue {
-        self.authority.queue()
+    pub(in crate::terrain::pages) fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
     }
 
     pub fn new(

@@ -82,7 +82,7 @@ impl Renderer {
         &mut self,
         host: Option<&mut RetainedHost>,
         view: &worldrunner_render_scene::SceneView,
-        output: &wgpu::Texture,
+        output: super::execution::OutputShape,
     ) -> Result<HostCapture, ViewerError> {
         let Some(host) = host else {
             return Ok(HostCapture::default());
@@ -135,7 +135,7 @@ impl Captures {
         &mut self,
         device: &wgpu::Device,
         host: &mut RetainedHost,
-        texture: &wgpu::Texture,
+        output: super::execution::OutputShape,
         scheduler: &worldrunner_render_scene::compositor::ConfiguredFrameRenderer,
         pages_ready: bool,
     ) -> Result<Option<(u64, Products)>, ViewerError> {
@@ -158,8 +158,8 @@ impl Captures {
             .resize_reservation(
                 id,
                 [
-                    texture.width().max(scene.width()),
-                    texture.height().max(scene.height()),
+                    output.size[0].max(scene.width()),
+                    output.size[1].max(scene.height()),
                 ],
                 pool,
             )
@@ -171,7 +171,7 @@ impl Captures {
             .map_or(&[crate::CaptureOutput::Srgb8][..], |recipe| {
                 recipe.outputs()
             });
-        let mut image = Products::new(device, texture, scene, outputs, self.spare.pop())?;
+        let mut image = Products::new(device, output, scene, outputs, self.spare.pop())?;
         image.features(device, scheduler, outputs)?;
         Ok(Some((id, image)))
     }
@@ -198,6 +198,10 @@ impl Captures {
                 .expect("capture request");
             #[cfg(feature = "test-support")]
             let display_points = host.captures.take_display_diagnostic(id);
+            // The capture's maps may only be asked for once its frame is on the queue.
+            ticket
+                .submission()
+                .map_err(|error| ViewerError::Gpu(error.to_string()))?;
             image.begin()?;
             self.pending.push(Pending {
                 id,
@@ -282,6 +286,10 @@ impl Encoding<'_> {
 
 impl Renderer {
     pub(crate) fn drain(&self) -> Result<(), ViewerError> {
+        self.context
+            .submission()
+            .wait_submitted()
+            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
         self.context
             .device()
             .poll(wgpu::PollType::Wait {

@@ -44,7 +44,7 @@ fn settle(context: &GpuContext, gpu: &SceneGpu, delay: usize) -> Vec<usize> {
         let (resident, pending, retired) = streaming(gpu).allocation_counts();
         assert!(resident + pending + retired <= 41);
         uploads.push(pending);
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         serials.push(context.submission().submitted_serial());
         wait(context);
         if pending == 0 && retired == 0 {
@@ -91,9 +91,9 @@ fn terrain_pixels_are_identical_after_different_completion_schedules() {
         },
     )
     .unwrap();
-    immediate.set_frame(context.queue(), frame());
+    immediate.set_frame(context.submission(), frame());
     let first = target.render(&context, &mut immediate, &pipelines).unwrap();
-    delayed.set_frame(context.queue(), frame());
+    delayed.set_frame(context.submission(), frame());
     let second = target.render(&context, &mut delayed, &pipelines).unwrap();
     assert!(
         lit_pixels(&first.pixels) > 0,

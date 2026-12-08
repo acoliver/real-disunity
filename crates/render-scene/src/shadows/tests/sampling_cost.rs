@@ -31,7 +31,7 @@ fn report_sampling_time(context: &GpuContext, source: &RenderScene) {
     let mut renderer = shadowed(context, source, settings()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     let support = scheduler
-        .configure_timing(context.device(), context.queue(), TimingMode::Optional)
+        .configure_timing(context.device(), context.submission(), TimingMode::Optional)
         .unwrap();
     if support != TimingSupport::Supported {
         println!("ordinary material GPU timestamps unavailable");
@@ -97,7 +97,7 @@ fn timed_frame(
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: Some(std::time::Duration::from_secs(30)),
         })
         .unwrap();

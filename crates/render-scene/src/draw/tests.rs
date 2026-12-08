@@ -646,7 +646,7 @@ fn render_from(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> V
 
 fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform) -> Vec<u8> {
     let device = context.device();
-    let queue = context.queue();
+    let queue = context.submission();
     let pipelines =
         ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(device, context.submission(), scene, &pipelines)
@@ -690,7 +690,7 @@ fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform)
             depth_or_array_layers: 1,
         },
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 
     map_pixels(device, &readback)
 }

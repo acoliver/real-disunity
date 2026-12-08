@@ -107,7 +107,9 @@ pub(super) fn capture_drawing(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    output.read_encoded(context, submission).unwrap();
+    output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap();
     Ok(captured(context, &frame))
 }
 

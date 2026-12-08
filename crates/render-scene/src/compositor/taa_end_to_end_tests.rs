@@ -331,7 +331,7 @@ impl<'a> Rig<'a> {
                 Ok::<_, FrameError>(())
             })
             .unwrap();
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
         let bytes = self
             .readback
             .read(device, self.context.submission(), &self.output)
@@ -384,7 +384,7 @@ pub(super) fn supersampled(context: &GpuContext, eye_x: i64) -> Image {
         },
         frame(eye_x, big).view_projection,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let bytes = Readback::new(device, FrameConfig::new([big, big], HDR, 1), 1 << 24)
         .unwrap()
         .read(device, context.submission(), &color)

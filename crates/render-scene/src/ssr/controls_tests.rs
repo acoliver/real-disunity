@@ -211,7 +211,7 @@ fn gpu_luminance_ceiling_matches_reference_floor_and_preserves_confidence() {
         &pipeline,
         &[],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let expected: Vec<_> = [
         [0.0, 0.0, 0.0, 0.125],
         [0.152_587_89, 0.152_587_89, 0.152_587_89, 0.25],
@@ -254,7 +254,7 @@ fn gpu_depth_scaled_thickness_matches_linear_depth_at_two_depths() {
         &pipeline,
         &[],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     // `base + depth * slope` is one multiply and one add, 0.25 + 8 * 0.03125 and 0.25 + 32 * 0.03125,
     // each exact in f32; the bound is still the shared half store bound with range equal to the
     // result, because contraction and the half conversion are implementation-defined.

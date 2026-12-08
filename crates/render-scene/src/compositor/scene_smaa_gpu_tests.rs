@@ -86,6 +86,8 @@ impl<'a> Rig<'a> {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         self.readback
             .read(device, self.context.submission(), &self.output)
@@ -107,7 +109,7 @@ fn scene_smaa_ultra_schedules_three_timed_stages() {
     );
     assert_eq!(rig.renderer.projection_jitter(), None);
     rig.renderer
-        .configure_timing(context.device(), context.queue(), TimingMode::Required)
+        .configure_timing(context.device(), context.submission(), TimingMode::Required)
         .unwrap();
     rig.render(0, true);
     let timings =

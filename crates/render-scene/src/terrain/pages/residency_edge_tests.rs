@@ -3,7 +3,7 @@ use super::{
     residency_tests::{context, settings},
     selection::PageKey,
 };
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::TerrainPageSettings;
 
 #[test]
@@ -11,7 +11,7 @@ fn terrain_pages_edits_cover_neighbour_gutters_and_preserve_remote_pages() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.upload_bytes_per_frame *= 4;
     let settings = TerrainPageSettings::new(parts).unwrap();
@@ -40,13 +40,13 @@ fn terrain_pages_edits_cover_neighbour_gutters_and_preserve_remote_pages() {
     assert!(cache.is_current(old[2]));
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();
     let frame = authority.begin(device).unwrap();
     cache.reserve(&frame, left).unwrap().stage(&frame).unwrap();
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(!cache.is_current(old[0]));
     assert!(cache.lookup(left, 0).is_some());
     let before_replace = cache.lookup(left, 0).unwrap();

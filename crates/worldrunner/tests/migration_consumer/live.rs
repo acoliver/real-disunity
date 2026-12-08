@@ -33,7 +33,7 @@ fn two_resident_updates_and_caller_stage_obey_capture_policy() {
     .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     let frame = FrameUniform::unlit(&view);
-    scene.set_frame(context.queue(), frame);
+    scene.set_frame(context.submission(), frame);
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
     let stage_calls = Cell::new(0);
     let marker = stage::marker_pipeline(context.device(), OffscreenTarget::COLOR_FORMAT);
@@ -149,7 +149,7 @@ fn canonical_generation_output_drives_visible_consumer_state() {
     .unwrap();
     let mut scene = SceneGpu::empty(context.device(), context.submission(), &pipelines).unwrap();
     let frame = FrameUniform::unlit(&view);
-    scene.set_frame(context.queue(), frame);
+    scene.set_frame(context.submission(), frame);
     scene
         .set_dynamic_textures(
             context.device(),

@@ -113,7 +113,7 @@ fn capture_with_stages(
     let support = renderer
         .configure_timing(
             context.device(),
-            context.queue(),
+            context.submission(),
             worldrunner_render_post::TimingMode::Optional,
         )
         .unwrap();
@@ -159,7 +159,10 @@ fn capture_with_stages(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    let image = output.read_encoded(context, submission).unwrap().pixels;
+    let image = output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
+        .pixels;
     let expected = usize::from(support == worldrunner_render_post::TimingSupport::Supported);
     let passes =
         worldrunner_render_scene::test_support::take_timings(context.device(), expected, || {

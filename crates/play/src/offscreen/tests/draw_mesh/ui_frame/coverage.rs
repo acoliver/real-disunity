@@ -168,7 +168,7 @@ fn compose(
     )
     .unwrap();
     let mut scene = SceneGpu::empty(device, authority, &pipelines).unwrap();
-    scene.set_frame(context.queue(), FrameUniform::unlit(&view));
+    scene.set_frame(context.submission(), FrameUniform::unlit(&view));
     scene
         .set_ui_overlay(device, authority, overlay, &[])
         .unwrap();

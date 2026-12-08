@@ -70,7 +70,7 @@ fn pages_per_frame(overlap: bool) -> Vec<usize> {
         if overlap {
             device.poll(wgpu::PollType::Poll).unwrap();
         }
-        frame.finish().submit().unwrap();
+        frame.finish().submit().unwrap().index().unwrap();
         counts.push(admitted);
     }
     counts
@@ -109,7 +109,7 @@ fn an_abandoned_frame_leaves_the_next_frame_the_whole_allowance() {
     assert_eq!(cache.frames_in_flight(), 0);
     let frame = authority.begin(&device).unwrap();
     assert_eq!(admit(&cache, &frame, &keys(2)), 2);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert_eq!(cache.frames_in_flight(), 1);
 }
 
@@ -120,9 +120,16 @@ fn work_that_prepares_no_pages_does_not_take_a_frames_share() {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let authority = SubmissionAuthority::new(queue);
     let cache = two_page_cache(&device, &authority);
-    authority.begin(&device).unwrap().finish().submit().unwrap();
+    authority
+        .begin(&device)
+        .unwrap()
+        .finish()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
     assert_eq!(cache.frames_in_flight(), 0);
     let frame = authority.begin(&device).unwrap();
     assert_eq!(admit(&cache, &frame, &keys(2)), 2);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 }

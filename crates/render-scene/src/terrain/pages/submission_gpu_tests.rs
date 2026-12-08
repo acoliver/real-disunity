@@ -1,6 +1,6 @@
 use super::residency_tests::{context, settings};
 use super::{composition::*, mip_gpu::PageWriter, residency::*, selection::PageKey};
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 
 #[test]
 fn terrain_pages_failed_submission_and_pending_edits_publish_nothing() {
@@ -11,7 +11,7 @@ fn terrain_pages_failed_submission_and_pending_edits_publish_nothing() {
         )
         .unwrap();
         let device = context.device();
-        let authority = SubmissionAuthority::new(context.queue().clone());
+        let authority = context.submission().clone();
         let settings = settings();
         let cache =
             ResidentPages::new(device, &authority, settings, 2, AllocationBudget(100_000)).unwrap();
@@ -37,7 +37,7 @@ fn terrain_pages_failed_submission_and_pending_edits_publish_nothing() {
             assert!(frame.finish().submit().is_err());
         } else {
             cache.invalidate([0.0, 0.0], [1.0, 1.0]);
-            frame.finish().submit().unwrap();
+            frame.finish().submit().unwrap().index().unwrap();
         }
         assert!(cache.lookup(PageKey::ROOT, 0).is_none());
     }
@@ -48,7 +48,7 @@ fn terrain_pages_invalidated_reservation_is_rejected_before_encoding() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let settings = settings();
     let cache =
         ResidentPages::new(device, &authority, settings, 2, AllocationBudget(100_000)).unwrap();
@@ -73,6 +73,6 @@ fn terrain_pages_invalidated_reservation_is_rejected_before_encoding() {
             PageCacheError::Address
         ))
     ));
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(cache.lookup(PageKey::ROOT, 0).is_none());
 }

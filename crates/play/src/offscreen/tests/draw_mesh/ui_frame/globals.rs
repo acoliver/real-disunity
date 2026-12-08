@@ -730,7 +730,7 @@ fn authored_atlas(
     FrameRenderer::new(device)
         .encode_frozen(device, &mut encoder, &plan, &mut [])
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(read.format(), wgpu::TextureFormat::Rgba8UnormSrgb);
     let [width, _] = read.size();
     let texels = read

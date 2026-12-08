@@ -22,7 +22,7 @@ fn draw(
         pipeline,
         groups,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 fn ownership_source() -> String {
     let source = gpu::trace_source(4, true);
@@ -86,7 +86,7 @@ fn gpu_forward_ownership_rejects_inside_interval_foreground_and_partial_water_in
                 .collect::<Vec<_>>(),
         );
         prepare.finish();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         draw(&context, &ssr.material, &pipeline, &[&group]);
         let bytes = read(&context, &ssr.material);
         for (pixel, expected) in [0, half(1.0), 0].into_iter().enumerate() {

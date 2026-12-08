@@ -98,7 +98,12 @@ impl Rig {
         let authority = self.gpu.authority.clone();
         let encoder = authority.begin(&self.gpu.device).unwrap();
         let admitted = operations.admit(&encoder)?;
-        admitted.prepare_authored(encoder)?.submit().unwrap();
+        admitted
+            .prepare_authored(encoder)?
+            .submit()
+            .unwrap()
+            .index()
+            .unwrap();
         Ok(pending
             .into_iter()
             .map(|image| image.bytes(&self.gpu.device))

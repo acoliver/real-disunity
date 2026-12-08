@@ -101,7 +101,7 @@ impl ChannelPlan {
                 .collect();
             crate::upload::upload_palette_array(
                 &decals.device,
-                &decals.queue,
+                &decals.authority,
                 "decal shape array",
                 &layers,
             )

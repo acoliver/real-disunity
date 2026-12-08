@@ -9,20 +9,20 @@ use crate::texture::{TextureUpload, UploadError};
 #[derive(Debug)]
 pub struct CanonicalTextureStore {
     device: wgpu::Device,
-    queue: wgpu::Queue,
+    authority: crate::submission::SubmissionAuthority,
     textures: HashMap<String, wgpu::Texture>,
 }
 
 impl CanonicalTextureStore {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn new(device: &wgpu::Device, authority: &crate::submission::SubmissionAuthority) -> Self {
         Self {
             device: device.clone(),
-            queue: queue.clone(),
+            authority: authority.clone(),
             textures: HashMap::new(),
         }
     }
 
-    /// Calls the upload provider only on a miss, using this context's device and queue.
+    /// Calls the upload provider only on a miss, using this context's device and authority.
     /// Returned wgpu handles are cheap clones retaining the same GPU resource.
     pub fn get_or_upload<'a>(
         &mut self,
@@ -34,7 +34,7 @@ impl CanonicalTextureStore {
         if let Some(texture) = self.textures.get(content_id) {
             return Ok(texture.clone());
         }
-        let texture = prepare()?.upload(&self.device, &self.queue, label, usage)?;
+        let texture = prepare()?.upload(&self.device, &self.authority, label, usage)?;
         self.textures.insert(content_id.to_owned(), texture.clone());
         Ok(texture)
     }

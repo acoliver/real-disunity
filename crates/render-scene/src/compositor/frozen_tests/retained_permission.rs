@@ -72,7 +72,7 @@ fn initialize(context: &GpuContext, texture: &wgpu::Texture) {
             Ok::<_, FrameError>(())
         })
         .unwrap();
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
 }
 
 fn attempt(
@@ -120,7 +120,7 @@ fn attempt(
         )
     }) {
         Ok(transaction) => {
-            transaction.submit().unwrap();
+            transaction.submit().unwrap().index().unwrap();
             Ok(())
         }
         Err(PrepareError::Preparation(error)) => Err(error),

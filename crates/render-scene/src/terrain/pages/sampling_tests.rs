@@ -16,7 +16,7 @@ fn terrain_pages_gpu_sampling_uses_nearest_resident_ancestor_and_filter_safe_lod
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [4, 4];
     parts.border = 2;
@@ -49,7 +49,7 @@ fn terrain_pages_gpu_sampling_uses_nearest_resident_ancestor_and_filter_safe_lod
         let submission = frame.finish().submit().unwrap();
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();

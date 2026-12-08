@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn assert_production_recovery(renderer: &mut Renderer) {
     let device = renderer.context.device().clone();
+    renderer.context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -99,7 +100,7 @@ fn assert_suboptimal_presentation(renderer: &mut Renderer, device: &wgpu::Device
         };
         // Discarding usable images can exhaust the Vulkan swapchain instead of releasing them.
         renderer.window.as_ref().unwrap().pre_present_notify();
-        renderer.context.queue().present(frame);
+        super::present_empty(renderer.context.submission(), device, frame);
         present(renderer);
     }
 }

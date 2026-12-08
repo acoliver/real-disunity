@@ -2,7 +2,7 @@ use super::{
     residency_tests::{context, settings},
     selection::PageKey,
 };
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 
 #[test]
 fn terrain_pages_camera_selection_changes_lod_and_capture_requires_exact_pages() {
@@ -27,7 +27,7 @@ fn terrain_pages_camera_selection_changes_lod_and_capture_requires_exact_pages()
     assert!(near.leaves().len() > far.leaves().len());
     assert_eq!(far.leaves(), &[PageKey::ROOT]);
     let context = context();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let cache = super::residency::ResidentPages::new(
         context.device(),
         &authority,
@@ -44,7 +44,7 @@ fn terrain_pages_camera_selection_changes_lod_and_capture_requires_exact_pages()
         .stage(&frame)
         .unwrap();
     assert!(!cache.ready(&far));
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(cache.ready(&far));
     assert!(!cache.ready(&near));
     cache.invalidate([0.0, 0.0], [1.0, 1.0]);
@@ -55,7 +55,7 @@ fn terrain_pages_camera_selection_changes_lod_and_capture_requires_exact_pages()
 fn terrain_pages_automatic_eviction_protects_root_and_selected_pages() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let cache = super::residency::ResidentPages::new(
         context.device(),
         &authority,
@@ -72,7 +72,7 @@ fn terrain_pages_automatic_eviction_protects_root_and_selected_pages() {
         context
             .device()
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();

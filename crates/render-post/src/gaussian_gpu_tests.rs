@@ -149,8 +149,12 @@ fn gpu_gaussian_cancelled_encoder_publishes_no_pixels_or_timings() {
     let (device, queue) =
         crate::gpu_tests::gpu_with_optional_features(wgpu::Features::TIMESTAMP_QUERY);
     let c = chain(&device, &settings(4, 6), [37, 23]);
-    c.configure_timing(&device, &queue, crate::TimingMode::Optional)
-        .unwrap();
+    c.configure_timing(
+        &device,
+        &crate::test_authority(&queue),
+        crate::TimingMode::Optional,
+    )
+    .unwrap();
     let out = step(
         &device,
         &queue,

@@ -317,7 +317,7 @@ impl OffscreenTarget {
                 Ok::<_, OffscreenError>(())
             })
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-        let submission = prepared.submit()?;
+        let submission = prepared.submit()?.index()?;
         self.read_encoded(context, submission)
     }
 
@@ -489,7 +489,7 @@ pub fn capture_scene(
         &pipelines,
         None,
     )?;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     target.render(context, &mut gpu, &pipelines)
 }
 

@@ -99,7 +99,7 @@ impl<'a> Rig<'a> {
     ) -> Self {
         let (device, authority) = (context.device(), context.submission());
         let gpu = upload_scene(device, authority, scene, pipelines).unwrap();
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let mut rig = Self {
             context,
             gpu,
@@ -112,7 +112,7 @@ impl<'a> Rig<'a> {
             for _ in 0..4 {
                 let mut transaction = authority.begin(device).unwrap();
                 rig.prepare(&mut transaction);
-                transaction.finish().submit().unwrap();
+                transaction.finish().submit().unwrap().index().unwrap();
                 if rig.gpu.terrain_pages_ready() {
                     break;
                 }
@@ -245,7 +245,7 @@ pub(super) fn render_depth(
         }
     }
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, staging)
+    read_results(device, index.index().unwrap(), staging)
 }
 
 /// The combined depth and stencil attachment of the paired depth modes.

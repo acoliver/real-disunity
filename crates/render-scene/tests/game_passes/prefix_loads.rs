@@ -330,7 +330,7 @@ fn screen_capture(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) -> [f32;
         .begin(rig.context.device())
         .unwrap();
     rig.renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     at(&rig.read_half(rig.renderer.targets().texture()), OUTSIDE)
 }
 
@@ -401,7 +401,7 @@ fn a_frame_drawn_whole_keeps_what_each_prefix_pass_wrote_to_one_target() {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_stacked(
         at(&rig.read_half(rig.renderer.targets().texture()), OUTSIDE),
         "frame drawn whole",

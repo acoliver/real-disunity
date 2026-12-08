@@ -30,7 +30,7 @@ fn varied_root(
     let submission = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -64,7 +64,7 @@ fn terrain_pages_gpu_single_level_filter_matches_two_level_mix() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let (cache, settings) = varied_root(device, &authority);
     assert!(
         settings.maximum_sampling_mip() >= 1,

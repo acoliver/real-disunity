@@ -11,7 +11,6 @@
 
 use std::sync::Arc;
 
-use wgpu::util::DeviceExt;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -122,8 +121,9 @@ fn texture(gpu: &Gpu, format: wgpu::TextureFormat) -> wgpu::Texture {
             .collect(),
         other => panic!("{other:?} is not built here"),
     };
-    gpu.device.create_texture_with_data(
-        gpu.authority.queue(),
+    worldrunner_render_gpu::test_support::create_texture_with_data(
+        &gpu.device,
+        &gpu.authority,
         &wgpu::TextureDescriptor {
             label: Some("ambient"),
             size: wgpu::Extent3d {

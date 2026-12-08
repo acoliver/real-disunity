@@ -170,7 +170,7 @@ fn the_depth_prefix_route_lends_the_meshes_in_a_frame_drawn_whole_and_in_a_captu
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 
     let captured = Shared::default();
     let (mut rig, mut shadowed_scene) = shadowed(probe(&captured));
@@ -202,7 +202,7 @@ fn a_depth_prefix_feature_reads_the_terrain_arrays() {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         seen.lock().unwrap().terrain,
         ["Ok(())"],

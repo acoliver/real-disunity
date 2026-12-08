@@ -195,8 +195,7 @@ impl Finish<'_> {
             primitive: Primitive::new(draw.topology, None),
         };
         request.check_color_outputs()?;
-        let key = request.key();
-        let checked = self.pipeline_draw(&request, key, draw, bindings)?;
+        let checked = self.pipeline_draw(&request, draw, bindings)?;
         let checked = match reference {
             Some(reference) => checked.with_stencil_reference(reference),
             None => checked,
@@ -211,24 +210,19 @@ impl Finish<'_> {
         })
     }
 
-    /// The draw of `request`, from the pipeline of `key` if an earlier draw made it.
+    /// Reuses a prototype for this request and its exact checked bind-group layouts.
     fn pipeline_draw(
         &mut self,
         request: &PipelineRequest<'_>,
-        key: blake3::Hash,
         draw: &CameraDraw,
         bindings: Vec<CheckedBindings>,
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = request.program;
+        let key = checked_pipeline_key("offscreen camera", request, &bindings);
         if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
-            match prototype.rebind(bindings.clone(), draw.geometry.clone()) {
-                Ok(rebound) => {
-                    self.runtime.counters.pipeline_hit();
-                    return Ok(rebound);
-                }
-                Err(ContractError::Pipeline) => {}
-                Err(error) => return Err(error.into()),
-            }
+            let rebound = prototype.rebind(bindings, draw.geometry.clone())?;
+            self.runtime.counters.pipeline_hit();
+            return Ok(rebound);
         }
         let modules = self.runtime.program_modules(program)?;
         let device = self.runtime.device().clone();
@@ -288,7 +282,7 @@ impl Finish<'_> {
             primitive: Primitive::TRIANGLE_LIST,
         };
         request.check_color_outputs()?;
-        let key = fullscreen_key(&request, bindings);
+        let key = checked_pipeline_key("offscreen fullscreen", &request, bindings);
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {
             self.runtime.counters.pipeline_hit();
             return Ok(pipeline.clone());
@@ -389,10 +383,14 @@ impl Finish<'_> {
     }
 }
 
-/// Extend the camera pipeline's request key with the actual layout of each checked group. The
-/// groups themselves are rebuilt with each pass, but compatible explicit layouts share a pipeline.
-fn fullscreen_key(request: &PipelineRequest<'_>, bindings: &[CheckedBindings]) -> blake3::Hash {
-    let mut key = Key::new("offscreen fullscreen");
+/// Include the ordered layout entries that checked draws require for rebinding. The groups
+/// themselves can be rebuilt with different resources and still share the same pipeline.
+fn checked_pipeline_key(
+    kind: &str,
+    request: &PipelineRequest<'_>,
+    bindings: &[CheckedBindings],
+) -> blake3::Hash {
+    let mut key = Key::new(kind);
     key.hash(request.key());
     key.value(&bindings.len());
     for binding in bindings {

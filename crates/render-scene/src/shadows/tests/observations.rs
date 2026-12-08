@@ -97,7 +97,7 @@ fn unshadowed(
             FrameUniform::new(&view(), source.effects()).unwrap(),
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     gpu.statistics().effects.ssao
 }
 
@@ -241,7 +241,7 @@ fn skipped_frame(context: &GpuContext, resident: &mut ShadowedScene, frame: &mut
             }],
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         resident.gpu.statistics().effects.ssao.prepass,
         PassExecution::Skipped

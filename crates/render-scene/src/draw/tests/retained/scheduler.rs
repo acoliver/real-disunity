@@ -42,7 +42,7 @@ pub(super) fn buffer_bytes(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u
     readback.encode(&mut encoder, buffer).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -106,7 +106,7 @@ fn stock_growth_survives_later_preparation_failure_without_encoder_commands() {
     assert_eq!(batch.pending_ranges(), [0..1, 2..10]);
     assert_eq!(gpu.frame.get(), None);
     // Submitting the failed encoder proves that even staged uploads were not appended.
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(buffer_bytes(&context, &sentinel, 4), [0; 4]);
     assert_eq!(
         buffer_bytes(&context, &old_buffer, old_buffer.size()),
@@ -153,7 +153,7 @@ fn published_slots_leave_the_dirty_set() {
                 frame_from(pose()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     };
     let handles: Vec<_> = gpu.instance_handles().collect();
     for handle in &handles {
@@ -218,7 +218,7 @@ fn invalid_plain_contract_does_not_publish_frame_or_consume_uploads() {
         Err(FrameError::AttachmentContract(entry)) if entry == PassEntry::new(PassSlot::Opaque)
     ));
     assert_eq!(gpu.frame.get(), None);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         buffer_bytes(&context, &gpu.frame_buffer, gpu.frame_buffer.size()),
         before
@@ -247,7 +247,7 @@ fn assert_retry(
             frame_from(pose()),
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let batch = gpu.instances.batches.values().next().unwrap();
     assert!(batch.pending_ranges().is_empty());
     assert_eq!(

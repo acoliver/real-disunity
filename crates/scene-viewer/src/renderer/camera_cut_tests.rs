@@ -73,11 +73,18 @@ fn submit(renderer: &mut Renderer, host: &mut RetainedHost) {
 
 fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, execution::ReadyFrame) {
     renderer.drain().unwrap();
-    let ready = renderer
+    let admitted = renderer
         .execution
         .acquire(&renderer.context, super::execution::SurfaceOutput::Drawable)
         .unwrap()
         .unwrap();
+    let execution::Output::Now(frame) = admitted.output else {
+        panic!("a windowless renderer admits frames with their output texture");
+    };
+    let ready = execution::ReadyFrame {
+        admission: admitted.admission,
+        frame,
+    };
     renderer.publish_retained(host).unwrap();
     let view = host.view().unwrap().unwrap();
     renderer
@@ -106,10 +113,7 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
     let prepared = renderer
         .encode_frame(&view, None, &output, None, ViewMisses::default())
         .unwrap();
-    renderer
-        .execution
-        .submit_prepared(ready, prepared, &renderer.context)
-        .unwrap();
+    renderer.execution.submit_prepared(ready, prepared).unwrap();
     renderer.submitted_camera_history(&mut host);
     renderer.streaming.captures.advance_frame();
     assert!(renderer.presentation.scheduler.has_temporal_history());

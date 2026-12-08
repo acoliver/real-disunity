@@ -42,7 +42,7 @@ fn scaled_retained_lod_agrees_in_forward_metadata_prepass_and_shadow() {
         },
     )
     .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_000));
+    gpu.set_frame(context.submission(), selection_frame(5_000));
     let default = target.render(&context, &mut gpu, &pipelines).unwrap();
     let generation = gpu.caster_generation();
     gpu.set_instance_object(
@@ -99,7 +99,7 @@ fn assert_world_distance_band(
     let handle = gpu.instance_handles().next().unwrap();
     let object = gpu.instance(handle).unwrap().0.with_fade(band);
     for distance in [1_000, 1_500, 2_000] {
-        gpu.set_frame(context.queue(), selection_frame(distance));
+        gpu.set_frame(context.submission(), selection_frame(distance));
         let mut reference = None;
         for replacement in [
             object,

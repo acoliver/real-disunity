@@ -117,7 +117,7 @@ pub(super) fn context() -> GpuContext {
 pub(super) fn upload(context: &GpuContext, size: [u32; 2], data: &[f32]) -> wgpu::Texture {
     let texture = passes::texture(context.device(), size, wgpu::TextureFormat::R32Float);
     let bytes: Vec<_> = data.iter().flat_map(|value| value.to_le_bytes()).collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -173,7 +173,7 @@ pub(super) fn draw(
         pipeline,
         &[group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 #[test]
 fn gpu_odd_extent_pyramid_includes_last_row_and_column() {
@@ -229,7 +229,7 @@ fn gpu_bilateral_blur_preserves_depth_edges() {
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     ssao.upload(&mut prepare, &frame);
     let _uploads = prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let depth = upload(&context, [6, 1], &[1.0, 1.0, 1.0, 3.0, 3.0, 3.0]);
     let ao = upload(&context, [6, 1], &[0.2, 0.2, 0.2, 1.0, 1.0, 1.0]);
     let output = passes::texture(context.device(), [6, 1], wgpu::TextureFormat::R32Float);
@@ -281,7 +281,7 @@ fn gpu_average_metadata_is_not_conservative_depth() {
     let words: [u16; 12] = [
         0, 0, 0x3c00, 0x4000, 0, 0, 0x3c00, 0x4600, 0, 0, 0x3c00, 0x4800,
     ];
-    context.queue().write_texture(
+    context.submission().write_texture(
         source.as_image_copy(),
         &words
             .into_iter()
@@ -390,7 +390,8 @@ fn gpu_lent_occlusion_is_the_computed_stage_with_one_view_for_every_frame() {
     assert_eq!(first.texture, computed.passes.filtered);
     assert!(first.stock_receivers);
 
-    let depth_only = SceneMetadata::depth_only(context.device(), context.queue(), [8, 8]).unwrap();
+    let depth_only =
+        SceneMetadata::depth_only(context.device(), context.submission(), [8, 8]).unwrap();
     let lent = depth_only.passes.lend_occlusion();
     assert!(
         !lent.stock_receivers,

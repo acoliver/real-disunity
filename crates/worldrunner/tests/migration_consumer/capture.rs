@@ -38,7 +38,7 @@ pub fn capture(
             target.encode_readback(encoder)
         })?;
     let submission = prepared.submit()?;
-    Ok(target.read_encoded(context, submission)?)
+    Ok(target.read_encoded(context, submission.index().unwrap())?)
 }
 
 pub fn pixel(image: &RgbaImage, x: u32, y: u32) -> [u8; 4] {

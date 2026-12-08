@@ -184,7 +184,7 @@ impl Chain {
                 Ok::<_, FrameError>(())
             })
             .unwrap();
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         read.iter().map(|buffer| self.words(buffer)).collect()
     }
 

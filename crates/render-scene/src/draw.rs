@@ -2,13 +2,13 @@
 use std::array;
 use std::cell::Cell;
 use std::cell::RefCell;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use wgpu::BindGroup;
 use wgpu::BindGroupLayout;
 use wgpu::Buffer;
 use wgpu::BufferUsages;
 use wgpu::Device;
-use wgpu::Queue;
 use wgpu::RenderPass;
 use wgpu::Sampler;
 use wgpu::Texture;
@@ -413,17 +413,15 @@ impl SceneGpu {
         previous: Option<&Self>,
     ) -> Result<Self, DrawError> {
         let scene = &prepared.scene;
-        let queue = authority.queue();
         prepared.validate_device(device, pipelines)?;
-        let contact_heights = contact::height_buffer(device, queue, &prepared.contact)?;
+        let contact_heights = contact::height_buffer(device, &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
-        let (placeholder, placeholder_view) = placeholder_with_view(device, queue);
+        let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
         let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
             worldrunner_render_plan::TextureAnisotropy::default(),
         ));
         let (material_uniforms, material_imports) = resources::upload_materials(
             device,
-            queue,
             scene,
             &resources::MaterialBindings {
                 views: &views,
@@ -437,7 +435,6 @@ impl SceneGpu {
         let palette = (!prepared.palette.is_empty()).then(|| {
             upload_buffer(
                 device,
-                queue,
                 "scene skin palette",
                 BufferUsages::STORAGE,
                 prepared.palette.bytes(),
@@ -457,7 +454,7 @@ impl SceneGpu {
             (prepared.terrain.as_ref(), previous),
         )?;
         let (decals, frame_slots) =
-            decals::Decals::allocate(device, queue, &prepared, pipelines.frame_layout())?;
+            decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
         let gpu = Self {
             pass_counters: pass_statistics::PassCounters::default(),
             effect_statistics: std::rc::Rc::default(),
@@ -515,7 +512,7 @@ impl SceneGpu {
     }
 
     /// Writes the per-frame uniform the next draw will read.
-    pub fn set_frame(&self, queue: &Queue, frame: FrameUniform) {
+    pub fn set_frame(&self, writer: &SubmissionAuthority, frame: FrameUniform) {
         let bytes = self.decals.prepare(&frame, &self.frame_buffer);
         self.decal_counts
             .set([decals::selected_count(&bytes), self.decals.count()]);
@@ -523,14 +520,14 @@ impl SceneGpu {
         *self.committed_frame_group.borrow_mut() = (self.decals.group(), self.decals.slot);
         *self.drawing_frame.borrow_mut() = None;
         self.local_lights
-            .write(queue, self.decals.slot, self.decals.light_buffer());
-        queue.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
-        queue.write_buffer(
+            .write(writer, self.decals.slot, self.decals.light_buffer());
+        writer.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
+        writer.write_buffer(
             self.decals.previous_buffer(),
             0,
             &frame.previous_frame_bytes(),
         );
-        queue.write_buffer(&self.decals.buffers[self.decals.slot], 0, &bytes);
+        writer.write_buffer(&self.decals.buffers[self.decals.slot], 0, &bytes);
     }
 
     pub(crate) fn draw_prepass(

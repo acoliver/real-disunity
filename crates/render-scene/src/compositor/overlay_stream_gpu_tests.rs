@@ -131,7 +131,7 @@ impl Fixture {
 
     fn pixels(&self, scene: &SceneGpu) -> Vec<u8> {
         let (mut target, frame) = self.prepare(&self.renderer(scene));
-        frame.submit().unwrap();
+        frame.submit().unwrap().index().unwrap();
         self.read(&mut target)
     }
 
@@ -313,7 +313,7 @@ fn queued_capture_keeps_old_picture_and_shared_scene_uses_one_spare() {
         fixture.install(&mut scene, &payload(&b)),
         Err(DynamicError::StreamImagesBusy)
     ));
-    pending.submit().unwrap();
+    pending.submit().unwrap().index().unwrap();
     fixture.install(&mut scene, &payload(&b)).unwrap();
     let point = [5, 4];
     close(

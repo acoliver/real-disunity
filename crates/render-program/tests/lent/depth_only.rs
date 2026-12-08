@@ -181,7 +181,7 @@ fn render(
         });
         record(&mut pass);
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 }
 
 /// The depths of one pass of `draws`, row by row.
@@ -239,7 +239,7 @@ fn read_depth(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<f64> {
         },
         texture.size(),
     );
-    let index = frame.finish().submit().unwrap();
+    let index = frame.finish().submit().unwrap().index().unwrap();
     staging
         .slice(..)
         .map_async(wgpu::MapMode::Read, |result| result.unwrap());

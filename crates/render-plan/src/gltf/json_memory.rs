@@ -2,8 +2,6 @@ use gltf::json;
 
 use super::{GltfError, limits};
 
-type Precision = super::material_factors::StockPrecision<Option<f64>>;
-
 // Two scanner items pay for each array slot or object member. An array's Vec
 // starts with four slots and otherwise grows by doubling. Even a singleton's
 // four 80-byte slots fit. IndexMap stores a hash, 24-byte key and up to 80-byte
@@ -76,7 +74,7 @@ record_sizes!(
     Cameras: 288 => json::Camera,
     Channels: 16 => json::animation::Channel,
     Images: 152 => json::Image,
-    Materials: 1472 => (json::Material, Precision),
+    Materials: 1472 => (json::Material, super::material_factors::StockPrecision<Option<f64>>),
     Meshes: 144 => json::Mesh,
     Nodes: 288 => json::Node,
     Primitives: 144 => json::mesh::Primitive,

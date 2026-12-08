@@ -511,6 +511,8 @@ fn authored_draw_reads_a_buffer_before_dispatch_writes_the_same_buffer() {
         .prepare_authored(encoder)
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_cells(&image.bytes(&rig.gpu.device), [Some(FIRST); 3]);
     let mut expected = vec![[0., 1., 0., 1.]];
@@ -520,10 +522,7 @@ fn authored_draw_reads_a_buffer_before_dispatch_writes_the_same_buffer() {
         .flatten()
         .flat_map(f32::to_le_bytes)
         .collect::<Vec<_>>();
-    assert_eq!(
-        output.resolve(submission.index().unwrap()).unwrap(),
-        expected
-    );
+    assert_eq!(output.resolve(submission).unwrap(), expected);
 }
 
 #[test]

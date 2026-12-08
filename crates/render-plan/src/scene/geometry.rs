@@ -62,6 +62,20 @@ pub struct SceneVertex {
     pub texcoord_micro: [i64; 2],
 }
 
+impl SceneVertex {
+    /// Tests the quantized frame before any fitting or non-uniform scale is applied.
+    #[must_use]
+    pub fn tangent_frame_is_valid(normal: [i64; 3], [x, y, z, w]: [i64; 4]) -> bool {
+        const MIN_FRAME_SINE: f32 = 1e-6;
+        let unit = |v| (glam::I64Vec3::from_array(v).as_dvec3() / 1_000_000.0).as_vec3();
+        matches!(w, -1_000_000 | 1_000_000)
+            && unit(normal)
+                .try_normalize()
+                .zip(unit([x, y, z]).try_normalize())
+                .is_some_and(|(n, t)| n.cross(t).length_squared() > MIN_FRAME_SINE * MIN_FRAME_SINE)
+    }
+}
+
 /// Closed authored billboard policy of one mesh LOD.
 ///
 /// The renderer semantics of each variant are fixed here so authored LOD
@@ -373,6 +387,11 @@ impl SceneMesh {
     #[must_use]
     pub fn lods(&self) -> &[SceneMeshLod] {
         &self.lods
+    }
+
+    #[cfg(feature = "gltf")]
+    pub(crate) fn vertices_mut(&mut self) -> impl Iterator<Item = &mut SceneVertex> {
+        self.lods.iter_mut().flat_map(|lod| &mut lod.vertices)
     }
 
     /// Validates chain presence, contiguity, and every level.

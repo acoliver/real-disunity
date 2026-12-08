@@ -44,7 +44,9 @@ public sealed partial class Texture2D
     public Color GetPixel(int x, int y, int mipLevel)
     {
         RequirePixels(nameof(GetPixel));
-        return Fetch(x, y, CheckLevel(mipLevel, nameof(GetPixel)));
+        var level = CheckLevel(mipLevel, nameof(GetPixel));
+        ObserveMip(level);
+        return Fetch(x, y, level);
     }
 
     public Color GetPixelBilinear(float u, float v) => GetPixelBilinear(u, v, 0);
@@ -54,6 +56,7 @@ public sealed partial class Texture2D
     {
         RequirePixels(nameof(GetPixelBilinear));
         var level = CheckLevel(mipLevel, nameof(GetPixelBilinear));
+        ObserveMip(level);
         var fx = u * LevelWidth(level) - 0.5f;
         var fy = v * LevelHeight(level) - 0.5f;
         var (x0, y0) = ((int)MathF.Floor(fx), (int)MathF.Floor(fy));
@@ -90,6 +93,7 @@ public sealed partial class Texture2D
     {
         using var timing = UpdateTiming.Measure("texture_get_pixels");
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(GetPixels));
+        ObserveMip(level);
         var colors = new Color[count];
         ReadColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors);
         return colors;
@@ -140,24 +144,10 @@ public sealed partial class Texture2D
     {
         using var timing = UpdateTiming.Measure("texture_apply");
         RequireReadable(nameof(Apply));
-        if (updateMipmaps && TexelFormats.HasCodec(_format)) RegenerateMips("texture_apply_mips");
+        if (updateMipmaps && TexelFormats.HasCodec(_format)) RequestMips("texture_apply_mips");
         if (StoredIdentity != 0 && (_pixelsDirty || _viewed)) StoreForRenderer();
         if (makeNoLongerReadable) _readable = false;
         IncrementUpdateCount();
-    }
-
-    private void RegenerateMips(string bucket)
-    {
-        if (_mipCount <= 1 || !(_mipsDirty || _viewed)) return;
-        using var timing = UpdateTiming.Measure(bucket);
-        for (var level = 1; level < _mipCount; level++)
-        {
-            UpdateTiming.Count("texture_mip_regenerations", 1);
-            TexelFormats.Downsample(_format, LevelBytes(level - 1), LevelWidth(level - 1), LevelHeight(level - 1),
-                LevelBytes(level), LevelWidth(level), LevelHeight(level));
-        }
-        _pixelsDirty = true;
-        _mipsDirty = false;
     }
 
     /// <summary>Texture2D.Compress, PackTextures, GenerateAtlas, CopyPixels and the external

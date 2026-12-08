@@ -111,7 +111,7 @@ impl Fixture {
             )
             .unwrap();
         if submit {
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
         }
     }
 
@@ -264,8 +264,7 @@ fn instance_buffers_count_in_the_authority_census_until_the_scene_drops() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     // A private authority, so other scenes on the shared device do not touch its tally.
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
     let pipelines = ScenePipelines::new(
         context.device(),
@@ -302,8 +301,7 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     // A private authority, so other scenes on the shared device do not touch its tally.
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let source = super::super::decals::source(false, true);
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();

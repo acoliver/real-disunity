@@ -246,7 +246,12 @@ pub(super) fn compute(context: &GpuContext, source: &str) -> Vec<f32> {
         pass.dispatch_workgroups(5, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 160);
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     readback
         .slice(..)

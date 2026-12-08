@@ -144,7 +144,7 @@ impl EngineConstants {
         let mut state = self.state.borrow_mut();
         let slot = &mut state.placeholders[which.slot()];
         let texture = slot.get_or_insert_with(|| {
-            let texture = which.create(&self.device, self.authority.queue());
+            let texture = which.create(&self.device, &self.authority);
             self.authority
                 .census()
                 .track_texture(ResourceClass::Texture, texture)

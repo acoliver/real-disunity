@@ -24,7 +24,7 @@ fn terrain_albedo_capture_matches_two_layer_cpu_blend() {
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let frame = FrameUniform::new(&view, source.effects()).unwrap();
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let capture = TermCapture::new(context.device(), [32, 32], CaptureTerm::Albedo);
     let prepared = context
         .submission()
@@ -33,7 +33,7 @@ fn terrain_albedo_capture_matches_two_layer_cpu_blend() {
             Ok::<_, worldrunner_render_post::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let mut read = worldrunner_render_post::Readback::new(
         context.device(),
         worldrunner_render_post::FrameConfig::new([32, 32], TextureFormat::Rgba16Float, 1),

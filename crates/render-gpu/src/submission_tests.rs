@@ -132,7 +132,7 @@ fn failure_cancel_busy_and_next_frame_publication() {
     drop(next);
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -170,6 +170,7 @@ fn production_submission_sites_are_confined_to_authority() {
                 if name.contains("test")
                     || name.contains("regression")
                     || name == "submission.rs"
+                    || name == "lane.rs"
                     || name == "concurrency.rs"
                     || matches!(
                         name,
@@ -287,6 +288,8 @@ fn configuration_reservation_excludes_every_clone_until_release() {
         .prepare(&device, |_, _| Ok::<_, ()>(()))
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(authority.try_configuration().is_ok());
@@ -295,17 +298,17 @@ fn configuration_reservation_excludes_every_clone_until_release() {
 #[test]
 fn prepared_flights_register_completion_on_their_own_queue() {
     let (device, queue) = crate::test_support::fresh_device();
-    let authority = SubmissionAuthority::new(queue);
     let (unpolled_device, other_queue) = crate::test_support::fresh_device();
     assert_ne!(device, unpolled_device);
-    assert_ne!(authority.queue(), &other_queue);
+    assert_ne!(queue, other_queue);
+    let authority = SubmissionAuthority::new(queue);
     let flights = crate::flight::FrameAdmission::new(2).unwrap();
     let first = flights.try_acquire().unwrap();
     let frame = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
-    let a = flights.submit_prepared(first, frame).unwrap();
+    let a = flights.submit_prepared(first, frame, None).unwrap();
     let second = flights.try_acquire().unwrap();
     let frame = authority.prepare(&device, |_, _| Ok::<_, ()>(())).unwrap();
-    let b = flights.submit_prepared(second, frame).unwrap();
+    let b = flights.submit_prepared(second, frame, None).unwrap();
     a.wait(&device).unwrap();
     b.wait(&device).unwrap();
     device.poll(wgpu::PollType::Poll).unwrap();
@@ -372,7 +375,7 @@ fn a_detached_owner_stays_held_by_its_frame_until_the_gpu_has_completed_it() {
         0,
         "the frame holds the owner"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(authority.submitted_serial(), 1);
     device
         .poll(wgpu::PollType::Wait {
@@ -441,7 +444,7 @@ fn retiring_settled_waits_for_bookkeeping_a_held_poller_has_not_run() {
     let mut owner = FrameOwner::new(DropProbe(dropped.clone()), &authority);
     let recording = authority.begin(&device).unwrap();
     Publications::retain_lease(&recording, &owner.lease()).unwrap();
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     let held = crate::test_support::HeldPoller::start(&device);
     assert!(
         matches!(owner.retire(), Err(LeaseError::Busy)),
@@ -457,4 +460,159 @@ fn retiring_settled_waits_for_bookkeeping_a_held_poller_has_not_run() {
     assert_eq!(dropped.load(Ordering::SeqCst), 1);
     releaser.join().unwrap();
     held.join();
+}
+
+fn copy_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("lane order"),
+        size: 4,
+        usage,
+        mapped_at_creation: false,
+    })
+}
+
+fn copy_frame(
+    authority: &SubmissionAuthority,
+    device: &wgpu::Device,
+    source: &wgpu::Buffer,
+    destination: &wgpu::Buffer,
+) -> Submitted {
+    authority
+        .prepare(device, |encoder, _| {
+            encoder.copy_buffer_to_buffer(source, 0, destination, 0, 4);
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .submit()
+        .unwrap()
+}
+
+fn read_mapped(device: &wgpu::Device, buffer: &wgpu::Buffer, submitted: &Submitted) -> Vec<u8> {
+    let index = submitted.index().unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            send.send(result).unwrap();
+        });
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: None,
+        })
+        .unwrap();
+    receive.recv().unwrap().unwrap();
+    let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+    buffer.unmap();
+    bytes
+}
+
+/// A write made while recording the next frame must not reach the GPU ahead of the frame that
+/// was pushed before it, even when the lane has not submitted that frame yet.
+#[test]
+fn a_write_after_a_queued_frame_lands_after_that_frame() {
+    let (device, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let source = copy_buffer(
+        &device,
+        wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+    );
+    let readback = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ;
+    let (old, new) = (
+        copy_buffer(&device, readback),
+        copy_buffer(&device, readback),
+    );
+    authority.write_buffer(&source, 0, &[1, 2, 3, 4]);
+    let release = authority.hold_lane();
+    let first = copy_frame(&authority, &device, &source, &old);
+    assert!(!first.is_submitted());
+    authority.write_buffer(&source, 0, &[5, 6, 7, 8]);
+    let second = copy_frame(&authority, &device, &source, &new);
+    assert!(!first.is_submitted());
+    release.send(()).unwrap();
+    assert_eq!(read_mapped(&device, &new, &second), [5, 6, 7, 8]);
+    assert_eq!(read_mapped(&device, &old, &first), [1, 2, 3, 4]);
+}
+
+#[test]
+fn begin_is_admitted_while_the_previous_frame_waits_on_the_lane() {
+    let (device, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let release = authority.hold_lane();
+    let queued = authority
+        .prepare(&device, |_, _| Ok::<_, ()>(()))
+        .unwrap()
+        .submit()
+        .unwrap();
+    assert!(!queued.is_submitted());
+    let recording = authority.begin(&device).unwrap();
+    assert!(matches!(authority.begin(&device), Err(SubmitError::Busy)));
+    recording.finish().cancel();
+    release.send(()).unwrap();
+    queued.index().unwrap();
+}
+
+#[test]
+fn queued_jobs_hold_serials_flight_and_configuration() {
+    let (device, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let release = authority.hold_lane();
+    let frame = |authority: &SubmissionAuthority| {
+        authority
+            .prepare(&device, |_, _| Ok::<_, ()>(()))
+            .unwrap()
+            .submit()
+            .unwrap()
+    };
+    let first = frame(&authority);
+    let second = frame(&authority);
+    assert_eq!(second.serial(), first.serial() + 1);
+    assert_eq!(authority.submitted_serial(), second.serial());
+    assert!(!first.is_submitted() && !second.is_submitted());
+    assert!(!authority.is_idle());
+    assert!(matches!(
+        authority.try_configuration(),
+        Err(SubmitError::Busy)
+    ));
+    release.send(()).unwrap();
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(second.index().unwrap()),
+            timeout: None,
+        })
+        .unwrap();
+    authority
+        .await_completion_record(
+            &device,
+            second.serial(),
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+    assert!(authority.is_idle());
+    assert!(authority.try_configuration().is_ok());
+}
+
+#[test]
+fn dropping_the_last_authority_runs_every_pushed_job() {
+    let (device, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let source = copy_buffer(
+        &device,
+        wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+    );
+    let readback = copy_buffer(
+        &device,
+        wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+    );
+    let release = authority.hold_lane();
+    authority.write_buffer(&source, 0, &[9, 8, 7, 6]);
+    let copied = copy_frame(&authority, &device, &source, &readback);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        release.send(()).unwrap();
+    });
+    drop(authority);
+    releaser.join().unwrap();
+    assert!(copied.is_submitted());
+    assert_eq!(read_mapped(&device, &readback, &copied), [9, 8, 7, 6]);
 }

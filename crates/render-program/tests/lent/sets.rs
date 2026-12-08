@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use wgpu::ShaderStages;
-use wgpu::util::DeviceExt;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
@@ -254,8 +253,9 @@ fn texture_of(
     format: wgpu::TextureFormat,
     texels: &[u8],
 ) -> wgpu::Texture {
-    gpu.device.create_texture_with_data(
-        gpu.authority.queue(),
+    worldrunner_render_gpu::test_support::create_texture_with_data(
+        &gpu.device,
+        &gpu.authority,
         &wgpu::TextureDescriptor {
             label: Some("sets"),
             size: wgpu::Extent3d {
@@ -412,7 +412,7 @@ fn a_depth_texture_loads_the_depth_a_pass_cleared_it_to() {
         }),
         ..wgpu::RenderPassDescriptor::default()
     }));
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 
     let program = arrays_program(
         &runtime,

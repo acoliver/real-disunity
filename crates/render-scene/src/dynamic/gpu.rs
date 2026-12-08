@@ -1,6 +1,7 @@
 mod stream_images;
 use stream_images::StreamPlaneSet;
 pub(crate) use stream_images::StreamResidency;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 mod textures;
 pub(crate) use textures::OverlayImages;
 use textures::OverlayTextureCache;
@@ -30,7 +31,7 @@ use std::{cell::OnceCell, sync::Arc};
 use worldrunner_world_simulation::ui::presentation::UiDrawKind;
 
 use wgpu::{
-    BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, Queue, RenderPass, Sampler, Texture,
+    BindGroup, BindGroupLayout, Buffer, BufferUsages, Device, RenderPass, Sampler, Texture,
     TextureView,
 };
 use worldrunner_render_plan::SceneTexture;
@@ -198,7 +199,7 @@ impl DynamicGpu {
     pub(crate) fn set_textures(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        writer: &SubmissionAuthority,
         textures: &[SceneTexture],
     ) -> Result<(), DynamicError> {
         let prepared = textures
@@ -208,7 +209,7 @@ impl DynamicGpu {
             .collect::<Result<Vec<_>, DynamicError>>()?;
         let uploaded = prepared
             .iter()
-            .map(|texture| upload_texture(device, queue, texture))
+            .map(|texture| upload_texture(device, writer, texture))
             .collect::<Result<Vec<_>, _>>()?;
         self.samplers = textures
             .iter()
@@ -231,7 +232,7 @@ impl DynamicGpu {
     pub(crate) fn set_quads(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        writer: &SubmissionAuthority,
         bindings: DynamicBindings<'_>,
         quads: &[DynamicQuad],
     ) -> Result<(), DynamicError> {
@@ -241,13 +242,13 @@ impl DynamicGpu {
             self.textures.len() + self.external.len(),
             self.stream_slots.len(),
         )?;
-        self.stage_quads(device, queue, bindings, &ordered)
+        self.stage_quads(device, writer, bindings, &ordered)
     }
 
     pub(crate) fn stage_quads(
         &mut self,
         device: &Device,
-        queue: &Queue,
+        writer: &SubmissionAuthority,
         bindings: DynamicBindings<'_>,
         ordered: &[&DynamicQuad],
     ) -> Result<(), DynamicError> {
@@ -261,9 +262,9 @@ impl DynamicGpu {
             self.overlay_uniforms.clone_from(&previous.overlay_uniforms);
         }
         if overlay.is_some() && self.overlay_uniforms.is_none() {
-            self.overlay_uniforms = Some(OverlayUniforms::new(device, queue, bindings.placeholder));
+            self.overlay_uniforms = Some(OverlayUniforms::new(device, bindings.placeholder));
         }
-        let indices = self.quad_indices(device, queue);
+        let indices = self.quad_indices(device);
         let bindings = QuadBindings {
             placeholder: bindings.placeholder,
             sampler: bindings.sampler,
@@ -278,7 +279,7 @@ impl DynamicGpu {
             .enumerate()
             .map(|(index, group)| {
                 let old = previous.and_then(|gpu| gpu.draws.get(index));
-                QuadDraw::stage(device, queue, &bindings, group, old)
+                QuadDraw::stage(device, writer, &bindings, group, old)
             })
             .collect();
         let (frames, prepared) = prepare_stage(device, stage, &draws)?;
@@ -369,7 +370,7 @@ impl DynamicGpu {
     }
 
     /// The index buffer of two triangles over a quad's four corners, made once and shared.
-    fn quad_indices(&mut self, device: &Device, queue: &Queue) -> Buffer {
+    fn quad_indices(&mut self, device: &Device) -> Buffer {
         self.indices
             .get_or_insert_with(|| {
                 let indices: Vec<_> = [0u32, 1, 2, 0, 2, 3]
@@ -378,7 +379,6 @@ impl DynamicGpu {
                     .collect();
                 upload_buffer(
                     device,
-                    queue,
                     "dynamic quad indices",
                     BufferUsages::INDEX,
                     &indices,

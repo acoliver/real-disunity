@@ -104,7 +104,7 @@ impl Rig {
                 unlit(pose_at(x)),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 
     fn staged(&self) -> usize {

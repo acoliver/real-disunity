@@ -520,5 +520,8 @@ fn authored_draw_reads_a_buffer_before_dispatch_writes_the_same_buffer() {
         .flatten()
         .flat_map(f32::to_le_bytes)
         .collect::<Vec<_>>();
-    assert_eq!(output.resolve(submission).unwrap(), expected);
+    assert_eq!(
+        output.resolve(submission.index().unwrap()).unwrap(),
+        expected
+    );
 }

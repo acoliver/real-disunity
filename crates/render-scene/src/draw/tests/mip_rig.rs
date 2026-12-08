@@ -88,7 +88,7 @@ pub(super) fn center(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = Readback::new(
         context.device(),
         FrameConfig::new([RENDER; 2], HDR, 1),

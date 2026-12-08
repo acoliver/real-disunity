@@ -346,7 +346,7 @@ mod tests {
                 &mut declaration,
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(targets.target(1), Some(first.clone()));
         depth.size = [48, 36];
         let resized = targets.provision(device, 1, 1, Some(&depth)).unwrap();

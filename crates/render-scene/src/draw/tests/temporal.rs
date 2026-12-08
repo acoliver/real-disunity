@@ -76,7 +76,12 @@ fn previous_frame_block(context: &GpuContext, gpu: &SceneGpu) -> Vec<u8> {
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.copy_buffer_to_buffer(gpu.decals.previous_buffer(), 0, &readback, 0, size);
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &readback)
 }
 
@@ -104,7 +109,7 @@ fn the_scene_frame_group_carries_the_previous_frame_the_temporal_view_published(
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let frame = frame_with_history();
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     assert_eq!(
         previous_frame_block(&context, &gpu),
         frame.previous_frame_bytes()
@@ -121,7 +126,7 @@ fn a_frame_without_history_hands_shaders_its_own_matrix_camera_and_clock() {
     let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     let mut frame = frame_from(pose());
     frame.animation_time_milliseconds = 777;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let block = previous_frame_block(&context, &gpu);
     assert_eq!(block, frame.previous_frame_bytes());
     assert_eq!(&block[76..80], &777_u32.to_le_bytes());

@@ -50,7 +50,7 @@ fn asymmetric_landmarks_render_with_both_lenses_conventions_and_resize() {
                 let resolved = resolve_view(size, convention, lens);
                 let view = gpu::SceneView::from_resolved(resolved, [0, -10_000, 0]);
                 let frame = FrameUniform::unlit(&view);
-                scene.set_frame(context.queue(), frame);
+                scene.set_frame(context.submission(), frame);
                 let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
                 let image = capture(
                     &context,

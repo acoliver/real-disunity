@@ -24,7 +24,7 @@ fn probe(context: &GpuContext, config: FrameConfig, policy: &SceneSsr, source: &
     values[36] = gpu::scalar(config.size[0]);
     values[37] = gpu::scalar(config.size[1]);
     values[38] = 2.0;
-    context.queue().write_buffer(
+    context.submission().write_buffer(
         &uniform,
         0,
         &values

@@ -466,7 +466,7 @@ fn inside_a_separate_prefix_the_prefix_feature_reads_the_lent_terrain_and_textur
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let whole = std::mem::take(&mut whole_seen.lock().unwrap().lent);
     let (captured_game, captured_seen) = inventory(true, false, false);
     let (mut rig, mut scene) = shadowed(captured_game);

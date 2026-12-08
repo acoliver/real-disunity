@@ -39,7 +39,7 @@ fn linear_capture(context: &GpuContext, scene: &RenderScene) -> LinearRgbaImage 
             FrameUniform::new(&view, scene.effects()).unwrap(),
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let texture = target.renderer.targets().scene().texture();
     let bytes = Readback::new(
         context.device(),

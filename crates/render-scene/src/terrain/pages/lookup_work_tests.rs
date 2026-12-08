@@ -13,7 +13,7 @@ fn populated_tree_gpu_lookup_reads_one_record_per_depth() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [1, 1];
     parts.maximum_selected_pages = 64;
@@ -89,6 +89,6 @@ fn populate(
             }
         }
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     leaves
 }

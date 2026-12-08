@@ -54,7 +54,8 @@ pub(super) fn encode(
         &mut encoder,
         frame,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

@@ -48,7 +48,7 @@ fn gather_unflushed(rig: &mut Rig, x: i64, cancel: bool) -> usize {
     if cancel {
         prepared.cancel();
     } else {
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
     }
     gpu.views[0].compaction.observed.staged.get() - staged
 }

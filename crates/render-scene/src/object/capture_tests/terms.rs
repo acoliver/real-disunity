@@ -71,7 +71,7 @@ fn read(
     record(&mut encoder, &capture, &rig.gpu);
     let staging = copy_results(device, &mut encoder, std::slice::from_ref(&capture.texture));
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, staging).remove(0)
+    read_results(device, index.index().unwrap(), staging).remove(0)
 }
 
 /// Captures every term in every replay context and returns how many captures ran.

@@ -291,7 +291,7 @@ fn term_replays_prepare_before_the_pass_build_nothing_in_steady_state_and_leave_
             screen: None,
         };
         capture.replay(&mut encoder, &rig.gpu, pipelines, groups);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     };
     let capture = TermCapture::new(
         device,

@@ -209,7 +209,7 @@ fn gpu_depth_fitted_shadow_retains_camera_invisible_caster() {
                 )
             })
             .unwrap();
-        frame.submit().unwrap();
+        frame.submit().unwrap().index().unwrap();
         pixels.push(target.read_rgba8(&context).unwrap());
         if visible {
             assert_eq!(renderer.view_stats().culled, 1);
@@ -319,6 +319,7 @@ fn adopted_stock_fit(
         first.unwrap()
     } else {
         assert!(first.is_none());
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {
@@ -391,7 +392,7 @@ fn assert_fitted_pixels(
         })
         .unwrap();
     let image = target
-        .read_encoded(context, prepared.submit().unwrap())
+        .read_encoded(context, prepared.submit().unwrap().index().unwrap())
         .unwrap();
     assert_eq!(actual.pixels, image.pixels);
 }

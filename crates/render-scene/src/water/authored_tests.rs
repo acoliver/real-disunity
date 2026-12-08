@@ -224,7 +224,7 @@ fn encode(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 fn map(bytes: Vec<u8>) -> SceneTexture {
     SceneTexture::Texels {

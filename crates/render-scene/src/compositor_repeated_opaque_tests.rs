@@ -139,7 +139,7 @@ fn encode_two_opaque_entries(
             PrepareError::Preparation(error) => error,
             other => panic!("the transaction did not start: {other:?}"),
         })?;
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     Ok(draws.take())
 }
 

@@ -31,10 +31,10 @@ fn terrain_pages_disabled_preserves_exact_pixels_and_stock_pass_ids() {
     )
     .unwrap();
     let uniform = worldrunner_render_scene::frame::FrameUniform::unlit(&view);
-    gpu.set_frame(context.queue(), uniform);
+    gpu.set_frame(context.submission(), uniform);
     let mut renderer = FrameRenderer::new(context.device());
     renderer
-        .configure_timing(context.device(), context.queue(), TimingMode::Required)
+        .configure_timing(context.device(), context.submission(), TimingMode::Required)
         .unwrap();
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
     for frame in 0..2 {
@@ -59,7 +59,9 @@ fn terrain_pages_disabled_preserves_exact_pixels_and_stock_pass_ids() {
         renderer.finish_timing(&mut encoder).unwrap();
         target.encode_readback(&mut encoder).unwrap();
         let submission = encoder.finish().submit().unwrap();
-        let image = target.read_encoded(&context, submission).unwrap();
+        let image = target
+            .read_encoded(&context, submission.index().unwrap())
+            .unwrap();
         assert_eq!(image.pixels, vec![255; 9 * 9 * 4]);
         let timings =
             worldrunner_render_scene::test_support::take_timings(context.device(), 1, || {

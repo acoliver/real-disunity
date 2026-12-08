@@ -109,9 +109,9 @@ impl Readback {
         let prepared = authority
             .prepare(device, |encoder, _| self.encode(encoder, source))
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-        let submission = prepared.submit()?;
-        let serial = authority.submitted_serial();
-        let bytes = self.read_encoded(device, Some(submission))?;
+        let submitted = prepared.submit()?;
+        let serial = submitted.serial();
+        let bytes = self.read_encoded(device, Some(submitted.index()?))?;
         // The map can complete before another thread's poll records the submission, which
         // would leave the authority busy for the caller's next frame.
         authority.await_completion_record(

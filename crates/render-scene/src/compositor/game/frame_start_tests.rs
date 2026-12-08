@@ -70,12 +70,15 @@ impl Rig {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         self.settle();
     }
 
     /// Waits for the submitted work, which a following capture needs.
     fn settle(&self) {
+        self.context.submission().wait_submitted().unwrap();
         self.context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())
@@ -256,7 +259,7 @@ fn a_transaction_sees_the_state_it_started_with_and_publishes_on_submission() {
         })
         .unwrap();
     assert!(!rig.targets.is_written(KEPT, 0), "prepared, not submitted");
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert!(rig.targets.is_written(KEPT, 0), "submitted");
 }
 

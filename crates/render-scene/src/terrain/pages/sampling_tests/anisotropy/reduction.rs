@@ -6,7 +6,7 @@ fn cached_anisotropy_exact_zero_normal_sum_preserves_first_unit_tap() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let taps = [[1.0_f32, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]];
     let input = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("decoded unit normal taps"),
@@ -43,7 +43,7 @@ fn cached_anisotropy_exact_zero_normal_sum_preserves_first_unit_tap() {
         pass.dispatch_workgroups(1, 1, 1);
     }
     frame.copy_buffer_to_buffer(&output, 0, &read, 0, 32);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     let bytes = super::super::super::gpu_tests::read(device, &read);
     let values: Vec<_> = bytes
         .chunks_exact(4)

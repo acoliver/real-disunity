@@ -61,8 +61,8 @@ pub(super) fn ground_binding(
         .iter()
         .flat_map(|value| value.to_le_bytes())
         .collect();
-    context.queue().write_buffer(&buffer, 0, &bytes);
-    let texture = crate::upload::placeholder_texture(context.device(), context.queue());
+    context.submission().write_buffer(&buffer, 0, &bytes);
+    let texture = crate::upload::placeholder_texture(context.device(), context.submission());
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let sampler = context
         .device()

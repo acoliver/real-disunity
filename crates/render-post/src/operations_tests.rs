@@ -347,7 +347,12 @@ fn transfer_timing_retains_semantic_operation_identity() {
     let operation = upload(registry.buffer_view(key, 0..8, 1).unwrap(), &[7; 8]);
     let identity = operation.id;
     let compiled = registry.compile_operations(&device, &[operation]).unwrap();
-    let mut timer = crate::PassTimer::new(&device, &queue, crate::TimingMode::Optional).unwrap();
+    let mut timer = crate::PassTimer::new(
+        &device,
+        &crate::test_authority(&queue),
+        crate::TimingMode::Optional,
+    )
+    .unwrap();
     timer.begin_frame(42);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled

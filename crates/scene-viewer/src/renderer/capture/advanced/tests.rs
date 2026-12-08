@@ -269,7 +269,7 @@ fn direct(renderer: &mut Renderer, view: &SceneView, time: Duration) -> Retained
         .create_view(&wgpu::TextureViewDescriptor::default());
     let mut image = Products::new(
         renderer.context.device(),
-        &ready.frame.texture,
+        crate::renderer::execution::OutputShape::of(&ready.frame.texture),
         renderer.presentation.scheduler.targets().texture(),
         &[CaptureOutput::Srgb8],
         None,

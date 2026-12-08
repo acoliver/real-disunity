@@ -181,7 +181,7 @@ fn gpu_relief_ordinary_relief_retains_depth_without_draining_or_rebudgeting() {
                 frame,
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         let screen = renderer.ssao.as_ref().unwrap();
         assert_eq!(screen.independent_depth, depth);
         assert_eq!(screen.depth == depth, slot != 1);

@@ -24,7 +24,7 @@ pub(super) fn evaluate(context: &GpuContext, shader: &str, width: u32) -> Vec<f3
         &pipeline,
         &[],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &target)
         .chunks_exact(8)
         .map(|pixel| {

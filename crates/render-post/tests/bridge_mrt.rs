@@ -136,6 +136,8 @@ fn prove_depth(device: &wgpu::Device, authority: &SubmissionAuthority, reverse: 
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     for (texture, expected) in
         textures[..3]

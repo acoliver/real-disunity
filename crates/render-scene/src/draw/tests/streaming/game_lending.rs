@@ -17,7 +17,7 @@ fn resident_frames_lend_their_streamed_terrain_to_game_features() {
     )
     .unwrap();
     let frame = frame_from(pose());
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let target = target(&context);
     let mut renderer = crate::compositor::FrameRenderer::new(context.device());
     let lent = crate::compositor::terrain_probe::install(&mut renderer, &context);

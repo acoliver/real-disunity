@@ -1,11 +1,14 @@
 use std::{sync::mpsc, time::Duration};
-use worldrunner_render_gpu::{device::DeviceRequirements, resource::*, texture::*};
+use worldrunner_render_gpu::{
+    device::DeviceRequirements, resource::*, submission::SubmissionAuthority, texture::*,
+};
 
 #[test]
 fn explicit_material_bindings_reach_shader_without_renumbering() {
     let gpu = worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
         .unwrap();
-    let (device, queue) = (gpu.device, gpu.queue);
+    let device = gpu.device;
+    let authority = SubmissionAuthority::new(gpu.queue);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("explicit material contract"),
@@ -19,7 +22,7 @@ fn explicit_material_bindings_reach_shader_without_renumbering() {
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
-    let prepared = prepare_material(&device, &queue, &pipeline.get_bind_group_layout(0));
+    let prepared = prepare_material(&device, &authority, &pipeline.get_bind_group_layout(0));
     let output = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: 20,
@@ -49,14 +52,18 @@ fn explicit_material_bindings_reach_shader_without_renumbering() {
         pass.dispatch_workgroups(1, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 20);
-    queue.submit([encoder.finish()]);
+    authority
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     assert_eq!(read_values(&device, &readback), [111, 122, 133, 144, 155]);
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 
 fn prepare_material(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    authority: &SubmissionAuthority,
     layout: &wgpu::BindGroupLayout,
 ) -> PreparedMaterial {
     let textures: Vec<_> = [11u8, 22, 33, 44, 55]
@@ -77,7 +84,7 @@ fn prepare_material(
             .unwrap()
             .upload(
                 device,
-                queue,
+                authority,
                 "material input",
                 wgpu::TextureUsages::empty(),
             )
@@ -89,7 +96,6 @@ fn prepare_material(
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
     PreparedMaterial::new(
         device,
-        queue,
         MaterialDescriptor {
             label: "explicit material",
             layout,

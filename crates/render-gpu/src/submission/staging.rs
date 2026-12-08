@@ -230,7 +230,9 @@ impl<B: Clone> Pool<B> {
 }
 
 /// A chunk buffer, counted as staging in the authority's census while any clone lives.
-type ChunkBuffer = Arc<crate::census::Tracked<wgpu::Buffer>>;
+pub(super) type ChunkBuffer = Arc<crate::census::Tracked<wgpu::Buffer>>;
+/// A submitted chunk and the state its requested mapping completes.
+pub(super) type Submitted = (ChunkBuffer, MapState);
 
 /// The authority's staging: pool bookkeeping over mapped, census-counted wgpu buffers.
 #[derive(Debug, Default)]
@@ -273,7 +275,7 @@ impl Staging {
 
     /// Unmaps `transaction`'s chunks before its commands are submitted. Pass the result to
     /// [`Self::remap`] after the submission.
-    pub(super) fn unmap(&self, transaction: u64) -> Vec<(ChunkBuffer, MapState)> {
+    pub(super) fn unmap(&self, transaction: u64) -> Vec<Submitted> {
         let submitted = self.0.lock().unwrap().submit(transaction);
         for (chunk, _) in &submitted {
             chunk.unmap();
@@ -282,7 +284,7 @@ impl Staging {
     }
 
     /// Requests the mapping that returns submitted chunks to the pool once the GPU is done.
-    pub(super) fn remap(submitted: Vec<(ChunkBuffer, MapState)>) {
+    pub(super) fn remap(submitted: Vec<Submitted>) {
         for (chunk, state) in submitted {
             chunk.map_async(wgpu::MapMode::Write, .., move |result| {
                 state.complete(result.is_ok());

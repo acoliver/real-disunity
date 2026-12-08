@@ -321,7 +321,7 @@ fn ssao_frame(raise: bool) -> (Vec<[f32; 4]>, Vec<f32>, Shared) {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let colour = rig.read_half(rig.renderer.targets().texture());
     let occlusion = seen.lock().unwrap().occlusion.clone().expect("SSAO ran");
     assert_eq!(occlusion.format(), wgpu::TextureFormat::R32Float);

@@ -5,7 +5,8 @@ use crate::ReadbackError;
 #[cfg(feature = "test-support")]
 pub(super) mod paired_map;
 
-/// Maps caller-visible staging after submission. The host drives device polling.
+/// Maps caller-visible staging once the submission that writes it is on the queue (not merely
+/// pushed to the submission lane). The host drives device polling.
 /// Dropping an unfinished readback unmaps it without waiting for GPU completion.
 pub struct AsyncReadback {
     buffer: wgpu::Buffer,

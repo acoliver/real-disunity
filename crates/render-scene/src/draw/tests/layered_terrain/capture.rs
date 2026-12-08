@@ -10,12 +10,12 @@ fn layered_production_capture_bakes_cold_and_invalidated_pages() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let pipelines =
         ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let scene = layered_scene(TerrainSplatFilter::Bilinear);
     let mut gpu = upload_scene(device, &authority, &scene, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), matching_frame());
+    gpu.set_frame(context.submission(), matching_frame());
     gpu.enable_terrain_pages(device, &authority, page_source())
         .unwrap();
     let mut renderer = FrameRenderer::new(device);
@@ -27,6 +27,7 @@ fn layered_production_capture_bakes_cold_and_invalidated_pages() {
         },
     )
     .unwrap();
+    context.submission().wait_submitted().unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     for invalidated in [false, true] {
         if invalidated {

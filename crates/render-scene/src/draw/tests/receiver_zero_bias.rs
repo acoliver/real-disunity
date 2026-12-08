@@ -79,7 +79,7 @@ fn operands(context: &GpuContext, source: &str, normal: u32) -> Vec<Vec<u8>> {
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
     }
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     textures
         .iter()
         .map(|texture| read_payload(context, texture))

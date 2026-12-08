@@ -154,7 +154,9 @@ impl Rig {
 
     pub(super) fn render(&mut self, frame: &FrameUniform) -> RgbaImage {
         let submission = self.prepare(frame).submit().unwrap();
-        self.target.read_encoded(&self.context, submission).unwrap()
+        self.target
+            .read_encoded(&self.context, submission.index().unwrap())
+            .unwrap()
     }
 
     pub(super) fn handles(&self) -> Vec<InstanceHandle> {

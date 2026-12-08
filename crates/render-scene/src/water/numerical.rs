@@ -129,7 +129,7 @@ fn production_snapshots_average_distinct_samples_and_select_nearest_depth() {
             },
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_sample_reduction(&context, &renderer, &frame);
 }
 fn assert_sample_reduction(
@@ -223,7 +223,7 @@ fn production_absorption_matches_cpu_with_nonzero_scattering_at_every_supported_
             &frame,
             0.5,
         );
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         let center = 16 * 32 + 16;
         let surface = read(&context, renderer.post_water_depth().unwrap().texture());
         let surface_depth =
@@ -302,7 +302,7 @@ fn animation_changes_refraction_with_identical_scene_and_frame_slot() {
                 &frame,
                 0.5,
             );
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             let snapshot = &renderer.snapshots.as_ref().unwrap()[0];
             upload_snapshot(&context, &snapshot.color, &colors, 8);
             upload_snapshot(&context, &snapshot.depth, &depths, 4);

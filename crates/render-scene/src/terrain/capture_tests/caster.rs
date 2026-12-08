@@ -76,7 +76,6 @@ impl Casting {
         let frames = matrices.map(|matrix| {
             let buffer = worldrunner_render_gpu::resource::upload_buffer(
                 device,
-                context.queue(),
                 "capture shadow frame",
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                 &crate::shadows::light_frame(frame, matrix).to_bytes(),
@@ -143,7 +142,7 @@ pub(in crate::terrain) fn render_map(
         wgpu::TextureAspect::DepthOnly,
     );
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, vec![staging]).remove(0)
+    read_results(device, index.index().unwrap(), vec![staging]).remove(0)
 }
 
 /// One cascade through the scene's caster: terrain must have written depth exactly when it drew

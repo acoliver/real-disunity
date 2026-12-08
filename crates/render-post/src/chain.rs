@@ -6,6 +6,7 @@ mod geometry_prefix;
 mod resources;
 
 use crate::{FrameConfig, FrameTargets, PostError};
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FeaturePreparation<'a, 'frame> {
@@ -343,10 +344,10 @@ impl<F: StageFactory> PostChain<F> {
     pub fn configure_timing(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         mode: crate::TimingMode,
     ) -> Result<crate::TimingSupport, crate::TimingError> {
-        let timer = crate::PassTimer::new(device, queue, mode)?;
+        let timer = crate::PassTimer::new(device, authority, mode)?;
         let support = timer.support();
         *self.timing.borrow_mut() = Some(timer);
         Ok(support)

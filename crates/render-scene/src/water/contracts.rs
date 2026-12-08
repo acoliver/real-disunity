@@ -123,7 +123,7 @@ fn independent_snapshot_reader_and_post_water_depth_at_every_supported_sample_co
             &frame,
             0.25,
         );
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert!(
             renderer.opaque_snapshot().is_none(),
             "no reader means no snapshot passes"
@@ -149,7 +149,7 @@ fn independent_snapshot_reader_and_post_water_depth_at_every_supported_sample_co
             &frame,
             0.25,
         );
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert!(renderer.opaque_snapshot().is_none());
         let snapshot = renderer.snapshots.as_ref().unwrap()[0]
             .color
@@ -194,7 +194,7 @@ fn assert_water_metadata(
         .unwrap();
     renderer.install_water(context, settings()).unwrap();
     let encoder = encode_fixture(context, renderer, attachments, frame, 0.5);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let final_depth = renderer.post_water_depth().unwrap();
     let bytes = read(context, final_depth.texture());
     let offset = (16 * 32 + 16) * 4;

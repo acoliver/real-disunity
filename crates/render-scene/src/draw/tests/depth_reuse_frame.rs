@@ -244,6 +244,8 @@ fn draw_frame_with_view(
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     let mut products = frame_products(context, renderer, index % 3, Some(depth.texture()));
     products.push(capture::read(context, &output));

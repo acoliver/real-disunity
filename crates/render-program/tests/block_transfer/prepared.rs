@@ -210,7 +210,7 @@ fn an_imported_dispatch_reads_a_lent_texture() {
         view_formats: &[],
     });
     let texels: Vec<u8> = reds.iter().flat_map(|red| [*red, 0, 0, 255]).collect();
-    gpu.authority.queue().write_texture(
+    gpu.authority.write_texture(
         page.as_image_copy(),
         &texels,
         wgpu::TexelCopyBufferLayout {

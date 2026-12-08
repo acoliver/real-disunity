@@ -68,7 +68,7 @@ fn walk(budget: u32) {
             budget,
             &format!("budget {budget} step {index} prepared"),
         ));
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         most = most.max(check(
             &gpu,
             budget,
@@ -87,7 +87,7 @@ fn walk(budget: u32) {
         budget,
         &format!("budget {budget} after completion prepared"),
     );
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let held = check(
         &gpu,
         budget,
@@ -111,7 +111,7 @@ fn walk(budget: u32) {
         budget,
         &format!("budget {budget} after cancellation prepared"),
     );
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     wait(&context);
 }
 
@@ -146,7 +146,7 @@ fn walk_with_worker(budget: u32) {
             budget,
             &format!("budget {budget} step {index} prepared"),
         ));
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         most = most.max(check(
             &gpu,
             budget,
@@ -164,7 +164,11 @@ fn walk_with_worker(budget: u32) {
     let completed = context.submission().completed_serial();
     frame.view_projection = far;
     finish_builds(&gpu);
-    prepare(&context, &gpu, &frame, completed).submit().unwrap();
+    prepare(&context, &gpu, &frame, completed)
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
     let held = check(
         &gpu,
         budget,

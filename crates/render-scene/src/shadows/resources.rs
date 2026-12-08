@@ -225,7 +225,6 @@ impl ShadowMap {
             .map(|_| {
                 let uniform = upload_buffer(
                     device,
-                    context.queue(),
                     "shadow uniform",
                     wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                     &[0; SHADOW_UNIFORM_BYTES],
@@ -360,7 +359,6 @@ pub(super) fn depth_frames(
         .map(|_| {
             let buffer = upload_buffer(
                 context.device(),
-                context.queue(),
                 "shadow frame",
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                 &[0; FRAME_UNIFORM_BYTES],

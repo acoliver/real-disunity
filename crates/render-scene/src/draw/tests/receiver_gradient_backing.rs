@@ -65,7 +65,7 @@ fn submit_payload(context: &GpuContext, textures: &[Texture; 2]) -> wgpu::Submis
             ..Default::default()
         });
     }
-    recording.finish().submit().unwrap()
+    recording.finish().submit().unwrap().index().unwrap()
 }
 
 #[test]

@@ -59,7 +59,9 @@ fn viewer_hdr_profiles_encode_plain_and_shadowed_terrain_and_resize() {
                     .unwrap();
                 output.encode_readback(&mut encoder).unwrap();
                 let submission = encoder.finish().submit().unwrap();
-                let image = output.read_encoded(&context, submission).unwrap();
+                let image = output
+                    .read_encoded(&context, submission.index().unwrap())
+                    .unwrap();
                 assert!(image.pixels.chunks_exact(4).any(|pixel| pixel[0] > 100));
                 assert_eq!(presentation.targets.depth.texture().sample_count(), samples);
             }
@@ -125,7 +127,9 @@ fn viewer_reduced_resolution_reconfigures_scene_and_output_together() {
             .unwrap();
         output.encode_readback(&mut encoder).unwrap();
         let submission = encoder.finish().submit().unwrap();
-        let image = output.read_encoded(&context, submission).unwrap();
+        let image = output
+            .read_encoded(&context, submission.index().unwrap())
+            .unwrap();
         assert!(image.pixels.chunks_exact(4).any(|pixel| pixel[0] > 100));
     }
 }

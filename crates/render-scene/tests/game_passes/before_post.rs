@@ -350,7 +350,7 @@ fn render(mode: Option<Mode>) -> (Vec<[f32; 4]>, Vec<PassEntry>) {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = rig.read_half(rig.renderer.targets().scene().texture());
     let recorded = recorded.lock().unwrap().clone();
     (image, recorded)

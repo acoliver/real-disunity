@@ -81,7 +81,9 @@ fn first_frame(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer) -> 
         .unwrap();
     let submission = prepared.submit().unwrap();
     device.poll(wgpu::PollType::Poll).unwrap();
-    image.read_encoded(device, Some(submission)).unwrap()
+    image
+        .read_encoded(device, Some(submission.index().unwrap()))
+        .unwrap()
 }
 
 fn clear(encoder: &mut wgpu::CommandEncoder, renderer: &ConfiguredFrameRenderer) {

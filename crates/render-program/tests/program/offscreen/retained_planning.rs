@@ -168,10 +168,13 @@ fn measured_build_records_all_phases_inside_the_build_and_counts_prototype_reuse
     assert_eq!(cold.planned_draws.get(), 2);
     assert_eq!(cold.uniform_blocks_packed.get(), 4);
     assert!(cold.bytes_packed.get() > 0);
+    assert!(cold.descriptions_rebuilt.get() > 0);
     assert_eq!(cold.pipeline_prototype_hits.get(), 0);
     assert_eq!(cold.pipeline_prototype_misses.get(), 2);
 
     let warm = measured_build(&mut rig, &frame);
+    assert_eq!(warm.descriptions_rebuilt.get(), 0);
+    assert!(warm.descriptions_reused.get() > 0);
     assert_eq!(warm.uniform_blocks_packed.get(), 0);
     assert_eq!(warm.bytes_packed.get(), 0);
     assert_eq!(warm.pipeline_prototype_hits.get(), 0);

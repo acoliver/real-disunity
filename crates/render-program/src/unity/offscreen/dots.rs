@@ -68,6 +68,12 @@ pub(super) struct DotsDraw<'a> {
 }
 
 impl DotsDraw<'_> {
+    pub(super) fn size_class(self) -> u64 {
+        let window = &self.batch.window;
+        let len = window.end.saturating_sub(window.start);
+        len.checked_next_power_of_two().unwrap_or(u64::MAX)
+    }
+
     /// The buffer and the bytes of it the variant's raw-buffer slot `name` reads, if the batch
     /// gives that slot its data.
     pub(super) fn buffer(&self, name: &str) -> Option<(BufferHandle, Range<u64>)> {

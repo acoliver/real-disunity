@@ -7,7 +7,7 @@
 //! range `0..instances`, in the draw's topology. A pass whose vertex stage declares vertex inputs
 //! is refused by name, since nothing feeds them; there is no constant stand-in.
 
-use crate::layers::{Layers, PropertyLayer};
+use crate::layers::Layers;
 use crate::packet::TargetSignature;
 
 use super::error::OffscreenError;
@@ -37,12 +37,9 @@ pub(super) fn procedural_step(
     let shader = material
         .shader
         .ok_or(OffscreenError::NoShader(draw.material))?;
-    // The same seven places a list item's values come from; a procedural draw has no property block.
-    let block = PropertyLayer::default();
     let layers = [
         &draw.per_draw,
         &draw.values,
-        &block,
         &material.properties,
         &material.fallback,
         globals.layer,
@@ -62,7 +59,7 @@ pub(super) fn procedural_step(
                 draw.instances,
             ),
             keywords: svc.keywords((draw.material, material), globals, false),
-            selector: selector.clone(),
+            selector,
             layers: Layers::new(&layers),
             global_scope: super::packed_blocks::GlobalScope {
                 globals: &globals.layer.values,

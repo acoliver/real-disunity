@@ -688,8 +688,11 @@ Without an accumulator, the calls skip these diagnostic clocks and counters.
 The packing counters count newly packed uniform blocks, and the prototype counters count camera pipeline lookups that could not reuse a complete checked draw.
 
 Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
+Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
+Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.
 A DOTS storage slot retains the window's size class, and every build binds and validates the current batch's buffer and exact window.
-Draws with the same PGlobals layout, global layer and view can share packed constants within the build when their effective property readings agree.
+Draws with the same PGlobals layout, global layer and view can share packed constants when their effective property readings agree.
+Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.
 A sampled texture's generation can invalidate its read description without invalidating a write-only attachment that still has the same allocation.
 

@@ -22,6 +22,9 @@ pub struct BuildMetrics {
     pub pipeline_prototype_misses: Cell<usize>,
     pub descriptions_rebuilt: Cell<usize>,
     pub descriptions_reused: Cell<usize>,
+    /// Individual state and binding comparisons during selection validation.
+    #[cfg(feature = "test-support")]
+    pub selection_read_comparisons: Cell<usize>,
 }
 
 /// Each hot-path span accumulates in place instead of emitting one profiler row per block.

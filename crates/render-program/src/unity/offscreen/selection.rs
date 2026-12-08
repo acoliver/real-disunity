@@ -15,13 +15,14 @@ use super::keywords::KeywordSetId;
 use super::list_steps::AttachmentViews;
 use super::packed_blocks::PackedBlocks;
 use super::plan::{DrawSpec, ProgramEntry, Services};
+use super::selection_inputs::InputStamp;
 use super::storage_buffers::StorageInput;
 use super::texture_binding::ChosenTexture;
 use super::textures::TextureTable;
 use super::vertices::GeometryDescription;
 
 /// Attachment recipes depend on storage and its descriptor, both covered by the handles.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct AttachmentRevision {
     color: Option<TextureHandle>,
     depth: Option<TextureHandle>,
@@ -38,7 +39,7 @@ impl AttachmentRevision {
 }
 
 /// Sampled recipes also depend on the texture's sampler generation.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) struct TextureRevision {
     allocation: AttachmentRevision,
     generation: Option<u64>,
@@ -225,37 +226,60 @@ pub(super) struct SelectionKey {
     pub(super) mesh: Option<BufferHandle>,
     pub(super) selector: PassSelector,
     pub(super) keywords: KeywordSetId,
+    pub(super) inputs: InputStamp,
     pub(super) state_reads: Vec<(String, Option<PropertyValue>)>,
 }
 
 impl Selection {
-    pub(super) fn matches(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
+    pub(super) fn matches(
+        &self,
+        svc: &Services<'_>,
+        spec: &DrawSpec<'_>,
+        inputs: InputStamp,
+    ) -> bool {
         let key = &self.key;
         key.program.0 == spec.shader
             && key.constant_fragment == svc.constant_fragment
             && key.source == spec.source
             && key.mesh == mesh_revision(svc, spec.source)
-            && key.selector == spec.selector
+            && &key.selector == spec.selector
             && key.keywords == spec.keywords
             // `add_shader` removes the program entry; an old entry can never validate again.
             && svc.programs.get(&key.program).is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
-            && key.state_reads.iter().all(|(name, value)| same_reading(spec.layers.value(name), value.as_ref()))
-            && self.resources_match(svc, spec)
+            && (key.inputs == inputs || self.reads_match(svc, spec))
+    }
+
+    /// A layer generation can change without changing this program's effective reads.
+    fn reads_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
+        self.key.state_reads.iter().all(|(name, value)| {
+            count_comparison(svc);
+            same_reading(spec.layers.value(name), value.as_ref())
+        }) && self.resources_match(svc, spec)
     }
 
     fn resources_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
         let slots = self.entry.program.layout().slots();
-        self.textures
-            .iter()
-            .all(|texture| texture.matches(svc, spec, &slots[texture.slot]))
-            && self
-                .storage
-                .iter()
-                .all(|buffer| buffer.matches(spec, svc.defaults))
+        self.textures.iter().all(|texture| {
+            count_comparison(svc);
+            texture.matches(svc, spec, &slots[texture.slot])
+        }) && self.storage.iter().all(|buffer| {
+            count_comparison(svc);
+            buffer.matches(spec, svc.defaults)
+        })
     }
 }
 
 pub(super) fn mesh_revision(svc: &Services<'_>, source: DrawSource) -> Option<BufferHandle> {
     let mesh = svc.meshes.get(source.mesh()?).ok()?;
     Some(mesh.buffer)
+}
+
+fn count_comparison(svc: &Services<'_>) {
+    #[cfg(not(feature = "test-support"))]
+    let _ = svc;
+    #[cfg(feature = "test-support")]
+    if let Some(metrics) = svc.metrics {
+        let counter = &metrics.selection_read_comparisons;
+        counter.set(counter.get() + 1);
+    }
 }

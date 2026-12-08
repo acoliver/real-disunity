@@ -96,10 +96,9 @@ pub(super) fn check_stage_limits(
 /// The buffer slot `name` reads and the bytes of it, in the order a DOTS batch, the layers and a
 /// DOTS draw's placeholder are asked.
 fn source(spec: &DrawSpec<'_>, name: &str, defaults: DefaultBuffers) -> Option<StorageSource> {
-    if let Some((_, window)) = spec.dots.and_then(|dots| dots.buffer(name)) {
-        let len = window.end.saturating_sub(window.start);
+    if let Some(dots) = spec.dots.filter(|dots| dots.buffer(name).is_some()) {
         return Some(StorageSource::Dots {
-            size_class: len.checked_next_power_of_two().unwrap_or(u64::MAX),
+            size_class: dots.size_class(),
         });
     }
     spec.layers

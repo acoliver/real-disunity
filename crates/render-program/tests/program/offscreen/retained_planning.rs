@@ -534,3 +534,37 @@ fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
     set_separate_mesh(&mut cold, 0.25);
     assert_eq!(changed_mesh, rgba(&mut cold, &frame));
 }
+
+#[test]
+fn unchanged_selections_skip_per_read_validation() {
+    let mut rig = noop();
+    let frame = with_state_read(&mut rig);
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    let warm = measured_build(&mut rig, &frame.clone());
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+    assert_eq!(warm.selection_read_comparisons.get(), 0);
+}
+
+#[test]
+fn adding_and_removing_a_material_state_override_reselects_only_its_reader() {
+    let mut rig = Rig::new();
+    let frame = with_state_read(&mut rig);
+    let original = rgba(&mut rig, &frame);
+    let mut edited = frame.clone();
+    edited
+        .materials
+        .get_mut(&MaterialId(1))
+        .unwrap()
+        .properties
+        .values
+        .set("_FrameColorMask", PropertyValue::Float(0.0));
+    let before = rig.runtime.stats();
+    let changed = rgba(&mut rig, &edited);
+    assert_ne!(changed[0], original[0]);
+    assert_eq!(changed[1], original[1]);
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+    let before = rig.runtime.stats();
+    assert_eq!(rgba(&mut rig, &frame), original);
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+}

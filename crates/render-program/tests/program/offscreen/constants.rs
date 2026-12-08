@@ -334,6 +334,12 @@ fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
     assert_eq!(changed, global_pixels(&mut globals_rig(), &frame));
 
     let before = rig.runtime.stats();
+    assert_eq!(global_pixels(&mut rig, &frame.clone()), changed);
+    let after = rig.runtime.stats();
+    assert_eq!(after.blocks_packed - before.blocks_packed, 0);
+    assert_eq!(after.blocks_reused - before.blocks_reused, 16);
+
+    let before = rig.runtime.stats();
     let moving = frame.renderers.get_mut(&RendererId(1)).unwrap();
     moving
         .per_draw
@@ -343,8 +349,8 @@ fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
     assert_ne!(moved, changed);
     assert_eq!(
         rig.runtime.stats().blocks_packed - before.blocks_packed,
-        4,
-        "two globals and the moving draw in each pass"
+        2,
+        "only the moving draw in each pass"
     );
     assert_eq!(moved, global_pixels(&mut globals_rig(), &frame));
 }
@@ -373,4 +379,7 @@ fn camera_and_material_overrides_keep_their_own_global_block_values() {
         128,
         "camera precedes material"
     );
+    let before = rig.runtime.stats();
+    assert_eq!(global_pixels(&mut rig, &frame), initial);
+    assert_eq!(rig.runtime.stats().blocks_packed - before.blocks_packed, 0);
 }

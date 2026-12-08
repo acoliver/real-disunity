@@ -41,6 +41,7 @@ mod readback;
 mod resample;
 mod sampling;
 mod selection;
+mod selection_inputs;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;
@@ -136,6 +137,7 @@ pub struct OffscreenState {
     retired_constants: Vec<BufferHandle>,
     planning: selection::RetainedPlanning,
     keyword_sets: keywords::KeywordSets,
+    selection_inputs: selection_inputs::SelectionInputs,
 }
 
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
@@ -171,6 +173,7 @@ impl OffscreenState {
             retired_constants: Vec::new(),
             planning: selection::RetainedPlanning::default(),
             keyword_sets: keywords::KeywordSets::default(),
+            selection_inputs: selection_inputs::SelectionInputs::default(),
         }
     }
 
@@ -194,6 +197,7 @@ impl OffscreenState {
     }
 
     pub fn add_shader(&mut self, id: ShaderId, shader: ProgramShader) {
+        shader.visit_state_properties(|name| self.selection_inputs.observe_state_name(name));
         self.shaders.insert(id, shader);
         self.programs.retain(|(shader, _, _), _| *shader != id);
     }
@@ -373,6 +377,8 @@ impl OffscreenState {
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
+        self.selection_inputs
+            .begin(&self.textures, frame.undeclared_textures);
         let mut services = Services {
             metrics: storage.metrics,
             runtime,
@@ -387,6 +393,7 @@ impl OffscreenState {
             tracker: &mut storage.tracker,
             constants: &mut storage.constants,
             planning: &mut self.planning,
+            selection_inputs: &mut self.selection_inputs,
             global_blocks: packed_blocks::GlobalBlocks::default(),
             keyword_sets: &mut self.keyword_sets,
             prepared_keywords: keywords::PreparedKeywords::default(),

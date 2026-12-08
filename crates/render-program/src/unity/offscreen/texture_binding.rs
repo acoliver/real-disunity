@@ -277,7 +277,7 @@ impl Services<'_> {
         entry: &ProgramEntry,
         (texture, written, total): (&str, u32, u32),
     ) {
-        let (key, tag) = match &spec.selector {
+        let (key, tag) = match spec.selector {
             PassSelector::Index(index) => ("index".to_owned(), Some(index.to_string())),
             PassSelector::Tag { key, .. } | PassSelector::TagWithUntagged { key, .. } => (
                 key.clone(),

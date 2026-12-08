@@ -168,6 +168,12 @@ impl ProgramShader {
         }
     }
 
+    pub(crate) fn visit_state_properties(&self, mut visit: impl FnMut(&str)) {
+        for state in &self.states {
+            visit_state_properties(state, &mut visit);
+        }
+    }
+
     /// The name the shader source declares.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -449,4 +455,58 @@ fn stage_words(record: &[u8]) -> Result<RecordStages, SerializedError> {
 fn entry_point(words: &[u32]) -> Option<String> {
     let mut names = entry_point_names(words);
     (names.len() == 1).then(|| names.remove(0))
+}
+
+/// Include every named value that the resolver can read, even after a default that would fail.
+fn visit_state_properties(state: &ShaderState, visit: &mut impl FnMut(&str)) {
+    let mut visit_value = |value: &worldrunner_unity_serialized::shader_state::StateValue| {
+        if let Some(name) = &value.property {
+            visit(name);
+        }
+    };
+    let depth = &state.depth;
+    let stencil = &state.stencil;
+    let fog = &state.fog;
+    for value in [
+        &depth.clip,
+        &depth.test,
+        &depth.write,
+        &depth.cull,
+        &depth.conservative,
+        &depth.offset_factor,
+        &depth.offset_units,
+        &depth.alpha_to_mask,
+        &stencil.read_mask,
+        &stencil.write_mask,
+        &stencil.reference,
+        &fog.start,
+        &fog.end,
+        &fog.density,
+    ]
+    .into_iter()
+    .chain(&fog.color)
+    {
+        visit_value(value);
+    }
+    for ops in [&stencil.both, &stencil.front, &stencil.back] {
+        for value in [&ops.pass, &ops.fail, &ops.z_fail, &ops.compare] {
+            visit_value(value);
+        }
+    }
+    for blend in &state.blend {
+        for value in [
+            &blend.src,
+            &blend.dst,
+            &blend.src_alpha,
+            &blend.dst_alpha,
+            &blend.op,
+            &blend.op_alpha,
+            &blend.color_mask,
+        ] {
+            visit_value(value);
+        }
+    }
+    if let Some(name) = &fog.color_property {
+        visit(name);
+    }
 }

@@ -52,6 +52,7 @@ use super::sampling;
 use super::selection::{
     DrawSource, RetainedDraw, RetainedPlanning, Selection, SelectionKey, mesh_revision,
 };
+use super::selection_inputs::{InputStamp, SelectionInputs};
 use super::steps::Globals;
 use super::storage_buffers::PendingStorage;
 use super::storage_buffers::check_stage_limits;
@@ -150,7 +151,7 @@ pub(super) struct DrawSpec<'a> {
     pub(super) shader: ShaderId,
     pub(super) source: DrawSource,
     pub(super) keywords: KeywordSetId,
-    pub(super) selector: PassSelector,
+    pub(super) selector: &'a PassSelector,
     pub(super) layers: Layers<'a>,
     pub(super) global_scope: GlobalScope<'a>,
     /// The instances of a raw buffer the draw makes, when it makes them.
@@ -174,6 +175,7 @@ pub(super) struct Services<'a> {
     pub(super) tracker: &'a mut Tracker,
     pub(super) constants: &'a mut ConstantsPlan,
     pub(super) planning: &'a mut RetainedPlanning,
+    pub(super) selection_inputs: &'a mut SelectionInputs,
     pub(super) global_blocks: GlobalBlocks,
     pub(super) keyword_sets: &'a mut KeywordSets,
     pub(super) prepared_keywords: PreparedKeywords,
@@ -219,14 +221,21 @@ impl Services<'_> {
         spec: &DrawSpec<'_>,
         retained: &mut RetainedDraw,
     ) -> Result<(DrawPlan, PlannedGeometry), OffscreenError> {
+        let inputs = self.selection_inputs.stamp(
+            spec.layers.as_slice(),
+            matches!(spec.source, DrawSource::Blit(..)),
+            spec.dots.map(DotsDraw::size_class),
+            self.textures,
+        );
         let selected = match &mut retained.selection {
-            Some(held) if held.matches(self, spec) => {
+            Some(held) if held.matches(self, spec, inputs) => {
                 self.runtime.counters.plans_reused();
+                held.key.inputs = inputs;
                 held
             }
             selection => {
                 self.runtime.counters.plans_selected();
-                selection.insert(self.select(spec)?)
+                selection.insert(self.select(spec, inputs)?)
             }
         };
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
@@ -332,13 +341,17 @@ impl Services<'_> {
     }
 
     /// Select the program and describe its inputs without touching the frame tracker.
-    fn select(&mut self, spec: &DrawSpec<'_>) -> Result<Selection, OffscreenError> {
+    fn select(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        stamp: InputStamp,
+    ) -> Result<Selection, OffscreenError> {
         let started = std::time::Instant::now();
         let shader = self
             .shaders
             .get_mut(&spec.shader)
             .ok_or(OffscreenError::UnknownShader(spec.shader))?;
-        let resolved = shader.resolve(&spec.selector, &self.keyword_sets.names(spec.keywords))?;
+        let resolved = shader.resolve(spec.selector, &self.keyword_sets.names(spec.keywords))?;
         let blob = if self.constant_fragment {
             resolved.blob | CONSTANT_FRAGMENT_KEY
         } else {
@@ -387,6 +400,7 @@ impl Services<'_> {
                 mesh: mesh_revision(self, spec.source),
                 selector: spec.selector.clone(),
                 keywords: spec.keywords,
+                inputs: stamp,
                 state_reads,
             },
         })
@@ -487,14 +501,18 @@ impl Services<'_> {
         let counters = &self.runtime.counters;
         let packed = match self.global_blocks.get(
             spec.global_scope,
-            entry,
-            (index, min_len),
+            blocks,
+            (entry, index, min_len),
             &values,
             counters,
             self.metrics,
         )? {
             Some(shared) => shared,
-            None => blocks.get(entry, index, min_len, &values, counters, self.metrics)?,
+            None => {
+                &blocks
+                    .get((entry, index, min_len), &values, counters, self.metrics)?
+                    .packed
+            }
         };
         if let Some(facts) = plan.facts.as_mut() {
             facts.note_constants(&target.buffer, packed, slot.visibility, &values);
@@ -522,6 +540,9 @@ impl Services<'_> {
         // a single cell, which a draw samples through a 3D view.
         if info.dimension.is_volume() && info.spec.is_some() {
             return Err(OffscreenError::VolumeInGraph(id));
+        }
+        if let Some(imported) = self.tracker.imported(id) {
+            return Ok((imported, info.sampler));
         }
         for handle in info.handles() {
             self.shares

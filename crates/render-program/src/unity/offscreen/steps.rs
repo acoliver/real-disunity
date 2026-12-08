@@ -385,7 +385,7 @@ pub(super) fn planned_draw(
             renderer.mesh,
         ),
         keywords: svc.keywords((material_id, material), look.globals, look.dots.is_some()),
-        selector: look.selector.clone(),
+        selector: look.selector,
         layers: Layers::new(&layers),
         global_scope: super::packed_blocks::GlobalScope {
             globals: &look.globals.layer.values,
@@ -471,7 +471,7 @@ pub(super) fn counted(
         }
         Err(OffscreenError::Resolve(ResolveError::NoPass { .. })) => {
             svc.counts.unmatched += 1;
-            left_out(svc, spec.shader, &spec.selector);
+            left_out(svc, spec.shader, spec.selector);
             Ok(None)
         }
         Err(OffscreenError::MissingTexture { name }) => {

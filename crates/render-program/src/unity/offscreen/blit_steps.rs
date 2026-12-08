@@ -59,7 +59,7 @@ pub(super) fn blit_step(
         shader,
         source: super::selection::DrawSource::Blit(material_id, mesh),
         keywords: svc.keywords((material_id, material), globals, false),
-        selector: PassSelector::Index(pass),
+        selector: &PassSelector::Index(pass),
         layers: Layers::new(&layers),
         global_scope: super::packed_blocks::GlobalScope {
             globals: &globals.layer.values,

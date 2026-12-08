@@ -81,6 +81,11 @@ impl PropertySet {
         self.values.get(name)
     }
 
+    #[cfg(feature = "unity")]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
     /// The values in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
         self.values

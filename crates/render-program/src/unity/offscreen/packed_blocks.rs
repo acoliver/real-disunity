@@ -13,7 +13,7 @@ use super::plan::ProgramEntry;
 
 #[derive(Default)]
 pub(super) struct PackedBlocks {
-    blocks: HashMap<(u32, u32), Block>,
+    blocks: HashMap<(u32, u32), Arc<Block>>,
 }
 
 /// The immutable global and view layers used by a draw in this build.
@@ -39,9 +39,9 @@ pub(super) struct GlobalBlocks {
 }
 
 struct SharedReads {
-    first: Block,
+    first: Arc<Block>,
     /// When the first draw has an override, the ordinary global/view reads can still share.
-    base: Option<Block>,
+    base: Option<Arc<Block>>,
 }
 
 impl GlobalBlocks {
@@ -63,8 +63,8 @@ impl GlobalBlocks {
     pub(super) fn get(
         &mut self,
         scope: GlobalScope<'_>,
-        entry: &Arc<ProgramEntry>,
-        (index, min_len): (usize, usize),
+        draw: &mut PackedBlocks,
+        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
         layers: &[&PropertySet],
         counters: &Counters,
         metrics: Option<&BuildMetrics>,
@@ -87,13 +87,20 @@ impl GlobalBlocks {
         let held = match self.blocks.entry((key, layout_id, min_len)) {
             Entry::Occupied(block) => block.into_mut(),
             Entry::Vacant(block) => {
-                let first = Block::pack(entry, index, min_len, layers, counters, metrics)?;
+                let first = draw.get((entry, index, min_len), layers, counters, metrics)?;
                 return Ok(Some(
-                    &block.insert(SharedReads { first, base: None }).first.packed,
+                    &block
+                        .insert(SharedReads {
+                            first: first.clone(),
+                            base: None,
+                        })
+                        .first
+                        .packed,
                 ));
             }
         };
         if held.first.matches_values(layout, layers) {
+            draw.remember(entry, index, &held.first);
             counters.blocks_reused();
             return Ok(Some(&held.first.packed));
         }
@@ -102,7 +109,8 @@ impl GlobalBlocks {
                 .base
                 .as_ref()
                 .filter(|base| base.matches_values(layout, layers));
-            if base.is_some() {
+            if let Some(base) = base {
+                draw.remember(entry, index, base);
                 counters.blocks_reused();
             }
             return Ok(base.map(|base| &base.packed));
@@ -114,47 +122,59 @@ impl GlobalBlocks {
         {
             return Ok(None);
         }
-        let packed = Block::pack(entry, index, min_len, layers, counters, metrics)?;
-        Ok(Some(&held.base.insert(packed).packed))
+        let base = draw.get((entry, index, min_len), layers, counters, metrics)?;
+        Ok(Some(&held.base.insert(base.clone()).packed))
     }
 }
 
-struct Block {
+pub(super) struct Block {
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
     sources: Vec<Option<PropertyValue>>,
-    packed: PackedConstants,
+    pub(super) packed: PackedConstants,
 }
 
 impl PackedBlocks {
     pub(super) fn get(
         &mut self,
-        entry: &Arc<ProgramEntry>,
-        index: usize,
-        min_len: usize,
+        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
         layers: &[&PropertySet],
         counters: &Counters,
         metrics: Option<&BuildMetrics>,
-    ) -> Result<&PackedConstants, ConstantError> {
+    ) -> Result<&Arc<Block>, ConstantError> {
+        use std::collections::hash_map::Entry;
+
         let target = &entry.constants[index];
-        let key = (target.set, target.binding);
-        let block = self.blocks.entry(key);
-        if let std::collections::hash_map::Entry::Occupied(block) = block {
-            if block.get().matches(entry, index, min_len, layers) {
-                counters.blocks_reused();
-                return Ok(&block.into_mut().packed);
+        let block = match self.blocks.entry((target.set, target.binding)) {
+            Entry::Occupied(held) => {
+                let held = held.into_mut();
+                if held.matches(entry, index, min_len, layers) {
+                    counters.blocks_reused();
+                } else {
+                    *held = Arc::new(Block::pack(
+                        entry, index, min_len, layers, counters, metrics,
+                    )?);
+                }
+                held
             }
-            let block = block.into_mut();
-            *block = Block::pack(entry, index, min_len, layers, counters, metrics)?;
-            return Ok(&block.packed);
-        }
-        Ok(&block
-            .insert_entry(Block::pack(
+            Entry::Vacant(held) => held.insert(Arc::new(Block::pack(
                 entry, index, min_len, layers, counters, metrics,
-            )?)
-            .into_mut()
-            .packed)
+            )?)),
+        };
+        Ok(block)
+    }
+
+    /// Any sharer can seed the next build, even when a record changes draw order.
+    fn remember(&mut self, entry: &ProgramEntry, index: usize, block: &Arc<Block>) {
+        let target = &entry.constants[index];
+        let held = self
+            .blocks
+            .entry((target.set, target.binding))
+            .or_insert_with(|| block.clone());
+        if !Arc::ptr_eq(held, block) {
+            *held = block.clone();
+        }
     }
 }
 

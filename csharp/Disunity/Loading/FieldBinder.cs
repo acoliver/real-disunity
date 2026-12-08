@@ -1,6 +1,8 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using UnityEngine;
 using UnityEngine.Events;
@@ -20,17 +22,22 @@ namespace Disunity.Hosting;
 /// </summary>
 internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<string>? difference = null, Func<string, Assembly>? assemblies = null)
 {
+    private static readonly ConcurrentDictionary<Type, Conversion> Conversions = new();
+
     /// <summary>Sets the fields, then calls <see cref="ISerializationCallbackReceiver.OnAfterDeserialize"/>
     /// as Unity does once an object's data is loaded.</summary>
-    public void Bind(object target, JsonElement fields, string where)
+    public void Bind(object target, JsonElement fields, string where) =>
+        Bind(target, fields, new BindingPath(where, new(4)));
+
+    private void Bind(object target, JsonElement fields, BindingPath path)
     {
         foreach (var field in DisunityHost.SerializedFields(target.GetType()))
             if (fields.TryGetProperty(field.Name, out var value))
-                field.SetValue(target, Value(value, field.FieldType, $"{where}.{field.Name}"));
+                field.SetValue(target, Value(value, field.FieldType, path.Field(field.Name)));
         (target as ISerializationCallbackReceiver)?.OnAfterDeserialize();
     }
 
-    private object? Value(JsonElement value, Type type, string path)
+    private object? Value(JsonElement value, Type type, BindingPath path)
     {
         try { return Convert(value, type, path); }
         catch (Exception error) when (error is not SceneLoadException)
@@ -47,43 +54,73 @@ internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<str
         return $"{error.GetType().Name}: {error.Message}";
     }
 
-    private object? Convert(JsonElement value, Type type, string path)
+    private object? Convert(JsonElement value, Type type, BindingPath path)
     {
         if (value.ValueKind == JsonValueKind.Null && !type.IsValueType) return null;
-        if (AsReference(value) is { Name: "$managed" } managed) return Managed(managed.Value, type, path);
-        if (AsReference(value) is { } reference) return Reference(reference, type, path);
-        if (type == typeof(string)) return value.GetString();
-        if (type == typeof(bool)) return Text(value) switch { "0" => false, "1" => true, var other => throw new FormatException(other) };
-        if (type.IsEnum) return Enum.ToObject(type, long.Parse(Text(value), CultureInfo.InvariantCulture));
-        if (type == typeof(float)) return float.Parse(Text(value), NumberStyles.Float, CultureInfo.InvariantCulture);
-        if (type == typeof(double)) return double.Parse(Text(value), NumberStyles.Float, CultureInfo.InvariantCulture);
-        // A ulong may exceed long's range.
-        if (type == typeof(ulong)) return ulong.Parse(Text(value), CultureInfo.InvariantCulture);
-        if (type.IsPrimitive) return System.Convert.ChangeType(long.Parse(Text(value), CultureInfo.InvariantCulture), type, CultureInfo.InvariantCulture);
-        if (ValueReader.Read(value, type) is { } builtin) return builtin;
-        if (type.IsArray) return Array(value, type.GetElementType()!, path);
-        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)) return List(value, type, path);
-        if (typeof(IPersistentCalls).IsAssignableFrom(type)) return Event(value, type, path);
-        if (SerializableInstance.IsSerializedClass(type))
+        if (AsReference(value) is { } reference)
+            return reference.NameEquals("$managed"u8) ? Managed(reference.Value, type, path) : Reference(reference, type, path);
+
+        var conversion = Conversions.GetOrAdd(type, static type => Classify(type));
+        return conversion.Kind switch
         {
-            var nested = SerializableInstance.Create(type);
-            Bind(nested, value, path);
-            return nested;
-        }
-        throw new SceneLoadException($"{path}: {type} fields cannot be loaded");
+            Kind.String => value.GetString(),
+            Kind.Boolean => Text(value) switch { "0" => false, "1" => true, var other => throw new FormatException(other) },
+            Kind.Enum => Enum.ToObject(type, long.Parse(Text(value), CultureInfo.InvariantCulture)),
+            Kind.Float => float.Parse(Text(value), NumberStyles.Float, CultureInfo.InvariantCulture),
+            Kind.Double => double.Parse(Text(value), NumberStyles.Float, CultureInfo.InvariantCulture),
+            Kind.ULong => ulong.Parse(Text(value), CultureInfo.InvariantCulture),
+            // Convert the parsed long directly, with the same overflow error as ChangeType.
+            Kind.Int => System.Convert.ToInt32(long.Parse(Text(value), CultureInfo.InvariantCulture)),
+            Kind.Primitive => System.Convert.ChangeType(long.Parse(Text(value), CultureInfo.InvariantCulture), type, CultureInfo.InvariantCulture),
+            Kind.Builtin => conversion.Read!(value),
+            Kind.Array => Array(value, conversion.Element!, path),
+            Kind.List => List(value, type, conversion.Element!, path),
+            Kind.Event => Event(value, type, path),
+            Kind.Serialized => Nested(value, type, path),
+            _ => throw new SceneLoadException($"{path}: {type} fields cannot be loaded"),
+        };
+    }
+
+    private enum Kind { Unsupported, String, Boolean, Enum, Float, Double, ULong, Int, Primitive, Builtin, Array, List, Event, Serialized }
+    private readonly record struct Conversion(Kind Kind, Type? Element = null, Func<JsonElement, object>? Read = null);
+
+    private static Conversion Classify(Type type)
+    {
+        if (type == typeof(string)) return new(Kind.String);
+        if (type == typeof(bool)) return new(Kind.Boolean);
+        if (type.IsEnum) return new(Kind.Enum);
+        if (type == typeof(float)) return new(Kind.Float);
+        if (type == typeof(double)) return new(Kind.Double);
+        // A ulong may exceed long's range.
+        if (type == typeof(ulong)) return new(Kind.ULong);
+        if (type.IsPrimitive) return new(type == typeof(int) ? Kind.Int : Kind.Primitive);
+        if (ValueReader.ReaderFor(type) is { } read) return new(Kind.Builtin, Read: read);
+        if (type.IsArray) return new(Kind.Array, type.GetElementType()!);
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)) return new(Kind.List, type.GetGenericArguments()[0]);
+        if (typeof(IPersistentCalls).IsAssignableFrom(type)) return new(Kind.Event);
+        return new(SerializableInstance.IsSerializedClass(type) ? Kind.Serialized : Kind.Unsupported);
+    }
+
+    private object Nested(JsonElement value, Type type, BindingPath path)
+    {
+        var nested = SerializableInstance.Create(type);
+        Bind(nested, value, path);
+        return nested;
     }
 
     /// <summary>The reference a value is, when it is a one-member object such as <c>{"$object": 3}</c>.</summary>
     private static JsonProperty? AsReference(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Object) return null;
-        var members = value.EnumerateObject().Take(2).ToList();
-        return members is [{ Name: ['$', ..] } only] ? only : null;
+        var members = value.EnumerateObject();
+        if (!members.MoveNext()) return null;
+        var only = members.Current;
+        return !members.MoveNext() && only.Name.StartsWith('$') ? only : null;
     }
 
     /// <summary>A <c>[SerializeReference]</c> value: an instance of the class the plan names, which must be
     /// assignable to the field's declared type, with its fields bound.</summary>
-    private object Managed(JsonElement value, Type declared, string path)
+    private object Managed(JsonElement value, Type declared, BindingPath path)
     {
         var (assembly, name) = (Text(value.GetProperty("assembly")), Text(value.GetProperty("class")));
         var resolver = assemblies
@@ -99,7 +136,7 @@ internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<str
 
     private static string Text(JsonElement value) => value.GetString() ?? throw new FormatException("expected a value");
 
-    private object? Reference(JsonProperty reference, Type type, string path)
+    private object? Reference(JsonProperty reference, Type type, BindingPath path)
     {
         var target = resolve(reference);
         if (target is UnbuiltComponent unbuilt && difference is not null)
@@ -114,34 +151,37 @@ internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<str
         return target;
     }
 
-    private System.Array Array(JsonElement value, Type element, string path)
+    private System.Array Array(JsonElement value, Type element, BindingPath path)
     {
-        var items = value.EnumerateArray().ToList();
-        var array = System.Array.CreateInstance(element, items.Count);
-        for (var i = 0; i < items.Count; i++) array.SetValue(Value(items[i], element, $"{path}[{i}]"), i);
+        var array = System.Array.CreateInstance(element, value.GetArrayLength());
+        var i = 0;
+        foreach (var item in value.EnumerateArray())
+        {
+            array.SetValue(Value(item, element, path.Index(i)), i);
+            i++;
+        }
         return array;
     }
 
-    private IList List(JsonElement value, Type type, string path)
+    private IList List(JsonElement value, Type type, Type element, BindingPath path)
     {
-        var list = (IList)Activator.CreateInstance(type)!;
-        var element = type.GetGenericArguments()[0];
+        var list = (IList)Activator.CreateInstance(type, value.GetArrayLength())!;
         var i = 0;
-        foreach (var item in value.EnumerateArray()) list.Add(Value(item, element, $"{path}[{i++}]"));
+        foreach (var item in value.EnumerateArray()) list.Add(Value(item, element, path.Index(i++)));
         return list;
     }
 
     /// <summary>A UnityEvent with its authored calls. Each call's method is checked now, so a
     /// renamed method fails the load instead of the event.</summary>
-    private object Event(JsonElement value, Type type, string path)
+    private object Event(JsonElement value, Type type, BindingPath path)
     {
         var target = (IPersistentCalls)Activator.CreateInstance(type, nonPublic: true)!;
-        var calls = value.GetProperty("m_PersistentCalls").GetProperty("m_Calls").EnumerateArray().ToList();
-        for (var i = 0; i < calls.Count; i++)
+        var calls = value.GetProperty("m_PersistentCalls").GetProperty("m_Calls");
+        var i = 0;
+        foreach (var call in calls.EnumerateArray())
         {
-            var call = calls[i];
             var arguments = call.GetProperty("m_Arguments");
-            var at = $"{path} call {i}";
+            var at = path.Call(i++);
             var persistent = new PersistentCall
             {
                 Target = (UnityEngine.Object?)Value(call.GetProperty("m_Target"), typeof(UnityEngine.Object), at),
@@ -158,5 +198,36 @@ internal sealed class FieldBinder(Func<JsonProperty, object> resolve, Action<str
             catch (Exception error) { throw new SceneLoadException($"{at}: {error.Message}", error); }
         }
         return target;
+    }
+
+    private readonly record struct PathPart(string Prefix, string? Field, int Index);
+
+    // Each root bind owns one buffer. A path's depth keeps its prefix intact while children reuse the tail.
+    private readonly struct BindingPath(string root, List<PathPart> parts, int depth = 0)
+    {
+        public BindingPath Field(string name) => Append(new(".", name, 0));
+        public BindingPath Index(int index) => Append(new("[", null, index));
+        public BindingPath Call(int index) => Append(new(" call ", null, index));
+
+        private BindingPath Append(PathPart part)
+        {
+            if (depth == parts.Count) parts.Add(part);
+            else parts[depth] = part;
+            return new(root, parts, depth + 1);
+        }
+
+        public override string ToString()
+        {
+            var text = new StringBuilder(root);
+            for (var i = 0; i < depth; i++)
+            {
+                var part = parts[i];
+                text.Append(part.Prefix);
+                if (part.Field is { } field) text.Append(field);
+                else text.Append(part.Index);
+                if (part.Prefix == "[") text.Append(']');
+            }
+            return text.ToString();
+        }
     }
 }

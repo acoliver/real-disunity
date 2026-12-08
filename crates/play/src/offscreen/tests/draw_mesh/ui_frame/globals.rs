@@ -358,7 +358,7 @@ fn assert_final_canvas(
         host,
         &snapshot,
         frame,
-        UiBatch::Prefix(&mut Default::default()),
+        crate::offscreen::UiBatch::Prefix(&mut Default::default()),
         assets,
     )
     .unwrap();
@@ -457,7 +457,7 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
     );
     assert_eq!(finished.report.built_by_kind["DrawMesh"], 2);
     let [width, height] = frame.atlas_size();
-    suffix.work.push(OffscreenWork::ReadPixels {
+    suffix.work.make_mut().push(OffscreenWork::ReadPixels {
         request: 1,
         texture: atlas_id(),
         x: 0,
@@ -465,7 +465,14 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         width,
         height,
     });
-    let read = host.flush(&suffix, &frame.assets(&assets)).unwrap();
+    let read = flush_canvas_batch(
+        &mut host,
+        &suffix,
+        &frame,
+        UiBatch::Prefix(&mut Default::default()),
+        &frame.assets(&assets),
+    )
+    .unwrap();
     assert_eq!(read.pixels.len(), 1);
     let texel =
         |x: usize| std::array::from_fn(|channel| super::byte(read.pixels[0].rgba[4 * x + channel]));

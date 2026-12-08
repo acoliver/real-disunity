@@ -170,7 +170,7 @@ impl RetainedRenderers {
                 // Canvas placement can change whether a captured leaf is representable.
                 return Ok(false);
             };
-            self.views.views[index as usize] = view;
+            self.views.views.make_mut()[index as usize] = view;
         }
         world.graphics.snapshot_revisions.changed(Group::Renderers);
         rebuilt(world, "renderer entries");

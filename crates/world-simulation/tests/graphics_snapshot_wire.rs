@@ -416,6 +416,7 @@ fn a_render_texture_sampler_round_trips() {
     };
     snapshot
         .render_textures
+        .make_mut()
         .values_mut()
         .next()
         .unwrap()

@@ -680,12 +680,12 @@ fn a_set_naming_a_renderer_the_snapshot_does_not_list_is_refused_on_decode() {
     let mut snapshot = snapshot(&mut scene.world);
     assert_eq!(snapshot.renderers.len(), 1);
     assert_eq!(decode(&encode(&snapshot).unwrap()).unwrap(), snapshot);
-    snapshot.renderer_sets[0].push(1);
+    snapshot.renderer_sets.make_mut()[0].push(1);
     assert_eq!(
         decode(&encode(&snapshot).unwrap()),
         Err(WireError::RendererOutOfRange(1))
     );
-    snapshot.renderer_sets[0] = vec![u32::MAX];
+    snapshot.renderer_sets.make_mut()[0] = vec![u32::MAX];
     assert_eq!(
         decode(&encode(&snapshot).unwrap()),
         Err(WireError::RendererOutOfRange(u32::MAX))

@@ -448,7 +448,7 @@ impl RendererBuilder {
         let mut builder = Self::new(captured.len());
         for set in captured {
             let indices = builder.set_indices(world, set)?;
-            builder.listing.sets.push(indices);
+            builder.listing.sets.make_mut().push(indices);
         }
         Ok(builder)
     }
@@ -467,7 +467,7 @@ impl RendererBuilder {
             }
             let at = self.read_view(world, handle)?.map(|view| {
                 let at = index_of(self.listing.views.len());
-                self.listing.views.push(view);
+                self.listing.views.make_mut().push(view);
                 at
             });
             self.indices.insert(handle, at);

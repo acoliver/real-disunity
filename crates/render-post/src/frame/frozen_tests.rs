@@ -170,7 +170,8 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
     for pass in &mut feature.passes {
         let resource = match pass.slot {
             PassSlot::BeforeAlphaDepth | PassSlot::TransparentWaterMask => "scene depth",
-            PassSlot::ReflectionResolve => "before alpha depth",
+            PassSlot::ReflectionResolve if pass.occurrence == 0 => "before alpha depth",
+            PassSlot::ReflectionResolve => crate::REFLECTION_RADIANCE,
             PassSlot::ReflectionMip(_)
             | PassSlot::ScreenSpaceAfterTransparent
             | PassSlot::Game(GamePlace::AfterTransparent) => crate::REFLECTION_RADIANCE,
@@ -373,4 +374,21 @@ fn frozen_stock_alpha_requires_reflection_producers_used_by_resolve() {
     let trace = passes.pop().unwrap();
     passes.insert(6, trace);
     assert_eq!(validate_stock_order(&passes, &features), Ok(()));
+}
+
+#[test]
+fn frozen_stock_alpha_allows_later_reflection_resolve_for_diagnostics() {
+    let mut passes = alpha_plan();
+    let trace = reflection_trace(passes[6].color.as_ref().unwrap());
+    let mut diagnostic = PassDeclaration::nth(PassSlot::ReflectionResolve, 1);
+    diagnostic.color = Some(AttachmentDeclaration {
+        resource: ResourceRef::new("diagnostic radiance"),
+        ..trace.color.clone().unwrap()
+    });
+    passes.insert(6, trace);
+    passes.push(diagnostic);
+    assert_eq!(alpha_order(&passes), Ok(()));
+
+    passes.last_mut().unwrap().color = passes[7].color.clone();
+    assert_late_composition_refused(&passes);
 }

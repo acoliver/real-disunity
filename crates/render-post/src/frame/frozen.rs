@@ -63,10 +63,7 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         | PassSlot::Opaque => {
             matches!(earlier, PassSlot::Game(GamePlace::AfterDepthPrepass))
         }
-        PassSlot::TransparentAlpha => matches!(
-            earlier,
-            PassSlot::BeforeAlphaDepth | PassSlot::ReflectionResolve
-        ),
+        PassSlot::TransparentAlpha => matches!(earlier, PassSlot::BeforeAlphaDepth),
         PassSlot::ContourIds
         | PassSlot::ReflectionTrace
         | PassSlot::ReflectionResolve
@@ -119,9 +116,8 @@ fn validate_stock_alpha(
         return Ok(());
     };
     let scene_color = passes[alpha].color.as_ref().map(|color| color.resource);
-    let pre_alpha_reflections = passes
-        .iter()
-        .any(|pass| pass.slot == PassSlot::ReflectionResolve);
+    let stock_resolve = PassEntry::new(PassSlot::ReflectionResolve);
+    let pre_alpha_reflections = passes.iter().any(|pass| pass.entry() == stock_resolve);
     let alpha_position = PassSlot::TransparentAlpha.forward_order(pre_alpha_reflections);
     let required = if pre_alpha_reflections
         && passes[alpha + 1..]
@@ -139,7 +135,9 @@ fn validate_stock_alpha(
             })
         } else if index == alpha {
             passes[alpha + 1..].iter().find(|candidate| {
-                if reflection_producer(candidate.slot) {
+                if candidate.slot == PassSlot::ReflectionResolve {
+                    candidate.entry() == stock_resolve
+                } else if reflection_producer(candidate.slot) {
                     candidate
                         .written()
                         .iter()

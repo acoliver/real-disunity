@@ -440,7 +440,7 @@ fn gpu_nonfinite_inputs_cannot_poison_histogram_or_bloom() {
 }
 
 // Use the production reader stages directly: the public tone map requires a half-float scene.
-pub(super) struct OverflowReadback(crate::hdr_post::HdrPost, f64);
+pub(super) struct OverflowReadback(crate::hdr_post::HdrPost, f64, ToneMap);
 
 impl StageFactory for OverflowReadback {
     fn build(
@@ -455,7 +455,7 @@ impl StageFactory for OverflowReadback {
             0,
             wgpu::TextureFormat::Rgba8UnormSrgb,
             self.1,
-            ToneMap::Reinhard,
+            self.2,
         ))
     }
 }
@@ -475,6 +475,16 @@ impl OverflowReadback {
         size: [u32; 2],
         exposure: f64,
     ) -> PostChain<Self> {
+        Self::with_curve(device, settings, size, exposure, ToneMap::Reinhard)
+    }
+
+    fn with_curve(
+        device: &wgpu::Device,
+        settings: &HdrPostSettings,
+        size: [u32; 2],
+        exposure: f64,
+        curve: ToneMap,
+    ) -> PostChain<Self> {
         PostChain::new(
             device,
             FrameConfig::new(size, wgpu::TextureFormat::Rgba32Float, 1),
@@ -482,6 +492,7 @@ impl OverflowReadback {
             Self(
                 crate::hdr_post::HdrPost::new(device, settings).unwrap(),
                 exposure,
+                curve,
             ),
             crate::SceneDepth::Independent,
         )
@@ -684,3 +695,6 @@ mod timing_identity_tests;
 
 #[path = "hdr_compatibility_tests.rs"]
 mod hdr_compatibility_tests;
+
+#[path = "hdr_curve_parity_tests.rs"]
+mod hdr_curve_parity_tests;

@@ -181,8 +181,10 @@ unclamped bloom bright-extraction curve. Bloom is added before exposure, then
 the selected curve runs before the attachment's single sRGB encoding. Negative
 radiance and NaN map to zero; positive infinity and values above 65,504 read as
 65,504 before exposure. Zero exposure maps
-all radiance to zero. `ToneMap::evaluate` and `ToneMapOutput::evaluate` evaluate
-the display curve without the GPU attachment read limit.
+all scene radiance to zero. `ToneMap::evaluate`, `ToneMapOutput::evaluate` and
+`ColorGrading::evaluate` apply the same 65,504 cap to scene input before exposure.
+In the graded path, the CPU reference sanitizes its bloom argument. The shader
+adds the filtered bloom as read, scaled by bloom intensity.
 
 FXAA uses `(R + 2G + B) / 4` as its luminance proxy. `HdrPostSettings::resolve` is
 `PostResolve::Fxaa(FxaaSettings { strength, quality })` to enable it. `strength` is

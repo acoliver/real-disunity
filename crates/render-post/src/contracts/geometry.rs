@@ -3,14 +3,14 @@ use std::ops::Range;
 use super::{AccessMode, BufferUse, BufferUseKind, BufferView, ContractError, ResourceRegistry};
 
 /// Index format and byte slice are retained together, never supplied at encoding time.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IndexBinding {
     pub view: BufferView,
     pub format: wgpu::IndexFormat,
 }
 
 /// Vertex slots correspond exactly to the pipeline's registered vertex layouts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DrawGeometry {
     pub vertex_buffers: Vec<BufferView>,
     pub index: Option<IndexBinding>,

@@ -57,9 +57,18 @@ impl AllocationIndex {
     }
 }
 
+/// Allocation identities from the previous build, indexed by exact GPU backing. Carries no
+/// versions, resource uses, or initialization state into the next registry.
+#[derive(Clone, Default)]
+pub struct ResourceImportKeys {
+    textures: HashMap<wgpu::Texture, AllocationKey>,
+    pub(super) buffers: HashMap<wgpu::Buffer, AllocationKey>,
+}
+
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
 #[derive(Clone, Default)]
 pub struct ResourceRegistry {
+    pub(super) prior_keys: ResourceImportKeys,
     pub(super) allocations: Vec<Allocation>,
     texture_index: AllocationIndex,
     texture_handles: HashMap<wgpu::Texture, usize>,
@@ -70,6 +79,32 @@ pub struct ResourceRegistry {
     retired: Vec<(AllocationKey, wgpu::Texture)>,
 }
 impl ResourceRegistry {
+    /// Starts a fresh registry that keeps allocation identities for matching physical backing.
+    /// Each import still declares its current lifetime, lease and initial version.
+    pub fn reusing_import_keys(prior_keys: ResourceImportKeys) -> Self {
+        Self {
+            prior_keys,
+            ..Self::default()
+        }
+    }
+
+    /// Ends import key reuse and returns the identities actually imported in this build.
+    pub fn finish_imports(&mut self) -> ResourceImportKeys {
+        self.prior_keys = ResourceImportKeys::default();
+        ResourceImportKeys {
+            textures: self
+                .allocations
+                .iter()
+                .map(|a| (a.texture.clone(), a.key))
+                .collect(),
+            buffers: self
+                .buffers
+                .iter()
+                .map(|a| (a.buffer.clone(), a.key))
+                .collect(),
+        }
+    }
+
     fn push_texture(&mut self, entry: Allocation) {
         let slot = self.allocations.len();
         self.texture_index.insert(entry.key, slot);
@@ -191,7 +226,12 @@ impl ResourceRegistry {
             }
             return Ok(existing.key);
         }
-        let key = next_key();
+        let key = self
+            .prior_keys
+            .textures
+            .get(texture)
+            .copied()
+            .unwrap_or_else(next_key);
         self.push_texture(Allocation {
             key,
             texture: texture.clone(),

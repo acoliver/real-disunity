@@ -1,10 +1,24 @@
 //! The two ways to plan a frame: building it, which counts what it writes and names the record
 //! that refused it, and checking it, which counts nothing.
 
+use std::collections::BTreeSet;
+
+use worldrunner_render_post::contracts::TypedOperation;
+
+use crate::error::ProgramError;
+use crate::ids::TextureId;
+
 use super::{
-    AuthoredProducer, OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState,
-    ProgramArena, ProgramRuntime, Refusal,
+    AssemblyStorage, AuthoredProducer, ConstantsPlan, DefaultBuffers, DrawCounts, Finish,
+    OffscreenError, OffscreenFrame, OffscreenOperations, OffscreenState, PlannedRecords,
+    ProgramArena, ProgramRuntime, Refusal, Tracker, constants_use, dots, make_producer_plan,
+    producer, steps,
 };
+
+struct PlannedAssembly {
+    storage: AssemblyStorage,
+    records: PlannedRecords,
+}
 
 impl OffscreenState {
     /// Resolves and packs one frame into the typed operations that run it, in call order.
@@ -112,5 +126,147 @@ impl OffscreenState {
         self.assemble(runtime, arena, frame, None)
             .map(|_operations| ())
             .map_err(|refusal| refusal.error)
+    }
+
+    /// Plans one frame into its operations and the render textures they write, and keeps nothing of
+    /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
+    /// [`check`](Self::check) never does.
+    fn assemble(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+    ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
+        let defaults = self.prepare_targets(runtime, arena, frame)?;
+        let planned = self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref())?;
+        self.finish_assembly(runtime, arena, frame, selected, planned)
+    }
+
+    fn plan_assembly(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        defaults: DefaultBuffers,
+        selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
+    ) -> Result<PlannedAssembly, Refusal> {
+        let alignment = runtime
+            .device()
+            .limits()
+            .min_uniform_buffer_offset_alignment;
+        let lease = arena.lease();
+        let mut storage = AssemblyStorage {
+            tracker: Tracker::reusing_keys(lease.clone(), self.finish_cache.begin(&lease)),
+            constants: ConstantsPlan::new(alignment, self.constants_limits(runtime)),
+            missing: BTreeSet::new(),
+            counts: DrawCounts::default(),
+            shares: Vec::new(),
+        };
+        let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
+        Ok(PlannedAssembly { storage, records })
+    }
+
+    fn finish_assembly(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+        selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+        planned: PlannedAssembly,
+    ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
+        let mut storage = planned.storage;
+        let records = planned.records;
+        let planned_draws = records.steps.iter().map(steps::Step::planned_draws).sum();
+        let (operations, upload_count) = self.finish_steps(runtime, &mut storage, records.steps)?;
+        let tracker = storage.tracker;
+        let producer = make_producer_plan(
+            selected,
+            records.selected_range,
+            upload_count,
+            frame,
+            &operations,
+            &tracker,
+        );
+        runtime
+            .counters
+            .tracker_views_registered(tracker.registered_views());
+        let written = tracker.written_textures();
+        #[cfg(feature = "test-support")]
+        let original_roster = crate::offscreen::OriginalOperationRoster::freeze(
+            operations.iter().map(|operation| operation.id),
+        );
+        let operations = OffscreenOperations {
+            device: runtime.device().clone(),
+            authority: runtime.authority().clone(),
+            lease: arena.lease(),
+            tracker,
+            operations,
+            reads: records.reads,
+            exports: Vec::new(),
+            shares: storage.shares,
+            missing: storage.missing.into_iter().collect(),
+            counts: storage.counts,
+            constants_use: constants_use(&storage.constants),
+            planned_draws,
+            taps: records.taps,
+            terminal: None,
+            terminal_image: None,
+            producer,
+            #[cfg(feature = "test-support")]
+            original_roster,
+        };
+        Ok((operations, written))
+    }
+
+    fn finish_steps(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        storage: &mut AssemblyStorage,
+        steps: Vec<steps::Step>,
+    ) -> Result<(Vec<TypedOperation>, usize), OffscreenError> {
+        let (constants_keys, mut operations): (Vec<_>, Vec<_>) = self
+            .upload_constants(
+                runtime,
+                &mut storage.tracker,
+                &storage.constants,
+                &mut storage.shares,
+            )?
+            .into_iter()
+            .unzip();
+        let upload_count = operations.len();
+        let mut finish = Finish {
+            runtime,
+            tracker: &mut storage.tracker,
+            pipelines: &mut self.pipelines,
+            cache: &mut self.finish_cache,
+            constants: constants_keys,
+        };
+        let finished = finish.operations(steps);
+        self.finish_cache
+            .end(storage.tracker.registry.finish_imports());
+        operations.extend(finished?);
+        Ok((operations, upload_count))
+    }
+
+    fn prepare_targets(
+        &mut self,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        frame: &OffscreenFrame,
+    ) -> Result<DefaultBuffers, Refusal> {
+        if !arena.belongs_to(runtime) {
+            return Err(OffscreenError::from(ProgramError::ForeignArena).into());
+        }
+        self.textures.sync(runtime, &frame.render_textures)?;
+        let mut defaults = match self.defaults {
+            Some(defaults) => defaults,
+            None => DefaultBuffers::create(runtime)?,
+        };
+        if dots::frame_has_batch(frame) {
+            defaults.provide_indirect(runtime)?;
+        }
+        self.defaults = Some(defaults);
+        Ok(defaults)
     }
 }

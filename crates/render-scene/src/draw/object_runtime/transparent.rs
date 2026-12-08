@@ -11,24 +11,12 @@ use crate::renderer::ScenePipelines;
 impl SceneGpu {
     /// `Some` if a scene material can draw through a resident object's selected levels.
     pub(crate) fn blend_depth_write(&self) -> Option<bool> {
-        let pairs = self.drawn_pairs();
-        pairs
-            .iter()
-            .filter_map(|&(_, material, _)| self.objects.blend(material))
-            .map(|blend| blend.depth_write)
-            .max()
+        self.blend_summary.depth_write()
     }
 
     /// Whether any current placement can draw with a stock blended material.
     pub fn uses_stock_mesh_alpha(&self) -> bool {
-        let stamp = self.instances.layout_stamp(self.mesh_selection.len());
-        let blends = |(_, material, _)| self.objects.blend(material).is_some();
-        if let Some((at, pairs)) = &self.drawn_pair_memo.borrow().0
-            && *at == stamp
-        {
-            return pairs.iter().copied().any(blends);
-        }
-        self.collect_drawn_pairs().into_iter().any(blends)
+        self.blend_depth_write().is_some()
     }
 
     pub(crate) fn prepare_blends(
@@ -36,6 +24,9 @@ impl SceneGpu {
         pipelines: &ScenePipelines,
         frame: &FrameUniform,
     ) -> Result<(), FrameError> {
+        if !self.uses_stock_mesh_alpha() {
+            return Ok(());
+        }
         let mut context = None;
         for &(index, material, geometry) in self.drawn_pairs().iter() {
             if let Some(blend) = self.objects.blend(material) {

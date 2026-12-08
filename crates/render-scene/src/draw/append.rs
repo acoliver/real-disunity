@@ -564,6 +564,7 @@ impl SceneGpu {
         self.retained.lent_textures.get_mut().take();
         self.retained.material_uniforms.extend(uniforms);
         self.objects.extend(tables);
+        self.blend_summary.extend(&prepared.materials);
         self.objects.warm(pipelines.object_context());
         self.meshes.extend(meshes);
         self.retained.lent_meshes.get_mut().take();
@@ -682,6 +683,7 @@ impl SceneGpu {
         self.meshes[index] = uploaded;
         self.retained.lent_meshes.get_mut().take();
         self.mesh_selection[index] = replacement.selection;
+        self.refresh_blend_summary();
         self.instances
             .skin
             .replace_mesh(index, replacement.skeletons);

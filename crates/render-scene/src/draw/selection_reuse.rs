@@ -216,7 +216,7 @@ impl SceneGpu {
             &self.instances,
             &self.mesh_selection,
             &mut scratch,
-            &eligible,
+            self.blend_summary.filters_casters().then_some(&eligible),
         );
         for receiver in receivers {
             let key = (edits, receiver.to_cols_array().map(f32::to_bits));

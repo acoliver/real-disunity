@@ -20,7 +20,7 @@ pub(in crate::draw) fn caster_placement(
     instances: &Instances,
     meshes: &[MeshSelection],
     handle: InstanceHandle,
-    eligible: &dyn Fn(usize) -> bool,
+    eligible: Option<&dyn Fn(usize) -> bool>,
 ) -> Option<super::super::caster_edits::CasterBounds> {
     let (key, slot) = instances.location(handle).ok()?;
     let (object, visible) = instances.batches[&key].get(slot);
@@ -28,16 +28,19 @@ pub(in crate::draw) fn caster_placement(
         return None;
     }
     let mesh = &meshes[key.1];
-    let shape = if caster_materials(mesh, key.2).all(eligible) {
-        BatchShape::new(mesh, instances, key.2)
-    } else {
-        let materials: Vec<_> = caster_materials(mesh, key.2)
+    let shape = if let Some(eligible) = eligible
+        && !mesh.lod_materials(key.2).all(eligible)
+    {
+        let materials: Vec<_> = mesh
+            .lod_materials(key.2)
             .filter(|&material| eligible(material))
             .collect();
         if materials.is_empty() {
             return None;
         }
         BatchShape::with_materials(mesh, instances, materials)
+    } else {
+        BatchShape::new(mesh, instances, key.2)
     };
     let mut boxes = vec![[Vec3::ZERO; 2]; shape.reliefs().len()];
     shape.fill(mesh, instances, &object, &mut boxes);
@@ -61,15 +64,17 @@ struct Root {
     bounds: Bounds,
 }
 
-fn caster_materials(mesh: &MeshSelection, base: usize) -> impl Iterator<Item = usize> {
-    mesh.material_slots.iter().flat_map(move |slots| {
-        slots.is_none().then_some(base).into_iter().chain(
-            slots
-                .iter()
-                .flatten()
-                .map(|slot| slot.material().raw() as usize),
-        )
-    })
+impl MeshSelection {
+    pub(in crate::draw) fn lod_materials(&self, base: usize) -> impl Iterator<Item = usize> {
+        self.material_slots.iter().flat_map(move |slots| {
+            slots.is_none().then_some(base).into_iter().chain(
+                slots
+                    .iter()
+                    .flatten()
+                    .map(|slot| slot.material().raw() as usize),
+            )
+        })
+    }
 }
 
 /// Every batch's casters, borrowed once to fit any number of receivers, as the cascades of a
@@ -79,7 +84,7 @@ pub(in crate::draw) struct CasterScan<'a> {
     instances: &'a Instances,
     meshes: &'a [MeshSelection],
     scratch: &'a mut FitScratch,
-    eligible: &'a dyn Fn(usize) -> bool,
+    eligible: Option<&'a dyn Fn(usize) -> bool>,
     /// Made by the first fit, so a scan that fits nothing refreshes and borrows nothing.
     batches: Option<Batches<'a>>,
 }
@@ -95,7 +100,7 @@ impl<'a> CasterScan<'a> {
         instances: &'a Instances,
         meshes: &'a [MeshSelection],
         scratch: &'a mut FitScratch,
-        eligible: &'a dyn Fn(usize) -> bool,
+        eligible: Option<&'a dyn Fn(usize) -> bool>,
     ) -> Self {
         Self {
             instances,
@@ -119,10 +124,11 @@ impl<'a> CasterScan<'a> {
                 .iter()
                 .filter_map(|(key, batch)| {
                     let mesh = &meshes[key.1];
-                    let filtered = if caster_materials(mesh, key.2).all(eligible) {
-                        None
-                    } else {
-                        let mut materials: Vec<_> = caster_materials(mesh, key.2)
+                    let filtered = if let Some(eligible) = eligible
+                        && !mesh.lod_materials(key.2).all(eligible)
+                    {
+                        let mut materials: Vec<_> = mesh
+                            .lod_materials(key.2)
                             .filter(|&material| eligible(material))
                             .collect();
                         if materials.is_empty() {
@@ -135,6 +141,8 @@ impl<'a> CasterScan<'a> {
                             instances,
                             shape: BatchShape::with_materials(mesh, instances, materials),
                         })
+                    } else {
+                        None
                     };
                     Some(Casters {
                         placements: batch.slots(),

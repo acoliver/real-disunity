@@ -156,6 +156,7 @@ impl SceneGpu {
     ) -> Result<InstanceHandle, InstanceError> {
         self.validate_relief_placement(object)?;
         let handle = self.instances.add(object, visible)?;
+        self.adjust_blend_placement(object, true);
         let added = self.caster_bounds(handle);
         self.record_caster_change(None, added);
         Ok(handle)
@@ -174,8 +175,10 @@ impl SceneGpu {
 
     /// Removes a placement without moving surviving batch slots or rewriting bytes.
     pub fn remove_instance(&mut self, handle: InstanceHandle) -> Result<(), InstanceError> {
+        let object = self.instances.get(handle)?.0;
         let removed = self.caster_bounds(handle);
         self.instances.remove(handle)?;
+        self.adjust_blend_placement(object, false);
         self.record_caster_change(removed, None);
         Ok(())
     }

@@ -44,6 +44,7 @@ pub use append::PreparedAppend;
 pub use append::PreparedMeshReplacement;
 pub use append::PreparedTextureReplacement;
 pub use append::ResourceBase;
+mod blend_summary;
 mod caster_edits;
 mod celestial;
 mod compaction;
@@ -352,6 +353,7 @@ pub struct SceneGpu {
     caster_fits: selection_reuse::CasterFits,
     /// The pairs the batches draw, until a placement or table changes.
     drawn_pair_memo: RefCell<object_runtime::DrawnPairs>,
+    blend_summary: blend_summary::BlendSummary,
     /// What the recording sinks of the scene's passes fill, reused from pass to pass.
     sink_scratch: RefCell<object_runtime::SinkScratch>,
     /// What every view's selection reads of each batch that holds while no placement or table
@@ -455,7 +457,7 @@ impl SceneGpu {
         )?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
-        let gpu = Self {
+        let mut gpu = Self {
             pass_counters: pass_statistics::PassCounters::default(),
             effect_statistics: std::rc::Rc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
@@ -487,6 +489,7 @@ impl SceneGpu {
             views: Default::default(),
             caster_fits: selection_reuse::CasterFits::default(),
             drawn_pair_memo: RefCell::default(),
+            blend_summary: blend_summary::BlendSummary::default(),
             sink_scratch: RefCell::default(),
             placement_rows: RefCell::default(),
             selection_threads: visibility::selection_threads(),
@@ -508,6 +511,8 @@ impl SceneGpu {
                 material_uniforms,
             },
         };
+        gpu.blend_summary.extend(scene.resources().materials());
+        gpu.refresh_blend_summary();
         gpu.finish_upload(device, authority, scene)
     }
 

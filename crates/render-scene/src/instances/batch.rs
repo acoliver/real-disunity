@@ -244,7 +244,11 @@ impl InstanceBatch {
     }
 
     pub fn has_instances(&self) -> bool {
-        self.free.len() != self.placements.len()
+        self.occupied() != 0
+    }
+
+    pub fn occupied(&self) -> usize {
+        self.placements.len() - self.free.len()
     }
 
     /// Whether `ready_for` is true for every owner and whatever a transaction has staged: the

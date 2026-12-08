@@ -286,7 +286,7 @@ fn affine_visibility_and_caster_bounds_contain_the_stretched_corner() {
     let handle = instances.add(object(transform), true).unwrap();
     let corner = Vec3::new(1.3, 0.2, 0.9);
     let visible = selection.world_bounds(&transform);
-    let caster = super::casters::caster_placement(&instances, &[selection], handle, &|_| true)
+    let caster = super::casters::caster_placement(&instances, &[selection], handle, None)
         .unwrap()
         .bounds;
     for bounds in [visible, caster] {

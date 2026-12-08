@@ -657,7 +657,7 @@ The library's synthetic retained-player UI test runs the managed host and captur
 windowless frames.
 It requires .NET 8 and a GPU adapter and checks image bytes,
 text, clipping and unchanged-frame UI update counts without opening a window.
-`retained_gpu_tests.rs` plays the portable readback fixture the same way with the offscreen work on a device: a script blits a colour with no material, reads it back into a `Texture2D` and shows it in a UI image, and the captured frames show the first colour and, after a later `Update`, the second.
+`retained_gpu_tests.rs` exercises real 2048² and 512² render-target readbacks. The script adds a checker to each mipped `Texture2D`, applies it, and draws a minified, point-sampled UI image. The captured pixels must match the box-filtered color exactly in both frames.
 
 `retained_screen_tests.rs` runs a script that clears `CameraTarget` to yellow.
 It checks every pixel of the first and fourth window captures and that the update with the script's clears numbered the screen.

@@ -41,7 +41,7 @@ fn quad(x0: f32, x1: f32, z0: f32, z1: f32, index: u32) -> vec4<f32> {
     return quad(-1.0, 1.0, 0.75, 0.75, index);
 }
 @vertex fn vs_flat(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    return quad(-1.0, 1.0, 20000.0 / 65535.0, 20000.0 / 65535.0, index);
+    return quad(-1.0, 1.0, 0.375, 0.375, index);
 }
 @vertex fn vs_slope(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     return quad(-1.0, 1.0, 0.2, 0.6, index);
@@ -64,9 +64,6 @@ const D32: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const CLEARED: f64 = 1.0;
 /// One 16-bit depth step, `1 / 65535`.
 const STEP16: f64 = 1.0 / 65535.0;
-/// The smallest difference a `Depth16Unorm` buffer resolves, `2^-16`, which the constant term of
-/// a depth bias is a multiple of.
-const RESOLVABLE16: f64 = 1.0 / 65536.0;
 /// Half a step for rounding to the nearest code, plus a hundredth of a step for the f32
 /// arithmetic of the interpolated depth and of the bias (about `2^-24` relative, far below it).
 const D16_TOLERANCE: f64 = 0.51 * STEP16;
@@ -321,23 +318,48 @@ fn programs(runtime: &ProgramRuntime, entry: &str) -> [GraphicsProgram; 2] {
     ]
 }
 
+fn depth_with_constant_bias(flat_depth: f32, constant: i32) -> f64 {
+    // A flat Depth32Float primitive has zero slope and max z = flat_depth. The WebGPU
+    // depth-bias CTS uses 2^(exponent(max z) - 23), the spacing to the next float at that depth.
+    // The bias here is unclamped.
+    let unit = f64::from(flat_depth.next_up()) - f64::from(flat_depth);
+    f64::from(flat_depth) + f64::from(constant) * unit
+}
+
+#[test]
+fn depth32_constant_bias_uses_the_exponent_of_the_primitive_depth() {
+    // These flat primitives have exponents -2 and -1, respectively. Float32 stores 23 fraction
+    // bits, so a bias of 100 moves them by 100 * 2^-25 and 100 * 2^-24, respectively.
+    for (depth, unit) in [(0.375_f32, 2.0_f64.powi(-25)), (0.75, 2.0_f64.powi(-24))] {
+        for constant in [-100, 0, 100] {
+            let want = f64::from(depth) + f64::from(constant) * unit;
+            let got = depth_with_constant_bias(depth, constant);
+            assert!(
+                (got - want).abs() <= EXACT,
+                "depth {depth}, constant {constant}: got {got}, want {want}"
+            );
+        }
+    }
+}
+
 #[test]
 fn depth_bias_moves_the_written_depth_by_the_state_value() {
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime();
-    let signature = depth_only(D16);
-    let flat_depth = 20000.0 * STEP16;
+    let flat_depth = 0.375;
 
+    // wgpu delegates fixed-point bias to the native API, and Metal and Vulkan can differ by a
+    // Depth16Unorm code. Use Depth32Float for the constant term as the WebGPU CTS does. At 3/8
+    // the unit is 2^-25, and adding or subtracting 100 units leaves an exactly representable f32.
     for (index, flat) in programs(&runtime, "vs_flat").iter().enumerate() {
-        // A primitive of constant depth has no slope, so the bias is its constant term alone:
-        // `constant` times the smallest difference the unorm buffer resolves.
         for constant in [0, 100, -100] {
-            let draw = prepare(&mut runtime, flat, &biased(constant, 0.0), signature).unwrap();
-            let want = flat_depth + f64::from(constant) * RESOLVABLE16;
+            let draw =
+                prepare(&mut runtime, flat, &biased(constant, 0.0), depth_only(D32)).unwrap();
+            let want = depth_with_constant_bias(flat_depth, constant);
             assert_depths(
-                &drawn(&gpu, D16, &[&draw]),
+                &drawn(&gpu, D32, &[&draw]),
                 |_, _| want,
-                D16_TOLERANCE,
+                EXACT,
                 &format!("program {index}, constant {constant}"),
             );
         }
@@ -349,7 +371,7 @@ fn depth_bias_moves_the_written_depth_by_the_state_value() {
     // the bias adds `slope_scale` times it. Its depth at the centre of column x is 0.25 + 0.1 x.
     for (index, slope) in programs(&runtime, "vs_slope").iter().enumerate() {
         for scale in [0.0, 2.0] {
-            let draw = prepare(&mut runtime, slope, &biased(0, scale), signature).unwrap();
+            let draw = prepare(&mut runtime, slope, &biased(0, scale), depth_only(D16)).unwrap();
             assert_depths(
                 &drawn(&gpu, D16, &[&draw]),
                 |x, _| 0.25 + 0.1 * f64::from(x) + f64::from(scale) * 0.1,

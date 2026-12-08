@@ -73,6 +73,36 @@ fn move_to(world: &mut World, owner: ObjectHandle, translation: Vec3) {
 }
 
 #[test]
+fn steady_shadow_gather_uses_one_cache_lookup_per_caster() {
+    let mut world = world();
+    let a = object(&mut world);
+    let b = object(&mut world);
+    let roster = [source(&mut world, a), source(&mut world, b)];
+    assert_eq!(check(&mut world, &roster), 2);
+    BOX_CACHE_LOOKUPS.with(|count| count.set(0));
+    assert_eq!(check(&mut world, &roster), 0);
+    let probes = BOX_CACHE_LOOKUPS.with(std::cell::Cell::get);
+    eprintln!("steady shadow gather: {probes} cache lookups for two casters");
+    assert_eq!(probes, roster.len());
+}
+
+#[test]
+fn reused_renderer_slot_does_not_reuse_the_retired_box() {
+    let mut world = world();
+    let original = object(&mut world);
+    let first = source(&mut world, original);
+    assert_eq!(check(&mut world, &[first]), 1);
+    let new_owner = object(&mut world);
+    world.remove_component(first.renderer).unwrap();
+    move_to(&mut world, new_owner, Vec3::X);
+    let replacement = source(&mut world, new_owner);
+    assert_eq!(first.renderer.0.slot, replacement.renderer.0.slot);
+    assert_ne!(first.renderer, replacement.renderer);
+    assert_eq!(check(&mut world, &[first, replacement]), 1);
+    assert_eq!(check(&mut world, &[replacement]), 0);
+}
+
+#[test]
 fn perf20_shadow_unchanged_and_one_parent_move_update_zero_and_one_box() {
     let mut world = world();
     let owners: Vec<_> = (0..16).map(|_| object(&mut world)).collect();

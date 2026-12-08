@@ -222,6 +222,8 @@ Records of one mask share a set while nothing that decides drawing changes.
 The world carries a layer index of renderer candidates across frames and refreshes affected owners from the presentation change log.
 Each capture checks activity and Canvas ancestry in the current world and preserves component slot order before appending Canvas leaves in hierarchy order.
 A native shadow gather visits the managed roster in order and reuses world-space boxes while the owner's pose and effective local geometry stay the same.
+Each validated renderer looks up its box by component slot and generation.
+Hierarchy, activity, and transform changes invalidate boxes on affected objects and descendants before the next gather.
 Parent changes invalidate descendant poses, and mesh bounds written outside the presentation log are read when resolving local geometry.
 A counter gives each set its validity. `set_active`, a parent or layer change and a published construction advance it, and so does a mesh renderer or mesh filter that is added or removed while it decides drawing.
 Editing a component advances it only when what the component contributes to drawing changes: a renderer's enabled, forced-off or kind setting, or a filter gaining or losing its drawn mesh. A new material, property block or mesh id keeps the set.

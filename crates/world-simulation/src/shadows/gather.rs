@@ -4,7 +4,6 @@ use crate::presentation_revisions::{
 };
 use crate::{ComponentDesc, ComponentHandle, ObjectHandle, RendererKind, World, WorldError};
 use glam::{Mat4, Vec3};
-use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LocalBounds {
@@ -69,21 +68,16 @@ impl Shape<'_> {
 
 #[derive(Clone, Copy)]
 struct CachedBox {
-    pose: u64,
+    generation: u32,
     shape: ShapeKey,
     bounds: Option<(Vec3, Vec3)>,
 }
 
 #[derive(Clone, Default)]
-struct ObjectBoxes {
-    pose: u64,
-    renderers: FxHashMap<ComponentHandle, CachedBox>,
-}
-
-#[derive(Clone, Default)]
 pub(crate) struct ShadowBoxes {
     cursor: PresentationCursor,
-    objects: FxHashMap<ObjectHandle, ObjectBoxes>,
+    // One row per component slot, allocated up to the highest caster slot used.
+    renderers: Vec<Option<CachedBox>>,
 }
 
 impl ShadowBoxes {
@@ -93,34 +87,37 @@ impl ShadowBoxes {
         }
         match world.changes_since(self.cursor, PresentationKinds::ALL) {
             PresentationChanges::FullResync { cursor } => {
-                self.objects.clear();
+                self.renderers.clear();
                 self.cursor = cursor;
             }
             PresentationChanges::Changes { cursor, changes } => {
-                let mut roots = Vec::new();
-                for change in changes {
-                    match change.kind {
-                        PresentationKind::Hierarchy if change.deleted => {
-                            self.objects.remove(&change.object);
-                        }
-                        PresentationKind::Render if change.deleted => {
-                            // Drop any boxes for retired renderer handles on this owner.
-                            self.objects.remove(&change.object);
-                        }
-                        PresentationKind::Hierarchy
-                        | PresentationKind::Activity
-                        | PresentationKind::Transform => {
-                            roots.push(change.object);
-                        }
-                        _ => {}
-                    }
-                }
+                let roots: Vec<_> = changes
+                    .into_iter()
+                    .filter(|change| {
+                        !change.deleted
+                            && matches!(
+                                change.kind,
+                                PresentationKind::Hierarchy
+                                    | PresentationKind::Activity
+                                    | PresentationKind::Transform
+                            )
+                    })
+                    .map(|change| change.object)
+                    .collect();
                 for owner in world.descendants(&roots).into_iter().chain(roots) {
-                    if let Some(boxes) = self.objects.get_mut(&owner) {
-                        boxes.pose = cursor.0;
-                    }
+                    self.invalidate_owner(world, owner);
                 }
                 self.cursor = cursor;
+            }
+        }
+    }
+
+    fn invalidate_owner(&mut self, world: &World, owner: ObjectHandle) {
+        if let Ok(object) = world.live_object(owner) {
+            for handle in &object.components {
+                if let Some(row) = self.renderers.get_mut(handle.0.slot as usize) {
+                    *row = None;
+                }
             }
         }
     }
@@ -132,25 +129,30 @@ impl ShadowBoxes {
         renderer: ComponentHandle,
         shape: Shape<'_>,
     ) -> Option<(Vec3, Vec3)> {
-        let object = self.objects.entry(owner).or_default();
-        let key = shape.key();
-        // Compare the effective geometry, including bounds written outside the world ledger.
-        let entry = object
-            .renderers
-            .entry(renderer)
-            .or_insert_with(|| CachedBox {
-                pose: object.pose,
-                shape: key,
-                bounds: shape.world_box(world, owner),
-            });
-        if entry.pose != object.pose || entry.shape != key {
-            *entry = CachedBox {
-                pose: object.pose,
-                shape: key,
-                bounds: shape.world_box(world, owner),
-            };
+        let index = renderer.0.slot as usize;
+        if self.renderers.len() <= index {
+            self.renderers.resize(index + 1, None);
         }
-        entry.bounds
+        #[cfg(test)]
+        BOX_CACHE_LOOKUPS.with(|count| count.set(count.get() + 1));
+        let cached = &mut self.renderers[index];
+        let generation = renderer.0.generation;
+        let key = shape.key();
+        // The shape can change outside the presentation ledger. A retired renderer's slot
+        // can also be reused for a different owner, which must not inherit its old box.
+        if let Some(entry) = cached
+            && entry.generation == generation
+            && entry.shape == key
+        {
+            return entry.bounds;
+        }
+        let bounds = shape.world_box(world, owner);
+        *cached = Some(CachedBox {
+            generation,
+            shape: key,
+            bounds,
+        });
+        bounds
     }
 }
 
@@ -285,5 +287,6 @@ mod tests;
 
 #[cfg(test)]
 thread_local! {
+    static BOX_CACHE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BOX_UPDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

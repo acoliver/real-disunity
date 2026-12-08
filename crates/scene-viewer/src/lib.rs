@@ -106,7 +106,7 @@ pub struct ViewerOptions {
     /// Maximum admitted submissions, in 1..=3. Select two for interactive presentation.
     pub frames_in_flight: usize,
     /// Opt-in asynchronous GPU pass timestamps. Unsupported adapters keep rendering
-    /// and report `GpuTiming::Unavailable`; disabled requests allocate no queries.
+    /// and report `GpuTiming::MissingFeatures`; disabled requests allocate no queries.
     pub gpu_timing: bool,
     /// Surface mode. `AutoVsync` and `AutoNoVsync` let the surface choose a supported mode; a concrete
     /// mode the surface lacks fails at startup. Default: `Fifo`. Ignored in windowless runs.
@@ -233,5 +233,6 @@ pub use retained::{
     TerrainStreamingStatistics, TextureTierPolicy, TierChoice,
 };
 pub use retained::{
-    FrameTiming, GpuTiming, GpuTimingUnavailable, PassEntry, PassId, PassSlot, PassTiming, StageId,
+    FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
+    PassTiming, StageId,
 };

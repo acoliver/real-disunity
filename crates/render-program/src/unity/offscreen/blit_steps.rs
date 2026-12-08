@@ -12,10 +12,11 @@ use crate::unity::shader::PassSelector;
 
 use super::error::OffscreenError;
 use super::frame::{OffscreenFrame, Record};
-use super::plan::{DrawPlan, DrawSpec, Services, VertexPlan};
+use super::plan::{DrawPlan, DrawSpec, Services};
 use super::resample::resample_step;
 use super::steps::{Globals, Step, keywords, raster_id, require_render_texture};
 use super::textures::TextureInfo;
+use super::vertices::VertexPlan;
 
 /// A blit with a material, whose bindings wait for the constants buffer.
 pub(super) struct BlitStep {
@@ -56,13 +57,13 @@ pub(super) fn blit_step(
     ];
     let spec = DrawSpec {
         shader,
+        source: super::selection::DrawSource::Blit(material_id, mesh),
         keywords: keywords(material, globals),
         selector: PassSelector::Index(pass),
         layers: Layers::new(&layers),
         dots: None,
     };
-    let plan = svc.plan_program(&spec)?;
-    let vertices = svc.plan_vertices(mesh, &plan.entry)?;
+    let (plan, vertices) = svc.plan_program(&spec)?;
     svc.counts.note_defaulted(&vertices.defaulted);
     svc.counts.note_stand_ins(&plan.stand_ins);
     svc.keep_unset(&plan);

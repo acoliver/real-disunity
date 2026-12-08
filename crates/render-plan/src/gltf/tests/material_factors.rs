@@ -195,3 +195,66 @@ fn followup_edited_stock_factors_report_the_invalid_field() {
         }
     }
 }
+
+#[test]
+fn edited_uv_transforms_report_nonfinite_fields_before_mapping() {
+    use super::stock_and_tangents::{textured, with_tangents};
+    use serde_json::json;
+
+    let source = with_tangents(
+        &textured(&json!({
+            "pbrMetallicRoughness":{"baseColorTexture":{"index":0}},
+            "normalTexture":{"index":0}
+        })),
+        [1., 0., 0., 1.],
+    );
+    let asset = load_glb(&source, GltfOptions::default()).unwrap();
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    for number in [f32::NAN, f32::INFINITY] {
+        for (field, transform) in [
+            (
+                "offset",
+                GltfTextureTransform {
+                    offset: [number, 0.0],
+                    ..GltfTextureTransform::default()
+                },
+            ),
+            (
+                "scale",
+                GltfTextureTransform {
+                    scale: [1.0, number],
+                    ..GltfTextureTransform::default()
+                },
+            ),
+            (
+                "rotation",
+                GltfTextureTransform {
+                    rotation: number,
+                    ..GltfTextureTransform::default()
+                },
+            ),
+        ] {
+            for slot in ["baseColorTexture", "normalTexture"] {
+                let mut edited = material.clone();
+                let binding = if slot == "normalTexture" {
+                    &mut edited.normal
+                } else {
+                    &mut edited.base_color
+                };
+                binding.as_mut().unwrap().transform = Some(transform);
+                let strict = primitive
+                    .clone()
+                    .into_stock(&edited, asset.white_texture)
+                    .unwrap_err();
+                let lossy = primitive
+                    .clone()
+                    .into_stock_with_losses(&edited, asset.white_texture)
+                    .unwrap_err();
+                for error in [strict, lossy] {
+                    assert_eq!(error.slot, slot, "{field}={number}: {error}");
+                    assert!(error.reason.contains(field), "{field}={number}: {error}");
+                }
+            }
+        }
+    }
+}

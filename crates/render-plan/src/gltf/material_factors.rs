@@ -1,7 +1,9 @@
 use num_traits::ToPrimitive;
 use serde_json::Value;
 
-use super::{GltfAlphaMode, GltfError, GltfMaterial, GltfMaterialExtensions, shapes};
+use super::{
+    GltfAlphaMode, GltfError, GltfMaterial, GltfMaterialExtensions, GltfTextureTransform, shapes,
+};
 
 pub(super) fn validate(material: &Value) -> Result<(), GltfError> {
     let pbr = &material["pbrMetallicRoughness"];
@@ -153,6 +155,21 @@ pub(super) fn validate_stock(raw: &GltfMaterial) -> Result<(), &'static str> {
         current("alphaCutoff", raw.mask_cutoff(cutoff), nonnegative)?;
     }
     validate_stock_extensions(raw)
+}
+
+pub(super) fn validate_stock_transform(
+    transform: GltfTextureTransform,
+) -> Result<(), &'static str> {
+    for (field, values) in [
+        ("offset", transform.offset.as_slice()),
+        ("scale", transform.scale.as_slice()),
+        ("rotation", std::slice::from_ref(&transform.rotation)),
+    ] {
+        if !values.iter().all(|value| value.is_finite()) {
+            return Err(field);
+        }
+    }
+    Ok(())
 }
 
 fn validate_stock_extensions(raw: &GltfMaterial) -> Result<(), &'static str> {

@@ -511,6 +511,16 @@ impl Conversion<'_> {
         let emissive = self.raw.active_emissive();
         let normal = adjustments.effective_normal(self.raw);
         let material = self.material(white_texture, emissive, adjustments, normal)?;
+        for (slot, binding) in self.raw.stock_bindings_with(normal) {
+            if let Some(transform) = binding.transform {
+                material_factors::validate_stock_transform(transform).map_err(|field| {
+                    self.error(
+                        slot,
+                        &format!("KHR_texture_transform.{field} must be finite"),
+                    )
+                })?;
+            }
+        }
         let mut bindings = self.raw.stock_bindings_with(normal);
         let Some((slot, first)) = bindings.next() else {
             return Ok(Prepared {

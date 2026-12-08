@@ -354,6 +354,7 @@ Both stock conversions validate current factors, including caller edits, before 
 - IOR must be finite and either zero or at least one.
 - Mask alpha cutoff must be finite and nonnegative; strict also rejects a cutoff above one.
 - Normal scale must be finite; strict also rejects values outside `0..=4`.
+- Offset, scale and rotation must be finite on each texture binding the conversion uses. The error names the binding and the transform field.
 
 Separately, the strict entry points return `StockConversionError` for these conditions, where applicable:
 

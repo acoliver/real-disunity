@@ -5087,6 +5087,8 @@ dependencies = [
 name = "worldrunner-render-gpu"
 version = "0.1.0"
 dependencies = [
+ "dispatch2",
+ "objc2-foundation 0.3.2",
  "pollster",
  "tempfile",
  "thiserror 2.0.21",

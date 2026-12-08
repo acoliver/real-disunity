@@ -43,7 +43,7 @@ fn every_field_reaches_the_frame_as_procedural_draws() {
     };
     assert_eq!(codes.map(|result| result.code), [0, 0]);
     assert_eq!(
-        snapshot(world).work,
+        snapshot(world).work.as_slice(),
         [
             OffscreenWork::DrawProcedural {
                 matrix,

@@ -39,6 +39,7 @@ pub mod graphics_properties;
 pub mod graphics_readback;
 pub mod graphics_renderer_lists;
 pub mod graphics_snapshot;
+mod graphics_snapshot_delivery;
 pub mod hierarchy;
 pub mod input;
 pub mod input_axes;

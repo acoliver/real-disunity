@@ -98,7 +98,7 @@ pub(super) fn named_targets(snapshot: &GraphicsSnapshot) -> BTreeSet<TextureId> 
     for block in snapshot.renderers.iter().flat_map(RendererView::blocks) {
         collect_targets(block);
     }
-    if let Some(global) = &snapshot.global {
+    if let Some(global) = snapshot.global.as_ref() {
         collect_targets(&global.properties);
     }
     let mut inspections = 0;

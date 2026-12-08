@@ -104,6 +104,8 @@ pub enum HostError {
     NoWorld,
     #[error("the graphics snapshot from the engine image is unreadable: {0}")]
     Snapshot(worldrunner_world_simulation::graphics::snapshot_wire::WireError),
+    #[error("the complete graphics take from the engine image is unreadable: {0}")]
+    SnapshotDelta(worldrunner_world_simulation::graphics::snapshot_wire::DeltaKind),
 }
 
 static CLAIMED: AtomicBool = AtomicBool::new(false);
@@ -198,6 +200,7 @@ pub struct DisunityHost {
     file_reads: Option<file_reads_bridge::FileReadBridge>,
     /// The world of the in-flight slice run; cleared by [`DisunityHost::unload_slice`].
     world: Option<u64>,
+    graphics_cache: worldrunner_world_simulation::graphics::snapshot_wire::SnapshotCache,
     /// How many mesh renderers the last prepared frame showed.
     last_mesh_objects: u32,
     /// The GPU flush handler the engine image holds a pointer to, or null.
@@ -254,6 +257,7 @@ impl DisunityHost {
             bridge,
             file_reads: Some(file_reads),
             world: None,
+            graphics_cache: Default::default(),
             last_mesh_objects: 0,
             gpu_flush: std::ptr::null_mut(),
             live_token: None,
@@ -400,6 +404,7 @@ impl DisunityHost {
         let code = unsafe { (self.bridge.unload)() };
         unsafe { (self.bridge.token_free)(token) };
         self.world = None;
+        self.graphics_cache = Default::default();
         self.live_token = None;
         if code == 0 {
             Ok(())

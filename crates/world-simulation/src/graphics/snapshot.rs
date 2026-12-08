@@ -32,6 +32,11 @@ use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, W
 
 mod renderers;
 mod resources;
+mod revisions;
+mod shared;
+pub(super) use revisions::SnapshotRevisions;
+pub use revisions::{RevisionedSnapshot, SectionRevisions};
+pub use shared::SharedSection;
 mod retained;
 #[cfg(test)]
 mod tests;
@@ -39,6 +44,7 @@ mod tests;
 #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
 use resources::{ComputeNames, material_names, read_materials, renderer_materials};
 pub(super) use retained::RetainedSnapshot;
+use revisions::Group;
 
 fn rebuilt(world: &mut World, section: &'static str) {
     #[cfg(test)]
@@ -122,34 +128,34 @@ impl RendererView {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphicsSnapshot {
-    pub shaders: BTreeMap<ShaderId, WorldShader>,
-    pub materials: BTreeMap<MaterialId, WorldMaterial>,
+    pub shaders: SharedSection<BTreeMap<ShaderId, WorldShader>>,
+    pub materials: SharedSection<BTreeMap<MaterialId, WorldMaterial>>,
     /// Every live render texture, and each one destroyed after a record of the frame named it,
     /// in every snapshot, including one with no work.
-    pub render_textures: BTreeMap<RenderTextureId, WorldRenderTexture>,
+    pub render_textures: SharedSection<BTreeMap<RenderTextureId, WorldRenderTexture>>,
     /// The global state the frame's records replay from: the state as it was before the frame's
     /// first change to it, which the records after that carry on in order. `None` for a frame with
     /// no work.
-    pub global: Option<GlobalShaderState>,
+    pub global: SharedSection<Option<GlobalShaderState>>,
     /// The scene's ambient light and default reflection, copied with the global state.
-    pub environment: Environment,
+    pub environment: SharedSection<Environment>,
     /// The frame's records, in call order.
-    pub work: Vec<OffscreenWork>,
+    pub work: SharedSection<Vec<OffscreenWork>>,
     /// The live cameras that camera renders, camera setups and culls name.
-    pub cameras: BTreeMap<ComponentHandle, CameraView>,
+    pub cameras: SharedSection<BTreeMap<ComponentHandle, CameraView>>,
     /// The enabled lights on active objects, in component order, when the frame has a camera;
     /// none otherwise.
-    pub lights: Vec<WorldLight>,
+    pub lights: SharedSection<Vec<WorldLight>>,
     /// The renderers the frame's camera renders and culls drew, each once, in the order the
     /// frame's sets first name them. A renderer is read as it is when the snapshot is taken.
-    pub renderers: Vec<RendererView>,
+    pub renderers: SharedSection<Vec<RendererView>>,
     /// The sets of renderers that camera renders and culls drew when the script called them, each
     /// as indices into `renderers`. A set is listed once however many records share it.
-    pub renderer_sets: Vec<Vec<u32>>,
+    pub renderer_sets: SharedSection<Vec<Vec<u32>>>,
     /// For the index of a camera render or a cull in `work`, the index in `renderer_sets` of the
     /// renderers that were drawable when the record was made. The world makes one for every cull
     /// and for every camera render whose camera it can read; a record with no entry draws nothing.
-    pub record_sets: BTreeMap<u32, u32>,
+    pub record_sets: SharedSection<BTreeMap<u32, u32>>,
     /// How many skinned renderers the frame's sets name that no view lists, each counted once
     /// however many sets name it: the renderer's skin names no root bone that is in the world, so
     /// nothing says where its mesh goes.
@@ -157,10 +163,10 @@ pub struct GraphicsSnapshot {
     /// Captured canvas leaves skipped because their clip cannot be represented in local XY.
     pub canvas_unsupported_clips: u32,
     /// The live compute shaders that the frame's dispatches name.
-    pub compute_shaders: BTreeMap<ComputeShaderId, WorldComputeShader>,
+    pub compute_shaders: SharedSection<BTreeMap<ComputeShaderId, WorldComputeShader>>,
     /// The live compute buffers that the frame's dispatches and the materials it draws with bind,
     /// each once, with the contents they hold when the snapshot is taken.
-    pub compute_buffers: BTreeMap<ComputeBufferId, WorldComputeBuffer>,
+    pub compute_buffers: SharedSection<BTreeMap<ComputeBufferId, WorldComputeBuffer>>,
 }
 
 impl GraphicsSnapshot {
@@ -183,6 +189,10 @@ impl GraphicsSnapshot {
     /// Fails when the world refuses to describe an object it listed.
     pub fn take(world: &mut World) -> Result<Self, WorldError> {
         let frame = Frame::drain(world);
+        world
+            .graphics
+            .snapshot_revisions
+            .begin(&frame, world.staging.is_some());
         #[cfg(test)]
         world.graphics.snapshot_rebuilds.clear();
         let mut cache = if world.staging.is_none() {
@@ -190,7 +200,9 @@ impl GraphicsSnapshot {
         } else {
             RetainedSnapshot::default()
         };
-        let mut snapshot = cache.read(world, &frame)?;
+        let mut snapshot = cache.read(world, &frame).inspect_err(|_| {
+            world.graphics.snapshot_revisions.invalidate();
+        })?;
         if world.staging.is_none() {
             world.graphics.retained_snapshot = cache;
         }
@@ -227,11 +239,12 @@ impl GraphicsSnapshot {
                 .as_ref()
                 .unwrap_or_else(|| world.global_shader_state())
                 .clone(),
-        );
-        snapshot.environment = world.live_environment();
-        snapshot.cameras = camera_views(world, camera_names(&frame.work), |_, _| {});
+        )
+        .into();
+        snapshot.environment = world.live_environment().into();
+        snapshot.cameras = camera_views(world, camera_names(&frame.work), |_, _| {}).into();
         if !snapshot.cameras.is_empty() {
-            snapshot.lights = light_views(world, |_, _| {})?;
+            snapshot.lights = light_views(world, |_, _| {})?.into();
         }
         renderer_views(world, &frame.captured.sets)?.copy_into(&mut snapshot);
         let named = material_names(&frame.work)
@@ -243,7 +256,7 @@ impl GraphicsSnapshot {
         snapshot.copy_material_buffers(world);
         let compute = ComputeNames::from_work(&frame.work).read(world);
         snapshot.compute_buffers.extend(compute.buffers);
-        snapshot.compute_shaders = compute.shaders;
+        snapshot.compute_shaders = compute.shaders.into();
         Ok(snapshot)
     }
 
@@ -253,6 +266,15 @@ impl GraphicsSnapshot {
     /// material or shader is left out. When something is added to a snapshot of a frame with no
     /// work, the global state and the environment are the world's now.
     pub fn include_materials(&mut self, world: &World, ids: impl IntoIterator<Item = MaterialId>) {
+        self.add_materials(world, ids, |_, _| {});
+    }
+
+    fn add_materials(
+        &mut self,
+        world: &World,
+        ids: impl IntoIterator<Item = MaterialId>,
+        mut added_material: impl FnMut(MaterialId, u64),
+    ) {
         let mut added = false;
         for id in ids {
             if self.materials.contains_key(&id) {
@@ -264,6 +286,7 @@ impl GraphicsSnapshot {
             if let Ok(shader) = world.shader(material.shader) {
                 self.shaders.insert(material.shader, shader.clone());
             }
+            added_material(id, material.generation);
             self.materials.insert(id, material.clone());
             added = true;
         }
@@ -271,8 +294,8 @@ impl GraphicsSnapshot {
             return;
         }
         if self.global.is_none() {
-            self.global = Some(world.global_shader_state().clone());
-            self.environment = world.live_environment();
+            self.global = Some(world.global_shader_state().clone()).into();
+            self.environment = world.live_environment().into();
         }
         self.copy_material_buffers(world);
     }
@@ -374,8 +397,8 @@ fn light_views(
 /// The renderers a snapshot lists, and the sets of its records as indices into them.
 #[derive(Clone, Default)]
 struct RendererViews {
-    views: Vec<RendererView>,
-    sets: Vec<Vec<u32>>,
+    views: SharedSection<Vec<RendererView>>,
+    sets: SharedSection<Vec<Vec<u32>>>,
     skinned_not_drawn: u32,
     unsupported_clips: u32,
 }
@@ -411,7 +434,7 @@ impl RendererBuilder {
     fn new(set_count: usize) -> Self {
         Self {
             listing: RendererViews {
-                sets: Vec::with_capacity(set_count),
+                sets: Vec::with_capacity(set_count).into(),
                 ..Default::default()
             },
             placement: DrawPlacement::new(),
@@ -546,17 +569,19 @@ impl Frame {
             .render_textures
             .extend(self.retired.iter().map(|(&id, &texture)| (id, texture)));
         if !self.work.is_empty() {
-            snapshot.record_sets.clone_from(&self.captured.records);
+            (*snapshot.record_sets).clone_from(&self.captured.records);
         }
-        snapshot.work.clone_from(&self.work);
+        (*snapshot.work).clone_from(&self.work);
     }
 
     fn attach_to(self, snapshot: &mut GraphicsSnapshot) {
-        snapshot.render_textures.extend(self.retired);
-        if !self.work.is_empty() {
-            snapshot.record_sets = self.captured.records;
+        if !self.retired.is_empty() {
+            snapshot.render_textures.extend(self.retired);
         }
-        snapshot.work = self.work;
+        if !self.work.is_empty() {
+            snapshot.record_sets = self.captured.records.into();
+        }
+        snapshot.work = self.work.into();
     }
 
     fn drain(world: &mut World) -> Self {

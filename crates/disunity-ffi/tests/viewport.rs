@@ -42,7 +42,7 @@ fn viewports_are_taken_back_in_call_order() {
     );
     let rects = snapshot(world).work;
     assert_eq!(
-        rects,
+        rects.as_slice(),
         [
             OffscreenWork::SetViewport {
                 rect: [0.0, 0.0, 1.0, 2.0]

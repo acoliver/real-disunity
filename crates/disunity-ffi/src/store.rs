@@ -42,7 +42,7 @@ pub(crate) struct Session {
     /// call takes as its draw's own block.
     pub draw_block: worldrunner_world_simulation::graphics::ShaderProperties,
     /// The encoded graphics snapshot a size query took and no copy has handed out yet.
-    pub graphics_snapshot: Option<Vec<u8>>,
+    pub graphics_snapshot: crate::graphics_snapshot_delivery::SnapshotDelivery,
     /// The host's GPU flush callback and whether it is running.
     pub gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
     pub flushing: bool,
@@ -158,7 +158,7 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             objects: crate::object_ids::ObjectIds::default(),
             pending_commands: Vec::new(),
             draw_block: Default::default(),
-            graphics_snapshot: None,
+            graphics_snapshot: Default::default(),
             gpu_flush: store.default_gpu_flush,
             flushing: false,
             last_error: None,

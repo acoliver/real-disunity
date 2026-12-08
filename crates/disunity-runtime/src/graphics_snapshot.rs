@@ -7,13 +7,16 @@
 //! process.
 use std::{cell::Cell, time::Instant};
 
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, snapshot_wire};
+use worldrunner_world_simulation::graphics::{
+    GraphicsSnapshot,
+    snapshot_wire::{self, COMPLETE_TAKE},
+};
 
 use crate::gpu_flush::symbol;
 use crate::native::DisunityResult;
 use crate::{DisunityHost, GpuFlush, HostError};
 
-/// `disunity_graphics_snapshot`: world, buffer, capacity and the length written.
+/// `disunity_graphics_snapshot`: world, applied serial, buffer, capacity and length written.
 pub(crate) type SnapshotCall =
     unsafe extern "C" fn(u64, u64, *mut u8, u32, *mut u32) -> DisunityResult;
 
@@ -27,18 +30,23 @@ thread_local! {
 fn fetch(
     call: SnapshotCall,
     world: u64,
+    serial: u64,
     check: impl Fn(DisunityResult) -> Result<(), HostError>,
-) -> Result<GraphicsSnapshot, HostError> {
+) -> Result<Vec<u8>, HostError> {
     let mut length = 0_u32;
     // SAFETY: a zero capacity writes only the length; `length` is writable for one value.
-    check(unsafe { call(world, 0, std::ptr::null_mut(), 0, &mut length) })?;
+    check(unsafe { call(world, serial, std::ptr::null_mut(), 0, &mut length) })?;
     let mut bytes = vec![0_u8; length as usize];
     // SAFETY: `bytes` holds `length` writable bytes, the capacity passed.
-    check(unsafe { call(world, 0, bytes.as_mut_ptr(), length, &mut length) })?;
+    check(unsafe { call(world, serial, bytes.as_mut_ptr(), length, &mut length) })?;
     bytes.truncate(length as usize);
+    Ok(bytes)
+}
+
+fn decode_timed<T>(decode: impl FnOnce() -> T) -> T {
     let frame = PROFILE_FRAME.get();
     let started = frame.map(|_| Instant::now());
-    let result = snapshot_wire::decode(&bytes).map_err(HostError::Snapshot);
+    let result = decode();
     if let Some((frame, started)) = frame.zip(started) {
         crate::update_profile::record_decode(frame, started.elapsed());
     }
@@ -67,13 +75,27 @@ impl DisunityHost {
     pub fn graphics_snapshot(&mut self) -> Result<GraphicsSnapshot, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let call: SnapshotCall = symbol(&self._library, b"disunity_graphics_snapshot\0")?;
-        fetch(call, world, |result| {
-            if result.code == 0 {
-                Ok(())
-            } else {
-                Err(self.native_error(result))
+        let fetch = |host: &Self, serial| {
+            fetch(call, world, serial, |result| {
+                if result.code == 0 {
+                    Ok(())
+                } else {
+                    Err(host.native_error(result))
+                }
+            })
+        };
+        let applied = self.graphics_cache.serial();
+        let serial = if applied == 0 { COMPLETE_TAKE } else { applied };
+        let bytes = fetch(self, serial)?;
+        let result = decode_timed(|| self.graphics_cache.apply(&bytes));
+        match result {
+            Ok(snapshot) => Ok(snapshot),
+            Err(_) => {
+                let complete = fetch(self, COMPLETE_TAKE)?;
+                decode_timed(|| self.graphics_cache.apply_complete(&complete))
+                    .map_err(HostError::SnapshotDelta)
             }
-        })
+        }
     }
 }
 
@@ -83,6 +105,9 @@ impl GpuFlush<'_> {
     /// textures, compute shaders and compute buffers it names. A flush handler takes it to
     /// execute the work, then writes results with [`GpuFlush::write_compute_buffer`].
     pub fn snapshot(&mut self) -> Result<GraphicsSnapshot, HostError> {
-        fetch(self.calls.snapshot, self.world, |result| self.check(result))
+        let bytes = fetch(self.calls.snapshot, self.world, 0, |result| {
+            self.check(result)
+        })?;
+        decode_timed(|| snapshot_wire::decode(&bytes)).map_err(HostError::Snapshot)
     }
 }

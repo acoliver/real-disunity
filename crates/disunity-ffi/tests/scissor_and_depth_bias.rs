@@ -23,7 +23,7 @@ fn the_scissor_and_the_bias_reach_the_frame_as_records_in_call_order() {
     assert_eq!(disunity_offscreen_set_depth_bias(world, 1.0, 2.5).code, 0);
     assert_eq!(disunity_offscreen_disable_scissor(world).code, 0);
     assert_eq!(
-        snapshot(world).work,
+        snapshot(world).work.as_slice(),
         [
             OffscreenWork::EnableScissor {
                 rect: [4.0, 5.5, 56.0, 40.25]

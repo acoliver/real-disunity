@@ -1,0 +1,101 @@
+use super::*;
+use crate::graphics::snapshot_wire::{self as wire, DeltaEntry, DeltaFrame, SnapshotCache};
+
+#[derive(Default)]
+struct Chain {
+    cache: SnapshotCache,
+    base: Option<SectionRevisions>,
+}
+
+impl Chain {
+    fn step(&mut self, scene: &mut Scene, panel: MaterialId) -> (GraphicsSnapshot, DeltaFrame) {
+        scene.queue();
+        let frozen = GraphicsSnapshot::take_revisioned(&mut scene.world, [panel]).unwrap();
+        let full = wire::decode(&wire::encode(&frozen.snapshot).unwrap()).unwrap();
+        let serial = self.cache.serial();
+        let base = self.base.as_ref().map(|revisions| (serial, revisions));
+        let bytes = wire::encode_take(&frozen, serial + 1, base).unwrap();
+        let frame = DeltaFrame::decode(&bytes).unwrap();
+        let snapshot = self.cache.apply(&bytes).unwrap();
+        assert_eq!(self.cache.serial(), serial + 1);
+        assert_eq!(snapshot, full);
+        for entry in &frame.entries {
+            let (tag, revision) = match *entry {
+                DeltaEntry::Full { tag, revision, .. } | DeltaEntry::Same { tag, revision } => {
+                    (tag, revision)
+                }
+            };
+            assert_eq!(self.cache.revision(tag), Some(revision));
+        }
+        self.base = Some(frozen.revisions);
+        (snapshot, frame)
+    }
+}
+
+#[test]
+fn delta_chain_matches_full_with_zero_unchanged_material_and_renderer_payloads() {
+    let mut scene = Scene::new();
+    let first_object = object(&mut scene.world);
+    renderer(&mut scene.world, first_object, scene.material);
+    let shader = scene.world.material(scene.material).unwrap().shader;
+    let panel = scene.world.create_material(shader).unwrap();
+    let mut chain = Chain::default();
+    let (first, _) = chain.step(&mut scene, panel);
+    wire::payload_counts::take();
+    let (same, frame) = chain.step(&mut scene, panel);
+    assert_eq!(wire::payload_counts::take(), [0, 0]);
+    assert_eq!(heavy_payloads(&frame), 0);
+    assert!(first.materials.ptr_eq(&same.materials));
+    assert!(first.renderers.ptr_eq(&same.renderers));
+
+    scene.change_material();
+    let (edited, frame) = chain.step(&mut scene, panel);
+    assert_eq!(heavy_payloads(&frame), 1);
+    assert_eq!(wire::payload_counts::take(), [1, 1]);
+    assert_ne!(edited.materials, first.materials);
+    scene
+        .world
+        .edit_material(
+            panel,
+            MaterialEdit::Property(PropertyValue::Float("_Panel".into(), 3.0)),
+        )
+        .unwrap();
+    let (edited_panel, frame) = chain.step(&mut scene, panel);
+    assert_eq!(heavy_payloads(&frame), 1);
+    assert_ne!(edited_panel.materials, edited.materials);
+
+    let other = object(&mut scene.world);
+    renderer(&mut scene.world, other, scene.material);
+    assert_eq!(chain.step(&mut scene, panel).0.renderers.len(), 2);
+    scene.world.destroy_object(first_object).unwrap();
+    assert_eq!(chain.step(&mut scene, panel).0.renderers.len(), 1);
+
+    let extra = texture(&mut scene.world);
+    assert!(
+        chain
+            .step(&mut scene, panel)
+            .0
+            .render_textures
+            .contains_key(&extra)
+    );
+    scene.world.destroy_render_texture(extra).unwrap();
+    assert!(
+        !chain
+            .step(&mut scene, panel)
+            .0
+            .render_textures
+            .contains_key(&extra)
+    );
+
+    scene = Scene::new();
+    chain.base = None;
+    let (reset, frame) = chain.step(&mut scene, panel);
+    assert_eq!(frame.base_serial, 0);
+    assert!(reset.renderers.is_empty());
+}
+
+fn heavy_payloads(frame: &DeltaFrame) -> usize {
+    frame.entries.iter().filter(|entry| {
+        matches!(entry, DeltaEntry::Full { tag, .. } if matches!(tag, b"MATL" | b"REND"))
+    }).count()
+}

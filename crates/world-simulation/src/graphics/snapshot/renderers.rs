@@ -1,3 +1,4 @@
+use super::Group;
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -114,6 +115,7 @@ impl RetainedRenderers {
             return Ok(());
         }
         *cache = Some(Self::read(world, handles, interpolating)?);
+        world.graphics.snapshot_revisions.changed(Group::Renderers);
         rebuilt(world, "renderers");
         Ok(())
     }
@@ -170,6 +172,7 @@ impl RetainedRenderers {
             };
             self.views.views[index as usize] = view;
         }
+        world.graphics.snapshot_revisions.changed(Group::Renderers);
         rebuilt(world, "renderer entries");
         Ok(true)
     }

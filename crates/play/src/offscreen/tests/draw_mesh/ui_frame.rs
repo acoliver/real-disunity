@@ -164,7 +164,7 @@ fn read_atlas(
     meshes: &dyn crate::offscreen::assets::Assets,
 ) -> Vec<[u8; 4]> {
     let [width, height] = frame.atlas_size();
-    frame_snapshot.work = vec![OffscreenWork::ReadPixels {
+    *frame_snapshot.work = vec![OffscreenWork::ReadPixels {
         request: READ,
         texture: atlas_id(),
         x: 0,

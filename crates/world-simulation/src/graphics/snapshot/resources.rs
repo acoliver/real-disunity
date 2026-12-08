@@ -1,3 +1,4 @@
+use super::Group;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Frame, GraphicsSnapshot, RendererView, rebuilt};
@@ -25,8 +26,8 @@ pub(super) fn renderer_materials(views: &[RendererView]) -> impl Iterator<Item =
 
 #[derive(Clone, Default)]
 pub(super) struct Materials {
-    pub(super) shaders: BTreeMap<ShaderId, WorldShader>,
-    pub(super) materials: BTreeMap<MaterialId, WorldMaterial>,
+    pub(super) shaders: super::SharedSection<BTreeMap<ShaderId, WorldShader>>,
+    pub(super) materials: super::SharedSection<BTreeMap<MaterialId, WorldMaterial>>,
 }
 
 #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
@@ -177,13 +178,13 @@ pub(super) struct ResourceSections {
 }
 
 impl ResourceSections {
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             material_key: Vec::new(),
             shader_revision: 0,
             selected: Materials {
-                shaders: BTreeMap::new(),
-                materials: BTreeMap::new(),
+                shaders: super::SharedSection::new(BTreeMap::new()),
+                materials: super::SharedSection::new(BTreeMap::new()),
             },
             bound_buffers: BTreeSet::new(),
             buffer_key: Vec::new(),
@@ -212,8 +213,8 @@ impl ResourceSections {
         self.update_lighting_state(world, frame.start.as_ref(), snapshot);
         snapshot.shaders.clone_from(&self.selected.shaders);
         snapshot.materials.clone_from(&self.selected.materials);
-        snapshot.compute_shaders.clone_from(&self.compute.shaders);
-        snapshot.compute_buffers.clone_from(&self.buffers);
+        (*snapshot.compute_shaders).clone_from(&self.compute.shaders);
+        (*snapshot.compute_buffers).clone_from(&self.buffers);
         snapshot.compute_buffers.extend(
             self.compute
                 .buffers
@@ -250,6 +251,7 @@ impl ResourceSections {
             .collect();
         self.material_key = key;
         self.shader_revision = world.graphics.shader_revision;
+        world.graphics.snapshot_revisions.changed(Group::Materials);
         rebuilt(world, "materials");
     }
 
@@ -294,6 +296,10 @@ impl ResourceSections {
         if self.compute_key.as_ref() != Some(&key) {
             self.compute = names.read(world);
             self.compute_key = Some(key);
+            world
+                .graphics
+                .snapshot_revisions
+                .changed(Group::ComputeShaders);
             rebuilt(world, "compute");
         }
     }
@@ -306,7 +312,7 @@ impl ResourceSections {
     ) {
         // A cleared replay start can differ from the live state at the same generation.
         if let Some(start) = start {
-            snapshot.global = Some(start.clone());
+            snapshot.global = Some(start.clone()).into();
         } else {
             let live = world.global_shader_state();
             if self
@@ -317,15 +323,19 @@ impl ResourceSections {
                 self.global = Some(live.clone());
                 rebuilt(world, "globals");
             }
-            snapshot.global.clone_from(&self.global);
+            (*snapshot.global).clone_from(&self.global);
         }
         let key = world.environment_key();
         if self.environment_key != key {
             self.environment = world.live_environment();
             self.environment_key = key;
+            world
+                .graphics
+                .snapshot_revisions
+                .changed(Group::Environment);
             rebuilt(world, "environment");
         }
-        snapshot.environment.clone_from(&self.environment);
+        (*snapshot.environment).clone_from(&self.environment);
     }
 }
 

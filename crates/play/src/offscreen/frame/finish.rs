@@ -166,7 +166,7 @@ impl Mapper<'_> {
                 .entry(format!("constants filled by {rule}"))
                 .or_default() += count;
         }
-        if let Some(global) = &self.snapshot.global {
+        if let Some(global) = self.snapshot.global.as_ref() {
             for (name, slot) in &global.properties.textures {
                 self.report.global_reads.set.insert(name.clone());
                 let kind = texture_kind(&slot.texture);

@@ -336,7 +336,7 @@ impl<'a> Mapper<'a> {
             &available.refused_textures,
         );
         let (mut frame, placements) = storage.begin(available);
-        if let Some(global) = &snapshot.global {
+        if let Some(global) = snapshot.global.as_ref() {
             frame.globals = layer(&global.properties, &mut textures);
             frame.global_keywords.clone_from(&global.keywords);
         }

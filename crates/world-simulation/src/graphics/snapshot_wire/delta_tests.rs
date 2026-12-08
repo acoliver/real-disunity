@@ -7,6 +7,7 @@ const REND: [u8; 4] = *b"REND";
 fn full_frame(serial: u64, material_revision: u64, renderer_revision: u64) -> DeltaFrame {
     DeltaFrame {
         take_serial: serial,
+        base_serial: 0,
         entries: vec![
             DeltaEntry::Full {
                 tag: MATL,
@@ -16,7 +17,7 @@ fn full_frame(serial: u64, material_revision: u64, renderer_revision: u64) -> De
             },
             DeltaEntry::Full {
                 tag: REND,
-                version: 1,
+                version: super::sections::version(REND).unwrap(),
                 revision: renderer_revision,
                 payload: vec![3],
             },
@@ -35,6 +36,7 @@ fn initial_and_unchanged_frames_preserve_payload_and_arcs() {
 
     let unchanged = DeltaFrame {
         take_serial: 2,
+        base_serial: 1,
         entries: vec![
             DeltaEntry::Same {
                 tag: MATL,
@@ -63,6 +65,7 @@ fn changed_sections_replace_only_their_cached_arc() {
     let renderer = Arc::clone(&cache[&REND].payload);
     let next = DeltaFrame {
         take_serial: 2,
+        base_serial: 1,
         entries: vec![
             DeltaEntry::Full {
                 tag: MATL,
@@ -85,6 +88,7 @@ fn changed_sections_replace_only_their_cached_arc() {
 fn missing_base_and_revision_mismatch_require_a_full_frame() {
     let same = DeltaFrame {
         take_serial: 2,
+        base_serial: 1,
         entries: vec![DeltaEntry::Same {
             tag: MATL,
             revision: 4,
@@ -111,14 +115,19 @@ fn malformed_same_entries_and_wrong_serial_are_rejected_without_mutation() {
     let material = Arc::clone(&cache[&MATL].payload);
     let absent = DeltaFrame {
         take_serial: 2,
+        base_serial: 1,
         entries: vec![DeltaEntry::Same {
             tag: *b"ZZZZ",
             revision: 1,
         }],
     };
-    assert!(apply_delta(&encode_delta(&absent).unwrap(), 1, &mut cache).is_err());
+    assert_eq!(
+        apply_delta(&encode_delta(&absent).unwrap(), 1, &mut cache),
+        Err(DeltaKind::UnknownSection(*b"ZZZZ"))
+    );
     let valid = DeltaFrame {
         take_serial: 3,
+        base_serial: 1,
         entries: vec![
             DeltaEntry::Same {
                 tag: MATL,
@@ -141,4 +150,88 @@ fn delta_decoder_rejects_trailing_and_truncated_bytes() {
     let mut trailing = bytes;
     trailing.push(0);
     assert!(DeltaFrame::decode(&trailing).is_err());
+}
+
+#[test]
+fn complete_frame_resynchronizes_at_arbitrary_serial() {
+    let mut cache = BTreeMap::new();
+    let first = encode_delta(&full_frame(1, 4, 8)).unwrap();
+    apply_delta(&first, 0, &mut cache).unwrap();
+    let bytes = encode_delta(&full_frame(95, 4, 8)).unwrap();
+    assert_eq!(apply_delta(&bytes, 1, &mut cache), Ok(95));
+}
+
+#[test]
+fn omitted_section_leaves_the_cache() {
+    let mut cache = BTreeMap::new();
+    let first = encode_delta(&full_frame(1, 4, 8)).unwrap();
+    apply_delta(&first, 0, &mut cache).unwrap();
+    let next = DeltaFrame {
+        take_serial: 2,
+        base_serial: 1,
+        entries: vec![DeltaEntry::Same {
+            tag: MATL,
+            revision: 4,
+        }],
+    };
+    apply_delta(&encode_delta(&next).unwrap(), 1, &mut cache).unwrap();
+    assert!(!cache.contains_key(&REND));
+}
+
+#[test]
+fn malformed_delta_reports_the_wire_error() {
+    assert_eq!(
+        apply_delta(b"DGSD", 0, &mut BTreeMap::new()),
+        Err(DeltaKind::Malformed(super::WireError::Truncated))
+    );
+}
+
+#[test]
+fn full_section_requires_the_registered_version() {
+    let mut frame = full_frame(1, 1, 1);
+    let DeltaEntry::Full { version, .. } = &mut frame.entries[0] else {
+        panic!("expected Full")
+    };
+    *version = 99;
+    assert_eq!(
+        apply_delta(&encode_delta(&frame).unwrap(), 0, &mut BTreeMap::new()),
+        Err(DeltaKind::Malformed(
+            super::WireError::UnsupportedSectionVersion {
+                tag: MATL,
+                found: 99,
+                supported: 1,
+            }
+        ))
+    );
+}
+
+#[test]
+fn complete_frame_cannot_borrow_even_a_matching_section() {
+    let mut cache = BTreeMap::new();
+    apply_delta(&encode_delta(&full_frame(1, 4, 8)).unwrap(), 0, &mut cache).unwrap();
+    let frame = DeltaFrame {
+        take_serial: 20,
+        base_serial: 0,
+        entries: vec![DeltaEntry::Same {
+            tag: MATL,
+            revision: 4,
+        }],
+    };
+    assert_eq!(
+        apply_delta(&encode_delta(&frame).unwrap(), 1, &mut cache),
+        Err(DeltaKind::MissingBase(MATL))
+    );
+    assert_eq!(cache.len(), 2);
+}
+
+#[test]
+fn a_repeated_section_is_rejected() {
+    let mut frame = full_frame(1, 4, 8);
+    frame.entries.push(frame.entries[0].clone());
+    let mut cache = BTreeMap::new();
+    assert_eq!(
+        apply_delta(&encode_delta(&frame).unwrap(), 0, &mut cache),
+        Err(DeltaKind::DuplicateTag)
+    );
+    assert!(cache.is_empty());
 }

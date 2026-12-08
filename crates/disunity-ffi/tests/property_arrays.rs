@@ -132,7 +132,7 @@ fn array_writes_are_ordered_in_front_of_the_next_record_with_their_last_value() 
     assert_eq!(held.matrix_array("_Arr"), Some(matrices(&second)));
     let snapshot = snapshot_after_a_blit(world);
     // The replay starts from the state before the writes, which the ordered work carries.
-    let start = snapshot.global.unwrap().properties;
+    let start = &snapshot.global.as_ref().unwrap().properties;
     assert_eq!(start.vector_array("_Arr"), None);
     assert_eq!(start.matrix_array("_Arr"), None);
     assert_eq!(snapshot.work.len(), 3, "two ordered values and the blit");
@@ -153,7 +153,7 @@ fn a_large_ordered_array_reaches_the_frame_in_front_of_the_record_that_follows_i
     assert_eq!(disunity_offscreen_release_temporary(world, 3).code, 0);
     let work = frame::snapshot(world).work;
     assert_eq!(
-        work,
+        work.as_slice(),
         [
             OffscreenWork::SetGlobal(PropertyValue::MatrixArray("_Big".into(), matrices(&values))),
             OffscreenWork::ReleaseTemporary { name_id: 3 },
@@ -210,7 +210,7 @@ fn a_bad_name_is_refused_and_nothing_is_recorded_or_stored() {
             assert_eq!(result.detail, DisunityErrorReason::InvalidArgument as u64);
         }
         let state = snapshot_after_a_blit(world);
-        let global = state.global.unwrap().properties;
+        let global = &state.global.as_ref().unwrap().properties;
         assert!(global.vector_arrays.is_empty() && global.matrix_arrays.is_empty());
         assert_eq!(state.work.len(), 1, "only the blit that took the snapshot");
         assert_eq!(call(setter, world, &"n".repeat(256), 1, &values).code, 0);
@@ -231,7 +231,7 @@ fn a_non_finite_component_anywhere_is_refused_and_nothing_changes() {
             }
         }
         let state = snapshot_after_a_blit(world);
-        let global = state.global.unwrap().properties;
+        let global = &state.global.as_ref().unwrap().properties;
         assert!(global.vector_arrays.is_empty() && global.matrix_arrays.is_empty());
         assert_eq!(state.work.len(), 1);
     }

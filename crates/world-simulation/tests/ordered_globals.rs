@@ -227,7 +227,10 @@ fn a_take_replays_from_the_state_the_previous_take_ended_with() {
         .unwrap();
     world.record_offscreen(blit(target)).unwrap();
     let first = GraphicsSnapshot::take(&mut world).unwrap();
-    assert_eq!(first.global.unwrap().properties.float("_Gain"), None);
+    assert_eq!(
+        first.global.as_ref().unwrap().properties.float("_Gain"),
+        None
+    );
     assert_eq!(
         first.work[0],
         set_global(PropertyValue::Float("_Gain".into(), 1.0))
@@ -238,7 +241,7 @@ fn a_take_replays_from_the_state_the_previous_take_ended_with() {
         .unwrap();
     world.set_global_keyword("_LATE", true).unwrap();
     let second = GraphicsSnapshot::take(&mut world).unwrap();
-    let start = second.global.unwrap();
+    let start = second.global.as_ref().unwrap();
     assert_eq!(start.properties.float("_Gain"), Some(1.0));
     assert!(start.keywords.is_empty());
     assert_eq!(second.work.len(), 3);
@@ -260,7 +263,10 @@ fn a_take_with_no_records_ends_with_the_state_its_writes_made() {
     world.record_offscreen(blit(target)).unwrap();
     let next = GraphicsSnapshot::take(&mut world).unwrap();
     assert_eq!(next.work, vec![blit(target)]);
-    assert_eq!(next.global.unwrap().properties.float("_Gain"), Some(1.0));
+    assert_eq!(
+        next.global.as_ref().unwrap().properties.float("_Gain"),
+        Some(1.0)
+    );
 }
 
 #[test]
@@ -274,7 +280,7 @@ fn a_take_whose_state_did_not_change_starts_from_the_state() {
     world.record_offscreen(blit(target)).unwrap();
     let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
     assert_eq!(
-        snapshot.global.unwrap().properties.float("_Gain"),
+        snapshot.global.as_ref().unwrap().properties.float("_Gain"),
         Some(3.0)
     );
 }
@@ -290,7 +296,10 @@ fn a_clear_in_a_take_leaves_the_name_out_of_the_state_the_take_starts_from() {
     world.clear_global_properties();
     world.record_offscreen(blit(target)).unwrap();
     let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
-    assert_eq!(snapshot.global.unwrap().properties.float("_Gain"), None);
+    assert_eq!(
+        snapshot.global.as_ref().unwrap().properties.float("_Gain"),
+        None
+    );
 }
 
 #[test]

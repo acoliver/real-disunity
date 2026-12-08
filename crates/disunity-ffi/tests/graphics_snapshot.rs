@@ -270,7 +270,7 @@ fn bad_arguments_are_refused_and_drain_nothing() {
             0
         );
         assert_ne!(
-            disunity_graphics_snapshot(world + 1000, std::ptr::null_mut(), 0, &mut length).code,
+            disunity_graphics_snapshot(world + 1000, 0, std::ptr::null_mut(), 0, &mut length).code,
             0
         );
     }

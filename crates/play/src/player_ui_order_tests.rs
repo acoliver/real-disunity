@@ -204,7 +204,7 @@ fn game_material_scratch_uses_the_current_screen_on_prepare_and_resize() {
 
 fn assert_scratch_size(player: &PlayerUi, expected: [u32; 2]) {
     let frame = player.frame().expect("game material run");
-    let [atlas, scratch] = frame.render_texture_ids();
+    let [atlas, scratch] = crate::offscreen::UiFrame::render_texture_ids();
     assert_eq!(atlas, crate::offscreen::atlas_id());
     let scratch = frame.render_texture(scratch).unwrap();
     assert_eq!([scratch.width, scratch.height], expected);

@@ -133,6 +133,7 @@
     {"entry":"GradientTests.Run","arguments":""},
     {"entry":"UnityAttributeTests.Run","arguments":""},
     {"entry":"RequireComponentTests.Run","arguments":""},
+    {"entry":"ReflectionCacheTests.Run","arguments":""},
     {"entry":"SortingGroupTests.Run","arguments":""},
     {"entry":"AssetBundleTests.Run","arguments":""},
     {"entry":"WebRequestTests.Run","arguments":""},

@@ -141,7 +141,7 @@ impl UiFrame {
         }
     }
 
-    pub(crate) fn render_texture_ids(&self) -> [RenderTextureId; 2] {
+    pub(crate) fn render_texture_ids() -> [RenderTextureId; 2] {
         [atlas_id(), scratch_id()]
     }
 

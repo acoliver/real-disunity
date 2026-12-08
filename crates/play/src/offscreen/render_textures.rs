@@ -26,9 +26,10 @@ impl<'a> RenderTextures<'a> {
     }
 
     pub(super) fn ids(self) -> impl Iterator<Item = RenderTextureId> + 'a {
-        self.world
-            .keys()
-            .copied()
-            .chain(self.ui.into_iter().flat_map(UiFrame::render_texture_ids))
+        self.world.keys().copied().chain(
+            self.ui
+                .into_iter()
+                .flat_map(|_| UiFrame::render_texture_ids()),
+        )
     }
 }

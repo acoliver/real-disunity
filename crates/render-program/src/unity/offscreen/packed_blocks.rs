@@ -8,6 +8,7 @@ use crate::stats::Counters;
 use crate::unity::buffers::BufferLayout;
 use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
 
+use super::build_metrics::BuildMetrics;
 use super::plan::ProgramEntry;
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ impl PackedBlocks {
         min_len: usize,
         layers: &[&PropertySet],
         counters: &Counters,
+        metrics: Option<&BuildMetrics>,
     ) -> Result<&PackedConstants, ConstantError> {
         let target = &entry.constants[index];
         let key = (target.set, target.binding);
@@ -41,11 +43,13 @@ impl PackedBlocks {
                 return Ok(&block.into_mut().packed);
             }
             let block = block.into_mut();
-            *block = Block::pack(entry, index, min_len, layers, counters)?;
+            *block = Block::pack(entry, index, min_len, layers, counters, metrics)?;
             return Ok(&block.packed);
         }
         Ok(&block
-            .insert_entry(Block::pack(entry, index, min_len, layers, counters)?)
+            .insert_entry(Block::pack(
+                entry, index, min_len, layers, counters, metrics,
+            )?)
             .into_mut()
             .packed)
     }
@@ -76,10 +80,19 @@ impl Block {
         min_len: usize,
         layers: &[&PropertySet],
         counters: &Counters,
+        metrics: Option<&BuildMetrics>,
     ) -> Result<Self, ConstantError> {
         let buffer = &entry.constants[index].buffer;
         counters.blocks_packed();
         let packed = pack_layout(buffer, &[], layers, min_len)?;
+        if let Some(metrics) = metrics {
+            metrics
+                .uniform_blocks_packed
+                .set(metrics.uniform_blocks_packed.get() + 1);
+            metrics
+                .bytes_packed
+                .set(metrics.bytes_packed.get() + packed.bytes.len());
+        }
         let sources = readings(buffer, layers)
             .map(Option::<&PropertyValue>::cloned)
             .collect();

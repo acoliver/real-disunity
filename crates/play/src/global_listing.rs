@@ -1,5 +1,8 @@
 //! The textures the world's globals held at a piece of offscreen work.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 /// The textures the world's globals held when one piece of work was mapped, as `name: kind`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlobalListing {
@@ -8,10 +11,27 @@ pub struct GlobalListing {
     pub frame: u64,
     /// `flush` or `frame`.
     pub source: &'static str,
-    pub textures: Vec<String>,
+    pub textures: Arc<[String]>,
 }
 
 impl GlobalListing {
+    pub(crate) fn from_counts(
+        frame: u64,
+        source: &'static str,
+        counts: &BTreeMap<String, usize>,
+        prior: Option<&Self>,
+    ) -> Self {
+        let textures = match prior {
+            Some(prior) if prior.textures.iter().eq(counts.keys()) => Arc::clone(&prior.textures),
+            _ => counts.keys().cloned().collect(),
+        };
+        Self {
+            frame,
+            source,
+            textures,
+        }
+    }
+
     /// The listing as a report line.
     #[must_use]
     pub fn line(&self) -> String {

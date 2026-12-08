@@ -52,6 +52,7 @@ fn fullscreen_pipeline_reuses_exact_requests_and_separates_programs_and_layouts(
     let mut pipelines = HashMap::new();
     let mut cache = super::finish_cache::FinishCache::default();
     let mut finish = Finish {
+        metrics: None,
         runtime: &mut runtime,
         tracker: &mut tracker,
         pipelines: &mut pipelines,

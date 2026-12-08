@@ -74,6 +74,29 @@ fn each_piece_of_work_lists_the_global_textures_it_saw_with_the_frame_it_belongs
 }
 
 #[test]
+fn offscreen_handoff_shares_unchanged_global_listing_input() {
+    let mut report = GpuWorkReport::default();
+    let names = ["_Albedo: asset", "_Depth: render", "_Normal: builtin"];
+    report.add(&listing(&names), "frame");
+    report.frames += 1;
+    report.add(&listing(&names), "frame");
+    report.add(
+        &listing(&["_Albedo: asset", "_Depth: none", "_Normal: builtin"]),
+        "flush",
+    );
+    let [first, second, changed] = report.global_listings.as_slice() else {
+        panic!("expected three separate listing occurrences");
+    };
+    assert_eq!(first.textures, second.textures);
+    assert_ne!(first.textures, changed.textures);
+    assert_eq!((first.frame, second.frame, changed.frame), (0, 1, 1));
+    assert!(
+        std::sync::Arc::ptr_eq(&first.textures, &second.textures),
+        "unchanged listing allocated its payload again"
+    );
+}
+
+#[test]
 fn the_run_report_totals_the_planner_counts_of_every_piece_of_work() {
     let views = |created, reused| ViewCounts { created, reused };
     let mut first = trace(1, None);

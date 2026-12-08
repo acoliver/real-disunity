@@ -192,7 +192,7 @@ impl PlayerGpu {
         if built.is_ok() {
             self.ui_atlas.set(ui.map(UiFrame::atlas_size));
         }
-        report.keep_traces(self.offscreen.borrow_mut().take_traces());
+        report.keep_traces(self.offscreen.borrow_mut().drain_traces());
         let handed = self.process_build(
             &mut report,
             built,

@@ -4,7 +4,10 @@ use crate::SceneVertex;
 
 use super::{
     GltfError, GltfSpace, GltfTextureTransform,
-    geometry::{position_predicate::source_cross, quantize, quantized_normal},
+    geometry::{
+        position_predicate::{source_cross, source_derivative_numerators},
+        quantize, quantized_normal,
+    },
     limits::Budget,
 };
 
@@ -218,11 +221,9 @@ pub(super) fn generate(
                 .ok_or_else(invalid_index)
         };
         let points = [point(a)?, point(b)?, point(c)?];
-        let [pa, pb, pc] = points.map(Vec3::as_dvec3);
-        let edges = [pb - pa, pc - pa];
         let origin_uv = tex(a)?;
         let uv_edges = [tex(b)? - origin_uv, tex(c)? - origin_uv];
-        let (tangent, bitangent) = derivatives(edges, uv_edges, linear);
+        let (tangent, bitangent) = derivatives(points, uv_edges, linear);
         let area = source_cross(points).length();
         for index in tri {
             let normal = normals.direction(*index as usize);
@@ -307,7 +308,7 @@ fn validated(
     Ok(tangent)
 }
 
-fn derivatives([e1, e2]: [DVec3; 2], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVec3, DVec3) {
+fn derivatives(points: [Vec3; 3], uv: [DVec2; 2], linear: Option<DMat2>) -> (DVec3, DVec3) {
     let det = uv[0].perp_dot(uv[1]);
     // A singular mapping has no directional derivative. For a nonsingular
     // mapping only the orientation of its determinant survives normalization.
@@ -315,9 +316,9 @@ fn derivatives([e1, e2]: [DVec3; 2], uv: [DVec2; 2], linear: Option<DMat2>) -> (
         return (DVec3::ZERO, DVec3::ZERO);
     };
     let sign = det.signum() * linear.determinant().signum();
-    let [d1, d2] = uv.map(|d| linear * d);
-    (
-        (e1 * d2.y - e2 * d1.y) * sign,
-        (e2 * d1.x - e1 * d2.x) * sign,
-    )
+    // Convert only after combining the exact position edges. Rounding them
+    // independently can erase the small difference that sets the direction.
+    let (tangent, bitangent) =
+        source_derivative_numerators(points, uv.map(|d| (linear * d).to_array()));
+    (tangent * sign, bitangent * sign)
 }

@@ -23,6 +23,78 @@ pub(in crate::gltf) fn source_cross(source: [Vec3; 3]) -> DVec3 {
     DVec3::from_array(cross) * 2.0_f64.powi(2 * exponent)
 }
 
+pub(in crate::gltf) fn source_derivative_numerators(
+    source: [Vec3; 3],
+    [first, second]: [[f64; 2]; 2],
+) -> (DVec3, DVec3) {
+    let (aligned, exponent) = align(source);
+    (
+        weighted_edges(aligned, exponent, [second[1], first[1]]),
+        -weighted_edges(aligned, exponent, [second[0], first[0]]),
+    )
+}
+
+fn weighted_edges(source: [[(i32, i32); 3]; 3], exponent: i32, weights: [f64; 2]) -> DVec3 {
+    let weights = weights.map(weight_dyadic);
+    let weight_exponent = weights
+        .iter()
+        .filter(|&&(mantissa, _)| mantissa != 0)
+        .map(|&(_, exponent)| exponent)
+        .min()
+        .unwrap_or(0);
+    let weights = weights.map(|(m, e)| (m, (e - weight_exponent).max(0)));
+    let lanes = std::array::from_fn(|i| {
+        let points = source.map(|p| p[i]);
+        if let Some(value) = small_weighted_edges(points, weights) {
+            return value.to_f64().expect("i128 numerator fits in f64");
+        }
+        let [origin, first, second] = points.map(|(m, shift)| BigInt::from(m) << shift);
+        let [u, v] = weights.map(|(m, shift)| BigInt::from(m) << shift);
+        ((first - &origin) * u - (second - origin) * v)
+            .to_f64()
+            .expect("aligned derivative numerator fits in f64")
+    });
+    DVec3::from_array(lanes) * 2.0_f64.powi(exponent + weight_exponent)
+}
+
+fn small_weighted_edges(points: [(i32, i32); 3], weights: [(i64, i32); 2]) -> Option<i128> {
+    fn shift(m: i64, shift: i32) -> Option<i128> {
+        if m == 0 {
+            return Some(0);
+        }
+        let bits = (64 - m.unsigned_abs().leading_zeros()).cast_signed();
+        // Leave a sign bit and a bit for subtracting two coordinates.
+        (bits + shift <= 126).then(|| i128::from(m) << shift)
+    }
+    let [Some(origin), Some(first), Some(second)] = points.map(|(m, e)| shift(i64::from(m), e))
+    else {
+        return None;
+    };
+    let [u, v] = weights.map(|(m, e)| shift(m, e));
+    ((first - origin).checked_mul(u?)?).checked_sub((second - origin).checked_mul(v?)?)
+}
+
+fn weight_dyadic(value: f64) -> (i64, i32) {
+    let bits = value.to_bits();
+    let biased = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = (bits & 0x000f_ffff_ffff_ffff).cast_signed();
+    let mantissa = if biased == 0 {
+        fraction
+    } else {
+        (1 << 52) | fraction
+    };
+    let zeros = mantissa.trailing_zeros().min(52);
+    let signed = if value.is_sign_negative() {
+        -mantissa
+    } else {
+        mantissa
+    };
+    (
+        signed >> zeros,
+        biased.max(1) - 1023 - 52 + zeros.cast_signed(),
+    )
+}
+
 fn align(source: [Vec3; 3]) -> ([[(i32, i32); 3]; 3], i32) {
     let source = source.map(|p| p.to_array().map(dyadic));
     let exponent = source

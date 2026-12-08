@@ -152,12 +152,14 @@ const RAW_RECT: u16 = 1 << 6;
 const CAMERA_CHANGE: u16 = 1 << 7;
 const CANVAS_CHANGE: u16 = 1 << 8;
 const CANVAS_RENDERER_CHANGE: u16 = 1 << 9;
+const CAMERA_LAYOUT: u16 = 1 << 10;
 
 pub(crate) fn component_changes(
     before: Option<&ComponentDesc>,
     after: Option<&ComponentDesc>,
 ) -> u16 {
     use ComponentDesc as C;
+    let enabled_changed = before.and_then(enabled) != after.and_then(enabled);
     let mut changes = 0;
     if let Some(desc) = before.or(after) {
         match desc {
@@ -168,11 +170,18 @@ pub(crate) fn component_changes(
             C::Canvas(_) if before != after => changes |= (1 << RECT) | CANVAS_CHANGE,
             #[cfg(feature = "ui")]
             C::CanvasRenderer(_) if before != after => changes |= CANVAS_RENDERER_CHANGE,
-            C::Camera(_) if before != after => changes |= (1 << RECT) | CAMERA_CHANGE,
+            C::Camera(_) if before != after => {
+                changes |= CAMERA_CHANGE;
+                // Camera canvases use the stored canvas plane and the camera's world pose,
+                // not its render projection. Only camera availability belongs to this layout.
+                if enabled_changed {
+                    changes |= (1 << RECT) | CAMERA_LAYOUT;
+                }
+            }
             _ => {}
         }
     }
-    if before.and_then(enabled) != after.and_then(enabled) {
+    if enabled_changed {
         changes |= 1 << ENABLED;
     }
     if (before.is_some_and(render_component) || after.is_some_and(render_component))
@@ -205,9 +214,13 @@ pub(crate) fn layout_presence(desc: &ComponentDesc) -> u16 {
     match desc {
         #[cfg(feature = "ui")]
         ComponentDesc::RectTransform(_) | ComponentDesc::Canvas(_) => 1 << RECT,
-        ComponentDesc::Camera(_) => (1 << RECT) | CAMERA_CHANGE,
+        ComponentDesc::Camera(_) => (1 << RECT) | CAMERA_CHANGE | CAMERA_LAYOUT,
         _ => 0,
     }
+}
+
+pub(crate) fn affects_rect_layout(changes: u16) -> bool {
+    changes & ((1 << RECT) | CANVAS_CHANGE) != 0
 }
 
 pub(crate) fn pending_presence(desc: &ComponentDesc) -> u16 {
@@ -216,7 +229,7 @@ pub(crate) fn pending_presence(desc: &ComponentDesc) -> u16 {
 
 pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
     let read_changes = match desc {
-        ComponentDesc::Camera(_) => CAMERA_CHANGE,
+        ComponentDesc::Camera(_) => CAMERA_CHANGE | CAMERA_LAYOUT,
         #[cfg(feature = "ui")]
         ComponentDesc::Canvas(_) => CANVAS_CHANGE,
         #[cfg(feature = "ui")]
@@ -276,6 +289,7 @@ impl World {
             (RAW_RECT, ReadKind::Rect),
             (1 << TRANSFORM, ReadKind::Transform),
             (CAMERA_CHANGE, ReadKind::Camera),
+            (CAMERA_LAYOUT, ReadKind::CameraLayout),
             (CANVAS_CHANGE, ReadKind::Canvas),
             (CANVAS_RENDERER_CHANGE, ReadKind::CanvasRenderer),
         ] {

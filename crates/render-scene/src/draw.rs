@@ -180,6 +180,15 @@ pub enum DrawError {
         /// Entries the palettes of every pose need.
         entries: u64,
     },
+    /// A replacement mesh has a material slot outside the resident table.
+    #[error("mesh {mesh} does not fit the resident material table: {source}")]
+    MeshMaterialReference {
+        /// Table index of the mesh.
+        mesh: usize,
+        /// The out-of-range material handle.
+        #[source]
+        source: worldrunner_render_plan::SceneValidationError,
+    },
     /// A mesh's skin references do not fit the resident skeleton and pose tables.
     #[error("mesh {mesh} does not fit the resident skin tables: {source}")]
     SkinReference {

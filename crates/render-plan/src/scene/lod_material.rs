@@ -1,4 +1,4 @@
-use super::{MaterialHandle, SceneValidationError};
+use super::{MaterialHandle, SceneValidationError, require_handle};
 
 /// One material binding over a nonempty triangle-aligned index interval.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +25,14 @@ impl SceneLodMaterialSlot {
 
     pub const fn material(&self) -> MaterialHandle {
         self.material
+    }
+
+    /// Checks that this slot names a material in a table with `limit` entries.
+    ///
+    /// # Errors
+    /// Returns [`SceneValidationError::HandleOutOfRange`] for a material outside the table.
+    pub fn validate_material(&self, limit: u64) -> Result<(), SceneValidationError> {
+        require_handle("LOD material slot", self.material.raw(), "material", limit)
     }
 
     pub fn indices(&self) -> std::ops::Range<u32> {

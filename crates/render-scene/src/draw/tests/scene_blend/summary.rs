@@ -121,3 +121,67 @@ fn scene_blend_opaque_cpu_preparation_measurement() {
         start.elapsed()
     );
 }
+
+#[test]
+fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
+    use std::error::Error;
+    use std::rc::Rc;
+    use worldrunner_render_plan::SceneValidationError;
+
+    let _session = SceneTestSession::acquire();
+    let context = context();
+    let device = context.device();
+    let pipelines =
+        ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let mut surface = blend(RED, 0, SceneBlendKind::Straight);
+    surface.mode = SceneAlphaMode::Blend(SceneBlend {
+        depth_write: true,
+        ..SceneBlend::new(SceneBlendKind::Straight)
+    });
+    let source = fixture(&[surface], false);
+    let mut gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
+    let mesh = MeshHandle::from_raw(0);
+    let near = quad().lods()[0].clone();
+    let far = SceneMeshLod::new(1, near.vertices().to_vec(), near.indices().to_vec(), None)
+        .unwrap()
+        .with_material_slots(vec![
+            SceneLodMaterialSlot::new(MaterialHandle::from_raw(1), 0..6).unwrap(),
+        ])
+        .unwrap();
+    let malformed = SceneMesh::with_distances(vec![near, far], vec![1000, 2000]).unwrap();
+    let expected = source
+        .clone()
+        .replace_mesh(mesh, malformed.clone())
+        .unwrap_err();
+    assert!(matches!(
+        expected,
+        SceneValidationError::HandleOutOfRange {
+            part: "LOD material slot",
+            handle: 1,
+            limit: 1,
+            ..
+        }
+    ));
+    let replacement = crate::draw::PreparedMeshReplacement::new(&source, mesh, &malformed).unwrap();
+
+    let meshes = gpu.lent_meshes();
+    let slots = gpu.mesh_selection[0].material_slots.clone();
+    let generation = gpu.caster_generation();
+    let depth_write = gpu.blend_depth_write();
+    let filters_casters = gpu.blend_summary.filters_casters();
+    assert_eq!(depth_write, Some(true));
+    let result = gpu.replace_mesh_prepared(device, replacement);
+    let error = result.expect_err("an out-of-range slot in any LOD must fail before installation");
+    assert_eq!(
+        error
+            .source()
+            .and_then(<dyn Error>::downcast_ref::<SceneValidationError>),
+        Some(&expected)
+    );
+    assert!(Rc::ptr_eq(&meshes, &gpu.lent_meshes()));
+    assert_eq!(gpu.meshes[0].lods.len(), 1);
+    assert_eq!(gpu.mesh_selection[0].material_slots, slots);
+    assert_eq!(gpu.caster_generation(), generation);
+    assert_eq!(gpu.blend_depth_write(), depth_write);
+    assert_eq!(gpu.blend_summary.filters_casters(), filters_casters);
+}

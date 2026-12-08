@@ -609,7 +609,7 @@ fn path_loader_reads_past_zero_reported_length() {
     let fifo = Fifo(path);
     assert_eq!(std::fs::metadata(&fifo.0).unwrap().len(), 0);
     let bytes = edit_glb(&triangle_glb(), |doc, _| {
-        doc["extras"] = json!("x".repeat(32_768))
+        doc["extras"] = json!("x".repeat(32_768));
     });
     let mut options = GltfOptions::default();
     options.limits.max_input_bytes = bytes.len();

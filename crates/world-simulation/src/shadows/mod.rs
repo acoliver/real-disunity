@@ -21,6 +21,7 @@ mod local;
 use glam::{Mat4, Vec3, Vec4};
 
 pub use directional::{DirectionalSplit, directional_split};
+pub(crate) use gather::ShadowBoxes;
 pub use gather::{CasterSource, LocalBounds};
 pub use local::{point_split, spot_split};
 

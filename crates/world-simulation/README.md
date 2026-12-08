@@ -218,7 +218,11 @@ An unchanged material write keeps its usual generation increment and does not em
 The world therefore fixes the renderers of a camera render when it records the render.
 A render pipeline renders a camera by culling inside `Camera.Render`, so a `Cull` record is fixed the same way, with its own culling mask.
 `World::record_offscreen` of a `CameraRender` or a `Cull` captures the mesh renderers that are enabled, not forced off, have a drawn mesh and sit on an object active in the hierarchy, on a layer the camera's culling mask admits.
-Records of one mask share a set while nothing that decides drawing changes, so a frame with hundreds of camera renders scans the renderers once for each change, not once for each render.
+Records of one mask share a set while nothing that decides drawing changes.
+The world carries a layer index of renderer candidates across frames and refreshes affected owners from the presentation change log.
+Each capture checks activity and Canvas ancestry in the current world and preserves component slot order before appending Canvas leaves in hierarchy order.
+A native shadow gather visits the managed roster in order and reuses world-space boxes while the owner's pose and effective local geometry stay the same.
+Parent changes invalidate descendant poses, and mesh bounds written outside the presentation log are read when resolving local geometry.
 A counter gives each set its validity. `set_active`, a parent or layer change and a published construction advance it, and so does a mesh renderer or mesh filter that is added or removed while it decides drawing.
 Editing a component advances it only when what the component contributes to drawing changes: a renderer's enabled, forced-off or kind setting, or a filter gaining or losing its drawn mesh. A new material, property block or mesh id keeps the set.
 

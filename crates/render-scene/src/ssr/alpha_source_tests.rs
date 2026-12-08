@@ -51,28 +51,7 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
             .feature(&frame, plan, config, None, before_alpha)
             .unwrap();
         reflection.schedule(&mut passes, &mut views).unwrap();
-        let products = forward::resources();
-        let producers: Vec<_> = passes
-            .iter()
-            .filter(|pass| {
-                pass.additional_colors
-                    .iter()
-                    .any(|color| products.contains(&color.resource))
-            })
-            .collect();
-        assert_eq!(producers.len(), 1);
-        assert_eq!(
-            producers[0].color.as_ref().unwrap().resource,
-            ResourceRef::new(names[0])
-        );
-        assert_eq!(
-            producers[0]
-                .additional_colors
-                .iter()
-                .map(|color| color.resource)
-                .collect::<Vec<_>>(),
-            products,
-        );
+        assert_receiver_producer(&passes, names[0]);
         let snapshot = planning::snapshot_feature(
             &device,
             &mut None,
@@ -121,4 +100,29 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
             "before_alpha={before_alpha}",
         );
     }
+}
+
+fn assert_receiver_producer(passes: &[PassDeclaration], expected: &'static str) {
+    let products = forward::resources();
+    let producers: Vec<_> = passes
+        .iter()
+        .filter(|pass| {
+            pass.additional_colors
+                .iter()
+                .any(|color| products.contains(&color.resource))
+        })
+        .collect();
+    assert_eq!(producers.len(), 1);
+    assert_eq!(
+        producers[0].color.as_ref().unwrap().resource,
+        ResourceRef::new(expected)
+    );
+    assert_eq!(
+        producers[0]
+            .additional_colors
+            .iter()
+            .map(|color| color.resource)
+            .collect::<Vec<_>>(),
+        products,
+    );
 }

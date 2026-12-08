@@ -392,15 +392,25 @@ fn check_relief_coverage(frames: &[Vec<Vec<u8>>; 4]) {
         let blocker_depth = depth(blocker, i);
         let actual_color = &both[0][i * 8..i * 8 + 8];
         if blocker_depth < card_depth {
-            assert_eq!(depth(both, i), blocker_depth, "occluded card depth at {i}");
+            assert_eq!(
+                depth(both, i).to_bits(),
+                blocker_depth.to_bits(),
+                "occluded card depth at {i}"
+            );
             assert_eq!(
                 actual_color,
                 &blocker[0][i * 8..i * 8 + 8],
                 "occluded card color at {i}"
             );
             occluded += 1;
-        } else if blocker_depth == empty_depth && card_color != &empty[0][i * 8..i * 8 + 8] {
-            assert_eq!(depth(both, i), card_depth, "visible relief depth at {i}");
+        } else if blocker_depth.to_bits() == empty_depth.to_bits()
+            && card_color != &empty[0][i * 8..i * 8 + 8]
+        {
+            assert_eq!(
+                depth(both, i).to_bits(),
+                card_depth.to_bits(),
+                "visible relief depth at {i}"
+            );
             assert_eq!(actual_color, card_color, "visible relief color at {i}");
             visible += 1;
         }

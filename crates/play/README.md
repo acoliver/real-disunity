@@ -81,6 +81,12 @@ See "Player native plugins" in `docs/unity-projects.md`.
 
 `--update-phase-timers` is off by default. For a windowed `--player` run, `[upd]` reports phase wall time per submitted update. `advance` is inclusive of dispatch, synchronous drains and managed rendering; `sync_drain` and `drains` give inclusive drain time and count. `total` runs from the previous submission, `gap` is time before the update, and `screen=current` means the submission wrote the game screen. `[upd-summary]` reports midpoint median and nearest-rank p90 by phase. Updates marked `dropped` are excluded from the summary.
 
+The ordered graphics fields appended to `[upd]` report exclusive wall time in seconds.
+Ordered graphics building, submission, and CPU result application count toward `render`; snapshot and adapter work count toward `scene`, and read resolution and settling count toward `wait`.
+`sync_drain_exclusive` counts toward `render` and excludes time in nested spans.
+`driver_step` counts retained driver setup, diagnostics, and capture bookkeeping toward `scene`.
+`other` is the time outside the named spans, including the unmeasured part of `gap`.
+
 `[advance-phase]` partitions the host advance into scheduler, dispatch, callback check/resume and trailing render. The `managed_attribution` JSON rows report nested managed timings: `ticks` excludes timed children and `inclusive` includes them. Camera bins use the first and last explicit camera and the first read as boundaries. `[update-views]` counts views the offscreen build cache actually made and reused during advance. `[native-mutate]` samples one in 1024 mutations and separates store-lock acquisition from work under the lock. Managed and native attribution is emitted after advance. Timings are update-thread wall time; CPU reads and polls can include GPU waits. Example: `play --player /path/to/Game_Data --size 1280x720 --update-phase-timers`.
 
 `--screen FRAME:FILE.png` (repeatable, like `--capture`, and several files may name one frame) plays the run in a windowless host with no display and writes the image after game frame FRAME (counting from 0) to FILE as an RGB PNG: the newest image of the screen with the game's UI over it, at `--size` (the window's default, 1920x1080, when it is not given).

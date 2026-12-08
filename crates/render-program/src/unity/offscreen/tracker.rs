@@ -6,6 +6,7 @@
 //! earlier and of a new one, since wgpu fills new textures with zeros. Each write takes the next
 //! version of the texture it writes.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -47,6 +48,7 @@ pub(super) struct Tracker {
     counters: BTreeMap<AllocationKey, u32>,
     buffers: HashMap<wgpu::Buffer, AllocationKey>,
     views: ViewCache,
+    registered_views: Cell<u64>,
 }
 
 impl Tracker {
@@ -67,6 +69,7 @@ impl Tracker {
             counters: BTreeMap::new(),
             buffers: HashMap::new(),
             views: ViewCache::default(),
+            registered_views: Cell::new(0),
         }
     }
 
@@ -195,6 +198,7 @@ impl Tracker {
         range: Range<u64>,
         version: u32,
     ) -> Result<BufferView, ContractError> {
+        self.registered_views.set(self.registered_views.get() + 1);
         self.registry.buffer_view(key, range, version)
     }
 
@@ -208,6 +212,10 @@ impl Tracker {
     ) -> Result<CheckedView, ContractError> {
         let range = TextureRange::single(cell.0, cell.1, aspect);
         self.shared_view(key, range, version, None)
+    }
+
+    pub(super) fn registered_views(&self) -> u64 {
+        self.registered_views.get()
     }
 
     /// How the build's draws got their texture views.
@@ -224,6 +232,7 @@ impl Tracker {
         version: u32,
         dimension: Option<wgpu::TextureViewDimension>,
     ) -> Result<CheckedView, ContractError> {
+        self.registered_views.set(self.registered_views.get() + 1);
         let cache_key = ViewKey {
             allocation: key,
             range: range.clone(),
@@ -234,33 +243,6 @@ impl Tracker {
             Some(dimension) => self.registry.view_dimension(key, range, version, dimension),
             None => self.registry.view(key, range, version),
         })
-    }
-
-    /// A sampled view of every mip and layer, excluding stencil from depth reads.
-    pub(super) fn whole_view(
-        &self,
-        imported: Imported,
-        mips: u32,
-        dimension: wgpu::TextureViewDimension,
-        version: u32,
-    ) -> Result<CheckedView, ContractError> {
-        self.levels_view(imported, 0..mips, dimension, version)
-    }
-
-    /// A view of some levels of every layer of a texture, all at `version`.
-    pub(super) fn levels_view(
-        &self,
-        imported: Imported,
-        mips: std::ops::Range<u32>,
-        dimension: wgpu::TextureViewDimension,
-        version: u32,
-    ) -> Result<CheckedView, ContractError> {
-        let range = TextureRange {
-            mips,
-            layers: 0..imported.layers,
-            aspect: super::sampling::sampled_aspect(imported.format),
-        };
-        self.shared_view(imported.primary, range, version, Some(dimension))
     }
 
     /// A view of one mip of one layer of a texture, in the dimension its binding declares.
@@ -288,12 +270,15 @@ impl Tracker {
     ///
     /// # Errors
     /// Fails with `MixedVersions` when the layers of the base level differ, since no level can be
-    /// bound then.
+    /// bound then. `None` means the allocation has no writes and all levels are at version zero.
     pub(super) fn sampled_levels(
         &self,
         id: TextureId,
         imported: Imported,
-    ) -> Result<Vec<u32>, OffscreenError> {
+    ) -> Result<Option<Vec<u32>>, OffscreenError> {
+        if !self.counters.contains_key(&imported.primary) {
+            return Ok(None);
+        }
         let level = |mip| {
             let mut versions =
                 (0..imported.layers).map(|layer| self.cell(imported.primary, mip, layer));
@@ -310,7 +295,7 @@ impl Tracker {
                 _ => break,
             }
         }
-        Ok(versions)
+        Ok(Some(versions))
     }
 
     /// Takes one new version for every layer of `mip`, for passes that write a level together,

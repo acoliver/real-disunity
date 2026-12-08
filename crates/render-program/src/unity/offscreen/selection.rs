@@ -11,12 +11,13 @@ use crate::unity::shader::PassSelector;
 use crate::unity::state::RenderState;
 
 use super::frame::{Attachment, OffscreenFrame, Record};
+use super::list_steps::AttachmentViews;
 use super::packed_blocks::PackedBlocks;
 use super::plan::{DrawSpec, ProgramEntry, Services};
 use super::storage_buffers::StorageInput;
 use super::texture_binding::ChosenTexture;
 use super::textures::TextureTable;
-use super::vertices::VertexStream;
+use super::vertices::GeometryDescription;
 
 /// Source textures get a new handle on replacement. Render textures may also publish a new
 /// generation without reallocating. Attachment handles cover storage and descriptor changes.
@@ -60,6 +61,7 @@ enum RecordKind {
     List(wgpu::FrontFace),
     Generated(wgpu::FrontFace),
     Blit,
+    Clear,
     Other,
 }
 
@@ -108,6 +110,12 @@ impl RecordKey {
                     .extend(draw.target.colors.iter().copied().map(revision));
                 key.depth = draw.target.depth.map(revision);
             }
+            Record::Clear { target, .. } => {
+                key.kind = RecordKind::Clear;
+                key.colors
+                    .extend(target.colors.iter().copied().map(revision));
+                key.depth = target.depth.map(revision);
+            }
             _ => {}
         }
         key
@@ -125,6 +133,7 @@ pub(super) struct RetainedPlanning {
 struct RetainedRecord {
     key: Option<RecordKey>,
     draws: Vec<RetainedDraw>,
+    views: Option<Arc<AttachmentViews>>,
 }
 
 #[derive(Default)]
@@ -145,8 +154,17 @@ impl RetainedPlanning {
             for draw in &mut record.draws {
                 draw.selection = None;
             }
+            if !record.key.as_ref().is_some_and(|old| {
+                old.kind == key.kind && old.colors == key.colors && old.depth == key.depth
+            }) {
+                record.views = None;
+            }
             record.key = Some(key);
         }
+    }
+
+    pub(super) fn attachment_views(&mut self) -> &mut Option<Arc<AttachmentViews>> {
+        &mut self.records[self.record].views
     }
 
     pub(super) fn take_draw(&mut self) -> RetainedDraw {
@@ -177,7 +195,8 @@ pub(super) struct Selection {
     pub(super) unset: BTreeSet<String>,
     pub(super) textures: Vec<ChosenTexture>,
     pub(super) storage: Vec<StorageInput>,
-    pub(super) streams: Option<Vec<VertexStream>>,
+    pub(super) geometry: Option<GeometryDescription>,
+    pub(super) reads_described: bool,
     pub(super) key: SelectionKey,
 }
 

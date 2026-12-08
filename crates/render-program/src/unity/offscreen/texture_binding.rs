@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use worldrunner_render_post::contracts::{
-    CheckedView, ResourceUse, SamplerBinding, Semantic, TextureBinding, TextureBindingKind, UseKind,
+    CheckedView, ResourceUse, SamplerBinding, Semantic, TextureBinding, TextureBindingKind,
+    TextureRange, UseKind,
 };
 
 use crate::layers::TextureInput;
@@ -35,6 +36,16 @@ pub(super) struct ChosenTexture {
     stand_in: Option<String>,
     from_layer: bool,
     allow_default: bool,
+    read: Option<SampleDescription>,
+}
+
+/// The full sampled range and binding metadata. Earlier writes can shorten or split the range
+/// when this recipe is registered against the current tracker.
+struct SampleDescription {
+    range: TextureRange,
+    dimension: wgpu::TextureViewDimension,
+    sample_type: wgpu::TextureSampleType,
+    sampler: Sampled,
 }
 
 impl ChosenTexture {
@@ -115,6 +126,7 @@ impl Services<'_> {
                 stand_in: reason.map(str::to_owned),
                 from_layer,
                 allow_default,
+                read: None,
             });
         }
         Ok(textures)
@@ -127,16 +139,8 @@ impl Services<'_> {
         entry: &ProgramEntry,
         slot: &Slot,
         plan: &mut DrawPlan,
-        chosen: &ChosenTexture,
+        chosen: &mut ChosenTexture,
     ) -> Result<Sampled, OffscreenError> {
-        let wgpu::BindingType::Texture {
-            sample_type,
-            view_dimension,
-            ..
-        } = slot.ty
-        else {
-            unreachable!("only sampled texture slots are bound here");
-        };
         let name = &chosen.name;
         let input = chosen.input;
         self.counts.note_texture_lookup(name);
@@ -153,45 +157,25 @@ impl Services<'_> {
             facts.textures.push((name.clone(), input.texture));
         }
         let (imported, own) = self.import(input.texture)?;
-        let stored = self.textures.get(input.texture)?.dimension;
-        slot_dimension::refuse(name, input.texture, stored, view_dimension)?;
-        require_sampled_depth(slot, sample_type, imported.format)?;
-        self.bind_texture_view(spec, entry, slot, plan, (name, input, imported, own))
-    }
-
-    fn bind_texture_view(
-        &mut self,
-        spec: &DrawSpec<'_>,
-        entry: &ProgramEntry,
-        slot: &Slot,
-        plan: &mut DrawPlan,
-        (name, input, imported, own): (&str, TextureInput, Imported, Option<SamplerState>),
-    ) -> Result<Sampled, OffscreenError> {
-        let wgpu::BindingType::Texture {
-            sample_type,
-            view_dimension,
-            ..
-        } = slot.ty
-        else {
-            unreachable!("only sampled texture slots are bound here");
+        let read = match &mut chosen.read {
+            Some(read) => read,
+            empty => empty.insert(self.describe_read(slot, name, input, imported, own)?),
         };
         let versions = self.tracker.sampled_levels(input.texture, imported)?;
-        let mips = u32::try_from(versions.len()).unwrap_or(u32::MAX);
-        if mips < imported.mips {
-            self.counts.partial_mips += 1;
-            self.note_partial_read(spec, entry, (name, mips, imported.mips));
+        let mut range = read.range.clone();
+        if let Some(versions) = &versions {
+            let mips = u32::try_from(versions.len()).unwrap_or(u32::MAX);
+            range.mips.end = mips;
+            if mips < imported.mips {
+                self.counts.partial_mips += 1;
+                self.note_partial_read(spec, entry, (name, mips, imported.mips));
+            }
         }
-        let view = self
-            .tracker
-            .whole_view(imported, mips, view_dimension, versions[0])?;
-        let features = self.runtime.device().features();
-        let (sample_type, state) = sampling::read_unfilterable(
-            sample_type,
-            imported.format,
-            features,
-            input.sampler.or(own),
-        );
-        self.sampled_reads(plan, (imported, view_dimension), &versions, &view)?;
+        let version = versions.as_ref().map_or(0, |versions| versions[0]);
+        let view =
+            self.tracker
+                .shared_view(imported.primary, range, version, Some(read.dimension))?;
+        self.register_sampled_uses(plan, read, imported, versions.as_deref(), &view)?;
         plan.textures.push((
             slot.set,
             TextureBinding {
@@ -200,22 +184,65 @@ impl Services<'_> {
                 view,
                 samples: 1,
                 semantic: Semantic::Unspecified,
-                kind: TextureBindingKind::Sampled(sample_type),
+                kind: TextureBindingKind::Sampled(read.sample_type),
             },
         ));
-        Ok(Sampled {
-            state,
-            unfiltered: sample_type == wgpu::TextureSampleType::Float { filterable: false },
+        Ok(read.sampler)
+    }
+
+    fn describe_read(
+        &self,
+        slot: &Slot,
+        name: &str,
+        input: TextureInput,
+        imported: Imported,
+        own: Option<SamplerState>,
+    ) -> Result<SampleDescription, OffscreenError> {
+        let wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension,
+            ..
+        } = slot.ty
+        else {
+            unreachable!("only sampled texture slots are bound here");
+        };
+        let stored = self.textures.get(input.texture)?.dimension;
+        slot_dimension::refuse(name, input.texture, stored, view_dimension)?;
+        require_sampled_depth(slot, sample_type, imported.format)?;
+        let (sample_type, state) = sampling::read_unfilterable(
+            sample_type,
+            imported.format,
+            self.runtime.device().features(),
+            input.sampler.or(own),
+        );
+        Ok(SampleDescription {
+            range: TextureRange {
+                mips: 0..imported.mips,
+                layers: 0..imported.layers,
+                aspect: sampling::sampled_aspect(imported.format),
+            },
+            dimension: view_dimension,
+            sample_type,
+            sampler: Sampled {
+                state,
+                unfiltered: sample_type == wgpu::TextureSampleType::Float { filterable: false },
+            },
         })
     }
 
-    fn sampled_reads(
+    fn register_sampled_uses(
         &self,
         plan: &mut DrawPlan,
-        (imported, view_dimension): (Imported, wgpu::TextureViewDimension),
-        versions: &[u32],
+        read: &SampleDescription,
+        imported: Imported,
+        versions: Option<&[u32]>,
         view: &CheckedView,
     ) -> Result<(), OffscreenError> {
+        let Some(versions) = versions else {
+            plan.texture_uses
+                .push(ResourceUse::read(view.clone(), UseKind::Sampled));
+            return Ok(());
+        };
         // One read per run of levels written at the same point; a single run is the view itself.
         let mut start = 0;
         while start < versions.len() {
@@ -226,10 +253,15 @@ impl Services<'_> {
             let used = if start == 0 && end == versions.len() {
                 view.clone()
             } else {
-                let levels = u32::try_from(start).unwrap_or(u32::MAX)
+                let mut range = read.range.clone();
+                range.mips = u32::try_from(start).unwrap_or(u32::MAX)
                     ..u32::try_from(end).unwrap_or(u32::MAX);
-                self.tracker
-                    .levels_view(imported, levels, view_dimension, versions[start])?
+                self.tracker.shared_view(
+                    imported.primary,
+                    range,
+                    versions[start],
+                    Some(read.dimension),
+                )?
             };
             plan.texture_uses
                 .push(ResourceUse::read(used, UseKind::Sampled));

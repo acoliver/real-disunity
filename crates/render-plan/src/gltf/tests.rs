@@ -13,6 +13,8 @@ mod png_chunks;
 mod stock_and_tangents;
 mod stock_losses;
 mod stock_material_contracts;
+mod tangent_handedness;
+
 mod tangent_weighting;
 
 fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {

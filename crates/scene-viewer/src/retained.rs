@@ -527,6 +527,13 @@ impl RetainedHost {
 
     /// Settings and resource updates, which read or replace the whole scene.
     fn apply_settings_or_resources(&mut self, update: RetainedUpdate) -> Result<(), ViewerError> {
+        if let RetainedUpdate::Settings(next) = &update {
+            crate::scene_content::validate_mesh_alpha(
+                self.scene(),
+                Some(next),
+                self.objects.values().copied(),
+            )?;
+        }
         self.materialize_objects()?;
         let mut effects = self.scene().effects().cloned();
         let mut replacement = None;
@@ -566,12 +573,9 @@ impl RetainedHost {
             crate::validate(&scene, &self.options)?;
             Ok(scene)
         } else {
-            let scene = self
-                .scene()
+            self.scene()
                 .with_objects_and_effects(objects.values().copied().collect(), effects)
-                .map_err(|error| ViewerError::Driver(error.to_string()))?;
-            crate::scene_content::validate_scene_mesh_alpha(&scene)?;
-            Ok(scene)
+                .map_err(|error| ViewerError::Driver(error.to_string()))
         }
     }
 
@@ -606,7 +610,11 @@ impl RetainedHost {
         }
         worldrunner_render_scene::draw::validate_object_placement(self.scene(), object)
             .map_err(worldrunner_render_scene::draw::InstanceError::from)?;
-        crate::scene_content::validate_mesh_alpha(self.scene(), std::iter::once(object))?;
+        crate::scene_content::validate_mesh_alpha(
+            self.scene(),
+            self.scene().effects(),
+            std::iter::once(object),
+        )?;
         Ok(())
     }
 

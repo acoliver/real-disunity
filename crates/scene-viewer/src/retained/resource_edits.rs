@@ -157,6 +157,7 @@ impl RetainedHost {
                     .map_err(|error| invalid(&error))?;
                 crate::scene_content::validate_mesh_alpha(
                     &proposed,
+                    proposed.effects(),
                     self.objects
                         .values()
                         .copied()

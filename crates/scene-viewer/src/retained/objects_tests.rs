@@ -182,3 +182,50 @@ fn supplier_rejects_in_place_object_edits_before_startup() {
         assert!(host.scene.is_none());
     }
 }
+
+#[test]
+fn refusing_alpha_disable_leaves_stale_objects_unmaterialized() {
+    use crate::renderer::retained_tests::resource_budget::reflection_source_with_unused_blend;
+    use worldrunner_render_post::FrameError::MeshAlphaNotConfigured;
+
+    let scene = reflection_source_with_unused_blend();
+    let effects = scene.effects().unwrap().clone().with_mesh_alpha(true);
+    let scene = scene
+        .with_objects_and_effects(scene.geometry().objects().to_vec(), Some(effects.clone()))
+        .unwrap();
+    let mut host = RetainedHost::new(scene, crate::tests::options()).unwrap();
+    host.apply(RetainedUpdate::Add {
+        id: ObjectId(123),
+        object: SceneObject::new(
+            SceneTransform::IDENTITY,
+            MeshHandle::from_raw(0),
+            MaterialHandle::from_raw(1),
+        ),
+    })
+    .unwrap();
+    let before = (
+        host.scene().clone(),
+        host.objects().collect::<Vec<_>>(),
+        host.accepted_generation(),
+        host.ready_generation(),
+        host.preparations_in_flight(),
+    );
+    assert!(host.objects_stale);
+    assert!(matches!(
+        host.apply(RetainedUpdate::Settings(Box::new(
+            effects.with_mesh_alpha(false)
+        ))),
+        Err(ViewerError::Schedule(MeshAlphaNotConfigured))
+    ));
+    assert!(host.objects_stale);
+    assert_eq!(
+        (
+            host.scene().clone(),
+            host.objects().collect::<Vec<_>>(),
+            host.accepted_generation(),
+            host.ready_generation(),
+            host.preparations_in_flight()
+        ),
+        before
+    );
+}

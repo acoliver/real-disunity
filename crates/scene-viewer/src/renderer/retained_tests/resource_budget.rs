@@ -227,7 +227,7 @@ fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
     );
 }
 
-fn reflection_source_with_unused_blend() -> RenderScene {
+pub(crate) fn reflection_source_with_unused_blend() -> RenderScene {
     use worldrunner_render_plan::{SceneBlend, SceneBlendKind, SceneSsr};
     let base = source();
     let mut materials = base.resources().materials().to_vec();

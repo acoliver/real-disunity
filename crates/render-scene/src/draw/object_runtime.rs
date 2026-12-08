@@ -587,6 +587,11 @@ impl SceneGpu {
         pairs
     }
 
+    #[cfg(test)]
+    pub(crate) fn drawn_pair_memo_is_cold(&self) -> bool {
+        self.drawn_pair_memo.borrow().0.is_none()
+    }
+
     pub(super) fn collect_drawn_pairs(
         &self,
     ) -> std::collections::BTreeSet<(usize, usize, GeometryLayout)> {

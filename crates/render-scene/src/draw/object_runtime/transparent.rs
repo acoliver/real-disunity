@@ -21,7 +21,14 @@ impl SceneGpu {
 
     /// Whether any current placement can draw with a stock blended material.
     pub fn uses_stock_mesh_alpha(&self) -> bool {
-        self.blend_depth_write().is_some()
+        let stamp = self.instances.layout_stamp(self.mesh_selection.len());
+        let blends = |(_, material, _)| self.objects.blend(material).is_some();
+        if let Some((at, pairs)) = &self.drawn_pair_memo.borrow().0
+            && *at == stamp
+        {
+            return pairs.iter().copied().any(blends);
+        }
+        self.collect_drawn_pairs().into_iter().any(blends)
     }
 
     pub(crate) fn prepare_blends(

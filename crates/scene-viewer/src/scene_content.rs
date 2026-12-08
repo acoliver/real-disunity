@@ -1,5 +1,5 @@
 use crate::{OrbitCamera, PresentationCadence, SceneContent, ViewerError, ViewerOptions};
-use worldrunner_render_plan::{RenderScene, SceneAlphaMode, SceneObject};
+use worldrunner_render_plan::{RenderScene, SceneAlphaMode, SceneEffects, SceneObject};
 use worldrunner_render_post::FrameError;
 
 #[cfg(test)]
@@ -122,17 +122,19 @@ fn validate_presentation(options: &ViewerOptions) -> Result<(), ViewerError> {
 }
 
 pub(crate) fn validate_scene_mesh_alpha(scene: &RenderScene) -> Result<(), FrameError> {
-    validate_mesh_alpha(scene, scene.geometry().objects().iter().copied())
+    validate_mesh_alpha(
+        scene,
+        scene.effects(),
+        scene.geometry().objects().iter().copied(),
+    )
 }
 
 pub(crate) fn validate_mesh_alpha(
     scene: &RenderScene,
+    effects: Option<&SceneEffects>,
     objects: impl IntoIterator<Item = SceneObject>,
 ) -> Result<(), FrameError> {
-    if scene
-        .effects()
-        .is_some_and(worldrunner_render_plan::SceneEffects::mesh_alpha)
-    {
+    if effects.is_some_and(SceneEffects::mesh_alpha) {
         return Ok(());
     }
     let uses_blend = |object: SceneObject| {

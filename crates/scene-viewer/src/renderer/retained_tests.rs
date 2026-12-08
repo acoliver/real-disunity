@@ -1,7 +1,7 @@
 mod capture_offscreen;
 mod generation_boundaries;
 pub(crate) mod offscreen;
-mod resource_budget;
+pub(crate) mod resource_budget;
 mod resource_edits;
 mod scene_replacement;
 mod shadow_direction;

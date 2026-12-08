@@ -459,6 +459,7 @@ fn ssr_blend_configured_encoding_requires_mesh_alpha() {
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(SCENE_FORMAT, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    assert!(gpu.drawn_pair_memo_is_cold());
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let result = frame.encoding().encode_scene(
         context.device(),
@@ -478,6 +479,10 @@ fn ssr_blend_configured_encoding_requires_mesh_alpha() {
     assert_eq!(
         error,
         worldrunner_render_post::FrameError::MeshAlphaNotConfigured
+    );
+    assert!(
+        gpu.drawn_pair_memo_is_cold(),
+        "refusal populated the draw-pair memo"
     );
 }
 

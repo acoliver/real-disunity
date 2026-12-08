@@ -4,7 +4,7 @@ use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::materials::MaterialCache;
-use super::{Adapted, Available, Mapper, Settings};
+use super::{Adapted, Available, FrameStorage, Mapper, Settings};
 use crate::offscreen::{UiBatch, UiFrame};
 
 /// A host snapshot and the optional UI work authored while mapping it.
@@ -76,7 +76,15 @@ pub(in crate::offscreen) fn adapt_snapshot(
     probe: bool,
     producer: Option<ProducerSelection<'_>>,
 ) -> Adapted {
-    adapt_retained(work, available, settings, probe, producer, None)
+    adapt_retained(
+        work,
+        available,
+        settings,
+        probe,
+        producer,
+        &mut FrameStorage::default(),
+        None,
+    )
 }
 
 pub(in crate::offscreen) fn adapt_retained(
@@ -89,6 +97,7 @@ pub(in crate::offscreen) fn adapt_retained(
     settings: &Settings,
     probe: bool,
     producer: Option<ProducerSelection<'_>>,
+    storage: &mut FrameStorage,
     mut materials: Option<&mut MaterialCache>,
 ) -> Adapted {
     let producer = producer.or_else(|| {
@@ -100,7 +109,7 @@ pub(in crate::offscreen) fn adapt_retained(
     if let Some(cache) = &mut materials {
         cache.begin_frame(snapshot, &available.default_textures);
     }
-    let mut mapper = Mapper::new(snapshot, available, settings, materials);
+    let mut mapper = Mapper::new(snapshot, available, settings, storage, materials);
     if probe {
         mapper.probe_dispatch_targets();
     }

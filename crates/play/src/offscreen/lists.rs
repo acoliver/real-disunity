@@ -188,9 +188,7 @@ impl<'a> Mapper<'a> {
         let snapshot = self.snapshot;
         let result = match self.renderer(&snapshot.renderers[index]) {
             Ok(renderer) => {
-                self.frame
-                    .renderers
-                    .insert(RendererId(index as u64), renderer);
+                self.insert_renderer(RendererId(index as u64), renderer);
                 Ok(())
             }
             Err(skip) => {
@@ -527,25 +525,27 @@ impl<'a> Mapper<'a> {
         main: &MainLight,
         light_factor: ItemLightFactor,
     ) -> Vec<ListDraw> {
-        candidates
-            .into_iter()
-            .map(|candidate| {
-                self.drawn_with(&candidate.tag);
-                let renderer = &self.snapshot.renderers[candidate.renderer];
-                let rendering_mask = match light_factor {
-                    ItemLightFactor::OrdinaryLayer => None,
-                    ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
-                };
-                ListDraw {
-                    renderer: RendererId(candidate.renderer as u64),
-                    slot: candidate.slot,
-                    material: replacement,
-                    pass: selector.clone(),
-                    instances: Instances::Count(1),
-                    per_draw: item_values(main, renderer.layer, rendering_mask),
-                }
-            })
-            .collect()
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let mut draws = self.storage.draws.pop().unwrap_or_default();
+        draws.extend(candidates.into_iter().map(|candidate| {
+            self.drawn_with(&candidate.tag);
+            let renderer = &self.snapshot.renderers[candidate.renderer];
+            let rendering_mask = match light_factor {
+                ItemLightFactor::OrdinaryLayer => None,
+                ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
+            };
+            ListDraw {
+                renderer: RendererId(candidate.renderer as u64),
+                slot: candidate.slot,
+                material: replacement,
+                pass: selector.clone(),
+                instances: Instances::Count(1),
+                per_draw: item_values(main, renderer.layer, rendering_mask),
+            }
+        }));
+        draws
     }
 
     /// Whether renderer `index` is in the frame, making it there when no camera did. A renderer

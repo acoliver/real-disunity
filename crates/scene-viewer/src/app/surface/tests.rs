@@ -34,9 +34,6 @@ impl Content for TestContent {
     fn size(&self) -> [u32; 2] {
         self.host.size()
     }
-    fn cadence(&self) -> crate::PresentationCadence {
-        crate::PresentationCadence::default()
-    }
     fn host(&mut self) -> &mut RetainedHost {
         &mut self.host
     }

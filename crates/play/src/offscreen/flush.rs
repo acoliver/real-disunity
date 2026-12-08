@@ -483,6 +483,7 @@ impl OffscreenHost {
                 &adapted.report,
                 Some(error.to_string()),
             );
+            self.adapter.recycle_frame(adapted);
             return Err(error.into());
         }
         taps::arrange(&mut adapted, reads);
@@ -491,7 +492,7 @@ impl OffscreenHost {
             self.note("frame", live_before, &adapted.report, None);
             return Ok(FrameBuild {
                 built: None,
-                report: adapted.report,
+                report: self.adapter.recycle_frame(adapted),
             });
         }
         let reclaimed =
@@ -521,11 +522,11 @@ impl OffscreenHost {
         };
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note("frame", live_before, &adapted.report, error);
-        let operations = built?;
-        self.frame_writes_screen = writes_screen(&adapted.frame.records);
+        self.frame_writes_screen = built.is_ok() && writes_screen(&adapted.frame.records);
+        let report = self.adapter.recycle_frame(adapted);
         Ok(FrameBuild {
-            built: Some(operations),
-            report: adapted.report,
+            built: Some(built?),
+            report,
         })
     }
 

@@ -43,6 +43,8 @@ mod material_tests;
 mod materials;
 pub(super) use finish::texture_spec;
 mod skip;
+mod storage;
+pub(super) use storage::FrameStorage;
 
 pub(crate) use adaptation::FrameWork;
 #[cfg(test)]
@@ -196,7 +198,7 @@ pub struct Available {
 
 impl Available {
     /// A grey default for each supported dimension of an unset, undeclared texture.
-    fn undeclared_textures(&self) -> UndeclaredTextures {
+    pub(super) fn undeclared_textures(&self) -> UndeclaredTextures {
         let registered = |default: DefaultTexture| {
             self.default_textures
                 .contains(&default)
@@ -305,6 +307,7 @@ pub(super) struct Mapper<'a> {
     /// What the frame's commands have set so far.
     pub(super) script: Script,
     pub(super) placements: Vec<Placed>,
+    pub(super) storage: &'a mut FrameStorage,
     pub(super) authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
     cameras: BTreeMap<(ComponentHandle, [u32; 2], u32), CameraId>,
     /// The renderer sets of the snapshot's camera renders, by their index in the snapshot.
@@ -324,6 +327,7 @@ impl<'a> Mapper<'a> {
         snapshot: &'a GraphicsSnapshot,
         available: &'a Available,
         settings: &'a Settings,
+        storage: &'a mut FrameStorage,
         materials: Option<&'a mut MaterialCache>,
     ) -> Self {
         let mut textures = Textures::new(
@@ -331,10 +335,7 @@ impl<'a> Mapper<'a> {
             &available.textures,
             &available.refused_textures,
         );
-        let mut frame = OffscreenFrame {
-            undeclared_textures: available.undeclared_textures(),
-            ..OffscreenFrame::default()
-        };
+        let (mut frame, placements) = storage.begin(available);
         if let Some(global) = &snapshot.global {
             frame.globals = layer(&global.properties, &mut textures);
             frame.global_keywords.clone_from(&global.keywords);
@@ -365,7 +366,8 @@ impl<'a> Mapper<'a> {
                 ..Report::default()
             },
             script,
-            placements: Vec::new(),
+            placements,
+            storage,
             authored_producer: None,
             cameras: BTreeMap::new(),
             sets: BTreeMap::new(),

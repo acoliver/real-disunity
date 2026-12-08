@@ -21,6 +21,8 @@ const ENCODED_OBJECT_RECORD_BUDGET: usize = 232 * 1024 * 1024;
 // both at once. The model uses 64-bit layouts even on 32-bit.
 const ESTIMATE: u64 =
     limits::MAX_JSON_ITEMS as u64 * ITEM_BYTES + ENCODED_OBJECT_RECORD_BUDGET as u64;
+// The estimate is built from constants. Check the layout assertions with the other map:
+// cargo check -p worldrunner-render-plan --features gltf,serde_json/preserve_order --tests
 const _: () = assert!(
     ESTIMATE < i32::MAX as u64 / 4,
     "glTF JSON estimate exceeds the 32-bit budget"

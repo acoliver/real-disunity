@@ -34,9 +34,6 @@ num-bigint = { version = "0.4.8", optional = true }
 num-traits = { version = "0.2.19", default-features = false, optional = true }
 jpeg-decoder = { version = "=0.3.2", default-features = false, optional = true }
 
-[dev-dependencies]
-serde_json = { workspace = true, features = ["preserve_order"] }
-
 [lints]
 workspace = true
 

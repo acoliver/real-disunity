@@ -17,6 +17,7 @@ const FALLBACK: [i64; 4] = [0, UNIT, 0, UNIT];
 const MAX_UV: u16 = u16::MAX;
 
 struct MixedQuad {
+    name: &'static str,
     uv: [[u16; 2]; 4],
     indices: &'static [u32],
     splits: &'static [usize],
@@ -24,6 +25,7 @@ struct MixedQuad {
 }
 
 const SHARED: MixedQuad = MixedQuad {
+    name: "shared",
     uv: [[0, MAX_UV], [0, 0], [MAX_UV, 0], [0, MAX_UV]],
     indices: QUAD_INDICES,
     splits: &[],
@@ -31,6 +33,7 @@ const SHARED: MixedQuad = MixedQuad {
 };
 
 const SPLIT: MixedQuad = MixedQuad {
+    name: "split",
     uv: [[0, 0], [0, MAX_UV], [MAX_UV, MAX_UV], [0, 0]],
     indices: &[0, 1, 2, 4, 5, 3],
     splits: &[0, 2],
@@ -45,6 +48,7 @@ const SPLIT: MixedQuad = MixedQuad {
 };
 
 const AVERAGED: MixedQuad = MixedQuad {
+    name: "averaged",
     // Shifting only the valid triangle's third V by 1/16 tilts its tangent
     // about 3.6 degrees from the fallback, within the five-degree grouping threshold.
     uv: [[0, MAX_UV], [0, 0], [MAX_UV, 4096], [0, MAX_UV]],
@@ -119,10 +123,15 @@ fn assert_load(case: &MixedQuad) {
         let asset = load_glb(&bytes, options(space, GltfLimits::default().max_vertices)).unwrap();
         let (_, primitive, _) = asset.instances().next().unwrap();
         assert!(primitive.tangents_generated());
-        assert_mixed_mesh(case, primitive.mesh(), space);
+        assert_mixed_mesh(case, primitive.mesh(), space, "load");
 
         let asset = load_glb(&bytes, options(space, count)).unwrap();
-        assert_mixed_mesh(case, asset.instances().next().unwrap().1.mesh(), space);
+        assert_mixed_mesh(
+            case,
+            asset.instances().next().unwrap().1.mesh(),
+            space,
+            "load at vertex limit",
+        );
         assert_vertex_limit(
             &load_glb(&bytes, options(space, count - 1)).unwrap_err(),
             count - 1,
@@ -136,16 +145,21 @@ fn stock_mesh(
     scale: [f32; 2],
 ) -> Result<SceneMesh, StockConversionError> {
     let (_, primitive, material) = asset.instances().next().unwrap();
+    let material = with_stock_mapping(material, set, scale);
+    primitive
+        .clone()
+        .into_stock_with_losses(&material, asset.white_texture)
+        .map(|(mesh, _, _)| mesh)
+}
+
+fn with_stock_mapping(material: &GltfMaterial, set: u32, scale: [f32; 2]) -> GltfMaterial {
     let mut material = material.clone();
     material.normal.as_mut().unwrap().transform = Some(GltfTextureTransform {
         tex_coord: Some(set),
         scale,
         ..GltfTextureTransform::default()
     });
-    primitive
-        .clone()
-        .into_stock_with_losses(&material, asset.white_texture)
-        .map(|(mesh, _, _)| mesh)
+    material
 }
 
 fn assert_regeneration(case: &MixedQuad) {
@@ -160,7 +174,7 @@ fn assert_regeneration(case: &MixedQuad) {
             assert_eq!(source.indices(), QUAD_INDICES);
             assert_eq!(source.vertices().len(), 4);
             let mesh = stock_mesh(&asset, 0, [2.0; 2]).unwrap();
-            assert_mixed_mesh(case, &mesh, space);
+            assert_mixed_mesh(case, &mesh, space, "stock regeneration");
         }
         let limit = count - 1;
         if limit < QUAD_POSITIONS.len() {
@@ -193,23 +207,22 @@ fn frame_in_space([x, y, z, w]: [i64; 4], space: GltfSpace, w_factor: i64) -> [i
     [x, y, z, w * w_factor]
 }
 
-fn assert_mixed_mesh(case: &MixedQuad, mesh: &SceneMesh, space: GltfSpace) {
+fn assert_mixed_mesh(case: &MixedQuad, mesh: &SceneMesh, space: GltfSpace, path: &str) {
+    let context = format!("{} {space:?} {path}", case.name);
     let lod = &mesh.lods()[0];
     let frames: Vec<_> = lod
         .vertices()
         .iter()
-        .map(|v| v.tangent_micro.unwrap())
+        .map(|v| {
+            v.tangent_micro
+                .unwrap_or_else(|| panic!("{context}: missing tangent"))
+        })
         .collect();
-    eprintln!(
-        "{space:?}: indices={:?} vertices={} tangent_micro={frames:?}",
-        lod.indices(),
-        lod.vertices().len()
-    );
-    assert_eq!(lod.indices(), case.indices, "{space:?} indices");
+    assert_eq!(lod.indices(), case.indices, "{context}: indices");
     assert_eq!(
         lod.vertices().len(),
         case.main_frames.len(),
-        "{space:?} vertex count"
+        "{context}: vertex count"
     );
     let positions: Vec<_> = lod
         .vertices()
@@ -220,12 +233,12 @@ fn assert_mixed_mesh(case: &MixedQuad, mesh: &SceneMesh, space: GltfSpace) {
         .chain(case.splits.iter().copied())
         .map(|i| direction_in_space(QUAD_POSITIONS[i], space))
         .collect();
-    assert_eq!(positions, expected_positions, "{space:?} split sources");
+    assert_eq!(positions, expected_positions, "{context}: split sources");
     for &index in &lod.indices()[3..] {
         assert_eq!(
             frames[index as usize][3],
             UNIT * GENERATED_W_FACTOR,
-            "{space:?} collapsed corner {index}"
+            "{context}: collapsed corner {index}"
         );
     }
     let expected: Vec<_> = case
@@ -233,7 +246,7 @@ fn assert_mixed_mesh(case: &MixedQuad, mesh: &SceneMesh, space: GltfSpace) {
         .iter()
         .map(|&f| frame_in_space(f, space, GENERATED_W_FACTOR))
         .collect();
-    assert_eq!(frames, expected, "{space:?} tangent frames");
+    assert_eq!(frames, expected, "{context}: tangent frames");
 }
 
 fn slanted_quad() -> Vec<u8> {
@@ -263,36 +276,77 @@ fn off_axis_authored_and_generated_frames_agree_under_stock_mirrors() {
             ([2.0, -3.0], [600_000, 800_000, 0, UNIT]),
             ([-2.0, -3.0], [-600_000, -800_000, 0, -UNIT]),
         ] {
-            let a = stock_mesh(&authored, 0, scale).unwrap();
-            let g = stock_mesh(&generated, 0, scale).unwrap();
             let expected = frame_in_space(frame, space, 1);
-            assert_stock_quad(&a, expected, space, scale, "authored");
-            assert_stock_quad(&g, expected, space, scale, "generated");
+            assert_mirror_conversion(&authored, expected, space, scale, "authored", None);
+            assert_mirror_conversion(
+                &generated,
+                expected,
+                space,
+                scale,
+                "generated",
+                Some(StockLoss::GeneratedTangents),
+            );
         }
     }
 }
 
-fn assert_stock_quad(
-    mesh: &SceneMesh,
+fn assert_mirror_conversion(
+    asset: &GltfAsset,
     expected: [i64; 4],
     space: GltfSpace,
     scale: [f32; 2],
-    path: &str,
+    twin: &str,
+    expected_loss: Option<StockLoss>,
 ) {
+    let context = format!("off-axis mirror {space:?} {scale:?} {twin}");
+    let (_, primitive, material) = asset.instances().next().unwrap();
+    let material = with_stock_mapping(material, 0, scale);
+    let strict = primitive.clone().into_stock(&material, asset.white_texture);
+    if expected_loss.is_none() {
+        let (mesh, _) = strict.unwrap_or_else(|error| panic!("{context} strict: {error}"));
+        assert_stock_quad(&mesh, expected, &format!("{context} strict"));
+    } else {
+        let Err(error) = strict else {
+            panic!("{context} strict: expected generated-tangent error");
+        };
+        assert_eq!(error.slot, "TANGENT", "{context} strict: slot");
+        assert_eq!(
+            error.reason,
+            "the normal texture uses a generated tangent basis instead of tangents authored in the file",
+            "{context} strict: reason"
+        );
+        assert_eq!(error.material, None, "{context} strict: material name");
+        assert_eq!(
+            error.material_index,
+            Some(0),
+            "{context} strict: material index"
+        );
+        assert!(
+            error.source().is_none(),
+            "{context} strict: unexpected source: {error:?}"
+        );
+    }
+    let (mesh, _, losses) = primitive
+        .clone()
+        .into_stock_with_losses(&material, asset.white_texture)
+        .unwrap_or_else(|error| panic!("{context} with losses: {error}"));
+    assert_eq!(losses, expected_loss.as_slice(), "{context} stock losses");
+    assert_stock_quad(&mesh, expected, &format!("{context} with losses"));
+}
+
+fn assert_stock_quad(mesh: &SceneMesh, expected: [i64; 4], context: &str) {
     let lod = &mesh.lods()[0];
     let frames: Vec<_> = lod
         .vertices()
         .iter()
-        .map(|v| v.tangent_micro.unwrap())
+        .map(|v| {
+            v.tangent_micro
+                .unwrap_or_else(|| panic!("{context}: missing tangent"))
+        })
         .collect();
-    eprintln!(
-        "{space:?} {scale:?} {path}: indices={:?} vertices={} tangent_micro={frames:?}",
-        lod.indices(),
-        lod.vertices().len()
-    );
-    assert_eq!(lod.indices(), QUAD_INDICES);
-    assert_eq!(lod.vertices().len(), 4);
-    assert_eq!(frames, [expected; 4], "{space:?} {scale:?} {path}");
+    assert_eq!(lod.indices(), QUAD_INDICES, "{context}: indices");
+    assert_eq!(lod.vertices().len(), 4, "{context}: vertex count");
+    assert_eq!(frames, [expected; 4], "{context}: tangent frames");
 }
 
 const UNIT_CHART: [[u16; 2]; 3] = [[0, 0], [MAX_UV, 0], [0, MAX_UV]];

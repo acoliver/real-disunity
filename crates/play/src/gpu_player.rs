@@ -220,17 +220,18 @@ pub struct GpuWorkReport {
 }
 
 impl GpuWorkReport {
-    pub(crate) fn keep_traces(&mut self, traces: Vec<WorkTrace>) {
-        for trace in traces.iter().filter(|trace| trace.error.is_some()) {
-            self.refused_records += trace.records;
-            self.refused_works += 1;
-            refusal::note_whole(&mut self.refusal, trace);
-        }
-        for trace in &traces {
+    pub(crate) fn keep_traces(&mut self, traces: impl IntoIterator<Item = WorkTrace>) {
+        for trace in traces {
+            if trace.error.is_some() {
+                self.refused_records += trace.records;
+                self.refused_works += 1;
+                refusal::note_whole(&mut self.refusal, &trace);
+            }
             self.planner.add(&trace.phases);
+            if self.work.len() < MAX_WORK_TRACES {
+                self.work.push(trace);
+            }
         }
-        let room = MAX_WORK_TRACES.saturating_sub(self.work.len());
-        self.work.extend(traces.into_iter().take(room));
     }
 
     fn add(&mut self, report: &Report, source: &'static str) {
@@ -284,9 +285,7 @@ impl GpuWorkReport {
         for (name, count) in &report.defaulted_channels {
             *self.defaulted_channels.entry(name.clone()).or_default() += count;
         }
-        for (name, count) in report.lists.named() {
-            *self.lists.entry(name).or_default() += count;
-        }
+        report.lists.accumulate_named(&mut self.lists);
         self.list_renders += report.list_draws.len();
         self.list_draws += report.list_draws.iter().map(|l| l.drawn).sum::<usize>();
         self.list_unmatched += report
@@ -304,11 +303,12 @@ impl GpuWorkReport {
             *self.global_textures.entry(name.clone()).or_default() += count;
         }
         if !report.global_textures.is_empty() {
-            self.global_listings.push(GlobalListing {
-                frame: self.frames,
+            self.global_listings.push(GlobalListing::from_counts(
+                self.frames,
                 source,
-                textures: report.global_textures.keys().cloned().collect(),
-            });
+                &report.global_textures,
+                self.global_listings.last(),
+            ));
         }
         self.add_texture_counts(report);
         self.unset_constants.extend(report.unset_constants.clone());

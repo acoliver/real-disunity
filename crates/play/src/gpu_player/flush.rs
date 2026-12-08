@@ -38,7 +38,7 @@ fn run(
     let started = Instant::now();
     let mut next = progress.as_deref().cloned();
     let outcome = execute(flush, offscreen, next.as_mut());
-    report.keep_traces(offscreen.take_traces());
+    report.keep_traces(offscreen.drain_traces());
     report.flushes += 1;
     report.flush_time += started.elapsed();
     report.peak_live_bytes = report.peak_live_bytes.max(offscreen.live_bytes());

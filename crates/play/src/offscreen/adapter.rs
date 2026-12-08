@@ -26,8 +26,8 @@ use super::assets::Assets;
 use super::bounds::Bounds;
 use super::defaults::DefaultTexture;
 use super::frame::{
-    Adapted, Available, BLIT_MESH, PASS_TAG, ProducerSelection, Report, Settings, ShaderInfo,
-    adapt_snapshot,
+    Adapted, Available, BLIT_MESH, MaterialCache, PASS_TAG, ProducerSelection, Report, Settings,
+    ShaderInfo, adapt_retained,
 };
 use super::ids;
 use super::script::temporary_ids;
@@ -66,7 +66,8 @@ pub struct OffscreenAdapter {
     supply: Box<dyn ShaderSupply>,
     pub(super) shader_decode: std::time::Duration,
     settings: Settings,
-    shaders: BTreeMap<WorldShaderId, (WorldShader, ShaderInfo)>,
+    shaders: BTreeMap<WorldShaderId, RegisteredShader>,
+    materials: MaterialCache,
     meshes: BTreeMap<u64, Stored>,
     generated_ids: meshes::GeneratedIds,
     /// The box of each uploaded mesh's vertices.
@@ -91,6 +92,12 @@ pub struct OffscreenAdapter {
     collections: u64,
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
+}
+
+struct RegisteredShader {
+    source: WorldShader,
+    info: ShaderInfo,
+    revision: u64,
 }
 
 /// A stored mesh or texture the adapter has read: the generation, the generation of the sampler
@@ -121,6 +128,7 @@ impl OffscreenAdapter {
             shader_decode: std::time::Duration::ZERO,
             settings,
             shaders: BTreeMap::new(),
+            materials: MaterialCache::default(),
             meshes: BTreeMap::new(),
             generated_ids: meshes::GeneratedIds::default(),
             bounds: BTreeMap::new(),
@@ -247,12 +255,13 @@ impl OffscreenAdapter {
             let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
         }
-        let mut adapted = adapt_snapshot(
+        let mut adapted = adapt_retained(
             work,
             &available,
             &self.settings,
             inputs.probe,
             inputs.producer,
+            Some(&mut self.materials),
         );
         self.variants_made |= !adapted.frame.probe.variants.is_empty();
         for spec in &adapted.frame.render_textures {
@@ -323,6 +332,12 @@ impl OffscreenAdapter {
             .map(|(identity, _)| *identity)
             .collect();
         available.textures = usable(&self.textures);
+        available
+            .texture_revisions
+            .extend(wanted.iter().filter_map(|id| {
+                let texture = self.textures.get(id)?;
+                Some((*id, (texture.generation, texture.sampler_generation)))
+            }));
         available.refused_textures = self
             .refused
             .iter()
@@ -339,10 +354,11 @@ impl OffscreenAdapter {
         notes: &mut Report,
     ) {
         for (id, shader) in &snapshot.shaders {
-            if let Some((held, info)) = self.shaders.get(id)
-                && held == shader
+            if let Some(held) = self.shaders.get(id)
+                && held.source == *shader
             {
-                available.shaders.insert(*id, info.clone());
+                available.shaders.insert(*id, held.info.clone());
+                available.shader_revisions.insert(*id, held.revision);
                 continue;
             }
             let start = Instant::now();
@@ -372,7 +388,15 @@ impl OffscreenAdapter {
                             .in_colour_space(self.settings.linear_colour_space),
                     };
                     state.add_shader(ids::shader(*id), loaded.program);
-                    self.shaders.insert(*id, (shader.clone(), info.clone()));
+                    self.shaders.insert(
+                        *id,
+                        RegisteredShader {
+                            source: shader.clone(),
+                            info: info.clone(),
+                            revision: self.epoch,
+                        },
+                    );
+                    available.shader_revisions.insert(*id, self.epoch);
                     available.shaders.insert(*id, info);
                 }
                 Err(error) => notes.fail("shader", None, &error),

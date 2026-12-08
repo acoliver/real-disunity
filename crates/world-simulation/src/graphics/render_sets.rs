@@ -16,16 +16,22 @@
 //! retires its components first, which note it, so removing the object notes nothing more, and a
 //! rolled back edit undoes a change that noted itself when it was made, with no record between.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use rustc_hash::FxHashMap;
 
 use super::OffscreenWork;
+use crate::presentation_revisions::{
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+};
 #[cfg(feature = "ui")]
 use crate::ui::{
     CanvasMode,
     world_graphics::{WorldGraphics, alpha, has_triangles},
 };
 use crate::{
-    ComponentDesc, ComponentHandle, MeshFilter, MeshRenderer, ObjectHandle, RendererKind, World,
+    ComponentDesc, ComponentHandle, ComponentSnapshot, MeshFilter, MeshRenderer, ObjectHandle,
+    RendererKind, World,
 };
 
 /// What a component contributes to a renderer being drawable. A component that contributes
@@ -121,6 +127,98 @@ fn filter_draws(filter: &MeshFilter) -> Option<u64> {
     (filter.drawn_mesh != 0).then_some(filter.drawn_mesh)
 }
 
+#[derive(Clone, Copy)]
+struct Candidate {
+    owner: ObjectHandle,
+    handle: ComponentHandle,
+    kind: CandidateKind,
+}
+
+#[derive(Clone, Copy)]
+enum CandidateKind {
+    Mesh,
+    Sprite,
+    #[cfg(feature = "ui")]
+    Canvas,
+}
+
+#[derive(Clone)]
+struct LayerCandidates {
+    cursor: PresentationCursor,
+    layers: [BTreeMap<u32, Candidate>; 32],
+    owners: FxHashMap<ObjectHandle, (u8, Vec<u32>)>,
+}
+
+impl LayerCandidates {
+    fn rebuild(world: &World, cursor: PresentationCursor) -> Self {
+        let mut index = Self {
+            cursor,
+            layers: Default::default(),
+            owners: FxHashMap::default(),
+        };
+        for candidate in world
+            .published_components()
+            .filter_map(|held| world.candidate(held))
+        {
+            index.insert(world, candidate);
+        }
+        index
+    }
+
+    fn refresh(&mut self, world: &World, dirty: BTreeSet<ObjectHandle>) {
+        // Remove every old slot before reinserting; a retired slot can now belong to another owner.
+        for owner in &dirty {
+            if let Some((layer, slots)) = self.owners.remove(owner) {
+                for slot in slots {
+                    self.layers[usize::from(layer)].remove(&slot);
+                }
+            }
+        }
+        for owner in dirty {
+            if let Ok(object) = world.live_object(owner)
+                && !world.is_unpublished(owner)
+            {
+                for candidate in object
+                    .components
+                    .iter()
+                    .filter_map(|&handle| world.component(handle).ok())
+                    .filter_map(|held| world.candidate(held))
+                {
+                    self.insert(world, candidate);
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, world: &World, candidate: Candidate) {
+        let layer = world
+            .object_layer(candidate.owner)
+            .expect("live candidate owner");
+        let slot = candidate.handle.0.slot;
+        self.layers[usize::from(layer)].insert(slot, candidate);
+        self.owners
+            .entry(candidate.owner)
+            .or_insert_with(|| (layer, Vec::new()))
+            .1
+            .push(slot);
+    }
+
+    fn selected(&self, mask: u32) -> impl Iterator<Item = Candidate> + '_ {
+        let mut selected: Vec<_> = self
+            .layers
+            .iter()
+            .enumerate()
+            .filter(|(layer, _)| mask & (1 << layer) != 0)
+            .flat_map(|(_, layer)| layer.values().copied())
+            .collect();
+        // The source arena enumerates slots, independent of layer and slot generation.
+        if mask.count_ones() > 1 {
+            selected.sort_unstable_by_key(|candidate| candidate.handle.0.slot);
+        }
+        selected.into_iter()
+    }
+}
+
 /// The sets the frame's camera renders drew with, and which record drew with which.
 #[derive(Clone)]
 pub(crate) struct RenderSets {
@@ -132,6 +230,7 @@ pub(crate) struct RenderSets {
     by_mask: BTreeMap<u32, u32>,
     /// The `drawable_epoch` that `by_mask` belongs to.
     epoch: u64,
+    candidates: Option<LayerCandidates>,
 }
 
 /// What a frame's camera renders captured, drained for the snapshot.
@@ -147,7 +246,14 @@ impl RenderSets {
             records: BTreeMap::new(),
             by_mask: BTreeMap::new(),
             epoch: 0,
+            candidates: None,
         }
+    }
+
+    fn push_set(&mut self, drawn: Vec<ComponentHandle>) -> u32 {
+        let set = index_of(self.sets.len());
+        self.sets.push(drawn);
+        set
     }
 
     pub(crate) fn clear(&mut self) {
@@ -214,6 +320,18 @@ impl World {
     /// The index of the set for `mask`: the one made since the drawable renderers last changed,
     /// or a new one.
     fn set_for(&mut self, mask: u32) -> u32 {
+        // A staged capture may see uncommitted data. Keep its set, but never reuse it or
+        // advance the committed index: rollback drops the pending ledger events.
+        if self.staging.is_some() {
+            self.count_renderer_scan();
+            let drawable = self.capture_candidates(
+                self.published_components()
+                    .filter(|held| self.layer_admits(mask, held.object))
+                    .filter_map(|held| self.candidate(held)),
+            );
+            return self.graphics.render_sets.push_set(drawable);
+        }
+        self.sync_layer_candidates();
         if self.graphics.render_sets.epoch != self.graphics.drawable_epoch {
             self.graphics.render_sets.epoch = self.graphics.drawable_epoch;
             self.graphics.render_sets.by_mask.clear();
@@ -221,18 +339,132 @@ impl World {
         if let Some(set) = self.graphics.render_sets.by_mask.get(&mask) {
             return *set;
         }
-        if let Some(metrics) = &mut self.graphics.graphics_measurements {
-            metrics.renderer_scans += 1;
-        }
-        let drawable = self.drawable_renderers(mask);
+        let candidates = self
+            .graphics
+            .render_sets
+            .candidates
+            .as_ref()
+            .expect("synced index");
+        let drawn = self.capture_candidates(candidates.selected(mask));
         let state = &mut self.graphics.render_sets;
-        let set = index_of(state.sets.len());
-        state.sets.push(drawable);
+        let set = state.push_set(drawn);
         state.by_mask.insert(mask, set);
         set
     }
 
+    fn sync_layer_candidates(&mut self) {
+        let index = &self.graphics.render_sets.candidates;
+        let cursor = index
+            .as_ref()
+            .map_or(PresentationCursor::default(), |index| index.cursor);
+        if index.is_some() && cursor.0 == self.next_presentation_change {
+            return;
+        }
+        let mut indexed = self.graphics.render_sets.candidates.take();
+        let changes = self.changes_since(cursor, PresentationKinds::ALL);
+        match (&mut indexed, changes) {
+            (Some(index), PresentationChanges::Changes { cursor, changes }) => {
+                let mut dirty = BTreeSet::new();
+                for change in changes {
+                    match change.kind {
+                        PresentationKind::Activity | PresentationKind::Render => {
+                            dirty.insert(change.object);
+                        }
+                        _ => {}
+                    }
+                    // Pending sprites leave sets immediately, unlike pending mesh renderers.
+                    if change.kind == PresentationKind::Render && change.deleted {
+                        self.graphics.render_sets.by_mask.clear();
+                    }
+                }
+                index.refresh(self, dirty);
+                index.cursor = cursor;
+            }
+            (
+                _,
+                PresentationChanges::Changes { cursor, .. }
+                | PresentationChanges::FullResync { cursor },
+            ) => {
+                self.count_renderer_scan();
+                self.graphics.render_sets.by_mask.clear();
+                indexed = Some(LayerCandidates::rebuild(self, cursor));
+            }
+        }
+        self.graphics.render_sets.candidates = indexed;
+    }
+
+    fn count_renderer_scan(&mut self) {
+        if let Some(metrics) = &mut self.graphics.graphics_measurements {
+            metrics.renderer_scans += 1;
+        }
+    }
+
+    fn candidate(&self, component: &ComponentSnapshot) -> Option<Candidate> {
+        let owner = component.object;
+        let kind = match &component.desc {
+            ComponentDesc::MeshRenderer(renderer) if self.drawn_mesh(owner, renderer).is_some() => {
+                CandidateKind::Mesh
+            }
+            ComponentDesc::Sprite(renderer) if renderer.shows_in_lists() => CandidateKind::Sprite,
+            #[cfg(feature = "ui")]
+            ComponentDesc::CanvasRenderer(_)
+                if component.desc.draw_input() == Some(DrawInput::ShownCanvasRenderer) =>
+            {
+                CandidateKind::Canvas
+            }
+            _ => return None,
+        };
+        Some(Candidate {
+            owner,
+            handle: component.handle,
+            kind,
+        })
+    }
+
+    fn capture_candidates(
+        &self,
+        selected: impl Iterator<Item = Candidate>,
+    ) -> Vec<ComponentHandle> {
+        let mut drawn = Vec::new();
+        #[cfg(feature = "ui")]
+        let (mut ancestry, mut canvases) = (WorldGraphics::default(), Vec::new());
+        for Candidate {
+            owner,
+            handle,
+            kind,
+        } in selected
+        {
+            match kind {
+                CandidateKind::Mesh if self.active_in_hierarchy(owner).unwrap_or(false) => {
+                    drawn.push(handle);
+                }
+                CandidateKind::Sprite
+                    if !self.lifetime.components.contains(&handle)
+                        && self.active_in_hierarchy(owner).unwrap_or(false) =>
+                {
+                    drawn.push(handle);
+                }
+                #[cfg(feature = "ui")]
+                CandidateKind::Canvas if !self.lifetime.components.contains(&handle) => {
+                    if let Ok(ComponentSnapshot {
+                        desc: ComponentDesc::CanvasRenderer(renderer),
+                        ..
+                    }) = self.component(handle)
+                        && ancestry.admits(self, owner, renderer)
+                    {
+                        canvases.push((owner, handle));
+                    }
+                }
+                _ => {}
+            }
+        }
+        #[cfg(feature = "ui")]
+        drawn.extend(WorldGraphics::ordered(self, canvases));
+        drawn
+    }
+
     /// The renderers that draw now on a layer `mask` admits.
+    #[cfg(test)]
     fn drawable_renderers(&self, mask: u32) -> Vec<ComponentHandle> {
         let mut drawn = Vec::new();
         #[cfg(feature = "ui")]
@@ -270,6 +502,7 @@ impl World {
     }
 
     /// Whether `object` is active in the hierarchy on a layer `mask` admits.
+    #[cfg(test)]
     fn admits(&self, mask: u32, object: ObjectHandle) -> bool {
         self.layer_admits(mask, object) && self.active_in_hierarchy(object).unwrap_or(false)
     }
@@ -322,3 +555,6 @@ impl World {
             })
     }
 }
+
+#[cfg(test)]
+mod tests;

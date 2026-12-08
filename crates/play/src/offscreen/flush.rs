@@ -322,7 +322,7 @@ impl OffscreenHost {
     #[cfg(test)]
     pub fn read_screen(&mut self, frame: u64) -> Result<ScreenImage, String> {
         // The frame that stages the copy is not begun yet, so storage can still be released.
-        self.make_room_to_read(ids::screen_color());
+        self.make_room_to_read(ids::screen_color(), None);
         let handle = self
             .state
             .texture_handle(ids::screen_color())
@@ -559,8 +559,12 @@ impl OffscreenHost {
     fn make_room_to_read(
         &mut self,
         texture: worldrunner_render_program::ids::TextureId,
+        region: Option<[u32; 4]>,
     ) -> Reclaimed {
-        let Some(bytes) = self.state.read_bytes(texture) else {
+        let Some(handle) = self.state.texture_handle(texture) else {
+            return Reclaimed::default();
+        };
+        let Ok(bytes) = self.runtime.texture_readback_bytes(handle, region) else {
             return Reclaimed::default();
         };
         // A read waits for its own submission, which follows every other, so it can wait now.

@@ -185,6 +185,7 @@ impl Probe {
                             probed.handle,
                             "flush probe",
                             u32::try_from(probed.texture).ok()?,
+                            None,
                         )
                         .ok()?;
                     Some((probed.texture, read))
@@ -201,6 +202,7 @@ impl Probe {
                             probed.handle,
                             "flush probe source",
                             u32::try_from(index).ok()?,
+                            None,
                         )
                         .ok()?;
                     Some((probed.texture, probed.source, read))

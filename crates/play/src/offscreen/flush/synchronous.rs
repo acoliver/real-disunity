@@ -58,6 +58,8 @@ impl OffscreenHost {
     ) -> Result<FlushOutcome, FlushError> {
         let metrics = crate::update_timing::Profile::enabled().then(|| {
             self.runtime.profile_pipeline_cache(true);
+            self.runtime
+                .set_phase_reporter(Some(crate::update_timing::renderer_phase));
             self.runtime.stats()
         });
         let snapshot = work.snapshot;
@@ -122,6 +124,7 @@ impl OffscreenHost {
         });
         if metrics.is_some() {
             self.runtime.profile_pipeline_cache(false);
+            self.runtime.set_phase_reporter(None);
         }
         self.note("flush", live_before, &adapted.report, error);
         result.map(|produced| FlushOutcome {
@@ -167,8 +170,12 @@ impl OffscreenHost {
                 Some(Probe::plan(trace, &self.state, operations.as_mut()))
             });
             let wanted = work.and_then(|work| Wanted::of(&snapshot.work[work]));
-            if let Some(wanted) = &wanted {
-                self.make_room_for_read(wanted, &mut adapted.report);
+            if let Some(wanted) = wanted {
+                let region = wanted.copy_region(&self.state);
+                adapted
+                    .report
+                    .reclaimed
+                    .add(self.make_room_to_read(ids::render_texture(wanted.texture), region));
             }
             let submitted = Instant::now();
             let result = self.submit(
@@ -369,13 +376,5 @@ impl OffscreenHost {
         };
         report.traces.push(trace);
         outcome
-    }
-
-    /// Gives back what the snapshot does not name when the budget has no room for the staging a
-    /// read of its texture takes. The frame that stages the copy is not begun yet, so storage can
-    /// still be released.
-    fn make_room_for_read(&mut self, wanted: &Wanted, report: &mut Report) {
-        let reclaimed = self.make_room_to_read(ids::render_texture(wanted.texture));
-        report.reclaimed.add(reclaimed);
     }
 }

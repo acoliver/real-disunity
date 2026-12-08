@@ -469,6 +469,9 @@ mod display_policy_gpu_tests;
 #[path = "exposure_policy_tests.rs"]
 mod exposure_policy_tests;
 
+#[path = "exposure_meter_gpu_tests.rs"]
+mod exposure_meter_gpu_tests;
+
 #[path = "cas_gpu_tests.rs"]
 mod cas_gpu_tests;
 

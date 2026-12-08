@@ -91,11 +91,16 @@ fn prefix_depth_writer(passes: &[PassDeclaration], resource: ResourceRef) -> Opt
 }
 
 fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let caller_only = !passes
+        .iter()
+        .any(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA);
     for (index, pass) in passes.iter().enumerate() {
-        if let Some(needs) = passes[index + 1..]
-            .iter()
-            .find(|listed| must_follow(pass.slot, listed.slot))
-        {
+        if let Some(needs) = passes[index + 1..].iter().find(|listed| {
+            must_follow(pass.slot, listed.slot)
+                || (caller_only
+                    && pass.slot == PassSlot::TransparentAlpha
+                    && listed.slot == PassSlot::ReflectionResolve)
+        }) {
             return Err(FrameError::StockOrder {
                 pass: pass.entry(),
                 needs: needs.entry(),

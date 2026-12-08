@@ -171,8 +171,8 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
         let resource = match pass.slot {
             PassSlot::BeforeAlphaDepth | PassSlot::TransparentWaterMask => "scene depth",
             PassSlot::ReflectionResolve if pass.occurrence == 0 => "before alpha depth",
-            PassSlot::ReflectionResolve => crate::REFLECTION_RADIANCE,
-            PassSlot::ReflectionMip(_)
+            PassSlot::ReflectionResolve
+            | PassSlot::ReflectionMip(_)
             | PassSlot::ScreenSpaceAfterTransparent
             | PassSlot::Game(GamePlace::AfterTransparent) => crate::REFLECTION_RADIANCE,
             _ => continue,

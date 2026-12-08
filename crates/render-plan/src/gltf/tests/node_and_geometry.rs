@@ -226,7 +226,7 @@ fn far_triangle_reversal_survives_narrowing_in_both_spaces() {
     // The reviewer's case: XY (0.00051, 0.00149), (100000000, 100000008),
     // (200000000, 200000016) metres. The packed edge differences cancel in
     // f64, which reads as collapsed; exact i128 arithmetic sees the reversal.
-    // EngineScene packs (x, z, y); Authored packs (x, y, z).
+    // EngineScene packs (x, -z, y); Authored packs (x, y, z).
     let points = [
         [0.00051_f32, 0.00149, 0.0],
         [100_000_000.0, 100_000_008.0, 0.0],

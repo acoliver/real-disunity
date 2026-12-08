@@ -22,7 +22,10 @@ struct Frame {
 
 impl Frame {
     fn at(normal: Vec3, tangent: DVec3, bitangent: DVec3) -> Self {
-        let n = normal.as_dvec3().try_normalize().unwrap_or(DVec3::Z);
+        let n = normal
+            .as_dvec3()
+            .try_normalize()
+            .expect("tangent generation receives validated nonzero finite normals");
         let direction = (tangent - n * n.dot(tangent))
             .try_normalize()
             .unwrap_or_else(|| n.any_orthonormal_vector());

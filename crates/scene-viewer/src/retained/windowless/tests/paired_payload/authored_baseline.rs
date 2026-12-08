@@ -94,11 +94,15 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
         .paired_delivery_arm((expected, original))
         .expect("the first guarded redraw should arm once");
 
-    assert!(matches!(
-        run.frame(),
-        Err(crate::ViewerError::Driver(message))
-            if message == "paired submit refused: atlas and role verification and PairedMaps handoff required"
-    ));
+    let refused = run.frame();
+    assert!(
+        matches!(
+            &refused,
+            Err(crate::ViewerError::Driver(message))
+                if message == "paired submit refused: atlas and role verification and PairedMaps handoff required"
+        ),
+        "the first guarded redraw must refuse submission, got {refused:?}"
+    );
     assert!(run.is_closed());
     assert_eq!(run.session.frame, 0);
     // No frame was submitted: the next frame ID is still the first one.

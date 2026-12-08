@@ -277,7 +277,7 @@ impl TypedOperation {
         self.raster_bindings()
             .iter()
             .chain(compute.iter().map(|(_, group)| group))
-            .chain(draws.iter().flat_map(|draw| draw.bindings()))
+            .chain(draws.iter().flat_map(super::CheckedDraw::bindings))
     }
 }
 /// Immutable compiled bytes and resource handles. Revalidation precedes every encoding.

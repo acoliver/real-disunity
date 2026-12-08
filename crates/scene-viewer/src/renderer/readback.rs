@@ -18,19 +18,19 @@ pub(super) struct Capture {
 }
 
 impl Capture {
-    /// A readback of `texture`, which must allow copies out of it.
-    pub(super) fn for_texture(
+    /// A readback of an output of `shape`, which must allow copies out of it.
+    pub(super) fn for_output(
         device: &wgpu::Device,
-        texture: &wgpu::Texture,
+        shape: super::execution::OutputShape,
     ) -> Result<Self, ViewerError> {
-        if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+        if !shape.usage.contains(wgpu::TextureUsages::COPY_SRC) {
             return Err(ViewerError::UnsupportedScene("surface capture copies"));
         }
         let viewport = Viewport {
-            width: texture.width(),
-            height: texture.height(),
+            width: shape.size[0],
+            height: shape.size[1],
         };
-        let format = texture.format();
+        let format = shape.format;
         let config = FrameConfig::new([viewport.width, viewport.height], format, 1);
         config.validate(&device.limits())?;
         Ok(Self {
@@ -46,10 +46,8 @@ impl Capture {
             format,
         })
     }
-    pub(super) fn matches(&self, texture: &wgpu::Texture) -> bool {
-        self.viewport.width == texture.width()
-            && self.viewport.height == texture.height()
-            && self.format == texture.format()
+    pub(super) fn matches(&self, shape: super::execution::OutputShape) -> bool {
+        [self.viewport.width, self.viewport.height] == shape.size && self.format == shape.format
     }
     #[cfg(feature = "test-support")]
     pub(super) fn srgb8_extent(&self) -> Option<[u32; 2]> {

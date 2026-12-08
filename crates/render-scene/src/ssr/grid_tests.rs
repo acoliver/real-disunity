@@ -43,6 +43,7 @@ fn gpu_grid_binds_complete_chains_within_device_limits() {
             ));
         }
     }
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -186,6 +187,7 @@ fn gpu_grid_output_domain_compiles_odd_extents_and_water_msaa() {
                 .collect::<Vec<_>>(),
             [17, 9, 5, 3, 2, 1, 33]
         );
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())
@@ -333,7 +335,8 @@ fn capture_bound_grid(context: &GpuContext, ray: Ray, levels: &[Vec<f64>]) -> Ve
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -507,6 +510,7 @@ fn grid_policy_compiles_opaque_water_msaa() {
                 .collect::<Vec<_>>(),
             [33, 17, 9, 5]
         );
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

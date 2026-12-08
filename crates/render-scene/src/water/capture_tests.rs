@@ -194,7 +194,7 @@ fn rg8_texture(context: &GpuContext, label: &str, texels: &[u8]) -> wgpu::Textur
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         texels,
         wgpu::TexelCopyBufferLayout {
@@ -276,6 +276,8 @@ fn prepare(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     wait(context.device());
     optical_render_tests::upload_checker_snapshot(context, &renderer);

@@ -17,7 +17,7 @@ fn maps(context: &GpuContext, intensity: u32) -> crate::sky::preparation::Prepar
     };
     let lut = crate::upload::upload_texture(
         context.device(),
-        context.queue(),
+        context.submission(),
         &crate::texture::prepare_texture(&lut).unwrap(),
     )
     .unwrap();

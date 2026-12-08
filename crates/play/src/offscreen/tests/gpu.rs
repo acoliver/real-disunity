@@ -347,7 +347,7 @@ impl Rig {
         let mut encoder = self.authority.begin(&self.device).unwrap();
         let admitted = operations.admit(&encoder).unwrap();
         admitted.encode_authored(&mut encoder).unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 }
 

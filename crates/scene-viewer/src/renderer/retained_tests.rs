@@ -296,7 +296,9 @@ fn frame(resident: &mut Resident, context: &GpuContext, target: &mut OffscreenTa
         .unwrap();
     target.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    target.read_encoded(context, submission).unwrap()
+    target
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
 }
 
 pub(crate) fn shadow_settings() -> DirectionalShadowSettings {
@@ -410,7 +412,9 @@ fn shadowed_viewer_encodes_geometry_output_and_capture_in_one_host_submission() 
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
     assert_fourth_cascade(&resident, 1);
-    let image = output.read_encoded(&context, submission).unwrap();
+    let image = output
+        .read_encoded(&context, submission.index().unwrap())
+        .unwrap();
     let expected = worldrunner_render_scene::shadows::capture_scene_shadowed(
         &context,
         &source(),

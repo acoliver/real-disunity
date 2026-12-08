@@ -7,15 +7,21 @@ public enum RenderMode { ScreenSpaceOverlay, ScreenSpaceCamera, WorldSpace }
 public sealed partial class Canvas : Behaviour
 {
     private PresentationCache<DisunityCanvas> _readObservation;
+    private bool _observesCameraIdentity;
 
     internal unsafe DisunityCanvas Read()
     {
-        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Canvas, cameraLayout: true, hierarchyActivity: true);
-        if (_readObservation.TryRead(stamp, out var value, Handle)) return value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Canvas, cameraLayout: true);
+        if (_readObservation.TryRead(CameraIdentityStamp(stamp), out var value, Handle)) return value;
         PresentationReadInstrumentation.Record(PresentationReadKind.Canvas);
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_read(DisunityHost.WorldHandle, Handle, &value));
-        return _readObservation.Store(stamp, value, Handle);
+        _observesCameraIdentity = value.mode == 1;
+        return _readObservation.Store(CameraIdentityStamp(stamp), value, Handle);
     }
+    // A linked camera can lose its managed component identity without a canvas edit.
+    private PresentationStamp CameraIdentityStamp(PresentationStamp stamp) =>
+        _observesCameraIdentity ? stamp : stamp with { Shared = 0 };
+
     internal unsafe void Write(DisunityCanvas value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_write(DisunityHost.WorldHandle, Handle, &value));
     private protected override bool EnabledState { get => Read().enabled == 1; set { var c = Read(); c.enabled = value ? 1u : 0u; Write(c); } }

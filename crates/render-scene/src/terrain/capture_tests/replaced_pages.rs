@@ -29,7 +29,7 @@ impl Rig {
         gpu.enable_terrain_pages(&device, &authority, scenes::page_source(false))
             .expect("pages enable");
         let frame = scenes::frame(scenes::pose());
-        gpu.set_frame(&queue, frame);
+        gpu.set_frame(&authority, frame);
         Self {
             device,
             authority,
@@ -44,7 +44,7 @@ impl Rig {
         self.gpu
             .prepare_terrain_pages(&self.device, &mut transaction, &self.frame, [SIZE; 2])
             .unwrap();
-        transaction.finish().submit().unwrap();
+        transaction.finish().submit().unwrap().index().unwrap();
         self.device.poll(wgpu::PollType::Poll).unwrap();
     }
 

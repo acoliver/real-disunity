@@ -88,7 +88,7 @@ fn screen_pixel_transition_is_exclusive_and_complete_on_overlapping_geometry() {
                 eye_millimeters: eye,
                 target_millimeters: [0, 0, 1000],
             });
-            gpu.set_frame(context.queue(), frame);
+            gpu.set_frame(context.submission(), frame);
             let mut reference = None;
             for (index, source) in geometry_sources().iter().enumerate() {
                 let mesh = accepted(&context, &gpu, &layouts, source, index, (true, false));
@@ -230,14 +230,12 @@ fn upload_contact_materials(
     scene: &RenderScene,
 ) -> Result<wgpu::Buffer, DrawError> {
     let prepared = super::super::PreparedScene::new(scene)?;
-    let heights =
-        super::super::contact::height_buffer(device, authority.queue(), &prepared.contact)?;
+    let heights = super::super::contact::height_buffer(device, &prepared.contact)?;
     let (_textures, views) =
         super::super::resources::upload_textures(device, authority, &prepared.textures)?;
-    let (_placeholder, view) = crate::upload::placeholder_with_view(device, authority.queue());
+    let (_placeholder, view) = crate::upload::placeholder_with_view(device, authority);
     let (_uniforms, imports) = super::super::resources::upload_materials(
         device,
-        authority.queue(),
         scene,
         &super::super::resources::MaterialBindings {
             views: &views,
@@ -334,7 +332,7 @@ fn fitted_normals_match_baked_geometry_in_shading_and_normal_metadata() {
         for scene in [&fitted, &baked] {
             let gpu =
                 upload_scene(context.device(), context.submission(), scene, &layouts).unwrap();
-            gpu.set_frame(context.queue(), frame);
+            gpu.set_frame(context.submission(), frame);
             let pixels = pass_color(&context, &gpu, &layouts, source, "fs_opaque");
             assert!(pixels.chunks_exact(4).any(|pixel| pixel[2] != 0));
             if let Some(reference) = &reference {
@@ -393,7 +391,7 @@ fn assert_flat_lit_pixels_match_model(context: &GpuContext, layouts: &ScenePipel
     frame.ambient_sky = glam::Vec3::splat(MODEL_SKY);
     frame.ambient_ground = glam::Vec3::splat(0.05);
     frame.exposure = 1.0;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     for (name, source) in [
         ("current", crate::shader::ENVIRONMENT_WGSL),
         ("stock", stock),
@@ -446,7 +444,7 @@ fn feature_off_output_matches_stock_shader_snapshot_within_derived_bounds() {
         ),
     ] {
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let expected = pass_color(&context, &gpu, &layouts, stock, entry);
         assert!(expected.chunks_exact(4).any(|pixel| pixel[..3] != [0; 3]));
         // The snapshot is older source (separate lighting and environment text, different

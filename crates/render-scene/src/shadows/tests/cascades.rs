@@ -74,7 +74,7 @@ fn resident_statistics_clear_shadows_only_after_submission() {
             .unwrap();
         assert_eq!(shadowed.scene_mut().statistics(), previous);
         if submit {
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             assert_eq!(
                 shadowed.scene_mut().statistics().effects,
                 crate::draw::EffectStatistics::default()

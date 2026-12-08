@@ -65,6 +65,8 @@ fn prepared_sun_water_diffuse_matches_independent_cpu() {
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         let bytes = read(&context, renderer.targets().texture());
         for (channel, (albedo, sun)) in [(0.25f64, 0.5), (0.5, 1.0), (0.75, 2.0)]

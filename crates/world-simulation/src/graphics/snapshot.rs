@@ -315,6 +315,14 @@ fn camera_names(work: &[OffscreenWork]) -> impl Iterator<Item = ComponentHandle>
     })
 }
 
+fn camera_component(world: &World, camera: ComponentHandle) -> Option<(ObjectHandle, &Camera)> {
+    let component = world.component(camera).ok()?;
+    let ComponentDesc::Camera(settings) = &component.desc else {
+        return None;
+    };
+    Some((component.object, settings))
+}
+
 /// The live cameras that camera renders, camera setups and culls name.
 fn camera_views(
     world: &World,
@@ -323,14 +331,11 @@ fn camera_views(
 ) -> BTreeMap<ComponentHandle, CameraView> {
     let mut views = BTreeMap::new();
     for camera in cameras {
-        let Ok(component) = world.component(camera) else {
+        let Some((object, settings)) = camera_component(world, camera) else {
             continue;
         };
-        let ComponentDesc::Camera(settings) = &component.desc else {
-            continue;
-        };
-        depends_on(world, component.object);
-        if let Ok(pose) = world.world_matrix(component.object) {
+        depends_on(world, object);
+        if let Ok(pose) = world.world_matrix(object) {
             views.insert(
                 camera,
                 CameraView {

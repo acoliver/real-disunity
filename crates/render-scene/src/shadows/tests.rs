@@ -627,7 +627,7 @@ impl HdrScheduler {
             })
             .unwrap();
         target
-            .read_encoded(context, prepared.submit().unwrap())
+            .read_encoded(context, prepared.submit().unwrap().index().unwrap())
             .unwrap()
     }
 
@@ -642,7 +642,7 @@ impl HdrScheduler {
             })
             .unwrap();
         target
-            .read_encoded(context, prepared.submit().unwrap())
+            .read_encoded(context, prepared.submit().unwrap().index().unwrap())
             .unwrap()
     }
 }
@@ -710,7 +710,7 @@ fn render_views(
             renderer.encode_with(context, view, attachments, encoder, scheduler)
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-    prepared.submit()?;
+    prepared.submit()?.index()?;
     Ok(())
 }
 

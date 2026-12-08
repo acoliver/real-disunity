@@ -3,7 +3,7 @@ use super::residency_tests::{context, settings};
 use super::{
     composition::*, mip_gpu::PageWriter, mips::build_mips, residency::*, selection::PageKey,
 };
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::TerrainPageSettings;
 
 #[test]
@@ -11,7 +11,7 @@ fn terrain_pages_gpu_every_mip_matches_cpu_including_odd_borders() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     for interior in [[3, 5], [5, 7], [1, 1], [2, 4], [7, 1]] {
         let mut parts = settings().parts();
         parts.interior = interior;
@@ -30,7 +30,7 @@ fn terrain_pages_gpu_every_mip_matches_cpu_including_odd_borders() {
             .unwrap();
         let reads = encode_reads(device, &mut frame, &cache.storage().texture, &expected, 0);
         assert!(cache.lookup(PageKey::ROOT, 0).is_none());
-        frame.finish().submit().unwrap();
+        frame.finish().submit().unwrap().index().unwrap();
         assert!(cache.lookup(PageKey::ROOT, 0).is_some());
         assert_reads(device, &reads, &expected);
     }

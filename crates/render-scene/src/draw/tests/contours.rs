@@ -263,7 +263,7 @@ impl Rig {
     fn draw(&mut self, context: &GpuContext) -> Image {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let (mask, output) = self.encode(context, &mut encoder);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         Image {
             mask: mask.as_ref().map(|t| read(context, t)),
             color: read(context, &output),
@@ -295,7 +295,12 @@ fn read(context: &GpuContext, texture: &Texture) -> Vec<u8> {
         },
         texture.size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(context.device(), &buffer)
         .chunks_exact(stride as usize)
         .flat_map(|r| r[..row as usize].iter().copied())

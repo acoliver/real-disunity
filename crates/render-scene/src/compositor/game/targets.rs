@@ -1,6 +1,7 @@
 //! Targets a game declares: allocated once, shared by its passes and, when persistent, kept
 //! across frames and renderer replacements.
 use super::frame_start;
+use super::plan_memo::PlanMemo;
 use super::snapshots::SnapshotReads;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -300,6 +301,11 @@ impl Backing {
         self.declaration.lifetime == TargetLifetime::Persistent
     }
 
+    /// The declaration and the resolved extent, as the plan memo keys on them.
+    pub(super) fn shape(&self) -> (TargetDeclaration, [u32; 2]) {
+        (self.declaration.clone(), self.extent)
+    }
+
     /// Per mip of each layer, at `layer * mips + mip`, whether a submitted frame had written it
     /// when the frame in preparation started. Outside a frame, and in one that has staged nothing on this backing yet, that is
     /// the published state.
@@ -433,6 +439,9 @@ pub(crate) struct TargetStore {
     created: u64,
     /// Native views made so far for the textures of the lineage this store continues.
     views: Arc<AtomicU64>,
+    /// The plans `plan_pass` computed for the generation this store belongs to, shared by every
+    /// [`GameTargets`] of it, so a renderer replacement that keeps the store keeps its plans.
+    plan_memo: Arc<PlanMemo>,
 }
 
 impl TargetStore {
@@ -523,6 +532,7 @@ impl TargetStore {
             backings,
             created,
             views,
+            plan_memo: Arc::default(),
         }
     }
 
@@ -587,6 +597,14 @@ impl TargetStore {
     /// The number of mips of the target `name`, or `None` for a name no declaration made.
     fn mips(&self, name: &str) -> Option<u32> {
         self.backing(name).map(|backing| backing.declaration.mips)
+    }
+
+    /// The declared targets of the store, in order, as the plan memo keys on them.
+    pub(super) fn backing_shapes(&self) -> Vec<super::plan_memo::TargetShape> {
+        self.backings
+            .iter()
+            .map(|backing| super::plan_memo::TargetShape::of(backing))
+            .collect()
     }
 
     /// The persistent backing of `texture`, by its position in the store.
@@ -660,18 +678,22 @@ impl FrameEffect {
     }
 }
 
-/// A game's view of its targets for one renderer generation. Cloning shares the same textures.
+/// A game's view of its targets for one renderer generation. Cloning shares the same textures
+/// and the plan memo the generation's store keeps.
 #[derive(Clone)]
 pub struct GameTargets {
     store: Arc<TargetStore>,
     /// Plans the passes after the depth prepass, and only those.
     depth_prefix: bool,
     snapshots: SnapshotReads,
+    /// The plans `plan_pass` computed for this generation's store, shared by every clone of it.
+    plan_memo: Arc<PlanMemo>,
 }
 
 impl GameTargets {
     pub(crate) fn new(store: Arc<TargetStore>) -> Self {
         Self {
+            plan_memo: store.plan_memo.clone(),
             store,
             depth_prefix: false,
             snapshots: SnapshotReads::NONE,
@@ -681,6 +703,7 @@ impl GameTargets {
     /// The targets as a factory's depth-prefix feature plans with them.
     pub(crate) fn for_depth_prefix(store: Arc<TargetStore>) -> Self {
         Self {
+            plan_memo: store.plan_memo.clone(),
             store,
             depth_prefix: true,
             snapshots: SnapshotReads::NONE,
@@ -704,6 +727,36 @@ impl GameTargets {
     /// The opaque snapshots the factory these targets belong to declared it reads.
     pub fn snapshot_reads(&self) -> SnapshotReads {
         self.snapshots
+    }
+
+    /// The store the plans of this generation's passes memoize against.
+    pub(super) fn store(&self) -> &Arc<TargetStore> {
+        &self.store
+    }
+
+    /// The written state the frame's planning queries answer with: the frame's start flags of
+    /// each persistent backing, in store order. Outside a frame, and in one that has staged
+    /// nothing on the backing, that is the published state, as
+    /// [`Backing::state`](super::targets::Backing) documents.
+    pub(super) fn written_state(&self) -> Vec<(usize, Vec<bool>)> {
+        self.store
+            .backings
+            .iter()
+            .enumerate()
+            .filter(|(_, backing)| backing.persistent())
+            .map(|(index, backing)| (index, backing.state()))
+            .collect()
+    }
+
+    /// The plans `plan_pass` computed for this generation, which the tests count.
+    #[cfg(test)]
+    pub(super) fn plan_computations(&self) -> u64 {
+        self.plan_memo.computations()
+    }
+
+    /// The plan memo of the generation this view belongs to.
+    pub(super) fn plan_memo(&self) -> &Arc<PlanMemo> {
+        &self.plan_memo
     }
 
     /// The texture of a declared target, for a sampled view or a copy. The texture is the same

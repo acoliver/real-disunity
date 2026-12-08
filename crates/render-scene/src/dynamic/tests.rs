@@ -44,7 +44,7 @@ impl Fixture {
             viewport,
         )
         .unwrap();
-        gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+        gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
         Self {
             context,
             pipelines,
@@ -383,7 +383,7 @@ fn gpu_orthographic_camera_roll_and_clipping_use_the_resolved_view() {
     )
     .unwrap();
     f.gpu
-        .set_frame(f.context.queue(), FrameUniform::unlit(&view));
+        .set_frame(f.context.submission(), FrameUniform::unlit(&view));
     let red = DynamicQuad {
         position: [1.0, 0.0, 0.0],
         tint: [1.0, 0.0, 0.0, 1.0],

@@ -102,7 +102,7 @@ fn capture(context: &GpuContext, request: Option<SceneSsr>, samples: u32) -> Vec
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
         FrameConfig::new([65, 49], wgpu::TextureFormat::Rgba16Float, 1),

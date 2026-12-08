@@ -167,7 +167,7 @@ fn upload(context: &GpuContext, layouts: &ScenePipelines, source: &RenderScene) 
     });
     frame.unlit = true;
     frame.material_mip_bias = 3.0;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     gpu
 }
 

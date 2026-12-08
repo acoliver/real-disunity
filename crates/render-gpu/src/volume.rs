@@ -139,7 +139,7 @@ impl<'a> VolumeUpload<'a> {
     pub fn upload(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &crate::submission::SubmissionAuthority,
         label: &str,
         extra_usage: wgpu::TextureUsages,
     ) -> Result<wgpu::Texture, UploadError> {
@@ -171,7 +171,7 @@ impl<'a> VolumeUpload<'a> {
             view_formats: &[],
         });
         for (level, image) in self.levels.iter().enumerate() {
-            queue.write_texture(
+            authority.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
                     mip_level: u32::try_from(level).map_err(|_| UploadError::Overflow)?,

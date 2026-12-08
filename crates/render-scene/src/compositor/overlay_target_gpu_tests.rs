@@ -11,7 +11,6 @@ use crate::{
     simulation::{UiOverlay, UiTarget},
 };
 use std::collections::BTreeMap;
-use wgpu::util::DeviceExt;
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, TextureFilter, TextureSampler, TextureWrap,
 };
@@ -42,8 +41,9 @@ fn host_texture(
     format: wgpu::TextureFormat,
     texels: &[[u8; 4]],
 ) -> wgpu::Texture {
-    context.device().create_texture_with_data(
-        context.submission().queue(),
+    worldrunner_render_gpu::test_support::create_texture_with_data(
+        context.device(),
+        context.submission(),
         &wgpu::TextureDescriptor {
             label: Some("host render texture"),
             size: wgpu::Extent3d {
@@ -197,6 +197,8 @@ fn overlay_pixels(
         .prepare(device, encode)
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     target_pixels(context, target)
 }

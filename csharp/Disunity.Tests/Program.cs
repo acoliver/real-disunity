@@ -336,7 +336,14 @@ CheckImport("disunity_shadow_query", AbiType("DisunityShadowRequest").MakePointe
 CheckImport("disunity_offscreen_draw_renderer_list", u64, u64);
 CheckImport("disunity_render_texture_read_pixels", u64, u64, u32, u32, u32, u32, u64.MakePointerType());
 CheckImport("disunity_render_texture_pixels_write", u64, u64, f32.MakePointerType(), u32);
-CheckImport("disunity_render_texture_pixels_take", u64, u64, f32.MakePointerType(), u32, u32.MakePointerType());
+var takePixels = bindings.GetMethod("disunity_render_texture_pixels_take", Imports)
+    ?? throw new InvalidOperationException("missing readback visitor import");
+var pixelVisitor = takePixels.GetParameters()[2].ParameterType;
+var context = typeof(void).MakePointerType();
+Require(pixelVisitor.IsUnmanagedFunctionPointer && pixelVisitor.GetFunctionPointerReturnType() == typeof(void)
+    && pixelVisitor.GetFunctionPointerParameterTypes().SequenceEqual(new[] { context, f32.MakePointerType(), u32 }),
+    "disunity_render_texture_pixels_take: wrong visitor signature");
+CheckImport("disunity_render_texture_pixels_take", u64, u64, pixelVisitor, context);
 var computeKernel = AbiType("DisunityComputeKernel");
 var computeShaderInfo = AbiType("DisunityComputeShaderInfo");
 var computeBufferInfo = AbiType("DisunityComputeBufferInfo");
@@ -373,6 +380,7 @@ Require(defaultParameters.Length == 2 && defaultParameters[0].IsFunctionPointer 
 checkedImports.Add("disunity_gpu_flush_register_default");
 CheckImport("disunity_gpu_flush", u64);
 CheckImport("disunity_profile_graphics_update", u64, u64);
+CheckImport("disunity_profile_graphics_report", u64);
 CheckImport("disunity_graphics_snapshot", u64, bytes, u32, u32.MakePointerType());
 CheckImport("disunity_presentation_revisions_address", u64.MakePointerType().MakePointerType());
 var unverified = bindings.GetMethods(Imports).Select(method => method.Name).Except(checkedImports).ToArray();

@@ -230,7 +230,7 @@ impl<'a> TextureUpload<'a> {
     pub fn upload(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &crate::submission::SubmissionAuthority,
         label: &str,
         extra_usage: wgpu::TextureUsages,
     ) -> Result<wgpu::Texture, UploadError> {
@@ -268,15 +268,19 @@ impl<'a> TextureUpload<'a> {
                 | extra_usage,
             view_formats: &[],
         });
-        self.write_mips(queue, &texture)?;
+        self.write_mips(authority, &texture)?;
         Ok(texture)
     }
 
-    fn write_mips(&self, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Result<(), UploadError> {
+    fn write_mips(
+        &self,
+        authority: &crate::submission::SubmissionAuthority,
+        texture: &wgpu::Texture,
+    ) -> Result<(), UploadError> {
         let (bw, bh) = texture.format().block_dimensions();
         for (layer, image) in self.layers.iter().enumerate() {
             for (level, mip) in image.mips.iter().enumerate().skip(self.base_mip as usize) {
-                queue.write_texture(
+                authority.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture,
                         mip_level: u32::try_from(level).map_err(|_| UploadError::Overflow)?

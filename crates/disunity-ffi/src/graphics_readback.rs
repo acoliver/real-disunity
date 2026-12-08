@@ -64,35 +64,29 @@ pub unsafe extern "C" fn disunity_render_texture_pixels_write(
     })
 }
 
-/// Takes the texels the host wrote for a request into `data` (`capacity` floats) and writes how
-/// many floats that is to `written`; taking closes the request. When the host wrote nothing,
-/// or the request is unknown or taken already, it writes 0 and succeeds. A `capacity` below the
-/// answer is rejected and leaves the answer for a retry.
-///
+/// Takes an answer and visits its RGBA floats outside the world lock. Taking closes the
+/// request. Unanswered, unknown and already-taken requests succeed without a visit.
 /// # Safety
-/// `data` is writable for `capacity` floats, or null when `capacity` is zero; `written` is
-/// writable for one value.
+/// `visit` must be callable with `context` and may only use the float pointer during the call.
+/// It must not unwind across the ABI.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_render_texture_pixels_take(
     world: u64,
     request: u64,
-    data: *mut f32,
-    capacity: u32,
-    written: *mut u32,
+    visit: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const f32, u32)>,
+    context: *mut std::ffi::c_void,
 ) -> DisunityResult {
-    if written.is_null() || (capacity > 0 && data.is_null()) {
+    let Some(visit) = visit else {
         return DisunityResult::invalid_argument();
-    }
-    mutate(world, |s| {
-        let answered = s.native.answered_pixel_floats(request).unwrap_or(0);
-        if answered > capacity as usize {
-            return Err("the buffer is too small for the pixels".into());
-        }
-        let floats = s.native.take_texture_pixels(request).unwrap_or_default();
-        if !floats.is_empty() {
-            unsafe { std::ptr::copy_nonoverlapping(floats.as_ptr(), data, floats.len()) };
-        }
-        unsafe { *written = u32::try_from(floats.len()).map_err(|_| "pixel count overflow")? };
+    };
+    let mut answer = None;
+    let result = mutate(world, |s| {
+        answer = s.native.take_texture_pixels(request);
         Ok(())
-    })
+    });
+    if let Some(floats) = answer {
+        let count = u32::try_from(floats.len()).expect("readback request bounds float count");
+        unsafe { visit(context, floats.as_ptr(), count) };
+    }
+    result
 }

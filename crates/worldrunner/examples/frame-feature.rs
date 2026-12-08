@@ -156,7 +156,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     renderer.encode_output(&mut encoder, target.color_view())?;
     target.encode_readback(&mut encoder)?;
-    let submitted = encoder.finish().submit()?;
+    let submitted = encoder.finish().submit()?.index()?;
     let image = target.read_encoded(&context, submitted)?;
     assert!(
         image

@@ -72,7 +72,7 @@ fn initialize(context: &GpuContext, color: &wgpu::Texture, depth: &wgpu::Texture
             });
         }
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn texture_copy(texture: &wgpu::Texture, mip: u32, layer: u32) -> wgpu::TexelCopyTextureInfo<'_> {
@@ -136,7 +136,7 @@ fn read_all(context: &GpuContext, texture: &wgpu::Texture) -> Vec<Vec<u8>> {
                 context,
                 capture,
                 [*pitch, *width, *height],
-                submission.clone(),
+                submission.clone().index().unwrap(),
             )
         })
         .collect()
@@ -231,7 +231,7 @@ fn stock_adapters_render_only_selected_mip_and_layer() {
                         FrameUniform::new(&view(), source.effects()).unwrap(),
                     )
                     .unwrap();
-                encoder.finish().submit().unwrap();
+                encoder.finish().submit().unwrap().index().unwrap();
             }
             let after = [read_all(&context, &color), read_all(&context, &depth)];
             let selected = usize::try_from(mip * 2 + layer).unwrap();

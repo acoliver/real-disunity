@@ -15,7 +15,7 @@ pub(crate) struct SkinTables {
     skeleton_joints: Vec<u32>,
     /// For each mesh, the skeleton of each skinned level. Empty for a rigid mesh.
     mesh_skeletons: Vec<Vec<SkeletonHandle>>,
-    poses: Vec<PoseRange>,
+    poses: std::rc::Rc<[PoseRange]>,
     /// How far each pose can carry a point, indexed like `poses`.
     reaches: Vec<PoseReach>,
 }
@@ -132,9 +132,15 @@ impl SkinTables {
                 .map(|skeleton| u32::try_from(skeleton.joint_count()).unwrap_or(u32::MAX))
                 .collect(),
             mesh_skeletons: geometry.meshes().iter().map(mesh_skeletons).collect(),
-            poses: ScenePalette::ranges_of(geometry.skin_poses()).unwrap_or_default(),
+            poses: ScenePalette::ranges_of(geometry.skin_poses())
+                .unwrap_or_default()
+                .into(),
             reaches: geometry.skin_poses().iter().map(PoseReach::of).collect(),
         }
+    }
+
+    pub(crate) fn pose_ranges(&self) -> std::rc::Rc<[PoseRange]> {
+        self.poses.clone()
     }
 
     /// How far, in metres of the mesh's own space, the pose of `object` can carry a point that

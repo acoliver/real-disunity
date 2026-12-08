@@ -20,6 +20,7 @@ public partial class RenderTexture
 
     public static RenderTexture GetTemporary(RenderTextureDescriptor desc)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Api("RenderTexture.GetTemporary");
         DisunityHost.RequireMainThread("RenderTexture.GetTemporary");
         Validate(desc);
         for (var i = 0; i < Pool.Count; i++)

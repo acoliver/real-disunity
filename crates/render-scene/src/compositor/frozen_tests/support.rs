@@ -125,7 +125,7 @@ impl Rig {
                 PrepareError::Preparation(error) => error,
                 other => panic!("the transaction did not start: {other:?}"),
             })?;
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
         Ok(())
     }
 }

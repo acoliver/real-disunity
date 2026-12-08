@@ -14,14 +14,7 @@ internal static unsafe partial class WorldGraphics
         return request;
     }
 
-    /// <summary>Takes the texels the host wrote for a request, four floats each and the bottom row first, or null when it wrote
-    /// nothing.</summary>
-    internal static float[]? TakePixels(ulong request, int floatCount)
-    {
-        var data = new float[floatCount];
-        uint written;
-        fixed (float* pointer = data)
-            Check(NativeBindings.disunity_render_texture_pixels_take(World, request, pointer, (uint)floatCount, &written));
-        return written == 0 ? null : data;
-    }
+    /// <summary>Visits a native readback answer for the duration of the call, if one exists.</summary>
+    internal static void TakePixels(ulong request, delegate* unmanaged[Cdecl]<void*, float*, uint, void> visit, void* context) =>
+        Check(NativeBindings.disunity_render_texture_pixels_take(World, request, visit, context));
 }

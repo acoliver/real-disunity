@@ -492,7 +492,7 @@ fn read_payload(context: &GpuContext, texture: &Texture) -> Vec<u8> {
         },
         texture.size(),
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     map_pixels(context.device(), &buffer)
         .chunks_exact(stride as usize)
         .flat_map(|row_bytes| row_bytes[..row as usize].iter().copied())

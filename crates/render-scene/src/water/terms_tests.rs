@@ -49,6 +49,8 @@ fn render(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     renderer
 }
@@ -81,7 +83,7 @@ fn install_encoded_maps(
     for level in 0..texture.mip_level_count() {
         let side = width >> level;
         let encoded = if level == 0 { base } else { [128, 204] };
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 mip_level: level,
                 ..texture.as_image_copy()

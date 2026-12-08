@@ -211,6 +211,7 @@ fn a_resize_charges_the_old_and_the_new_backing_until_the_old_one_retires() {
     fits.reconfigure(&context, large.clone()).unwrap();
     assert_ne!(fits.game_targets().texture("trail").unwrap(), trail);
     assert_eq!(fits.game_targets().texture("ledger").unwrap(), ledger);
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

@@ -1,5 +1,5 @@
 //! Explicit GPU acquisition with caller-selected feature requirements.
-use wgpu::{Adapter, Device, Features, Instance, PowerPreference, Queue, RequestAdapterOptions};
+use wgpu::{Adapter, Device, Features, Instance, PowerPreference, RequestAdapterOptions};
 
 use thiserror::Error;
 
@@ -192,12 +192,6 @@ impl GpuContext {
     #[must_use]
     pub const fn device(&self) -> &Device {
         &self.device
-    }
-
-    /// Returns the queue, for submitting uploads and command buffers.
-    #[must_use]
-    pub fn queue(&self) -> &Queue {
-        self.submission.queue()
     }
 
     pub const fn submission(&self) -> &worldrunner_render_gpu::submission::SubmissionAuthority {

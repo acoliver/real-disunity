@@ -7,9 +7,9 @@ using static GraphicsTestSupport;
 /// <summary>Texture2D.ReadPixels copies a rectangle of RenderTexture.active into the texture: the managed side records a request,
 /// flushes, takes what the host wrote and puts it in with the SetPixels path. The test host answers with a color that names the
 /// render texture texel it came from, so a misplaced row or column shows.</summary>
-internal static unsafe class ReadPixelsTests
+internal static unsafe partial class ReadPixelsTests
 {
-    private enum Mode { Answer, Silent, Fail }
+    private enum Mode { Answer, Silent, Fail, Pattern }
 
     private static Mode _mode;
     private static readonly List<(ulong Texture, uint X, uint Y, uint Width, uint Height)> Requests = [];
@@ -34,6 +34,7 @@ internal static unsafe class ReadPixelsTests
             BadRectsAndTexturesThrow();
             Console.WriteLine("PASS: Texture2D.ReadPixels throws for a rectangle outside the render texture, a negative size and an unreadable texture, and records nothing");
             MipsFollowWhenAsked();
+            BurstReadbackCosts();
             Console.WriteLine("PASS: Texture2D.ReadPixels regenerates the smaller mip levels when asked (by default), and the GPU copy waits for Apply");
         }
         finally
@@ -68,6 +69,11 @@ internal static unsafe class ReadPixelsTests
             var (x, y, width, height) = (record.X, record.Y, record.Width, record.Height);
             Requests.Add((texture, x, y, width, height));
             if (_mode == Mode.Silent) continue;
+            if (_mode == Mode.Pattern)
+            {
+                AnswerPattern(world, request, width, height);
+                continue;
+            }
             var floats = new float[width * height * 4];
             for (var row = 0; row < height; row++)
                 for (var column = 0; column < width; column++)

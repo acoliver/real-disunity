@@ -44,7 +44,7 @@ fn origins(context: &GpuContext, extent: &str) -> Vec<(u32, u32, i32)> {
         &pipeline,
         &[],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let bytes = read(context, &target);
     let mut rows = Vec::new();
     for size in 1..=MAXIMUM_SIZE {

@@ -34,7 +34,7 @@ fn gpu_receiver_gradient_matches_a_plane_despite_large_projection_translation() 
         slices: Vec::new(),
         filter_texels: 1.0,
     };
-    context.queue().write_buffer(
+    context.submission().write_buffer(
         &renderer.map.uniform,
         0,
         &resources::uniform_bytes(

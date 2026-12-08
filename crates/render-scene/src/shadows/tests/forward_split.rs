@@ -130,7 +130,7 @@ fn gpu_unfitted_frame_runs_one_list_in_slot_order() {
             })
             .map_err(PrepareError::into_error)
             .unwrap();
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
     });
     let mut today = executed.clone();
     today.sort();

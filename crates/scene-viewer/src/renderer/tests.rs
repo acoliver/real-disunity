@@ -19,7 +19,7 @@ fn device_error_observer_does_not_retain_the_context_queue() {
     ))
     .unwrap();
     assert_ne!(context.device(), other.device());
-    assert_ne!(context.queue(), other.queue());
+    assert!(!context.submission().same_authority(other.submission()));
     drop(other);
     let errors = super::device_errors(context.device(), context.submission());
     drop(context);
@@ -34,6 +34,7 @@ fn device_error_observer_reports_loss_to_the_host_and_submission_authority() {
     let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
     let errors = super::device_errors(context.device(), context.submission());
     context.device().destroy();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -316,20 +317,20 @@ fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation()
     let window = renderer.window.as_ref().unwrap().clone();
     let device = renderer.context.device().clone();
     let adapter = renderer.context.adapter().clone();
-    let queue = renderer.context.queue().clone();
+    let authority = renderer.context.submission().clone();
     let instance = renderer.instance.clone();
     harness.renderer = None;
     let mut presenter = initial_presenter(&instance, &window, &adapter, &device);
     assert_deferred_recovery(
         &mut presenter,
         &device,
-        &queue,
+        &authority,
         &instance,
         &window,
         &adapter,
     );
     drop(presenter);
-    drop((device, queue, adapter, instance));
+    drop((device, authority, adapter, instance));
     retained_settings_present(&event_loop, &window);
     crate::retained::session::pointer_tests::native_window_pointer_delivery(window.clone());
     shared::presents_through_a_shared_device(&event_loop, &window);
@@ -351,10 +352,27 @@ fn actual_resize_recovery_and_pending_submission_cleanup_preserve_presentation()
     );
 }
 
+/// Presents `frame` through the submission lane after an empty submission, and waits for it.
+fn present_empty(
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    device: &wgpu::Device,
+    frame: wgpu::SurfaceTexture,
+) {
+    let flight = worldrunner_render_gpu::flight::FrameAdmission::new(1).unwrap();
+    let ticket = flight.submit_with_completion(
+        flight.try_acquire().unwrap(),
+        authority,
+        [],
+        Some(frame),
+        |complete| complete(),
+    );
+    ticket.wait(device).unwrap();
+}
+
 fn assert_deferred_recovery(
     presenter: &mut Presenter<'static>,
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     instance: &wgpu::Instance,
     window: &Arc<Window>,
     adapter: &wgpu::Adapter,
@@ -373,8 +391,7 @@ fn assert_deferred_recovery(
             AcquiredFrame::Frame(frame) => frame,
             other => panic!("{other:?}"),
         };
-        queue.submit([]);
-        queue.present(frame);
+        present_empty(authority, device, frame);
     }
     assert_eq!(presenter.configuration_generation(), generation);
     assert!(matches!(

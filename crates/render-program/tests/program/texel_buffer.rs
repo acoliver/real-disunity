@@ -364,7 +364,7 @@ fn dispatch(
         .unwrap();
     let pending = runtime.read_buffer(&mut frame, output).unwrap();
     let index = frame.finish().submit().unwrap();
-    let bytes = pending.resolve(index).unwrap();
+    let bytes = pending.resolve(index.index().unwrap()).unwrap();
     runtime.release_buffer(input).unwrap();
     runtime.release_buffer(output).unwrap();
     bytes

@@ -64,6 +64,12 @@ internal static unsafe class PresentationReadCache
         Volatile.Read(ref _address[0]), Volatile.Read(ref _address[1]), Volatile.Read(ref _address[2]),
         Volatile.Read(ref _address[3]), Volatile.Read(ref _address[4]), CameraLayoutRevision, DisunityHost.ViewportKey);
 
+    // Painter depth depends on native hierarchy order, canvas/rectangle presence, and this
+    // owner's activity. Pose, geometry, clipping, and color do not affect it.
+    internal static PresentationStamp CanvasDepths(GameObject owner) =>
+        new(Volatile.Read(ref _address[0]), Volatile.Read(ref _address[3]),
+            Local(owner, PresentationReadRevision.Flags));
+
     internal static RectListenerRevisions RectListener(GameObject owner)
     {
         var row = Row(owner);

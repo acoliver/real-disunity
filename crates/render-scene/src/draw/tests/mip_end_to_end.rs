@@ -152,7 +152,7 @@ impl<'a> Harness<'a> {
             .unwrap();
         let target = self.output.create_view(&TextureViewDescriptor::default());
         self.renderer.encode_output(&mut encoder, &target).unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         self.readback
             .read(device, self.context.submission(), &self.output)
             .unwrap()

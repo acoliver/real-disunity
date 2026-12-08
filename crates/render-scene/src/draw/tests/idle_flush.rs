@@ -42,7 +42,7 @@ fn submit(rig: &Rig, frame: PreparedFrame) {
     rig.context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();

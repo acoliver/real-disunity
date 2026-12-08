@@ -15,7 +15,7 @@ fn gpu_dynamic_geometry_shares_perspective_scene_depth_and_lighting_frame() {
     .unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         FrameUniform::new(&view, scene.effects()).unwrap(),
     );
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();

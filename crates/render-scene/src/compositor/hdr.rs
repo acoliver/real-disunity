@@ -95,7 +95,7 @@ fn construct_renderer(
     let device = request.context.device();
     let ssao = setup
         .metadata
-        .map(|prepass| prepass.metadata(device, request.context.queue(), request.size))
+        .map(|prepass| prepass.metadata(device, request.context.submission(), request.size))
         .transpose()?;
     let mut renderer = FrameRenderer::assemble(
         device,

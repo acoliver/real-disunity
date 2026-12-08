@@ -45,12 +45,12 @@ for frame in frames {
     )?;
     target.encode_readback_slot(slot, &mut encoder)?;
     tickets.push((slot, flight.submit(
-        admission, context.queue(), [encoder.finish()], || {},
+        admission, context.submission(), [encoder.finish()], || {},
     )));
     context.device().poll(wgpu::PollType::Poll)?;
 }
 for (slot, ticket) in tickets {
-    let image = target.read_encoded_slot(&context, slot, ticket.submission())?;
+    let image = target.read_encoded_slot(&context, slot, ticket.submission()?)?;
     consume(image);
 }
 flight.retire();
@@ -281,7 +281,7 @@ Configure the retained renderer with the device, queue and timing mode. Call `be
 
 Every executor render and compute pass has a pair of pass-boundary timestamp writes, including each shadow cascade, snapshot, screen effect, MSAA resolve and post stage. These need `TIMESTAMP_QUERY`, not `TIMESTAMP_QUERY_INSIDE_PASSES`; no inside-pass writes are used. Each result carries a frame ID, a typed geometry slot or provider-declared post-stage ID, and `duration_ns` as an `Option<f64>`. An all-zero or reversed query pair has `None`, retains its pass identity, and increments `unavailable_timing_passes`. Equal nonzero counters yield zero nanoseconds because the pass can be shorter than timer resolution. Durations are timestamp differences multiplied by the queue timestamp period. Stage IDs contain a semantic name and logical level, independent of execution position. Providers must declare distinct IDs for timed stages and retain them across resize or reconfiguration. Bloom downsample levels start at 1; upsample levels identify their destination, starting at 0. Copies and buffer clears are not render or compute passes and do not produce pass timings.
 
-The ring retains at most three unread frames, each with at most 1024 pass pairs. Each slot allocates two 16,384-byte buffers and one 2048-entry query set. When unread or pending slots fill the ring, new timing admissions are declined and `dropped_timing_frames` increases; rendering still encodes and submits. A frame exceeding the pass bound is dropped whole with the same counter. All-zero and reversed query pairs are counted separately as unavailable passes and never produce a numeric duration. The portable API does not expose the hardware counter width, so reversed pairs cannot be unwrapped reliably. Valid pairs require end >= begin, at least one nonzero counter and a duration shorter than one counter cycle; the latter is a host/device operating constraint, not something inferred from the two values. Readbacks use encoder-associated map-on-submit callbacks, so callers need no separate submission hook or wait. Drain results regularly. Reconfiguring timing replaces its ring and discards any old unread results; do so only between frames.
+The ring retains at most seven unread frames (`TIMING_RING_SIZE`, twice `MAX_FRAMES_IN_FLIGHT` plus one: a sampled frame keeps its slot while the frames admitted after it complete and then while its resolve waits behind as many frames on the queue), each with at most 1024 pass pairs. Each slot allocates two 16,384-byte buffers and one 2048-entry query set. When unread or pending slots fill the ring, new timing admissions are declined and `dropped_timing_frames` increases; rendering still encodes and submits. A frame exceeding the pass bound is dropped whole with the same counter. All-zero and reversed query pairs are counted separately as unavailable passes and never produce a numeric duration. The portable API does not expose the hardware counter width, so reversed pairs cannot be unwrapped reliably. Valid pairs require end >= begin, at least one nonzero counter and a duration shorter than one counter cycle; the latter is a host/device operating constraint, not something inferred from the two values. Readbacks use encoder-associated map-on-submit callbacks, so callers need no separate submission hook or wait. Drain results regularly. Reconfiguring timing replaces its ring and discards any old unread results; do so only between frames.
 
 Native recovery tests exercise resize, lost/outdated transitions and zero-size resume. Linux/X11 execution belongs to the lavapipe jobs described in [quality gates](../quality-gates.md#continuous-integration). Timestamp-query tests support both available and unavailable adapters, since software drivers and some Windows devices lack the capability.
 

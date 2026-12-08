@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use wgpu::ShaderStages;
-use wgpu::util::DeviceExt;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
     StorageAccess,
@@ -120,8 +119,9 @@ struct Frame {
 }
 
 fn texture_with(gpu: &Gpu, format: wgpu::TextureFormat, texel: &[u8]) -> wgpu::Texture {
-    gpu.device.create_texture_with_data(
-        gpu.authority.queue(),
+    worldrunner_render_gpu::test_support::create_texture_with_data(
+        &gpu.device,
+        &gpu.authority,
         &wgpu::TextureDescriptor {
             label: Some("frame"),
             size: wgpu::Extent3d {

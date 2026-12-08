@@ -136,7 +136,8 @@ fn invalid_publications_leave_snapshot_and_work_unchanged() {
         assert!(install(&mut f, invalid).is_err());
         assert!(Rc::ptr_eq(f.scene.overlay.as_ref().unwrap(), &old));
     }
-    let wrong = SubmissionAuthority::new(f.authority.queue().clone());
+    let (_, foreign_queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let wrong = SubmissionAuthority::new(foreign_queue);
     let work = measure(|| {
         assert!(
             f.scene
@@ -159,7 +160,7 @@ fn clearing_and_reappearing_reuses_a_set_until_submitted_retirement() {
     let serial = f.authority.submit_commands([]).unwrap();
     f.device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(serial),
+            submission_index: Some(serial.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -252,6 +253,8 @@ fn stream_and_still_bindings_record_together_on_noop() {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(
         f.scene.statistics().passes.ui,

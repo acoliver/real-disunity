@@ -789,7 +789,9 @@ pairs yield `None`; wgpu does not expose the counter modulus. Equal nonzero coun
 yield zero nanoseconds because a pass can be shorter than timer resolution. The host reports that sample as typed unavailable
 instead of presenting it as a completed measurement.
 
-The ring holds three unread frames, at most 1024 pass pairs per frame. When full,
+The ring holds seven unread frames (twice the most frames in flight, plus one), so a
+GPU-bound host with three frames in flight times every frame; at most 1024 pass pairs
+per frame. When full,
 a new measurement is dropped while rendering continues. Mapping is asynchronous;
 normal nonblocking device polls deliver completions. Reading retains only the
 newest completed sample and never waits or consumes it. Resize and settings

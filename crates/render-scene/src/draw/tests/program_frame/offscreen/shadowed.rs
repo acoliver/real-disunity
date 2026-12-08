@@ -83,7 +83,7 @@ fn the_shadowed_path_runs_the_players_offscreen_work_in_the_frames_one_submissio
         before,
         "recording must not submit"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,

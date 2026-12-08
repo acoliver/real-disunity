@@ -16,11 +16,16 @@
 //! presentation holds, which a host draws with in a frame of their own.
 use std::{cell::Cell, time::Instant};
 
-use crate::{DisunityResult, callbacks::mutate, errors::AbiError};
+use crate::{DisunityResult, callbacks::mutate, errors::AbiError, profile::record_profile};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, snapshot_wire};
 
 thread_local! {
     static PROFILE_FRAME: Cell<Option<u64>> = const { Cell::new(None) };
+    static PROFILE_WORLD: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn profile_active() -> bool {
+    PROFILE_FRAME.get().is_some()
 }
 
 /// Enables graphics timing on the calling thread for this update.
@@ -28,22 +33,44 @@ thread_local! {
 pub extern "C" fn disunity_profile_graphics_update(world: u64, frame: u64) -> DisunityResult {
     mutate(world, |session| {
         PROFILE_FRAME.set(Some(frame));
+        PROFILE_WORLD.set(world);
         session.native.enable_graphics_measurements();
         Ok(())
     })
 }
 
 fn measured<T>(stage: &str, work: impl FnOnce() -> T) -> T {
-    let Some(frame) = PROFILE_FRAME.get() else {
+    let Some(_) = PROFILE_FRAME.get() else {
         return work();
     };
     let started = Instant::now();
     let result = work();
-    eprintln!(
-        "[native-phase] f{frame} {stage} ns={}",
-        started.elapsed().as_nanos()
+    record_profile(
+        PROFILE_WORLD.get(),
+        "phase",
+        stage,
+        started.elapsed().as_nanos(),
     );
     result
+}
+
+/// Emits buffered profiling records owned by `world` after advance.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_profile_graphics_report(world: u64) -> crate::DisunityResult {
+    let result = crate::callbacks::mutate(world, |_| Ok(()));
+    if result.code != 0 {
+        return result;
+    }
+    for record in crate::profile::drain_profile_records(world) {
+        eprintln!("{record}");
+    }
+    for (family, sample) in crate::profile::take_mutation_samples(world) {
+        eprintln!(
+            "[native-mutate] family={family} calls={} lock_ns={} work_ns={}",
+            sample.calls, sample.lock_ns, sample.work_ns
+        );
+    }
+    crate::DisunityResult::ok()
 }
 
 /// Writes the length of the snapshot to `length`. With a zero `capacity` that is all it does.
@@ -77,13 +104,20 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
                 snapshot.include_materials(&s.native, ui_materials);
                 Ok::<_, AbiError>(snapshot)
             })?;
-            if let Some(frame) = PROFILE_FRAME.get()
+            if PROFILE_FRAME.get().is_some()
                 && let Some(metrics) = s.native.take_graphics_measurements()
             {
-                eprintln!(
-                    "[native-count] f{frame} renderer_scans={} sections={}",
-                    metrics.renderer_scans,
-                    metrics.section_rebuilds.join(",")
+                record_profile(
+                    PROFILE_WORLD.get(),
+                    "count",
+                    "renderer_scans",
+                    metrics.renderer_scans as u128,
+                );
+                record_profile(
+                    PROFILE_WORLD.get(),
+                    "count",
+                    "section_rebuilds",
+                    metrics.section_rebuilds.len() as u128,
                 );
             }
             let bytes = measured("snapshot_encode", || snapshot_wire::encode(&snapshot))
@@ -105,14 +139,17 @@ pub unsafe extern "C" fn disunity_graphics_snapshot(
         measured("snapshot_copy", || unsafe {
             std::ptr::copy_nonoverlapping(held.as_ptr(), buffer, held.len());
         });
-        if let Some(frame) = PROFILE_FRAME.get() {
-            eprintln!("[native-count] f{frame} wire_bytes={needed}");
+        if PROFILE_FRAME.get().is_some() {
+            record_profile(PROFILE_WORLD.get(), "count", "wire_bytes", needed as u128);
         }
         s.graphics_snapshot = None;
         Ok(())
     })
 }
 
+#[cfg(test)]
+#[path = "graphics_profile_tests.rs"]
+mod profile_tests;
 #[cfg(test)]
 #[path = "graphics_snapshot_ui_tests.rs"]
 mod tests;

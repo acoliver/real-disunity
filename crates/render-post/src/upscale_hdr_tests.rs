@@ -145,7 +145,11 @@ fn gpu_post_chain_scale_timings_are_informational() {
         )
         .unwrap();
         chain
-            .configure_timing(&device, &queue, TimingMode::Required)
+            .configure_timing(
+                &device,
+                &crate::test_authority(&queue),
+                TimingMode::Required,
+            )
             .unwrap();
         paint(&device, &queue, chain.targets().texture(), 2);
         let target = color_texture(
@@ -163,7 +167,7 @@ fn gpu_post_chain_scale_timings_are_informational() {
             let submission = encoder.finish().submit().unwrap();
             device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
+                    submission_index: Some(submission.index().unwrap()),
                     timeout: Some(std::time::Duration::from_secs(30)),
                 })
                 .unwrap();

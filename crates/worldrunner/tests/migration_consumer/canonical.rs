@@ -54,7 +54,8 @@ fn canonical_store_content_ids_preserve_old_images_and_admit_new_revisions() {
         ..DeviceRequest::default()
     }))
     .expect("canonical texture consumer requires an admitted GPU");
-    let mut textures = resources::CanonicalTextureStore::new(context.device(), context.queue());
+    let mut textures =
+        resources::CanonicalTextureStore::new(context.device(), context.submission());
     let original = store::upload(&mut textures, "content:first", [255, 0, 0, 255]);
     let cached = textures
         .get_or_upload(

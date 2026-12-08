@@ -149,7 +149,7 @@ fn submit<T>(
     let device = runtime.device().clone();
     let mut frame = authority.begin(&device).unwrap();
     let value = record(runtime, &mut frame).unwrap();
-    (value, frame.finish().submit().unwrap())
+    (value, frame.finish().submit().unwrap().index().unwrap())
 }
 
 fn draw_quads(vertex: &StageProgram) -> TargetImage {

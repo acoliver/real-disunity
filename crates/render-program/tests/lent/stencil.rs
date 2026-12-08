@@ -199,7 +199,7 @@ fn render(gpu: &Gpu, passes: &[&PreparedPipeline]) -> (Vec<u8>, Vec<u8>) {
             pipeline.draw(&mut pass, &geometry).unwrap();
         }
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     (gpu.read(&color), read_stencil(gpu, &depth))
 }
 
@@ -229,7 +229,7 @@ fn read_stencil(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
         },
         texture.size(),
     );
-    let index = frame.finish().submit().unwrap();
+    let index = frame.finish().submit().unwrap().index().unwrap();
     staging
         .slice(..)
         .map_async(wgpu::MapMode::Read, |result| result.unwrap());

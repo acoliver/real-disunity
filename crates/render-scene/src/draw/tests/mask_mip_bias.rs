@@ -58,7 +58,7 @@ fn forward_prepass_and_metadata_keep_the_same_masked_pixels_at_a_nonzero_bias() 
         });
         frame.unlit = true;
         frame.material_mip_bias = bias;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let [reference, prepass, metadata] = [&forward, &prepass, &metadata]
             .map(|source| pass_depth(&context, &gpu, &pipelines, source, "fs_masked", true));
         assert_eq!(

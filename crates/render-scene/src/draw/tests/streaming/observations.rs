@@ -62,7 +62,7 @@ fn geometry_observations_publish_streaming_then_settled_and_camera_leaf_identity
     )
     .unwrap();
     let mut target = target(&context);
-    gpu.set_frame(context.queue(), near_frame());
+    gpu.set_frame(context.submission(), near_frame());
     assert!(gpu.statistics().terrain_geometry.is_none());
     target.render(&context, &mut gpu, &pipelines).unwrap();
     let first = observed(&gpu);
@@ -79,7 +79,7 @@ fn geometry_observations_publish_streaming_then_settled_and_camera_leaf_identity
     assert_eq!(observed(&gpu).drawn, settled.drawn);
     let mut far = near_frame();
     far.view_projection = far_matrix();
-    gpu.set_frame(context.queue(), far);
+    gpu.set_frame(context.submission(), far);
     for _ in 0..4 {
         target.render(&context, &mut gpu, &pipelines).unwrap();
     }
@@ -105,7 +105,7 @@ fn geometry_observations_budget_limit_and_cancellation_preserve_submission() {
     .unwrap();
     let mut target = target(&context);
     let frame = near_frame();
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     target.render(&context, &mut gpu, &pipelines).unwrap();
     let previous = gpu.statistics().terrain_geometry;
     assert!(!observed(&gpu).complete);

@@ -171,7 +171,9 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
         let resource = match pass.slot {
             PassSlot::BeforeAlphaDepth | PassSlot::TransparentWaterMask => "scene depth",
             PassSlot::ReflectionResolve => "before alpha depth",
-            PassSlot::ScreenSpaceAfterTransparent => crate::REFLECTION_RADIANCE,
+            PassSlot::ScreenSpaceAfterTransparent | PassSlot::Game(GamePlace::AfterTransparent) => {
+                crate::REFLECTION_RADIANCE
+            }
             _ => continue,
         };
         pass.reads.push(ResourceRef::new(resource));
@@ -243,6 +245,52 @@ fn frozen_stock_alpha_disallows_late_storage_composition() {
     passes.push(compose);
     assert_eq!(
         alpha_order(&passes),
+        Err(FrameError::UnsupportedEffect(
+            "late reflection resolve with stock mesh alpha"
+        ))
+    );
+}
+
+#[test]
+fn frozen_stock_alpha_disallows_late_game_raster_composition() {
+    let mut passes = alpha_plan();
+    let mut compose = passes.remove(6);
+    let trace = reflection_trace(compose.color.as_ref().unwrap());
+    passes.insert(6, trace);
+    compose.slot = PassSlot::Game(GamePlace::AfterTransparent);
+    passes.push(compose);
+    assert_late_composition_refused(&passes);
+}
+
+#[test]
+fn frozen_stock_alpha_disallows_late_game_storage_composition() {
+    let mut passes = alpha_plan();
+    let color = passes[6].color.as_ref().unwrap();
+    let trace = reflection_trace(color);
+    let write = crate::StorageWrite::new(color.resource, color.format, color.size);
+    let slot = PassSlot::Game(GamePlace::AfterTransparent);
+    passes.insert(6, trace);
+    passes.push(PassDeclaration::compute_pass(slot, 0, vec![write]));
+    assert_late_composition_refused(&passes);
+}
+
+#[test]
+fn frozen_stock_alpha_uses_its_own_scene_color() {
+    let mut passes = alpha_plan();
+    let mut compose = passes.remove(6);
+    let trace = reflection_trace(compose.color.as_ref().unwrap());
+    let first = passes[1].color.as_mut().unwrap();
+    first.resource = ResourceRef::new("other opaque color");
+    passes[2].color.as_mut().unwrap().load = first.load;
+    compose.slot = PassSlot::ScreenSpaceAfterTransparent;
+    passes.insert(6, trace);
+    passes.push(compose);
+    assert_late_composition_refused(&passes);
+}
+
+fn assert_late_composition_refused(passes: &[PassDeclaration]) {
+    assert_eq!(
+        alpha_order(passes),
         Err(FrameError::UnsupportedEffect(
             "late reflection resolve with stock mesh alpha"
         ))

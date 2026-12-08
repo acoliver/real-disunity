@@ -223,7 +223,8 @@ impl Mapper<'_> {
             }
             None => ids::material(id),
         };
-        if self.frame.materials.contains_key(&named) {
+        // Reused frame storage still holds last pass's entries; only this pass's writes count.
+        if !self.storage.materials_written.insert(named) {
             return Ok(named);
         }
         let source = Source {

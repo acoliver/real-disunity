@@ -266,7 +266,7 @@ impl TypedOperation {
                 .map_or_else(Vec::new, |pass| pass.bindings.iter().collect()),
         };
         if let TypedWork::Draws { draws, .. } = &self.work {
-            result.extend(draws.iter().flat_map(|draw| &draw.bindings));
+            result.extend(draws.iter().flat_map(super::CheckedDraw::bindings));
         }
         result
     }

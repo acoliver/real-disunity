@@ -18,7 +18,11 @@ const ENCODED_OBJECT_RECORD_BUDGET: usize = 232 * 1024 * 1024;
 
 // A decoded string payload fits its encoded token, and serde_json's reusable
 // escape scratch can have up to twice the token's length in capacity. Charge
-// both at once. The model uses 64-bit layouts even on 32-bit.
+// both at once. The estimate uses 64-bit layouts even on 32-bit. It excludes
+// serde's buffered copy of unknown extension payloads kept in the typed document
+// and overlapping old and new DOM buffers during growth. The quarter of i32::MAX
+// target leaves headroom for those unmodeled allocations, the encoded GLB buffer
+// itself and other loader allocations. It is not a peak-memory bound.
 const ESTIMATE: u64 =
     limits::MAX_JSON_ITEMS as u64 * ITEM_BYTES + ENCODED_OBJECT_RECORD_BUDGET as u64;
 // The estimate is built from constants. Check the layout assertions with the other map:
@@ -46,7 +50,8 @@ pub(super) fn check(encoded: usize, objects: usize, typed_bytes: u64) -> Result<
 // The byte counts use measured 64-bit gltf-json layouts, allowing for the
 // larger map header in records that can hold an IndexMap. from_value exposes
 // the sequence length to serde, which bounds the initial reservation and
-// doubles capacity if the reservation is insufficient.
+// doubles capacity if the reservation is insufficient. Charge three live-record
+// sizes to include the old and new typed vector buffers during that growth.
 macro_rules! record_sizes {
     ($($variant:ident: $size:literal => $ty:ty),+ $(,)?) => {
         #[derive(Clone, Copy)]
@@ -54,7 +59,7 @@ macro_rules! record_sizes {
 
         impl Record {
             pub(super) fn bytes(self) -> u64 {
-                2 * match self { $(Self::$variant => $size),+ }
+                3 * match self { $(Self::$variant => $size),+ }
             }
         }
 

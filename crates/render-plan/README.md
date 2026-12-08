@@ -283,7 +283,8 @@ JSON limits above 64 MiB, 1,800,000 items or 127 nested containers return `GltfE
 The default byte limit is 32 MiB and the default item limit is 1,800,000.
 A node with all three TRS fields takes 28 items before any names, links or other fields, so 60,000 such nodes fit with default options.
 The scanner also enforces a combined 232 MiB estimate for encoded string data and parser scratch, object overhead and typed record storage; files can hit that limit before reaching the item ceiling.
-The JSON allocation estimate also counts the value tree, container capacity and string data. No 32-bit target is built or tested here.
+The JSON allocation estimate also counts the value tree and its container capacities. Typed vectors are charged for old and new buffers coexisting during growth; the estimate does not account for that overlap in the JSON value tree or for serde's buffered copy of unknown extension payloads retained in the typed document.
+The estimate targets less than one quarter of `i32::MAX` to leave room for those unmodeled allocations, the encoded GLB buffer itself and other loader allocations. It is not a peak-memory bound. No 32-bit target is built or tested here.
 These ceilings do not make allocation failure recoverable: the JSON tree, typed records and decoder buffers allocate infallibly, so running out of memory inside the limits can abort the process.
 Scene root lists and node child lists cannot exceed the number of nodes in the document.
 The per-image scratch ceiling estimates temporary decoder memory from the pinned decoder sources, separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.

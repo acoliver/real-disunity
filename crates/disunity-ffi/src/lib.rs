@@ -61,6 +61,7 @@ pub mod presentation_lights;
 #[cfg(test)]
 mod presentation_revisions_tests;
 pub mod presentation_ui;
+mod profile;
 pub mod scheduling;
 pub mod script_messages;
 pub mod shadow_gather;

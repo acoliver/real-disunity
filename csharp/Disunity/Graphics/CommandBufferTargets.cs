@@ -59,6 +59,7 @@ public sealed partial class CommandBuffer
 
     private void SetTargets(string member, RenderTargetIdentifier[] colors, RenderTargetIdentifier? depth, int? mip, CubemapFace? face, int? slice)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Api("CommandBufferTargets.SetTargets");
         ArgumentNullException.ThrowIfNull(colors);
         ThrowIfReleased();
         if (ThrowOnSetRenderTarget)

@@ -34,6 +34,9 @@ pub(crate) fn managed_loader(
         .map_err(|error| HostError::Hostfxr(error.to_string()))
 }
 
+pub(crate) type BeginUpdateTimings = unsafe extern "system" fn(u64);
+pub(crate) type EndUpdateTimings = unsafe extern "system" fn();
+
 pub(crate) struct ManagedBridge {
     pub run_slice: unsafe extern "system" fn(*const c_char) -> i32,
     pub world_handle: unsafe extern "system" fn() -> u64,
@@ -46,6 +49,7 @@ pub(crate) struct ManagedBridge {
     pub token_live: unsafe extern "system" fn() -> i32,
     /// Renders the frame just advanced; a bridge without the export renders nothing.
     pub render_frame: Option<unsafe extern "system" fn() -> i32>,
+    pub update_timings: Option<(BeginUpdateTimings, EndUpdateTimings)>,
     pub set_screen: Option<unsafe extern "system" fn(u32, u32) -> i32>,
     configure: unsafe extern "system" fn(*const c_char) -> i32,
 }
@@ -96,6 +100,7 @@ impl ManagedBridge {
                 )
                 .ok()
                 .map(|function| *function),
+            update_timings: Self::bind_update_timings(loader, &bridge_type)?,
             set_screen: loader
                 .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(u32, u32) -> i32>(
                     &bridge_type,
@@ -108,6 +113,21 @@ impl ManagedBridge {
                 unsafe extern "system" fn(*const c_char) -> i32
             ),
         })
+    }
+
+    fn bind_update_timings(
+        loader: &AssemblyDelegateLoader,
+        bridge_type: &PdCString,
+    ) -> Result<Option<(BeginUpdateTimings, EndUpdateTimings)>, HostError> {
+        let begin = loader.get_function_with_unmanaged_callers_only::<BeginUpdateTimings>(
+            bridge_type,
+            &pdcstring(OsStr::new("BeginUpdateTimings"))?,
+        );
+        let end = loader.get_function_with_unmanaged_callers_only::<EndUpdateTimings>(
+            bridge_type,
+            &pdcstring(OsStr::new("EndUpdateTimings"))?,
+        );
+        Ok(begin.ok().zip(end.ok()).map(|(begin, end)| (*begin, *end)))
     }
 
     pub fn configure(&self, config: &ManagedHostConfig) -> Result<(), HostError> {

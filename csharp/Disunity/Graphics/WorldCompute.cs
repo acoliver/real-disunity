@@ -83,6 +83,7 @@ internal static unsafe class WorldCompute
     /// the reason is logged once per distinct reason and the caller goes on with the contents the CPU holds.</summary>
     internal static void Flush()
     {
+        using var timing = UpdateTiming.Measure("world_compute_flush");
         try
         {
             Check(NativeBindings.disunity_gpu_flush(WorldGraphics.World));

@@ -52,6 +52,7 @@ public partial class Mesh
     /// stores have succeeded.</summary>
     internal unsafe void StoreForRenderer()
     {
+        using var timing = UpdateTiming.Api("mesh_store");
         _stored = default;
         DisunityHost.EnsureLoaded();
         var data = Snapshot();

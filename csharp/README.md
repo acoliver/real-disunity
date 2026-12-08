@@ -434,3 +434,9 @@ object-liveness address to find the row. An edit refreshes the affected objects
 and, for ancestor-dependent reads, their descendants. Repeated reads within a
 frame still see intervening writes. The [ABI contract](../crates/disunity-ffi/abi/managed-read-revisions.md)
 describes the shared counters, table discovery, and cancellation polling.
+
+World position reuses the native observation until its object's or an ancestor's
+pose changes. Canvas depth keeps both depth values from a single read until the
+relevant hierarchy, layout, or activity revision changes. Overlay and world-space
+canvas fields do not depend on camera layout changes; screen-space camera canvases
+still track the native camera binding.

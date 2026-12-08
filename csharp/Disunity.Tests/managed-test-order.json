@@ -261,7 +261,8 @@
     {"entry":"ComponentTableTests.Run","arguments":""},
     {"entry":"TemplateSearchTests.Run","arguments":""},
     {"entry":"CurveCloneTests.Run","arguments":""},
-    {"entry":"PresentationReadCacheTests.Run","arguments":""}
+    {"entry":"PresentationReadCacheTests.Run","arguments":""},
+    {"entry":"PresentationBatchReadTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

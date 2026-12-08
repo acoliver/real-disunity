@@ -39,10 +39,7 @@ fn fetch(
     let started = frame.map(|_| Instant::now());
     let result = snapshot_wire::decode(&bytes).map_err(HostError::Snapshot);
     if let Some((frame, started)) = frame.zip(started) {
-        eprintln!(
-            "[native-phase] f{frame} snapshot_decode ns={}",
-            started.elapsed().as_nanos()
-        );
+        crate::update_profile::record_decode(frame, started.elapsed());
     }
     result
 }

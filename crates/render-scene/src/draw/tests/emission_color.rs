@@ -1,7 +1,7 @@
 use super::*;
 use worldrunner_render_plan::{
     SceneEmissionColor, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
-    SceneMaterialChannels, TexelFormat, TextureChannel,
+    SceneMaterialChannels, SceneSpecularConvention, TexelFormat, TextureChannel,
 };
 
 const ORANGE: [u32; 3] = [2_500_000, 625_000, 0];
@@ -92,7 +92,7 @@ fn check_hdr(billboard: bool, mapped: bool) {
     let context = context();
     let source = fixture(billboard, mapped);
     let frame = dark_frame(&source, billboard);
-    let maps = prepare_test_environment(&context, Default::default(), &[0; 6 * 8]);
+    let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
     let renderer = render_with_environment(&context, &source, 1, &maps, &frame);
     let target = renderer.targets().scene().texture();
     let [r, g, b] = [0, 1, 2].map(|lane| channel(&context, target, 0, lane));
@@ -206,7 +206,7 @@ fn packed_impostor_emission_uses_the_authored_lane_over_the_separate_map() {
         .into(),
         &material,
     );
-    let maps = prepare_test_environment(&context, Default::default(), &[0; 6 * 8]);
+    let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
     let renderer = render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, true));
     check_covered_rgb(&context, &renderer, [1.0, 0.25, 0.0]);
 }
@@ -292,7 +292,7 @@ fn decal_refuses_a_material_with_only_emission_color() {
 fn explicit_black_emission_differs_from_an_absent_color() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let maps = prepare_test_environment(&context, Default::default(), &[0; 6 * 8]);
+    let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);
     let legacy = emission_material(Some(TextureHandle::from_raw(1)));
     let black = legacy.with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
     for (material, expected) in [

@@ -221,7 +221,7 @@ fn shade(input: VertexOutput, front_facing: bool) -> vec4<f32> {
             self_illumination_texture,
             material_sampler,
             input.texcoord,
-        ).r;
+        )[material.self_illumination_channel];
         colour += albedo_sample.rgb * emission;
     }
 

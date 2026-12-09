@@ -29,7 +29,7 @@ use super::defaults::DefaultBuffers;
 use super::error::OffscreenError;
 use super::frame::{DotsBatch, Instances, OffscreenFrame, Record};
 use super::plan::{ProgramEntry, Services};
-use super::steps::{CameraDraw, Look, planned_draw};
+use super::steps::{Look, planned_draw};
 
 /// The keyword of the variant that reads instances from a raw buffer.
 pub(super) const KEYWORD: &str = "DOTS_INSTANCING_ON";
@@ -48,13 +48,6 @@ const GLOBAL_VALUES_BLOCK: &str = "unity_DOTSInstanceGlobalValues";
 const GLOBAL_VALUE_PREFIX: &str = "unity_DOTS_";
 const MEMBER_PREFIX: &str = "unity_DOTSInstancing";
 const METADATA_TAG: &str = "_Metadata";
-
-/// Adds the keyword of the DOTS variant to a draw's keywords.
-pub(super) fn select_variant(keywords: &mut Vec<&str>) {
-    if !keywords.contains(&KEYWORD) {
-        keywords.push(KEYWORD);
-    }
-}
 
 /// Whether a list of the frame draws a batch.
 pub(super) fn frame_has_batch(frame: &OffscreenFrame) -> bool {
@@ -75,6 +68,12 @@ pub(super) struct DotsDraw<'a> {
 }
 
 impl DotsDraw<'_> {
+    pub(super) fn size_class(self) -> u64 {
+        let window = &self.batch.window;
+        let len = window.end.saturating_sub(window.start);
+        len.checked_next_power_of_two().unwrap_or(u64::MAX)
+    }
+
     /// The buffer and the bytes of it the variant's raw-buffer slot `name` reads, if the batch
     /// gives that slot its data.
     pub(super) fn buffer(&self, name: &str) -> Option<(BufferHandle, Range<u64>)> {
@@ -182,8 +181,7 @@ pub(super) fn draws(
     renderer: RendererId,
     slot: usize,
     batch: &DotsBatch,
-) -> Result<Vec<CameraDraw>, OffscreenError> {
-    let mut draws = Vec::new();
+) -> Result<(), OffscreenError> {
     let mut from = 0;
     while from < batch.visible.len() {
         let dots = DotsDraw { batch, from };
@@ -191,16 +189,17 @@ pub(super) fn draws(
             dots: Some(dots),
             ..*look
         };
-        let Some(mut draw) = planned_draw(svc, frame, &look, (material, renderer, slot))? else {
+        let Some(index) = planned_draw(svc, frame, &look, (material, renderer, slot))? else {
             break;
         };
-        let taken = dots.indexes(block_capacity(&draw.plan.entry)?).len();
+        let draw = &svc.draws.camera[index.0];
+        let entry = &svc.draws.plan(draw.plan).entry;
+        let taken = dots.indexes(block_capacity(entry)?).len();
         let count = u32::try_from(taken).map_err(|_| {
             OffscreenError::Unknown("fewer than 2^32 instances in one draw".to_owned())
         })?;
-        draw.geometry.instances = 0..count;
-        draws.push(draw);
+        svc.draws.camera[index.0].instances = 0..count;
         from += taken;
     }
-    Ok(draws)
+    Ok(())
 }

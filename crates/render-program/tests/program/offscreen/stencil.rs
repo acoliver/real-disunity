@@ -136,7 +136,7 @@ fn frame(items: &[(Item, u32)], cameras: &[Camera], depth_bits: u8) -> Offscreen
             RendererId(id),
             Renderer {
                 mesh: QUAD,
-                materials: vec![MaterialId(id)],
+                materials: vec![MaterialId(id)].into(),
                 layer: *layer_index,
                 block: PropertyLayer::default(),
                 slot_blocks: std::collections::BTreeMap::new(),

@@ -228,7 +228,7 @@ impl<'a> UiSchedule<'a> {
         if self.drained.is_empty() {
             return;
         }
-        let live = Arc::new(mapper.global_state());
+        let live = mapper.global_state();
         for (at, runs) in std::mem::take(&mut self.drained) {
             mapper
                 .frame

@@ -13,6 +13,8 @@ mod png_chunks;
 mod stock_and_tangents;
 mod stock_losses;
 mod stock_material_contracts;
+mod tangent_grouping;
+mod tangent_handedness;
 mod tangent_weighting;
 
 fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
@@ -250,7 +252,7 @@ fn generates_tangents_for_the_normal_texture_uv_set() {
     assert!(
         vertices
             .iter()
-            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, -1_000_000]))
+            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, 1_000_000]))
     );
 }
 

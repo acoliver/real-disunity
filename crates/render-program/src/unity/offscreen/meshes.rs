@@ -19,6 +19,7 @@ pub(super) struct ChannelInfo {
     pub(super) range: Range<u64>,
 }
 
+#[derive(Clone)]
 pub(super) struct IndexInfo {
     pub(super) range: Range<u64>,
     pub(super) format: wgpu::IndexFormat,

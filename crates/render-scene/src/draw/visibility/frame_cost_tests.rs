@@ -57,7 +57,7 @@ fn frame(
         &std::cell::RefCell::default(),
         |placements| {
             for (matrix, selection) in &mut selections {
-                placements.select_each(&mut [(*matrix, selection)], 1);
+                placements.select_each(&mut [(*matrix, selection)], super::test_hooks::tasks(), 1);
             }
         },
     );

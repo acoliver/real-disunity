@@ -4,6 +4,7 @@
 //! and the globals in force at its place in the frame, and keeps what the attachments hold. A clear
 //! sets the parts of the attachments it names. Each is one raster pass.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use worldrunner_render_post::AttachmentLoad;
@@ -19,10 +20,11 @@ use super::depth_range;
 use super::dots;
 use super::error::OffscreenError;
 use super::frame::{Attachment, Attachments, Clear, DrawList, Instances, OffscreenFrame};
+use super::frame_draws::{CameraDrawIndex, FrameDraws};
 use super::plan::Services;
 use super::raster::{self, PassRaster};
 use super::steps::{
-    CameraDraw, Globals, Look, Step, planned_draw, push_use, raster_id, require_render_texture,
+    Globals, Look, Step, planned_draw, push_use, raster_id, require_render_texture,
 };
 use super::textures::TextureTable;
 
@@ -191,25 +193,23 @@ pub(super) fn written(
     svc: &mut Services<'_>,
     target: &Attachments,
 ) -> Result<Written, OffscreenError> {
-    let descriptions = match svc.planning.attachment_views() {
-        Some(views) => {
-            if let Some(metrics) = svc.metrics {
-                metrics
-                    .descriptions_reused
-                    .set(metrics.descriptions_reused.get() + 1);
-            }
-            views.clone()
+    let descriptions = if let Some(views) = svc.planning().attachment_views().clone() {
+        if let Some(metrics) = svc.metrics {
+            metrics
+                .descriptions_reused
+                .set(metrics.descriptions_reused.get() + 1);
         }
-        empty => {
-            let views = AttachmentViews::describe(svc.textures, target)?;
-            svc.runtime.counters.attachments_described(1);
-            if let Some(metrics) = svc.metrics {
-                metrics
-                    .descriptions_rebuilt
-                    .set(metrics.descriptions_rebuilt.get() + 1);
-            }
-            empty.insert(Arc::new(views)).clone()
+        views
+    } else {
+        let views = Arc::new(AttachmentViews::describe(svc.textures, target)?);
+        svc.runtime.counters.attachments_described(1);
+        if let Some(metrics) = svc.metrics {
+            metrics
+                .descriptions_rebuilt
+                .set(metrics.descriptions_rebuilt.get() + 1);
         }
+        *svc.planning().attachment_views() = Some(views.clone());
+        views
     };
     let allocations = descriptions
         .0
@@ -233,10 +233,11 @@ pub(super) fn written(
 /// `draw`, or the refusal naming the texture when it samples levels of a texture that its pass
 /// writes. The contract refuses such a pass whole, so the draw is left out where it is planned.
 pub(super) fn refuse_feedback(
-    draw: CameraDraw,
+    draws: &FrameDraws,
+    draw: CameraDrawIndex,
     written: &Written,
-) -> Result<CameraDraw, OffscreenError> {
-    for usage in &draw.plan.texture_uses {
+) -> Result<CameraDrawIndex, OffscreenError> {
+    for usage in draws.sampled_uses(draws.camera[draw.0].plan) {
         let view = &usage.view;
         let looped = written
             .iter()
@@ -264,11 +265,11 @@ pub(super) fn attachments_pass(
     id: RasterId,
     written: &Written,
     loads: &Loads,
-    draws: &[CameraDraw],
+    draws: Range<usize>,
 ) -> Result<RasterPass, OffscreenError> {
     let mut uses = Vec::new();
-    for draw in draws {
-        for usage in &draw.plan.texture_uses {
+    for draw in &svc.draws.camera[draws] {
+        for usage in svc.draws.sampled_uses(draw.plan) {
             push_use(&mut uses, usage.clone());
         }
     }
@@ -353,12 +354,12 @@ pub(super) fn clear_step(
         raster_id("offscreen clear", index),
         &cells,
         &loads,
-        &[],
+        0..0,
     )?;
     Ok(Some(Step::Camera {
         id: pass.id,
         pass,
-        draws: Vec::new(),
+        draws: 0..0,
     }))
 }
 
@@ -390,8 +391,8 @@ fn list_draws(
     list: &DrawList,
     (signature, raster): (TargetSignature, PassRaster),
     cells: &Written,
-) -> Result<Vec<CameraDraw>, OffscreenError> {
-    let mut draws = Vec::new();
+) -> Result<Range<usize>, OffscreenError> {
+    let start = svc.draws.reserve(list.draws.len());
     for item in &list.draws {
         let renderer = frame
             .renderers
@@ -414,7 +415,8 @@ fn list_draws(
             written: cells,
             dots: None,
         };
-        let mut planned = item_draws(
+        let before = svc.draws.camera.len();
+        item_draws(
             svc,
             frame,
             &look,
@@ -423,12 +425,11 @@ fn list_draws(
             item.slot,
             &item.instances,
         )?;
-        for draw in &mut planned {
+        for draw in &mut svc.draws.camera[before..] {
             draw.raster = raster;
         }
-        draws.extend(planned);
     }
-    Ok(draws)
+    Ok(start..svc.draws.camera.len())
 }
 
 /// The draws one list item plans to: one for a count of instances, and none for a count of 0.
@@ -440,18 +441,14 @@ fn item_draws(
     renderer: RendererId,
     slot: usize,
     instances: &Instances,
-) -> Result<Vec<CameraDraw>, OffscreenError> {
+) -> Result<(), OffscreenError> {
     match instances {
-        Instances::Count(0) => Ok(Vec::new()),
+        Instances::Count(0) => Ok(()),
         Instances::Count(count) => {
-            let planned = planned_draw(svc, frame, look, (material, renderer, slot))?;
-            Ok(planned
-                .into_iter()
-                .map(|mut draw| {
-                    draw.geometry.instances = 0..*count;
-                    draw
-                })
-                .collect())
+            if let Some(index) = planned_draw(svc, frame, look, (material, renderer, slot))? {
+                svc.draws.camera[index.0].instances = 0..*count;
+            }
+            Ok(())
         }
         Instances::Dots(batch) => dots::draws(svc, frame, look, material, renderer, slot, batch),
     }
@@ -478,7 +475,7 @@ pub(super) fn list_step(
     );
     let draws = match raster::resolve(&list.raster, size) {
         Some(raster) => list_draws(svc, frame, globals, list, (signature, raster), &cells)?,
-        None => Vec::new(),
+        None => 0..0,
     };
     svc.counts.current = super::CameraCauses::default();
     if let Some(texture) = primary(&target) {
@@ -500,7 +497,7 @@ pub(super) fn list_step(
         raster_id("offscreen list", index),
         &cells,
         &loads,
-        &draws,
+        draws.clone(),
     )?;
     Ok(Step::Camera {
         id: pass.id,

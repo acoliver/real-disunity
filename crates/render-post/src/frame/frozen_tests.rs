@@ -109,7 +109,7 @@ fn frozen_contour_after_all_opaque_entries_is_admitted() {
 }
 
 #[test]
-fn frozen_alpha_roles_reject_swapped_pairs() {
+fn frozen_alpha_roles_allow_either_order_for_paired_roles() {
     for (first, second) in [
         (PassSlot::BeforeAlphaDepth, PassSlot::TransparentAlpha),
         (PassSlot::ReflectionResolve, PassSlot::TransparentAlpha),
@@ -182,7 +182,7 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
 }
 
 #[test]
-fn frozen_stock_alpha_requires_complete_opaque_and_water_before_snapshot() {
+fn frozen_stock_alpha_allows_opaque_and_water_after_snapshot() {
     assert_eq!(alpha_order(&alpha_plan()), Ok(()));
     for writer in [2, 3, 4] {
         for destination in [5, 7] {
@@ -302,7 +302,7 @@ fn frozen_stock_alpha_allows_caller_reading_radiance() {
 }
 
 #[test]
-fn frozen_stock_alpha_snapshot_follows_caller_depth_writes() {
+fn frozen_stock_alpha_allows_caller_depth_writes_on_either_side_of_snapshot() {
     let mut passes = alpha_plan();
     let depth = passes[2].depth.clone().unwrap();
     let mut writer = PassDeclaration::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots));
@@ -315,7 +315,7 @@ fn frozen_stock_alpha_snapshot_follows_caller_depth_writes() {
 }
 
 #[test]
-fn frozen_stock_alpha_checks_late_reflection_mip_accesses() {
+fn frozen_stock_alpha_allows_late_reflection_mips_except_same_target_composition() {
     let mut passes = alpha_plan();
     let trace = reflection_trace(passes[6].color.as_ref().unwrap());
     let mut diagnostic = PassDeclaration::nth(PassSlot::ReflectionMip(1), 1);
@@ -349,7 +349,7 @@ fn frozen_stock_alpha_checks_late_reflection_mip_accesses() {
 }
 
 #[test]
-fn frozen_stock_alpha_requires_reflection_producers_used_by_resolve() {
+fn frozen_stock_alpha_leaves_resolve_producer_validation_to_frame_checks() {
     let mut passes = alpha_plan();
     let trace = reflection_trace(passes[6].color.as_ref().unwrap());
     passes.push(trace);

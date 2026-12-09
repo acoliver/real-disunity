@@ -391,7 +391,7 @@ fn native_copy_view(
 }
 
 #[test]
-fn frozen_resolve_rejects_retained_input_from_later_declared_writer() {
+fn frozen_resolve_allows_retained_input_with_later_declared_writer() {
     let fixture = RetainedResolve::new();
     let mut mip = declaration(PassSlot::ReflectionMip(1), fixture.radiance);
     mip.color.as_mut().unwrap().load = AttachmentLoad::Load;
@@ -417,7 +417,7 @@ fn frozen_resolve_rejects_retained_input_from_later_declared_writer() {
 }
 
 #[test]
-fn frozen_resolve_rejects_retained_input_from_later_native_writer() {
+fn frozen_resolve_allows_retained_input_with_later_native_writer() {
     let fixture = RetainedResolve::new();
     let mut registry = ResourceRegistry::default();
     let operation =

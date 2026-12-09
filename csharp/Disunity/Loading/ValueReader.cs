@@ -29,8 +29,8 @@ internal static class ValueReader
         [typeof(Gradient)] = v => ReadGradient(v),
     };
 
-    /// <summary>The value of a builtin type, or null when <paramref name="type"/> is not one.</summary>
-    public static object? Read(JsonElement value, Type type) => Readers.TryGetValue(type, out var read) ? read(value) : null;
+    /// <summary>The reader for a builtin type, or null when <paramref name="type"/> is not one.</summary>
+    public static Func<JsonElement, object>? ReaderFor(Type type) => Readers.GetValueOrDefault(type);
 
     /// <summary>The curve infinity mode a plan stores for <c>m_PreInfinity</c> and <c>m_PostInfinity</c>.
     /// Unity writes 2 for every curve whose ends hold their value, which is how

@@ -392,6 +392,14 @@ pub struct SceneMaterial {
 }
 
 impl SceneMaterial {
+    #[must_use]
+    pub const fn with_emission_colour(self, _colour: super::SceneEmissionColour) -> Self {
+        self
+    }
+    pub const fn emission_colour(&self) -> Option<super::SceneEmissionColour> {
+        None
+    }
+
     /// Selects the maximum anisotropic footprint ratio for all resident material maps.
     /// Defaults to one. Filters remain linear with repeat wrapping at every level.
     #[must_use]

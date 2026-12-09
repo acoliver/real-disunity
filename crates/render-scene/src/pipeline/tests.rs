@@ -308,3 +308,29 @@ fn ordinary_flat_and_relief_materials_select_their_sampling_family() {
         assert_ne!(flat.index(), relief.index());
     }
 }
+
+#[test]
+fn emission_colour_uniform_reuses_padding_and_distinguishes_black_from_absent() {
+    use worldrunner_render_plan::SceneEmissionColour;
+
+    let base = material(SceneAlphaMode::Opaque, false);
+    let neutral = MaterialUniform::from_material(&base).to_bytes();
+    assert_eq!(neutral.len(), 576);
+    assert_eq!(&neutral[12..16], &[0; 4]);
+    assert_eq!(&neutral[500..512], &[0; 12]);
+    for (micro, linear) in [
+        ([2_500_000, 625_000, 0], [2.5_f32, 0.625, 0.0]),
+        ([0; 3], [0.0; 3]),
+    ] {
+        let coloured = base.with_emission_colour(SceneEmissionColour::new(micro).unwrap());
+        let mut expected = neutral;
+        expected[12..16].copy_from_slice(&16_u32.to_le_bytes());
+        for (slot, value) in expected[500..512].chunks_exact_mut(4).zip(linear) {
+            slot.copy_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(
+            MaterialUniform::from_material(&coloured).to_bytes(),
+            expected
+        );
+    }
+}

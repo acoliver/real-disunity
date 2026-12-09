@@ -127,6 +127,7 @@ pub use foliage_wind::{
 pub use impostor::{
     SceneAtlasSampling, SceneFadeBand, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
 };
+pub use material_features::SceneEmissionColour;
 mod translucency;
 pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;

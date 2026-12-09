@@ -673,3 +673,6 @@ mod environment_intensity;
 
 #[path = "fog_policy_tests.rs"]
 mod fog_policy_tests;
+
+#[path = "emission_colour.rs"]
+mod emission_colour;

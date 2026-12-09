@@ -35,6 +35,17 @@ impl SceneTint {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneEmissionColour([u32; 3]);
+impl SceneEmissionColour {
+    pub fn new(channels: [u32; 3]) -> Result<Self, SceneValidationError> {
+        Ok(Self(channels))
+    }
+    pub const fn channels(self) -> [u32; 3] {
+        self.0
+    }
+}
+
 /// Baked occlusion multiplier and optional vertex-occlusion participation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneAmbientOcclusion {

@@ -253,3 +253,72 @@ fn active_emissive_texture_is_always_reported_as_a_stock_loss() {
         );
     }
 }
+
+#[test]
+fn emission_colour_gltf_constant_is_strict_and_lossless() {
+    for (factor, channels) in [
+        ([0.5, 0.5, 0.5], [500_000; 3]),
+        ([0.8, 0.25, 0.0], [800_000, 250_000, 0]),
+    ] {
+        let asset = load_glb(
+            &textured(&json!({"emissiveFactor":factor})),
+            GltfOptions::default(),
+        )
+        .unwrap();
+        let (_, primitive, raw) = asset.instances().next().unwrap();
+        asset.validate_stock(primitive).unwrap();
+        let (_, strict) = asset.stock_primitive(0, 0).unwrap();
+        let (_, lossy, losses) = primitive
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert!(losses.is_empty());
+        assert_eq!(strict, lossy);
+        assert_eq!(strict.self_illumination(), None);
+        assert_eq!(strict.emission_colour().unwrap().channels(), channels);
+    }
+}
+
+#[test]
+fn emission_colour_gltf_texture_only_loses_the_rgb_map() {
+    let asset = load_glb(
+        &textured(&json!({"emissiveFactor":[0.8,0.25,0],"emissiveTexture":{"index":0}})),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    let (_, primitive, raw) = asset.instances().next().unwrap();
+    assert_eq!(
+        asset.validate_stock(primitive).unwrap_err().slot,
+        "emissiveTexture"
+    );
+    assert_eq!(
+        asset.stock_primitive(0, 0).unwrap_err().slot,
+        "emissiveTexture"
+    );
+    assert_eq!(
+        primitive
+            .clone()
+            .into_stock(raw, asset.white_texture)
+            .unwrap_err()
+            .slot,
+        "emissiveTexture"
+    );
+    let (_, material, losses) = primitive
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(
+        losses,
+        [StockLoss::TexturedEmission {
+            slot: "emissiveTexture"
+        }]
+    );
+    assert_eq!(
+        material.self_illumination(),
+        raw.emissive.map(|map| map.texture)
+    );
+    assert_eq!(
+        material.emission_colour().unwrap().channels(),
+        [800_000, 250_000, 0]
+    );
+}

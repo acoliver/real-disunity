@@ -53,8 +53,8 @@ pub(crate) fn source(source: String, lighting: SceneCelestialLighting) -> String
             "let irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb) * CELESTIAL_ENVIRONMENT;",
         ),
         (
-            "colour += albedo_sample.rgb * emission;",
-            "colour += albedo_sample.rgb * emission * CELESTIAL_EMISSION;",
+            "colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission);",
+            "colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission) * CELESTIAL_EMISSION;",
         ),
     ];
     let mut source = source;
@@ -111,7 +111,7 @@ mod tests {
         let modified = source(crate::shader::ENVIRONMENT_WGSL.to_owned(), lighting);
         assert_eq!(
             modified
-                .matches("colour += albedo_sample.rgb * emission * CELESTIAL_EMISSION;")
+                .matches("colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission) * CELESTIAL_EMISSION;")
                 .count(),
             2,
         );

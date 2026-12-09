@@ -29,7 +29,7 @@ fn scene_occlusion_sample_prepared(input: VertexOutput, footprint: AtlasFootprin
 fn scene_emission_sample_prepared(input: VertexOutput, footprint: AtlasFootprint) -> f32 {
     if (material.texture_flags & FLAG_SELF_ILLUMINATION) == 0u { return 0.0; }
     if scene_packed_atlas(input) { return 0.0; }
-    return scene_atlas_sample(self_illumination_texture, input, footprint)[material.scalar_channels[3].x + 0];
+    return scene_atlas_sample(self_illumination_texture, input, footprint)[material.self_illumination_channel];
 }
 fn scene_card_shade(original: VertexOutput, front_facing: bool, position: vec3<f32>, masked: bool, visible: bool) -> vec4<f32> {
     var input = original;
@@ -116,10 +116,9 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
             direct_sunlight_visibility(scene_card_shadow_visibility(input.world_position, back_shadow)));
     }
 
-    if (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u || scene_packed_atlas(input) {
-        // The mask is a single channel, so it carries intensity and not colour;
-        // the emitted hue can only come from the surface's own albedo.
-        colour += albedo_sample.rgb * emission;
+    let packed_emission = scene_packed_atlas(input);
+    if (material.texture_flags & (FLAG_SELF_ILLUMINATION | FLAG_EMISSION_COLOUR)) != 0u || packed_emission {
+        colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission);
     }
 
     // Emission is summed before exposure so that a glowing surface is scaled by

@@ -19,7 +19,7 @@ use crate::pipeline::MATERIAL_UNIFORM_BYTES;
 
 /// The bytes of the material block that no caster stage reads: roughness, metalness, texture
 /// flags and tint with occlusion, the terrain contact and the fold sampling that only place the
-/// forward stages' ground fold, the geometry flags and lighting record, and the surface channels.
+/// forward stages' ground fold, the geometry flags and lighting record, and the surface channels with emission colour.
 /// A masked caster also reads the cutoff at the start of the block, which is why only unmasked
 /// draws are bound as another material.
 const FORWARD_ONLY: [Range<usize>; 3] = [0..32, 60..160, 448..MATERIAL_UNIFORM_BYTES];

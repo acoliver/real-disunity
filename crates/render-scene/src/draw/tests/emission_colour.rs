@@ -81,7 +81,8 @@ fn check_hdr(billboard: bool, mapped: bool) {
     frame.sun_irradiance = glam::Vec3::ZERO;
     frame.ambient_sky = glam::Vec3::ZERO;
     frame.ambient_ground = glam::Vec3::ZERO;
-    let renderer = render_with_environment(&context, &source, 1, &environment(&context), &frame);
+    let maps = prepare_test_environment(&context, Default::default(), &[0; 6 * 8]);
+    let renderer = render_with_environment(&context, &source, 1, &maps, &frame);
     let target = renderer.targets().scene().texture();
     let [r, g, b] = [0, 1, 2].map(|lane| channel(&context, target, 0, lane));
     let depth = channel(&context, renderer.targets().depth().texture(), 0, 0);

@@ -5,7 +5,7 @@
 //! a GPU attached.
 
 use super::{
-    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_NORMAL, FLAG_ROUGH_METAL,
+    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOUR, FLAG_NORMAL, FLAG_ROUGH_METAL,
     FLAG_SELF_ILLUMINATION, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT, TERRAIN_FRAGMENT_ENTRY_POINT,
     TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT, fragment_entry_point,
 };
@@ -114,6 +114,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         FLAG_ROUGH_METAL,
         FLAG_AMBIENT_OCCLUSION,
         FLAG_SELF_ILLUMINATION,
+        FLAG_EMISSION_COLOUR,
     ];
     for flag in flags {
         assert_eq!(flag.count_ones(), 1, "flag {flag} must be a single bit");
@@ -123,7 +124,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         .fold(0u32, |accumulator, flag| accumulator | flag);
     assert_eq!(
         combined.count_ones(),
-        u32::try_from(flags.len()).expect("four flags fit in a u32"),
+        u32::try_from(flags.len()).expect("the flags fit in a u32"),
         "the flags must not overlap"
     );
 }
@@ -137,6 +138,7 @@ fn the_shader_flags_match_the_wgsl_constants() {
         ("FLAG_ROUGH_METAL", FLAG_ROUGH_METAL),
         ("FLAG_AMBIENT_OCCLUSION", FLAG_AMBIENT_OCCLUSION),
         ("FLAG_SELF_ILLUMINATION", FLAG_SELF_ILLUMINATION),
+        ("FLAG_EMISSION_COLOUR", FLAG_EMISSION_COLOUR),
     ] {
         let declaration = format!("const {name}: u32 = {value}u;");
         assert!(
@@ -341,6 +343,10 @@ fn material_prefix_and_integer_selector_tails_match_the_encoder_layout() {
         ("texture_flags", 12),
         ("fade_policy", 432),
         ("scalar_channels", 448),
+        ("self_illumination_channel", 496),
+        ("emission_red", 500),
+        ("emission_green", 504),
+        ("emission_blue", 508),
         ("packed_atlas_channels", 512),
     ] {
         let member = members

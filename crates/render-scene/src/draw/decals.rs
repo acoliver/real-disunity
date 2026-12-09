@@ -105,6 +105,7 @@ fn validate_material(material: &worldrunner_render_plan::SceneMaterial) -> Resul
     if material.features().is_some()
         || material.impostor().is_some()
         || material.self_illumination().is_some()
+        || material.emission_colour().is_some()
         || material.ambient_occlusion().is_some()
         || material.terrain_contact().is_some()
         || material.translucency_micro() != 0

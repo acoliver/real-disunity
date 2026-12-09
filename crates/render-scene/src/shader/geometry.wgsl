@@ -32,7 +32,11 @@ struct Material {
     alpha_factor_reserved: vec4<f32>,
     wind_modifiers: array<vec4<f32>,6>,
     fade_policy: vec4<u32>,
-    scalar_channels: array<vec4<i32>, 4>,
+    scalar_channels: array<vec4<i32>, 3>,
+    self_illumination_channel: i32,
+    emission_red: f32,
+    emission_green: f32,
+    emission_blue: f32,
     packed_atlas_channels: array<vec4<i32>, 4>,
 }
 
@@ -40,6 +44,7 @@ const FLAG_NORMAL: u32 = 1u;
 const FLAG_ROUGH_METAL: u32 = 2u;
 const FLAG_AMBIENT_OCCLUSION: u32 = 4u;
 const FLAG_SELF_ILLUMINATION: u32 = 8u;
+const FLAG_EMISSION_COLOUR: u32 = 16u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var albedo_texture: texture_2d<f32>;
@@ -57,6 +62,14 @@ struct ContactHeights {
     heights: array<f32>,
 }
 @group(1) @binding(7) var<storage, read> contact_heights: ContactHeights;
+
+fn scene_emission_radiance(albedo: vec3<f32>, mask: f32, packed: bool) -> vec3<f32> {
+    if (material.texture_flags & FLAG_EMISSION_COLOUR) != 0u {
+        let mapped = packed || (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u;
+        return vec3<f32>(material.emission_red, material.emission_green, material.emission_blue) * select(1.0, mask, mapped);
+    }
+    return albedo * mask;
+}
 
 struct VertexInput {
     @location(0) position: vec3<f32>,

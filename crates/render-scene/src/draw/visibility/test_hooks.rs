@@ -1,6 +1,18 @@
 //! Test-only hooks of this module's types, kept out of the production impls.
 
 use super::*;
+use worldrunner_render_gpu::tasks::RenderTasks;
+
+/// The pool the selection tests run on, as large as a frame's selection may use.
+pub(super) fn tasks() -> &'static RenderTasks {
+    &pools()[2]
+}
+
+/// Pools of one, two and many threads, built once for every test.
+pub(super) fn pools() -> &'static [RenderTasks; 3] {
+    static POOLS: std::sync::OnceLock<[RenderTasks; 3]> = std::sync::OnceLock::new();
+    POOLS.get_or_init(|| [1, 2, 12].map(RenderTasks::new))
+}
 
 impl MeshSelection {
     pub fn lod(&self, distance_squared: u128, scale_millionths: Option<u32>) -> usize {

@@ -138,7 +138,7 @@ impl<T: LaneTarget> Lane<T> {
         let (running, finished) = mpsc::channel::<()>();
         let thread = Arc::new(OnceLock::new());
         let lane_thread = Arc::clone(&thread);
-        start(move || {
+        crate::threads::start(LANE_NAME.into(), move || {
             let _running = running;
             lane_thread.get_or_init(|| std::thread::current().id());
             run(target, &jobs, &lost);
@@ -173,34 +173,8 @@ impl<T: LaneTarget> Drop for Lane<T> {
     }
 }
 
+/// The lane thread's name, which profilers show.
 const LANE_NAME: &str = "render submission lane";
-
-/// Starts the lane loop in the user-interactive quality-of-service class. A `std::thread` starts
-/// in the default class while the application's main thread is user-interactive, so under CPU
-/// contention the scheduler can run other processes ahead of the lane the main thread waits on.
-/// `pthread_set_qos_class_self_np` is unsafe, which this crate forbids; a serial dispatch queue
-/// with a user-interactive attribute runs the loop on a thread of that class through a safe API.
-#[cfg(target_vendor = "apple")]
-fn start(lane: impl FnOnce() + Send + 'static) {
-    use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr};
-    use objc2_foundation::{NSString, NSThread};
-    let attribute = DispatchQueueAttr::with_qos_class(None, DispatchQoS::UserInteractive, 0);
-    DispatchQueue::new(LANE_NAME, Some(&attribute)).exec_async(move || {
-        let thread = NSThread::currentThread();
-        thread.setName(Some(&NSString::from_str(LANE_NAME)));
-        lane();
-        // The worker returns to libdispatch's pool.
-        thread.setName(None);
-    });
-}
-
-#[cfg(not(target_vendor = "apple"))]
-fn start(lane: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .name(LANE_NAME.into())
-        .spawn(lane)
-        .expect("spawn the render submission lane");
-}
 
 fn run<T: LaneTarget>(mut target: T, jobs: &mpsc::Receiver<Job<T>>, lost: &Mutex<Option<String>>) {
     for job in jobs {

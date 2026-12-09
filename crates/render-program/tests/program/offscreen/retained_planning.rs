@@ -4,17 +4,18 @@ use std::time::{Duration, Instant};
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::contracts::{RasterId, TypedWork};
-use worldrunner_render_program::ids::{CameraId, MaterialId, TextureId};
+use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::RuntimeStats;
 use worldrunner_render_program::unity::offscreen::BuildMetrics;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
-use worldrunner_render_program::unity::shader::PassSelector;
+use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
+use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
 
-use super::camera::{CAMERA, LEFT, TARGET, halves};
-use super::rig::{Rig, source, texture};
-use crate::common::Gpu;
+use super::camera::{CAMERA, LEFT, SHADER, TARGET, halves};
+use super::rig::{Rig, quad, source, texture};
+use crate::common::{Gpu, named};
 
 const OTHER: TextureId = TextureId(11);
 const ALBEDO: TextureId = TextureId(12);
@@ -245,6 +246,36 @@ fn editing_one_float_splits_equal_bytes_and_repacks_only_the_changed_block() {
 }
 
 #[test]
+fn equivalent_keyword_sets_reuse_retained_selections() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    frame.global_keywords = vec!["UNUSED_A".to_owned(), "UNUSED_B".to_owned()];
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame.global_keywords.reverse();
+    let actual = uploads(&mut rig, &frame);
+    assert_eq!(actual, cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+}
+
+#[test]
+fn changing_one_material_keyword_reselects_only_its_draws() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame
+        .materials
+        .get_mut(&MaterialId(1))
+        .unwrap()
+        .keywords
+        .push("UNUSED".to_owned());
+    let actual = uploads(&mut rig, &frame);
+    assert_eq!(actual, cold_uploads(&frame, 255));
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+}
+
+#[test]
 fn resizing_a_target_reselects_only_its_record() {
     let mut rig = noop();
     let mut frame = two_passes(&mut rig);
@@ -392,4 +423,151 @@ fn handoff_pixels(
             .map(|image| image.bytes(&rig.gpu.device))
             .collect(),
     )
+}
+
+#[test]
+fn repeated_records_prepare_each_material_only_once_per_build() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    let pair = frame.records.clone();
+    let repeats = 16;
+    for _ in 1..repeats {
+        frame.records.extend(pair.iter().cloned());
+    }
+
+    for _ in 0..2 {
+        let metrics = BuildMetrics::default();
+        let operations = rig
+            .state
+            .build_measured(&mut rig.runtime, &rig.arena, &frame, Some(&metrics))
+            .unwrap();
+        assert_eq!(operations.planned_draws(), repeats * frame.materials.len());
+        assert_eq!(metrics.material_preparations.get(), frame.materials.len());
+    }
+}
+
+#[path = "retained_cold_cases.rs"]
+mod cold_equivalence_cases;
+
+fn frame_globals(frame: &mut OffscreenFrame) {
+    frame
+        .globals
+        .values
+        .set("_Time", PropertyValue::Vector([2.0; 4]));
+    frame.cameras.get_mut(&CAMERA).unwrap().values.values.set(
+        "_WorldSpaceCameraPos",
+        PropertyValue::Vector([2.0, 3.0, 4.0, 1.0]),
+    );
+}
+
+#[test]
+fn unread_time_and_camera_changes_keep_selections_and_packed_blocks() {
+    let mut rig = Rig::new();
+    let mut frame = two_passes(&mut rig);
+    let first = rgba(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame_globals(&mut frame);
+    let warm = rgba(&mut rig, &frame);
+    let mut cold = Rig::new();
+    two_passes(&mut cold);
+    assert_eq!(warm, rgba(&mut cold, &frame));
+    assert_eq!(warm, first);
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+}
+
+#[test]
+fn changing_a_write_only_targets_sampler_generation_keeps_its_draws() {
+    let mut rig = noop();
+    let mut frame = two_passes(&mut rig);
+    let first = uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    frame.render_textures[0].generation += 1;
+    assert_eq!(uploads(&mut rig, &frame), first);
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+}
+
+const SEPARATE_MESH: MeshId = MeshId(12);
+
+fn with_state_read(rig: &mut Rig) -> OffscreenFrame {
+    let mut frame = two_passes(rig);
+    let mut shader = camera_passes();
+    shader.shader.parsed.sub_shaders[0].passes[0].state.blend[0].color_mask =
+        named(15.0, "_FrameColorMask");
+    rig.state.add_shader(
+        SHADER,
+        ProgramShader::new(shader.shader, shader.chunks).unwrap(),
+    );
+    frame.renderers.get_mut(&RendererId(2)).unwrap().mesh = SEPARATE_MESH;
+    set_separate_mesh(rig, 0.5);
+    set_color_mask(&mut frame, 15.0);
+    frame
+}
+
+fn set_color_mask(frame: &mut OffscreenFrame, mask: f32) {
+    frame
+        .globals
+        .values
+        .set("_FrameColorMask", PropertyValue::Float(mask));
+}
+
+fn set_separate_mesh(rig: &mut Rig, depth: f32) {
+    rig.state
+        .set_mesh(&mut rig.runtime, SEPARATE_MESH, &quad(depth))
+        .unwrap();
+}
+
+#[test]
+fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
+    let mut rig = Rig::new();
+    let mut frame = with_state_read(&mut rig);
+    let first = rgba(&mut rig, &frame);
+    let before_state = rig.runtime.stats();
+    set_color_mask(&mut frame, 0.0);
+    let changed_state = rgba(&mut rig, &frame);
+    assert_ne!(changed_state[0], first[0]);
+    assert_eq!(changed_state[1], first[1]);
+    assert_eq!(work(before_state, rig.runtime.stats()), [0, 4, 1, 1]);
+
+    let before_mesh = rig.runtime.stats();
+    set_separate_mesh(&mut rig, 0.25);
+    let changed_mesh = rgba(&mut rig, &frame);
+    assert_eq!(work(before_mesh, rig.runtime.stats()), [0, 4, 1, 1]);
+    let mut cold = Rig::new();
+    with_state_read(&mut cold);
+    set_separate_mesh(&mut cold, 0.25);
+    assert_eq!(changed_mesh, rgba(&mut cold, &frame));
+}
+
+#[test]
+fn unchanged_selections_skip_per_read_validation() {
+    let mut rig = noop();
+    let frame = with_state_read(&mut rig);
+    uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    let warm = measured_build(&mut rig, &frame.clone());
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
+    assert_eq!(warm.selection_read_comparisons.get(), 0);
+}
+
+#[test]
+fn adding_and_removing_a_material_state_override_reselects_only_its_reader() {
+    let mut rig = Rig::new();
+    let frame = with_state_read(&mut rig);
+    let original = rgba(&mut rig, &frame);
+    let mut edited = frame.clone();
+    edited
+        .materials
+        .get_mut(&MaterialId(1))
+        .unwrap()
+        .properties
+        .values
+        .set("_FrameColorMask", PropertyValue::Float(0.0));
+    let before = rig.runtime.stats();
+    let changed = rgba(&mut rig, &edited);
+    assert_ne!(changed[0], original[0]);
+    assert_eq!(changed[1], original[1]);
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
+    let before = rig.runtime.stats();
+    assert_eq!(rgba(&mut rig, &frame), original);
+    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 1, 1]);
 }

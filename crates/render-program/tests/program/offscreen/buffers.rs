@@ -307,10 +307,24 @@ fn a_per_draw_buffer_replaces_the_materials() {
         vec![with_buffer(material)],
         vec![item(1, 3)],
     );
+    let first = render(&mut rig, &frame);
+    assert_cells(&first, [Some(FIRST), Some(SECOND), Some(THIRD)]);
+    let before = rig.runtime.stats();
     let renderer = frame.renderers.get_mut(&RendererId(1)).unwrap();
     renderer.per_draw.buffers.insert(PROPERTIES.to_owned(), own);
     let image = render(&mut rig, &frame);
     assert_cells(&image, OTHER.map(Some));
+    assert_eq!(
+        rig.runtime.stats().plans_selected - before.plans_selected,
+        1
+    );
+    let metrics = worldrunner_render_program::unity::offscreen::BuildMetrics::default();
+    let before = rig.runtime.stats();
+    rig.state
+        .build_measured(&mut rig.runtime, &rig.arena, &frame, Some(&metrics))
+        .unwrap();
+    assert_eq!(rig.runtime.stats().plans_reused - before.plans_reused, 1);
+    assert_eq!(metrics.selection_read_comparisons.get(), 0);
 }
 
 #[test]

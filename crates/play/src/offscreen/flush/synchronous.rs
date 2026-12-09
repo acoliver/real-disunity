@@ -8,8 +8,8 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{
     AdaptInputs, Assets, BufferWrite, DispatchTrace, FlushError, FlushOutcome, FrameWork, Gpu,
-    GpuBuffers, OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe,
-    Report, Settling, Wanted, build, ids, parts, writes_screen,
+    OffscreenError, OffscreenHost, OffscreenOperations, PixelAnswer, Prepared, Probe, Report,
+    Settling, Wanted, build, ids, parts, writes_screen,
 };
 use crate::offscreen::compute::ComputeDispatch;
 use crate::offscreen::frame::{Adapted, is_test_render};
@@ -70,10 +70,10 @@ impl OffscreenHost {
         self.state.bind_as_storage(storage);
         // The materials' buffers go up before the frame is adapted, and a dispatch that binds one
         // of them finds it held.
-        let mut buffers = GpuBuffers::default();
         let uploaded = {
             let _span = crate::update_timing::Profile::span("material_uploads");
-            buffers.upload_material_buffers(&mut self.runtime, snapshot)
+            self.game_buffers
+                .upload_material_buffers(&mut self.runtime, snapshot)
         };
         let mut gpu = Gpu {
             state: &mut self.state,
@@ -103,14 +103,10 @@ impl OffscreenHost {
         adapted.report.phases.adapt = started.elapsed();
         let result = match adapted.ui_error.take() {
             Some(error) => Err(OffscreenError::Refused(error).into()),
-            None => self.run(snapshot, &mut adapted, &mut buffers),
+            None => self.run(snapshot, &mut adapted),
         };
         let error = result.as_ref().err().map(ToString::to_string);
-        // The buffers can go once the GPU has finished with them, and the next flush then
-        // allocates on top of what is live, not of what this one released.
-        for handle in buffers.handles() {
-            let _ = self.runtime.release_buffer(handle);
-        }
+        self.game_buffers.release_constants(&mut self.runtime);
         self.settle();
         crate::update_timing::Profile::detail("sync_build_counts", || {
             let prior = metrics.expect("recording active at drain start");
@@ -139,11 +135,10 @@ impl OffscreenHost {
         &mut self,
         snapshot: &GraphicsSnapshot,
         adapted: &mut Adapted,
-        buffers: &mut GpuBuffers,
     ) -> Result<Produced, FlushError> {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
-        let result = self.run_parts(snapshot, adapted, buffers, &placements, &records);
+        let result = self.run_parts(snapshot, adapted, &placements, &records);
         adapted.placements = placements;
         adapted.frame.records = records;
         result
@@ -153,7 +148,6 @@ impl OffscreenHost {
         &mut self,
         snapshot: &GraphicsSnapshot,
         adapted: &mut Adapted,
-        buffers: &mut GpuBuffers,
         placements: &[crate::offscreen::frame::Placed],
         records: &[Record],
     ) -> Result<Produced, FlushError> {
@@ -178,8 +172,7 @@ impl OffscreenHost {
                 self.build_last_part(records, last, skippable, adapted)?;
             built += kept;
             let work = placements.get(index).map(|placed| placed.work);
-            let prepared =
-                work.and_then(|work| self.prepare(snapshot, work, buffers, &mut adapted.report));
+            let prepared = work.and_then(|work| self.prepare(snapshot, work, &mut adapted.report));
             let probe = prepared.as_ref().and_then(|_| {
                 let trace = adapted.report.traces.last()?;
                 Some(Probe::plan(trace, &self.state, operations.as_mut()))
@@ -211,7 +204,7 @@ impl OffscreenHost {
             );
         }
         adapted.report.built = built;
-        let writes = self.read_back(buffers, &mut adapted.report.traces)?;
+        let writes = self.read_back(snapshot, &mut adapted.report.traces)?;
         Ok(Produced { writes, pixels })
     }
 
@@ -300,7 +293,6 @@ impl OffscreenHost {
         &mut self,
         snapshot: &GraphicsSnapshot,
         work: usize,
-        buffers: &mut GpuBuffers,
         report: &mut Report,
     ) -> Option<Prepared> {
         let OffscreenWork::Dispatch {
@@ -317,7 +309,7 @@ impl OffscreenHost {
             &mut self.runtime,
             &self.state,
             snapshot,
-            buffers,
+            &mut self.game_buffers,
             ComputeDispatch {
                 shader: *shader,
                 kernel: *kernel,

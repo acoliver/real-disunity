@@ -174,9 +174,12 @@ impl OffscreenState {
         drop(targets);
         let plan = BuildSpan::start(metrics.map(|metrics| &metrics.plan));
         let planned =
-            self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref(), metrics)?;
+            self.plan_assembly(runtime, arena, frame, defaults, selected.as_ref(), metrics);
         drop(plan);
-        self.finish_assembly(runtime, arena, frame, selected, planned)
+        let finished = planned
+            .and_then(|planned| self.finish_assembly(runtime, arena, frame, selected, planned));
+        self.frame_draws.clear();
+        finished
     }
 
     fn plan_assembly<'a>(
@@ -308,7 +311,7 @@ impl OffscreenState {
             cache: &mut self.finish_cache,
             constants: constants_keys,
         };
-        let finished = finish.operations(steps, &mut operations);
+        let finished = finish.operations(steps, &self.frame_draws, &mut operations);
         self.finish_cache
             .end(storage.tracker.registry.finish_imports());
         finished?;

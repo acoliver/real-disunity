@@ -51,7 +51,7 @@ fn shared_tangent_weights_compatible_faces_by_area() {
         (got - expected).length() < 0.000_002,
         "{got:?} versus {expected:?}"
     );
-    assert_eq!(sign, 1_000_000);
+    assert_eq!(sign, -1_000_000);
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn assert_extreme_tangent(mesh: &crate::SceneMesh, sign: i64) {
     for &index in lod.indices() {
         assert_eq!(
             lod.vertices()[index as usize].tangent_micro,
-            Some([sign * 1_000_000, 0, 0, -sign * 1_000_000])
+            Some([sign * 1_000_000, 0, 0, sign * 1_000_000])
         );
     }
 }

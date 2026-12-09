@@ -250,3 +250,136 @@ fn a_pass_declares_the_span_it_reads_of_each_buffer_however_many_draws_read_it()
     assert_eq!(span(&few).start, 0);
     assert!(span(&many).end > span(&few).end);
 }
+
+fn globals_rig() -> Rig {
+    use worldrunner_render_program::unity::synthetic::shaders::{
+        TINT, no_cull, tint_parameters, variant,
+    };
+    use worldrunner_render_program::unity::synthetic::{PassSpec, shader};
+
+    let mut rig = rig();
+    let pass = |global: &str| {
+        let mut parameters = tint_parameters();
+        for (index, name) in [global, "UnityPerDraw"].into_iter().enumerate() {
+            parameters.constant_buffers[index].name = name.into();
+            parameters.bindings[index].name = name.into();
+        }
+        PassSpec {
+            tags: Vec::new(),
+            variants: vec![variant(&[], TINT, "fs_main", parameters)],
+        }
+    };
+    let shader = no_cull(shader(&[], &[pass("PGlobals1"), pass("PGlobals2")]));
+    rig.state.add_shader(
+        SHADER,
+        ProgramShader::new(shader.shader, shader.chunks).unwrap(),
+    );
+    rig
+}
+
+fn global_frame() -> OffscreenFrame {
+    use worldrunner_render_program::ids::{CameraId, TextureId};
+    use worldrunner_render_program::unity::shader::PassSelector;
+
+    let mut frame = quadrants();
+    frame.cameras.get_mut(&CAMERA).unwrap().pass = PassSelector::Index(0);
+    for material in frame.materials.values_mut() {
+        material.properties.values = worldrunner_render_program::properties::PropertySet::default();
+    }
+    let second = CameraId(2);
+    let mut camera = frame.cameras[&CAMERA].clone();
+    camera.pass = PassSelector::Index(1);
+    let target = TextureId(11);
+    frame.cameras.insert(second, camera);
+    frame.render_textures.push(texture(target.0, [8, 8]));
+    frame.records.push(Record::CameraRender {
+        camera: second,
+        target,
+    });
+    frame
+}
+
+fn tint(layer: &mut worldrunner_render_program::layers::PropertyLayer, red: f32) {
+    use worldrunner_render_program::properties::PropertyValue;
+    layer
+        .values
+        .set("_Tint", PropertyValue::Vector([red, 0.25, 0.5, 1.0]));
+}
+
+fn global_pixels(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
+    use worldrunner_render_program::ids::TextureId;
+    rig.run(frame, &[(TARGET, 0, 0), (TextureId(11), 0, 0)])
+        .unwrap()
+}
+
+#[test]
+fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
+    use worldrunner_render_program::properties::PropertyValue;
+
+    let mut rig = globals_rig();
+    let mut frame = global_frame();
+    tint(&mut frame.globals, 0.25);
+    let initial = global_pixels(&mut rig, &frame);
+    assert_eq!(
+        rig.runtime.stats().blocks_packed,
+        10,
+        "two shared globals and eight object blocks"
+    );
+
+    let before = rig.runtime.stats();
+    tint(&mut frame.globals, 0.5);
+    let changed = global_pixels(&mut rig, &frame);
+    assert_ne!(initial, changed);
+    assert_eq!(rig.runtime.stats().blocks_packed - before.blocks_packed, 2);
+    assert_eq!(changed, global_pixels(&mut globals_rig(), &frame));
+
+    let before = rig.runtime.stats();
+    assert_eq!(global_pixels(&mut rig, &frame.clone()), changed);
+    let after = rig.runtime.stats();
+    assert_eq!(after.blocks_packed - before.blocks_packed, 0);
+    assert_eq!(after.blocks_reused - before.blocks_reused, 16);
+
+    let before = rig.runtime.stats();
+    let moving = frame.renderers.get_mut(&RendererId(1)).unwrap();
+    moving
+        .per_draw
+        .values
+        .set("_Place", PropertyValue::Vector([0.25, 0.25, -0.5, -0.5]));
+    let moved = global_pixels(&mut rig, &frame);
+    assert_ne!(moved, changed);
+    assert_eq!(
+        rig.runtime.stats().blocks_packed - before.blocks_packed,
+        2,
+        "only the moving draw in each pass"
+    );
+    assert_eq!(moved, global_pixels(&mut globals_rig(), &frame));
+}
+
+#[test]
+fn camera_and_material_overrides_keep_their_own_global_block_values() {
+    use worldrunner_render_program::ids::CameraId;
+
+    let mut rig = globals_rig();
+    let mut frame = global_frame();
+    tint(&mut frame.globals, 0.25);
+    tint(
+        &mut frame.cameras.get_mut(&CameraId(2)).unwrap().values,
+        0.5,
+    );
+    tint(
+        &mut frame.materials.get_mut(&MaterialId(1)).unwrap().properties,
+        0.75,
+    );
+    let initial = global_pixels(&mut rig, &frame);
+    assert_eq!(pixel(&initial[0], 8, CORNERS[1])[0], 64);
+    assert_eq!(pixel(&initial[1], 8, CORNERS[1])[0], 128);
+    assert_eq!(pixel(&initial[0], 8, CORNERS[0])[0], 191);
+    assert_eq!(
+        pixel(&initial[1], 8, CORNERS[0])[0],
+        128,
+        "camera precedes material"
+    );
+    let before = rig.runtime.stats();
+    assert_eq!(global_pixels(&mut rig, &frame), initial);
+    assert_eq!(rig.runtime.stats().blocks_packed - before.blocks_packed, 0);
+}

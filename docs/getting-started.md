@@ -14,7 +14,15 @@ Rendering uses [wgpu](https://wgpu.rs), so you need a working GPU driver for one
 | macOS | Metal | Nothing extra to install. |
 | Windows | DX12 or Vulkan | A current GPU driver. |
 
-C# work also needs the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0). Pure Rust games do not.
+Install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) for C# work, the `play` tool, or a full workspace build. Pure Rust games that do not use the CLR host can build without it.
+
+The Rust CLR host links the static `nethost` library from a local .NET 8 or newer SDK apphost pack. Cargo looks under `DOTNET_ROOT`, then in SDK locations reported by `dotnet --list-sdks`, then in standard install directories. For a custom installation, set `DOTNET_ROOT` to the directory containing `packs`. If you cross-compile the CLR host, make sure that directory already contains the apphost pack for the target architecture and OS.
+
+With the Rust toolchain, Cargo dependencies and SDK pack already installed, the Rust workspace check can run without network access:
+
+```sh
+cargo check --workspace --all-targets --locked --offline
+```
 
 ## Build and run the demos
 

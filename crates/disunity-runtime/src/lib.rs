@@ -11,6 +11,7 @@ mod file_reads;
 mod file_reads_bridge;
 #[cfg(test)]
 mod file_reads_tests;
+mod hostfxr_path;
 #[cfg(test)]
 mod textures_tests;
 

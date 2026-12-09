@@ -592,14 +592,14 @@ fn globals_and_global_keywords_are_in_the_frame() {
     let snapshot = snapshot(&mut world);
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     assert_eq!(
-        adapted.frame.globals.values.get("_Fog"),
+        adapted.frame.globals.values.values.get("_Fog"),
         Some(&PropertyValue::Float(0.25))
     );
     assert_eq!(
-        adapted.frame.globals.textures["_Noise"].texture,
+        adapted.frame.globals.values.textures["_Noise"].texture,
         ids::render_texture(a)
     );
-    assert_eq!(adapted.frame.global_keywords, ["FOG_ON"]);
+    assert_eq!(adapted.frame.globals.keywords, ["FOG_ON"]);
 }
 
 #[test]

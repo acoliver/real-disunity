@@ -78,8 +78,8 @@ fn bench_texture(rig: &mut Rig, id: u64) -> TextureInput {
 
 fn move_view(frame: &mut OffscreenFrame, tick: u16) {
     let time = f32::from(tick);
-    frame
-        .globals
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
         .values
         .set("_Time", PropertyValue::Vector([time; 4]));
     frame.cameras.get_mut(&CAMERA).unwrap().values.values.set(

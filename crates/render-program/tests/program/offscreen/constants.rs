@@ -93,7 +93,7 @@ fn draws_that_differ_in_one_block_share_the_other() {
     // each place has its own block at the next uniform offset.
     let alignment = u64::from(rig.gpu.device.limits().min_uniform_buffer_offset_alignment);
     frame.renderers.retain(|id, _| id.0 <= 2);
-    frame.renderers.get_mut(&RendererId(2)).unwrap().materials = vec![MaterialId(1)];
+    frame.renderers.get_mut(&RendererId(2)).unwrap().materials = vec![MaterialId(1)].into();
     let bytes = build(&mut rig, &frame).constants_bytes();
     // Material (16 bytes), then the two places (16 bytes each), each starting at an alignment.
     assert_eq!(bytes, alignment.max(16) * 2 + 16);
@@ -306,6 +306,16 @@ fn tint(layer: &mut worldrunner_render_program::layers::PropertyLayer, red: f32)
         .set("_Tint", PropertyValue::Vector([red, 0.25, 0.5, 1.0]));
 }
 
+fn tint_globals(
+    frame: &mut worldrunner_render_program::unity::offscreen::frame::OffscreenFrame,
+    red: f32,
+) {
+    tint(
+        &mut std::sync::Arc::make_mut(&mut frame.globals).values,
+        red,
+    );
+}
+
 fn global_pixels(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
     use worldrunner_render_program::ids::TextureId;
     rig.run(frame, &[(TARGET, 0, 0), (TextureId(11), 0, 0)])
@@ -318,7 +328,7 @@ fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
 
     let mut rig = globals_rig();
     let mut frame = global_frame();
-    tint(&mut frame.globals, 0.25);
+    tint_globals(&mut frame, 0.25);
     let initial = global_pixels(&mut rig, &frame);
     assert_eq!(
         rig.runtime.stats().blocks_packed,
@@ -327,7 +337,7 @@ fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
     );
 
     let before = rig.runtime.stats();
-    tint(&mut frame.globals, 0.5);
+    tint_globals(&mut frame, 0.5);
     let changed = global_pixels(&mut rig, &frame);
     assert_ne!(initial, changed);
     assert_eq!(rig.runtime.stats().blocks_packed - before.blocks_packed, 2);
@@ -361,7 +371,7 @@ fn camera_and_material_overrides_keep_their_own_global_block_values() {
 
     let mut rig = globals_rig();
     let mut frame = global_frame();
-    tint(&mut frame.globals, 0.25);
+    tint_globals(&mut frame, 0.25);
     tint(
         &mut frame.cameras.get_mut(&CameraId(2)).unwrap().values,
         0.5,

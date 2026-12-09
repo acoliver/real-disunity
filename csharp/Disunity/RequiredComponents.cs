@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace UnityEngine;
 
 /// <summary>
@@ -10,13 +12,16 @@ namespace UnityEngine;
 /// </summary>
 internal static class RequiredComponents
 {
+    private sealed record RequirementRead(RequireComponent[] Attributes, string? ErrorType, string? ErrorMessage);
+    private static readonly ConcurrentDictionary<Type, Lazy<RequirementRead>> Cache = new();
+
     public static void Satisfy(GameObject owner, Type requester) => Satisfy(owner, requester, [requester]);
 
     private static void Satisfy(GameObject owner, Type requester, HashSet<Type> inProgress)
     {
         foreach (var required in Required(owner, requester))
         {
-            if (required == typeof(Transform) || ComponentQueries.On(owner, required).Any()) continue;
+            if (required == typeof(Transform) || ComponentQueries.First(owner, required) is not null) continue;
             if (!typeof(Component).IsAssignableFrom(required) || required.IsAbstract)
             {
                 Debug.LogError($"{requester} requires {required}, which cannot be added to a GameObject, so it was not added", owner);
@@ -45,11 +50,18 @@ internal static class RequiredComponents
     /// </summary>
     private static RequireComponent[] RequirementsOf(GameObject owner, Type requester, Type level)
     {
-        try { return [.. level.GetCustomAttributes(typeof(RequireComponent), inherit: false).Cast<RequireComponent>()]; }
+        var result = Cache.GetOrAdd(level, key => new Lazy<RequirementRead>(() => ReadRequirements(key))).Value;
+        if (result.ErrorType is not null)
+            Debug.LogError($"{requester} has a RequireComponent attribute on {level} ({result.ErrorType}: {result.ErrorMessage}) that cannot be read, so that level's requirements were not added", owner);
+        return result.Attributes;
+    }
+
+    private static RequirementRead ReadRequirements(Type level)
+    {
+        try { return new([.. level.GetCustomAttributes(typeof(RequireComponent), inherit: false).Cast<RequireComponent>()], null, null); }
         catch (Exception error) when (error is TypeLoadException or IOException or BadImageFormatException or ArgumentException)
         {
-            Debug.LogError($"{requester} has a RequireComponent attribute on {level} ({error.GetType().Name}: {error.Message}) that cannot be read, so that level's requirements were not added", owner);
-            return [];
+            return new([], error.GetType().Name, error.Message);
         }
     }
 }

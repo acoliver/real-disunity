@@ -2,7 +2,7 @@
 //! and the cached eye-independent inputs of each placement's level.
 
 use glam::Vec3;
-use worldrunner_render_plan::{SceneFadeReference, SceneObject, SceneTransform};
+use worldrunner_render_plan::{SceneFadeReference, SceneObject};
 
 use super::{Bounds, MeshSelection};
 use crate::geometry::{fade_band_meters, millimeters_to_meters, model_matrix};
@@ -83,14 +83,13 @@ impl BatchShape {
         object: &SceneObject,
         boxes: &mut [[Vec3; 2]],
     ) {
-        let transform = object.transform();
         let reach = instances.skin.reach(object, mesh.radius());
         for (stored, &relief) in boxes.iter_mut().zip(&self.reliefs) {
             let group = self
                 .materials
                 .iter()
                 .filter(|&&material| relief_bits(instances, material) == relief)
-                .map(|&material| view_independent(mesh, instances, transform, reach, material))
+                .map(|&material| view_independent(mesh, instances, object, reach, material))
                 .reduce(union)
                 .expect("every relief group has a material");
             *stored = [group.min, group.max];
@@ -215,15 +214,16 @@ pub(super) fn largest_relief(reliefs: &[u32]) -> f32 {
 fn view_independent(
     mesh: &MeshSelection,
     instances: &Instances,
-    transform: &SceneTransform,
+    object: &SceneObject,
     reach: f32,
     material: usize,
 ) -> Bounds {
     let impostor = instances.impostor_extents[material];
+    let transform = object.transform();
     mesh.wind_bounds(
         transform,
         instances.wind_extents[material],
-        instances.curved_wind[material],
+        instances.curved_wind[material].map(|bend| bend.with_shape(object.foliage_wind_shape())),
         [impostor[0], impostor[2]],
         reach,
     )

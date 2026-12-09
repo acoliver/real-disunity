@@ -11,7 +11,11 @@ if (ManagedTestCatalog.TryRunArguments(args, early: true))
 if (args is [var perfLibrary, "rect-dimension-queue" or "rect-matrix"])
 {
     DisunityHost.ConfigureNativeLibrary(perfLibrary);
-    if (args[1] == "rect-dimension-queue") RectDimensionQueueTests.Run();
+    if (args[1] == "rect-dimension-queue")
+    {
+        RectDimensionQueueTests.Run();
+        RectFlushWorkTests.Run();
+    }
     else RectMatrixReadTests.Run();
     return;
 }
@@ -160,6 +164,10 @@ CheckImport("disunity_canvas_read", u64, u64, AbiType("DisunityCanvas").MakePoin
 CheckImport("disunity_text_write", u64, u64, f32, bytes, u32);
 CheckImport("disunity_text_read", u64, u64, bytes, u32, u32.MakePointerType(), f32.MakePointerType());
 CheckImport("disunity_ui_rect", u64, u64, u32, u32, AbiType("DisunityRect").MakePointerType());
+CheckImport("disunity_ui_watch_rect_size", u64, u64, u32);
+var rectSizeChange = AbiType("DisunityRectSizeChange");
+CheckImport("disunity_ui_take_rect_size_changes", u64, u32, u32, rectSizeChange.MakePointerType(), u32, u32.MakePointerType());
+CheckLayout(rectSizeChange, 16, ("owner", u64, 0), ("width", f32, 8), ("height", f32, 12));
 CheckImport("disunity_script_enabled", u64, u64, u32.MakePointerType());
 CheckImport("disunity_script_set_enabled", u64, u64, u32, advance.MakePointerType());
 CheckImport("disunity_coroutine_ready", u64, u64);

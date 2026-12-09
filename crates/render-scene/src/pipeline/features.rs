@@ -44,7 +44,7 @@ fn write_float(bytes: &mut [u8], offset: usize, value: f32) {
     clippy::cast_precision_loss,
     reason = "validated unit direction is quantized to millionths"
 )]
-fn direction(wind: SceneWind) -> glam::Vec3 {
+pub(crate) fn direction(wind: SceneWind) -> glam::Vec3 {
     glam::Vec3::from_array(
         wind.direction()
             .components_micro()
@@ -161,15 +161,6 @@ fn encode_foliage(bytes: &mut [u8], wind: SceneWind) {
             band.spatial_phase_micro() as f32 / 1_000_000.0,
         );
     }
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "mesh-local millimetres become scene metres"
-)]
-pub(crate) fn foliage_origin(wind: SceneWind) -> Option<glam::Vec3> {
-    wind.foliage()
-        .map(|value| glam::Vec3::from_array(value.origin_millimeters().map(|v| v as f32 / 1000.0)))
 }
 
 #[expect(

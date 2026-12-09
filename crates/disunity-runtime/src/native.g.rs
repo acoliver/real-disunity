@@ -478,6 +478,13 @@ pub struct DisunityCanvas {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityRectSizeChange {
+    pub owner: u64,
+    pub width: f32,
+    pub height: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DisunityTransform {
     pub x: f32,
     pub y: f32,
@@ -638,13 +645,6 @@ pub struct DisunityMeshChannelsInfo {
     pub float_count: u32,
     pub index_count: u32,
     pub range_count: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshChannel {
-    pub number: u32,
-    pub dimension: u32,
-    pub offset: u32,
 }
 /// The revision of an ABI surface: the 32-bit FNV-1a hash of its text. Native and managed
 /// consumers hash the same `abi/surface.g.txt`, so none of them stores the number.

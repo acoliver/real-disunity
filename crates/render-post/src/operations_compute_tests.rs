@@ -160,7 +160,7 @@ fn dynamic_offsets_and_interleaved_uniform_updates_reach_correct_dispatch() {
             destination: f.registry.buffer_view(f.staging_key, 0..8, 1).unwrap(),
         },
     ));
-    let compiled = f.registry.compile_operations(&device, &operations).unwrap();
+    let compiled = f.registry.compile_operations(&device, operations).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&f.registry, &mut encoder, None, |_, _| {})
@@ -177,7 +177,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, std::slice::from_ref(&operation))
+                .compile_operations(&device, vec![operation.clone()])
                 .err()
                 .unwrap()
         ),
@@ -192,7 +192,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write.clone(), missing])
+                .compile_operations(&device, vec![write.clone(), missing])
                 .err()
                 .unwrap()
         ),
@@ -203,7 +203,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write.clone(), hazard])
+                .compile_operations(&device, vec![write.clone(), hazard])
                 .err()
                 .unwrap()
         ),
@@ -216,7 +216,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write, dispatch])
+                .compile_operations(&device, vec![write, dispatch])
                 .err()
                 .unwrap()
         ),
@@ -239,14 +239,14 @@ fn disjoint_buffer_ranges_are_allowed_but_overlaps_fail() {
     ));
     assert!(
         f.registry
-            .compile_operations(&device, &[write.clone(), dispatch.clone()])
+            .compile_operations(&device, vec![write.clone(), dispatch.clone()])
             .is_ok()
     );
     dispatch.buffers.last_mut().unwrap().view = f.registry.buffer_view(f.output, 4..12, 0).unwrap();
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write, dispatch])
+                .compile_operations(&device, vec![write, dispatch])
                 .err()
                 .unwrap()
         ),

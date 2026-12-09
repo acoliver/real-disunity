@@ -154,6 +154,7 @@ const CAMERA_CHANGE: u16 = 1 << 7;
 const CANVAS_CHANGE: u16 = 1 << 8;
 const CANVAS_RENDERER_CHANGE: u16 = 1 << 9;
 const CAMERA_LAYOUT: u16 = 1 << 10;
+const RECT_SIZE: u16 = 1 << 11;
 
 pub(crate) fn component_changes(
     before: Option<&ComponentDesc>,
@@ -162,6 +163,10 @@ pub(crate) fn component_changes(
     use ComponentDesc as C;
     let enabled_changed = before.and_then(enabled) != after.and_then(enabled);
     let mut changes = 0;
+    #[cfg(feature = "ui")]
+    if size_inputs_changed(before, after) {
+        changes |= RECT_SIZE;
+    }
     if let Some(desc) = before.or(after) {
         match desc {
             C::Transform(_) if before != after => changes |= 1 << TRANSFORM,
@@ -191,6 +196,27 @@ pub(crate) fn component_changes(
         changes |= 1 << 5;
     }
     changes
+}
+
+// Pose and render settings do not enter the size calculation. Canvas presence matters even
+// for a world-space canvas: it determines whether a screen canvas below it is a root.
+#[cfg(feature = "ui")]
+fn size_inputs_changed(before: Option<&ComponentDesc>, after: Option<&ComponentDesc>) -> bool {
+    use ComponentDesc as C;
+    match (before, after) {
+        (Some(C::RectTransform(a)), Some(C::RectTransform(b))) => {
+            a.size_delta != b.size_delta
+                || a.anchor_max - a.anchor_min != b.anchor_max - b.anchor_min
+        }
+        (Some(C::Canvas(a)), Some(C::Canvas(b))) => {
+            use crate::ui::CanvasMode::WorldSpace;
+            (a.mode == WorldSpace) != (b.mode == WorldSpace) || a.scale != b.scale
+        }
+        _ => [before, after]
+            .into_iter()
+            .flatten()
+            .any(|desc| matches!(desc, C::RectTransform(_) | C::Canvas(_))),
+    }
 }
 
 fn render_component(desc: &ComponentDesc) -> bool {
@@ -232,7 +258,7 @@ pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
     let read_changes = match desc {
         ComponentDesc::Camera(_) => CAMERA_CHANGE | CAMERA_LAYOUT,
         #[cfg(feature = "ui")]
-        ComponentDesc::Canvas(_) => CANVAS_CHANGE,
+        ComponentDesc::Canvas(_) => CANVAS_CHANGE | RECT_SIZE,
         #[cfg(feature = "ui")]
         ComponentDesc::CanvasRenderer(_) => CANVAS_RENDERER_CHANGE,
         _ => 0,
@@ -287,11 +313,25 @@ impl World {
     ) {
         for (mask, kind) in [
             (1 << ENABLED, ReadKind::Enabled),
-            (RAW_RECT, ReadKind::Rect),
+            (
+                RAW_RECT,
+                if changes & RECT_SIZE == 0 {
+                    ReadKind::Rect
+                } else {
+                    ReadKind::RectSize
+                },
+            ),
             (1 << TRANSFORM, ReadKind::Transform),
             (CAMERA_CHANGE, ReadKind::Camera),
             (CAMERA_LAYOUT, ReadKind::CameraLayout),
-            (CANVAS_CHANGE, ReadKind::Canvas),
+            (
+                CANVAS_CHANGE,
+                if changes & RECT_SIZE == 0 {
+                    ReadKind::Canvas
+                } else {
+                    ReadKind::CanvasSize
+                },
+            ),
             (CANVAS_RENDERER_CHANGE, ReadKind::CanvasRenderer),
         ] {
             if changes & mask != 0 {

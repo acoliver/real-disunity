@@ -8,7 +8,7 @@ use std::sync::Arc;
 use worldrunner_render_post::contracts::TypedOperation;
 
 #[cfg(feature = "unity")]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct OperationStorage(Arc<Mutex<Vec<TypedOperation>>>);
 
 #[cfg(feature = "unity")]
@@ -17,6 +17,14 @@ impl OperationStorage {
         OperationList {
             operations: std::mem::take(&mut *self.0.lock().expect("operation storage")),
             storage: Arc::downgrade(&self.0),
+        }
+    }
+
+    pub(crate) fn recycle(&self, mut operations: Vec<TypedOperation>) {
+        operations.clear();
+        let mut spare = self.0.lock().expect("operation storage");
+        if spare.capacity() < operations.capacity() {
+            std::mem::swap(&mut *spare, &mut operations);
         }
     }
 }
@@ -39,6 +47,13 @@ impl Deref for OperationList {
 impl DerefMut for OperationList {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.operations
+    }
+}
+
+#[cfg(feature = "unity")]
+impl OperationList {
+    pub(crate) fn storage(&self) -> Option<OperationStorage> {
+        self.storage.upgrade().map(OperationStorage)
     }
 }
 

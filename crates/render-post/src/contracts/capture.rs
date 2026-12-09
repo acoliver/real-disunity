@@ -29,16 +29,18 @@ impl ResourceRegistry {
     pub fn compile_capture(
         &self,
         device: &wgpu::Device,
-        prefix: &[TypedOperation],
-        suffix: &[TypedOperation],
+        mut prefix: Vec<TypedOperation>,
+        mut suffix: Vec<TypedOperation>,
         suffix_owned: &[AllocationKey],
     ) -> Result<CompiledCapture, ContractError> {
-        let operations: Vec<_> = prefix.iter().chain(suffix).cloned().collect();
-        let mut compiled = self.compile_operations(device, &operations)?;
+        let boundary = prefix.len();
+        prefix.append(&mut suffix);
+        let mut compiled = self.compile_operations(device, prefix)?;
         let suffix = CompiledOperations {
-            operations: compiled.operations.split_off(prefix.len()),
-            labels: compiled.labels.split_off(prefix.len()),
-            accesses: compiled.accesses.split_off(prefix.len()),
+            operations: compiled.operations.split_off(boundary),
+            labels: compiled.labels.split_off(boundary),
+            accesses: compiled.accesses.split_off(boundary),
+            reads: Vec::new(),
             device: device.clone(),
             staging: std::sync::OnceLock::new(),
         };
@@ -79,15 +81,17 @@ pub(super) fn validate_writes(
 }
 impl CompiledOperations {
     pub(super) fn write_keys(&self) -> Vec<WriteKey> {
-        self.accesses
+        self.operations
             .iter()
-            .flat_map(|(textures, buffers)| {
-                textures
-                    .iter()
+            .zip(&self.accesses)
+            .flat_map(|(operation, accesses)| {
+                accesses
+                    .textures(operation)
                     .filter(|usage| usage.access != AccessMode::Read)
                     .map(|usage| write_key(usage.view.allocation()))
                     .chain(
-                        buffers
+                        accesses
+                            .buffers(operation)
                             .iter()
                             .filter(|usage| usage.access != AccessMode::Read)
                             .map(|usage| write_key(usage.view.allocation())),

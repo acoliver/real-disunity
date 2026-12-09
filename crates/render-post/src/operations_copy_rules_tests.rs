@@ -54,7 +54,7 @@ fn submit(
     registry: &ResourceRegistry,
     ops: &[TypedOperation],
 ) {
-    let compiled = registry.compile_operations(device, ops).unwrap();
+    let compiled = registry.compile_operations(device, ops.to_vec()).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(registry, &mut encoder, None, |_, _| {})
@@ -111,12 +111,7 @@ fn compressed_small_and_edge_mips_use_physical_extents_in_all_directions() {
             destination.extent = [3, 3];
         }
         assert!(matches!(
-            underlying(
-                registry
-                    .compile_operations(&device, &invalid)
-                    .err()
-                    .unwrap()
-            ),
+            underlying(registry.compile_operations(&device, invalid).err().unwrap()),
             ContractError::CopyAlignment(_)
         ));
         submit(&device, &queue, &registry, &ops);
@@ -348,7 +343,7 @@ fn reject_depth_copies(
         assert!(matches!(
             underlying(
                 registry
-                    .compile_operations(device, &[invalid])
+                    .compile_operations(device, vec![invalid])
                     .err()
                     .unwrap()
             ),
@@ -374,7 +369,7 @@ fn reject_depth_copies(
     assert!(matches!(
         underlying(
             registry
-                .compile_operations(device, &[forbidden])
+                .compile_operations(device, vec![forbidden])
                 .err()
                 .unwrap()
         ),

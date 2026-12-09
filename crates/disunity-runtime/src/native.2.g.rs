@@ -2,6 +2,13 @@
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshChannel {
+    pub number: u32,
+    pub dimension: u32,
+    pub offset: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityMeshRange {
     pub start: u32,
     pub count: u32,

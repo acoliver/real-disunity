@@ -411,8 +411,8 @@ fn camera_and_clock_each_invalidate_warm_draw_constants() {
         let mut fresh = Rig::new();
         let mut reference = fixture(&mut fresh);
         for current in [&mut reference, &mut frame] {
-            current
-                .globals
+            Arc::make_mut(&mut current.globals)
+                .values
                 .values
                 .set("_Time", PropertyValue::Vector([clock; 4]));
             current.cameras.get_mut(&CAMERA).unwrap().values.values.set(
@@ -457,6 +457,11 @@ fn sampler_work(rig: &mut Rig, frame: &OffscreenFrame, draws: usize) -> SamplerW
     }
 }
 
+fn select_material_for_draw_seven(frame: &mut OffscreenFrame, material: u64) {
+    let renderer = frame.renderers.get_mut(&RendererId(7)).unwrap();
+    Arc::make_mut(&mut renderer.materials)[0] = MaterialId(material);
+}
+
 fn fresh_sampler_reference(tick: u16, selected_material: u64) -> Vec<u8> {
     let mut fresh = Rig::new();
     let mut fresh_frame = fixture(&mut fresh);
@@ -470,11 +475,7 @@ fn fresh_sampler_reference(tick: u16, selected_material: u64) -> Vec<u8> {
         .state
         .set_texture(&mut fresh.runtime, &updated)
         .unwrap();
-    fresh_frame
-        .renderers
-        .get_mut(&RendererId(7))
-        .unwrap()
-        .materials[0] = MaterialId(selected_material);
+    select_material_for_draw_seven(&mut fresh_frame, selected_material);
     move_view(&mut fresh_frame, tick);
     fresh
         .run(&fresh_frame, &[(super::camera::TARGET, 0, 0)])
@@ -536,7 +537,7 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
 
     // A changed selection (one renderer swaps to another material) re-resolves only that draw.
     // Every material has its own source texture, so the swapped draw describes a new read.
-    frame.renderers.get_mut(&RendererId(7)).unwrap().materials[0] = MaterialId(8);
+    select_material_for_draw_seven(&mut frame, 8);
     move_view(&mut frame, 5);
     let swapped = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
     assert_eq!(swapped.merged, 1, "only the swapped draw resolves anew");
@@ -549,7 +550,7 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
 
     // The selection is set back and the frame runs for pixels: the warm replay stays sound
     // across the selection change, none of its bindings stale.
-    frame.renderers.get_mut(&RendererId(7)).unwrap().materials[0] = MaterialId(7);
+    select_material_for_draw_seven(&mut frame, 7);
     move_view(&mut frame, 6);
     let read = [(super::camera::TARGET, 0, 0)];
     let settled = rig.run(&frame, &read).unwrap();

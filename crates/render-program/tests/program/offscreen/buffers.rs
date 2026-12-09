@@ -199,7 +199,7 @@ pub(super) fn frame(
             RendererId(1),
             Renderer {
                 mesh: QUAD,
-                materials: Vec::new(),
+                materials: Arc::default(),
                 layer: 0,
                 block: PropertyLayer::default(),
                 slot_blocks: std::collections::BTreeMap::new(),
@@ -338,7 +338,10 @@ fn the_materials_buffer_replaces_the_globals() {
         vec![with_buffer(material)],
         vec![item(1, 3)],
     );
-    frame.globals.buffers.insert(PROPERTIES.to_owned(), global);
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
+        .buffers
+        .insert(PROPERTIES.to_owned(), global);
     let image = render(&mut rig, &frame);
     assert_cells(&image, [Some(FIRST), Some(SECOND), Some(THIRD)]);
 }
@@ -353,7 +356,10 @@ fn a_global_buffer_fills_in_for_a_material_that_names_none() {
         vec![bare()],
         vec![item(1, 3)],
     );
-    frame.globals.buffers.insert(PROPERTIES.to_owned(), global);
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
+        .buffers
+        .insert(PROPERTIES.to_owned(), global);
     let operations = rig.build(&frame).unwrap();
     assert!(operations.missing_buffer_draws().is_empty());
     let image = render(&mut rig, &frame);

@@ -308,8 +308,9 @@ fn validated(
     if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
         return Err(error());
     }
-    // Keep the +V sign for grouping. Flip even undefined signs on output so
-    // a collapsed triangle retains uniform W when it shares a valid frame.
+    // Group and validate with +V signs. After validation, flip W to the exporter
+    // convention (bitangent toward decreasing V). Flip every corner, including
+    // fallbacks, to preserve uniform W on triangles that share a frame.
     tangent[3] = -tangent[3];
     Ok(tangent)
 }

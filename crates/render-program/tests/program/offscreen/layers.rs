@@ -32,7 +32,7 @@ fn a_value_comes_from_the_highest_layer_that_names_it() {
     renderer.block = layer(&[("_Tint", [0.0, 0.0, 1.0, 1.0])]);
     frame.materials.get_mut(&MaterialId(1)).unwrap().properties =
         layer(&[("_Tint", [1.0, 0.0, 0.0, 1.0])]);
-    frame.globals = layer(&[("_Tint", [1.0, 0.0, 1.0, 1.0])]);
+    std::sync::Arc::make_mut(&mut frame.globals).values = layer(&[("_Tint", [1.0, 0.0, 1.0, 1.0])]);
     assert_eq!(
         tint(&mut rig, &frame),
         GREEN,

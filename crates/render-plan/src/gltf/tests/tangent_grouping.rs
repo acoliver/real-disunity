@@ -290,6 +290,23 @@ fn off_axis_authored_and_generated_frames_agree_under_stock_mirrors() {
     }
 }
 
+#[test]
+fn stock_mirrors_transform_distinct_authored_tangents() {
+    // The quad generates [0.6, 0.8, 0.0, -1.0]; author a different unit tangent.
+    let authored = with_tangents(&slanted_quad(), [0.8, 0.6, 0.0, -1.0]);
+    for space in [GltfSpace::Authored, GltfSpace::EngineScene] {
+        let asset = load_glb(&authored, options(space, 4)).unwrap();
+        for (scale, frame) in [
+            ([-2.0, 3.0], [-800_000, -600_000, 0, UNIT]),
+            ([2.0, -3.0], [800_000, 600_000, 0, UNIT]),
+            ([-2.0, -3.0], [-800_000, -600_000, 0, -UNIT]),
+        ] {
+            let expected = frame_in_space(frame, space, 1);
+            assert_mirror_conversion(&asset, expected, space, scale, "distinct authored", None);
+        }
+    }
+}
+
 fn assert_mirror_conversion(
     asset: &GltfAsset,
     expected: [i64; 4],

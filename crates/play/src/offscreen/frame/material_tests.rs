@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use worldrunner_render_program::ids::{MaterialId as FrameMaterialId, TextureId};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_world_simulation::World;
@@ -99,8 +100,7 @@ impl Scene {
             (&snapshot).into(),
             &available,
             &settings,
-            false,
-            None,
+            (false, None),
             &mut crate::offscreen::frame::FrameStorage::default(),
             Some(&mut self.cache),
         );
@@ -117,6 +117,7 @@ impl Scene {
         assert_eq!(retained.placements, fresh.placements);
         let actual = std::mem::take(&mut retained.report.material_rebuilds);
         fresh.report.material_rebuilds = 0;
+        fresh.report.global_work = retained.report.global_work;
         assert_eq!(retained.report, fresh.report);
         assert_eq!(actual, rebuilds);
     }
@@ -158,7 +159,6 @@ fn assert_blit_frame_eq(actual: &OffscreenFrame, fresh: &OffscreenFrame) {
     assert_eq!(actual.blit_mesh, fresh.blit_mesh);
     assert_eq!(actual.blit_values, fresh.blit_values);
     assert_eq!(actual.globals, fresh.globals);
-    assert_eq!(actual.global_keywords, fresh.global_keywords);
     assert_eq!(actual.render_textures, fresh.render_textures);
     assert_eq!(actual.materials.len(), fresh.materials.len());
     for (id, a) in &actual.materials {
@@ -269,4 +269,13 @@ fn retained_adaptation_matches_fresh_after_each_scripted_change() {
     scene.assert_fresh(0);
     set_global_in_earlier_take(&mut scene.world, PropertyValue::Float("_Fog".into(), 0.5));
     scene.assert_fresh(0); // The frame maps world globals independently of material layers.
+}
+#[test]
+fn unchanged_material_cache_reuses_the_mapped_allocation() {
+    let mut scene = Scene::new();
+    let _ = scene.sample();
+    let first = Arc::clone(&scene.cache.entries[&scene.materials[0]].material);
+    let _ = scene.sample();
+    let second = &scene.cache.entries[&scene.materials[0]].material;
+    assert!(Arc::ptr_eq(&first, second));
 }

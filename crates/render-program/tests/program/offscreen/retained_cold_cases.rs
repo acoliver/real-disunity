@@ -263,8 +263,8 @@ fn effective_state_change_matches_cold_ordered_operations() {
     let mut retained = noop();
     let mut frame = with_state_read(&mut retained);
     signature(&mut retained, &frame);
-    frame
-        .globals
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
         .values
         .set("_FrameColorMask", PropertyValue::Float(0.0));
     let actual = signature(&mut retained, &frame);

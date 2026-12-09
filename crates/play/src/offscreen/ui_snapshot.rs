@@ -10,7 +10,7 @@ use super::ids;
 
 impl Mapper<'_> {
     pub(super) fn freeze_ui_globals(&mut self, next_texture: &mut u64) -> GlobalState {
-        let mut state = self.global_state();
+        let mut state = self.global_state().as_ref().clone();
         let mut copied = BTreeMap::new();
         for input in state.values.textures.values_mut() {
             if let Some(target) = *copied

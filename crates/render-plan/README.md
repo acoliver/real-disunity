@@ -320,7 +320,7 @@ Both stock conversions also check the current values they use, including caller 
   If a primitive omits `NORMAL`, the loader checks the tangent accessor structure, ignores its payload and generates flat normals. Zero-area faces return an error with the mesh, primitive and triangle indices.
   Generated tangents assign handedness per corner before averaging, using derivatives computed in `f64` from the normal texture's mapped UV edges before stock UV quantization.
   The corner tangent `T_corner` is `+dP/dU` projected onto the normal plane and normalized. A nonzero computed handedness dot product sets W to the sign of `dot(cross(N, T_corner), -dP/dV)`.
-  If the projected tangent vanishes, the corner uses an orthonormal fallback direction and still uses the computed `dP/dV` to determine handedness.
+  If the projected tangent cannot be normalized, the corner uses an orthonormal fallback direction and still uses the computed `dP/dV` to determine handedness.
   A corner with zero computed derivatives, as with collapsed UVs or a singular UV mapping, contributes the orthonormal fallback direction with W = -1 and its triangle's area as weight. An unreferenced vertex emits that fallback with W = -1.
   A zero computed handedness dot product gives the corner W = -1 and keeps its direction, whether projected or fallback.
   A corner joins a group at its vertex if it has the same W as the group's first corner and its direction is within five degrees of that first corner's direction.

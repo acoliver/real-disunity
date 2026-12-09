@@ -249,10 +249,13 @@ fn editing_one_float_splits_equal_bytes_and_repacks_only_the_changed_block() {
 fn equivalent_keyword_sets_reuse_retained_selections() {
     let mut rig = noop();
     let mut frame = two_passes(&mut rig);
-    frame.global_keywords = vec!["UNUSED_A".to_owned(), "UNUSED_B".to_owned()];
+    std::sync::Arc::make_mut(&mut frame.globals).keywords =
+        vec!["UNUSED_A".to_owned(), "UNUSED_B".to_owned()];
     uploads(&mut rig, &frame);
     let before = rig.runtime.stats();
-    frame.global_keywords.reverse();
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .keywords
+        .reverse();
     let actual = uploads(&mut rig, &frame);
     assert_eq!(actual, cold_uploads(&frame, 255));
     assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
@@ -450,8 +453,8 @@ fn repeated_records_prepare_each_material_only_once_per_build() {
 mod cold_equivalence_cases;
 
 fn frame_globals(frame: &mut OffscreenFrame) {
-    frame
-        .globals
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
         .values
         .set("_Time", PropertyValue::Vector([2.0; 4]));
     frame.cameras.get_mut(&CAMERA).unwrap().values.values.set(
@@ -504,8 +507,8 @@ fn with_state_read(rig: &mut Rig) -> OffscreenFrame {
 }
 
 fn set_color_mask(frame: &mut OffscreenFrame, mask: f32) {
-    frame
-        .globals
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
         .values
         .set("_FrameColorMask", PropertyValue::Float(mask));
 }

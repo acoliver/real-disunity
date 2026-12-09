@@ -367,7 +367,7 @@ fn a_temporal_chain_dispatches_every_stage_at_the_output_extent_and_writes_every
 fn every_stage_of_a_temporal_chain_is_sized_by_the_output_extent() {
     let (device, _) = crate::gpu_tests::gpu();
     let post = HdrPost::new(&device, &full_chain_settings()).unwrap();
-    let sets = slots(&post, &device, &targets(&device, [14, 14], [24, 24]));
+    let sets = slots(&post, &device, &targets(&device, [28, 28], [48, 48]));
     for set in &sets {
         let histogram = set
             .stages
@@ -382,18 +382,18 @@ fn every_stage_of_a_temporal_chain_is_sized_by_the_output_extent() {
                 _ => None,
             })
             .expect("a metering dispatch");
-        assert_eq!(histogram, [3, 3, 1], "ceil(24 / 8), not ceil(14 / 8) = 2");
-        // The reconstruction targets at the render extent 14, the two histories, the display-linear input of RCAS, CAS input and the
-        // first bloom level are full size; the other bloom levels halve from 24, never from 14.
+        assert_eq!(histogram, [2, 2, 1], "ceil(48 / 32), not ceil(28 / 32) = 1");
+        // The reconstruction targets at the render extent 28, the two histories, the display-linear input of RCAS, CAS input and the
+        // first bloom level are full size; the other bloom levels halve from 48, never from 28.
         for texture in &set.resources.textures {
             let side = texture.width();
-            assert!([24, 14, 12, 6].contains(&side), "a texture of side {side}");
+            assert!([48, 28, 24, 12].contains(&side), "a texture of side {side}");
         }
         assert!(
             set.resources
                 .textures
                 .iter()
-                .filter(|t| t.width() == 24)
+                .filter(|t| t.width() == 48)
                 .count()
                 >= 5,
             "output, history, tone output, CAS and RCAS inputs and the first bloom level"

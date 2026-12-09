@@ -639,7 +639,7 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
-        let mat = self.attach_emission(mat)?;
+        let mat = self.attach_emission(&mat)?;
         mat.with_features(SceneMaterialFeatures {
             tint,
             ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,
@@ -652,7 +652,7 @@ impl Conversion<'_> {
 
     fn attach_emission(
         &self,
-        material: SceneMaterial,
+        material: &SceneMaterial,
     ) -> Result<SceneMaterial, StockConversionError> {
         let channels = self.raw.stock_emission().map(|channel| {
             channel
@@ -661,7 +661,7 @@ impl Conversion<'_> {
                 .expect("validated, bounded emission fits u32")
         });
         if channels == [0; 3] {
-            return Ok(material);
+            return Ok(*material);
         }
         let color =
             SceneEmissionColor::new(channels).map_err(|e| self.error("emissiveFactor", &e))?;

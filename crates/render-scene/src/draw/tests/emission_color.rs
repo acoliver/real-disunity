@@ -26,7 +26,7 @@ fn fixture(billboard: bool, mapped: bool) -> RenderScene {
     emission_scene(
         billboard,
         textures,
-        emission_material(mapped.then(|| TextureHandle::from_raw(1)))
+        &emission_material(mapped.then(|| TextureHandle::from_raw(1)))
             .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap()),
     )
 }
@@ -53,12 +53,12 @@ fn card_atlas() -> SceneImpostor {
 fn emission_scene(
     billboard: bool,
     textures: Vec<SceneTexture>,
-    material: SceneMaterial,
+    material: &SceneMaterial,
 ) -> RenderScene {
     let material = if billboard && material.impostor().is_none() {
         material.with_impostor(card_atlas())
     } else {
-        material
+        *material
     };
     let mesh = if billboard {
         card(Some(BillboardPolicy::YawLocked))
@@ -204,7 +204,7 @@ fn packed_impostor_emission_uses_the_authored_lane_over_the_separate_map() {
         ]
         .map(|rgba| texels(1, Box::new(rgba)))
         .into(),
-        material,
+        &material,
     );
     let maps = prepare_test_environment(&context, Default::default(), &[0; 6 * 8]);
     let renderer = render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, true));
@@ -270,7 +270,7 @@ fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() 
 #[test]
 fn decal_refuses_a_material_with_only_emission_color() {
     let material = emission_material(None);
-    let projected = |material| {
+    let projected = |material: &SceneMaterial| {
         emission_scene(false, vec![white_texture()], material)
             .with_decals(vec![worldrunner_render_plan::SceneDecal {
                 material: MaterialHandle::from_raw(0),
@@ -278,10 +278,10 @@ fn decal_refuses_a_material_with_only_emission_color() {
             }])
             .unwrap()
     };
-    crate::draw::PreparedScene::new(&projected(material)).unwrap();
+    crate::draw::PreparedScene::new(&projected(&material)).unwrap();
     let coloured = material.with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
     assert!(matches!(
-        crate::draw::PreparedScene::new(&projected(coloured)),
+        crate::draw::PreparedScene::new(&projected(&coloured)),
         Err(DrawError::Frame(
             crate::frame::FrameError::UnsupportedEffect("unsupported decal material effect")
         ))
@@ -305,7 +305,7 @@ fn explicit_black_emission_differs_from_an_absent_color() {
                 texels(1, Box::new([16, 12, 20, 255])),
                 texels(1, Box::new([255; 4])),
             ],
-            material,
+            &material,
         );
         let renderer =
             render_with_environment(&context, &source, 1, &maps, &dark_frame(&source, false));

@@ -10,6 +10,8 @@ pub(super) enum Group {
     Textures,
     ComputeShaders,
     Environment,
+    Batches,
+    Lists,
     PerTake,
 }
 
@@ -29,6 +31,8 @@ impl SectionRevisions {
             b"RTEX" => Group::Textures,
             b"CSHD" => Group::ComputeShaders,
             b"ENVR" => Group::Environment,
+            b"BATC" | b"BFLG" | b"BLST" | b"BLYR" | b"BSPL" => Group::Batches,
+            b"LIST" => Group::Lists,
             b"DEPS" => return 1,
             _ => Group::PerTake,
         };
@@ -58,6 +62,8 @@ pub(in crate::graphics) struct SnapshotRevisions {
     mode: TakeMode,
     had_copies: bool,
     had_retired: bool,
+    had_batches: bool,
+    had_lists: bool,
     presentation: Vec<(MaterialId, u64)>,
     presentation_shader_revision: u64,
 }
@@ -70,6 +76,8 @@ impl SnapshotRevisions {
             mode: TakeMode::Idle,
             had_copies: false,
             had_retired: false,
+            had_batches: false,
+            had_lists: false,
             presentation: Vec::new(),
             presentation_shader_revision: 0,
         }
@@ -99,7 +107,28 @@ impl SnapshotRevisions {
             self.changed(Group::Textures);
         }
         self.had_retired = retired;
-        self.changed(Group::PerTake);
+        let batches = frame
+            .work
+            .iter()
+            .any(|work| matches!(work, super::OffscreenWork::DrawMeshBatch { .. }));
+        if batches || self.had_batches {
+            self.changed(Group::Batches);
+        }
+        self.had_batches = batches;
+        let lists = frame.work.iter().any(|work| {
+            matches!(
+                work,
+                super::OffscreenWork::CreateRendererList { .. }
+                    | super::OffscreenWork::DrawRendererList { .. }
+            )
+        });
+        if lists || self.had_lists {
+            self.changed(Group::Lists);
+        }
+        self.had_lists = lists;
+        if !frame.work.is_empty() {
+            self.changed(Group::PerTake);
+        }
     }
 
     pub(super) fn invalidate(&mut self) {

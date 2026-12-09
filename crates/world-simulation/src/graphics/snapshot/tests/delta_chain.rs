@@ -33,6 +33,31 @@ impl Chain {
 }
 
 #[test]
+fn steady_camera_takes_reuse_empty_batch_and_list_sections() {
+    let mut scene = Scene::new();
+    let panel = scene.material;
+    let mut chain = Chain::default();
+    chain.step(&mut scene, panel);
+    let (_, frame) = chain.step(&mut scene, panel);
+    let full: Vec<_> = frame
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            DeltaEntry::Full { tag, .. } => Some(*tag),
+            DeltaEntry::Same { .. } => None,
+        })
+        .collect();
+    assert_eq!(full.len(), 4, "steady frame full sections: {full:?}");
+    assert_eq!(frame.entries.len() - full.len(), 18);
+    for tag in [*b"BATC", *b"BFLG", *b"BLST", *b"BLYR", *b"BSPL", *b"LIST"] {
+        assert!(
+            !full.contains(&tag),
+            "unchanged empty section {tag:?} was full: {full:?}"
+        );
+    }
+}
+
+#[test]
 fn delta_chain_matches_full_with_zero_unchanged_material_and_renderer_payloads() {
     let mut scene = Scene::new();
     let first_object = object(&mut scene.world);

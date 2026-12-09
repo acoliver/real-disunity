@@ -891,8 +891,14 @@ camera depth attachment. Resizing builds colour, depth and output bindings befor
 replacing the live generation; a rejected extent leaves the old generation usable.
 
 Geometry retains unexposed linear radiance, including values above one. Output
-first resolves stored colour samples, then applies the scene contract's linear
-`exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
+uses the fixed-function hardware resolve for multisampled colour. Individual
+additive fragment outputs are bounded, but fixed-function additive blending can
+overflow the half-float attachment when it accumulates them. The renderer adds
+no per-sample saturation before resolve. If overflow survives the hardware
+resolve as positive infinity, a partially covered pixel can reach the same cap
+as a fully covered one. HDR post reads the resolved value (or the stored value
+at one sample), caps positive overflow there, and applies the scene contract's
+linear `exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
 `x = clamp(radiance, 0, 65_504) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
 [the fitted ACES curve](../render-post/README.md#stock-hdr-effects)
 to the same exposed input. At this output boundary,
@@ -1504,8 +1510,9 @@ writes only selected members, reusing their object programs, original instance
 ranges and skin streams. Its R8Uint target is cleared to zero and has the
 completed scene depth's sample count.
 Depth is loaded read-only, tested Equal and never written; the pass has no
-stencil ownership test, blending or integer alpha-to-coverage. Material alpha,
-fade, LOD, wind, skinning and relief visibility still participate. Fully hidden
+stencil ownership test, blending or integer alpha-to-coverage. Only opaque and masked material ranges write contour IDs, including each LOD
+transition half according to its own material. Mask alpha, fade, LOD, wind,
+skinning and relief visibility still participate. Fully hidden
 surfaces write no ID. Coplanar selected and unselected surfaces cannot be
 distinguished by depth alone.
 
@@ -1535,5 +1542,6 @@ read its submitted result in a later transaction.
 
 - `FrameRenderer::set_world_procedural_frame` selects a validated `WorldProceduralFrame` for camera-aware composition. `None` or an empty frame removes those draws.
   The existing `TransparentAlpha` stage blends into linear scene colour after opaque geometry and stock water, before postprocessing. It uses the primary opaque entry's scene colour and depth attachments and preserves scene alpha.
+  In the sorted stock frame, these draws follow nonreserved authored `TransparentAlpha` entries and precede the reserved stock mesh blend entry.
   `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
   Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.

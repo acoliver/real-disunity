@@ -40,7 +40,8 @@ The renderer combines texture alpha with the material's alpha factor and blends 
 Fog attenuates additive light without adding fog colour per layer.
 Scene validation refuses `SceneAlphaMode::Blend` on terrain surfaces with `SceneValidationError::TerrainBlendMaterial` and on celestial meshes with `SceneValidationError::CelestialBlendMaterial`.
 The fixed-function blend sum can overflow the half-float scene target.
-The HDR post stages cap positive overflow at 65,504 on the first read before filtering, metering or temporal accumulation.
+With MSAA, hardware resolves the scene colour without a per-sample cap.
+HDR post shaders cap positive overflow at 65,504 when they first read the resolved colour (or the stored colour at one sample), before using it for filtering, metering or temporal accumulation.
 The `QuarterTexelAfterAverage` Gaussian bloom reduction uses four additional texel loads per sample at the first reduction to check for overflow, even when none is present. The explicit-tap reduction caps the samples it already loads.
 Gaussian bloom uses half-float intermediates, which can still overflow with large tints or weights.
 

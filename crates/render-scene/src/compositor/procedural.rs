@@ -136,15 +136,19 @@ fn schedule(
         .find(|pass| pass.slot == PassSlot::Opaque)
         .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?;
     let slot = PassSlot::TransparentAlpha;
+    let reserved = PassEntry::STOCK_MESH_ALPHA.occurrence();
     let occurrence = passes
         .iter()
-        .filter(|pass| pass.slot == slot)
+        .filter(|pass| pass.slot == slot && pass.occurrence < reserved)
         .map(|pass| pass.occurrence)
         .max()
-        .map_or(Some(0), |last| last.checked_add(1))
-        .ok_or(FrameError::UnsupportedEffect(
-            "no available transparent alpha occurrence",
-        ))?;
+        .map_or(0, |last| last + 1);
+    let occurrence =
+        (occurrence < reserved)
+            .then_some(occurrence)
+            .ok_or(FrameError::UnsupportedEffect(
+                "no available transparent alpha occurrence",
+            ))?;
     let mut pass = PassDeclaration::nth(slot, occurrence);
     let (Some(mut color), Some(mut depth)) = (opaque.color.clone(), opaque.depth.clone()) else {
         return Err(FrameError::AttachmentContract(opaque.entry()));
@@ -301,6 +305,22 @@ mod tests {
         earlier.color.as_mut().unwrap().load = AttachmentLoad::Load;
         let mut passes = vec![earlier, opaque];
         let (pass, feature) = schedule(&passes).unwrap();
+        let stock = PassEntry::STOCK_MESH_ALPHA;
+        let mut with_stock = passes.clone();
+        with_stock.push(PassDeclaration::nth(stock.slot(), stock.occurrence()));
+        let (procedural, _) = schedule(&with_stock).unwrap();
+        assert_eq!(procedural.entry(), pass.entry());
+        with_stock.push(procedural);
+        super::super::forward_order::forward_order(&mut with_stock);
+        assert_eq!(with_stock[2].entry(), pass.entry());
+        assert_eq!(with_stock[3].entry(), stock);
+        with_stock.push(PassDeclaration::nth(stock.slot(), stock.occurrence() - 1));
+        assert!(matches!(
+            schedule(&with_stock),
+            Err(FrameError::UnsupportedEffect(
+                "no available transparent alpha occurrence"
+            ))
+        ));
         assert_eq!(pass.entry(), PassEntry::nth(PassSlot::TransparentAlpha, 6));
         assert_eq!(pass.color.as_ref().unwrap().load, AttachmentLoad::Load);
         let depth = pass.depth.as_ref().unwrap();

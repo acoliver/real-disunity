@@ -3,6 +3,9 @@ use crate::compositor::{ColorDepth, FrameRenderer, PrefixScene};
 use crate::offscreen::LinearRgbaImage;
 use worldrunner_render_post::{AttachmentView, FrameConfig, Readback, ResourceRef, ToneMap};
 
+mod msaa_overflow;
+mod procedural;
+
 fn render_linear(context: &GpuContext, scene: &RenderScene, samples: u32) -> FrameRenderer {
     let mut renderer = FrameRenderer::hdr(
         context,
@@ -486,7 +489,7 @@ fn additive_overflow_is_a_saturated_source_for_hdr_bloom() {
             .unwrap();
         let renderer = render_linear(&context, &scene, 1);
         let raw = read_linear(&context, renderer.targets().texture());
-        (raw, read_bloom_output(&context, &renderer))
+        (raw, read_hdr_output(&context, &renderer))
     };
     let (once, _) = read(&[layer]);
     let (twice, output) = read(&[layer, layer]);
@@ -523,10 +526,7 @@ fn bloom_effects(base: &RenderScene) -> SceneEffects {
         .unwrap()
 }
 
-fn read_bloom_output(
-    context: &GpuContext,
-    renderer: &FrameRenderer,
-) -> crate::offscreen::RgbaImage {
+fn read_hdr_output(context: &GpuContext, renderer: &FrameRenderer) -> crate::offscreen::RgbaImage {
     let mut target = crate::offscreen::OffscreenTarget::new(
         context.device(),
         Viewport {
@@ -564,7 +564,7 @@ fn assert_isolated_overflow_bloom(context: &GpuContext, base: &RenderScene) {
             raw[(TARGET * (TARGET / 2) + TARGET / 2) as usize][0].to_bits(),
             red.to_bits()
         );
-        (raw, read_bloom_output(context, &renderer))
+        (raw, read_hdr_output(context, &renderer))
     };
     let (raw, overflow) = read(f32::INFINITY);
     let (_, saturated) = read(65_504.0);

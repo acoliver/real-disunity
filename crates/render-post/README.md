@@ -167,11 +167,10 @@ with a normalized nine-tap binomial kernel, and upsamples with the same
 separable 3x3 tent. Each upsample averages its local and coarser levels,
 preserving constant radiance instead of multiplying brightness by pyramid
 depth. Bloom uses Rgba16Float intermediates and adds before the selected tone curve.
-NaN, infinities and negative channels contribute zero to metering and bloom.
-Positive infinity remains a white highlight in direct output but does not
-spread into neighbours or enter histogram arithmetic. Finite half-float
-highlights remain eligible. This extends the existing output special-value
-policy to finite statistical/filter inputs without changing direct tone mapping.
+Metering and bloom prefilter cap positive overflow at 65,504 when they read
+scene colour. NaN, negative radiance and negative infinity contribute zero.
+For multisampled scene targets these readers use the fixed-function resolved
+colour. The cap does not change individual samples before the hardware resolve.
 
 `ToneMap::Reinhard` retains `x/(1+x)`. `ToneMap::Filmic` applies
 `clamp(x*(a*x+b)/(x*(c*x+d)+e),0,1)` with `(a,b,c,d,e) =

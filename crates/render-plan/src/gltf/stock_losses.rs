@@ -1,5 +1,7 @@
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
+use crate::SceneEmissionColour;
+
 use super::{GltfMaterial, GltfPrimitive, GltfSampler, GltfTextureBinding, materials::millionths};
 
 /// A feature omitted or approximated by lossy stock conversion. The slot is a glTF field or semantic.
@@ -11,6 +13,8 @@ pub enum StockLoss {
     Sampler {
         slot: &'static str,
     },
+    /// At least one effective emissive channel exceeds the stock range.
+    ClampedEmission,
     TexturedEmission {
         slot: &'static str,
     },
@@ -57,6 +61,7 @@ impl StockLoss {
             Self::Sampler { .. } => {
                 "sampler differs from repeat with trilinear minification and linear magnification"
             }
+            Self::ClampedEmission => "stock clamps effective emission to 4.0 per channel",
             Self::TexturedEmission { .. } => "stock emission uses only the texture’s red channel",
             Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
             Self::RegeneratedTangents => "stock UV mapping requires replacing authored tangents",
@@ -84,6 +89,7 @@ impl StockLoss {
             | Self::OcclusionStrength { slot }
             | Self::Extension { slot } => slot,
             Self::RegeneratedTangents | Self::GeneratedTangents => "TANGENT",
+            Self::ClampedEmission => "emissiveStrength",
             Self::BackFaceTangents => "normalTexture",
             Self::ClampedNormalScale | Self::NormalScaleRoundsToZero => "normalTexture.scale",
             Self::FullyMasked | Self::MaskCoverage => "alphaCutoff",
@@ -147,6 +153,14 @@ fn stock_sampler(s: GltfSampler) -> bool {
         && matches!(s.min_filter, None | Some(MinFilter::LinearMipmapLinear))
 }
 
+pub(super) fn emission_loss(raw: &GltfMaterial) -> Option<StockLoss> {
+    let max = f64::from(SceneEmissionColour::MAX_CHANNEL_MICRO) / 1_000_000.0;
+    raw.effective_emissive()
+        .into_iter()
+        .any(|channel| channel > max)
+        .then_some(StockLoss::ClampedEmission)
+}
+
 pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = StockLoss> + '_ {
     let ext = &raw.extensions;
     let factors = &raw.precision.extension;
@@ -157,11 +171,6 @@ pub(super) fn extension_losses(raw: &GltfMaterial) -> impl Iterator<Item = Stock
             ext.clearcoat
                 .as_ref()
                 .is_some_and(|c| differs_in_millionths(factors.clearcoat.current(c.factor), 0.0)),
-        ),
-        // Zero effective emission is represented by omitting emission entirely.
-        (
-            "KHR_materials_emissive_strength",
-            nonunit(raw.emissive_strength()) && raw.stock_emission().iter().any(|&c| c > 0.0),
         ),
         (
             "KHR_materials_ior",

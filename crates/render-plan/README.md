@@ -344,9 +344,9 @@ Both stock conversions also check the current values they use, including caller 
 - An occlusion strength that rounds to zero millionths omits the binding. A strength that rounds to one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
 - `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`. `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Lossy conversion clamps out-of-range normal scales and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
-  Stock converts a nonzero emissive factor without a texture to constant emission, including non-grey factors.
-  Lossy textured emission multiplies the texture's red channel by the independent RGB factor and reports `StockLoss::TexturedEmission` because it cannot reproduce RGB variation in the map.
-  Strict conversion rejects active textured emission and active non-unit `KHR_materials_emissive_strength`; lossy conversion still reports the extension and caps effective emission at 4.0 per channel.
+  Stock multiplies `emissiveFactor` by `emissiveStrength` and stores the effective RGB in millionths. A nonzero result without a texture produces constant emission. A result that rounds to zero omits emission.
+  Lossy textured emission multiplies the texture's red channel by the effective RGB and reports `StockLoss::TexturedEmission` because it cannot reproduce RGB variation in the map.
+  Strict conversion rejects active textured emission and effective channels above 4.0. Lossy conversion caps those channels at 4.0 and reports `StockLoss::ClampedEmission` at `emissiveStrength`, independently of the texture loss.
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
@@ -357,7 +357,7 @@ Both stock conversions also check the current values they use, including caller 
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; the emissive strength multiplier, IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
 Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
 
@@ -389,7 +389,7 @@ Separately, the strict entry points return `StockConversionError` for these cond
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
-- `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
+- An effective emissive channel (factor times strength) exceeds 4.0. The error names `emissiveStrength`.
 - `KHR_materials_ior` specifies an IOR other than 1.5.
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.

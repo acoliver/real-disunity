@@ -19,7 +19,7 @@ use super::{
     materials::{keeps_texel, millionths},
     select_uv,
     stock_frames::{FramePlan, Regenerated},
-    stock_losses::{core_losses, extension_losses},
+    stock_losses::{core_losses, emission_loss, extension_losses},
 };
 
 #[derive(Debug)]
@@ -131,7 +131,7 @@ macro_rules! strict_stock_errors {
         r"
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Numeric factors are stored in millionths. Beyond mask coverage and zero-rounding checks, differences below that precision are not reported.
+Numeric factors are stored in millionths. Range checks use the values before rounding.
 Omitted sampler filters select stock defaults. The mask coverage comparison covers texel alpha values and excludes filtered samples.
 
 # Errors
@@ -163,7 +163,7 @@ Returns `StockConversionError` for these conditions, where applicable:
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
 - The UV mapping of an active normal texture would require replacing authored tangents.
 - `KHR_materials_clearcoat` has a positive factor.
-- `KHR_materials_emissive_strength` has a non-unit multiplier with nonzero effective emission.
+- An effective emissive channel (factor times strength) exceeds 4.0. The error names `emissiveStrength`.
 - `KHR_materials_ior` specifies an IOR other than 1.5.
 - `KHR_materials_sheen` has a positive colour component.
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
@@ -348,6 +348,7 @@ impl GltfPrimitive {
         let prep = conversion.prepare(&self, white_texture, adjustments)?;
         let normal = adjustments.effective_normal(material);
         let losses = extension_losses(material)
+            .chain(emission_loss(material))
             .chain(prep.mask_loss(material))
             .chain(prep.normal_scale_loss(material))
             .chain(core_losses(material, &self, normal))
@@ -404,7 +405,10 @@ impl Conversion<'_> {
         white_texture: Option<TextureHandle>,
     ) -> Result<Prepared, StockConversionError> {
         self.validate_factors()?;
-        if let Some(loss) = extension_losses(self.raw).next() {
+        if let Some(loss) = extension_losses(self.raw)
+            .chain(emission_loss(self.raw))
+            .next()
+        {
             return Err(self.loss_error(loss));
         }
         let prep = self.prepare(primitive, white_texture, FactorAdjustments::NONE)?;
@@ -651,8 +655,6 @@ impl Conversion<'_> {
         material: SceneMaterial,
     ) -> Result<SceneMaterial, StockConversionError> {
         let channels = self.raw.stock_emission().map(|channel| {
-            // Strict already refuses active non-unit strength. Lossy reports that
-            // extension and keeps its effective colour up to the stock HDR bound.
             channel
                 .min(f64::from(SceneEmissionColour::MAX_CHANNEL_MICRO))
                 .to_u32()

@@ -1,0 +1,115 @@
+use serde_json::json;
+
+use super::{stock_and_tangents::textured, *};
+
+fn untextured_emissive_asset(factor: [f64; 3], strength: f64) -> GltfAsset {
+    load_glb(
+        &textured(&json!({
+            "emissiveFactor": factor,
+            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": strength } }
+        })),
+        GltfOptions::default(),
+    )
+    .unwrap()
+}
+
+fn assert_exact_stock_emission(factor: [f64; 3], strength: f64, expected: Option<[u32; 3]>) {
+    let asset = untextured_emissive_asset(factor, strength);
+    let (_, strict) = asset.stock_primitive(0, 0).unwrap();
+    let (_, p, raw) = asset.instances().next().unwrap();
+    let (_, lossy, losses) = p
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    for material in [strict, lossy] {
+        assert_eq!(
+            material
+                .emission_colour()
+                .map(crate::SceneEmissionColour::channels),
+            expected
+        );
+        assert_eq!(material.self_illumination(), None);
+    }
+}
+
+#[test]
+fn stock_emissive_strength_folds_into_independent_channels() {
+    assert_exact_stock_emission([0.8, 0.25, 0.0], 2.0, Some([1_600_000, 500_000, 0]));
+}
+
+#[test]
+fn stock_emissive_strength_accepts_the_bound() {
+    assert_exact_stock_emission([0.8, 0.25, 0.0], 5.0, Some([4_000_000, 1_250_000, 0]));
+}
+
+#[test]
+fn stock_emissive_strength_omits_zero_effective_emission() {
+    assert_exact_stock_emission([0.8, 0.25, 0.0], 0.0, None);
+    assert_exact_stock_emission([0.0; 3], 2.0, None);
+}
+
+#[test]
+fn stock_emissive_strength_reports_only_the_clamped_effective_channel() {
+    for strength in [5.000_000_125, 6.0] {
+        let asset = untextured_emissive_asset([0.8, 0.25, 0.0], strength);
+        let err = asset.stock_primitive(0, 0).unwrap_err();
+        let (_, p, raw) = asset.instances().next().unwrap();
+        let (_, material, losses) = p
+            .clone()
+            .into_stock_with_losses(raw, asset.white_texture)
+            .unwrap();
+        assert_eq!(
+            material.emission_colour().unwrap().channels(),
+            [
+                4_000_000,
+                if strength > 5.5 { 1_500_000 } else { 1_250_000 },
+                0
+            ]
+        );
+        assert_eq!(err.slot, "emissiveStrength");
+        assert!(err.reason.contains("clamp"), "{err}");
+        assert_eq!(losses, [StockLoss::ClampedEmission]);
+        assert_eq!(losses[0].slot(), err.slot);
+        assert_eq!(
+            losses[0].to_string(),
+            format!("{}: {}", err.slot, err.reason)
+        );
+    }
+}
+
+#[test]
+fn representable_strength_keeps_the_separate_emissive_texture_loss() {
+    let asset = load_glb(
+        &textured(&json!({
+            "emissiveFactor": [0.8, 0.25, 0.0],
+            "emissiveTexture": { "index": 0 },
+            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": 2 } }
+        })),
+        GltfOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        asset.stock_primitive(0, 0).unwrap_err().slot,
+        "emissiveTexture"
+    );
+    let (_, p, raw) = asset.instances().next().unwrap();
+    let (_, stock, losses) = p
+        .clone()
+        .into_stock_with_losses(raw, asset.white_texture)
+        .unwrap();
+    assert_eq!(
+        losses,
+        [StockLoss::TexturedEmission {
+            slot: "emissiveTexture"
+        }]
+    );
+    assert_eq!(
+        stock.self_illumination(),
+        raw.emissive.map(|map| map.texture)
+    );
+    assert_eq!(
+        stock.emission_colour().unwrap().channels(),
+        [1_600_000, 500_000, 0]
+    );
+}

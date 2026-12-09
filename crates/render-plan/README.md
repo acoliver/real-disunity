@@ -102,7 +102,7 @@ The default is G/B/R/R. Roughness and metalness share the roughness-metallic map
 the other two selectors address their respective maps. Scalar factors still
 multiply the selected values. Translucency masks reinterpret selected metalness.
 
-`SceneMaterial::with_emission_colour(SceneEmissionColour::new([r, g, b])?)`
+`SceneMaterial::with_emission_color(SceneEmissionColor::new([r, g, b])?)`
 sets an independent linear RGB multiplier in millionths.
 Each channel supports `0..=4_000_000` (0.0 to 4.0 linear); higher values return
 `SceneValidationError::RangeViolation` naming the emission colour channel.

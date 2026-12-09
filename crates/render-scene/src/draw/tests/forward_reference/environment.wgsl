@@ -138,7 +138,7 @@ fn scene_finish_shading(input: VertexOutput, geometric_normal: vec3<f32>, surfac
             * sunlight_visibility(input.world_position, -normal);
     }
 
-    if (material.texture_flags & FLAG_EMISSION_COLOUR) != 0u {
+    if (material.texture_flags & FLAG_EMISSION_COLOR) != 0u {
         colour += scene_emission_radiance(albedo_sample.rgb, emission, scene_packed_atlas(input));
     } else if (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u || scene_packed_atlas(input) {
         colour += albedo_sample.rgb * emission;

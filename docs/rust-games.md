@@ -264,8 +264,8 @@ The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a sce
 
 ### Set a material's emission colour
 
-Use `material.with_emission_colour(SceneEmissionColour::new([2_500_000, 625_000, 0])?)`
-with `SceneEmissionColour` from `worldrunner::scene::plan` to make a dark surface
+Use `material.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 0])?)`
+with `SceneEmissionColor` from `worldrunner::scene::plan` to make a dark surface
 glow orange. The values are linear RGB in millionths, with a maximum of 4.0 per
 channel. The material's scalar self-illumination map controls where it glows.
 Without a map or packed emission lane, the colour glows across the entire surface.

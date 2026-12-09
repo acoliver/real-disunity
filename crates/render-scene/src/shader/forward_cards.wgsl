@@ -117,7 +117,7 @@ fn scene_card_finish_shading(input: VertexOutput, surface: SceneShadingSurface, 
     }
 
     let packed_emission = scene_packed_atlas(input);
-    if (material.texture_flags & (FLAG_SELF_ILLUMINATION | FLAG_EMISSION_COLOUR)) != 0u || packed_emission {
+    if (material.texture_flags & (FLAG_SELF_ILLUMINATION | FLAG_EMISSION_COLOR)) != 0u || packed_emission {
         colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission);
     }
 

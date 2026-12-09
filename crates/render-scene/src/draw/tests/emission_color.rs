@@ -1,6 +1,6 @@
 use super::*;
 use worldrunner_render_plan::{
-    SceneEmissionColour, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
+    SceneEmissionColor, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
     SceneMaterialChannels, TexelFormat, TextureChannel,
 };
 
@@ -27,7 +27,7 @@ fn fixture(billboard: bool, mapped: bool) -> RenderScene {
         billboard,
         textures,
         emission_material(mapped.then(|| TextureHandle::from_raw(1)))
-            .with_emission_colour(SceneEmissionColour::new(ORANGE).unwrap()),
+            .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap()),
     )
 }
 
@@ -121,17 +121,17 @@ fn check_hdr(billboard: bool, mapped: bool) {
 }
 
 #[test]
-fn mapped_emission_colour_reaches_the_hdr_forward_target() {
+fn mapped_emission_color_reaches_the_hdr_forward_target() {
     check_hdr(false, true);
 }
 
 #[test]
-fn mapped_emission_colour_reaches_the_hdr_card_target() {
+fn mapped_emission_color_reaches_the_hdr_card_target() {
     check_hdr(true, true);
 }
 
 #[test]
-fn constant_emission_colour_needs_no_texture() {
+fn constant_emission_color_needs_no_texture() {
     check_hdr(false, false);
 }
 
@@ -193,7 +193,7 @@ fn packed_impostor_emission_uses_the_authored_lane_over_the_separate_map() {
     })
     .unwrap()
     .with_impostor(atlas)
-    .with_emission_colour(SceneEmissionColour::new(ORANGE).unwrap());
+    .with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
     let source = emission_scene(
         true,
         [
@@ -212,7 +212,7 @@ fn packed_impostor_emission_uses_the_authored_lane_over_the_separate_map() {
 }
 
 #[test]
-fn emission_colour_leaves_reflection_environment_and_factor_payloads_identical() {
+fn emission_color_leaves_reflection_environment_and_factor_payloads_identical() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let maps = environment(&context);
@@ -224,7 +224,7 @@ fn emission_colour_leaves_reflection_environment_and_factor_payloads_identical()
                 base.resources().textures().to_vec(),
                 vec![
                     material
-                        .with_emission_colour(SceneEmissionColour::new([0, 0, 2_000_000]).unwrap()),
+                        .with_emission_color(SceneEmissionColor::new([0, 0, 2_000_000]).unwrap()),
                 ],
             )
             .unwrap(),
@@ -268,7 +268,7 @@ fn emission_colour_leaves_reflection_environment_and_factor_payloads_identical()
 }
 
 #[test]
-fn decal_refuses_a_material_with_only_emission_colour() {
+fn decal_refuses_a_material_with_only_emission_color() {
     let material = emission_material(None);
     let projected = |material| {
         emission_scene(false, vec![white_texture()], material)
@@ -279,7 +279,7 @@ fn decal_refuses_a_material_with_only_emission_colour() {
             .unwrap()
     };
     crate::draw::PreparedScene::new(&projected(material)).unwrap();
-    let coloured = material.with_emission_colour(SceneEmissionColour::new(ORANGE).unwrap());
+    let coloured = material.with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
     assert!(matches!(
         crate::draw::PreparedScene::new(&projected(coloured)),
         Err(DrawError::Frame(
@@ -289,12 +289,12 @@ fn decal_refuses_a_material_with_only_emission_colour() {
 }
 
 #[test]
-fn explicit_black_emission_differs_from_an_absent_colour() {
+fn explicit_black_emission_differs_from_an_absent_color() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let maps = prepare_test_environment(&context, Default::default(), &[0; 6 * 8]);
     let legacy = emission_material(Some(TextureHandle::from_raw(1)));
-    let black = legacy.with_emission_colour(SceneEmissionColour::new([0; 3]).unwrap());
+    let black = legacy.with_emission_color(SceneEmissionColor::new([0; 3]).unwrap());
     for (material, expected) in [
         (legacy, [16.0 / 255.0, 12.0 / 255.0, 20.0 / 255.0]),
         (black, [0.0; 3]),

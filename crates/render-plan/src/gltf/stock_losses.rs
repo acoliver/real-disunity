@@ -1,6 +1,6 @@
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 
-use crate::SceneEmissionColour;
+use crate::SceneEmissionColor;
 
 use super::{GltfMaterial, GltfPrimitive, GltfSampler, GltfTextureBinding, materials::millionths};
 
@@ -154,7 +154,7 @@ fn stock_sampler(s: GltfSampler) -> bool {
 }
 
 pub(super) fn emission_loss(raw: &GltfMaterial) -> Option<StockLoss> {
-    let max = f64::from(SceneEmissionColour::MAX_CHANNEL_MICRO) / 1_000_000.0;
+    let max = f64::from(SceneEmissionColor::MAX_CHANNEL_MICRO) / 1_000_000.0;
     raw.effective_emissive()
         .into_iter()
         .any(|channel| channel > max)

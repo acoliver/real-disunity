@@ -310,8 +310,8 @@ fn ordinary_flat_and_relief_materials_select_their_sampling_family() {
 }
 
 #[test]
-fn emission_colour_uniform_reuses_padding_and_distinguishes_black_from_absent() {
-    use worldrunner_render_plan::SceneEmissionColour;
+fn emission_color_uniform_reuses_padding_and_distinguishes_black_from_absent() {
+    use worldrunner_render_plan::SceneEmissionColor;
 
     let base = material(SceneAlphaMode::Opaque, false);
     let neutral = MaterialUniform::from_material(&base).to_bytes();
@@ -322,7 +322,7 @@ fn emission_colour_uniform_reuses_padding_and_distinguishes_black_from_absent() 
         ([2_500_000, 625_000, 0], [2.5_f32, 0.625, 0.0]),
         ([0; 3], [0.0; 3]),
     ] {
-        let coloured = base.with_emission_colour(SceneEmissionColour::new(micro).unwrap());
+        let coloured = base.with_emission_color(SceneEmissionColor::new(micro).unwrap());
         let mut expected = neutral;
         expected[12..16].copy_from_slice(&16_u32.to_le_bytes());
         for (slot, value) in expected[500..512].chunks_exact_mut(4).zip(linear) {
@@ -336,9 +336,9 @@ fn emission_colour_uniform_reuses_padding_and_distinguishes_black_from_absent() 
 }
 
 #[test]
-fn emission_colour_uniform_keeps_literal_selector_and_flag_words() {
+fn emission_color_uniform_keeps_literal_selector_and_flag_words() {
     use worldrunner_render_plan::{
-        SceneEmissionColour, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
+        SceneEmissionColor, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
         SceneMaterialChannels, TextureChannel,
     };
     let atlas = SceneImpostor::new(SceneImpostorLayout::AzimuthElevation, [1, 1], 0, false)
@@ -369,8 +369,8 @@ fn emission_colour_uniform_keeps_literal_selector_and_flag_words() {
     })
     .unwrap()
     .with_impostor(atlas);
-    let coloured = base
-        .with_emission_colour(SceneEmissionColour::new([2_500_000, 625_000, 1_000_000]).unwrap());
+    let coloured =
+        base.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 1_000_000]).unwrap());
     let mesh_selectors = [0; 48];
     let packed_selectors = [
         [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],

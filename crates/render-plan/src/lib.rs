@@ -45,7 +45,7 @@ pub use scene::SceneDirection;
 pub use scene::SceneDownsampleRounding;
 pub use scene::SceneEffects;
 pub use scene::SceneEffectsParts;
-pub use scene::SceneEmissionColour;
+pub use scene::SceneEmissionColor;
 pub use scene::SceneGeometry;
 pub use scene::SceneMaterial;
 pub use scene::SceneMaterialChannels;

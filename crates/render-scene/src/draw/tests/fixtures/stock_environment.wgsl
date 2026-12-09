@@ -21,7 +21,7 @@ const FLAG_NORMAL: u32 = 1u;
 const FLAG_ROUGH_METAL: u32 = 2u;
 const FLAG_AMBIENT_OCCLUSION: u32 = 4u;
 const FLAG_SELF_ILLUMINATION: u32 = 8u;
-const FLAG_EMISSION_COLOUR: u32 = 16u;
+const FLAG_EMISSION_COLOR: u32 = 16u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var albedo_texture: texture_2d<f32>;
@@ -210,7 +210,7 @@ fn shade(input: VertexOutput, front_facing: bool) -> vec4<f32> {
         ambient_occlusion,
     );
 
-    if (material.texture_flags & FLAG_EMISSION_COLOUR) != 0u {
+    if (material.texture_flags & FLAG_EMISSION_COLOR) != 0u {
         var mask = 1.0;
         if (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u {
             mask = textureSample(self_illumination_texture, material_sampler, input.texcoord)[material.self_illumination_channel];

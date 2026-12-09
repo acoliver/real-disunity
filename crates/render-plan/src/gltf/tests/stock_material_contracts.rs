@@ -518,7 +518,7 @@ fn stock_emission_records_each_channel_in_millionths() {
             .unwrap();
         assert_eq!(losses, [textured_loss], "{blue}");
         assert_eq!(
-            stock.emission_colour().unwrap().channels(),
+            stock.emission_color().unwrap().channels(),
             [1_000_000, 1_000_000, blue_micro]
         );
     }

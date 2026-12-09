@@ -37,8 +37,8 @@ impl SceneTint {
 
 /// Linear RGB radiance multiplier, quantized to millionths per channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SceneEmissionColour([u32; 3]);
-impl SceneEmissionColour {
+pub struct SceneEmissionColor([u32; 3]);
+impl SceneEmissionColor {
     /// Inclusive per-channel bound (4.0 linear), in millionths.
     pub const MAX_CHANNEL_MICRO: u32 = 4_000_000;
 

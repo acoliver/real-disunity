@@ -361,26 +361,26 @@ fn contour_ids_require_styles_at_whole_scene_and_replacement_boundaries() {
 }
 
 #[test]
-fn emission_colour_is_optional_and_can_be_set_without_a_map() {
+fn emission_color_is_optional_and_can_be_set_without_a_map() {
     let scene = scene_with(vec![], None).unwrap();
     let material = scene.resources().materials()[0];
     assert_eq!(material.self_illumination(), None);
-    assert_eq!(material.emission_colour(), None);
+    assert_eq!(material.emission_color(), None);
     let channels = [4_000_000, 750_000, 0];
-    let colour = crate::SceneEmissionColour::new(channels).unwrap();
-    let material = material.with_emission_colour(colour);
-    assert_eq!(material.emission_colour().unwrap().channels(), channels);
+    let colour = crate::SceneEmissionColor::new(channels).unwrap();
+    let material = material.with_emission_color(colour);
+    assert_eq!(material.emission_color().unwrap().channels(), channels);
     assert_eq!(material.self_illumination(), None);
     SceneResources::new(vec![texture()], vec![material]).unwrap();
 }
 
 #[test]
-fn emission_colour_checks_each_channel_against_its_hdr_bound() {
+fn emission_color_checks_each_channel_against_its_hdr_bound() {
     for channel in 0..3 {
         let mut rgb = [0; 3];
         rgb[channel] = 4_000_001;
         assert_eq!(
-            crate::SceneEmissionColour::new(rgb),
+            crate::SceneEmissionColor::new(rgb),
             Err(SceneValidationError::RangeViolation {
                 part: "emission colour channel",
                 minimum: 0,
@@ -392,10 +392,10 @@ fn emission_colour_checks_each_channel_against_its_hdr_bound() {
 }
 
 #[test]
-fn emission_colour_is_refused_on_terrain_palette_materials() {
+fn emission_color_is_refused_on_terrain_palette_materials() {
     let scene = scene_with(vec![], Some(terrain(vec![MaterialHandle::from_raw(0)]))).unwrap();
     let material = scene.resources().materials()[0]
-        .with_emission_colour(crate::SceneEmissionColour::new([1_000_000; 3]).unwrap());
+        .with_emission_color(crate::SceneEmissionColor::new([1_000_000; 3]).unwrap());
     let resources = SceneResources::new(vec![texture()], vec![material]).unwrap();
     assert!(matches!(
         scene.with_resources(

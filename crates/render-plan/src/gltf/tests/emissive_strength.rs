@@ -25,8 +25,8 @@ fn assert_exact_stock_emission(factor: [f64; 3], strength: f64, expected: Option
     for material in [strict, lossy] {
         assert_eq!(
             material
-                .emission_colour()
-                .map(crate::SceneEmissionColour::channels),
+                .emission_color()
+                .map(crate::SceneEmissionColor::channels),
             expected
         );
         assert_eq!(material.self_illumination(), None);
@@ -60,7 +60,7 @@ fn stock_emissive_strength_reports_only_the_clamped_effective_channel() {
             .into_stock_with_losses(raw, asset.white_texture)
             .unwrap();
         assert_eq!(
-            material.emission_colour().unwrap().channels(),
+            material.emission_color().unwrap().channels(),
             [
                 4_000_000,
                 if strength > 5.5 { 1_500_000 } else { 1_250_000 },
@@ -109,7 +109,7 @@ fn representable_strength_keeps_the_separate_emissive_texture_loss() {
         raw.emissive.map(|map| map.texture)
     );
     assert_eq!(
-        stock.emission_colour().unwrap().channels(),
+        stock.emission_color().unwrap().channels(),
         [1_600_000, 500_000, 0]
     );
 }

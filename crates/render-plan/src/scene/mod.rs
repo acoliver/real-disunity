@@ -128,7 +128,7 @@ pub use foliage_wind::{
 pub use impostor::{
     SceneAtlasSampling, SceneFadeBand, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
 };
-pub use material_features::SceneEmissionColour;
+pub use material_features::SceneEmissionColor;
 mod translucency;
 pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;
@@ -427,7 +427,7 @@ impl RenderScene {
                     material_limit,
                 )?;
                 let material = &self.resources.materials()[surface.material().raw() as usize];
-                if material.emission_colour().is_some() {
+                if material.emission_color().is_some() {
                     return Err(SceneValidationError::UnsupportedInput {
                         part: "terrain material emission colour",
                     });

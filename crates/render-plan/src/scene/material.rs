@@ -1,6 +1,6 @@
 //! Stock scene material, its channels and authored controls.
 
-use super::{SceneEmissionColour, SceneValidationError, TextureHandle};
+use super::{SceneEmissionColor, SceneValidationError, TextureHandle};
 
 /// Micro-unit scale shared by explicit material scalar properties.
 pub const MATERIAL_MICRO_SCALE: u64 = 1_000_000;
@@ -76,7 +76,7 @@ pub struct SceneMaterial {
     translucency_micro: u32,
     terrain_contact: Option<super::SceneTerrainContact>,
     features: Option<super::SceneMaterialFeatures>,
-    emission_colour: Option<SceneEmissionColour>,
+    emission_color: Option<SceneEmissionColor>,
     albedo: TextureHandle,
     normal: Option<TextureHandle>,
     roughness_metallic: Option<TextureHandle>,
@@ -270,7 +270,7 @@ impl SceneMaterial {
             translucency_micro: 0,
             terrain_contact: None,
             features: None,
-            emission_colour: None,
+            emission_color: None,
             albedo: parts.albedo,
             normal: parts.normal,
             roughness_metallic: parts.roughness_metallic,
@@ -317,14 +317,14 @@ impl SceneMaterial {
     /// When neither a separate map nor a packed emission lane supplies the mask,
     /// the colour emits at constant intensity.
     #[must_use]
-    pub const fn with_emission_colour(mut self, colour: SceneEmissionColour) -> Self {
-        self.emission_colour = Some(colour);
+    pub const fn with_emission_color(mut self, color: SceneEmissionColor) -> Self {
+        self.emission_color = Some(color);
         self
     }
 
     /// Returns the independent emission colour, if set.
-    pub const fn emission_colour(&self) -> Option<SceneEmissionColour> {
-        self.emission_colour
+    pub const fn emission_color(&self) -> Option<SceneEmissionColor> {
+        self.emission_color
     }
 
     /// Returns the roughness scalar in micro-units.

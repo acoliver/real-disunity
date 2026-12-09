@@ -188,7 +188,7 @@ pub struct MaterialUniform {
     /// the surface to nothing rather than leave it unoccluded. So presence is
     /// stated here instead of inferred there.
     pub texture_flags: u32,
-    pub emission_colour: Option<worldrunner_render_plan::SceneEmissionColour>,
+    pub emission_color: Option<worldrunner_render_plan::SceneEmissionColor>,
     /// Optional scene material inputs encoded after the stock uniform prefix.
     pub features: Option<worldrunner_render_plan::SceneMaterialFeatures>,
 }
@@ -230,7 +230,7 @@ impl MaterialUniform {
             roughness_micro: material.roughness_micro(),
             metalness_micro: material.metalness_micro(),
             texture_flags,
-            emission_colour: material.emission_colour(),
+            emission_color: material.emission_color(),
             features: material.features().copied(),
         }
     }
@@ -254,9 +254,9 @@ impl MaterialUniform {
         bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
         bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
         let mut flags = self.texture_flags;
-        if let Some(colour) = self.emission_colour {
-            flags |= shader::FLAG_EMISSION_COLOUR;
-            for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(colour.channels()) {
+        if let Some(color) = self.emission_color {
+            flags |= shader::FLAG_EMISSION_COLOR;
+            for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
                 slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
             }
         }

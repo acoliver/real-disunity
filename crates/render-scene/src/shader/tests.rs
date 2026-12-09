@@ -5,7 +5,7 @@
 //! a GPU attached.
 
 use super::{
-    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOUR, FLAG_NORMAL, FLAG_ROUGH_METAL,
+    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOR, FLAG_NORMAL, FLAG_ROUGH_METAL,
     FLAG_SELF_ILLUMINATION, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT, TERRAIN_FRAGMENT_ENTRY_POINT,
     TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT, fragment_entry_point,
 };
@@ -114,7 +114,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         FLAG_ROUGH_METAL,
         FLAG_AMBIENT_OCCLUSION,
         FLAG_SELF_ILLUMINATION,
-        FLAG_EMISSION_COLOUR,
+        FLAG_EMISSION_COLOR,
     ];
     for flag in flags {
         assert_eq!(flag.count_ones(), 1, "flag {flag} must be a single bit");
@@ -138,7 +138,7 @@ fn the_shader_flags_match_the_wgsl_constants() {
         ("FLAG_ROUGH_METAL", FLAG_ROUGH_METAL),
         ("FLAG_AMBIENT_OCCLUSION", FLAG_AMBIENT_OCCLUSION),
         ("FLAG_SELF_ILLUMINATION", FLAG_SELF_ILLUMINATION),
-        ("FLAG_EMISSION_COLOUR", FLAG_EMISSION_COLOUR),
+        ("FLAG_EMISSION_COLOR", FLAG_EMISSION_COLOR),
     ] {
         let declaration = format!("const {name}: u32 = {value}u;");
         assert!(

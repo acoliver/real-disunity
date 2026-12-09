@@ -100,7 +100,7 @@ pub const FLAG_AMBIENT_OCCLUSION: u32 = 4;
 
 /// Bit marking a material that supplies a self-illumination mask.
 pub const FLAG_SELF_ILLUMINATION: u32 = 8;
-pub const FLAG_EMISSION_COLOUR: u32 = 16;
+pub const FLAG_EMISSION_COLOR: u32 = 16;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]

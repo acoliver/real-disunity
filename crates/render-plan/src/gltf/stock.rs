@@ -6,7 +6,7 @@ use num_traits::ToPrimitive;
 use self::adjustments::{FactorAdjustments, MAX_NORMAL_SCALE};
 
 use crate::{
-    SceneAlphaMode, SceneAmbientOcclusion, SceneEmissionColour, SceneMaterial,
+    SceneAlphaMode, SceneAmbientOcclusion, SceneEmissionColor, SceneMaterial,
     SceneMaterialFeatures, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneNormalEncoding,
     SceneNormalY, SceneTint, SceneVertex, TextureHandle,
 };
@@ -656,16 +656,16 @@ impl Conversion<'_> {
     ) -> Result<SceneMaterial, StockConversionError> {
         let channels = self.raw.stock_emission().map(|channel| {
             channel
-                .min(f64::from(SceneEmissionColour::MAX_CHANNEL_MICRO))
+                .min(f64::from(SceneEmissionColor::MAX_CHANNEL_MICRO))
                 .to_u32()
                 .expect("validated, bounded emission fits u32")
         });
         if channels == [0; 3] {
             return Ok(material);
         }
-        let colour =
-            SceneEmissionColour::new(channels).map_err(|e| self.error("emissiveFactor", &e))?;
-        Ok(material.with_emission_colour(colour))
+        let color =
+            SceneEmissionColor::new(channels).map_err(|e| self.error("emissiveFactor", &e))?;
+        Ok(material.with_emission_color(color))
     }
 
     fn tint_channel(&self, i: usize) -> Result<u32, StockConversionError> {

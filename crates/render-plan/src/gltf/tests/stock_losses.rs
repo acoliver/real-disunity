@@ -242,7 +242,7 @@ fn active_emissive_texture_is_always_reported_as_a_stock_loss() {
 }
 
 #[test]
-fn emission_colour_gltf_constant_is_strict_and_lossless() {
+fn emission_color_gltf_constant_is_strict_and_lossless() {
     for (factor, channels) in [
         ([0.5, 0.5, 0.5], [500_000; 3]),
         ([0.8, 0.25, 0.0], [800_000, 250_000, 0]),
@@ -262,12 +262,12 @@ fn emission_colour_gltf_constant_is_strict_and_lossless() {
         assert!(losses.is_empty());
         assert_eq!(strict, lossy);
         assert_eq!(strict.self_illumination(), None);
-        assert_eq!(strict.emission_colour().unwrap().channels(), channels);
+        assert_eq!(strict.emission_color().unwrap().channels(), channels);
     }
 }
 
 #[test]
-fn emission_colour_gltf_texture_only_loses_the_rgb_map() {
+fn emission_color_gltf_texture_only_loses_the_rgb_map() {
     let asset = load_glb(
         &textured(&json!({"emissiveFactor":[0.8,0.25,0],"emissiveTexture":{"index":0}})),
         GltfOptions::default(),
@@ -305,7 +305,7 @@ fn emission_colour_gltf_texture_only_loses_the_rgb_map() {
         raw.emissive.map(|map| map.texture)
     );
     assert_eq!(
-        material.emission_colour().unwrap().channels(),
+        material.emission_color().unwrap().channels(),
         [800_000, 250_000, 0]
     );
 }

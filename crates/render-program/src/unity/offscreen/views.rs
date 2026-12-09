@@ -63,6 +63,14 @@ impl ViewCache {
         Ok(view)
     }
 
+    pub(super) fn note_reused(&self, count: usize) {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .counts
+            .reused += count;
+    }
+
     pub(super) fn counts(&self) -> ViewCounts {
         self.shared
             .lock()

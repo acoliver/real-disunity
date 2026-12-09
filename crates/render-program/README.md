@@ -694,7 +694,12 @@ A DOTS storage slot retains the window's size class, and every build binds and v
 Draws with the same PGlobals layout, global layer and view can share packed constants when their effective property readings agree.
 Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
 Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.
+A build resolves the placement of each validated packed block once and shares bytes across distinct blocks only after exact comparison.
+Taking back a refused draw releases its added placements and invalidates references to those placements.
 A sampled texture's generation can invalidate its read description without invalidating a write-only attachment that still has the same allocation.
+Draws can share checked geometry and sampled binding data within one build.
+The planner reads the tracker in record order, so a write between two draws can change which mip levels the later draw binds and the versions it declares.
+The planner checks feedback against the current record's attachments even when a sampled binding is shared.
 
 Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
 Different storage-buffer binding sizes can produce different layouts for the same program and render state.

@@ -2,7 +2,9 @@
 //! bytes sharing one slice.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use super::build_metrics::BuildMetrics;
 use super::error::OffscreenError;
 
 /// The sizes a frame's constants must stay within.
@@ -29,6 +31,22 @@ struct Placed {
     before: usize,
     opened: bool,
     hash: Option<blake3::Hash>,
+    serial: u64,
+}
+
+/// A journal position can be reused after rollback, so its serial is never rewound.
+#[derive(Clone, Copy)]
+struct LivePlacement {
+    at: Placement,
+    len: usize,
+    journal: usize,
+    serial: u64,
+}
+
+struct IdentityMemo {
+    _identity: Arc<()>,
+    hash: blake3::Hash,
+    placement: LivePlacement,
 }
 
 /// The constants of a frame's draws, as chunks that each fit one buffer.
@@ -41,7 +59,9 @@ pub(super) struct ConstantsPlan {
     alignment: usize,
     limits: ConstantsLimits,
     total: u64,
-    shared: HashMap<blake3::Hash, Placement>,
+    shared: HashMap<blake3::Hash, LivePlacement>,
+    identities: HashMap<usize, IdentityMemo>,
+    next_serial: u64,
     journal: Vec<Placed>,
     /// The blocks pushed and the ones that took an earlier slice, draws left out later included.
     blocks: usize,
@@ -56,6 +76,8 @@ impl ConstantsPlan {
             limits,
             total: 0,
             shared: HashMap::new(),
+            identities: HashMap::new(),
+            next_serial: 0,
             journal: Vec::new(),
             blocks: 0,
             shared_blocks: 0,
@@ -113,7 +135,21 @@ impl ConstantsPlan {
     /// Fails when the block is larger than a binding or a buffer may be, or when the chunks would
     /// hold more than the limit. Neither is cured by another split, so the frame is refused at
     /// once, before the rest of its draws are packed.
-    pub(super) fn push(&mut self, slice: &[u8]) -> Result<Placement, OffscreenError> {
+    #[cfg(test)]
+    pub(super) fn push(
+        &mut self,
+        slice: &[u8],
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<Placement, OffscreenError> {
+        self.push_identified(slice, None, metrics)
+    }
+
+    pub(super) fn push_identified(
+        &mut self,
+        slice: &[u8],
+        identity: Option<Arc<()>>,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<Placement, OffscreenError> {
         let len = slice.len() as u64;
         let largest = self.limits.block.min(self.limits.chunk);
         if len > largest {
@@ -123,13 +159,49 @@ impl ConstantsPlan {
             });
         }
         self.blocks += 1;
-        let hash = blake3::hash(slice);
-        if let Some(&placement) = self.shared.get(&hash)
-            && self.bytes_at(placement, slice.len()) == Some(slice)
+        let identity = identity.map(|identity| (Arc::as_ptr(&identity) as usize, identity));
+        let key = identity.as_ref().map(|(key, _)| *key);
+        let memo = key.and_then(|key| self.identities.get(&key));
+        if let Some(placement) = memo.map(|memo| memo.placement)
+            && self
+                .journal
+                .get(placement.journal)
+                .is_some_and(|p| p.serial == placement.serial)
         {
             self.shared_blocks += 1;
-            return Ok(placement);
+            return Ok(placement.at);
         }
+        let hash = memo.map_or_else(|| hash_bytes(slice, metrics), |memo| memo.hash);
+        let placement = if let Some(&same) = self.shared.get(&hash)
+            && same.len == slice.len()
+            && self.bytes_at(same.at, same.len) == Some(slice)
+        {
+            self.shared_blocks += 1;
+            same
+        } else {
+            self.place(slice, hash, metrics)?
+        };
+        if let Some((key, identity)) = identity {
+            self.identities.insert(
+                key,
+                IdentityMemo {
+                    _identity: identity,
+                    hash,
+                    placement,
+                },
+            );
+        }
+        Ok(placement.at)
+    }
+
+    fn place(
+        &mut self,
+        slice: &[u8],
+        hash: blake3::Hash,
+        metrics: Option<&BuildMetrics>,
+    ) -> Result<LivePlacement, OffscreenError> {
+        #[cfg(not(feature = "test-support"))]
+        let _ = metrics;
         let last = self.chunks.last().map_or(0, Vec::len);
         let start = last.next_multiple_of(self.alignment);
         let opened = self.chunks.is_empty() || (start + slice.len()) as u64 > self.limits.chunk;
@@ -149,25 +221,41 @@ impl ConstantsPlan {
         if opened {
             self.chunks.push(Vec::new());
         }
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = metrics {
+            metrics
+                .constant_placements
+                .set(metrics.constant_placements.get() + 1);
+        }
         let chunk_index = self.chunks.len() - 1;
         let chunk = &mut self.chunks[chunk_index];
         let before = if opened { 0 } else { chunk.len() };
         chunk.resize(start, 0);
         chunk.extend(slice);
         self.total = needed;
-        let placement = Placement {
-            chunk: chunk_index,
-            offset: start as u64,
+        let placement = LivePlacement {
+            at: Placement {
+                chunk: chunk_index,
+                offset: start as u64,
+            },
+            len: slice.len(),
+            journal: self.journal.len(),
+            serial: self.next_serial,
         };
+        self.next_serial += 1;
         // A hash already taken by other bytes is not registered, so those bytes keep their entry.
-        let registered = !self.shared.contains_key(&hash);
-        if registered {
-            self.shared.insert(hash, placement);
-        }
+        let registered =
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.shared.entry(hash) {
+                entry.insert(placement);
+                Some(hash)
+            } else {
+                None
+            };
         self.journal.push(Placed {
             before,
             opened,
-            hash: registered.then_some(hash),
+            hash: registered,
+            serial: placement.serial,
         });
         Ok(placement)
     }
@@ -178,6 +266,18 @@ impl ConstantsPlan {
             .get(placement.chunk)?
             .get(start..start.checked_add(len)?)
     }
+}
+
+fn hash_bytes(slice: &[u8], metrics: Option<&BuildMetrics>) -> blake3::Hash {
+    #[cfg(not(feature = "test-support"))]
+    let _ = metrics;
+    #[cfg(feature = "test-support")]
+    if let Some(metrics) = metrics {
+        metrics
+            .constant_hashes
+            .set(metrics.constant_hashes.get() + 1);
+    }
+    blake3::hash(slice)
 }
 
 #[cfg(test)]
@@ -202,9 +302,9 @@ mod tests {
     #[test]
     fn a_block_starts_at_the_alignment_and_a_full_chunk_opens_the_next() {
         let mut plan = plan(16, 1024);
-        assert_eq!(plan.push(&[1; 6]).unwrap(), at(0, 0));
-        assert_eq!(plan.push(&[2; 6]).unwrap(), at(0, 8));
-        assert_eq!(plan.push(&[3; 6]).unwrap(), at(1, 0));
+        assert_eq!(plan.push(&[1; 6], None).unwrap(), at(0, 0));
+        assert_eq!(plan.push(&[2; 6], None).unwrap(), at(0, 8));
+        assert_eq!(plan.push(&[3; 6], None).unwrap(), at(1, 0));
         assert_eq!(plan.chunks()[0].len(), 14);
         assert_eq!(plan.total_bytes(), 20);
     }
@@ -212,33 +312,56 @@ mod tests {
     #[test]
     fn equal_bytes_take_the_place_of_the_first() {
         let mut plan = plan(16, 1024);
-        let first = plan.push(&[7; 8]).unwrap();
-        plan.push(&[8; 8]).unwrap();
-        assert_eq!(plan.push(&[7; 8]).unwrap(), first);
+        let first = plan.push(&[7; 8], None).unwrap();
+        plan.push(&[8; 8], None).unwrap();
+        assert_eq!(plan.push(&[7; 8], None).unwrap(), first);
         assert_eq!(plan.total_bytes(), 16);
         // The same bytes of another length are another block.
-        assert_ne!(plan.push(&[7; 4]).unwrap(), first);
+        assert_ne!(plan.push(&[7; 4], None).unwrap(), first);
     }
 
     #[test]
     fn taking_back_a_draw_takes_back_what_it_added_and_the_slices_it_made() {
         let mut plan = plan(16, 1024);
-        plan.push(&[1; 8]).unwrap();
+        plan.push(&[1; 8], None).unwrap();
         let mark = plan.mark();
-        plan.push(&[2; 8]).unwrap();
-        plan.push(&[3; 8]).unwrap();
+        plan.push(&[2; 8], None).unwrap();
+        plan.push(&[3; 8], None).unwrap();
         plan.rollback(mark);
         assert_eq!(plan.chunks().len(), 1);
         assert_eq!(plan.total_bytes(), 8);
         // The rolled-back bytes are placed afresh, not found at their old place.
-        assert_eq!(plan.push(&[3; 8]).unwrap(), at(0, 8));
-        assert_eq!(plan.push(&[1; 8]).unwrap(), at(0, 0));
+        assert_eq!(plan.push(&[3; 8], None).unwrap(), at(0, 8));
+        assert_eq!(plan.push(&[1; 8], None).unwrap(), at(0, 0));
+    }
+
+    #[test]
+    fn a_rolled_back_identity_never_reuses_a_replaced_placement() {
+        let mut plan = plan(64, 1024);
+        let identity = Arc::new(());
+        plan.push(&[1; 8], None).unwrap();
+        let mark = plan.mark();
+        plan.push_identified(&[2; 8], Some(identity.clone()), None)
+            .unwrap();
+        plan.rollback(mark);
+        plan.push(&[3; 8], None).unwrap();
+
+        assert_eq!(
+            plan.push_identified(&[2; 8], Some(identity), None).unwrap(),
+            at(0, 16)
+        );
+        assert_eq!(
+            plan.chunks()[0],
+            [
+                1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2
+            ]
+        );
     }
 
     #[test]
     fn a_block_that_fits_no_buffer_is_refused_with_the_sizes() {
         let mut plan = plan(16, 1024);
-        let error = plan.push(&[0; 17]).unwrap_err();
+        let error = plan.push(&[0; 17], None).unwrap_err();
         assert!(matches!(
             error,
             OffscreenError::ConstantsTooLarge { len: 17, limit: 16 }
@@ -251,7 +374,7 @@ mod tests {
                 total: 1024,
             },
         );
-        let error = plan.push(&[0; 9]).unwrap_err();
+        let error = plan.push(&[0; 9], None).unwrap_err();
         assert!(matches!(
             error,
             OffscreenError::ConstantsTooLarge { len: 9, limit: 8 }
@@ -261,8 +384,8 @@ mod tests {
     #[test]
     fn constants_past_the_total_are_refused_where_they_pass_it() {
         let mut plan = plan(16, 24);
-        plan.push(&[1; 16]).unwrap();
-        let error = plan.push(&[2; 16]).unwrap_err();
+        plan.push(&[1; 16], None).unwrap();
+        let error = plan.push(&[2; 16], None).unwrap_err();
         assert!(matches!(
             error,
             OffscreenError::ConstantsOverBudget {

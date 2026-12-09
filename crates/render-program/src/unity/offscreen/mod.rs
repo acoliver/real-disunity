@@ -25,6 +25,7 @@ mod finish;
 mod finish_cache;
 mod format;
 pub mod frame;
+mod frame_draws;
 mod keywords;
 mod list_steps;
 mod meshes;
@@ -39,6 +40,7 @@ pub mod producer;
 mod raster;
 mod readback;
 mod resample;
+mod sampled_payloads;
 mod sampling;
 mod selection;
 mod selection_inputs;
@@ -127,6 +129,7 @@ pub struct OffscreenState {
     pipelines: HashMap<blake3::Hash, CachedPipeline>,
     finish_cache: FinishCache,
     operation_storage: crate::offscreen::OperationStorage,
+    frame_draws: frame_draws::FrameDraws,
     /// The buffers the frame's constants are uploaded into, one for each chunk, with their sizes.
     constants: Vec<(BufferHandle, u64)>,
     /// The most bytes one constants buffer may hold, when the host lowers it from the default.
@@ -167,6 +170,7 @@ impl OffscreenState {
             pipelines: HashMap::new(),
             finish_cache: FinishCache::default(),
             operation_storage: crate::offscreen::OperationStorage::default(),
+            frame_draws: frame_draws::FrameDraws::default(),
             constants: Vec::new(),
             constants_limit: None,
             constants_total_limit: None,
@@ -392,7 +396,8 @@ impl OffscreenState {
             defaults,
             tracker: &mut storage.tracker,
             constants: &mut storage.constants,
-            planning: &mut self.planning,
+            draws: &mut self.frame_draws,
+            planning: Some(&mut self.planning),
             selection_inputs: &mut self.selection_inputs,
             global_blocks: packed_blocks::GlobalBlocks::default(),
             keyword_sets: &mut self.keyword_sets,
@@ -402,6 +407,7 @@ impl OffscreenState {
             shares: &mut storage.shares,
             probing: false,
             constant_fragment: false,
+            geometry_cache: HashMap::new(),
         };
         // A 3D texture is for kernels; only a record that names it is refused.
         for spec in &frame.render_textures {
@@ -414,7 +420,7 @@ impl OffscreenState {
             frame,
             selected.map(|(producer, _)| producer.record_index),
         );
-        services.planning.finish_frame(frame.records.len());
+        services.planning().finish_frame(frame.records.len());
         let planned = planned?;
         Ok(PlannedRecords {
             steps: planned.steps,

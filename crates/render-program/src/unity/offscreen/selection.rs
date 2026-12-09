@@ -1,7 +1,7 @@
 //! Retained selections contain only CPU descriptions and resource names/handles. Applying one
 //! still imports resources, checks their current state and builds new tracker views.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -58,7 +58,7 @@ impl TextureRevision {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub(super) enum DrawSource {
     Renderer(MaterialId, RendererId, usize, MeshId),
     Blit(MaterialId, MeshId),
@@ -145,13 +145,12 @@ impl RecordKey {
 pub(super) struct RetainedPlanning {
     records: Vec<RetainedRecord>,
     record: usize,
-    draw: usize,
 }
 
 #[derive(Default)]
 struct RetainedRecord {
     key: Option<RecordKey>,
-    draws: Vec<RetainedDraw>,
+    passes: HashMap<PassSelector, HashMap<DrawSource, DrawOccurrences>>,
     views: Option<Arc<AttachmentViews>>,
 }
 
@@ -161,17 +160,56 @@ pub(super) struct RetainedDraw {
     pub(super) blocks: PackedBlocks,
 }
 
+/// Slots are visited in occurrence order for a repeated source/pass. Other sources can change
+/// queue position without moving or invalidating these slots.
+#[derive(Default)]
+struct DrawOccurrences {
+    first: Box<RetainedDraw>,
+    repeated: Vec<StableDraw>,
+    visited: usize,
+}
+
+struct StableDraw(Box<RetainedDraw>);
+
+impl DrawOccurrences {
+    fn next(&mut self) -> &mut RetainedDraw {
+        let index = self.visited;
+        self.visited += 1;
+        if index == 0 {
+            return &mut self.first;
+        }
+        if index > self.repeated.len() {
+            self.repeated.push(StableDraw(Box::default()));
+        }
+        &mut self.repeated[index - 1].0
+    }
+
+    fn clear_selections(&mut self) {
+        self.first.selection = None;
+        for slot in &mut self.repeated {
+            slot.0.selection = None;
+        }
+    }
+
+    fn finish(&mut self) -> bool {
+        let visited = std::mem::take(&mut self.visited);
+        self.repeated.truncate(visited.saturating_sub(1));
+        visited > 0
+    }
+}
+
 impl RetainedPlanning {
     pub(super) fn begin_record(&mut self, index: usize, key: RecordKey) {
         if self.records.len() <= index {
             self.records.resize_with(index + 1, RetainedRecord::default);
         }
         self.record = index;
-        self.draw = 0;
         let record = &mut self.records[index];
         if record.key.as_ref() != Some(&key) {
-            for draw in &mut record.draws {
-                draw.selection = None;
+            for sources in record.passes.values_mut() {
+                for draws in sources.values_mut() {
+                    draws.clear_selections();
+                }
             }
             if !record.key.as_ref().is_some_and(|old| {
                 old.kind == key.kind && old.colors == key.colors && old.depth == key.depth
@@ -186,21 +224,24 @@ impl RetainedPlanning {
         &mut self.records[self.record].views
     }
 
-    pub(super) fn take_draw(&mut self) -> RetainedDraw {
-        let draws = &mut self.records[self.record].draws;
-        if self.draw == draws.len() {
-            draws.push(RetainedDraw::default());
+    pub(super) fn draw_slot(&mut self, spec: &DrawSpec<'_>) -> &mut RetainedDraw {
+        let passes = &mut self.records[self.record].passes;
+        if !passes.contains_key(spec.selector) {
+            passes.insert(spec.selector.clone(), HashMap::new());
         }
-        std::mem::take(&mut draws[self.draw])
-    }
-
-    pub(super) fn finish_draw(&mut self, draw: RetainedDraw) {
-        self.records[self.record].draws[self.draw] = draw;
-        self.draw += 1;
+        passes
+            .get_mut(spec.selector)
+            .expect("current selector")
+            .entry(spec.source)
+            .or_default()
+            .next()
     }
 
     pub(super) fn finish_record(&mut self) {
-        self.records[self.record].draws.truncate(self.draw);
+        self.records[self.record].passes.retain(|_, sources| {
+            sources.retain(|_, slots| slots.finish());
+            !sources.is_empty()
+        });
     }
 
     pub(super) fn finish_frame(&mut self, records: usize) {
@@ -214,7 +255,7 @@ pub(super) struct Selection {
     pub(super) unset: BTreeSet<String>,
     pub(super) textures: Vec<ChosenTexture>,
     pub(super) storage: Vec<StorageInput>,
-    pub(super) geometry: Option<GeometryDescription>,
+    pub(super) geometry: Option<Arc<GeometryDescription>>,
     pub(super) reads_described: bool,
     pub(super) key: SelectionKey,
 }

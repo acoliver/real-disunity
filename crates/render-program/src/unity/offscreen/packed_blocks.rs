@@ -68,7 +68,7 @@ impl GlobalBlocks {
         layers: &[&PropertySet],
         counters: &Counters,
         metrics: Option<&BuildMetrics>,
-    ) -> Result<Option<&PackedConstants>, ConstantError> {
+    ) -> Result<Option<Arc<Block>>, ConstantError> {
         use std::collections::hash_map::Entry;
 
         let layout = &entry.constants[index].buffer;
@@ -89,20 +89,20 @@ impl GlobalBlocks {
             Entry::Vacant(block) => {
                 let first = draw.get((entry, index, min_len), layers, counters, metrics)?;
                 return Ok(Some(
-                    &block
+                    block
                         .insert(SharedReads {
                             first: first.clone(),
                             base: None,
                         })
                         .first
-                        .packed,
+                        .clone(),
                 ));
             }
         };
         if held.first.matches_values(layout, layers) {
             draw.remember(entry, index, &held.first);
             counters.blocks_reused();
-            return Ok(Some(&held.first.packed));
+            return Ok(Some(held.first.clone()));
         }
         if held.base.is_some() {
             let base = held
@@ -113,7 +113,7 @@ impl GlobalBlocks {
                 draw.remember(entry, index, base);
                 counters.blocks_reused();
             }
-            return Ok(base.map(|base| &base.packed));
+            return Ok(base.cloned());
         }
         let base = [scope.view.unwrap_or(scope.globals), scope.globals];
         if !readings(layout, layers)
@@ -123,18 +123,18 @@ impl GlobalBlocks {
             return Ok(None);
         }
         let base = draw.get((entry, index, min_len), layers, counters, metrics)?;
-        Ok(Some(&held.base.insert(base.clone()).packed))
+        Ok(Some(held.base.insert(base.clone()).clone()))
     }
 }
 
 pub(super) struct Block {
+    identity: Arc<()>,
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
     sources: Vec<Option<PropertyValue>>,
     pub(super) packed: PackedConstants,
 }
-
 impl PackedBlocks {
     pub(super) fn get(
         &mut self,
@@ -179,6 +179,10 @@ impl PackedBlocks {
 }
 
 impl Block {
+    pub(super) fn identity(&self) -> Arc<()> {
+        self.identity.clone()
+    }
+
     fn matches(
         &self,
         entry: &Arc<ProgramEntry>,
@@ -224,6 +228,7 @@ impl Block {
             .map(Option::<&PropertyValue>::cloned)
             .collect();
         Ok(Self {
+            identity: Arc::new(()),
             entry: entry.clone(),
             index,
             min_len,

@@ -7,10 +7,6 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use worldrunner_render_post::contracts::ResourceUse;
-use worldrunner_render_post::contracts::SamplerBinding;
-use worldrunner_render_post::contracts::TextureBinding;
-
 use crate::budget::Reservation;
 use crate::error::ProgramError;
 use crate::ids::TextureId;
@@ -42,6 +38,7 @@ use super::depth_range;
 use super::dots::DotsDraw;
 use super::error::OffscreenError;
 use super::frame::{Material, UndeclaredTextures};
+use super::frame_draws::{BindingRanges, DrawIndex, DrawMark, FrameDraws};
 use super::keywords::{KeywordSetId, KeywordSets, PreparedKeywords};
 use super::meshes::MeshTable;
 use super::packed_blocks::{GlobalBlocks, GlobalScope, PackedBlocks};
@@ -54,7 +51,6 @@ use super::selection::{
 };
 use super::selection_inputs::{InputStamp, SelectionInputs};
 use super::steps::Globals;
-use super::storage_buffers::PendingStorage;
 use super::storage_buffers::check_stage_limits;
 use super::storage_buffers::require_buffers;
 use super::texel_size;
@@ -69,17 +65,24 @@ pub(super) struct ProgramEntry {
     /// The pass of the first sub-shader the program is.
     pub(super) pass: usize,
     pub(super) constants: Vec<ConstantBufferTarget>,
+    /// Uniform target index by pipeline layout slot.
+    pub(super) uniform_indices: Vec<Option<usize>>,
+    /// Sampler slot index paired with each texture slot.
+    pub(super) sampler_indices: Vec<Option<usize>>,
     pub(super) textures: Vec<TextureTarget>,
     /// The structured buffers the stages declare, by the property that names each.
     pub(super) buffers: Vec<BufferTarget>,
-    /// The sampler binding split from the texture at a set and binding.
-    pub(super) samplers: HashMap<(u32, u32), u32>,
-    /// The names the shader gives its samplers, by set and binding.
-    pub(super) sampler_names: HashMap<(u32, u32), String>,
+    pub(super) sampler_slots: Vec<SamplerSlot>,
     /// The vertex inputs the vertex stage declares, by location.
     pub(super) inputs: DeclaredInputs,
     /// The color locations the fragment stage writes.
     pub(super) color_outputs: Vec<u32>,
+}
+
+pub(super) struct SamplerSlot {
+    pub(super) layout: usize,
+    pub(super) kind: wgpu::SamplerBindingType,
+    pub(super) name: Option<String>,
 }
 
 impl ProgramEntry {
@@ -112,14 +115,9 @@ pub(super) struct PendingConstant {
 pub(super) struct DrawPlan {
     pub(super) entry: Arc<ProgramEntry>,
     pub(super) state: RenderState,
-    pub(super) constants: Vec<PendingConstant>,
-    pub(super) textures: Vec<(u32, TextureBinding)>,
-    pub(super) samplers: Vec<(u32, SamplerBinding)>,
-    /// The read-only structured buffers the draw binds.
-    pub(super) storage: Vec<PendingStorage>,
-    pub(super) texture_uses: Vec<ResourceUse>,
+    pub(super) bindings: BindingRanges,
     /// What a probed camera render's look needs, noted only while the services are probing.
-    pub(super) facts: Option<DrawFacts>,
+    pub(super) facts: Option<Box<DrawFacts>>,
     /// The texture properties the draw reads a stand-in for, with the reason the layers gave, or
     /// `texture_binding::UNDECLARED_REASON` for a slot no layer explains. A draw left out reports none.
     pub(super) stand_ins: Vec<(String, String)>,
@@ -174,7 +172,8 @@ pub(super) struct Services<'a> {
     pub(super) defaults: DefaultBuffers,
     pub(super) tracker: &'a mut Tracker,
     pub(super) constants: &'a mut ConstantsPlan,
-    pub(super) planning: &'a mut RetainedPlanning,
+    pub(super) draws: &'a mut FrameDraws,
+    pub(super) planning: Option<&'a mut RetainedPlanning>,
     pub(super) selection_inputs: &'a mut SelectionInputs,
     pub(super) global_blocks: GlobalBlocks,
     pub(super) keyword_sets: &'a mut KeywordSets,
@@ -188,7 +187,11 @@ pub(super) struct Services<'a> {
     /// Whether the draws planned now use a fragment stage that writes a constant colour, whatever
     /// the pass's own does.
     pub(super) constant_fragment: bool,
+    /// Current-lease geometry payloads shared by equivalent draw recipes.
+    pub(super) geometry_cache: GeometryCache,
 }
+
+pub(super) type GeometryCache = HashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
 
 impl Services<'_> {
     pub(super) fn keywords(
@@ -209,18 +212,34 @@ impl Services<'_> {
     pub(super) fn plan_program(
         &mut self,
         spec: &DrawSpec<'_>,
-    ) -> Result<(DrawPlan, PlannedGeometry), OffscreenError> {
-        let mut retained = self.planning.take_draw();
-        let planned = self.plan_draw(spec, &mut retained);
-        self.planning.finish_draw(retained);
+    ) -> Result<(DrawIndex, Arc<PlannedGeometry>), OffscreenError> {
+        // Detach the borrow so the planner can use its other services with the slot in place.
+        let retained = self.planning.take().expect("retained planning is attached");
+        let planned = self.plan_draw(spec, retained.draw_slot(spec));
+        self.planning = Some(retained);
         planned
+    }
+
+    pub(super) fn draw_mark(&self) -> (usize, DrawMark) {
+        (self.constants.mark(), self.draws.mark())
+    }
+
+    pub(super) fn rollback_draw(&mut self, (constants, output): (usize, DrawMark)) {
+        self.constants.rollback(constants);
+        self.draws.rollback(output);
+    }
+
+    pub(super) fn planning(&mut self) -> &mut RetainedPlanning {
+        self.planning
+            .as_deref_mut()
+            .expect("retained planning is attached")
     }
 
     fn plan_draw(
         &mut self,
         spec: &DrawSpec<'_>,
         retained: &mut RetainedDraw,
-    ) -> Result<(DrawPlan, PlannedGeometry), OffscreenError> {
+    ) -> Result<(DrawIndex, Arc<PlannedGeometry>), OffscreenError> {
         let inputs = self.selection_inputs.stamp(
             spec.layers.as_slice(),
             matches!(spec.source, DrawSource::Blit(..)),
@@ -238,6 +257,12 @@ impl Services<'_> {
                 selection.insert(self.select(spec, inputs)?)
             }
         };
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = self.metrics {
+            metrics
+                .draw_plans_applied
+                .set(metrics.draw_plans_applied.get() + 1);
+        }
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
         if !std::mem::replace(&mut selected.reads_described, true) {
             self.runtime.counters.reads_described(1);
@@ -269,16 +294,45 @@ impl Services<'_> {
                         .descriptions_rebuilt
                         .set(metrics.descriptions_rebuilt.get() + 1);
                 }
-                empty.insert(described)
+                empty.insert(Arc::new(described))
             }
         };
-        Ok((plan, geometry.register(self)?))
+        let geometry = self.register_geometry(geometry)?;
+        Ok((self.draws.push_plan(plan), geometry))
     }
 
-    /// Adds the names a kept draw left unset to those the frame reports. A draw left out reports
-    /// none, whichever step refused it.
-    pub(super) fn keep_unset(&mut self, plan: &DrawPlan) {
-        self.missing.extend(plan.unset.iter().cloned());
+    fn register_geometry(
+        &mut self,
+        description: &Arc<GeometryDescription>,
+    ) -> Result<Arc<PlannedGeometry>, OffscreenError> {
+        let key = description.cache_key;
+        if let Some((_, planned)) = self.geometry_cache.get(&key).and_then(|candidates| {
+            candidates
+                .iter()
+                .find(|(cached, _)| cached.same_recipe(description))
+        }) {
+            return Ok(planned.clone());
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = self.metrics {
+            metrics
+                .geometry_registrations
+                .set(metrics.geometry_registrations.get() + 1);
+        }
+        let planned = Arc::new(description.register(self)?);
+        self.geometry_cache
+            .entry(key)
+            .or_default()
+            .push((description.clone(), planned.clone()));
+        Ok(planned)
+    }
+
+    /// Move kept-only diagnostics out of the frame row once the draw passed its checks.
+    pub(super) fn note_kept(&mut self, index: DrawIndex) {
+        let plan = self.draws.plan_mut(index);
+        self.counts.note_stand_ins(&plan.stand_ins);
+        plan.stand_ins.clear();
+        self.missing.append(&mut plan.unset);
     }
 
     /// Build the frame-local bindings and check them against the current tracker.
@@ -293,22 +347,37 @@ impl Services<'_> {
         let mut plan = DrawPlan {
             entry: entry.clone(),
             state: chosen.state.clone(),
-            constants: Vec::new(),
-            textures: Vec::new(),
-            samplers: Vec::new(),
-            storage: Vec::new(),
-            texture_uses: Vec::new(),
-            facts: self.probing.then(DrawFacts::default),
+            bindings: BindingRanges::default(),
+            facts: self.probing.then(Box::default),
             stand_ins: Vec::new(),
             unset: chosen.unset.clone(),
         };
         let mut textures = chosen.textures.iter_mut().peekable();
-        let mut sampler_states = HashMap::new();
+        let mark = self.draws.binding_mark();
+        self.draws.sampler_states.clear();
+        self.draws
+            .sampler_states
+            .resize(entry.sampler_slots.len(), None);
         let mut any_unfiltered = false;
         for (index, slot) in slots.iter().enumerate() {
             match slot.ty {
                 wgpu::BindingType::Buffer { .. } => {
-                    self.bind_constants(spec, entry, slot, &mut plan, blocks)?;
+                    if matches!(
+                        slot.ty,
+                        wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            ..
+                        }
+                    ) {
+                        let constant = entry.uniform_indices[index].ok_or(
+                            OffscreenError::UnsupportedBinding {
+                                set: slot.set,
+                                binding: slot.binding,
+                                what: "a uniform buffer no parameter describes",
+                            },
+                        )?;
+                        self.bind_constants(spec, entry, constant, slot, &mut plan, blocks)?;
+                    }
                 }
                 wgpu::BindingType::Texture { .. } => {
                     let texture = textures.next_if(|texture| texture.slot == index).ok_or(
@@ -318,25 +387,24 @@ impl Services<'_> {
                             what: "a texture no parameter names",
                         },
                     )?;
-                    let read = self.bind_texture(spec, entry, slot, &mut plan, texture)?;
+                    let (id, read) = self.bind_texture(spec, entry, slot, &mut plan, texture)?;
+                    self.draws.textures.push(id);
                     any_unfiltered |= read.unfiltered;
-                    if let Some(sampler) = entry.samplers.get(&(slot.set, slot.binding)) {
-                        let key = (slot.set, *sampler);
-                        sampler_states.insert(key, sampling::merge(sampler_states.get(&key), read));
+                    if let Some(sampler) = entry.sampler_indices[index] {
+                        let state = &mut self.draws.sampler_states[sampler];
+                        *state = Some(sampling::merge(state.as_ref(), read));
                     }
                 }
                 _ => {}
             }
         }
-        for slot in slots {
-            if let wgpu::BindingType::Sampler(kind) = slot.ty {
-                let states = (&sampler_states, any_unfiltered);
-                self.bind_sampler(entry, slot, kind, states, &mut plan);
-            }
+        for (index, sampler) in entry.sampler_slots.iter().enumerate() {
+            self.bind_sampler(sampler, &slots[sampler.layout], index, any_unfiltered);
         }
         for input in &mut chosen.storage {
-            self.bind_storage(spec, input, &mut plan)?;
+            self.bind_storage(spec, input)?;
         }
+        plan.bindings = self.draws.ranges(mark);
         Ok(plan)
     }
 
@@ -437,17 +505,36 @@ impl Services<'_> {
         constants.extend(variant.fragment.constant_buffer_targets()?);
         let mut textures = variant.vertex.texture_targets()?;
         textures.extend(variant.fragment.texture_targets()?);
-        let samplers = sampler_pairs(variant);
-        let sampler_names = sampler_names(variant);
+        let slots = program.layout().slots();
+        let uniform_indices = slots
+            .iter()
+            .map(|slot| {
+                matches!(
+                    slot.ty,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        ..
+                    }
+                )
+                .then(|| {
+                    constants
+                        .iter()
+                        .position(|target| (target.set, target.binding) == (slot.set, slot.binding))
+                })
+                .flatten()
+            })
+            .collect();
+        let (sampler_indices, sampler_slots) = compile_samplers(variant, slots);
         Ok(ProgramEntry {
             program,
             variant: variant.clone(),
             pass,
             constants,
+            uniform_indices,
+            sampler_indices,
             textures,
             buffers: [vertex_buffers, fragment_buffers].concat(),
-            samplers,
-            sampler_names,
+            sampler_slots,
             inputs: declared_inputs(&variant.vertex),
             color_outputs,
         })
@@ -457,6 +544,7 @@ impl Services<'_> {
         &mut self,
         spec: &DrawSpec<'_>,
         entry: &Arc<ProgramEntry>,
+        index: usize,
         slot: &Slot,
         plan: &mut DrawPlan,
         blocks: &mut PackedBlocks,
@@ -470,15 +558,6 @@ impl Services<'_> {
         else {
             return Ok(());
         };
-        let index = entry
-            .constants
-            .iter()
-            .position(|t| (t.set, t.binding) == (slot.set, slot.binding))
-            .ok_or(OffscreenError::UnsupportedBinding {
-                set: slot.set,
-                binding: slot.binding,
-                what: "a uniform buffer no parameter describes",
-            })?;
         let _pack_span = BuildSpan::start(self.metrics.map(|metrics| &metrics.pack_constants));
         let target = &entry.constants[index];
         let min_len = usize::try_from(slot.min_size).unwrap_or(usize::MAX);
@@ -488,38 +567,48 @@ impl Services<'_> {
             &spec.layers,
             &target.buffer,
         );
-        let mut values = spec.layers.values();
-        values.push(&texel_sizes);
+        let mut sets = [&texel_sizes; super::steps::MAX_DRAW_LAYERS + 2];
+        let layers = spec.layers.as_slice();
+        for (set, layer) in sets[1..].iter_mut().zip(layers) {
+            *set = &layer.values;
+        }
+        let end = layers.len() + 2;
+        let values = &sets[1..end];
         let dots = spec
             .dots
-            .map(|dots| dots.values(&target.buffer, &values))
+            .map(|dots| dots.values(&target.buffer, values))
             .transpose()?;
         // The batch's own values come first: they are what the draw's variant is for.
-        if let Some(set) = &dots {
-            values.insert(0, set);
-        }
+        let values = if let Some(set) = &dots {
+            sets[0] = set;
+            &sets[..end]
+        } else {
+            values
+        };
         let counters = &self.runtime.counters;
-        let packed = match self.global_blocks.get(
+        let block = match self.global_blocks.get(
             spec.global_scope,
             blocks,
             (entry, index, min_len),
-            &values,
+            values,
             counters,
             self.metrics,
         )? {
             Some(shared) => shared,
-            None => {
-                &blocks
-                    .get((entry, index, min_len), &values, counters, self.metrics)?
-                    .packed
-            }
+            None => blocks
+                .get((entry, index, min_len), values, counters, self.metrics)?
+                .clone(),
         };
+        let packed = &block.packed;
         if let Some(facts) = plan.facts.as_mut() {
-            facts.note_constants(&target.buffer, packed, slot.visibility, &values);
+            facts.note_constants(&target.buffer, packed, slot.visibility, values);
         }
         plan.unset.extend(packed.missing.iter().cloned());
-        let placed = self.constants.push(&packed.bytes)?;
-        plan.constants.push(PendingConstant {
+        let identity = Some(block.identity());
+        let placed = self
+            .constants
+            .push_identified(&packed.bytes, identity, self.metrics)?;
+        self.draws.pending.push(PendingConstant {
             set: slot.set,
             binding: slot.binding,
             visibility: slot.visibility,
@@ -581,6 +670,32 @@ impl Services<'_> {
 }
 
 /// The names the variant's stages give their samplers, by set and binding.
+fn compile_samplers(variant: &Variant, slots: &[Slot]) -> (Vec<Option<usize>>, Vec<SamplerSlot>) {
+    let pairs = sampler_pairs(variant);
+    let mut names = sampler_names(variant);
+    let mut samplers = Vec::new();
+    let mut ordinals = HashMap::new();
+    for (layout, slot) in slots.iter().enumerate() {
+        if let wgpu::BindingType::Sampler(kind) = slot.ty {
+            let key = (slot.set, slot.binding);
+            ordinals.insert(key, samplers.len());
+            samplers.push(SamplerSlot {
+                layout,
+                kind,
+                name: names.remove(&key),
+            });
+        }
+    }
+    let indices = slots
+        .iter()
+        .map(|slot| {
+            let binding = pairs.get(&(slot.set, slot.binding))?;
+            ordinals.get(&(slot.set, *binding)).copied()
+        })
+        .collect();
+    (indices, samplers)
+}
+
 fn sampler_names(variant: &Variant) -> HashMap<(u32, u32), String> {
     [&variant.vertex, &variant.fragment]
         .into_iter()

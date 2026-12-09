@@ -1,13 +1,14 @@
 //! The steps of a frame, in call order, before the constants buffer exists: camera passes with
 //! their draws, blits and copies.
 
+use std::sync::Arc;
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferUse, BufferUseKind, DrawGeometry, RasterId, RasterPass, ResourceUse,
-    TypedOperation,
+    AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
 };
 
 use crate::ids::{CameraId, MaterialId, MeshId, ShaderId, TextureId};
@@ -19,16 +20,17 @@ use super::blit_steps::{BlitStep, blit_step, copy_step};
 use super::dots::DotsDraw;
 use super::error::{OffscreenError, Refusal};
 use super::frame::{Attachment, Attachments, Camera, CameraUiDraw, OffscreenFrame, Record};
+use super::frame_draws::{CameraDrawIndex, DrawIndex};
 use super::list_steps::{self, Loads, Written};
 use super::mips;
 use super::pass_report::{pass_report, program_probes};
-use super::plan::{DrawPlan, DrawSpec, Services};
+use super::plan::{DrawSpec, Services};
 use super::raster::PassRaster;
 use super::readback::TapRead;
 use super::resample::ResampleStep;
 use super::tap;
 use super::tracker::Tracker;
-use super::vertices::VertexPlan;
+use super::vertices::PlannedGeometry;
 use super::{CameraCauses, CameraDraws, UnmatchedPasses};
 
 pub(super) struct PlannedSteps {
@@ -43,12 +45,11 @@ pub(super) struct CameraDraw {
     /// The mesh the draw reads, or `None` for a procedural draw, whose shader makes its vertices.
     pub(super) mesh: Option<MeshId>,
     pub(super) topology: wgpu::PrimitiveTopology,
-    pub(super) plan: DrawPlan,
-    pub(super) vertices: VertexPlan,
-    pub(super) geometry: DrawGeometry,
+    pub(super) plan: DrawIndex,
+    pub(super) geometry: Arc<PlannedGeometry>,
+    pub(super) instances: Range<u32>,
     pub(super) signature: TargetSignature,
     pub(super) front_face: wgpu::FrontFace,
-    pub(super) index_use: Option<BufferUse>,
     /// The scissor and depth bias the record that made the draw set.
     pub(super) raster: PassRaster,
 }
@@ -58,7 +59,7 @@ pub(super) enum Step {
     Camera {
         id: RasterId,
         pass: RasterPass,
-        draws: Vec<CameraDraw>,
+        draws: Range<usize>,
     },
     Blit(BlitStep),
     Resample(Box<ResampleStep>),
@@ -118,7 +119,7 @@ pub(super) fn plan_steps(
     frame: &OffscreenFrame,
     selected_record: Option<usize>,
 ) -> Result<PlannedSteps, Refusal> {
-    let mut steps = Vec::new();
+    let mut steps = Vec::with_capacity(frame.records.len());
     let mut taps = Vec::new();
     let mut globals = Globals {
         layer: &frame.globals,
@@ -184,9 +185,9 @@ fn plan_one<'a>(
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
-    svc.planning.begin_record(index, key);
+    svc.planning().begin_record(index, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
-    svc.planning.finish_record();
+    svc.planning().finish_record();
     result.map_err(|error| Refusal::at(index, error))
 }
 
@@ -260,7 +261,8 @@ fn camera_step(
     require_render_texture(svc, target)?;
     let signature = svc.signature(target)?;
     let cells = list_steps::written(svc, &whole_target(target))?;
-    let mut draws = Vec::new();
+    let visible = visible_draws(svc, frame, camera)?;
+    let start = svc.draws.reserve(visible.len());
     let counted_before = frame
         .probe
         .test_targets
@@ -286,14 +288,15 @@ fn camera_step(
         written: &cells,
         dots: None,
     };
-    for visible in visible_draws(svc, frame, camera)? {
-        if let Some(mut draw) = planned_draw(svc, frame, &look, visible)? {
-            if let Some(variant) = variant {
-                variant.apply(&mut draw.plan.state);
-            }
-            draws.push(draw);
+    for visible in visible {
+        if let Some(index) = planned_draw(svc, frame, &look, visible)?
+            && let Some(variant) = variant
+        {
+            let plan = svc.draws.camera[index.0].plan;
+            variant.apply(&mut svc.draws.plan_mut(plan).state);
         }
     }
+    let draws = start..svc.draws.camera.len();
     svc.constant_fragment = false;
     let probed = std::mem::take(&mut svc.probing);
     svc.counts.cameras.push(CameraDraws {
@@ -308,9 +311,14 @@ fn camera_step(
     let causes = std::mem::take(&mut svc.counts.current);
     svc.counts.camera_causes.push(causes);
     let without_value = std::mem::replace(svc.missing, outer_missing);
-    let mut report = pass_report((camera_id, target), (&*svc, camera), &draws, &without_value);
+    let mut report = pass_report(
+        (camera_id, target),
+        (&*svc, camera),
+        &svc.draws.camera[draws.clone()],
+        &without_value,
+    );
     if probed {
-        report.programs = program_probes(svc, &frame.probe, &draws);
+        report.programs = program_probes(svc, &frame.probe, &svc.draws.camera[draws.clone()]);
     }
     svc.counts.passes.push(report);
     svc.missing.extend(without_value);
@@ -322,7 +330,7 @@ fn camera_step(
         raster_id("offscreen camera", index),
         camera,
         &cells,
-        &draws,
+        draws.clone(),
     )?;
     Ok(Step::Camera {
         id: pass.id,
@@ -356,26 +364,27 @@ pub(super) fn planned_draw(
     frame: &OffscreenFrame,
     look: &Look<'_>,
     (material_id, renderer_id, slot): (MaterialId, crate::ids::RendererId, usize),
-) -> Result<Option<CameraDraw>, OffscreenError> {
+) -> Result<Option<CameraDrawIndex>, OffscreenError> {
     let renderer = &frame.renderers[&renderer_id];
     let material = &frame.materials[&material_id];
     let shader = material
         .shader
         .ok_or(OffscreenError::NoShader(material_id))?;
-    let layers: Vec<&PropertyLayer> = [
-        look.own,
-        Some(&renderer.per_draw),
-        Some(look.values),
+    let mut layers = [look.globals.layer; MAX_DRAW_LAYERS];
+    let mut layer_count = 0;
+    push_layer(&mut layers, &mut layer_count, look.own);
+    push_layer(&mut layers, &mut layer_count, Some(&renderer.per_draw));
+    push_layer(&mut layers, &mut layer_count, Some(look.values));
+    push_layer(
+        &mut layers,
+        &mut layer_count,
         renderer.slot_blocks.get(&slot),
-        Some(&renderer.block),
-        Some(&material.properties),
-        Some(&material.fallback),
-        Some(look.globals.layer),
-        Some(&material.below_globals),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    );
+    push_layer(&mut layers, &mut layer_count, Some(&renderer.block));
+    push_layer(&mut layers, &mut layer_count, Some(&material.properties));
+    push_layer(&mut layers, &mut layer_count, Some(&material.fallback));
+    push_layer(&mut layers, &mut layer_count, Some(look.globals.layer));
+    push_layer(&mut layers, &mut layer_count, Some(&material.below_globals));
     let spec = DrawSpec {
         shader,
         source: super::selection::DrawSource::Renderer(
@@ -386,7 +395,7 @@ pub(super) fn planned_draw(
         ),
         keywords: svc.keywords((material_id, material), look.globals, look.dots.is_some()),
         selector: look.selector,
-        layers: Layers::new(&layers),
+        layers: Layers::new(&layers[..layer_count]),
         global_scope: super::packed_blocks::GlobalScope {
             globals: &look.globals.layer.values,
             view: Some(&look.values.values),
@@ -401,14 +410,27 @@ pub(super) fn planned_draw(
     }
     require_ui_image(look.camera_ui, material_id, &renderer.block)?;
     // A draw left out after its constants were packed leaves none of them in the frame.
-    let constants_mark = svc.constants.mark();
+    let mark = svc.draw_mark();
     let planned = camera_draw(svc, &spec, renderer.mesh, (look.signature, look.front_face))
-        .and_then(|draw| list_steps::refuse_feedback(draw, look.written));
+        .and_then(|draw| list_steps::refuse_feedback(svc.draws, draw, look.written));
     if planned.is_err() {
-        svc.constants.rollback(constants_mark);
+        svc.rollback_draw(mark);
     }
     require_ui_bindings(look.camera_ui, material_id, &planned)?;
     counted(svc, &spec, planned)
+}
+
+pub(super) const MAX_DRAW_LAYERS: usize = 9;
+
+fn push_layer<'a>(
+    layers: &mut [&'a PropertyLayer; MAX_DRAW_LAYERS],
+    count: &mut usize,
+    layer: Option<&'a PropertyLayer>,
+) {
+    if let Some(layer) = layer {
+        layers[*count] = layer;
+        *count += 1;
+    }
 }
 
 fn require_ui_image(
@@ -432,7 +454,7 @@ fn require_ui_image(
 fn require_ui_bindings(
     ui: Option<CameraUiDraw>,
     material: MaterialId,
-    planned: &Result<CameraDraw, OffscreenError>,
+    planned: &Result<CameraDrawIndex, OffscreenError>,
 ) -> Result<(), OffscreenError> {
     if let Some(ui) = ui
         && let Err(
@@ -460,13 +482,13 @@ fn ui_binding_refusal(ui: CameraUiDraw, material: MaterialId, reason: &str) -> O
 pub(super) fn counted(
     svc: &mut Services<'_>,
     spec: &DrawSpec<'_>,
-    planned: Result<CameraDraw, OffscreenError>,
-) -> Result<Option<CameraDraw>, OffscreenError> {
+    planned: Result<CameraDrawIndex, OffscreenError>,
+) -> Result<Option<CameraDrawIndex>, OffscreenError> {
     match planned {
         Ok(draw) => {
-            svc.counts.note_defaulted(&draw.vertices.defaulted);
-            svc.counts.note_stand_ins(&draw.plan.stand_ins);
-            svc.keep_unset(&draw.plan);
+            let row = &svc.draws.camera[draw.0];
+            svc.counts.note_defaulted(&row.geometry.vertices.defaulted);
+            svc.note_kept(row.plan);
             Ok(Some(draw))
         }
         Err(OffscreenError::Resolve(ResolveError::NoPass { .. })) => {
@@ -571,20 +593,19 @@ pub(super) fn camera_draw(
     spec: &DrawSpec<'_>,
     mesh: MeshId,
     (signature, front_face): (TargetSignature, wgpu::FrontFace),
-) -> Result<CameraDraw, OffscreenError> {
+) -> Result<CameraDrawIndex, OffscreenError> {
     let (plan, geometry) = svc.plan_program(spec)?;
-    Ok(CameraDraw {
+    Ok(svc.draws.push_camera(CameraDraw {
         shader: spec.shader,
         mesh: Some(mesh),
         topology: wgpu::PrimitiveTopology::TriangleList,
         plan,
-        vertices: geometry.vertices,
-        geometry: geometry.geometry,
+        instances: geometry.draw.instances.clone(),
+        geometry,
         signature,
         front_face,
-        index_use: geometry.index_use,
         raster: PassRaster::default(),
-    })
+    }))
 }
 
 pub(super) fn require_render_texture(
@@ -604,7 +625,7 @@ fn camera_pass(
     id: RasterId,
     camera: &Camera,
     cells: &Written,
-    draws: &[CameraDraw],
+    draws: Range<usize>,
 ) -> Result<RasterPass, OffscreenError> {
     let loads = Loads {
         color: camera.clear_color,

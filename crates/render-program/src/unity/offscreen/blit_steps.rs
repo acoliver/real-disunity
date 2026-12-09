@@ -1,6 +1,8 @@
 //! The steps of a blit and of a texture copy: a blit with a material waits for the constants
 //! buffer, a plain blit and a copy are ready as they are planned.
 
+use std::sync::Arc;
+
 use worldrunner_render_post::contracts::{
     ColorAttachment, RasterId, TextureCopy, TypedOperation, TypedWork,
 };
@@ -11,20 +13,20 @@ use crate::unity::shader::PassSelector;
 
 use super::error::OffscreenError;
 use super::frame::{Attachment, Attachments, OffscreenFrame, Record};
+use super::frame_draws::DrawIndex;
 use super::list_steps::{self, Loads};
-use super::plan::{DrawPlan, DrawSpec, Services};
+use super::plan::{DrawSpec, Services};
 use super::resample::resample_step;
 use super::steps::{Globals, Step, raster_id, require_render_texture};
 use super::textures::TextureInfo;
-use super::vertices::VertexPlan;
+use super::vertices::PlannedGeometry;
 
 /// A blit with a material, whose bindings wait for the constants buffer.
 pub(super) struct BlitStep {
     pub(super) id: RasterId,
     pub(super) colors: Vec<Option<ColorAttachment>>,
-    pub(super) plan: DrawPlan,
-    pub(super) vertices: VertexPlan,
-    pub(super) count: u32,
+    pub(super) plan: DrawIndex,
+    pub(super) geometry: Arc<PlannedGeometry>,
 }
 
 pub(super) fn blit_step(
@@ -68,11 +70,8 @@ pub(super) fn blit_step(
         dots: None,
     };
     let (plan, geometry) = svc.plan_program(&spec)?;
-    let vertices = geometry.vertices;
-    svc.counts.note_defaulted(&vertices.defaulted);
-    svc.counts.note_stand_ins(&plan.stand_ins);
-    svc.keep_unset(&plan);
-    let count = geometry.geometry.elements.end;
+    svc.counts.note_defaulted(&geometry.vertices.defaulted);
+    svc.note_kept(plan);
     let id = raster_id("offscreen blit", index);
     let attachments = Attachments::single(
         Some(Attachment {
@@ -86,7 +85,7 @@ pub(super) fn blit_step(
         color: None,
         depth: None,
     };
-    let colors = list_steps::attachments_pass(svc, id, &written, &loads, &[])?.colors;
+    let colors = list_steps::attachments_pass(svc, id, &written, &loads, 0..0)?.colors;
     if colors.is_empty() {
         return Err(OffscreenError::NoColorAttachment(target));
     }
@@ -94,8 +93,7 @@ pub(super) fn blit_step(
         id,
         colors,
         plan,
-        vertices,
-        count,
+        geometry,
     }))
 }
 

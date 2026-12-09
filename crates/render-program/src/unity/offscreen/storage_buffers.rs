@@ -24,7 +24,7 @@ use crate::unity::targets::BufferTarget;
 use super::defaults::DefaultBuffers;
 use super::dots::DotsDraw;
 use super::error::OffscreenError;
-use super::plan::{DrawPlan, DrawSpec, ProgramEntry, Services};
+use super::plan::{DrawSpec, ProgramEntry, Services};
 
 /// A read-only storage buffer binding of a draw, over the whole of its buffer.
 pub(super) struct PendingStorage {
@@ -169,7 +169,6 @@ impl Services<'_> {
         &mut self,
         spec: &DrawSpec<'_>,
         input: &mut StorageInput,
-        plan: &mut DrawPlan,
     ) -> Result<(), OffscreenError> {
         let (handle, window) = match input.source {
             StorageSource::Whole(handle) => (handle, None),
@@ -203,7 +202,7 @@ impl Services<'_> {
         let view = self
             .tracker
             .buffer_view(key, range, self.tracker.buffer_version(key))?;
-        plan.storage.push(PendingStorage {
+        self.draws.storage.push(PendingStorage {
             set: input.set,
             binding: input.binding,
             visibility: input.visibility,

@@ -28,7 +28,7 @@ use crate::unity::variant::{VariantTable, declared_player_keywords};
 const TEXTURE_PROPERTY: i32 = 4;
 
 /// Which pass of the shader a draw runs. The crate names no tag key and no tag value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum PassSelector {
     /// The pass at this position in the first sub-shader, as a blit names it.
     Index(usize),

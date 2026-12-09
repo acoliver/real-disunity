@@ -29,7 +29,7 @@ use super::defaults::DefaultBuffers;
 use super::error::OffscreenError;
 use super::frame::{DotsBatch, Instances, OffscreenFrame, Record};
 use super::plan::{ProgramEntry, Services};
-use super::steps::{CameraDraw, Look, planned_draw};
+use super::steps::{Look, planned_draw};
 
 /// The keyword of the variant that reads instances from a raw buffer.
 pub(super) const KEYWORD: &str = "DOTS_INSTANCING_ON";
@@ -181,8 +181,7 @@ pub(super) fn draws(
     renderer: RendererId,
     slot: usize,
     batch: &DotsBatch,
-) -> Result<Vec<CameraDraw>, OffscreenError> {
-    let mut draws = Vec::new();
+) -> Result<(), OffscreenError> {
     let mut from = 0;
     while from < batch.visible.len() {
         let dots = DotsDraw { batch, from };
@@ -190,16 +189,17 @@ pub(super) fn draws(
             dots: Some(dots),
             ..*look
         };
-        let Some(mut draw) = planned_draw(svc, frame, &look, (material, renderer, slot))? else {
+        let Some(index) = planned_draw(svc, frame, &look, (material, renderer, slot))? else {
             break;
         };
-        let taken = dots.indexes(block_capacity(&draw.plan.entry)?).len();
+        let draw = &svc.draws.camera[index.0];
+        let entry = &svc.draws.plan(draw.plan).entry;
+        let taken = dots.indexes(block_capacity(entry)?).len();
         let count = u32::try_from(taken).map_err(|_| {
             OffscreenError::Unknown("fewer than 2^32 instances in one draw".to_owned())
         })?;
-        draw.geometry.instances = 0..count;
-        draws.push(draw);
+        svc.draws.camera[index.0].instances = 0..count;
         from += taken;
     }
-    Ok(draws)
+    Ok(())
 }

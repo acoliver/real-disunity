@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use worldrunner_render_post::contracts::{
     AccessMode, AllocationKey, BufferBinding, BufferBindingKind, BufferUse, BufferUseKind,
-    CheckedBindings, CheckedDraw, ContractError, FullscreenVertices, RasterPass, SamplerBinding,
-    TextureBinding, TypedOperation, TypedWork, VertexStream,
+    CheckedBindings, CheckedDraw, ContractError, DrawGeometry, FullscreenVertices, RasterPass,
+    SamplerBinding, TextureBinding, TypedOperation, TypedWork, VertexStream,
 };
 
 use crate::draw::VertexInput;
@@ -21,6 +21,7 @@ use super::blit_steps::BlitStep;
 use super::build_metrics::BuildMetrics;
 use super::error::OffscreenError;
 use super::finish_cache::{DrawKey, FinishCache, GroupKey};
+use super::frame_draws::FrameDraws;
 use super::plan::DrawPlan;
 use super::resample::ResampleStep;
 use super::steps::{BufferReads, CameraDraw, Step, push_buffer_use};
@@ -48,13 +49,16 @@ impl Finish<'_> {
     pub(super) fn operations(
         &mut self,
         steps: Vec<Step>,
+        frame: &FrameDraws,
         operations: &mut Vec<TypedOperation>,
     ) -> Result<(), OffscreenError> {
         for step in steps {
             operations.push(match step {
                 Step::Ready(operation) => operation,
-                Step::Camera { id, pass, draws } => self.camera(id, pass, &draws)?,
-                Step::Blit(blit) => self.blit(blit)?,
+                Step::Camera { id, pass, draws } => {
+                    self.camera(id, pass, frame, &frame.camera[draws])?
+                }
+                Step::Blit(blit) => self.blit(blit, frame)?,
                 Step::Resample(resample) => self.resample(&resample)?,
                 Step::DepthCopy(copy) => self.depth_copy(*copy)?,
             });
@@ -66,17 +70,19 @@ impl Finish<'_> {
         &mut self,
         id: worldrunner_render_post::contracts::RasterId,
         pass: RasterPass,
+        frame: &FrameDraws,
         draws: &[CameraDraw],
     ) -> Result<TypedOperation, OffscreenError> {
         let mut reads = BufferReads::default();
-        let mut checked = Vec::new();
+        let mut checked = Vec::with_capacity(draws.len());
         for draw in draws {
-            let (bindings, uses) = self.bind(&draw.plan)?;
-            checked.push(self.checked_draw(draw, bindings)?);
+            let plan = frame.plan(draw.plan);
+            let (bindings, uses) = self.bind(frame, plan)?;
+            checked.push(self.checked_draw(draw, plan, bindings)?);
             for usage in uses
                 .iter()
-                .chain(&draw.vertices.uses)
-                .chain(&draw.index_use)
+                .chain(&draw.geometry.vertices.uses)
+                .chain(&draw.geometry.index_use)
             {
                 reads.add(usage);
             }
@@ -96,6 +102,7 @@ impl Finish<'_> {
     /// the constants buffers and of the structured buffers.
     fn bind(
         &mut self,
+        frame: &FrameDraws,
         plan: &DrawPlan,
     ) -> Result<(Vec<CheckedBindings>, Vec<BufferUse>), OffscreenError> {
         let slots = plan.entry.program.layout().slots();
@@ -103,19 +110,18 @@ impl Finish<'_> {
         let mut groups = Vec::new();
         let mut uses = Vec::new();
         for set in 0..sets {
-            let textures: Vec<_> = plan
-                .textures
+            let textures: Vec<_> = frame.textures[plan.bindings.textures.clone()]
+                .iter()
+                .map(|&id| frame.sampled.binding(id))
+                .filter(|(s, _)| *s == set)
+                .map(|(_, binding)| binding.clone())
+                .collect();
+            let samplers: Vec<_> = frame.samplers[plan.bindings.samplers.clone()]
                 .iter()
                 .filter(|(s, _)| *s == set)
                 .map(|(_, binding)| binding.clone())
                 .collect();
-            let samplers: Vec<_> = plan
-                .samplers
-                .iter()
-                .filter(|(s, _)| *s == set)
-                .map(|(_, binding)| binding.clone())
-                .collect();
-            let buffers = self.buffer_bindings(plan, set)?;
+            let buffers = self.buffer_bindings(frame, plan, set)?;
             uses.extend(buffers.iter().map(|entry| {
                 let kind = match entry.kind {
                     BufferBindingKind::Uniform => BufferUseKind::Uniform,
@@ -130,11 +136,15 @@ impl Finish<'_> {
 
     fn buffer_bindings(
         &self,
+        frame: &FrameDraws,
         plan: &DrawPlan,
         set: u32,
     ) -> Result<Vec<BufferBinding>, OffscreenError> {
         let mut bindings = Vec::new();
-        for constant in plan.constants.iter().filter(|c| c.set == set) {
+        for constant in frame.pending[plan.bindings.pending.clone()]
+            .iter()
+            .filter(|c| c.set == set)
+        {
             let key = *self
                 .constants
                 .get(constant.chunk)
@@ -152,7 +162,10 @@ impl Finish<'_> {
                 dynamic_offset: None,
             });
         }
-        for storage in plan.storage.iter().filter(|s| s.set == set) {
+        for storage in frame.storage[plan.bindings.storage.clone()]
+            .iter()
+            .filter(|s| s.set == set)
+        {
             bindings.push(BufferBinding {
                 binding: storage.binding,
                 visibility: storage.visibility,
@@ -194,12 +207,13 @@ impl Finish<'_> {
     fn checked_draw(
         &mut self,
         draw: &CameraDraw,
+        plan: &DrawPlan,
         bindings: Vec<CheckedBindings>,
     ) -> Result<CheckedDraw, OffscreenError> {
-        let program = &draw.plan.entry.program;
-        let (state, reference) = camera_state(draw);
-        let layouts = vertex_layouts(&draw.vertices.inputs);
-        let colors = draw_colors(draw.signature, &state, &draw.plan.entry.color_outputs)?;
+        let program = &plan.entry.program;
+        let (state, reference) = camera_state(draw, &plan.state);
+        let layouts = vertex_layouts(&draw.geometry.vertices.inputs);
+        let colors = draw_colors(draw.signature, &state, &plan.entry.color_outputs)?;
         let request = PipelineRequest {
             program,
             state: &state,
@@ -213,13 +227,13 @@ impl Finish<'_> {
         let key = DrawKey {
             pipeline: checked_pipeline_key("offscreen camera", &request, &bindings),
             groups: bindings.iter().map(|group| group.group().clone()).collect(),
-            geometry: draw.geometry.clone(),
+            geometry: draw.geometry.with_instances(draw.instances.clone()),
         };
         let checked = if let Some(checked) = self.cache.draws.get(&key) {
             self.runtime.counters.offscreen_draw_hit();
             checked
         } else {
-            let checked = self.pipeline_draw(&request, key.pipeline, draw, bindings)?;
+            let checked = self.pipeline_draw(&request, key.pipeline, &key.geometry, bindings)?;
             self.runtime.counters.draw_prepared();
             self.cache.draws.insert(key, &checked);
             checked
@@ -244,12 +258,12 @@ impl Finish<'_> {
         &mut self,
         request: &PipelineRequest<'_>,
         key: blake3::Hash,
-        draw: &CameraDraw,
+        geometry: &DrawGeometry,
         bindings: Vec<CheckedBindings>,
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = request.program;
         if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
-            let rebound = prototype.rebind(bindings, draw.geometry.clone())?;
+            let rebound = prototype.rebind(bindings, geometry.clone())?;
             if let Some(metrics) = self.metrics {
                 metrics
                     .pipeline_prototype_hits
@@ -273,7 +287,7 @@ impl Finish<'_> {
         let created =
             with_pipeline_descriptor(request, &modules, &program.gpu.pipeline, |descriptor| {
                 self.runtime.guarded(|| {
-                    CheckedDraw::with_geometry(&device, descriptor, bindings, draw.geometry.clone())
+                    CheckedDraw::with_geometry(&device, descriptor, bindings, geometry.clone())
                 })
             })??;
         if let Some(started) = started {
@@ -288,16 +302,17 @@ impl Finish<'_> {
     fn blit_pipeline(
         &mut self,
         blit: &BlitStep,
+        plan: &DrawPlan,
         bindings: &[CheckedBindings],
     ) -> Result<wgpu::RenderPipeline, OffscreenError> {
         let color = blit.colors[0]
             .as_ref()
             .map_or(wgpu::TextureFormat::Rgba8Unorm, |c| c.view.format());
-        let state = blit.plan.state.neutral(wgpu::FrontFace::Ccw);
+        let state = plan.state.neutral(wgpu::FrontFace::Ccw);
         self.fullscreen_pipeline(
-            &blit.plan.entry.program,
+            &plan.entry.program,
             (&state, TargetSignature::new(&[color], None, 1)?),
-            &blit.vertices.inputs,
+            &blit.geometry.vertices.inputs,
             bindings,
         )
     }
@@ -375,28 +390,33 @@ impl Finish<'_> {
         ))
     }
 
-    fn blit(&mut self, blit: BlitStep) -> Result<TypedOperation, OffscreenError> {
-        let (bindings, mut buffers) = self.bind(&blit.plan)?;
-        let pipeline = self.blit_pipeline(&blit, &bindings)?;
-        let streams = blit
-            .vertices
+    fn blit(
+        &mut self,
+        blit: BlitStep,
+        frame: &FrameDraws,
+    ) -> Result<TypedOperation, OffscreenError> {
+        let plan = frame.plan(blit.plan);
+        let (bindings, mut buffers) = self.bind(frame, plan)?;
+        let pipeline = self.blit_pipeline(&blit, plan, &bindings)?;
+        let vertices = &blit.geometry.vertices;
+        let streams = vertices
             .views
             .iter()
-            .zip(blit.vertices.inputs.iter())
+            .zip(vertices.inputs.iter())
             .map(|(view, input)| VertexStream {
                 view: view.clone(),
                 stride: input.stride,
                 extent: input.attributes[0].format.size(),
             })
             .collect();
-        for usage in &blit.vertices.uses {
+        for usage in &vertices.uses {
             push_buffer_use(&mut buffers, usage.clone());
         }
         let pass = RasterPass {
             id: blit.id,
             colors: blit.colors,
             depth: None,
-            uses: blit.plan.texture_uses.clone(),
+            uses: frame.sampled_uses(blit.plan).cloned().collect(),
             bindings,
         };
         let mut operation = TypedOperation::new(
@@ -406,7 +426,7 @@ impl Finish<'_> {
                 pipeline,
                 vertices: Some(FullscreenVertices {
                     streams,
-                    count: blit.count,
+                    count: blit.geometry.draw.elements.end,
                 }),
             },
         );
@@ -415,11 +435,11 @@ impl Finish<'_> {
     }
 }
 
-fn camera_state(draw: &CameraDraw) -> (RenderState, Option<u32>) {
-    let mut state = draw
-        .plan
-        .state
-        .neutral_with_stencil(draw.front_face, draw.signature.has_stencil());
+fn camera_state(
+    draw: &CameraDraw,
+    state: &crate::unity::state::RenderState,
+) -> (RenderState, Option<u32>) {
+    let mut state = state.neutral_with_stencil(draw.front_face, draw.signature.has_stencil());
     if draw.raster.coverage_alpha {
         coverage_alpha(&mut state);
     }

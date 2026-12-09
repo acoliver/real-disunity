@@ -308,9 +308,6 @@ fn embedded_png_has_semantic_color_space_mips_and_content_deduplication() {
                 slot: "occlusionTexture.strength",
             },
             StockLoss::VertexColors { slot: "COLOR_0" },
-            StockLoss::ColoredEmission {
-                slot: "emissiveFactor"
-            },
             StockLoss::TexturedEmission {
                 slot: "emissiveTexture"
             },

@@ -499,30 +499,28 @@ fn stock_ior_compares_the_default_in_millionths() {
 }
 
 #[test]
-fn stock_emission_compares_grey_channels_in_millionths() {
+fn stock_emission_records_each_channel_in_millionths() {
     let textured_loss = StockLoss::TexturedEmission {
         slot: "emissiveTexture",
     };
-    let colored_loss = StockLoss::ColoredEmission {
-        slot: "emissiveFactor",
-    };
-    for (blue, expected) in [
-        (0.999_999_94, &[textured_loss][..]),
-        (0.999_998, &[colored_loss, textured_loss][..]),
-    ] {
+    for (blue, blue_micro) in [(0.999_999_94, 1_000_000), (0.999_998, 999_998)] {
         let asset = load_glb(
             &textured(&json!({"emissiveFactor":[1,1,blue], "emissiveTexture":{"index":0}})),
             GltfOptions::default(),
         )
         .unwrap();
         let error = asset.stock_primitive(0, 0).unwrap_err();
-        assert_eq!(error.slot, expected[0].slot());
+        assert_eq!(error.slot, textured_loss.slot());
         let (_, primitive, raw) = asset.instances().next().unwrap();
-        let (_, _, losses) = primitive
+        let (_, stock, losses) = primitive
             .clone()
             .into_stock_with_losses(raw, asset.white_texture)
             .unwrap();
-        assert_eq!(losses, expected, "{blue}");
+        assert_eq!(losses, [textured_loss], "{blue}");
+        assert_eq!(
+            stock.emission_colour().unwrap().channels(),
+            [1_000_000, 1_000_000, blue_micro]
+        );
     }
 }
 

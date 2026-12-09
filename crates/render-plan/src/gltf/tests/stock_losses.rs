@@ -110,19 +110,11 @@ fn strict_stock_refuses_each_visible_loss_and_lossy_names_its_slot() {
             },
         ),
         (
-            json!({"emissiveFactor":[0.5,0.5,0.5]}),
-            json!({}),
-            true,
-            StockLoss::UntexturedEmission {
-                slot: "emissiveFactor",
-            },
-        ),
-        (
             json!({"emissiveFactor":[0.5,0.25,0.5],"emissiveTexture":binding}),
             json!({}),
             true,
-            StockLoss::ColoredEmission {
-                slot: "emissiveFactor",
+            StockLoss::TexturedEmission {
+                slot: "emissiveTexture",
             },
         ),
     ] {
@@ -152,11 +144,6 @@ fn strict_stock_refuses_each_visible_loss_and_lossy_names_its_slot() {
             .into_stock_with_losses(mat, asset.white_texture)
             .unwrap();
         let mut expected_losses = vec![expected];
-        if matches!(expected, StockLoss::ColoredEmission { .. }) {
-            expected_losses.push(StockLoss::TexturedEmission {
-                slot: "emissiveTexture",
-            });
-        }
         // The normal-mapped rows load without authored tangents, so the
         // generated-basis loss joins the row's own loss.
         if matches!(

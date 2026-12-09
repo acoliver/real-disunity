@@ -6,9 +6,9 @@ use num_traits::ToPrimitive;
 use self::adjustments::{FactorAdjustments, MAX_NORMAL_SCALE};
 
 use crate::{
-    SceneAlphaMode, SceneAmbientOcclusion, SceneMaterial, SceneMaterialFeatures,
-    SceneMaterialParts, SceneMesh, SceneMeshLod, SceneNormalEncoding, SceneNormalY, SceneTint,
-    SceneVertex, TextureHandle,
+    SceneAlphaMode, SceneAmbientOcclusion, SceneEmissionColour, SceneMaterial,
+    SceneMaterialFeatures, SceneMaterialParts, SceneMesh, SceneMeshLod, SceneNormalEncoding,
+    SceneNormalY, SceneTint, SceneVertex, TextureHandle,
 };
 
 use super::{
@@ -158,8 +158,6 @@ Returns `StockConversionError` for these conditions, where applicable:
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
 - A bound occlusion texture has strength strictly between zero and one.
-- Effective emission is nonzero without an emissive texture.
-- Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
@@ -637,6 +635,7 @@ impl Conversion<'_> {
         .map_err(|e| self.error("normalTexture.scale", &e))?
         .with_alpha_factor(if adjustments.fully_masked { 0 } else { alpha })
         .map_err(|e| self.error("baseColorFactor", &e))?;
+        let mat = self.attach_emission(mat)?;
         mat.with_features(SceneMaterialFeatures {
             tint,
             ambient_occlusion: SceneAmbientOcclusion::UNOCCLUDED,
@@ -645,6 +644,26 @@ impl Conversion<'_> {
             translucency: None,
         })
         .map_err(|e| self.error("material", &e))
+    }
+
+    fn attach_emission(
+        &self,
+        material: SceneMaterial,
+    ) -> Result<SceneMaterial, StockConversionError> {
+        let channels = self.raw.stock_emission().map(|channel| {
+            // Strict already refuses active non-unit strength. Lossy reports that
+            // extension and keeps its effective colour up to the stock HDR bound.
+            channel
+                .min(f64::from(SceneEmissionColour::MAX_CHANNEL_MICRO))
+                .to_u32()
+                .expect("validated, bounded emission fits u32")
+        });
+        if channels == [0; 3] {
+            return Ok(material);
+        }
+        let colour =
+            SceneEmissionColour::new(channels).map_err(|e| self.error("emissiveFactor", &e))?;
+        Ok(material.with_emission_colour(colour))
     }
 
     fn tint_channel(&self, i: usize) -> Result<u32, StockConversionError> {

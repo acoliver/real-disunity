@@ -11,12 +11,14 @@ pub enum StockLoss {
     Sampler {
         slot: &'static str,
     },
+    /// No longer reported: the stock material supports constant emission.
     UntexturedEmission {
         slot: &'static str,
     },
     TexturedEmission {
         slot: &'static str,
     },
+    /// No longer reported: the stock material supports an independent RGB factor.
     ColoredEmission {
         slot: &'static str,
     },
@@ -64,9 +66,7 @@ impl StockLoss {
                 "sampler differs from repeat with trilinear minification and linear magnification"
             }
             Self::UntexturedEmission { .. } => "nonzero emission without an emissive texture",
-            Self::TexturedEmission { .. } => {
-                "stock emission modulates albedo with one texture channel"
-            }
+            Self::TexturedEmission { .. } => "stock emission uses only the texture’s red channel",
             Self::ColoredEmission { .. } => "non-grey emissive factor",
             Self::OcclusionStrength { .. } => "stock samples occlusion at full strength",
             Self::RegeneratedTangents => "stock UV mapping requires replacing authored tangents",
@@ -127,11 +127,6 @@ pub(super) fn core_losses<'a>(
             .iter()
             .any(|rgba| rgba.map(f32::to_bits) != [1.0_f32.to_bits(); 4])
     });
-    let emissive = raw.active_emissive();
-    let factor = raw.stock_emission();
-    let active = factor.iter().any(|&c| c > 0.0);
-    let [red, green, blue] = factor.map(f64::to_bits);
-    let non_grey = red != green || green != blue;
     let occlusion =
         raw.active_occlusion().is_some() && differs_in_millionths(raw.occlusion_strength(), 1.0);
     [
@@ -140,15 +135,11 @@ pub(super) fn core_losses<'a>(
             slot: "occlusionTexture.strength",
         }),
         colors.then_some(StockLoss::VertexColors { slot: "COLOR_0" }),
-        (active && emissive.is_none()).then_some(StockLoss::UntexturedEmission {
-            slot: "emissiveFactor",
-        }),
-        (active && non_grey).then_some(StockLoss::ColoredEmission {
-            slot: "emissiveFactor",
-        }),
-        emissive.is_some().then_some(StockLoss::TexturedEmission {
-            slot: "emissiveTexture",
-        }),
+        raw.active_emissive()
+            .is_some()
+            .then_some(StockLoss::TexturedEmission {
+                slot: "emissiveTexture",
+            }),
     ]
     .into_iter()
     .flatten()

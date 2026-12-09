@@ -347,19 +347,19 @@ fn ssr_blend_frozen_plan_accepts_a_caller_after_transparency() {
 }
 
 #[test]
-fn ssr_blend_frozen_plan_rejects_a_misplaced_colour_only_writer() {
-    use worldrunner_render_post::{FrameError, GamePlace, PassEntry};
+fn ssr_blend_frozen_plan_allows_a_colour_only_writer_after_alpha() {
+    use worldrunner_render_post::GamePlace;
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
     encode_with_caller(&context, writer, CallerOutput::SceneColor).unwrap();
     crate::compositor::plan_trace::move_after_stock_alpha(writer);
-    assert_eq!(
-        encode_with_caller(&context, writer, CallerOutput::SceneColor),
-        Err(FrameError::StockOrder {
-            pass: PassEntry::STOCK_MESH_ALPHA,
-            needs: PassEntry::new(writer),
-        })
+    assert_recorded_after(
+        writer,
+        worldrunner_render_post::PassEntry::STOCK_MESH_ALPHA,
+        || {
+            encode_with_caller(&context, writer, CallerOutput::SceneColor).unwrap();
+        },
     );
 }
 
@@ -384,20 +384,34 @@ fn ssr_blend_frozen_plan_accepts_caller_radiance_sampling_into_its_own_target() 
 }
 
 #[test]
-fn ssr_blend_frozen_plan_requires_snapshot_after_game_depth_writer() {
-    use worldrunner_render_post::{FrameError, GamePlace, PassEntry};
+fn ssr_blend_frozen_plan_allows_a_game_depth_writer_after_snapshot() {
+    use worldrunner_render_post::{GamePlace, PassEntry};
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let writer = PassSlot::Game(GamePlace::AfterOpaqueSnapshots);
     encode_with_caller(&context, writer, CallerOutput::SceneDepth).unwrap();
-    crate::compositor::plan_trace::move_after(writer, PassEntry::new(PassSlot::BeforeAlphaDepth));
-    assert_eq!(
-        encode_with_caller(&context, writer, CallerOutput::SceneDepth),
-        Err(FrameError::StockOrder {
-            pass: PassEntry::new(PassSlot::BeforeAlphaDepth),
-            needs: PassEntry::new(writer),
-        })
-    );
+    let snapshot = PassEntry::new(PassSlot::BeforeAlphaDepth);
+    crate::compositor::plan_trace::move_after(writer, snapshot);
+    assert_recorded_after(writer, snapshot, || {
+        encode_with_caller(&context, writer, CallerOutput::SceneDepth).unwrap();
+    });
+}
+
+fn assert_recorded_after(
+    later: PassSlot,
+    earlier: worldrunner_render_post::PassEntry,
+    run: impl FnOnce(),
+) {
+    use worldrunner_render_post::entry_observation::{Recording, observe};
+    let observed = observe(run);
+    let position = |entry| {
+        observed
+            .recordings
+            .iter()
+            .position(|record| record.recording == Recording::Entry(entry))
+            .unwrap()
+    };
+    assert!(position(worldrunner_render_post::PassEntry::new(later)) > position(earlier));
 }
 
 #[test]

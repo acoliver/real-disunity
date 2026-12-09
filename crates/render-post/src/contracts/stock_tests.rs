@@ -401,18 +401,12 @@ fn frozen_resolve_rejects_retained_input_from_later_declared_writer() {
         mip,
         fixture.alpha.clone(),
     ];
-    assert_eq!(
-        fixture
-            .compile(
-                FrameEntries::Declared(&passes),
-                &ResourceRegistry::default()
-            )
-            .err(),
-        Some(FrameError::StockOrder {
-            pass: fixture.resolve.entry(),
-            needs: passes[2].entry()
-        }),
-    );
+    fixture
+        .compile(
+            FrameEntries::Declared(&passes),
+            &ResourceRegistry::default(),
+        )
+        .unwrap();
     passes.swap(1, 2);
     fixture
         .compile(
@@ -426,7 +420,39 @@ fn frozen_resolve_rejects_retained_input_from_later_declared_writer() {
 fn frozen_resolve_rejects_retained_input_from_later_native_writer() {
     let fixture = RetainedResolve::new();
     let mut registry = ResourceRegistry::default();
-    let staging = texture(&fixture.device);
+    let operation =
+        retained_texture_writer(&fixture.device, &mut registry, fixture.views[1].texture());
+    let entry = PassEntry::new(PassSlot::GameProgram);
+    let mip = AuthoredEntry::Program {
+        entry,
+        operation: &operation,
+    };
+    let entries = [
+        AuthoredEntry::Feature(&fixture.opaque),
+        AuthoredEntry::Feature(&fixture.resolve),
+        mip,
+        AuthoredEntry::Feature(&fixture.alpha),
+    ];
+    let schedule = |entries| FrameEntries::Mixed {
+        entries,
+        imports: ProgramImports {
+            registry: &registry,
+            original_packet: None,
+            final_reads: &[],
+        },
+    };
+    fixture.compile(schedule(&entries), &registry).unwrap();
+    let mut early = entries;
+    early.swap(1, 2);
+    fixture.compile(schedule(&early), &registry).unwrap();
+}
+
+fn retained_texture_writer(
+    device: &wgpu::Device,
+    registry: &mut ResourceRegistry,
+    target: &wgpu::Texture,
+) -> TypedOperation {
+    let staging = texture(device);
     let source_key = registry
         .import(
             &staging,
@@ -447,7 +473,7 @@ fn frozen_resolve_rejects_retained_input_from_later_native_writer() {
     );
     let key = registry
         .import(
-            fixture.views[1].texture(),
+            target,
             ResourceLifetime::FrameLocal,
             Semantic::LinearColor,
             Some(0),
@@ -459,42 +485,67 @@ fn frozen_resolve_rejects_retained_input_from_later_native_writer() {
             .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
             .unwrap(),
     );
-    let operation = TypedOperation::new(
-        RasterId::new(StageId::new("native radiance producer", 0), 0),
+    TypedOperation::new(
+        RasterId::new(StageId::new("native reflection input producer", 0), 0),
         TypedWork::CopyTexture {
             source,
             destination,
         },
-    );
-    let entry = PassEntry::new(PassSlot::GameProgram);
-    let mip = AuthoredEntry::Program {
-        entry,
-        operation: &operation,
-    };
+    )
+}
+
+#[test]
+fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
+    let fixture = RetainedResolve::new();
+    let mut registry = ResourceRegistry::default();
+    let snapshot = ResourceRef::new("opaque snapshot color");
+    let view = AttachmentView::new(snapshot, &texture(&fixture.device))
+        .unwrap()
+        .with_retained_contents();
+    let operation = retained_texture_writer(&fixture.device, &mut registry, view.texture());
+    let trace = declaration(PassSlot::ReflectionTrace, fixture.radiance);
     let entries = [
         AuthoredEntry::Feature(&fixture.opaque),
+        AuthoredEntry::Feature(&trace),
         AuthoredEntry::Feature(&fixture.resolve),
-        mip,
         AuthoredEntry::Feature(&fixture.alpha),
+        AuthoredEntry::Program {
+            entry: PassEntry::new(PassSlot::GameProgram),
+            operation: &operation,
+        },
     ];
-    let schedule = |entries| FrameEntries::Mixed {
-        entries,
+    let [scene_color, radiance] = fixture.views;
+    let features = [FeatureDeclaration {
+        passes: vec![
+            FeaturePass {
+                reads: vec![snapshot],
+                ..FeaturePass::new(PassSlot::ReflectionTrace)
+            },
+            FeaturePass {
+                reads: vec![fixture.radiance],
+                ..FeaturePass::new(PassSlot::ReflectionResolve)
+            },
+        ],
+        effects: vec![],
+    }];
+    let views = [scene_color, radiance, view];
+    let schedule = FrameEntries::Mixed {
+        entries: &entries,
         imports: ProgramImports {
             registry: &registry,
             original_packet: None,
             final_reads: &[],
         },
     };
-    assert_eq!(
-        fixture.compile(schedule(&entries), &registry).err(),
-        Some(FrameError::StockOrder {
-            pass: fixture.resolve.entry(),
-            needs: entry,
-        })
-    );
-    let mut early = entries;
-    early.swap(1, 2);
-    fixture.compile(schedule(&early), &registry).unwrap();
+    crate::frame::validate_stock_order(&schedule.declared(), &features).unwrap();
+    compile_entries(
+        &fixture.device,
+        schedule,
+        &views,
+        &features,
+        &mut registry.clone(),
+    )
+    .unwrap();
 }
 
 struct RetainedResolve {

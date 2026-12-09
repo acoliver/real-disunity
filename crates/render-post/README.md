@@ -71,6 +71,9 @@ Each pass is one *entry*, `PassEntry { slot, occurrence }`. `PassSlot` is the ro
 Transparent entries (`TransparentWater` and `TransparentAlpha`) follow the same authored order, so water and alpha features in separate entries, or two water bodies in `TransparentWater` and `TransparentWater#1`, draw in the order the frame lists them. Each transparent entry holds at most one transparent feature: the executor does not sort packets across features inside one entry, and a second feature there fails as `FrameError::TransparentOrdering(entry)`. A later water entry refracts the snapshot taken before it, so listing another `AfterOpaqueSnapshot` between two water entries is how the second shows the first.
 
 
+In a frozen plan with the stock mesh alpha pass, a later pass or typed program operation cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
+This returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
+The ordinary resource, attachment and stock-role checks still apply; the caller owns the remaining order, including where snapshots and other transparent entries run.
 
 ### Game places in the pass list
 

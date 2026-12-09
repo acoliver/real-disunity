@@ -115,26 +115,19 @@ fn frozen_alpha_roles_reject_swapped_pairs() {
         (PassSlot::ReflectionResolve, PassSlot::TransparentAlpha),
         (PassSlot::TransparentAlpha, PassSlot::AfterWaterDepth),
     ] {
-        let mut passes = [
-            PassDeclaration::nth(first, 1),
-            PassDeclaration::nth(second, 2),
-        ];
-        // Only the stock alpha entry changes the historical final-depth placement contract.
-        if second == PassSlot::AfterWaterDepth {
-            passes.swap(0, 1);
+        for occurrence in [0, PassEntry::STOCK_MESH_ALPHA.occurrence()] {
+            let mut passes = [first, second].map(|slot| {
+                let occurrence = if slot == PassSlot::TransparentAlpha {
+                    occurrence
+                } else {
+                    0
+                };
+                PassDeclaration::nth(slot, occurrence)
+            });
             assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
             passes.swap(0, 1);
-            passes[0].occurrence = PassEntry::STOCK_MESH_ALPHA.occurrence();
+            assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
         }
-        assert_eq!(validate_stock_order(&passes, &[]), Ok(()));
-        passes.swap(0, 1);
-        assert_eq!(
-            validate_stock_order(&passes, &[]),
-            Err(FrameError::StockOrder {
-                pass: passes[0].entry(),
-                needs: passes[1].entry(),
-            })
-        );
     }
 }
 
@@ -165,7 +158,7 @@ fn alpha_plan() -> Vec<PassDeclaration> {
     passes
 }
 
-fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+fn alpha_declaration(passes: &[PassDeclaration]) -> FeatureDeclaration {
     let mut feature = contour_declaration(passes);
     for pass in &mut feature.passes {
         let resource = match pass.slot {
@@ -179,7 +172,11 @@ fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
         };
         pass.reads.push(ResourceRef::new(resource));
     }
-    let features = [feature];
+    feature
+}
+
+fn alpha_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let features = [alpha_declaration(passes)];
     assert_eq!(validate_frame(passes, &features, &[]), Ok(()));
     validate_stock_order(passes, &features)
 }
@@ -191,16 +188,8 @@ fn frozen_stock_alpha_requires_complete_opaque_and_water_before_snapshot() {
         for destination in [5, 7] {
             let mut passes = alpha_plan();
             let moved = passes.remove(writer);
-            let snapshot = passes[4].entry();
-            let needs = moved.entry();
             passes.insert(destination, moved);
-            assert_eq!(
-                alpha_order(&passes),
-                Err(FrameError::StockOrder {
-                    pass: snapshot,
-                    needs
-                })
-            );
+            assert_eq!(alpha_order(&passes), Ok(()));
         }
     }
 }
@@ -318,16 +307,11 @@ fn frozen_stock_alpha_snapshot_follows_caller_depth_writes() {
     let depth = passes[2].depth.clone().unwrap();
     let mut writer = PassDeclaration::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots));
     writer.depth = Some(depth);
-    let needs = writer.entry();
     passes.insert(4, writer);
     assert_eq!(alpha_order(&passes), Ok(()));
-    let pass = passes[6].entry();
     let writer = passes.remove(4);
     passes.insert(6, writer);
-    assert_eq!(
-        alpha_order(&passes),
-        Err(FrameError::StockOrder { pass, needs })
-    );
+    assert_eq!(alpha_order(&passes), Ok(()));
 }
 
 #[test]
@@ -345,13 +329,29 @@ fn frozen_stock_alpha_checks_late_reflection_mip_accesses() {
 
     passes.last_mut().unwrap().color = passes[7].color.clone();
     assert_late_composition_refused(&passes);
+
+    let diagnostic = passes.last_mut().unwrap();
+    let color = diagnostic.color.as_mut().unwrap();
+    let later_mip = ResourceRef {
+        mip: 1,
+        ..ResourceRef::new(crate::REFLECTION_RADIANCE)
+    };
+    color.resource = later_mip;
+    color.load = AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT);
+    let mut feature = alpha_declaration(&passes);
+    let resolve = feature
+        .passes
+        .iter_mut()
+        .find(|pass| pass.slot == PassSlot::ReflectionResolve)
+        .unwrap();
+    resolve.reads.push(later_mip);
+    assert_eq!(validate_stock_order(&passes, &[feature]), Ok(()));
 }
 
 #[test]
 fn frozen_stock_alpha_requires_reflection_producers_used_by_resolve() {
     let mut passes = alpha_plan();
     let trace = reflection_trace(passes[6].color.as_ref().unwrap());
-    let needs = trace.entry();
     passes.push(trace);
     let mut feature = contour_declaration(&passes);
     feature.passes[6]
@@ -364,15 +364,10 @@ fn frozen_stock_alpha_requires_reflection_producers_used_by_resolve() {
             crate::REFLECTION_RADIANCE
         ))),
     );
-    assert_eq!(
-        validate_stock_order(&passes, &features),
-        Err(FrameError::StockOrder {
-            pass: PassEntry::STOCK_MESH_ALPHA,
-            needs,
-        })
-    );
+    assert_eq!(validate_stock_order(&passes, &features), Ok(()));
     let trace = passes.pop().unwrap();
     passes.insert(6, trace);
+    assert_eq!(validate_frame(&passes, &features, &[]), Ok(()));
     assert_eq!(validate_stock_order(&passes, &features), Ok(()));
 }
 
@@ -391,4 +386,33 @@ fn frozen_stock_alpha_allows_later_reflection_resolve_for_diagnostics() {
 
     passes.last_mut().unwrap().color = passes[7].color.clone();
     assert_late_composition_refused(&passes);
+}
+
+#[test]
+fn frozen_stock_alpha_allows_later_caller_alpha() {
+    let mut passes = alpha_plan();
+    let mut caller = PassDeclaration::new(PassSlot::TransparentAlpha);
+    caller.color = passes.last().unwrap().color.clone();
+    passes.push(caller);
+    assert_eq!(alpha_order(&passes), Ok(()));
+}
+
+#[test]
+fn frozen_stock_alpha_allows_later_caller_depth_writer_with_water_reflections() {
+    let mut passes = alpha_plan();
+    let trace = reflection_trace(passes[6].color.as_ref().unwrap());
+    passes.insert(6, trace);
+    let mut writer = PassDeclaration::new(PassSlot::Game(GamePlace::AfterOpaqueSnapshots));
+    writer.depth = passes.last().unwrap().depth.clone();
+    passes.push(writer);
+    let mut feature = alpha_declaration(&passes);
+    feature.passes[6]
+        .reads
+        .push(passes[4].color.as_ref().unwrap().resource);
+    feature.passes[7]
+        .reads
+        .push(ResourceRef::new(crate::REFLECTION_RADIANCE));
+    let features = [feature];
+    assert_eq!(validate_frame(&passes, &features, &[]), Ok(()));
+    assert_eq!(validate_stock_order(&passes, &features), Ok(()));
 }

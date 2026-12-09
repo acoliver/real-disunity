@@ -20,7 +20,8 @@ pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
 /// Refuses a frozen plan whose entries are listed in an order the stock passes cannot run in.
 ///
 /// # Errors
-/// [`FrameError::StockOrder`] for a role listed before a role it must follow, and
+/// [`FrameError::UnsupportedEffect`] for a reflection composite into the stock alpha target
+/// after stock mesh alpha, [`FrameError::StockOrder`] for a role listed before a role it must follow, and
 /// [`FrameError::IncompleteDepth`] for a read of the opaque depth before it is complete.
 ///
 /// The depth prefix is the depth/normal prepass and the game's passes after it
@@ -63,10 +64,8 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         | PassSlot::Opaque => {
             matches!(earlier, PassSlot::Game(GamePlace::AfterDepthPrepass))
         }
-        PassSlot::TransparentAlpha => matches!(earlier, PassSlot::BeforeAlphaDepth),
         PassSlot::ContourIds
         | PassSlot::ReflectionTrace
-        | PassSlot::ReflectionResolve
         | PassSlot::ScreenSpaceAfterTransparent => {
             matches!(earlier, PassSlot::Opaque)
         }
@@ -91,16 +90,11 @@ fn prefix_depth_writer(passes: &[PassDeclaration], resource: ResourceRef) -> Opt
 }
 
 fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
-    let caller_only = !passes
-        .iter()
-        .any(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA);
     for (index, pass) in passes.iter().enumerate() {
-        if let Some(needs) = passes[index + 1..].iter().find(|listed| {
-            must_follow(pass.slot, listed.slot)
-                || (caller_only
-                    && pass.slot == PassSlot::TransparentAlpha
-                    && listed.slot == PassSlot::ReflectionResolve)
-        }) {
+        if let Some(needs) = passes[index + 1..]
+            .iter()
+            .find(|listed| must_follow(pass.slot, listed.slot))
+        {
             return Err(FrameError::StockOrder {
                 pass: pass.entry(),
                 needs: needs.entry(),
@@ -121,104 +115,13 @@ fn validate_stock_alpha(
         return Ok(());
     };
     let scene_color = passes[alpha].color.as_ref().map(|color| color.resource);
-    let stock_resolve = PassEntry::new(PassSlot::ReflectionResolve);
-    let pre_alpha_reflections = passes.iter().any(|pass| pass.entry() == stock_resolve);
-    let alpha_position = PassSlot::TransparentAlpha.forward_order(pre_alpha_reflections);
-    let required = if pre_alpha_reflections
-        && passes[alpha + 1..]
-            .iter()
-            .any(|pass| reflection_producer(pass.slot))
+    if passes[alpha + 1..]
+        .iter()
+        .any(|pass| is_late_reflection_resolve(pass, scene_color, features))
     {
-        unresolved_reflection_reads(&passes[..alpha], features)
-    } else {
-        std::collections::BTreeSet::new()
-    };
-    for (index, pass) in passes.iter().enumerate() {
-        let needs = if pass.slot == PassSlot::BeforeAlphaDepth {
-            passes[index + 1..].iter().find(|candidate| {
-                precedes_alpha_snapshot(candidate, pass.entry(), features, pre_alpha_reflections)
-            })
-        } else if index == alpha {
-            passes[alpha + 1..].iter().find(|candidate| {
-                if candidate.slot == PassSlot::ReflectionResolve {
-                    candidate.entry() == stock_resolve
-                } else if reflection_producer(candidate.slot) {
-                    candidate
-                        .written()
-                        .iter()
-                        .any(|(resource, _)| required.contains(resource))
-                } else {
-                    candidate.slot == PassSlot::TransparentAlpha
-                        || candidate.slot.forward_order(pre_alpha_reflections) < alpha_position
-                }
-            })
-        } else if index < alpha && pass.slot == PassSlot::AfterWaterDepth {
-            Some(&passes[alpha])
-        } else if index > alpha && is_late_reflection_resolve(pass, scene_color, features) {
-            return Err(LATE_ALPHA_REFLECTION);
-        } else {
-            None
-        };
-        if let Some(needs) = needs {
-            return Err(FrameError::StockOrder {
-                pass: pass.entry(),
-                needs: needs.entry(),
-            });
-        }
+        return Err(LATE_ALPHA_REFLECTION);
     }
     Ok(())
-}
-
-const fn reflection_producer(slot: PassSlot) -> bool {
-    matches!(
-        slot,
-        PassSlot::ReflectionDepthPyramid(_)
-            | PassSlot::ReflectionTrace
-            | PassSlot::ReflectionMip(_)
-    )
-}
-
-/// Walk backwards from the resolve so an already satisfied read doesn't constrain a later writer.
-fn unresolved_reflection_reads(
-    prefix: &[PassDeclaration],
-    features: &[FeatureDeclaration],
-) -> std::collections::BTreeSet<ResourceRef> {
-    let mut required = std::collections::BTreeSet::new();
-    for pass in prefix.iter().rev() {
-        let mut contributes = false;
-        for (resource, _) in pass.written() {
-            contributes |= required.remove(&resource);
-        }
-        if pass.entry() == PassEntry::new(PassSlot::ReflectionResolve)
-            || (contributes && reflection_producer(pass.slot))
-        {
-            required.extend(
-                features
-                    .iter()
-                    .flat_map(|feature| &feature.passes)
-                    .filter(|feature| feature.entry() == pass.entry())
-                    .flat_map(|feature| feature.reads.iter().copied()),
-            );
-        }
-    }
-    required
-}
-
-fn precedes_alpha_snapshot(
-    candidate: &PassDeclaration,
-    snapshot: PassEntry,
-    features: &[FeatureDeclaration],
-    pre_alpha_reflections: bool,
-) -> bool {
-    matches!(
-        candidate.slot,
-        PassSlot::Opaque | PassSlot::TransparentWater | PassSlot::TransparentWaterMask
-    ) || (candidate.slot.forward_order(pre_alpha_reflections)
-        < PassSlot::BeforeAlphaDepth.forward_order(pre_alpha_reflections)
-        && candidate
-            .depth
-            .as_ref()
-            .is_some_and(|depth| !depth.read_only && reads(snapshot, features, depth.resource)))
 }
 
 fn is_late_reflection_resolve(

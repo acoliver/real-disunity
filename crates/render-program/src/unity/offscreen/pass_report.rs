@@ -20,7 +20,7 @@ pub(super) fn pass_report(
     let info = svc.textures.get(target).ok();
     let mut states = std::collections::BTreeMap::<String, usize>::new();
     for draw in draws {
-        let state = &draw.plan.state;
+        let state = &svc.draws.plan(draw.plan).state;
         let stencil = state.stencil.as_ref().map_or_else(String::new, |stencil| {
             format!(
                 ", stencil reference {} read mask {} write mask {} front {:?} back {:?}",
@@ -78,7 +78,8 @@ pub(super) fn program_probes(
 ) -> Vec<ProgramProbe> {
     let mut probes = ProgramProbes::default();
     for draw in draws {
-        let Some(facts) = &draw.plan.facts else {
+        let plan = svc.draws.plan(draw.plan);
+        let Some(facts) = &plan.facts else {
             continue;
         };
         // The probe reads a mesh's CPU positions and indices; a procedural draw has none.
@@ -103,13 +104,13 @@ pub(super) fn program_probes(
         });
         let triangles = DrawTriangles {
             indices: mesh.cpu_indices.as_deref(),
-            elements: draw.geometry.elements.clone(),
-            base_vertex: draw.geometry.base_vertex,
-            cull: draw.plan.state.cull,
+            elements: draw.geometry.draw.elements.clone(),
+            base_vertex: draw.geometry.draw.base_vertex,
+            cull: plan.state.cull,
             front_face: draw.front_face,
         };
         probes.add(
-            (draw.shader, draw.plan.entry.pass),
+            (draw.shader, plan.entry.pass),
             names,
             facts,
             (&positions, &triangles),

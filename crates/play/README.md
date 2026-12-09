@@ -283,7 +283,12 @@ The same mapping serves the values of a material and of a property block.
 
 `OffscreenHost` is the player's side of a device: the `ProgramRuntime` and its arena (made once), the `OffscreenState`, the `OffscreenAdapter` and a `ComputeAdapter`.
 `ComputeAdapter` asks a `ComputeSupply` for the `StageProgram` of a kernel, the way `ShaderSupply` gives a shader's passes, and keeps it until the shader's generation rises.
-A dispatch is prepared by name: the properties pack into the kernel's constant buffers, the textures the properties name bind to the texture parameters the kernel declares (`StageProgram::texture_targets`), and each compute buffer the dispatch binds is uploaded from the contents the snapshot holds and bound to the storage buffer of the same name (`StageProgram::buffer_targets`).
+A dispatch is prepared by name: the properties pack into the kernel's constant buffers, the textures the properties name bind to the texture parameters the kernel declares (`StageProgram::texture_targets`), and the kernel's named storage buffers bind to game buffers from a pool shared by frame offers and synchronous flushes (`StageProgram::buffer_targets`).
+The pool skips uploads at an unchanged snapshot generation, writes changed data in queue order, and replaces the allocation when the data outgrows it.
+Released storage remains held until the submission authority reports completion.
+A reference to a missing buffer retires it immediately. Since snapshots only include referenced buffers, an unreferenced buffer expires after three idle offers.
+Dispatches and draws in the same flush share GPU writes in command order. After a changed or failed readback, the next offer reconciles the buffer with the CPU snapshot.
+
 A dispatch that cannot run is left out and counted as `dispatch:` and the cause (`StaleShader`, `NoCompiledCode`, `ProgramLayout`, `MissingTexture`, `TextureUnavailable`, `UnboundBuffer`, `StaleBuffer`, `BufferUpload`, `Constants`).
 
 `OffscreenHost::flush` runs a snapshot's work to completion in call order, offscreen records and dispatches alike.
@@ -705,6 +710,11 @@ env -u WAYLAND_DISPLAY xvfb-run --auto-servernum cargo test -p worldrunner-play 
 
 The test starts each game in a child process without `WAYLAND_DISPLAY` itself.
 Do the same for the `play` command under `xvfb-run`: with a Wayland session in the environment the window opens there instead, and a window the compositor never shows is never presented.
+
+Set `DISUNITY_OFFSCREEN_ADAPTER_COUNTS=1` to log distinct materials, meshes, and material/shader/pass-selector/mesh/queue keys named by each adapted drain.
+The line also reports how many renderer mesh, ordered slot, and queue combinations were mapped.
+Renderer transforms and property blocks remain independent even when the slot mapping is shared.
+The starting global shader state is shared until an input or a referenced texture changes; ordered writes leave earlier records' state intact.
 
 The offscreen adapter's tests build synthetic worlds and serialized files and need no game data.
 The GPU tests run a camera render, a blit of every pass and a copy through the adapter and render-program on a real adapter and compare predicted pixels; run them on lavapipe with:

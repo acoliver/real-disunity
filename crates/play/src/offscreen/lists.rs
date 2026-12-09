@@ -563,19 +563,13 @@ impl<'a> Mapper<'a> {
     /// The render queue a slot's material draws in and what its shader offers, or `None` when the
     /// material or its shader is not available.
     fn queue_and_modes(
-        &self,
+        &mut self,
         view: &RendererView,
         material: worldrunner_world_simulation::graphics::MaterialId,
     ) -> Option<(i32, &'a ShaderInfo)> {
-        let (snapshot, available) = (self.snapshot, self.available);
-        let held = snapshot.materials.get(&material)?;
-        let info = available.shaders.get(&held.shader)?;
-        let own = if held.render_queue < 0 {
-            info.queue
-        } else {
-            held.render_queue
-        };
-        Some((view.render_queue.unwrap_or(own), info))
+        self.material_binding(material, view.render_queue)
+            .ok()
+            .map(|held| (held.queue, held.info))
     }
 }
 

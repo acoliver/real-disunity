@@ -6,7 +6,7 @@
 //! earlier and of a new one, since wgpu fills new textures with zeros. Each write takes the next
 //! version of the texture it writes.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -36,6 +36,16 @@ pub(super) struct Imported {
     pub(super) depth_format: Option<wgpu::TextureFormat>,
 }
 
+#[derive(Hash, PartialEq, Eq)]
+struct BufferViewKey {
+    allocation: AllocationKey,
+    range: Range<u64>,
+    version: u32,
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+pub(super) struct TextureAllocation(usize);
+
 pub(super) struct Tracker {
     pub(super) registry: ResourceRegistry,
     lease: FrameLease,
@@ -43,10 +53,12 @@ pub(super) struct Tracker {
     primaries: HashMap<TextureId, wgpu::Texture>,
     allocations: HashMap<wgpu::Texture, AllocationKey>,
     generations: HashMap<AllocationKey, u64>,
+    texture_indices: HashMap<AllocationKey, TextureAllocation>,
     buffer_versions: HashMap<AllocationKey, u32>,
     cells: BTreeMap<(AllocationKey, u32, u32), u32>,
     counters: BTreeMap<AllocationKey, u32>,
     buffers: HashMap<wgpu::Buffer, AllocationKey>,
+    buffer_views: RefCell<HashMap<BufferViewKey, BufferView>>,
     views: ViewCache,
     registered_views: Cell<u64>,
 }
@@ -64,10 +76,12 @@ impl Tracker {
             primaries: HashMap::new(),
             allocations: HashMap::new(),
             generations: HashMap::new(),
+            texture_indices: HashMap::new(),
             buffer_versions: HashMap::new(),
             cells: BTreeMap::new(),
             counters: BTreeMap::new(),
             buffers: HashMap::new(),
+            buffer_views: RefCell::new(HashMap::new()),
             views: ViewCache::default(),
             registered_views: Cell::new(0),
         }
@@ -159,7 +173,22 @@ impl Tracker {
             self.registry
                 .import_leased(texture, &self.lease, Semantic::Unspecified, Some(0))?;
         self.allocations.insert(texture.clone(), key);
+        self.texture_indices
+            .insert(key, TextureAllocation(self.texture_indices.len()));
         Ok(key)
+    }
+
+    pub(super) fn texture_stamp(&self, key: AllocationKey) -> (TextureAllocation, u32) {
+        (
+            self.texture_indices[&key],
+            self.counters.get(&key).copied().unwrap_or(0),
+        )
+    }
+
+    pub(super) fn reuse_sampled_views(&self, count: usize) {
+        self.registered_views
+            .set(self.registered_views.get() + count as u64);
+        self.views.note_reused(count);
     }
 
     pub(super) fn buffer_version(&self, key: AllocationKey) -> u32 {
@@ -200,6 +229,29 @@ impl Tracker {
     ) -> Result<BufferView, ContractError> {
         self.registered_views.set(self.registered_views.get() + 1);
         self.registry.buffer_view(key, range, version)
+    }
+
+    /// Shares a checked geometry view only inside this tracker's frame lease.
+    pub(super) fn shared_buffer_view(
+        &self,
+        key: AllocationKey,
+        range: Range<u64>,
+        version: u32,
+    ) -> Result<(BufferView, bool), ContractError> {
+        self.registered_views.set(self.registered_views.get() + 1);
+        let cache_key = BufferViewKey {
+            allocation: key,
+            range: range.clone(),
+            version,
+        };
+        if let Some(view) = self.buffer_views.borrow().get(&cache_key) {
+            return Ok((view.clone(), false));
+        }
+        let view = self.registry.buffer_view(key, range, version)?;
+        self.buffer_views
+            .borrow_mut()
+            .insert(cache_key, view.clone());
+        Ok((view, true))
     }
 
     /// A view of one mip and layer at `version`.

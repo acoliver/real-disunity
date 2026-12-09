@@ -134,7 +134,7 @@ impl RenderTextureSpec {
 }
 
 /// A material: a shader, keywords and properties.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Material {
     pub shader: Option<ShaderId>,
     pub keywords: Vec<String>,
@@ -151,10 +151,10 @@ pub struct Material {
 
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Renderer {
     pub mesh: MeshId,
-    pub materials: Vec<MaterialId>,
+    pub materials: Arc<Vec<MaterialId>>,
     pub layer: u32,
     /// The renderer's property block, which every slot's draws read.
     pub block: PropertyLayer,
@@ -196,7 +196,7 @@ impl Clone for Renderer {
 }
 
 /// A camera that draws the frame's renderers into a render texture.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     /// A renderer is drawn when bit `layer` of this mask is set.
     pub culling_mask: u32,
@@ -271,7 +271,7 @@ pub struct Clear {
 }
 
 /// The instances a list draw makes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Instances {
     /// The sub-mesh repeated this many times with the renderer's own values: 1 draws it once and
     /// 0 draws nothing. What differs between instances is read from the instance index.
@@ -282,7 +282,7 @@ pub enum Instances {
 
 /// A batch of instances a game shader reads from a raw buffer, as the game's own code laid it out.
 /// The host copies the words and indexes below and binds the buffer; it does not read the buffer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DotsBatch {
     /// The raw buffer the shader reads as `unity_DOTSInstanceData`.
     pub buffer: BufferHandle,
@@ -298,7 +298,7 @@ pub struct DotsBatch {
 }
 
 /// One draw of a list: a sub-mesh slot of a renderer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ListDraw {
     pub renderer: RendererId,
     pub slot: usize,
@@ -340,7 +340,7 @@ pub struct DrawRaster {
 }
 
 /// Provenance for visible camera-canvas work, which cannot omit a draw with a missing binding.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraUiDraw {
     /// The native camera component's world, slot and generation.
     pub camera: (u64, u32, u32),
@@ -350,7 +350,7 @@ pub struct CameraUiDraw {
 }
 
 /// A list of draws into attachments.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DrawList {
     pub camera_ui: Option<CameraUiDraw>,
     pub target: Attachments,
@@ -368,7 +368,7 @@ pub struct DrawList {
 /// vertex stage makes each vertex from its vertex and instance index. A pass whose vertex stage
 /// declares vertex inputs is refused, since nothing feeds them. Both counts are nonzero: the
 /// record of an empty draw is left out of the frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProceduralDraw {
     pub target: Attachments,
     /// The raster state of the draw.
@@ -388,14 +388,14 @@ pub struct ProceduralDraw {
 }
 
 /// The global values and keywords the records after it read, in place of the frame's own.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlobalState {
     pub values: PropertyLayer,
     pub keywords: Vec<String>,
 }
 
 /// One call, in call order.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Record {
     CameraRender {
         camera: CameraId,
@@ -514,7 +514,7 @@ impl Record {
 }
 
 /// A range of a texture the scene samples after the offscreen work.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReadRange {
     pub texture: TextureId,
     pub mips: Range<u32>,
@@ -522,7 +522,7 @@ pub struct ReadRange {
 }
 
 /// One frame of offscreen work.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OffscreenFrame {
     /// The property a blit binds its source under.
     pub main_texture: String,
@@ -531,8 +531,8 @@ pub struct OffscreenFrame {
     /// The values the host gives every blit with a material, above the material and the
     /// globals: what `Graphics.Blit` itself sets, such as the transform of its quad.
     pub blit_values: PropertyLayer,
-    pub globals: PropertyLayer,
-    pub global_keywords: Vec<String>,
+    /// The shared initial state before any ordered global writes.
+    pub globals: Arc<GlobalState>,
     pub render_textures: Vec<RenderTextureSpec>,
     pub materials: BTreeMap<MaterialId, Material>,
     pub renderers: BTreeMap<RendererId, Renderer>,
@@ -588,8 +588,7 @@ impl Default for OffscreenFrame {
             main_texture: DEFAULT_MAIN_TEXTURE.to_owned(),
             blit_mesh: None,
             blit_values: PropertyLayer::default(),
-            globals: PropertyLayer::default(),
-            global_keywords: Vec::new(),
+            globals: Arc::default(),
             render_textures: Vec::new(),
             materials: BTreeMap::new(),
             renderers: BTreeMap::new(),

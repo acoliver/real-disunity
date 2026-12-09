@@ -1,5 +1,6 @@
 //! Select vertex streams from immutable mesh and program descriptions, then import them anew.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -37,6 +38,7 @@ struct VertexStream {
 /// CPU-only recipe. The selection key covers the mesh allocation (including its channel and
 /// index layout), sub-mesh slot, program and generated ranges. Default buffers live with the state.
 pub(super) struct GeometryDescription {
+    pub(super) cache_key: u64,
     mesh: Option<BufferHandle>,
     ranges: Vec<Range<u64>>,
     inputs: Arc<[VertexInput]>,
@@ -49,8 +51,17 @@ pub(super) struct GeometryDescription {
 
 pub(super) struct PlannedGeometry {
     pub(super) vertices: VertexPlan,
-    pub(super) geometry: DrawGeometry,
+    pub(super) draw: DrawGeometry,
     pub(super) index_use: Option<BufferUse>,
+}
+
+impl PlannedGeometry {
+    pub(super) fn with_instances(&self, instances: Range<u32>) -> DrawGeometry {
+        DrawGeometry {
+            instances,
+            ..self.draw.clone()
+        }
+    }
 }
 
 /// Shader input numbers below 13 are locations; other tables start their numbering at 13.
@@ -137,6 +148,7 @@ impl GeometryDescription {
         entry: &ProgramEntry,
     ) -> Result<Self, OffscreenError> {
         let mut geometry = Self {
+            cache_key: 0,
             mesh: None,
             inputs: Arc::default(),
             ranges: Vec::new(),
@@ -151,7 +163,7 @@ impl GeometryDescription {
                 geometry.elements = 0..vertices;
                 geometry.instances = 0..instances;
             }
-            return Ok(geometry);
+            return Ok(geometry.with_cache_key());
         };
         let info = svc.meshes.get(mesh)?;
         let mut inputs = Vec::new();
@@ -186,7 +198,60 @@ impl GeometryDescription {
             }
             DrawSource::Generated(..) => unreachable!(),
         }
-        Ok(geometry)
+        Ok(geometry.with_cache_key())
+    }
+
+    fn with_cache_key(mut self) -> Self {
+        let mut key = DefaultHasher::new();
+        self.mesh.hash(&mut key);
+        self.ranges.hash(&mut key);
+        self.inputs.len().hash(&mut key);
+        for input in &*self.inputs {
+            (
+                input.buffer,
+                input.stride,
+                input.step,
+                input.attributes.len(),
+            )
+                .hash(&mut key);
+            for attr in &input.attributes {
+                (attr.format, attr.offset, attr.shader_location).hash(&mut key);
+            }
+        }
+        self.defaulted.hash(&mut key);
+        self.index
+            .as_ref()
+            .map(|index| (&index.range, index.format))
+            .hash(&mut key);
+        (&self.elements, self.base_vertex, &self.instances).hash(&mut key);
+        self.cache_key = key.finish();
+        self
+    }
+
+    pub(super) fn same_recipe(&self, other: &Self) -> bool {
+        self.mesh == other.mesh
+            && self.ranges == other.ranges
+            && self.inputs.len() == other.inputs.len()
+            && self
+                .inputs
+                .iter()
+                .zip(other.inputs.iter())
+                .all(|(left, right)| {
+                    left.buffer == right.buffer
+                        && left.stride == right.stride
+                        && left.step == right.step
+                        && left.attributes.len() == right.attributes.len()
+                        && left.attributes.iter().zip(&right.attributes).all(|(a, b)| {
+                            a.format == b.format
+                                && a.offset == b.offset
+                                && a.shader_location == b.shader_location
+                        })
+                })
+            && self.defaulted == other.defaulted
+            && same_index(self.index.as_ref(), other.index.as_ref())
+            && self.elements == other.elements
+            && self.base_vertex == other.base_vertex
+            && self.instances == other.instances
     }
 
     pub(super) fn register(
@@ -208,14 +273,18 @@ impl GeometryDescription {
                 } else {
                     import(svc, input.buffer)?
                 };
-                let view = svc.tracker.buffer_view(key, range.clone(), 0)?;
+                let (view, registered) = svc.tracker.shared_buffer_view(key, range.clone(), 0)?;
+                record_geometry_view(svc, registered);
                 vertices
                     .uses
                     .push(BufferUse::read(view.clone(), BufferUseKind::Vertex));
                 vertices.views.push(view);
             }
             if let Some(index) = &self.index {
-                let view = svc.tracker.buffer_view(mesh_key, index.range.clone(), 0)?;
+                let (view, registered) =
+                    svc.tracker
+                        .shared_buffer_view(mesh_key, index.range.clone(), 0)?;
+                record_geometry_view(svc, registered);
                 index_binding = Some(IndexBinding {
                     view: view.clone(),
                     format: index.format,
@@ -232,7 +301,7 @@ impl GeometryDescription {
         };
         Ok(PlannedGeometry {
             vertices,
-            geometry,
+            draw: geometry,
             index_use,
         })
     }
@@ -245,4 +314,21 @@ fn import(svc: &mut Services<'_>, handle: BufferHandle) -> Result<AllocationKey,
     Ok(svc
         .tracker
         .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))?)
+}
+fn record_geometry_view(svc: &Services<'_>, registered: bool) {
+    #[cfg(feature = "test-support")]
+    if registered && let Some(metrics) = svc.metrics {
+        metrics
+            .geometry_view_requests
+            .set(metrics.geometry_view_requests.get() + 1);
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = (svc, registered);
+}
+fn same_index(left: Option<&IndexInfo>, right: Option<&IndexInfo>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left.range == right.range && left.format == right.format,
+        (None, None) => true,
+        _ => false,
+    }
 }

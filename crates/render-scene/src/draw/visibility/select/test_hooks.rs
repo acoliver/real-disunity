@@ -33,7 +33,9 @@ impl Selection {
             eye_millimeters,
             fade_eye,
             &RefCell::default(),
-            |placements| placements.select_each(&mut [(matrix, self)], 1),
+            |placements| {
+                placements.select_each(&mut [(matrix, self)], super::super::test_hooks::tasks(), 1);
+            },
         );
     }
 }

@@ -296,7 +296,7 @@ fn validated(
         vertex,
         triangle,
     };
-    let tangent = quantize(
+    let mut tangent = quantize(
         space
             .direction(frame.direction)
             .extend(if frame.negative { -1.0 } else { 1.0 })
@@ -308,6 +308,9 @@ fn validated(
     if !SceneVertex::tangent_frame_is_valid(normal, tangent) {
         return Err(error());
     }
+    // Keep the +V sign for grouping. Flip even undefined signs on output so
+    // a collapsed triangle retains uniform W when it shares a valid frame.
+    tangent[3] = -tangent[3];
     Ok(tangent)
 }
 

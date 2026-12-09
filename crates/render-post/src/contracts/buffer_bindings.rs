@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{
     AccessMode, BufferUse, BufferUseKind, BufferView, CheckedBindings, ContractError,
-    ResourceRegistry, TextureBinding, bindings::BindingMetadata,
+    ResourceRegistry, TextureBinding, bindings::BindingMetadata, layout_limits::LayoutCounts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -131,7 +131,14 @@ impl CheckedBindings {
             .iter()
             .filter_map(|entry| entry.dynamic_offset)
             .collect();
-        Ok(Self(Arc::new(BindingMetadata {
+        let mut counts = LayoutCounts::default();
+        for entry in &layout_entries {
+            counts.count(entry)?;
+        }
+        #[cfg(debug_assertions)]
+        super::texture_validation_test_support::layout_probe();
+        counts.clone().validate(&device.limits())?;
+        let metadata = BindingMetadata {
             layout,
             group,
             entries: textures.to_vec(),
@@ -142,7 +149,9 @@ impl CheckedBindings {
             offsets,
             samplers: samplers.to_vec(),
             layout_entries,
-        })))
+            counts,
+        };
+        Ok(Self(Arc::new(metadata)))
     }
     pub fn dynamic_offsets(&self) -> &[u32] {
         &self.0.offsets

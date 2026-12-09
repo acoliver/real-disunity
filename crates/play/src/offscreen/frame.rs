@@ -23,21 +23,23 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::presentation::CameraClear;
 
 use super::bounds::Bounds;
-use super::builtins::{
-    OBJECT_TO_WORLD, VIEW_PROJECTION, add_ambient, add_main_light, blit_layer, camera_layer,
-};
+use super::builtins::{OBJECT_TO_WORLD, VIEW_PROJECTION, blit_layer, camera_layer};
 use super::defaults::{DefaultTexture, ShaderFill, StandInLook};
-use super::environment::add_environment;
 use super::ids;
 use super::mips::AutoMips;
-use super::properties::{Textures, layer};
+use super::properties::Textures;
 use super::record_sets::RecordSet;
 use super::script::Script;
 use super::stand_ins::StandInReason;
-use super::supplied::{SuppliedGlobal, add_supplied};
+use super::supplied::SuppliedGlobal;
 
 mod adaptation;
+mod counts;
+mod drain;
+#[cfg(test)]
+mod drain_tests;
 mod finish;
+mod globals;
 #[cfg(test)]
 mod material_tests;
 mod materials;
@@ -212,13 +214,7 @@ impl Available {
     }
 
     pub(super) fn mesh_identity(&self, view: &RendererView) -> Option<u64> {
-        use worldrunner_world_simulation::graphics::RendererMesh;
-        match view.mesh {
-            RendererMesh::Asset(mesh) => ids::asset_mesh_id(mesh),
-            RendererMesh::Generated { component, .. } => {
-                self.generated_meshes.get(&component).copied()
-            }
-        }
+        drain::MeshSource::of(view).identity(self)
     }
 }
 
@@ -312,6 +308,8 @@ pub(super) struct Mapper<'a> {
     cameras: BTreeMap<(ComponentHandle, [u32; 2], u32), CameraId>,
     /// The renderer sets of the snapshot's camera renders, by their index in the snapshot.
     pub(super) sets: BTreeMap<u32, Arc<BTreeSet<RendererId>>>,
+    drain: drain::Drain<'a>,
+    pub(super) mesh_plans: super::mesh_draw::MeshPlans,
     queued: BTreeMap<(WorldMaterialId, i32), MaterialId>,
     /// The render textures whose camera renders are examined, and those with a scratch copy.
     probed: BTreeSet<RenderTextureId>,
@@ -336,23 +334,14 @@ impl<'a> Mapper<'a> {
             &available.refused_textures,
         );
         let (mut frame, placements) = storage.begin(available);
-        if let Some(global) = &snapshot.global {
-            frame.globals = layer(&global.properties, &mut textures);
-            frame.global_keywords.clone_from(&global.keywords);
-        }
-        // The host's light stands in for one the world and the script never set: it sits in the
-        // globals the script starts from, so a later `SetGlobalVector` of either name replaces it.
-        add_supplied(&mut frame.globals, &settings.supplied);
-        add_main_light(&mut frame.globals, &snapshot.lights);
-        // The scene's environment fills the reflection cube and the ambient names no layer holds,
-        // and the engine's default ambient takes the names that remain.
-        let reflection = add_environment(&mut frame.globals, &snapshot.environment, &mut textures);
-        add_ambient(&mut frame.globals);
-        let script = Script::new(
-            frame.globals.clone(),
-            &frame.global_keywords,
-            settings.screen,
-        );
+        let (reflection, rebuilt) =
+            storage
+                .globals
+                .resolve(snapshot, available, settings, &mut textures);
+        #[cfg(not(test))]
+        let _ = rebuilt;
+        frame.globals = Arc::clone(storage.globals.state());
+        let script = Script::new(Arc::clone(&frame.globals), settings.screen);
         Self {
             snapshot,
             available,
@@ -362,6 +351,8 @@ impl<'a> Mapper<'a> {
             frame,
             report: Report {
                 records: snapshot.work.len(),
+                #[cfg(test)]
+                global_work: [usize::from(rebuilt), 0],
                 census: BTreeMap::from([(reflection.census().to_owned(), 1)]),
                 ..Report::default()
             },
@@ -371,6 +362,8 @@ impl<'a> Mapper<'a> {
             authored_producer: None,
             cameras: BTreeMap::new(),
             sets: BTreeMap::new(),
+            drain: drain::Drain::default(),
+            mesh_plans: super::mesh_draw::MeshPlans::default(),
             queued: BTreeMap::new(),
             probed: BTreeSet::new(),
             scratch: BTreeSet::new(),

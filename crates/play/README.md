@@ -706,6 +706,11 @@ env -u WAYLAND_DISPLAY xvfb-run --auto-servernum cargo test -p worldrunner-play 
 The test starts each game in a child process without `WAYLAND_DISPLAY` itself.
 Do the same for the `play` command under `xvfb-run`: with a Wayland session in the environment the window opens there instead, and a window the compositor never shows is never presented.
 
+Set `DISUNITY_OFFSCREEN_ADAPTER_COUNTS=1` to log distinct materials, meshes, and material/shader/pass-selector/mesh/queue keys named by each adapted drain.
+The line also reports how many renderer mesh, ordered slot, and queue combinations were mapped.
+Renderer transforms and property blocks remain independent even when the slot mapping is shared.
+The starting global shader state is shared until an input or a referenced texture changes; ordered writes leave earlier records' state intact.
+
 The offscreen adapter's tests build synthetic worlds and serialized files and need no game data.
 The GPU tests run a camera render, a blit of every pass and a copy through the adapter and render-program on a real adapter and compare predicted pixels; run them on lavapipe with:
 

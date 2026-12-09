@@ -93,7 +93,7 @@ fn draws_that_differ_in_one_block_share_the_other() {
     // each place has its own block at the next uniform offset.
     let alignment = u64::from(rig.gpu.device.limits().min_uniform_buffer_offset_alignment);
     frame.renderers.retain(|id, _| id.0 <= 2);
-    frame.renderers.get_mut(&RendererId(2)).unwrap().materials = vec![MaterialId(1)];
+    frame.renderers.get_mut(&RendererId(2)).unwrap().materials = vec![MaterialId(1)].into();
     let bytes = build(&mut rig, &frame).constants_bytes();
     // Material (16 bytes), then the two places (16 bytes each), each starting at an alignment.
     assert_eq!(bytes, alignment.max(16) * 2 + 16);

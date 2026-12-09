@@ -1,9 +1,8 @@
 //! Ordered global shader values and keywords in an offscreen script.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use worldrunner_render_program::layers::{PropertyLayer, TextureInput};
+use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::unity::offscreen::frame::{GlobalState, Record};
 use worldrunner_world_simulation::graphics::{PropertyValue as WorldValue, TextureRef};
 
@@ -14,45 +13,64 @@ use super::super::properties::set_value;
 /// The global values and keywords as the commands left them, and whether a record has yet to
 /// carry the change.
 pub(super) struct Globals {
-    layer: PropertyLayer,
-    keywords: BTreeSet<String>,
+    state: Arc<GlobalState>,
     dirty: bool,
 }
 
 impl Globals {
-    pub(super) fn new(layer: PropertyLayer, keywords: &[String]) -> Self {
+    pub(super) fn new(state: Arc<GlobalState>) -> Self {
         Self {
-            layer,
-            keywords: keywords.iter().cloned().collect(),
+            state,
             dirty: false,
         }
     }
+}
 
-    pub(super) fn set_keyword(&mut self, name: &str, enabled: bool) {
-        let changed = if enabled {
-            self.keywords.insert(name.to_owned())
-        } else {
-            self.keywords.remove(name)
-        };
-        self.dirty |= changed;
+impl Globals {
+    fn edit(&mut self, _report: &mut crate::offscreen::Report) -> &mut GlobalState {
+        let globals = self;
+        globals.dirty = true;
+        #[cfg(test)]
+        if Arc::strong_count(&globals.state) > 1 {
+            _report.global_work[1] += 1;
+        }
+        Arc::make_mut(&mut globals.state)
     }
 }
 
 impl Mapper<'_> {
+    pub(super) fn set_global_keyword(&mut self, name: &str, enabled: bool) {
+        let keywords = &self.script.globals.state.keywords;
+        match keywords.binary_search_by(|held| held.as_str().cmp(name)) {
+            Ok(index) if !enabled => {
+                self.script
+                    .globals
+                    .edit(&mut self.report)
+                    .keywords
+                    .remove(index);
+            }
+            Err(index) if enabled => self
+                .script
+                .globals
+                .edit(&mut self.report)
+                .keywords
+                .insert(index, name.to_owned()),
+            _ => (),
+        }
+    }
+
     pub(super) fn set_global(&mut self, value: &WorldValue) -> Result<(), Skip> {
         if let WorldValue::Texture(name, _) = value {
             self.report.global_reads.set.insert(name.clone());
         }
         let temporary = self.temporary_global(value)?;
-        let globals = &mut self.script.globals;
-        match temporary {
-            Some((name, input)) => {
-                globals.layer.none_textures.remove(&name);
-                globals.layer.textures.insert(name, input);
-            }
-            None => set_value(&mut globals.layer, value, &mut self.textures),
+        let globals = self.script.globals.edit(&mut self.report);
+        if let Some((name, input)) = temporary {
+            globals.values.none_textures.remove(&name);
+            globals.values.textures.insert(name, input);
+        } else {
+            set_value(&mut globals.values, value, &mut self.textures);
         }
-        globals.dirty = true;
         Ok(())
     }
 
@@ -63,15 +81,11 @@ impl Mapper<'_> {
             return None;
         }
         globals.dirty = false;
-        Some(Record::Globals(Arc::new(self.global_state())))
+        Some(Record::Globals(Arc::clone(&globals.state)))
     }
 
-    pub(in crate::offscreen) fn global_state(&self) -> GlobalState {
-        let globals = &self.script.globals;
-        GlobalState {
-            values: globals.layer.clone(),
-            keywords: globals.keywords.iter().cloned().collect(),
-        }
+    pub(in crate::offscreen) fn global_state(&self) -> Arc<GlobalState> {
+        Arc::clone(&self.script.globals.state)
     }
 
     /// The name and input of a global texture that names a temporary render texture, read with the

@@ -100,8 +100,7 @@ impl Scene {
             (&snapshot).into(),
             &available,
             &settings,
-            false,
-            None,
+            (false, None),
             &mut crate::offscreen::frame::FrameStorage::default(),
             Some(&mut self.cache),
         );
@@ -118,6 +117,7 @@ impl Scene {
         assert_eq!(retained.placements, fresh.placements);
         let actual = std::mem::take(&mut retained.report.material_rebuilds);
         fresh.report.material_rebuilds = 0;
+        fresh.report.global_work = retained.report.global_work;
         assert_eq!(retained.report, fresh.report);
         assert_eq!(actual, rebuilds);
     }
@@ -159,7 +159,6 @@ fn assert_blit_frame_eq(actual: &OffscreenFrame, fresh: &OffscreenFrame) {
     assert_eq!(actual.blit_mesh, fresh.blit_mesh);
     assert_eq!(actual.blit_values, fresh.blit_values);
     assert_eq!(actual.globals, fresh.globals);
-    assert_eq!(actual.global_keywords, fresh.global_keywords);
     assert_eq!(actual.render_textures, fresh.render_textures);
     assert_eq!(actual.materials.len(), fresh.materials.len());
     for (id, a) in &actual.materials {

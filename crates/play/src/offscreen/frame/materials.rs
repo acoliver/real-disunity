@@ -54,7 +54,7 @@ pub(super) struct Mapped {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TextureRevision {
+pub(super) enum TextureRevision {
     Render(RenderTextureId, Option<u64>),
     Stored {
         id: u64,
@@ -63,6 +63,31 @@ enum TextureRevision {
         refusal: Option<StandInReason>,
     },
     Other,
+}
+
+impl TextureRevision {
+    pub(super) fn of(
+        texture: &TextureRef,
+        snapshot: &GraphicsSnapshot,
+        available: &Available,
+    ) -> Self {
+        match *texture {
+            TextureRef::Render(id) => Self::Render(
+                id,
+                snapshot
+                    .render_textures
+                    .get(&id)
+                    .map(|texture| texture.generation),
+            ),
+            TextureRef::Asset(id) => Self::Stored {
+                id,
+                revisions: available.texture_revisions.get(&id).copied(),
+                usable: available.textures.contains(&id),
+                refusal: available.refused_textures.get(&id).copied(),
+            },
+            _ => Self::Other,
+        }
+    }
 }
 
 struct Source<'a> {
@@ -86,22 +111,7 @@ impl Source<'_> {
             .properties
             .textures
             .iter()
-            .map(|(_, slot)| match slot.texture {
-                TextureRef::Render(id) => TextureRevision::Render(
-                    id,
-                    self.snapshot
-                        .render_textures
-                        .get(&id)
-                        .map(|texture| texture.generation),
-                ),
-                TextureRef::Asset(id) => TextureRevision::Stored {
-                    id,
-                    revisions: self.available.texture_revisions.get(&id).copied(),
-                    usable: self.available.textures.contains(&id),
-                    refusal: self.available.refused_textures.get(&id).copied(),
-                },
-                _ => TextureRevision::Other,
-            })
+            .map(|(_, slot)| TextureRevision::of(&slot.texture, self.snapshot, self.available))
     }
 
     fn buffers(&self) -> impl Iterator<Item = Option<BufferHandle>> + '_ {
@@ -179,31 +189,54 @@ impl Mapped {
     }
 }
 
-impl Mapper<'_> {
+/// One queue variant of a material; pass selection uses the same shader for every consumer.
+#[derive(Clone, Copy)]
+pub(in crate::offscreen) struct Binding<'a> {
+    pub(in crate::offscreen) named: MaterialId,
+    pub(in crate::offscreen) info: &'a ShaderInfo,
+    pub(in crate::offscreen) queue: i32,
+}
+
+impl<'a> Mapper<'a> {
     /// The frame's material and the number of passes in its shader.
     pub(in crate::offscreen) fn material_and_passes(
         &mut self,
         id: WorldMaterialId,
     ) -> Result<(MaterialId, usize), Skip> {
-        let material = self
-            .snapshot
-            .materials
-            .get(&id)
-            .ok_or(Skip::StaleMaterial)?;
-        let info = self
-            .available
-            .shaders
-            .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
-        Ok((self.material(id, None)?, info.passes))
+        let binding = self.material_binding(id, None)?;
+        Ok((binding.named, binding.info.passes))
     }
 
-    /// Queue overrides only change the copy inserted under the frame-local variant id.
     pub(in crate::offscreen) fn material(
         &mut self,
         id: WorldMaterialId,
         queue: Option<i32>,
     ) -> Result<MaterialId, Skip> {
+        Ok(self.material_binding(id, queue)?.named)
+    }
+
+    pub(in crate::offscreen) fn material_binding(
+        &mut self,
+        id: WorldMaterialId,
+        queue: Option<i32>,
+    ) -> Result<Binding<'a>, Skip> {
+        let cache = self.storage.cache_drain();
+        let key = (id, queue);
+        if cache && let Some(&known) = self.drain.materials.get(&key) {
+            return known;
+        }
+        let binding = self.bind_material(id, queue);
+        if cache {
+            self.drain.materials.insert(key, binding);
+        }
+        binding
+    }
+
+    fn bind_material(
+        &mut self,
+        id: WorldMaterialId,
+        queue: Option<i32>,
+    ) -> Result<Binding<'a>, Skip> {
         let material = self
             .snapshot
             .materials
@@ -224,57 +257,71 @@ impl Mapper<'_> {
             }
             None => ids::material(id),
         };
-        // Reused frame storage still holds last pass's entries; only this pass's writes count.
-        if !self.storage.materials_written.insert(named) {
-            return Ok(named);
-        }
         let source = Source {
             material,
             info,
             available: self.available,
             snapshot: self.snapshot,
         };
-        let (mapped, cached) = self.map_material(id, &source);
-        if !cached || !self.frame.materials.contains_key(&named) {
-            let mut value = mapped.as_ref().clone();
-            if let Some(queue) = queue {
-                value.render_queue = queue;
-            }
-            self.frame.materials.insert(named, value);
+        let binding = Binding {
+            named,
+            info,
+            queue: queue.unwrap_or_else(|| source.own_queue()),
+        };
+        if self.storage.materials_written.insert(named) {
+            let mapped = self.map_material(id, &source);
+            self.write_material(binding, &mapped);
         }
-        Ok(named)
+        Ok(binding)
     }
 
-    fn map_material(&mut self, id: WorldMaterialId, source: &Source<'_>) -> (Arc<Material>, bool) {
+    fn write_material(&mut self, binding: Binding<'_>, mapped: &Arc<Material>) {
+        // A recycled variant number can name a different source or queue in the next drain.
+        // Every variant must check the source allocation, even if another variant just rebuilt it.
+        let origin = Arc::downgrade(mapped);
+        let known = self.storage.material_sources.get(&binding.named);
+        if known.is_some_and(|old| old.ptr_eq(&origin))
+            && self
+                .frame
+                .materials
+                .get(&binding.named)
+                .is_some_and(|old| old.render_queue == binding.queue)
+        {
+            return;
+        }
+        let mut value = mapped.as_ref().clone();
+        value.render_queue = binding.queue;
+        self.frame.materials.insert(binding.named, value);
+        self.storage.material_sources.insert(binding.named, origin);
+    }
+
+    fn map_material(&mut self, id: WorldMaterialId, source: &Source<'_>) -> Arc<Material> {
         let Some(cache) = &mut self.materials else {
             #[cfg(test)]
             {
                 self.report.material_rebuilds += 1;
             }
             let material = source.build(&mut self.textures, &host_filled(&self.settings.supplied));
-            return (Arc::new(material), false);
+            return Arc::new(material);
         };
         let entry = cache.entries.entry(id);
-        let (held, cached) = match entry {
-            Entry::Occupied(entry) if entry.get().matches(source) => (entry.into_mut(), true),
+        let held = match entry {
+            Entry::Occupied(entry) if entry.get().matches(source) => entry.into_mut(),
             entry => {
                 #[cfg(test)]
                 {
                     self.report.material_rebuilds += 1;
                 }
-                (
-                    entry
-                        .insert_entry(Mapped::new(
-                            source,
-                            &self.textures,
-                            &host_filled(&self.settings.supplied),
-                        ))
-                        .into_mut(),
-                    false,
-                )
+                entry
+                    .insert_entry(Mapped::new(
+                        source,
+                        &self.textures,
+                        &host_filled(&self.settings.supplied),
+                    ))
+                    .into_mut()
             }
         };
         self.textures.apply_notes(&held.notes);
-        (Arc::clone(&held.material), cached)
+        Arc::clone(&held.material)
     }
 }

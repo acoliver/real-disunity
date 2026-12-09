@@ -143,7 +143,7 @@ fn material(shader: ShaderId, tint: [f32; 4]) -> Material {
 fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
         mesh: MeshId(1),
-        materials: vec![MaterialId(material)],
+        materials: vec![MaterialId(material)].into(),
         layer: layer_index,
         block: PropertyLayer::default(),
         slot_blocks: std::collections::BTreeMap::new(),

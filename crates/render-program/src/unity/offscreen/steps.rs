@@ -123,8 +123,8 @@ pub(super) fn plan_steps(
     let mut steps = Vec::new();
     let mut taps = Vec::new();
     let mut globals = Globals {
-        layer: &frame.globals,
-        keywords: &frame.global_keywords,
+        layer: &frame.globals.values,
+        keywords: &frame.globals.keywords,
     };
     let selected_range = if let Some(index) = selected_record.filter(|&i| i < frame.records.len()) {
         let record = &frame.records[index];

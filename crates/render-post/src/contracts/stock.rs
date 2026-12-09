@@ -481,13 +481,13 @@ fn validate_resolve_inputs(
         .zip(&passes[first_late..])
     {
         let writes_input = match pass {
-            StockPass::Raster(pass) => pass.accesses().iter().any(|usage| {
+            StockPass::Raster(pass) => pass.accesses().any(|usage| {
                 // Alpha can update the shared depth for later consumers, after the resolve
                 // has read the opaque and water depth already written to it.
                 let alpha_depth = entry.entry() == PassEntry::STOCK_MESH_ALPHA
                     && usage.kind == UseKind::Attachment
                     && usage.view.format().is_depth_stencil_format();
-                !alpha_depth && overlaps_read(usage.into())
+                !alpha_depth && overlaps_read(usage)
             }),
             StockPass::Compute(pass) => {
                 pass.uses.iter().map(TextureAccess::from).any(overlaps_read)

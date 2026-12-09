@@ -159,7 +159,9 @@ pub(super) struct DrawKey {
 pub(super) struct PipelineFingerprint {
     pub(super) key: PipelineCacheKey,
     /// Whether this call hashed the shape: `false` when an earlier held shape matched by
-    /// verified equality, which is the warm path.
+    /// verified equality, which is the warm path. Only tests and test-support metrics read
+    /// it; a production build has no reader, so the field exists only where one does.
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) hashed: bool,
 }
 
@@ -238,8 +240,8 @@ pub(super) struct PipelineFingerprints(Vec<(PipelineShape, PipelineCacheKey)>);
 
 impl PipelineFingerprints {
     /// The key of `request` over `bindings`: the key of an equal held shape, or a newly hashed
-    /// one. `hashed` says whether this call hashed; a warm draw with unchanged inputs is not
-    /// hashed.
+    /// one. Under test or test-support, `hashed` says whether this call hashed; a warm draw
+    /// with unchanged inputs is not hashed.
     pub(super) fn key_of(
         &mut self,
         kind: &'static str,
@@ -258,6 +260,7 @@ impl PipelineFingerprints {
         if let Some((_, key)) = self.0.iter().find(|(held, _)| held == &shape) {
             return PipelineFingerprint {
                 key: *key,
+                #[cfg(any(test, feature = "test-support"))]
                 hashed: false,
             };
         }
@@ -271,7 +274,11 @@ impl PipelineFingerprints {
                 .count(),
         };
         self.0.push((shape, key));
-        PipelineFingerprint { key, hashed: true }
+        PipelineFingerprint {
+            key,
+            #[cfg(any(test, feature = "test-support"))]
+            hashed: true,
+        }
     }
 }
 

@@ -1356,6 +1356,16 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_ui_take_rect_size_changes",
+      "since": "22.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_ui_watch_rect_size",
+      "since": "22.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_world_advance",
       "since": "2.0.0",
       "rets": "DisunityResult"

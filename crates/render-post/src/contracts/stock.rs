@@ -9,7 +9,7 @@ use super::{
 };
 use super::{
     buffers::BufferVersions,
-    validation::{Versions, validate_usage, validate_versions},
+    validation::{TextureAccess, Versions, validate_use},
 };
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
@@ -118,8 +118,7 @@ impl<'a> Frame<'a> {
             let version = held.next(timeline, resource)?;
             let view = held.checked_view(timeline.registry, resource, version)?;
             let usage = ResourceUse::write(view, UseKind::Copy);
-            validate_usage(timeline.registry, &usage)?;
-            validate_versions(timeline.registry, &usage, &mut timeline.textures)?;
+            validate_use(timeline.registry, (&usage).into(), &mut timeline.textures)?;
             prepared.push(usage);
         }
         Ok(prepared)
@@ -292,8 +291,9 @@ impl Frame<'_> {
         &self,
         scene_color: ResourceRef,
         program: &ProgramEntry,
+        operation: &TypedOperation,
     ) -> Result<(), FrameError> {
-        let overlaps = |usage: &ResourceUse, resource: ResourceRef, key: AllocationKey| {
+        let overlaps = |usage: TextureAccess<'_>, resource: ResourceRef, key: AllocationKey| {
             usage.view.allocation() == key
                 && usage.view.range().overlaps(&TextureRange::single(
                     resource.mip,
@@ -303,9 +303,9 @@ impl Frame<'_> {
         };
         let key = self.held(scene_color)?.key;
         if program
-            .texture_writes()
+            .texture_writes(operation)
             .any(|usage| overlaps(usage, scene_color, key))
-            && program.texture_reads().any(|usage| {
+            && program.texture_reads(operation).any(|usage| {
                 self.0.iter().any(|(resource, held)| {
                     resource.name == crate::REFLECTION_RADIANCE
                         && overlaps(usage, *resource, held.key)
@@ -320,11 +320,11 @@ impl Frame<'_> {
     fn collect_program_products(
         &self,
         timeline: &mut Timeline<'_>,
-        program: &ProgramEntry,
+        work: (&ProgramEntry, &TypedOperation),
         views: &[AttachmentView],
         pending: &mut PlanMap<ResourceRef, Product>,
     ) -> Result<(), FrameError> {
-        for usage in program.texture_writes() {
+        for usage in work.0.texture_writes(work.1) {
             for view in views
                 .iter()
                 .filter(|view| view.texture() == usage.view.view().texture())
@@ -357,6 +357,23 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     }
 }
 
+fn program_imports(entries: FrameEntries<'_>) -> Option<crate::ProgramImports<'_>> {
+    match entries {
+        FrameEntries::Mixed { imports, .. } => Some(imports),
+        FrameEntries::Declared(_) => None,
+    }
+}
+
+fn staged_uploads(
+    imports: Option<crate::ProgramImports<'_>>,
+) -> PlanMap<*const TypedOperation, &wgpu::Buffer> {
+    imports
+        .and_then(|imports| imports.original_packet)
+        .into_iter()
+        .flat_map(super::CompiledOperations::staged_uploads)
+        .collect()
+}
+
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
     entries: FrameEntries<'_>,
@@ -364,16 +381,9 @@ pub(crate) fn compile_entries(
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
 ) -> Result<StockRaster, FrameError> {
-    let imports = match entries {
-        FrameEntries::Mixed { imports, .. } => Some(imports),
-        FrameEntries::Declared(_) => None,
-    };
+    let imports = program_imports(entries);
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
-    let staged_uploads: PlanMap<_, _> = imports
-        .and_then(|imports| imports.original_packet)
-        .into_iter()
-        .flat_map(super::CompiledOperations::staged_uploads)
-        .collect();
+    let staged_uploads = staged_uploads(imports);
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -382,8 +392,10 @@ pub(crate) fn compile_entries(
     let prepared = frame.prepared_writes(&mut timeline, views)?;
     let declarations = entries.declared();
     let declared = EntryFeatures::new(&declarations, features);
-    let mut passes = Vec::with_capacity(declarations.len());
-    let mut reads = Vec::with_capacity(declarations.len());
+    let (mut passes, mut reads) = (
+        Vec::with_capacity(declarations.len()),
+        Vec::with_capacity(declarations.len()),
+    );
     let mut native_outputs = Vec::new();
     let mut pending = map_with_capacity(views.len());
     let mut alpha_color = None;
@@ -419,9 +431,14 @@ pub(crate) fn compile_entries(
                 let staged = staged_uploads.get(&std::ptr::from_ref(operation)).copied();
                 let program = timeline.compile_program(device, operation, staged)?;
                 if let Some(color) = alpha_color {
-                    frame.validate_alpha_program(color, &program)?;
+                    frame.validate_alpha_program(color, &program, operation)?;
                 }
-                frame.collect_program_products(&mut timeline, &program, views, &mut pending)?;
+                frame.collect_program_products(
+                    &mut timeline,
+                    (&program, operation),
+                    views,
+                    &mut pending,
+                )?;
                 passes.push(StockPass::Program(Box::new(program)));
             }
         }
@@ -450,7 +467,7 @@ fn validate_resolve_inputs(
     reads: &[crate::SampledRead],
     passes: &[StockPass],
 ) -> Result<(), FrameError> {
-    let overlaps_read = |usage: &ResourceUse| {
+    let overlaps_read = |usage: TextureAccess<'_>| {
         usage.access != AccessMode::Read
             && reads.iter().any(|read| {
                 usage.view.view().texture() == read.texture()
@@ -470,10 +487,17 @@ fn validate_resolve_inputs(
                 let alpha_depth = entry.entry() == PassEntry::STOCK_MESH_ALPHA
                     && usage.kind == UseKind::Attachment
                     && usage.view.format().is_depth_stencil_format();
-                !alpha_depth && overlaps_read(usage)
+                !alpha_depth && overlaps_read(usage.into())
             }),
-            StockPass::Compute(pass) => pass.uses.iter().any(overlaps_read),
-            StockPass::Program(pass) => pass.texture_writes().any(overlaps_read),
+            StockPass::Compute(pass) => {
+                pass.uses.iter().map(TextureAccess::from).any(overlaps_read)
+            }
+            StockPass::Program(pass) => {
+                let AuthoredEntry::Program { operation, .. } = entry else {
+                    unreachable!("compiled program has an authored operation");
+                };
+                pass.texture_writes(operation).any(overlaps_read)
+            }
         };
         if writes_input {
             return Err(FrameError::StockOrder {

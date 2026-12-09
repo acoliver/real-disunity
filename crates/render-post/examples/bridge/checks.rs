@@ -15,7 +15,7 @@ fn negative_contracts() {
     let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, false);
     assert!(
         registry
-            .compile_capture(&device, &prefix, &suffix, &[])
+            .compile_capture(&device, prefix.clone(), suffix.clone(), &[])
             .is_err()
     );
     check_packet_contracts(&device, &registry, &prefix, &suffix, owned);
@@ -26,7 +26,7 @@ fn negative_contracts() {
     assert!(matches!(
         underlying(
             registry
-                .compile_capture(&device, &undeclared, &suffix, &[owned])
+                .compile_capture(&device, undeclared, suffix.clone(), &[owned])
                 .err()
                 .unwrap()
         ),
@@ -44,7 +44,7 @@ fn negative_contracts() {
     }
     assert!(
         registry
-            .compile_capture(&device, &prefix, &stale, &[owned])
+            .compile_capture(&device, prefix.clone(), stale, &[owned])
             .is_err()
     );
     check_identity(&device, &mut registry, &output, owned);
@@ -97,7 +97,7 @@ fn check_identity(
         },
     );
     assert!(matches!(
-        underlying(registry.compile_operations(device, &[op]).err().unwrap()),
+        underlying(registry.compile_operations(device, vec![op]).err().unwrap()),
         ContractError::ReadOnly(_)
     ));
     let old = registry
@@ -136,7 +136,7 @@ fn check_packet_contracts(
     }
     assert!(
         registry
-            .compile_capture(device, &many, suffix, &[owned])
+            .compile_capture(device, many, suffix.to_vec(), &[owned])
             .is_ok()
     );
     let mut mismatch = prefix.to_vec();
@@ -147,7 +147,7 @@ fn check_packet_contracts(
     assert!(matches!(
         underlying(
             registry
-                .compile_capture(device, &mismatch, suffix, &[owned])
+                .compile_capture(device, mismatch, suffix.to_vec(), &[owned])
                 .err()
                 .unwrap()
         ),

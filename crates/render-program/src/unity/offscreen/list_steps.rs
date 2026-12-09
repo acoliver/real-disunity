@@ -192,10 +192,22 @@ pub(super) fn written(
     target: &Attachments,
 ) -> Result<Written, OffscreenError> {
     let descriptions = match svc.planning.attachment_views() {
-        Some(views) => views.clone(),
+        Some(views) => {
+            if let Some(metrics) = svc.metrics {
+                metrics
+                    .descriptions_reused
+                    .set(metrics.descriptions_reused.get() + 1);
+            }
+            views.clone()
+        }
         empty => {
             let views = AttachmentViews::describe(svc.textures, target)?;
             svc.runtime.counters.attachments_described(1);
+            if let Some(metrics) = svc.metrics {
+                metrics
+                    .descriptions_rebuilt
+                    .set(metrics.descriptions_rebuilt.get() + 1);
+            }
             empty.insert(Arc::new(views)).clone()
         }
     };

@@ -39,6 +39,7 @@ pub use layout_groups::{UiAlign, UiAxis, UiGridFlow, UiLayoutGroup, UiLayoutRule
 pub use scroll::UiScrollView;
 mod distance;
 mod raster;
+pub(crate) mod rect_size_changes;
 mod renderer;
 mod sdf;
 mod text;

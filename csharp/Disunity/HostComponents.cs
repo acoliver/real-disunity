@@ -12,6 +12,8 @@ public static partial class DisunityHost
 
     internal static IReadOnlyList<Component> Cameras => NativeComponents.Roster;
 
+    internal static IReadOnlyList<Component> ComponentsOf(GameObject owner) => NativeComponents.Of(owner);
+
     /// <summary>The live native components that are a <typeparamref name="TKind"/>, in the order they were built, found without
     /// visiting the world's other objects. Scripts are not native components, so a script class is not a kind.</summary>
     internal static IEnumerable<TKind> NativeComponentsOf<TKind>() where TKind : Component =>

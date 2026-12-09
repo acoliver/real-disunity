@@ -145,7 +145,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
         .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
         .unwrap();
     let upload = upload(registry.buffer_view(key, 0..4, 0).unwrap(), &[1, 2, 3, 4]);
-    let packet = registry.compile_operations(&device, &[upload]).unwrap();
+    let packet = registry.compile_operations(&device, vec![upload]).unwrap();
     assert!(packet.staging.get().is_none(), "admission only validates");
     let clear = declaration(PassSlot::Opaque, SOURCE);
     let views = [AttachmentView::new(SOURCE, &texture(&device)).unwrap()];

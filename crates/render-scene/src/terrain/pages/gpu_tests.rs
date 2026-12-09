@@ -111,7 +111,7 @@ fn execute(context: &crate::device::GpuContext, batch: &CompositionBatch) -> Vec
             },
         ),
     ];
-    let compiled = registry.compile_operations(device, &operations).unwrap();
+    let compiled = registry.compile_operations(device, operations).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})

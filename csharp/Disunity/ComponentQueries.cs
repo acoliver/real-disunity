@@ -4,15 +4,99 @@ namespace UnityEngine;
 
 /// <summary>The searches behind the GetComponent family of <see cref="GameObject"/> and <see cref="Component"/>.
 /// Components come in attachment order, the transform first. A search below or above an object includes
-/// inactive objects only when asked, as Unity's does.</summary>
+/// inactive objects only when asked, as Unity's does. The single-object searches walk the component lists
+/// directly: the game calls them hundreds of thousands of times while it loads, so they must not allocate.</summary>
 internal static class ComponentQueries
 {
-    public static IEnumerable<Component> On(GameObject owner, Type type)
+    // Matches gathered before the result array is sized. Nothing a search calls runs game code, so one buffer per
+    // thread cannot be reentered.
+    [ThreadStatic] private static Component[]? _matches;
+
+    public static Component? First(GameObject owner, Type type)
     {
         using var timing = UpdateTiming.Api("GetComponent");
         ArgumentNullException.ThrowIfNull(type);
-        foreach (var component in DisunityHost.Components(owner).Distinct().Where(type.IsInstanceOfType))
-            yield return component;
+        var scripts = DisunityHost.ScriptsOf(owner);
+        var native = DisunityHost.ComponentsOf(owner);
+        if (type.IsInstanceOfType(owner.transform)) return owner.transform;
+        for (var i = 0; i < scripts.Count; i++)
+        {
+            var value = scripts[i];
+            if (value.Life < ComponentLife.Hidden && type.IsInstanceOfType(value)) return value;
+        }
+        for (var i = 0; i < native.Count; i++)
+        {
+            var value = native[i];
+            if (value.Life < ComponentLife.Hidden && type.IsInstanceOfType(value)) return value;
+        }
+        return null;
+    }
+
+    public static T[] All<T>(GameObject owner, Type type)
+    {
+        using var timing = UpdateTiming.Api("GetComponent");
+        ArgumentNullException.ThrowIfNull(type);
+        var scripts = DisunityHost.ScriptsOf(owner);
+        var native = DisunityHost.ComponentsOf(owner);
+        var capacity = 1 + scripts.Count + native.Count;
+        var matches = _matches is { } buffer && buffer.Length >= capacity ? buffer : _matches = new Component[capacity];
+        var count = 0;
+        AddUnique(owner.transform, type, matches, ref count);
+        for (var i = 0; i < scripts.Count; i++)
+            if (scripts[i].Life < ComponentLife.Hidden) AddUnique(scripts[i], type, matches, ref count);
+        for (var i = 0; i < native.Count; i++)
+            if (native[i].Life < ComponentLife.Hidden) AddUnique(native[i], type, matches, ref count);
+        var results = new T[count];
+        for (var i = 0; i < count; i++) results[i] = (T)(object)matches[i];
+        System.Array.Clear(matches, 0, count);
+        return results;
+    }
+
+    public static void Fill<T>(GameObject owner, Type type, List<T> results)
+    {
+        using var timing = UpdateTiming.Api("GetComponent");
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(results);
+        results.Clear();
+        var scripts = DisunityHost.ScriptsOf(owner);
+        var native = DisunityHost.ComponentsOf(owner);
+        if (type.IsInstanceOfType(owner.transform)) results.Add((T)(object)owner.transform);
+        for (var i = 0; i < scripts.Count; i++) Add(scripts[i], type, results);
+        for (var i = 0; i < native.Count; i++) Add(native[i], type, results);
+    }
+
+    public static IEnumerable<Component> On(GameObject owner, Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        var matches = All<Component>(owner, type);
+        for (var i = 0; i < matches.Length; i++) yield return matches[i];
+    }
+
+    private static void Add<T>(Component value, Type type, List<T> results)
+    {
+        if (value.Life < ComponentLife.Hidden && type.IsInstanceOfType(value) && !Contains(results, value)) results.Add((T)(object)value);
+    }
+
+    private static void AddUnique(Component value, Type type, Component[] matches, ref int count)
+    {
+        if (!type.IsInstanceOfType(value)) return;
+        for (var i = 0; i < count; i++)
+            if (ReferenceEquals(matches[i], value)) return;
+        matches[count++] = value;
+    }
+
+    public static void Fill<T>(List<T> results, IEnumerable<Component> found)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        results.Clear();
+        foreach (var value in found) results.Add((T)(object)value);
+    }
+
+    private static bool Contains<T>(List<T> results, Component value)
+    {
+        for (var i = 0; i < results.Count; i++)
+            if (ReferenceEquals(results[i], value)) return true;
+        return false;
     }
 
     /// <summary>The object and then its descendants, depth first in sibling order.</summary>
@@ -68,13 +152,5 @@ internal static class ComponentQueries
         var chain = Ancestors(start).ToList();
         var firstActive = chain.FindLastIndex(value => !value.activeSelf) + 1;
         return chain.Skip(firstActive);
-    }
-
-    /// <summary>Replaces the contents of <paramref name="results"/>, as Unity's list overloads do.</summary>
-    public static void Fill<T>(List<T> results, IEnumerable<Component> found)
-    {
-        ArgumentNullException.ThrowIfNull(results);
-        results.Clear();
-        results.AddRange(found.Cast<T>());
     }
 }

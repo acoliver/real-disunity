@@ -118,8 +118,10 @@ pub struct World {
     pub(crate) staging: Option<crate::edits::Staging>,
     pub(crate) graphics: crate::graphics::GraphicsState,
     #[cfg(feature = "ui")]
+    pub(crate) rect_size_changes: crate::ui::rect_size_changes::RectSizeChanges,
+    #[cfg(feature = "ui")]
     pub(crate) ui_canvas_orders: crate::ui::CanvasOrders,
-    pub(crate) shadow_boxes: crate::shadows::ShadowBoxes,
+    pub(crate) shadow_roster: crate::shadows::ShadowRoster,
     pub(crate) shadow_mesh_bounds: std::collections::BTreeMap<u64, crate::shadows::LocalBounds>,
 }
 
@@ -188,7 +190,7 @@ impl World {
             next_presentation_change: 0,
             mesh_objects: crate::presentation::mesh_objects::MeshObjectCache::default(),
             lifetime: crate::lifetime::Lifetime::default(),
-            shadow_boxes: crate::shadows::ShadowBoxes::default(),
+            shadow_roster: crate::shadows::ShadowRoster::default(),
             shadow_mesh_bounds: std::collections::BTreeMap::new(),
             lifecycle: crate::lifecycle::Lifecycle::default(),
             objects: Arena::new(settings.max_objects, LimitKind::Objects),
@@ -197,6 +199,8 @@ impl World {
             spatial: None,
             staging: None,
             graphics: crate::graphics::GraphicsState::new(),
+            #[cfg(feature = "ui")]
+            rect_size_changes: crate::ui::rect_size_changes::RectSizeChanges::default(),
             #[cfg(feature = "ui")]
             ui_canvas_orders: crate::ui::CanvasOrders::default(),
         })

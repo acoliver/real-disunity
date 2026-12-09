@@ -1,5 +1,5 @@
-use super::validation::{Cell, aspect_cells};
-use super::{AccessMode, AllocationKey, ContractError, ResourceUse, UseKind};
+use super::validation::{Cell, TextureAccess, aspect_cells};
+use super::{AccessMode, AllocationKey, ContractError, UseKind};
 use crate::plan_hash::{PlanMap, PlanSet};
 
 /// Tracks prior uses of a cell only for allocations that can conflict in this operation.
@@ -10,18 +10,21 @@ pub(super) struct TextureHazards {
 }
 
 impl TextureHazards {
-    pub(super) fn new(device: &wgpu::Device, uses: &[ResourceUse]) -> Self {
-        let restrict_depth_sampling = uses.len() > 1
-            && uses.iter().any(is_attachment_read)
+    pub(super) fn new<'a>(
+        device: &wgpu::Device,
+        uses: impl Iterator<Item = TextureAccess<'a>> + Clone,
+    ) -> Self {
+        let multiple = uses.clone().nth(1).is_some();
+        let restrict_depth_sampling = multiple
+            && uses.clone().any(is_attachment_read)
             && device.adapter_info().backend == wgpu::Backend::Gl;
-        let candidates = if uses.len() > 1 {
-            uses.iter()
-                .filter(|usage| {
-                    usage.access != AccessMode::Read
-                        || (restrict_depth_sampling && is_attachment_read(usage))
-                })
-                .map(|usage| usage.view.allocation)
-                .collect()
+        let candidates = if multiple {
+            uses.filter(|usage| {
+                usage.access != AccessMode::Read
+                    || (restrict_depth_sampling && is_attachment_read(*usage))
+            })
+            .map(|usage| usage.view.allocation)
+            .collect()
         } else {
             PlanSet::default()
         };
@@ -32,8 +35,8 @@ impl TextureHazards {
         }
     }
 
-    pub(super) fn check(&mut self, usage: &ResourceUse) -> Result<(), ContractError> {
-        let view = &usage.view;
+    pub(super) fn check(&mut self, usage: TextureAccess<'_>) -> Result<(), ContractError> {
+        let view = usage.view;
         let key = view.allocation;
         if !self.candidates.contains(&key) {
             return Ok(());
@@ -55,7 +58,7 @@ impl TextureHazards {
     }
 }
 
-fn is_attachment_read(usage: &ResourceUse) -> bool {
+fn is_attachment_read(usage: TextureAccess<'_>) -> bool {
     usage.access == AccessMode::Read && usage.kind == UseKind::Attachment
 }
 
@@ -69,7 +72,7 @@ struct PriorUses {
 impl PriorUses {
     fn check(
         &mut self,
-        usage: &ResourceUse,
+        usage: TextureAccess<'_>,
         restrict_depth_sampling: bool,
     ) -> Result<(), ContractError> {
         let write = usage.access != AccessMode::Read;

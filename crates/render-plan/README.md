@@ -102,6 +102,16 @@ The default is G/B/R/R. Roughness and metalness share the roughness-metallic map
 the other two selectors address their respective maps. Scalar factors still
 multiply the selected values. Translucency masks reinterpret selected metalness.
 
+`SceneMaterial::with_emission_colour(SceneEmissionColour::new([r, g, b])?)`
+sets an independent linear RGB multiplier in millionths.
+Each channel supports `0..=4_000_000` (0.0 to 4.0 linear); higher values return
+`SceneValidationError::RangeViolation` naming the emission colour channel.
+The colour multiplies the selected self-illumination sample in place of albedo.
+If no emission map or packed emission lane is available, the mask is one and the
+colour emits constantly without a texture. Without a colour, the sampled mask
+still multiplies albedo; no map means no emission. Terrain palette materials
+reject emission colour with `SceneValidationError::UnsupportedInput`.
+
 Packed impostors use `SceneImpostor::with_material_channels` independently of
 mesh sampling. Their default is R/G/G/R: roughness and metalness/translucency
 from RT, then occlusion and emission from the ambient-occlusion map. Material-mode
@@ -334,7 +344,9 @@ Both stock conversions also check the current values they use, including caller 
 - An occlusion strength that rounds to zero millionths omits the binding. A strength that rounds to one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
 - `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`. `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
   Lossy conversion clamps out-of-range normal scales and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
-  Lossy textured emission uses a single sampled channel to modulate the stock albedo, so it cannot reproduce glTF’s independent RGB emission.
+  Stock converts a nonzero emissive factor without a texture to constant emission, including non-grey factors.
+  Lossy textured emission multiplies the texture's red channel by the independent RGB factor and reports `StockLoss::TexturedEmission` because it cannot reproduce RGB variation in the map.
+  Strict conversion rejects active textured emission and active non-unit `KHR_materials_emissive_strength`; lossy conversion still reports the extension and caps effective emission at 4.0 per channel.
   Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
 - Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
   Stock sampling uses repeat, linear magnification and trilinear minification.
@@ -345,7 +357,7 @@ Both stock conversions also check the current values they use, including caller 
 ### Strict stock checks
 
 Strict conversion assumes the renderer’s default ambient-only occlusion policy.
-Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero and greyscale; the emissive strength multiplier, IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; the emissive strength multiplier, IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
 
 Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
 
@@ -372,8 +384,6 @@ Separately, the strict entry points return `StockConversionError` for these cond
 - The primitive has non-white vertex colours.
 - An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
 - A bound occlusion texture has rounded strength strictly between zero and one.
-- Effective emission is nonzero without an emissive texture.
-- Effective emission is non-grey.
 - An emissive texture is active.
 - A double-sided material has an active normal texture.
 - A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.

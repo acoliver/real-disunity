@@ -1,5 +1,7 @@
 use super::*;
-use worldrunner_render_plan::{SceneEmissionColour, TexelFormat};
+use worldrunner_render_plan::{
+    SceneEmissionColour, SceneImpostor, SceneImpostorLayout, TexelFormat,
+};
 
 const ORANGE: [u32; 3] = [2_500_000, 625_000, 0];
 
@@ -31,6 +33,13 @@ fn fixture(billboard: bool, mapped: bool) -> RenderScene {
     })
     .unwrap()
     .with_emission_colour(SceneEmissionColour::new(ORANGE).unwrap());
+    let material = if billboard {
+        material.with_impostor(
+            SceneImpostor::new(SceneImpostorLayout::AzimuthElevation, [1, 1], 0, false).unwrap(),
+        )
+    } else {
+        material
+    };
     let mesh = if billboard {
         card(Some(BillboardPolicy::YawLocked))
     } else {

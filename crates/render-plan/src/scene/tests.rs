@@ -398,7 +398,11 @@ fn emission_colour_is_refused_on_terrain_palette_materials() {
         .with_emission_colour(crate::SceneEmissionColour::new([1_000_000; 3]).unwrap());
     let resources = SceneResources::new(vec![texture()], vec![material]).unwrap();
     assert!(matches!(
-        scene.with_resources(resources),
+        scene.with_resources(
+            resources,
+            scene.geometry().clone(),
+            scene.effects().cloned()
+        ),
         Err(SceneValidationError::UnsupportedInput {
             part: "terrain material emission colour"
         })

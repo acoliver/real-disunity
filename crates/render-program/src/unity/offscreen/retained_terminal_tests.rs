@@ -320,7 +320,11 @@ fn assert_unobserved_copy_compiles() {
     let pending = operations.into_pending();
     let compiled = pending
         .registry
-        .compile_operations_with_reads(&pending.device, &pending.operations, &pending.reads)
+        .compile_operations_with_reads(
+            &pending.device,
+            pending.operations.clone(),
+            pending.reads.clone(),
+        )
         .expect("ordinary compiler accepts the complete texture copy");
     assert_eq!(compiled.operations()[1].id, decoy.id);
     assert_copy_access_rows(&compiled);
@@ -431,7 +435,11 @@ fn rejects_same_id_clear_payload_mutation_after_terminal_freeze() {
     assert!(
         pending
             .registry
-            .compile_operations_with_reads(&pending.device, &pending.operations, &pending.reads)
+            .compile_operations_with_reads(
+                &pending.device,
+                pending.operations.clone(),
+                pending.reads.clone()
+            )
             .is_ok()
     );
     let result = pending.admit(&frame);

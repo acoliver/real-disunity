@@ -70,7 +70,9 @@ fn buffer_texture_transfers_preserve_selected_mip_and_array_layers() {
     let (device, queue) = device();
     let mut registry = ResourceRegistry::default();
     let (operations, staging) = transfer_pair(&device, &mut registry);
-    let compiled = registry.compile_operations(&device, &operations).unwrap();
+    let compiled = registry
+        .compile_operations(&device, operations.clone())
+        .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})
@@ -109,12 +111,7 @@ fn invalid_copy_capacity_extents_and_phantom_declarations_are_typed() {
             }
         }
         assert!(matches!(
-            underlying(
-                registry
-                    .compile_operations(&device, &invalid)
-                    .err()
-                    .unwrap()
-            ),
+            underlying(registry.compile_operations(&device, invalid).err().unwrap()),
             ContractError::CopyExtent(_)
         ));
     }
@@ -126,12 +123,7 @@ fn invalid_copy_capacity_extents_and_phantom_declarations_are_typed() {
             .push(BufferUse::read(source, BufferUseKind::Storage));
     }
     assert!(matches!(
-        underlying(
-            registry
-                .compile_operations(&device, &phantom)
-                .err()
-                .unwrap()
-        ),
+        underlying(registry.compile_operations(&device, phantom).err().unwrap()),
         ContractError::Binding(_)
     ));
 }
@@ -151,7 +143,7 @@ fn read_only_buffers_and_replaced_compiled_generations_fail_before_encoding() {
     assert!(matches!(
         underlying(
             registry
-                .compile_operations(&device, &[write])
+                .compile_operations(&device, vec![write])
                 .err()
                 .unwrap()
         ),
@@ -171,7 +163,7 @@ fn read_only_buffers_and_replaced_compiled_generations_fail_before_encoding() {
     let compiled = registry
         .compile_operations(
             &device,
-            &[upload(
+            vec![upload(
                 registry.buffer_view(mutable, 0..8, 1).unwrap(),
                 &[4; 8],
             )],

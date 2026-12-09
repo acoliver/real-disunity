@@ -154,7 +154,7 @@ pub fn execute(
     registry: &ResourceRegistry,
     ops: &[TypedOperation],
 ) {
-    let plan = registry.compile_operations(device, ops).unwrap();
+    let plan = registry.compile_operations(device, ops.to_vec()).unwrap();
     authority
         .prepare(device, |encoder, _| {
             plan.encode_checked(registry, encoder, None)

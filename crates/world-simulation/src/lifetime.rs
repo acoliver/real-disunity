@@ -260,6 +260,8 @@ impl World {
         if self.objects.get(object.0).is_none() {
             return;
         }
+        #[cfg(feature = "ui")]
+        self.rect_size_changes.forget(object);
         self.note_object_removed(object);
         self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
         self.note_presentation_change(crate::presentation_revisions::ACTIVITY);

@@ -122,6 +122,10 @@ internal static class NativeLayouts
         if (Marshal.OffsetOf<DisunityCanvas>("additional_shader_channels").ToInt32() != 40) throw new InvalidOperationException("DisunityCanvas.additional_shader_channels offset");
         if (Marshal.OffsetOf<DisunityCanvas>("reference_pixels_per_unit").ToInt32() != 44) throw new InvalidOperationException("DisunityCanvas.reference_pixels_per_unit offset");
         if (Marshal.SizeOf<DisunityCanvas>() != 48 || typeof(DisunityCanvas).GetFields().Length != 11) throw new InvalidOperationException("DisunityCanvas layout");
+        if (Marshal.OffsetOf<DisunityRectSizeChange>("owner").ToInt32() != 0) throw new InvalidOperationException("DisunityRectSizeChange.owner offset");
+        if (Marshal.OffsetOf<DisunityRectSizeChange>("width").ToInt32() != 8) throw new InvalidOperationException("DisunityRectSizeChange.width offset");
+        if (Marshal.OffsetOf<DisunityRectSizeChange>("height").ToInt32() != 12) throw new InvalidOperationException("DisunityRectSizeChange.height offset");
+        if (Marshal.SizeOf<DisunityRectSizeChange>() != 16 || typeof(DisunityRectSizeChange).GetFields().Length != 3) throw new InvalidOperationException("DisunityRectSizeChange layout");
         if (Marshal.OffsetOf<DisunitySprite>("identity").ToInt32() != 0) throw new InvalidOperationException("DisunitySprite.identity offset");
         if (Marshal.OffsetOf<DisunitySprite>("texture").ToInt32() != 8) throw new InvalidOperationException("DisunitySprite.texture offset");
         if (Marshal.OffsetOf<DisunitySprite>("present").ToInt32() != 16) throw new InvalidOperationException("DisunitySprite.present offset");

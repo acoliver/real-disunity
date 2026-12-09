@@ -123,7 +123,7 @@ impl PageWriter {
         producers.extend(operations::build(
             self, device, registry, cache, &pending, &source,
         )?);
-        let compiled = registry.compile_operations(device, &producers)?;
+        let compiled = registry.compile_operations(device, producers)?;
         compiled.encode(registry, encoder, None, |_, _| {})?;
         pending.stage(encoder)?;
         Ok(())

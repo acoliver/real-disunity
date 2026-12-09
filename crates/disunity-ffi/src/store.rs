@@ -37,6 +37,7 @@ pub(crate) struct Session {
     pub constructions: BTreeMap<u64, crate::construction::PendingConstruction>,
     pub dispatch: crate::scheduling::Dispatch,
     pub objects: crate::object_ids::ObjectIds,
+    pub rect_size_snapshot: Vec<crate::ui::DisunityRectSizeChange>,
     pub pending_commands: Vec<DisunityCommand>,
     /// The property values written to the draw scope since the last mesh draw call, which that
     /// call takes as its draw's own block.
@@ -156,6 +157,7 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             constructions: BTreeMap::new(),
             dispatch: Default::default(),
             objects: crate::object_ids::ObjectIds::default(),
+            rect_size_snapshot: Vec::new(),
             pending_commands: Vec::new(),
             draw_block: Default::default(),
             graphics_snapshot: None,

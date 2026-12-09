@@ -31,7 +31,7 @@ fn transfer_versions_cover_rows_not_padding_image_gaps_or_tail() {
             },
         ));
     }
-    let compiled = registry.compile_operations(&device, &ops).unwrap();
+    let compiled = registry.compile_operations(&device, ops).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&registry, &mut encoder, None, |_, _| {})
@@ -172,7 +172,7 @@ fn check_versions(
                 destination: registry.buffer_view(target, 0..8, 1).unwrap(),
             },
         ));
-        let result = registry.compile_operations(device, &probe);
+        let result = registry.compile_operations(device, probe);
         if valid {
             assert!(result.is_ok());
         } else {

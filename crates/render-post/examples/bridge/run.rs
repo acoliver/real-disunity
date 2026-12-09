@@ -208,14 +208,16 @@ pub(super) fn run_order(cancel: bool, reverse: bool) {
     let output = texture(&device, 1);
     let mut registry = ResourceRegistry::default();
     let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, reverse);
-    assert!(registry.compile_operations(&device, &suffix).is_err());
-    let capture = registry
-        .compile_capture(&device, &prefix, &suffix, &[owned])
-        .unwrap();
-    assert_eq!(
-        capture.prefix().ids().collect::<Vec<_>>(),
-        prefix.iter().map(|op| op.id).collect::<Vec<_>>()
+    assert!(
+        registry
+            .compile_operations(&device, suffix.clone())
+            .is_err()
     );
+    let prefix_ids: Vec<_> = prefix.iter().map(|op| op.id).collect();
+    let capture = registry
+        .compile_capture(&device, prefix, suffix, &[owned])
+        .unwrap();
+    assert_eq!(capture.prefix().ids().collect::<Vec<_>>(), prefix_ids);
     if cancel {
         cancel_prefix(&device, &authority, &registry, &capture, &output);
     }
@@ -241,7 +243,7 @@ pub(super) fn run_order(cancel: bool, reverse: bool) {
     assert_eq!(authority.submitted_serial(), before + 2);
     let expected = expected_color(reverse).repeat(4);
     assert_eq!(read(&device, &authority, &output), expected);
-    if let TypedWork::Draws { pass, .. } = &prefix[1].work {
+    if let TypedWork::Draws { pass, .. } = &capture.prefix().operations()[1].work {
         let resolved = pass.colors[0].as_ref().unwrap().resolve.as_ref().unwrap();
         assert_eq!(
             read(&device, &authority, resolved.view().texture()),

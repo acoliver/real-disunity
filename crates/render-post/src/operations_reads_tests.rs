@@ -91,8 +91,11 @@ impl Rig {
         operations: &[TypedOperation],
         reads: &[ResourceUse],
     ) -> Result<CompiledOperations, ContractError> {
-        self.registry
-            .compile_operations_with_reads(&self.device, operations, reads)
+        self.registry.compile_operations_with_reads(
+            &self.device,
+            operations.to_vec(),
+            reads.to_vec(),
+        )
     }
 }
 

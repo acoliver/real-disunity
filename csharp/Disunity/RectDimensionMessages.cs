@@ -1,3 +1,4 @@
+using Disunity.Native;
 using UnityEngine;
 
 namespace Disunity.Hosting;
@@ -14,33 +15,12 @@ internal static class RectDimensionMessages
     {
         internal readonly MonoBehaviour Script = script;
         internal readonly long Order = order;
-        internal RectTransform? Rect;
-        internal (PresentationStamp Stamp, ulong Viewport) Inputs;
         internal Vector2? Delivered;
+        internal Vector2? Snapshot;
     }
 
-    private sealed class ListenerOwner
-    {
-        internal readonly List<Listener> List = new();
-        internal RectListenerRevisions? Revisions;
-        internal RectTransform? Rect;
-        internal ulong CameraLayout;
-
-        internal bool Collect(GameObject owner, RectNotificationEpoch epoch, bool viewportChanged)
-        {
-            if (owner.IsDestroyed) return false;
-            var rect = owner.transform as RectTransform;
-            var revisions = PresentationReadCache.RectListener(owner);
-            var camera = rect?.ExtentCameraRevision(epoch.CameraLayout) ?? 0;
-            var changed = Revisions != revisions || !ReferenceEquals(Rect, rect) || CameraLayout != camera || viewportChanged;
-            (Revisions, Rect, CameraLayout) = (revisions, rect, camera);
-            return changed;
-        }
-    }
-
-    // A flattened index of listener-bearing subtrees. Native Extent stripes already include
-    // ancestor edits, so probing only these owners needs no hierarchy walk or reparent maintenance.
-    private static readonly Dictionary<GameObject, ListenerOwner> ByOwner = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<ulong, List<Listener>> ByOwner = new();
+    private static DisunityRectSizeChange[] _changes = [];
     private static readonly HashSet<Listener> Pending = new();
     private static RectNotificationEpoch _observed;
     private static long _order;
@@ -52,31 +32,42 @@ internal static class RectDimensionMessages
     internal static void Register(MonoBehaviour script)
     {
         if (!ScriptMessages.Defines(script.GetType(), Message)) return;
-        if (!ByOwner.TryGetValue(script.gameObject, out var owner))
-            ByOwner.Add(script.gameObject, owner = new());
+        var handle = script.gameObject.NativeHandle;
+        if (!ByOwner.TryGetValue(handle, out var listeners))
+        {
+            Watch(handle, true);
+            ByOwner.Add(handle, listeners = new());
+        }
         var listener = new Listener(script, _order++);
-        owner.List.Add(listener);
+        listeners.Add(listener);
         Pending.Add(listener);
     }
 
     internal static void Forget(MonoBehaviour script)
     {
-        if (!ByOwner.TryGetValue(script.gameObject, out var owner)) return;
-        var index = owner.List.FindIndex(listener => ReferenceEquals(listener.Script, script));
+        var handle = script.gameObject.RawHandle;
+        if (!ByOwner.TryGetValue(handle, out var listeners)) return;
+        var index = listeners.FindIndex(listener => ReferenceEquals(listener.Script, script));
         if (index < 0) return;
-        Pending.Remove(owner.List[index]);
-        owner.List.RemoveAt(index);
-        if (owner.List.Count == 0) ByOwner.Remove(script.gameObject);
+        Pending.Remove(listeners[index]);
+        listeners.RemoveAt(index);
+        if (listeners.Count != 0) return;
+        ByOwner.Remove(handle);
+        Watch(handle, false);
     }
+
+    private static void Watch(ulong handle, bool watch) => DisunityHost.ThrowIfError(
+        NativeBindings.disunity_ui_watch_rect_size(DisunityHost.WorldHandle, handle, watch ? 1u : 0u));
 
     internal static void MarkOwner(GameObject owner)
     {
-        if (ByOwner.TryGetValue(owner, out var listeners)) Pending.UnionWith(listeners.List);
+        if (ByOwner.TryGetValue(owner.RawHandle, out var listeners)) Pending.UnionWith(listeners);
     }
 
     internal static void Reset()
     {
         ByOwner.Clear();
+        _changes = [];
         Pending.Clear();
         _observed = default;
         _order = 0;
@@ -86,43 +77,81 @@ internal static class RectDimensionMessages
     internal static void Flush()
     {
         if (_flushing || ByOwner.Count == 0) return;
+        if (RectFlushStats.Observe is not { } report)
+        {
+            Flush(default(NoRectFlushStats));
+            return;
+        }
+        var counts = new int[(int)RectFlushWork.Count];
+        Flush(new RectFlushStats(counts));
+        report(counts);
+    }
+
+    private static void Flush<T>(T stats) where T : struct, IRectFlushStats
+    {
         _flushing = true;
         try
         {
-            CollectDirtyListeners();
+            _observed = PresentationReadCache.RectNotifications;
+            CollectDirtyListeners(stats);
+            stats.Add(RectFlushWork.Queued, Pending.Count);
             if (Pending.Count == 0) return;
             var batch = Pending.ToArray();
             Pending.Clear();
             Array.Sort(batch, (first, second) => first.Order.CompareTo(second.Order));
-            foreach (var listener in batch) Deliver(listener);
+            var live = false;
+            foreach (var listener in batch)
+            {
+                if (Deliver(listener, stats, live) && !live)
+                    live = _observed != PresentationReadCache.RectNotifications;
+            }
         }
         finally { _flushing = false; }
     }
 
-    private static void CollectDirtyListeners()
+    private static unsafe void CollectDirtyListeners<T>(T stats) where T : struct, IRectFlushStats
     {
-        var epoch = PresentationReadCache.RectNotifications;
-        if (epoch == _observed) return;
-        var viewportChanged = epoch.Viewport != _observed.Viewport;
-        _observed = epoch; // Callback writes after this snapshot are visible to the next flush.
-        foreach (var (owner, listeners) in ByOwner)
-            if (listeners.Collect(owner, epoch, viewportChanged)) Pending.UnionWith(listeners.List);
+        var world = DisunityHost.WorldHandle;
+        var (width, height) = (DisunityHost.ViewportWidth, DisunityHost.ViewportHeight);
+        uint count;
+        DisunityHost.ThrowIfError(NativeBindings.disunity_ui_take_rect_size_changes(world, width, height, null, 0, &count));
+        if (count == 0) return;
+        if (_changes.Length < count) Array.Resize(ref _changes, Math.Max(checked((int)count), _changes.Length * 2));
+        fixed (DisunityRectSizeChange* output = _changes)
+            DisunityHost.ThrowIfError(NativeBindings.disunity_ui_take_rect_size_changes(world, width, height, output, count, &count));
+        foreach (var change in _changes.AsSpan(0, (int)count))
+        {
+            stats.Add(RectFlushWork.OwnerProbe);
+            if (!ByOwner.TryGetValue(change.owner, out var listeners)) continue;
+            foreach (var listener in listeners)
+            {
+                listener.Snapshot = new(change.width, change.height);
+                Pending.Add(listener);
+            }
+        }
     }
 
-    private static void Deliver(Listener listener)
+    private static bool Deliver<T>(Listener listener, T stats, bool live) where T : struct, IRectFlushStats
     {
 #if DEBUG
         OnListenerVisit?.Invoke();
 #endif
+        stats.Add(RectFlushWork.Visit);
+        var snapshot = listener.Snapshot;
+        listener.Snapshot = null;
         var script = listener.Script;
-        if (script.Life != ComponentLife.Alive || script.Destroyed || script.transform is not RectTransform rect) return;
-        if (ReferenceEquals(listener.Rect, rect) && listener.Inputs == rect.ExtentInputs) return;
-        if (!script.isActiveAndEnabled) return;
+        if (script.Life != ComponentLife.Alive || script.Destroyed || script.transform is not RectTransform rect) return false;
+        if (!script.isActiveAndEnabled) return false;
         PresentationReadInstrumentation.Record(PresentationReadKind.RectListenerSize);
-        var size = rect.rect.size;
-        (listener.Rect, listener.Inputs) = (rect, rect.ExtentInputs);
-        if (listener.Delivered == size) return;
+        stats.Add(RectFlushWork.SizeRead);
+        var size = !live && snapshot is { } sampled ? sampled : rect.ReadRect(stats).size;
+        if (listener.Delivered == size) return false;
         listener.Delivered = size;
+        // An earlier callback can write a size this listener sees before a later callback
+        // restores the native baseline. Recheck that listener even if the next take is empty.
+        if (live && snapshot != size) Pending.Add(listener);
+        stats.Add(RectFlushWork.Callback);
         ScriptMessages.Invoke(script, Message);
+        return true;
     }
 }

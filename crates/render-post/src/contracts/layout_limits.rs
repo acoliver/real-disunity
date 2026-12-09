@@ -1,4 +1,4 @@
-use super::{CheckedBindings, ContractError};
+use super::{CheckedBindings, ContractError, bindings::BindingMetadata};
 use wgpu::{BindingType, BufferBindingType, ShaderStages};
 
 const STAGES: [ShaderStages; 3] = [
@@ -7,30 +7,44 @@ const STAGES: [ShaderStages; 3] = [
     ShaderStages::COMPUTE,
 ];
 
-/// Layout limits are checked before pipeline-layout creation, per packet.
+/// A packet validates against summed layout limits, because a group that is within limits
+/// alone can make a packet exceed them together. A group's own entries were already settled
+/// against the same device limits when its metadata was built, so the packet check sums the
+/// counts remembered on each group's metadata instead of recounting its entries.
 pub(super) fn validate<'a>(
     device: &wgpu::Device,
     groups: impl ExactSizeIterator<Item = &'a CheckedBindings>,
 ) -> Result<(), ContractError> {
-    let limits = device.limits();
-    if groups.len() > limits.max_bind_groups as usize {
+    if groups.len() > device.limits().max_bind_groups as usize {
         return Err(ContractError::Pipeline);
     }
-    let mut counts = LayoutCounts::default();
-    for entry in groups.flat_map(CheckedBindings::layout_entries) {
-        counts.count(entry)?;
+    let mut totals = LayoutCounts::default();
+    for group in groups {
+        totals.merge(group.counts());
     }
-    counts.validate(&limits)
+    totals.validate(&device.limits())
 }
 
-#[derive(Default)]
-struct LayoutCounts {
+impl BindingMetadata {
+    /// The layout-limit counts of these immutable entries, settled when the metadata was
+    /// built and remembered on it.
+    pub(super) fn counts(&self) -> &LayoutCounts {
+        &self.counts
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct LayoutCounts {
     dynamic: [u32; 2],
     stages: [[u32; 5]; STAGES.len()],
 }
 
 impl LayoutCounts {
-    fn count(&mut self, entry: &wgpu::BindGroupLayoutEntry) -> Result<(), ContractError> {
+    /// Counts one layout entry against these totals.
+    pub(super) fn count(
+        &mut self,
+        entry: &wgpu::BindGroupLayoutEntry,
+    ) -> Result<(), ContractError> {
         if let BindingType::Buffer {
             ty,
             has_dynamic_offset: true,
@@ -59,7 +73,18 @@ impl LayoutCounts {
         Ok(())
     }
 
-    fn validate(self, limits: &wgpu::Limits) -> Result<(), ContractError> {
+    fn merge(&mut self, other: &LayoutCounts) {
+        for (total, count) in self.dynamic.iter_mut().zip(&other.dynamic) {
+            *total += *count;
+        }
+        for (total, counts) in self.stages.iter_mut().zip(&other.stages) {
+            for (total, count) in total.iter_mut().zip(counts) {
+                *total += *count;
+            }
+        }
+    }
+
+    pub(super) fn validate(self, limits: &wgpu::Limits) -> Result<(), ContractError> {
         let maxima = [
             limits.max_uniform_buffers_per_shader_stage,
             limits.max_storage_buffers_per_shader_stage,

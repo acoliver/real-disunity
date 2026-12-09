@@ -15,11 +15,11 @@ pub use samplers::{CheckedSampler, SamplerBinding};
 #[cfg(test)]
 mod binding_cost_tests;
 mod buffer_bindings;
-#[cfg(test)]
-mod layout_cost_tests;
 mod buffer_scopes;
 mod buffers;
 mod declared_texture;
+#[cfg(test)]
+mod layout_cost_tests;
 mod operation_validation;
 mod operations;
 #[cfg(feature = "test-support")]

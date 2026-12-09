@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use super::{
     AccessMode, BufferUse, BufferUseKind, BufferView, CheckedBindings, ContractError,
-    ResourceRegistry, TextureBinding, bindings::BindingMetadata,
-    layout_limits::LayoutCounts,
+    ResourceRegistry, TextureBinding, bindings::BindingMetadata, layout_limits::LayoutCounts,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

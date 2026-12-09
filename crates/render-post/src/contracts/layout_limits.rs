@@ -1,4 +1,4 @@
-use super::{CheckedBindings, ContractError, bindings::BindingMetadata};
+use super::{CheckedBindings, ContractError};
 use wgpu::{BindingType, BufferBindingType, ShaderStages};
 
 const STAGES: [ShaderStages; 3] = [
@@ -23,14 +23,6 @@ pub(super) fn validate<'a>(
         totals.merge(group.counts());
     }
     totals.validate(&device.limits())
-}
-
-impl BindingMetadata {
-    /// The layout-limit counts of these immutable entries, settled when the metadata was
-    /// built and remembered on it.
-    pub(super) fn counts(&self) -> &LayoutCounts {
-        &self.counts
-    }
 }
 
 #[derive(Clone, Debug, Default)]

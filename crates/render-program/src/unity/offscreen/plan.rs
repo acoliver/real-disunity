@@ -412,6 +412,7 @@ impl Services<'_> {
                     any_unfiltered |= read.unfiltered;
                     if let Some(sampler) = entry.sampler_indices[index] {
                         let state = &mut self.draws.sampler_states[sampler];
+                        #[cfg(feature = "test-support")]
                         if let Some(metrics) = self.metrics {
                             metrics
                                 .sampler_states_merged

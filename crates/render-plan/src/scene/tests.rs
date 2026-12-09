@@ -367,8 +367,8 @@ fn emission_color_is_optional_and_can_be_set_without_a_map() {
     assert_eq!(material.self_illumination(), None);
     assert_eq!(material.emission_color(), None);
     let channels = [4_000_000, 750_000, 0];
-    let colour = crate::SceneEmissionColor::new(channels).unwrap();
-    let material = material.with_emission_color(colour);
+    let color = crate::SceneEmissionColor::new(channels).unwrap();
+    let material = material.with_emission_color(color);
     assert_eq!(material.emission_color().unwrap().channels(), channels);
     assert_eq!(material.self_illumination(), None);
     SceneResources::new(vec![texture()], vec![material]).unwrap();

@@ -322,14 +322,14 @@ fn emission_color_uniform_reuses_padding_and_distinguishes_black_from_absent() {
         ([2_500_000, 625_000, 0], [2.5_f32, 0.625, 0.0]),
         ([0; 3], [0.0; 3]),
     ] {
-        let coloured = base.with_emission_color(SceneEmissionColor::new(micro).unwrap());
+        let colored = base.with_emission_color(SceneEmissionColor::new(micro).unwrap());
         let mut expected = neutral;
         expected[12..16].copy_from_slice(&16_u32.to_le_bytes());
         for (slot, value) in expected[500..512].chunks_exact_mut(4).zip(linear) {
             slot.copy_from_slice(&value.to_le_bytes());
         }
         assert_eq!(
-            MaterialUniform::from_material(&coloured).to_bytes(),
+            MaterialUniform::from_material(&colored).to_bytes(),
             expected
         );
     }
@@ -369,7 +369,7 @@ fn emission_color_uniform_keeps_literal_selector_and_flag_words() {
     })
     .unwrap()
     .with_impostor(atlas);
-    let coloured =
+    let colored =
         base.with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 1_000_000]).unwrap());
     let mesh_selectors = [0; 48];
     let packed_selectors = [
@@ -386,7 +386,7 @@ fn emission_color_uniform_keeps_literal_selector_and_flag_words() {
             [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         ),
         (
-            coloured,
+            colored,
             [30, 0, 0, 0],
             [3, 0, 0, 0, 0, 0, 32, 64, 0, 0, 32, 63, 0, 0, 128, 63],
         ),

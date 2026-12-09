@@ -279,9 +279,9 @@ fn decal_refuses_a_material_with_only_emission_color() {
             .unwrap()
     };
     crate::draw::PreparedScene::new(&projected(&material)).unwrap();
-    let coloured = material.with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
+    let colored = material.with_emission_color(SceneEmissionColor::new(ORANGE).unwrap());
     assert!(matches!(
-        crate::draw::PreparedScene::new(&projected(&coloured)),
+        crate::draw::PreparedScene::new(&projected(&colored)),
         Err(DrawError::Frame(
             crate::frame::FrameError::UnsupportedEffect("unsupported decal material effect")
         ))

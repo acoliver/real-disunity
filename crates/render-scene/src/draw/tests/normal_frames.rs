@@ -369,7 +369,7 @@ fn sh9_diffuse_produces_the_same_radiance_for_mesh_terrain_and_cards() {
 }
 
 #[test]
-fn stock_reference_uses_the_authored_emission_channel_without_a_colour() {
+fn stock_reference_uses_the_authored_emission_channel_without_a_color() {
     use worldrunner_render_plan::{SceneMaterialChannels, TextureChannel};
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

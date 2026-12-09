@@ -170,7 +170,7 @@ fn check_covered_rgb(context: &GpuContext, renderer: &FrameRenderer, expected: [
 }
 
 #[test]
-fn packed_impostor_emission_uses_the_authored_lane_over_the_separate_map() {
+fn packed_impostor_emission_color_uses_the_authored_lane_over_the_separate_map() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let atlas = card_atlas()
@@ -289,7 +289,7 @@ fn decal_refuses_a_material_with_only_emission_color() {
 }
 
 #[test]
-fn explicit_black_emission_differs_from_an_absent_color() {
+fn explicit_black_emission_color_differs_from_an_absent_color() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let maps = prepare_test_environment(&context, SceneSpecularConvention::default(), &[0; 6 * 8]);

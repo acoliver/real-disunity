@@ -130,6 +130,38 @@ impl ProgramRuntime {
         Ok(())
     }
 
+    /// Queues a whole-buffer overwrite after work already enqueued and before the next
+    /// submission. Unwritten bytes at the end of the allocation are zeroed. Use `write_buffer`
+    /// instead for a copy that must land at a particular point inside a recorded frame.
+    ///
+    /// # Errors
+    /// Fails on an unknown handle, insufficient capacity, or a lost device.
+    pub fn overwrite_buffer(&self, handle: BufferHandle, bytes: &[u8]) -> Result<(), ProgramError> {
+        self.authority.check_device()?;
+        let entry = self.store.buffer(handle)?;
+        let len = bytes.len() as u64;
+        if len > entry.len {
+            return Err(ProgramError::WriteRange {
+                offset: 0,
+                len,
+                size: entry.len,
+            });
+        }
+        let contents = if len == entry.len {
+            padded(bytes)
+        } else {
+            let capacity = usize::try_from(entry.len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT))
+                .expect("buffer capacity was admitted from padded host bytes");
+            let mut extended = vec![0; capacity];
+            extended[..bytes.len()].copy_from_slice(bytes);
+            Cow::Owned(extended)
+        };
+        if !contents.is_empty() {
+            self.authority.write_buffer(&entry.buffer, 0, &contents);
+        }
+        Ok(())
+    }
+
     /// Uploads the base level of a 2D texture as tightly packed rows, or rows of blocks for a
     /// block-compressed format.
     ///

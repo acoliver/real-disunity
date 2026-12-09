@@ -44,7 +44,7 @@ pub fn material(tint: [f32; 4], queue: i32) -> Material {
 pub fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
         mesh: QUAD,
-        materials: vec![MaterialId(material)],
+        materials: vec![MaterialId(material)].into(),
         layer: layer_index,
         block: PropertyLayer::default(),
         slot_blocks: std::collections::BTreeMap::new(),

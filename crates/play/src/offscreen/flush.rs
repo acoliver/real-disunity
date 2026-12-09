@@ -5,7 +5,7 @@
 //!
 //! * [`OffscreenHost::frame`] adapts and builds a snapshot's records for the scene to encode
 //!   before its own passes. Dispatches are not part of it; they are counted as left out.
-//!   The compute buffers its materials bind are uploaded first and kept until the next frame.
+//!   The game buffers its materials bind are updated first, through the pool shared with flushes.
 //! * [`OffscreenHost::flush`] runs a snapshot's work to completion before it returns. It follows
 //!   the records in call order, offscreen records and dispatches alike. Each run of records is
 //!   built, recorded and submitted, then the dispatch that follows it is recorded and submitted
@@ -38,8 +38,9 @@ use super::adapter::{
     AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
 };
 use super::assets::Assets;
-use super::compute::{ComputeAdapter, DispatchTrace, GpuBuffers, Prepared};
+use super::compute::{ComputeAdapter, DispatchTrace, Prepared};
 use super::frame::{ProducerSelection, Reclaimed, Report};
+use super::game_buffers::GpuBuffers;
 use super::ids;
 use super::pixels::{self, Copied, PixelAnswer, Wanted};
 use super::probe::{BeforeDispatch, Probe};
@@ -184,9 +185,7 @@ pub struct OffscreenHost {
     adapter: OffscreenAdapter,
     compute: ComputeAdapter,
     traces: Vec<WorkTrace>,
-    /// The compute buffers the last frame's materials bind, kept until the next frame because
-    /// the scene submits what `frame` built after it returns.
-    frame_buffers: GpuBuffers,
+    game_buffers: GpuBuffers,
     /// Whether submitted work has drawn into the screen's colour since it was last read back.
     screen_written: bool,
     /// Whether the last `frame`'s operations draw into the screen; counted once submitted.
@@ -227,6 +226,19 @@ impl OffscreenHost {
         self.runtime.live_bytes()
     }
 
+    #[cfg(test)]
+    pub(crate) fn game_buffer(
+        &self,
+        id: ComputeBufferId,
+    ) -> Option<worldrunner_render_program::runtime::BufferHandle> {
+        self.game_buffers.handle(id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn game_buffer_uploads(&self) -> [usize; 2] {
+        self.game_buffers.uploads
+    }
+
     /// The authority the runtime records and submits through.
     #[cfg(test)]
     pub(crate) fn authority(&self) -> &worldrunner_render_gpu::submission::SubmissionAuthority {
@@ -251,7 +263,7 @@ impl OffscreenHost {
             screen_written: false,
             frame_writes_screen: false,
             screen_flushed: None,
-            frame_buffers: GpuBuffers::default(),
+            game_buffers: GpuBuffers::default(),
             draw_budget: DRAW_BUDGET,
         }
     }
@@ -260,13 +272,6 @@ impl OffscreenHost {
     /// built, submitted and dropped in parts, in record order.
     pub fn set_draw_budget(&mut self, draws: usize) {
         self.draw_budget = draws;
-    }
-
-    /// Gives back the buffers the last frame's materials bound.
-    fn release_frame_buffers(&mut self) {
-        for handle in std::mem::take(&mut self.frame_buffers).handles() {
-            let _ = self.runtime.release_buffer(handle);
-        }
     }
 
     /// Sets the size of the screen a `CameraTarget` with no camera texture draws into, or takes
@@ -447,12 +452,11 @@ impl OffscreenHost {
             FrameGoal::Terminal(request) => (&[][..], request),
         };
         let live_before = self.runtime.live_bytes();
-        self.release_frame_buffers();
         let started = Instant::now();
         self.frame_writes_screen = false;
         let uploaded = {
             let _span = crate::update_timing::Profile::span("material_uploads");
-            self.frame_buffers
+            self.game_buffers
                 .upload_material_buffers(&mut self.runtime, work.snapshot)
         };
         let mut gpu = Gpu {
@@ -475,7 +479,6 @@ impl OffscreenHost {
             .count_many("materialbuffer:BufferUpload", uploaded.refused);
         adapted.report.phases.adapt = started.elapsed();
         if let Some(error) = adapted.ui_error.take() {
-            self.release_frame_buffers();
             let error = OffscreenError::Refused(error);
             self.note(
                 "frame",
@@ -488,7 +491,6 @@ impl OffscreenHost {
         }
         taps::arrange(&mut adapted, reads);
         if adapted.frame.records.is_empty() {
-            self.release_frame_buffers();
             self.note("frame", live_before, &adapted.report, None);
             return Ok(FrameBuild {
                 built: None,

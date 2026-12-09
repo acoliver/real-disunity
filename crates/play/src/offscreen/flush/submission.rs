@@ -1,10 +1,11 @@
 //! Builds the typed tails on the ordinary segment's resource timeline, then submits the packet.
 
 use super::{
-    BufferWrite, Copied, DispatchTrace, FlushError, GpuBuffers, OffscreenError, OffscreenHost,
+    BufferWrite, Copied, DispatchTrace, FlushError, OffscreenError, OffscreenHost,
     OffscreenOperations, Prepared, Probe, ProgramError, Submitted, Wanted, ids, pixels,
 };
 use crate::offscreen::compute::nonzero_words;
+use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
 impl OffscreenHost {
     pub(super) fn submit(
@@ -89,27 +90,29 @@ impl OffscreenHost {
     /// The final submission copies every bound buffer. Only changed contents return to the host.
     pub(super) fn read_back(
         &mut self,
-        buffers: &GpuBuffers,
+        snapshot: &GraphicsSnapshot,
         traces: &mut [DispatchTrace],
     ) -> Result<Vec<BufferWrite>, FlushError> {
-        let bound: Vec<_> = buffers.bound().collect();
-        if bound.is_empty() {
+        let mut bound = self.game_buffers.bound().peekable();
+        if bound.peek().is_none() {
             return Ok(Vec::new());
         }
         let mut operations = self.empty_segment();
         let mut pending = Vec::new();
-        for (ordinal, (id, handle, original)) in bound.into_iter().enumerate() {
+        for (ordinal, (id, handle)) in bound.enumerate() {
             let read =
                 operations.read_runtime_buffer(&self.runtime, handle, ordinal_id(ordinal))?;
-            pending.push((id, original, read));
+            pending.push((id, read));
         }
         let submission = self.enqueue(operations)?;
         let mut writes = Vec::new();
-        for (id, original, read) in pending {
-            let bytes = {
+        for (id, read) in pending {
+            let original = &snapshot.compute_buffers[&id];
+            let mut bytes = {
                 let _span = crate::update_timing::Profile::span("compute_read_resolve");
                 read.resolve(submission.clone())?
             };
+            bytes.truncate(original.contents.len());
             for trace in traces.iter_mut().filter(|trace| trace.outcome == "ran") {
                 for buffer in trace
                     .buffers
@@ -120,7 +123,9 @@ impl OffscreenHost {
                     trace.read_back = true;
                 }
             }
-            if bytes != original {
+            if bytes == original.contents {
+                self.game_buffers.confirm_unchanged(id, original.generation);
+            } else {
                 writes.push(BufferWrite { id, bytes });
             }
         }

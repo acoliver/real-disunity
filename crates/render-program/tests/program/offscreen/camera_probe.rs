@@ -81,7 +81,7 @@ fn frame_of(rig: &mut Rig, depth_bits: u8, synthetic: SyntheticShader) -> Offscr
             RendererId(draw),
             Renderer {
                 mesh: QUAD,
-                materials: vec![MaterialId(1)],
+                materials: vec![MaterialId(1)].into(),
                 layer: 1,
                 block: PropertyLayer::default(),
                 slot_blocks: std::collections::BTreeMap::new(),

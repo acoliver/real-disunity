@@ -170,13 +170,16 @@ fn unsampled(rig: &mut Rig) -> OffscreenFrame {
 }
 
 fn global_g(frame: &mut OffscreenFrame) {
-    frame.globals.textures.insert(
-        "_G".to_owned(),
-        TextureInput {
-            texture: ALBEDO,
-            sampler: None,
-        },
-    );
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
+        .textures
+        .insert(
+            "_G".to_owned(),
+            TextureInput {
+                texture: ALBEDO,
+                sampler: None,
+            },
+        );
 }
 
 #[test]
@@ -224,7 +227,7 @@ fn none_g() -> PropertyLayer {
 fn a_texture_set_to_none_has_the_texel_size_of_the_stand_in_the_draw_reads() {
     let mut rig = Rig::new();
     let mut frame = unsampled(&mut rig);
-    frame.globals = none_g();
+    std::sync::Arc::make_mut(&mut frame.globals).values = none_g();
     assert_eq!(center(&mut rig, &frame), WHITE);
 }
 

@@ -1,0 +1,11 @@
+Hubnot pipeline platforms
+Commit a736603242884d2f7222207b107e00f9bf36d8ef
+Backend host
+
+[1/1] GitHub Platforms result
+waiting for Platforms on a736603242884d2f7222207b107e00f9bf36d8ef
+  schedule completed failure https://github.com/acoliver/real-disunity/actions/runs/48405640261
+  push completed failure https://github.com/acoliver/real-disunity/actions/runs/48236702424
+Platforms failed for a736603242884d2f7222207b107e00f9bf36d8ef
+
+Step failed: exit status 1

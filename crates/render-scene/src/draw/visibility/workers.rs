@@ -1,4 +1,4 @@
-//! Dividing one frame's selection among threads.
+//! Dividing one frame's selection among the render task pool's threads.
 //!
 //! A view's selection is a walk over each batch, and views differ greatly in how much of it
 //! they do: a cascade may keep several times the placements the camera does. Splitting the
@@ -6,15 +6,16 @@
 //! divided into chunks of about equal work instead, each a run of one view's batches, and the
 //! threads take chunks until none remain.
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use worldrunner_render_gpu::tasks::RenderTasks;
 
 /// Threads that select a frame at most. The walks share memory and the machine's other work, so
 /// each thread beyond the first adds less: measured on a busy sixteen-thread machine, a frame
 /// of four views took 10.7 ms on 2 threads, 6.6 on 4, 5.2 on 6 and 4.5 on 8.
 const MAX_THREADS: usize = 8;
 
-/// Placements of work, across every view, for each thread beyond the first. A thread costs
-/// tens of microseconds to start and join, more when the machine is busy, and a walk spends
+/// Placements of work, across every view, for each thread beyond the first. Waking a pool
+/// thread and joining it costs microseconds, more when the machine is busy, and a walk spends
 /// 50 to 90 nanoseconds a placement, so a smaller frame selects faster with fewer threads.
 const WORK_PER_THREAD: usize = 2048;
 
@@ -26,11 +27,9 @@ const MIN_CHUNK_WORK: usize = 256;
 /// the chunks are small enough that a thread finishing early finds many left to take.
 const CHUNKS_PER_THREAD: usize = 64;
 
-/// The threads a frame may select on: the machine's parallelism, within `MAX_THREADS`.
-pub(in crate::draw) fn available() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(MAX_THREADS)
+/// The threads a frame may select on: the pool's, within `MAX_THREADS`.
+pub(in crate::draw) fn available(tasks: &RenderTasks) -> usize {
+    tasks.threads().min(MAX_THREADS)
 }
 
 /// A run of one view's batches that a single thread selects.
@@ -79,41 +78,6 @@ pub(super) fn chunks(batch_work: &[usize], views: usize, threads: usize) -> Vec<
         }
     }
     chunks
-}
-
-/// Runs `job` for each index below `count` on `threads` threads, the caller's among them, and
-/// returns the results in index order. Each thread takes the next index not yet taken, so the
-/// results do not depend on which thread ran which job.
-pub(super) fn run<T: Send>(
-    count: usize,
-    threads: usize,
-    job: impl Fn(usize) -> T + Sync,
-) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let take = || {
-        let mut done = Vec::new();
-        loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            if index >= count {
-                return done;
-            }
-            done.push((index, job(index)));
-        }
-    };
-    let mut done = std::thread::scope(|scope| {
-        let helpers: Vec<_> = (1..threads.min(count)).map(|_| scope.spawn(take)).collect();
-        let mut done = take();
-        for helper in helpers {
-            done.extend(
-                helper
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            );
-        }
-        done
-    });
-    done.sort_unstable_by_key(|(index, _)| *index);
-    done.into_iter().map(|(_, result)| result).collect()
 }
 
 #[cfg(test)]
@@ -214,27 +178,5 @@ mod tests {
         assert_eq!(threads_for(WORK_PER_THREAD * 100, 4), 4);
         assert_eq!(threads_for(WORK_PER_THREAD * 100, 64), 64);
         assert_eq!(threads_for(WORK_PER_THREAD * 100, 0), 1);
-    }
-
-    #[test]
-    fn results_come_back_in_job_order_on_any_number_of_threads() {
-        for threads in [1, 2, 3, 8, 50] {
-            for count in [0, 1, 2, 7, 100] {
-                let results = run(count, threads, |index| index * index);
-                assert_eq!(
-                    results,
-                    (0..count).map(|index| index * index).collect::<Vec<_>>()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn every_job_runs_once_across_threads() {
-        let runs: Vec<AtomicUsize> = (0..64).map(|_| AtomicUsize::new(0)).collect();
-        run(runs.len(), 4, |index| {
-            runs[index].fetch_add(1, Ordering::Relaxed)
-        });
-        assert!(runs.iter().all(|runs| runs.load(Ordering::Relaxed) == 1));
     }
 }

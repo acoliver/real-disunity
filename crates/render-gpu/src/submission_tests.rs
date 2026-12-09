@@ -22,6 +22,23 @@ fn ordinary_submission_fixtures_share_device_and_queue_identity() {
     assert_eq!(first.1, second.1);
 }
 
+/// One pool per authority, started once and shared by its clones, so frames never start threads.
+#[test]
+fn an_authority_starts_one_render_task_pool_for_all_its_clones() {
+    let (_, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let clone = authority.clone();
+    let tasks = Arc::clone(authority.tasks());
+    let logical = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    assert_eq!(tasks.threads(), logical.saturating_sub(2).max(1));
+    for _ in 0..10 {
+        assert!(Arc::ptr_eq(authority.tasks(), &tasks));
+        assert!(Arc::ptr_eq(clone.tasks(), &tasks));
+        assert_eq!(tasks.run_indexed(5, 3, |index| index), [0, 1, 2, 3, 4]);
+    }
+    assert_eq!(tasks.threads_started(), tasks.threads());
+}
+
 #[test]
 fn frame_identity_excludes_cancelled_and_unrelated_preparations() {
     let (device, queue) = context();

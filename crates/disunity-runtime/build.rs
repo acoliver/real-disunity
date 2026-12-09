@@ -1,0 +1,111 @@
+#[path = "src/nethost_discovery.rs"]
+mod nethost_discovery;
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn main() {
+    for name in [
+        "DOTNET_ROOT",
+        "PATH",
+        "HOME",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    let os = std::env::var("CARGO_CFG_TARGET_OS").expect("Cargo provides target OS");
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo provides target architecture");
+    let rid = nethost_discovery::target_rid(&os, &target_env, &arch)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let dotnet_root = std::env::var_os("DOTNET_ROOT")
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from);
+    let explicit_roots = nethost_discovery::sdk_roots(dotnet_root.clone(), "", &[]);
+    for root in &explicit_roots {
+        watch_pack_root(&root.path, rid);
+    }
+    let archive = nethost_discovery::discover_nethost(rid, &explicit_roots).unwrap_or_else(|_| {
+        let sdk_output = Command::new("dotnet")
+            .arg("--list-sdks")
+            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+            .env("DOTNET_NOLOGO", "1")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        let roots = nethost_discovery::sdk_roots(dotnet_root, &sdk_output, &standard_roots(&os));
+        for root in &roots {
+            watch_pack_root(&root.path, rid);
+        }
+        nethost_discovery::discover_nethost(rid, &roots).unwrap_or_else(|error| panic!("{error}"))
+    });
+    stage_archive(&archive);
+    let linker_name = if os == "windows" {
+        "libnethost"
+    } else {
+        "nethost"
+    };
+    println!("cargo:rustc-link-lib=static={linker_name}");
+    match os.as_str() {
+        "linux" => println!("cargo:rustc-link-lib=dylib=stdc++"),
+        "macos" => println!("cargo:rustc-link-lib=dylib=c++"),
+        "windows" => println!("cargo:rustc-link-lib=dylib=advapi32"),
+        _ => unreachable!(),
+    }
+    println!("cargo:rerun-if-changed={}", archive.display());
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/nethost_discovery.rs");
+}
+
+fn stage_archive(archive: &std::path::Path) {
+    // Keep the shared library out of the link search path. In particular, ld64
+    // can prefer the SDK's sibling dylib when linking this crate's unit tests.
+    let staging = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"))
+        .join("nethost-static");
+    std::fs::create_dir_all(&staging)
+        .unwrap_or_else(|error| panic!("create {}: {error}", staging.display()));
+    let filename = archive.file_name().expect("nethost archive has a filename");
+    std::fs::copy(archive, staging.join(filename))
+        .unwrap_or_else(|error| panic!("stage {}: {error}", archive.display()));
+    println!("cargo:rustc-link-search=native={}", staging.display());
+}
+
+fn watch_pack_root(root: &std::path::Path, rid: &str) {
+    let packs = nethost_discovery::apphost_packs(root, rid);
+    if packs.is_dir() {
+        println!("cargo:rerun-if-changed={}", packs.display());
+    }
+}
+
+fn standard_roots(os: &str) -> Vec<PathBuf> {
+    let mut standard = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        standard.push(PathBuf::from(home).join(".dotnet"));
+    }
+    match os {
+        "linux" => standard.extend(
+            [
+                "/usr/share/dotnet",
+                "/usr/lib/dotnet",
+                "/usr/local/share/dotnet",
+            ]
+            .map(PathBuf::from),
+        ),
+        "macos" => standard
+            .extend(["/usr/local/share/dotnet", "/opt/homebrew/share/dotnet"].map(PathBuf::from)),
+        "windows" => {
+            standard.extend(
+                ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+                    .into_iter()
+                    .filter_map(std::env::var_os)
+                    .map(|root| PathBuf::from(root).join("dotnet")),
+            );
+        }
+        _ => unreachable!(),
+    }
+    standard
+}

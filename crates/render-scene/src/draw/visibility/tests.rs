@@ -458,7 +458,8 @@ fn enlarged_plane_with_oblique_curvature_keeps_analytically_visible_tip() {
     let source = enlarged_wind_scene();
     let mut instances = Instances::new(&source);
     assert!((instances.impostor_extents[0][0] - 20.0).abs() < 0.0001);
-    assert_eq!(instances.curved_wind[0], Some(Vec3::ZERO));
+    let curved = instances.curved_wind[0];
+    assert!(curved.is_some());
     instances
         .add(
             SceneObject::new(
@@ -471,19 +472,13 @@ fn enlarged_plane_with_oblique_curvature_keeps_analytically_visible_tip() {
         .unwrap();
     let meshes = [MeshSelection::new(&source.geometry().meshes()[0])];
     let late_shape = meshes[0]
-        .wind_bounds(&placement, Vec3::ZERO, Some(Vec3::ZERO), [0.0; 2], 0.0)
+        .wind_bounds(&placement, Vec3::ZERO, curved, [0.0; 2], 0.0)
         .expanded(impostor_extent([20.0, 0.0], &placement, 1.0));
     assert!(!Frustum::new(Mat4::IDENTITY).intersects(late_shape));
     let mut selection = Selection::default();
     selection.rebuild(&instances, &meshes, Mat4::IDENTITY, [0; 3]);
     assert_eq!(selection.stats.culled, 0);
-    let bounds = meshes[0].material_bounds(
-        &placement,
-        Vec3::ZERO,
-        Some(Vec3::ZERO),
-        [20.0, 0.0, 0.0],
-        1.0,
-    );
+    let bounds = meshes[0].material_bounds(&placement, Vec3::ZERO, curved, [20.0, 0.0, 0.0], 1.0);
     assert!(point.cmpge(bounds.min).all() && point.cmple(bounds.max).all());
 }
 

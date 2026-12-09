@@ -3,9 +3,8 @@
 use super::operations::ProgramEntry;
 use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
-    AccessMode, AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment,
-    RasterId, RasterPass, ResourceRegistry, ResourceUse, TextureRange, TypedOperation, TypedWork,
-    UseKind,
+    AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment, RasterId,
+    RasterPass, ResourceRegistry, ResourceUse, TextureRange, TypedOperation, TypedWork, UseKind,
 };
 use super::{
     buffers::BufferVersions,

@@ -21,6 +21,7 @@ internal static class RectDimensionQueueTests
         try
         {
             WritesFromTheTwoFlushPoints();
+            CallbackWritesBetweenListeners();
             ReparentedAndReenabledListenersCatchUp();
             OneDirtyRectOnlyVisitsItsOwnListeners();
         }
@@ -52,6 +53,24 @@ internal static class RectDimensionQueueTests
         Expect.Equal(new Vector2(210, 10), second.Sizes[^1], "a willRenderCanvases write is delivered by the second flush");
         Canvas.ForceUpdateCanvases();
         Expect.Equal(new Vector2(220, 10), second.Sizes[^1], "a write from the second flush survives to the next flush");
+    }
+
+    private static void CallbackWritesBetweenListeners()
+    {
+        var trigger = Rect(10);
+        var earlier = trigger.gameObject.AddComponent<Watcher>();
+        var target = Rect(10);
+        var first = target.gameObject.AddComponent<Watcher>();
+        var second = target.gameObject.AddComponent<Watcher>();
+        Canvas.ForceUpdateCanvases();
+        earlier.Changed = () => target.sizeDelta = new(30, 10);
+        second.Changed = () => target.sizeDelta = new(20, 10);
+        trigger.sizeDelta = new(20, 10);
+        target.sizeDelta = new(20, 10);
+        Canvas.ForceUpdateCanvases();
+        var expected = new Vector2[] { new(10, 10), new(30, 10), new(20, 10) };
+        Expect.Sequence(expected, first.Sizes, "earlier listener sees the callback write and later restoration");
+        Expect.Sequence(expected, second.Sizes, "later listener also sees both sizes in order");
     }
 
     private static void ReparentedAndReenabledListenersCatchUp()

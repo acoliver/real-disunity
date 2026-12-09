@@ -171,6 +171,9 @@ mod foliage_reference_tests;
 mod foliage_model_tests;
 
 #[cfg(test)]
+mod foliage_bend_port_tests;
+
+#[cfg(test)]
 mod impostor_tests;
 
 #[cfg(test)]

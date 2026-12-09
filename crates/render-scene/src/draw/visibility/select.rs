@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
+use worldrunner_render_gpu::tasks::RenderTasks;
 use worldrunner_render_plan::SceneObject;
 
 use super::fade::FadeReach;
@@ -394,13 +395,19 @@ impl Placements<'_> {
         workers::threads_for(self.live * views, available)
     }
 
-    /// Selects each view with its matrix on `threads` threads, the caller's among them.
+    /// Selects each view with its matrix in `threads` streams on the pool's threads, while the
+    /// caller waits.
     ///
-    /// The views' batches are divided into chunks of about equal work, which the threads take
+    /// The views' batches are divided into chunks of about equal work, which the streams take
     /// as they finish the last. A chunk only reads the placements and fills the shared memo of
     /// levels, which every view of the frame computes the same, and returns what it selected,
     /// so the selections equal those of one view after another whatever the threads do.
-    pub fn select_each(&self, views: &mut [(Mat4, &mut Selection)], threads: usize) {
+    pub fn select_each(
+        &self,
+        views: &mut [(Mat4, &mut Selection)],
+        tasks: &RenderTasks,
+        threads: usize,
+    ) {
         let tests: Vec<_> = views
             .iter_mut()
             .map(|(matrix, selection)| {
@@ -422,7 +429,7 @@ impl Placements<'_> {
             .map(|batch| batch.bounds.tree().len())
             .collect();
         let chunks = workers::chunks(&work, views.len(), threads);
-        let selected = workers::run(chunks.len(), threads, |index| {
+        let selected = tasks.run_indexed(chunks.len(), threads, |index| {
             let chunk = &chunks[index];
             let selection: &Selection = &*views[chunk.view].1;
             let (frustum, light, stretch) = &tests[chunk.view];

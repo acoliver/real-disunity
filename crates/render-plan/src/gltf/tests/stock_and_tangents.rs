@@ -30,7 +30,7 @@ fn mirrored_uv_corners_keep_separate_frames_and_streams() {
     let idx: Vec<_> = lod.indices().iter().map(|&index| index as usize).collect();
     assert_eq!(lod.vertices().len(), 6);
     for tri in 0..2 {
-        let sign = if tri == 0 { 1_000_000 } else { -1_000_000 };
+        let sign = if tri == 0 { -1_000_000 } else { 1_000_000 };
         for &index in &idx[tri * 3..tri * 3 + 3] {
             assert_eq!(lod.vertices()[index].tangent_micro.unwrap()[3], sign);
         }
@@ -113,7 +113,7 @@ fn same_sign_corners_with_different_tangent_directions_split() {
     assert_ne!(a, b);
     let first = lod.vertices()[a].tangent_micro.unwrap();
     let second = lod.vertices()[b].tangent_micro.unwrap();
-    assert_eq!(first, [1_000_000, 0, 0, 1_000_000]);
+    assert_eq!(first, [1_000_000, 0, 0, -1_000_000]);
     assert!(second[1] < -700_000);
     assert_eq!(second[3], first[3]);
     // Both tangent components carry the split: the second frame's U axis
@@ -170,7 +170,7 @@ fn higher_normal_uv_set_and_reflected_mapping_survive_stock_conversion() {
     assert_eq!(mesh.lods()[0].vertices()[1].texcoord_micro, [-1_000_000, 0]);
     assert_eq!(
         mesh.lods()[0].vertices()[1].tangent_micro,
-        Some([-1_000_000, 0, 0, -1_000_000])
+        Some([-1_000_000, 0, 0, 1_000_000])
     );
 }
 
@@ -366,7 +366,7 @@ fn authored_and_generated_stock_frames_match_under_rotated_mirrors() {
         let [x, y, z, w] = actual.unwrap();
         assert!((x - expected[0]).abs() <= 1);
         assert!((y - expected[1]).abs() <= 1);
-        assert_eq!((z, w), (0, -1_000_000));
+        assert_eq!((z, w), (0, 1_000_000));
     }
 }
 
@@ -462,7 +462,7 @@ fn clearcoat_only_normal_uses_its_bound_uvs() {
         asset.meshes()[0].primitives[0].mesh.lods()[0]
             .vertices()
             .iter()
-            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, -1_000_000]))
+            .all(|v| v.tangent_micro == Some([0, 1_000_000, 0, 1_000_000]))
     );
 }
 

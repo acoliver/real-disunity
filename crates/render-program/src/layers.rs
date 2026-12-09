@@ -8,7 +8,7 @@ use crate::resources::BufferHandle;
 use crate::sampler::SamplerState;
 
 /// A texture a property names, and the sampler state it is read with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextureInput {
     pub texture: TextureId,
     /// Overrides the state of the texture. `None` leaves the texture's own state, or the fixed
@@ -49,6 +49,11 @@ impl<'a> Layers<'a> {
     #[must_use]
     pub fn new(highest_first: &'a [&'a PropertyLayer]) -> Self {
         Self { highest_first }
+    }
+
+    #[cfg(feature = "unity")]
+    pub(crate) fn as_slice(&self) -> &'a [&'a PropertyLayer] {
+        self.highest_first
     }
 
     /// The value sets in the order [`crate::constants::pack_layout`] reads them.

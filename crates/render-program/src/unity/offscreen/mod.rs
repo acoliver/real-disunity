@@ -25,6 +25,8 @@ mod finish;
 mod finish_cache;
 mod format;
 pub mod frame;
+mod frame_draws;
+mod keywords;
 mod list_steps;
 mod meshes;
 mod mips;
@@ -38,8 +40,10 @@ pub mod producer;
 mod raster;
 mod readback;
 mod resample;
+mod sampled_payloads;
 mod sampling;
 mod selection;
+mod selection_inputs;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;
@@ -125,6 +129,7 @@ pub struct OffscreenState {
     pipelines: HashMap<blake3::Hash, CachedPipeline>,
     finish_cache: FinishCache,
     operation_storage: crate::offscreen::OperationStorage,
+    frame_draws: frame_draws::FrameDraws,
     /// The buffers the frame's constants are uploaded into, one for each chunk, with their sizes.
     constants: Vec<(BufferHandle, u64)>,
     /// The most bytes one constants buffer may hold, when the host lowers it from the default.
@@ -134,6 +139,8 @@ pub struct OffscreenState {
     constants_total_limit: Option<u64>,
     retired_constants: Vec<BufferHandle>,
     planning: selection::RetainedPlanning,
+    keyword_sets: keywords::KeywordSets,
+    selection_inputs: selection_inputs::SelectionInputs,
 }
 
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
@@ -163,11 +170,14 @@ impl OffscreenState {
             pipelines: HashMap::new(),
             finish_cache: FinishCache::default(),
             operation_storage: crate::offscreen::OperationStorage::default(),
+            frame_draws: frame_draws::FrameDraws::default(),
             constants: Vec::new(),
             constants_limit: None,
             constants_total_limit: None,
             retired_constants: Vec::new(),
             planning: selection::RetainedPlanning::default(),
+            keyword_sets: keywords::KeywordSets::default(),
+            selection_inputs: selection_inputs::SelectionInputs::default(),
         }
     }
 
@@ -191,6 +201,7 @@ impl OffscreenState {
     }
 
     pub fn add_shader(&mut self, id: ShaderId, shader: ProgramShader) {
+        shader.visit_state_properties(|name| self.selection_inputs.observe_state_name(name));
         self.shaders.insert(id, shader);
         self.programs.retain(|(shader, _, _), _| *shader != id);
     }
@@ -370,6 +381,8 @@ impl OffscreenState {
         selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
+        self.selection_inputs
+            .begin(&self.textures, frame.undeclared_textures);
         let mut services = Services {
             metrics: storage.metrics,
             runtime,
@@ -383,12 +396,18 @@ impl OffscreenState {
             defaults,
             tracker: &mut storage.tracker,
             constants: &mut storage.constants,
-            planning: &mut self.planning,
+            draws: &mut self.frame_draws,
+            planning: Some(&mut self.planning),
+            selection_inputs: &mut self.selection_inputs,
+            global_blocks: packed_blocks::GlobalBlocks::default(),
+            keyword_sets: &mut self.keyword_sets,
+            prepared_keywords: keywords::PreparedKeywords::default(),
             missing: &mut storage.missing,
             counts: &mut storage.counts,
             shares: &mut storage.shares,
             probing: false,
             constant_fragment: false,
+            geometry_cache: HashMap::new(),
         };
         // A 3D texture is for kernels; only a record that names it is refused.
         for spec in &frame.render_textures {
@@ -401,7 +420,7 @@ impl OffscreenState {
             frame,
             selected.map(|(producer, _)| producer.record_index),
         );
-        services.planning.finish_frame(frame.records.len());
+        services.planning().finish_frame(frame.records.len());
         let planned = planned?;
         Ok(PlannedRecords {
             steps: planned.steps,

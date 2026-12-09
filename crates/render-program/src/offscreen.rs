@@ -117,13 +117,15 @@ impl PendingOffscreen {
     /// Fails for invalid operations or reads, a failed observation check, a retired arena, or
     /// an `encoder` that is not recording a frame of the producer's submission authority.
     pub fn admit(
-        self,
+        mut self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<AdmittedOffscreen, AdmissionError> {
+        #[cfg(feature = "unity")]
+        let operation_storage = self.operations.storage();
         let compiled = self.registry.compile_operations_with_reads(
             &self.device,
-            &self.operations,
-            &self.reads,
+            std::mem::take(&mut *self.operations),
+            self.reads,
         )?;
         #[cfg(feature = "unity")]
         let ordinary_indices = self
@@ -142,9 +144,10 @@ impl PendingOffscreen {
             compiled,
             ordinary_indices,
             registry: self.registry,
-            reads: self.reads,
             lease: self.lease,
             pins: Pins::new(&self.authority, self.shares),
+            #[cfg(feature = "unity")]
+            operation_storage,
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -172,9 +175,10 @@ pub struct AdmittedOffscreen {
     compiled: CompiledOperations,
     ordinary_indices: Option<Vec<usize>>,
     registry: ResourceRegistry,
-    reads: Vec<ResourceUse>,
     lease: FrameLease,
     pins: Pins,
+    #[cfg(feature = "unity")]
+    operation_storage: Option<OperationStorage>,
 
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
@@ -187,6 +191,15 @@ pub struct AdmittedOffscreen {
 impl std::fmt::Debug for AdmittedOffscreen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AdmittedOffscreen").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "unity")]
+impl Drop for AdmittedOffscreen {
+    fn drop(&mut self) {
+        if let Some(storage) = &self.operation_storage {
+            storage.recycle(self.compiled.take_reusable_operations());
+        }
     }
 }
 
@@ -210,7 +223,7 @@ impl AdmittedOffscreen {
     pub fn imports(&self) -> ProgramImports<'_> {
         ProgramImports {
             registry: &self.registry,
-            final_reads: &self.reads,
+            final_reads: self.compiled.trailing_reads(),
             original_packet: Some(&self.compiled),
         }
     }

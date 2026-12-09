@@ -146,10 +146,10 @@ impl SceneGpu {
     }
 
     /// Builds the selection of every view in `views` whose inputs changed since it was last
-    /// built, on as many of `selection_threads` as the work is worth. The views read the same
-    /// placements and fill a shared memo of each placement's level for the frame's eye, and each
-    /// writes only its own selection, so their results do not depend on one another or on the
-    /// order they run in.
+    /// built, on as many of the render task pool's threads as the work is worth. The views read
+    /// the same placements and fill a shared memo of each placement's level for the frame's eye,
+    /// and each writes only its own selection, so their results do not depend on one another or
+    /// on the order they run in.
     pub(super) fn select_views(&self, views: &[Option<ShadowCascade>], frame: &FrameUniform) {
         let mut jobs: Vec<(usize, Key, glam::Mat4, Selection)> = Vec::new();
         for &cascade in views {
@@ -191,8 +191,11 @@ impl SceneGpu {
                     .iter_mut()
                     .map(|(_, _, matrix, selection)| (*matrix, selection))
                     .collect();
-                let threads = placements.threads_for(views.len(), self.selection_threads);
-                placements.select_each(&mut views, threads);
+                let threads = placements.threads_for(
+                    views.len(),
+                    super::visibility::selection_threads(&self.tasks),
+                );
+                placements.select_each(&mut views, &self.tasks, threads);
             },
         );
         for (index, key, _, selection) in jobs {

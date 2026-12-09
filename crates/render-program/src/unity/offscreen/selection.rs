@@ -253,11 +253,15 @@ pub(super) struct Selection {
     pub(super) entry: Arc<ProgramEntry>,
     pub(super) state: RenderState,
     pub(super) unset: BTreeSet<String>,
+    pub(super) sampler_states: Vec<Option<super::sampling::Sampled>>,
     pub(super) textures: Vec<ChosenTexture>,
     pub(super) storage: Vec<StorageInput>,
     pub(super) geometry: Option<Arc<GeometryDescription>>,
     pub(super) reads_described: bool,
     pub(super) key: SelectionKey,
+    /// Whether this selection has passed full binding application and can replay its retained
+    /// state, texture-read descriptions, storage ranges and packed uniform blocks.
+    pub(super) applied: bool,
 }
 
 pub(super) struct SelectionKey {

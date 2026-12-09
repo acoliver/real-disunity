@@ -65,8 +65,6 @@ pub(super) struct ProgramEntry {
     /// The pass of the first sub-shader the program is.
     pub(super) pass: usize,
     pub(super) constants: Vec<ConstantBufferTarget>,
-    /// Uniform target index by pipeline layout slot.
-    pub(super) uniform_indices: Vec<Option<usize>>,
     /// Sampler slot index paired with each texture slot.
     pub(super) sampler_indices: Vec<Option<usize>>,
     pub(super) textures: Vec<TextureTarget>,
@@ -77,6 +75,19 @@ pub(super) struct ProgramEntry {
     pub(super) inputs: DeclaredInputs,
     /// The color locations the fragment stage writes.
     pub(super) color_outputs: Vec<u32>,
+    /// Invariant binding actions, compiled once for retained draw plans.
+    pub(super) binding_actions: Vec<BindingAction>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum BindingAction {
+    Uniform {
+        slot: usize,
+        constant: Option<usize>,
+    },
+    Texture {
+        slot: usize,
+    },
 }
 
 pub(super) struct SamplerSlot {
@@ -257,12 +268,6 @@ impl Services<'_> {
                 selection.insert(self.select(spec, inputs)?)
             }
         };
-        #[cfg(feature = "test-support")]
-        if let Some(metrics) = self.metrics {
-            metrics
-                .draw_plans_applied
-                .set(metrics.draw_plans_applied.get() + 1);
-        }
         let plan = self.apply(spec, selected, &mut retained.blocks)?;
         if !std::mem::replace(&mut selected.reads_described, true) {
             self.runtime.counters.reads_described(1);
@@ -335,13 +340,33 @@ impl Services<'_> {
         self.missing.append(&mut plan.unset);
     }
 
-    /// Build the frame-local bindings and check them against the current tracker.
+    /// Reuse retained binding descriptions when valid, otherwise build a complete new plan.
     fn apply(
         &mut self,
         spec: &DrawSpec<'_>,
         chosen: &mut Selection,
         blocks: &mut PackedBlocks,
     ) -> Result<DrawPlan, OffscreenError> {
+        if let Some(plan) = self.reuse_applied(spec, chosen, blocks)? {
+            return Ok(plan);
+        }
+        self.apply_full(spec, chosen, blocks)
+    }
+
+    /// Build the frame-local bindings from scratch and check them against the current tracker.
+    fn apply_full(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        chosen: &mut Selection,
+        blocks: &mut PackedBlocks,
+    ) -> Result<DrawPlan, OffscreenError> {
+        #[cfg(feature = "test-support")]
+        if let Some(metrics) = self.metrics {
+            metrics
+                .draw_plans_applied
+                .set(metrics.draw_plans_applied.get() + 1);
+        }
+        chosen.applied = false;
         let entry = &chosen.entry;
         let slots = entry.program.layout().slots();
         let mut plan = DrawPlan {
@@ -359,27 +384,22 @@ impl Services<'_> {
             .sampler_states
             .resize(entry.sampler_slots.len(), None);
         let mut any_unfiltered = false;
-        for (index, slot) in slots.iter().enumerate() {
-            match slot.ty {
-                wgpu::BindingType::Buffer { .. } => {
-                    if matches!(
-                        slot.ty,
-                        wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            ..
-                        }
-                    ) {
-                        let constant = entry.uniform_indices[index].ok_or(
-                            OffscreenError::UnsupportedBinding {
-                                set: slot.set,
-                                binding: slot.binding,
-                                what: "a uniform buffer no parameter describes",
-                            },
-                        )?;
-                        self.bind_constants(spec, entry, constant, slot, &mut plan, blocks)?;
-                    }
+        for action in &entry.binding_actions {
+            match *action {
+                BindingAction::Uniform {
+                    slot: index,
+                    constant,
+                } => {
+                    let slot = &slots[index];
+                    let constant = constant.ok_or(OffscreenError::UnsupportedBinding {
+                        set: slot.set,
+                        binding: slot.binding,
+                        what: "a uniform buffer no parameter describes",
+                    })?;
+                    self.bind_constants(spec, entry, constant, slot, &mut plan, blocks)?;
                 }
-                wgpu::BindingType::Texture { .. } => {
+                BindingAction::Texture { slot: index } => {
+                    let slot = &slots[index];
                     let texture = textures.next_if(|texture| texture.slot == index).ok_or(
                         OffscreenError::UnsupportedBinding {
                             set: slot.set,
@@ -392,12 +412,17 @@ impl Services<'_> {
                     any_unfiltered |= read.unfiltered;
                     if let Some(sampler) = entry.sampler_indices[index] {
                         let state = &mut self.draws.sampler_states[sampler];
+                        if let Some(metrics) = self.metrics {
+                            metrics
+                                .sampler_states_merged
+                                .set(metrics.sampler_states_merged.get() + 1);
+                        }
                         *state = Some(sampling::merge(state.as_ref(), read));
                     }
                 }
-                _ => {}
             }
         }
+        chosen.sampler_states.clone_from(&self.draws.sampler_states);
         for (index, sampler) in entry.sampler_slots.iter().enumerate() {
             self.bind_sampler(sampler, &slots[sampler.layout], index, any_unfiltered);
         }
@@ -405,7 +430,109 @@ impl Services<'_> {
             self.bind_storage(spec, input)?;
         }
         plan.bindings = self.draws.ranges(mark);
+        chosen.applied = true;
         Ok(plan)
+    }
+
+    /// Rebind a retained selection's plan whose invariants still hold: the same program entry
+    /// and the same ordered binding actions, with every item re-placed in this build's
+    /// frame-local lists and re-checked against this build's tracker. Camera and time uniform
+    /// data flows through the blocks' own value check exactly as the full path checks it.
+    ///
+    /// The retained selection is only read for its invariant binding descriptions. All lists,
+    /// tracker registrations and constant placements belong to this build. A refusal invalidates
+    /// the retained marker and propagates so the caller can roll back its draw mark.
+    ///
+    /// # Errors
+    /// Propagates a refusal from a rebind after invalidating the retained plan.
+    fn reuse_applied(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        chosen: &mut Selection,
+        blocks: &mut PackedBlocks,
+    ) -> Result<Option<DrawPlan>, OffscreenError> {
+        if !std::mem::replace(&mut chosen.applied, false) {
+            return Ok(None);
+        }
+        let entry = chosen.entry.clone();
+        let mark = self.draws.binding_mark();
+        let mut plan = DrawPlan {
+            entry: entry.clone(),
+            state: chosen.state.clone(),
+            bindings: BindingRanges::default(),
+            facts: self.probing.then(Box::default),
+            stand_ins: Vec::new(),
+            unset: chosen.unset.clone(),
+        };
+        let result = self.rebind_items(spec, chosen, &entry, &mut plan, blocks);
+        match result {
+            Ok(()) => {
+                chosen.applied = true;
+                plan.bindings = self.draws.ranges(mark);
+                Ok(Some(plan))
+            }
+            Err(error) => {
+                // One invalid binding clears the retained marker; the caller rolls back
+                // every resource registered before the refusal.
+                chosen.applied = false;
+                Err(error)
+            }
+        }
+    }
+
+    /// Re-place each invariant item of the retained plan into this build's lists.
+    fn rebind_items(
+        &mut self,
+        spec: &DrawSpec<'_>,
+        chosen: &mut Selection,
+        entry: &Arc<ProgramEntry>,
+        plan: &mut DrawPlan,
+        blocks: &mut PackedBlocks,
+    ) -> Result<(), OffscreenError> {
+        let slots = entry.program.layout().slots();
+        self.draws.sampler_states.clear();
+        self.draws
+            .sampler_states
+            .resize(entry.sampler_slots.len(), None);
+        let mut any_unfiltered = false;
+        let mut textures = chosen.textures.iter_mut().peekable();
+        for action in &entry.binding_actions {
+            match *action {
+                BindingAction::Uniform {
+                    slot: index,
+                    constant,
+                } => {
+                    let slot = &slots[index];
+                    let constant = constant.ok_or(OffscreenError::UnsupportedBinding {
+                        set: slot.set,
+                        binding: slot.binding,
+                        what: "a uniform buffer no parameter describes",
+                    })?;
+                    self.bind_constants(spec, entry, constant, slot, plan, blocks)?;
+                }
+                BindingAction::Texture { slot: index } => {
+                    let slot = &slots[index];
+                    let chosen_texture = textures.next_if(|texture| texture.slot == index).ok_or(
+                        OffscreenError::UnsupportedBinding {
+                            set: slot.set,
+                            binding: slot.binding,
+                            what: "a texture no parameter names",
+                        },
+                    )?;
+                    let (id, read) = self.bind_texture(spec, entry, slot, plan, chosen_texture)?;
+                    self.draws.textures.push(id);
+                    any_unfiltered |= read.unfiltered;
+                }
+            }
+        }
+        self.draws.sampler_states.clone_from(&chosen.sampler_states);
+        for (index, sampler) in entry.sampler_slots.iter().enumerate() {
+            self.bind_sampler(sampler, &slots[sampler.layout], index, any_unfiltered);
+        }
+        for input in &mut chosen.storage {
+            self.bind_storage(spec, input)?;
+        }
+        Ok(())
     }
 
     /// Select the program and describe its inputs without touching the frame tracker.
@@ -457,10 +584,12 @@ impl Services<'_> {
             entry,
             state: state.state,
             unset: state.defaulted.into_iter().collect(),
+            sampler_states: Vec::new(),
             textures,
             storage,
             geometry: None,
             reads_described: false,
+            applied: false,
             key: SelectionKey {
                 program: key,
                 constant_fragment: self.constant_fragment,
@@ -506,37 +635,38 @@ impl Services<'_> {
         let mut textures = variant.vertex.texture_targets()?;
         textures.extend(variant.fragment.texture_targets()?);
         let slots = program.layout().slots();
-        let uniform_indices = slots
+        let (sampler_indices, sampler_slots) = compile_samplers(variant, slots);
+        let binding_actions = slots
             .iter()
-            .map(|slot| {
-                matches!(
-                    slot.ty,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        ..
-                    }
-                )
-                .then(|| {
-                    constants
-                        .iter()
-                        .position(|target| (target.set, target.binding) == (slot.set, slot.binding))
-                })
-                .flatten()
+            .enumerate()
+            .filter_map(|(slot_index, slot)| match slot.ty {
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    ..
+                } => Some(BindingAction::Uniform {
+                    slot: slot_index,
+                    constant: constants.iter().position(|target| {
+                        (target.set, target.binding) == (slot.set, slot.binding)
+                    }),
+                }),
+                wgpu::BindingType::Texture { .. } => {
+                    Some(BindingAction::Texture { slot: slot_index })
+                }
+                _ => None,
             })
             .collect();
-        let (sampler_indices, sampler_slots) = compile_samplers(variant, slots);
         Ok(ProgramEntry {
             program,
             variant: variant.clone(),
             pass,
             constants,
-            uniform_indices,
             sampler_indices,
             textures,
             buffers: [vertex_buffers, fragment_buffers].concat(),
             sampler_slots,
             inputs: declared_inputs(&variant.vertex),
             color_outputs,
+            binding_actions,
         })
     }
 

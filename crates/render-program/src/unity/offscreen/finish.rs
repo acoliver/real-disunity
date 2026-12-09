@@ -11,7 +11,6 @@ use worldrunner_render_post::contracts::{
 
 use crate::draw::VertexInput;
 use crate::packet::{PipelineRequest, TargetSignature, VertexLayout, with_pipeline_descriptor};
-use crate::pipeline_key::Key;
 use crate::primitive::Primitive;
 use crate::program::GraphicsProgram;
 use crate::runtime::ProgramRuntime;
@@ -20,7 +19,7 @@ use crate::state::{ColorState, RenderState};
 use super::blit_steps::BlitStep;
 use super::build_metrics::BuildMetrics;
 use super::error::OffscreenError;
-use super::finish_cache::{DrawKey, FinishCache, GroupKey};
+use super::finish_cache::{DrawKey, FinishCache, GroupKey, PipelineCacheKey, PipelineFingerprints};
 use super::frame_draws::FrameDraws;
 use super::plan::DrawPlan;
 use super::resample::ResampleStep;
@@ -39,7 +38,8 @@ pub(super) struct Finish<'a> {
     pub(super) metrics: Option<&'a BuildMetrics>,
     pub(super) runtime: &'a mut ProgramRuntime,
     pub(super) tracker: &'a mut Tracker,
-    pub(super) pipelines: &'a mut HashMap<blake3::Hash, CachedPipeline>,
+    pub(super) pipelines: &'a mut HashMap<PipelineCacheKey, CachedPipeline>,
+    pub(super) fingerprints: &'a mut PipelineFingerprints,
     pub(super) cache: &'a mut FinishCache,
     /// The constants buffers in the registry, one for each chunk of the frame's constants.
     pub(super) constants: Vec<AllocationKey>,
@@ -202,6 +202,13 @@ impl Finish<'_> {
     /// A draw of the camera's program: a rebinding of the pipeline an earlier draw made when its
     /// layouts agree, else a new pipeline.
     ///
+    /// The pipeline key is a fingerprint of the request's immutable inputs and the ordered layout
+    /// entries of its groups, kept across frames: a request whose inputs are unchanged finds its
+    /// key by verified equality instead of hashing the descriptors again. The fingerprint covers
+    /// the program's identity, the whole state, the target signature, the effective colors, the
+    /// vertex layouts and the primitive; the dynamic viewport, scissor, stencil reference and the
+    /// resources stay checked live.
+    ///
     /// The draw's stencil reference is its own: pipelines are keyed without it, and the draw sets
     /// it on the pass before it draws, so draws of one pipeline may each write another value.
     fn checked_draw(
@@ -224,8 +231,21 @@ impl Finish<'_> {
             primitive: Primitive::new(draw.topology, None),
         };
         request.check_color_outputs()?;
+        // The fingerprint stands for the request's immutable inputs and the ordered layout
+        // entries of the groups: equal inputs find it without hashing again.
+        let fingerprint = self
+            .fingerprints
+            .key_of("offscreen camera", &request, &bindings);
+        #[cfg(feature = "test-support")]
+        if fingerprint.hashed
+            && let Some(metrics) = self.metrics
+        {
+            metrics
+                .pipeline_key_hashes
+                .set(metrics.pipeline_key_hashes.get() + 1);
+        }
         let key = DrawKey {
-            pipeline: checked_pipeline_key("offscreen camera", &request, &bindings),
+            pipeline: fingerprint.key,
             groups: bindings.iter().map(|group| group.group().clone()).collect(),
             geometry: draw.geometry.with_instances(draw.instances.clone()),
         };
@@ -233,7 +253,7 @@ impl Finish<'_> {
             self.runtime.counters.offscreen_draw_hit();
             checked
         } else {
-            let checked = self.pipeline_draw(&request, key.pipeline, &key.geometry, bindings)?;
+            let checked = self.pipeline_draw(&request, &fingerprint, &key.geometry, bindings)?;
             self.runtime.counters.draw_prepared();
             self.cache.draws.insert(key, &checked);
             checked
@@ -257,12 +277,12 @@ impl Finish<'_> {
     fn pipeline_draw(
         &mut self,
         request: &PipelineRequest<'_>,
-        key: blake3::Hash,
+        fingerprint: &super::finish_cache::PipelineFingerprint,
         geometry: &DrawGeometry,
         bindings: Vec<CheckedBindings>,
     ) -> Result<CheckedDraw, OffscreenError> {
         let program = request.program;
-        if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&key) {
+        if let Some(CachedPipeline::Camera(prototype)) = self.pipelines.get(&fingerprint.key) {
             let rebound = prototype.rebind(bindings, geometry.clone())?;
             if let Some(metrics) = self.metrics {
                 metrics
@@ -293,8 +313,10 @@ impl Finish<'_> {
         if let Some(started) = started {
             self.runtime.counters.pipeline_built(started.elapsed());
         }
-        self.pipelines
-            .insert(key, CachedPipeline::Camera(Box::new(created.clone())));
+        self.pipelines.insert(
+            fingerprint.key,
+            CachedPipeline::Camera(Box::new(created.clone())),
+        );
         Ok(created)
     }
 
@@ -336,7 +358,18 @@ impl Finish<'_> {
             primitive: Primitive::TRIANGLE_LIST,
         };
         request.check_color_outputs()?;
-        let key = checked_pipeline_key("offscreen fullscreen", &request, bindings);
+        let fingerprint = self
+            .fingerprints
+            .key_of("offscreen fullscreen", &request, bindings);
+        #[cfg(feature = "test-support")]
+        if fingerprint.hashed
+            && let Some(metrics) = self.metrics
+        {
+            metrics
+                .pipeline_key_hashes
+                .set(metrics.pipeline_key_hashes.get() + 1);
+        }
+        let key = fingerprint.key;
         if let Some(CachedPipeline::Fullscreen(pipeline)) = self.pipelines.get(&key) {
             self.runtime.counters.pipeline_hit();
             return Ok(pipeline.clone());
@@ -454,22 +487,6 @@ fn camera_state(
         stencil.reference = 0;
     }
     (state, reference)
-}
-
-/// Include the ordered layout entries that checked draws require for rebinding. The groups
-/// themselves can be rebuilt with different resources and still share the same pipeline.
-fn checked_pipeline_key(
-    kind: &str,
-    request: &PipelineRequest<'_>,
-    bindings: &[CheckedBindings],
-) -> blake3::Hash {
-    let mut key = Key::new(kind);
-    key.hash(request.key());
-    key.value(&bindings.len());
-    for binding in bindings {
-        key.value(&binding.layout_entries());
-    }
-    key.finish()
 }
 
 /// How the pipeline reads each vertex buffer of a draw.

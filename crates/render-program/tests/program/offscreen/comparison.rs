@@ -122,6 +122,11 @@ fn a_second_frame_of_the_same_draw_reads_what_the_first_did() {
 fn a_comparison_sampler_over_a_colour_texture_is_refused_by_name() {
     let mut rig = Rig::new();
     let mut frame = shadow_frame(&mut rig, BOTH, SOURCE);
+    let mut no_channels = blit_quad();
+    no_channels.channels.clear();
+    rig.state
+        .set_mesh(&mut rig.runtime, BLIT_QUAD, &no_channels)
+        .unwrap();
     rig.state
         .set_texture(
             &mut rig.runtime,
@@ -144,6 +149,16 @@ fn a_comparison_sampler_over_a_colour_texture_is_refused_by_name() {
         ),
         "{error}"
     );
+    rig.state
+        .set_mesh(&mut rig.runtime, BLIT_QUAD, &blit_quad())
+        .unwrap();
+    frame.records[0] = Record::Blit {
+        source: SHADOW_MAP,
+        target: LIT_MAP,
+        material: Some(MaterialId(3)),
+        pass: 0,
+    };
+    assert_eq!(rig.build(&frame).unwrap().planned_draws(), 1);
 }
 
 #[test]

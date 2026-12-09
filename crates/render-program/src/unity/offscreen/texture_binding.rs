@@ -42,6 +42,10 @@ struct SampleDescription {
     dimension: wgpu::TextureViewDimension,
     sample_type: wgpu::TextureSampleType,
     sampler: Sampled,
+    /// The mip and layer counts the import gave when this read was described. A retained read
+    /// is reused only while the texture's current import gives the same counts, so a resize, a
+    /// depth change or a generation change sends the slot through the full describe again.
+    described: (u32, u32),
 }
 
 impl ChosenTexture {
@@ -153,9 +157,13 @@ impl Services<'_> {
             facts.textures.push((name.clone(), input.texture));
         }
         let (imported, own) = self.import(input.texture)?;
+        let counts = (imported.mips, imported.layers);
         let read = match &mut chosen.read {
-            Some(read) => read,
-            empty => empty.insert(self.describe_read(slot, name, input, imported, own)?),
+            Some(read) if read.described == counts => read,
+            _ => {
+                let described = self.describe_read(slot, name, input, imported, own)?;
+                chosen.read.insert(described)
+            }
         };
         let key = SampledKey::new(
             self.tracker,
@@ -233,6 +241,7 @@ impl Services<'_> {
                 state,
                 unfiltered: sample_type == wgpu::TextureSampleType::Float { filterable: false },
             },
+            described: (imported.mips, imported.layers),
         })
     }
 

@@ -308,6 +308,7 @@ impl OffscreenState {
             runtime,
             tracker: &mut storage.tracker,
             pipelines: &mut self.pipelines,
+            fingerprints: &mut self.pipeline_fingerprints,
             cache: &mut self.finish_cache,
             constants: constants_keys,
         };

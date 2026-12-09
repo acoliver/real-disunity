@@ -78,7 +78,7 @@ use constants_plan::{ConstantsLimits, ConstantsPlan};
 use counts::DrawCounts;
 use defaults::DefaultBuffers;
 use finish::{CachedPipeline, Finish};
-use finish_cache::FinishCache;
+use finish_cache::{FinishCache, PipelineCacheKey, PipelineFingerprints};
 use frame::{Mesh, OffscreenFrame, Record, SourceTexture};
 use meshes::MeshTable;
 use plan::{ProgramEntry, Services};
@@ -126,7 +126,10 @@ pub struct OffscreenState {
     samplers: SamplerCache,
     /// The built-in program of a blit between textures of other sizes or formats.
     resample: Option<GraphicsProgram>,
-    pipelines: HashMap<blake3::Hash, CachedPipeline>,
+    pipelines: HashMap<PipelineCacheKey, CachedPipeline>,
+    /// The pipeline keys held across frames, so a warm draw with unchanged inputs finds its key
+    /// by verified equality instead of hashing its descriptors again.
+    pipeline_fingerprints: PipelineFingerprints,
     finish_cache: FinishCache,
     operation_storage: crate::offscreen::OperationStorage,
     frame_draws: frame_draws::FrameDraws,
@@ -168,6 +171,7 @@ impl OffscreenState {
             samplers: SamplerCache::new(runtime.device()),
             resample: None,
             pipelines: HashMap::new(),
+            pipeline_fingerprints: PipelineFingerprints::default(),
             finish_cache: FinishCache::default(),
             operation_storage: crate::offscreen::OperationStorage::default(),
             frame_draws: frame_draws::FrameDraws::default(),

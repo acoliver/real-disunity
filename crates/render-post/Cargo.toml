@@ -15,8 +15,10 @@ worldrunner-render-plan = { path = "../render-plan" }
 worldrunner-render-gpu = { path = "../render-gpu" }
 wgpu.workspace = true
 thiserror.workspace = true
+smallvec = "1.16.3"
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 pollster.workspace = true

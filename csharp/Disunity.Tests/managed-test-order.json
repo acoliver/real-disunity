@@ -27,6 +27,7 @@
     {"entry":"RectDimensionQueueTests.ProjectionOnly","arguments":""},
     {"entry":"RectDimensionQueueTests.RenderOnlyRetirement","arguments":""},
     {"entry":"RectDimensionQueueTests.Run","arguments":""},
+    {"entry":"RectFlushWorkTests.Run","arguments":""},
     {"entry":"RectMatrixReadTests.Run","arguments":""},
     {"entry":"HierarchyMessageTests.Run","arguments":""},
     {"entry":"SteadyRectDimensionTests.SparseLayout","arguments":""},
@@ -106,6 +107,8 @@
     {"entry":"EventTests.Run","arguments":""},
     {"entry":"SingularReparentTests.Run","arguments":""},
     {"entry":"FieldBinderTests.Run","arguments":""},
+    {"entry":"FieldBinderHotPathTests.Allocation","arguments":""},
+    {"entry":"FieldBinderHotPathTests.ErrorPath","arguments":""},
     {"entry":"SerializedCollectionTests.Run","arguments":""},
     {"entry":"ManagedReferenceTests.Run","arguments":""},
     {"entry":"EnvironmentTests.Run","arguments":""},
@@ -281,6 +284,7 @@
     {"arguments":["<library>","brg-split-visibility"],"selects":["BatchRendererGroupDrawTests.Run"],"library":"before","name":"brg-split-visibility"},
     {"arguments":["<library>","camera-registry"],"selects":["CameraRegistryTests.Run"],"library":"before","name":"camera-registry"},
     {"arguments":["<library>","render-object-roster"],"selects":["RenderObjectCallbackTests.Run"],"library":"before","name":"render-object-roster"},
-    {"arguments":["<library>","canvas-raycast-inputs"],"selects":["CanvasRaycastInputTests.Run"],"library":"before","name":"canvas-raycast-inputs"}
+    {"arguments":["<library>","canvas-raycast-inputs"],"selects":["CanvasRaycastInputTests.Run"],"library":"before","name":"canvas-raycast-inputs"},
+    {"arguments":["<library>","rect-flush-work"],"selects":["RectFlushWorkTests.Run"],"library":"before","name":"rect-flush-work"}
   ]
 }

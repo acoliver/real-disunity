@@ -21,7 +21,7 @@ internal static class RequiredComponents
     {
         foreach (var required in Required(owner, requester))
         {
-            if (required == typeof(Transform) || ComponentQueries.On(owner, required).Any()) continue;
+            if (required == typeof(Transform) || ComponentQueries.First(owner, required) is not null) continue;
             if (!typeof(Component).IsAssignableFrom(required) || required.IsAbstract)
             {
                 Debug.LogError($"{requester} requires {required}, which cannot be added to a GameObject, so it was not added", owner);

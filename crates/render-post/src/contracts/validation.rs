@@ -1,9 +1,43 @@
+use super::registry::Allocation;
 use super::{
     AccessMode, AllocationKey, CheckedView, CompiledRaster, ContractError, RasterPass,
     ResourceLifetime, ResourceRegistry, ResourceUse, UseKind,
 };
 use crate::AttachmentLoad;
 use crate::plan_hash::PlanMap;
+
+#[derive(Clone, Copy)]
+pub(super) struct TextureAccess<'a> {
+    pub view: &'a CheckedView,
+    pub before: Option<u32>,
+    pub access: AccessMode,
+    pub kind: UseKind,
+    pub store: bool,
+}
+
+impl<'a> From<&'a ResourceUse> for TextureAccess<'a> {
+    fn from(usage: &'a ResourceUse) -> Self {
+        Self {
+            view: &usage.view,
+            before: usage.before,
+            access: usage.access,
+            kind: usage.kind,
+            store: usage.store,
+        }
+    }
+}
+
+impl TextureAccess<'_> {
+    pub(super) fn into_owned(self) -> ResourceUse {
+        ResourceUse {
+            view: self.view.clone(),
+            before: self.before,
+            access: self.access,
+            kind: self.kind,
+            store: self.store,
+        }
+    }
+}
 
 pub(super) type Cell = (AllocationKey, u32, u32, u8);
 #[derive(Default)]
@@ -70,9 +104,7 @@ impl ResourceRegistry {
     ) -> Result<(), ContractError> {
         let mut versions = Versions::default();
         for usage in leading {
-            self.check_view(&usage.view)?;
-            validate_usage(self, usage)?;
-            validate_versions(self, usage, &mut versions)?;
+            validate_use(self, usage.into(), &mut versions)?;
         }
         for (index, pass) in passes.iter().enumerate() {
             if passes[..index].iter().any(|other| other.id == pass.id) {
@@ -104,7 +136,7 @@ impl ResourceRegistry {
         for binding in &pass.bindings {
             binding.validate(self, pass)?;
         }
-        self.validate_accesses(device, &pass.accesses(), versions)
+        self.validate_texture_uses(device, pass.accesses(), versions)
     }
 
     /// Checks what one pass samples and writes: each use against its view, and against the
@@ -115,24 +147,52 @@ impl ResourceRegistry {
         accesses: &[ResourceUse],
         versions: &mut Versions,
     ) -> Result<(), ContractError> {
-        let mut hazards = super::texture_hazards::TextureHazards::new(device, accesses);
+        self.validate_texture_uses(device, accesses.iter().map(TextureAccess::from), versions)
+    }
+
+    fn validate_texture_uses<'a>(
+        &self,
+        device: &wgpu::Device,
+        accesses: impl Iterator<Item = TextureAccess<'a>> + Clone,
+        versions: &mut Versions,
+    ) -> Result<(), ContractError> {
+        let mut hazards = super::texture_hazards::TextureHazards::new(device, accesses.clone());
+        self.validate_texture_sequence(accesses.map(Ok), |usage| hazards.check(usage), versions)
+    }
+
+    pub(super) fn validate_texture_sequence<'a>(
+        &self,
+        accesses: impl Iterator<Item = Result<TextureAccess<'a>, ContractError>>,
+        mut check: impl FnMut(TextureAccess<'a>) -> Result<(), ContractError>,
+        versions: &mut Versions,
+    ) -> Result<(), ContractError> {
+        // Finish all view, usage and hazard checks before checking any producer version.
+        let mut checked = smallvec::SmallVec::<[_; 8]>::new();
         for usage in accesses {
-            self.check_view(&usage.view)?;
-            validate_usage(self, usage)?;
-            hazards.check(usage)?;
+            let usage = usage?;
+            let allocation = self.checked_view(usage.view)?;
+            validate_usage(allocation, usage)?;
+            check(usage)?;
+            checked.push((usage, allocation));
         }
-        for usage in accesses {
-            validate_versions(self, usage, versions)?;
+        for (usage, allocation) in checked {
+            validate_versions(allocation, usage, versions)?;
         }
         Ok(())
     }
 }
 
-pub(super) fn validate_usage(
+pub(super) fn validate_use(
     registry: &ResourceRegistry,
-    usage: &ResourceUse,
+    usage: TextureAccess<'_>,
+    versions: &mut Versions,
 ) -> Result<(), ContractError> {
-    let allocation = registry.allocation(usage.view.allocation)?;
+    let allocation = registry.checked_view(usage.view)?;
+    validate_usage(allocation, usage)?;
+    validate_versions(allocation, usage, versions)
+}
+
+fn validate_usage(allocation: &Allocation, usage: TextureAccess<'_>) -> Result<(), ContractError> {
     let writes = usage.access != AccessMode::Read;
     if writes && allocation.lifetime == ResourceLifetime::ImportedReadOnly {
         return Err(ContractError::ReadOnly(allocation.key));
@@ -154,12 +214,11 @@ pub(super) fn validate_usage(
     Ok(())
 }
 
-pub(super) fn validate_versions(
-    registry: &ResourceRegistry,
-    usage: &ResourceUse,
+fn validate_versions(
+    allocation: &Allocation,
+    usage: TextureAccess<'_>,
     versions: &mut Versions,
 ) -> Result<(), ContractError> {
-    let allocation = registry.allocation(usage.view.allocation)?;
     let aspects = aspect_cells(allocation.texture.format(), usage.view.range.aspect);
     for mip in usage.view.range.mips.clone() {
         for layer in usage.view.range.layers.clone() {
@@ -168,23 +227,30 @@ pub(super) fn validate_versions(
                     .0
                     .entry((allocation.key, mip, layer, aspect))
                     .or_insert((allocation.initial, allocation.initial));
-                if usage.access != AccessMode::Write && (cell.0.is_none() || cell.0 != usage.before)
-                {
-                    return Err(ContractError::Producer(allocation.key));
-                }
-                if usage.access == AccessMode::Read {
-                    if usage.before != Some(usage.view.version) {
-                        return Err(ContractError::Producer(allocation.key));
-                    }
-                } else {
-                    if cell.1.is_some_and(|version| usage.view.version <= version) {
-                        return Err(ContractError::Producer(allocation.key));
-                    }
-                    cell.0 = usage.store.then_some(usage.view.version);
-                    cell.1 = Some(usage.view.version);
-                }
+                validate_cell(allocation.key, usage, cell)?;
             }
         }
+    }
+    Ok(())
+}
+fn validate_cell(
+    key: AllocationKey,
+    usage: TextureAccess<'_>,
+    cell: &mut (Option<u32>, Option<u32>),
+) -> Result<(), ContractError> {
+    if usage.access != AccessMode::Write && (cell.0.is_none() || cell.0 != usage.before) {
+        return Err(ContractError::Producer(key));
+    }
+    let version = usage.view.version;
+    if usage.access == AccessMode::Read {
+        if usage.before != Some(version) {
+            return Err(ContractError::Producer(key));
+        }
+    } else {
+        if cell.1.is_some_and(|previous| version <= previous) {
+            return Err(ContractError::Producer(key));
+        }
+        *cell = (usage.store.then_some(version), Some(version));
     }
     Ok(())
 }
@@ -284,8 +350,7 @@ fn attachment_shape(
     view: &CheckedView,
     depth: bool,
 ) -> Result<([u32; 2], u32), ContractError> {
-    registry.check_view(view)?;
-    let texture = &registry.allocation(view.allocation)?.texture;
+    let texture = &registry.checked_view(view)?.texture;
     let format = view.format();
     let device_features = device.features();
     let features = format.guaranteed_format_features(device_features);

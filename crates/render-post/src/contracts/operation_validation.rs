@@ -1,18 +1,80 @@
+#[cfg(test)]
+#[path = "operation_cost_tests.rs"]
+mod operation_cost_tests;
+
 use super::{
     AccessMode, BufferUse, BufferUseKind, CompiledOperations, ContractError, RasterPass,
     ResourceRegistry, ResourceUse, TypedOperation, TypedWork, UseKind,
 };
-use super::{buffers::BufferVersions, validation::Versions};
+use super::{
+    buffers::BufferVersions,
+    validation::{TextureAccess, Versions},
+};
+use std::sync::OnceLock;
 
-pub(super) type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
+/// Declared accesses stay on the operation. Only transfers synthesize owned lists during
+/// validation; raster observations materialize their contiguous slice on demand.
+#[derive(Default)]
+pub(super) struct Accesses {
+    textures: Vec<ResourceUse>,
+    buffers: Vec<BufferUse>,
+    observed_raster: OnceLock<Vec<ResourceUse>>,
+}
+
+impl Accesses {
+    pub(super) fn textures<'a>(
+        &'a self,
+        operation: &'a TypedOperation,
+    ) -> impl Iterator<Item = TextureAccess<'a>> + Clone {
+        operation
+            .raster()
+            .into_iter()
+            .flat_map(RasterPass::accesses)
+            .chain(
+                self.non_raster_textures(operation)
+                    .iter()
+                    .map(TextureAccess::from),
+            )
+    }
+
+    // Declared kinds are rejected on operations that synthesize transfer accesses.
+    fn non_raster_textures<'a>(&'a self, operation: &'a TypedOperation) -> &'a [ResourceUse] {
+        if self.textures.is_empty() {
+            &operation.textures
+        } else {
+            &self.textures
+        }
+    }
+
+    pub(super) fn buffers<'a>(&'a self, operation: &'a TypedOperation) -> &'a [BufferUse] {
+        if self.buffers.is_empty() {
+            &operation.buffers
+        } else {
+            &self.buffers
+        }
+    }
+
+    pub(super) fn observed<'a>(
+        &'a self,
+        operation: &'a TypedOperation,
+    ) -> (&'a [ResourceUse], &'a [BufferUse]) {
+        let textures = match operation.raster() {
+            Some(pass) => self
+                .observed_raster
+                .get_or_init(|| pass.accesses().map(TextureAccess::into_owned).collect()),
+            None => self.non_raster_textures(operation),
+        };
+        (textures, self.buffers(operation))
+    }
+}
 impl ResourceRegistry {
     /// Validates the entire list without allocating executable staging.
     pub fn compile_operations(
         &self,
         device: &wgpu::Device,
-        operations: &[TypedOperation],
+        operations: Vec<TypedOperation>,
     ) -> Result<CompiledOperations, ContractError> {
-        self.compile_operations_with_reads(device, operations, &[])
+        self.compile_operations_with_reads(device, operations, Vec::new())
     }
     /// Validates the list and then `reads`: sampled reads in work the list does not contain,
     /// such as the draws of a stock pass that sample what the list rendered. Each read follows
@@ -21,12 +83,12 @@ impl ResourceRegistry {
     pub fn compile_operations_with_reads(
         &self,
         device: &wgpu::Device,
-        operations: &[TypedOperation],
-        reads: &[ResourceUse],
+        operations: Vec<TypedOperation>,
+        reads: Vec<ResourceUse>,
     ) -> Result<CompiledOperations, ContractError> {
         let mut textures = Versions::default();
         let mut buffers = BufferVersions::default();
-        let mut accesses = Vec::new();
+        let mut accesses = Vec::with_capacity(operations.len());
         for (index, operation) in operations.iter().enumerate() {
             if operations[..index]
                 .iter()
@@ -42,19 +104,18 @@ impl ResourceRegistry {
                 })?;
             accesses.push(usage);
         }
-        self.validate_reads(reads, &mut textures)?;
-        if !reads.is_empty() {
-            accesses.push((reads.to_vec(), Vec::new()));
-        }
+        self.validate_reads(&reads, &mut textures)?;
+        let labels = operations
+            .iter()
+            .map(|operation| crate::PassId::Operation(operation.id).to_string())
+            .collect();
         Ok(CompiledOperations {
-            operations: operations.to_vec(),
-            labels: operations
-                .iter()
-                .map(|operation| crate::PassId::Operation(operation.id).to_string())
-                .collect(),
+            operations,
+            labels,
             accesses,
+            reads,
             device: device.clone(),
-            staging: std::sync::OnceLock::new(),
+            staging: OnceLock::new(),
         })
     }
     pub(super) fn validate_reads(
@@ -62,17 +123,13 @@ impl ResourceRegistry {
         reads: &[ResourceUse],
         textures: &mut Versions,
     ) -> Result<(), ContractError> {
-        for usage in reads {
+        let reads = reads.iter().map(|usage| {
             if usage.access != AccessMode::Read || usage.kind != UseKind::Sampled {
                 return Err(ContractError::Binding(usage.view.allocation));
             }
-            self.check_view(&usage.view)?;
-            super::validation::validate_usage(self, usage)?;
-        }
-        for usage in reads {
-            super::validation::validate_versions(self, usage, textures)?;
-        }
-        Ok(())
+            Ok(TextureAccess::from(usage))
+        });
+        self.validate_texture_sequence(reads, |_| Ok(()), textures)
     }
     pub(super) fn validate_operation(
         &self,
@@ -82,45 +139,18 @@ impl ResourceRegistry {
         buffers: &mut BufferVersions,
     ) -> Result<Accesses, ContractError> {
         validate_work(device, operation)?;
-        let (mut texture_uses, mut buffer_uses) = accesses(operation)?;
+        let accesses = implicit_accesses(operation)?;
         if let Some(pass) = operation.raster() {
             if pass.id != operation.id || !operation.textures.is_empty() {
                 return Err(ContractError::Raster(operation.id));
             }
             self.validate_pass(device, pass, textures)?;
-            texture_uses = pass.accesses();
         } else {
-            texture_uses.extend(operation.textures.clone());
-            self.validate_accesses(device, &texture_uses, textures)?;
+            self.validate_accesses(device, accesses.non_raster_textures(operation), textures)?;
         }
-        buffer_uses.extend(operation.buffers.clone());
-        validate_buffers(self, &buffer_uses, buffers)?;
-        let binding_pass = RasterPass {
-            id: operation.id,
-            colors: Vec::new(),
-            depth: None,
-            uses: texture_uses.clone(),
-            bindings: Vec::new(),
-        };
-        for group in operation.bindings() {
-            group.validate(self, &binding_pass)?;
-            group.validate_buffers(self, &buffer_uses)?;
-        }
-        if let TypedWork::Draws { pass, draws } = &operation.work {
-            if !pass.bindings.is_empty() {
-                return Err(ContractError::Pipeline);
-            }
-            for draw in draws {
-                draw.validate(self, pass, &buffer_uses)?;
-            }
-        }
-        if let TypedWork::Fullscreen {
-            vertices: Some(vertices),
-            ..
-        } = &operation.work
-        {
-            vertices.validate(self, &buffer_uses)?;
-        }
+        let buffers_used = accesses.buffers(operation);
+        validate_buffers(self, buffers_used, buffers)?;
+        validate_packets(self, operation, buffers_used)?;
         if let TypedWork::Resolve {
             source,
             destination,
@@ -136,9 +166,40 @@ impl ResourceRegistry {
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
         }
         super::buffer_scopes::validate(operation)?;
-        Ok((texture_uses, buffer_uses))
+        Ok(accesses)
     }
 }
+fn validate_packets(
+    registry: &ResourceRegistry,
+    operation: &TypedOperation,
+    buffers: &[BufferUse],
+) -> Result<(), ContractError> {
+    // Implicit accesses use attachment/copy kinds and cannot cover a shader binding.
+    let textures = operation
+        .raster()
+        .map_or(operation.textures.as_slice(), |pass| &pass.uses);
+    for group in operation.bindings() {
+        group.validate_uses(registry, textures)?;
+        group.validate_buffers(registry, buffers)?;
+    }
+    if let TypedWork::Draws { pass, draws } = &operation.work {
+        if !pass.bindings.is_empty() {
+            return Err(ContractError::Pipeline);
+        }
+        for draw in draws {
+            draw.validate(registry, pass, buffers)?;
+        }
+    }
+    if let TypedWork::Fullscreen {
+        vertices: Some(vertices),
+        ..
+    } = &operation.work
+    {
+        vertices.validate(registry, buffers)?;
+    }
+    Ok(())
+}
+
 fn validate_buffers(
     registry: &ResourceRegistry,
     accesses: &[BufferUse],
@@ -161,18 +222,10 @@ fn validate_buffers(
     }
     Ok(())
 }
-fn accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
-    let mut textures = resolve_accesses(operation);
+fn implicit_accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
+    let mut textures = transfer_textures(operation)?;
     let mut buffers = buffer_accesses(operation)?;
     match &operation.work {
-        TypedWork::CopyTexture {
-            source,
-            destination,
-        } => {
-            super::transfers::texture_copy(source, destination)?;
-            textures.push(source.usage(true)?);
-            textures.push(destination.usage(false)?);
-        }
         TypedWork::CopyBufferToTexture {
             source,
             destination,
@@ -221,10 +274,21 @@ fn accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
         }
         _ => {}
     }
-    Ok((textures, buffers))
+    Ok(Accesses {
+        textures,
+        buffers,
+        observed_raster: OnceLock::new(),
+    })
 }
-fn resolve_accesses(operation: &TypedOperation) -> Vec<ResourceUse> {
-    match &operation.work {
+fn transfer_textures(operation: &TypedOperation) -> Result<Vec<ResourceUse>, ContractError> {
+    Ok(match &operation.work {
+        TypedWork::CopyTexture {
+            source,
+            destination,
+        } => {
+            super::transfers::texture_copy(source, destination)?;
+            vec![source.usage(true)?, destination.usage(false)?]
+        }
         TypedWork::Resolve {
             source,
             destination,
@@ -233,7 +297,7 @@ fn resolve_accesses(operation: &TypedOperation) -> Vec<ResourceUse> {
             ResourceUse::write(destination.clone(), super::UseKind::Attachment),
         ],
         _ => Vec::new(),
-    }
+    })
 }
 fn buffer_accesses(operation: &TypedOperation) -> Result<Vec<BufferUse>, ContractError> {
     let mut buffers = Vec::new();
@@ -287,12 +351,16 @@ fn validate_dynamic_limits(
 ) -> Result<(), ContractError> {
     if let TypedWork::Draws { draws, .. } = &operation.work {
         for draw in draws {
-            let groups: Vec<_> = draw.bindings().iter().collect();
-            super::layout_limits::validate(device, &groups)?;
+            super::layout_limits::validate(device, draw.bindings().iter())?;
         }
         return Ok(());
     }
-    super::layout_limits::validate(device, &operation.bindings())
+    match &operation.work {
+        TypedWork::Compute { bindings, .. } => {
+            super::layout_limits::validate(device, bindings.iter().map(|(_, group)| group))
+        }
+        _ => super::layout_limits::validate(device, operation.raster_bindings().iter()),
+    }
 }
 
 fn validate_upload(destination: &super::BufferView, bytes: &[u8]) -> Result<(), ContractError> {

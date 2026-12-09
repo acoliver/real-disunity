@@ -19,6 +19,9 @@ pub(crate) enum ReadKind {
     Extent,
     // A shared counter, outside the per-object row.
     CameraLayout,
+    // These publish the usual striped revisions as well as exact size invalidations.
+    RectSize,
+    CanvasSize,
 }
 
 const STRIPES_PER_BLOCK: usize = OBJECT_STRIPES / 16;
@@ -101,7 +104,10 @@ impl ManagedRevisions {
 
 impl World {
     pub(crate) fn note_managed_change(&mut self, object: ObjectHandle, kind: ReadKind) {
-        if self.presentation_revisions.is_none() {
+        let observed = self.presentation_revisions.is_some();
+        #[cfg(feature = "ui")]
+        let observed = observed || self.rect_size_changes.has_watches();
+        if !observed {
             return;
         }
         if self.staging.is_some() {
@@ -117,50 +123,72 @@ impl World {
         }
     }
 
-    fn publish_managed_change(&self, object: ObjectHandle, kind: ReadKind) {
-        let Some(revisions) = self.presentation_revisions else {
-            return;
-        };
-        let managed = &revisions.managed;
+    fn publish_managed_change(&mut self, object: ObjectHandle, kind: ReadKind) {
+        let managed = self
+            .presentation_revisions
+            .map(|revisions| &revisions.managed);
         if matches!(kind, ReadKind::CameraLayout) {
-            managed.camera_layout_changed();
+            if let Some(managed) = managed {
+                managed.camera_layout_changed();
+            }
             return;
         }
         if matches!(kind, ReadKind::Flags | ReadKind::Extent) {
-            self.publish_subtree_change(object, kind, managed);
+            self.publish_subtree_change(object, kind, managed, true);
             return;
         }
-        managed.bump(object, kind);
-        match kind {
-            ReadKind::Rect | ReadKind::Transform | ReadKind::Canvas => {
-                self.publish_subtree_change(object, ReadKind::Extent, managed);
-            }
-            _ => {}
+        let (stripe, size_dirty) = match kind {
+            ReadKind::RectSize => (ReadKind::Rect, true),
+            ReadKind::CanvasSize => (ReadKind::Canvas, true),
+            _ => (kind, false),
+        };
+        if let Some(managed) = managed {
+            managed.bump(object, stripe);
+        }
+        if matches!(
+            stripe,
+            ReadKind::Rect | ReadKind::Transform | ReadKind::Canvas
+        ) {
+            self.publish_subtree_change(object, ReadKind::Extent, managed, size_dirty);
+        }
+        #[cfg(feature = "ui")]
+        if matches!(stripe, ReadKind::Enabled) {
+            self.rect_size_changes.mark(object, true);
         }
     }
 
     fn publish_subtree_change(
-        &self,
+        &mut self,
         root: ObjectHandle,
         kind: ReadKind,
-        managed: &ManagedRevisions,
+        managed: Option<&ManagedRevisions>,
+        size_dirty: bool,
     ) {
         let mut pending = Vec::new();
         let mut node = root;
         let mut affects_camera = false;
         loop {
-            managed.bump(node, kind);
-            if matches!(kind, ReadKind::Flags) {
-                managed.bump(node, ReadKind::Extent);
+            #[cfg(feature = "ui")]
+            if size_dirty {
+                self.rect_size_changes
+                    .mark(node, matches!(kind, ReadKind::Flags));
+            }
+            #[cfg(not(feature = "ui"))]
+            let _ = size_dirty;
+            if let Some(managed) = managed {
+                managed.bump(node, kind);
+                if matches!(kind, ReadKind::Flags) {
+                    managed.bump(node, ReadKind::Extent);
+                }
             }
             if let Some(stored) = self.objects.get(node.0) {
                 pending.extend(stored.children.iter().copied());
-                affects_camera |= !affects_camera && self.has_camera(stored);
+                affects_camera |= managed.is_some() && !affects_camera && self.has_camera(stored);
             }
             let Some(next) = pending.pop() else { break };
             node = next;
         }
-        if affects_camera {
+        if affects_camera && let Some(managed) = managed {
             managed.camera_layout_changed();
         }
     }

@@ -23,7 +23,10 @@ fn buffer(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
-fn checked_group(device: &wgpu::Device, registry: &mut ResourceRegistry) -> CheckedBindings {
+pub(super) fn checked_group(
+    device: &wgpu::Device,
+    registry: &mut ResourceRegistry,
+) -> CheckedBindings {
     let texture = super::registry_tests::texture(device);
     let key = registry
         .import(&texture, MUTABLE, Semantic::Unspecified, Some(1), &[])
@@ -56,7 +59,10 @@ fn checked_group(device: &wgpu::Device, registry: &mut ResourceRegistry) -> Chec
     CheckedBindings::build_with_resources(device, registry, &textures, &buffers, &samplers).unwrap()
 }
 
-fn operation_list(device: &wgpu::Device, group: &CheckedBindings) -> [TypedOperation; 2] {
+pub(super) fn operation_list(
+    device: &wgpu::Device,
+    group: &CheckedBindings,
+) -> [TypedOperation; 2] {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
         source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
@@ -109,11 +115,13 @@ fn cost_compiled_operations_share_unchanged_binding_descriptors() {
     let operations = operation_list(&device, &group);
     let mut copies = 0;
     for _ in 0..4 {
-        let compiled = registry.compile_operations(&device, &operations).unwrap();
+        let compiled = registry
+            .compile_operations(&device, operations.to_vec())
+            .unwrap();
         for (before, after) in operations.iter().zip(compiled.operations()) {
             assert_eq!(before.id, after.id);
-            let before = before.bindings()[0];
-            let after = after.bindings()[0];
+            let before = before.bindings().next().unwrap();
+            let after = after.bindings().next().unwrap();
             assert_eq!(before.group(), after.group());
             assert_eq!(before.layout(), after.layout());
             assert_eq!(after.dynamic_offsets(), [256]);
@@ -123,7 +131,7 @@ fn cost_compiled_operations_share_unchanged_binding_descriptors() {
     let key = group.0.buffers[0].view.allocation();
     registry.replace_buffer(key, &buffer(&device)).unwrap();
     assert!(
-        matches!(registry.compile_operations(&device, &operations), Err(ContractError::Pass { pass, source })
+        matches!(registry.compile_operations(&device, operations.to_vec()), Err(ContractError::Pass { pass, source })
         if pass == operations[0].id && matches!(*source, ContractError::StaleAllocation(stale) if stale == key))
     );
     assert_eq!(copies, 0, "descriptor vectors were deep-copied");

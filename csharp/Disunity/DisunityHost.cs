@@ -75,6 +75,8 @@ public static partial class DisunityHost
         return AttachComponent(CreateGameObject(), behaviour);
     }
 
+    internal static IReadOnlyList<MonoBehaviour> ScriptsOf(GameObject owner) => Scripts.Of(owner);
+
     internal static IEnumerable<Component> Components(GameObject owner) =>
         Scripts.Of(owner).Cast<Component>().Concat(NativeComponents.Of(owner)).Where(c => c.Life < ComponentLife.Hidden).Prepend(owner.transform);
 

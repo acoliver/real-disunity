@@ -271,6 +271,8 @@ fn disunity_ui_camera_canvas_pose(world: u64, object: u64, width: u32, height: u
 fn disunity_ui_camera_rect_matrix(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityMatrix) -> DisunityResult
 fn disunity_ui_create(world: u64, object: u64, kind: u32, font: u64, output: *mut u64) -> DisunityResult
 fn disunity_ui_rect(world: u64, object: u64, width: u32, height: u32, output: *mut DisunityRect) -> DisunityResult
+fn disunity_ui_take_rect_size_changes(world: u64, width: u32, height: u32, output: *mut DisunityRectSizeChange, capacity: u32, written: *mut u32) -> DisunityResult
+fn disunity_ui_watch_rect_size(world: u64, owner: u64, watch: u32) -> DisunityResult
 fn disunity_world_advance(world: u64, numerator: u64, denominator: u64, output: *mut DisunityAdvance) -> DisunityResult
 fn disunity_world_advance_teardown(world: u64, output: *mut DisunityAdvance) -> DisunityResult
 fn disunity_world_clock(world: u64, output: *mut DisunityClock) -> DisunityResult
@@ -347,6 +349,7 @@ record DisunityPropertyRead: size 56, align 8 { present: u32 @0, float_value: f3
 record DisunityQuad: size 112, align 8 { texture: u64 @0, textured: u32 @8, overlay: u32 @12, lighting: u32 @16, sorting_layer: i32 @20, sorting_order: i32 @24, p0_x: f32 @28, p0_y: f32 @32, p0_z: f32 @36, p1_x: f32 @40, p1_y: f32 @44, p1_z: f32 @48, p2_x: f32 @52, p2_y: f32 @56, p2_z: f32 @60, p3_x: f32 @64, p3_y: f32 @68, p3_z: f32 @72, u0: f32 @76, v0: f32 @80, u1: f32 @84, v1: f32 @88, r: f32 @92, g: f32 @96, b: f32 @100, a: f32 @104 }
 record DisunityRayHit: size 32, align 8 { collider: u64 @0, point_x: f32 @8, point_y: f32 @12, normal_x: f32 @16, normal_y: f32 @20, distance: f32 @24 }
 record DisunityRect: size 40, align 4 { min_x: f32 @0, min_y: f32 @4, max_x: f32 @8, max_y: f32 @12, pivot_x: f32 @16, pivot_y: f32 @20, size_x: f32 @24, size_y: f32 @28, position_x: f32 @32, position_y: f32 @36 }
+record DisunityRectSizeChange: size 16, align 8 { owner: u64 @0, width: f32 @8, height: f32 @12 }
 record DisunityRenderTexture: size 72, align 8 { width: u32 @0, height: u32 @4, format: u32 @8, depth_bits: u32 @12, mip_count: u32 @16, srgb: u32 @20, dimension: u32 @24, volume_depth: u32 @28, auto_generate_mips: u32 @32, wrap_u: u32 @36, wrap_v: u32 @40, wrap_w: u32 @44, filter: u32 @48, aniso_level: u32 @52, mip_bias: f32 @56, depth_stencil_format: u32 @60, generation: u64 @64 }
 record DisunityResult: size 16, align 8 { code: i32 @0, detail: u64 @8 }
 record DisunitySampler: size 40, align 8 { generation: u64 @0, wrap_u: u32 @8, wrap_v: u32 @12, wrap_w: u32 @16, filter: u32 @20, aniso_level: u32 @24, present: u32 @28, changed: u32 @32, mip_bias: f32 @36 }

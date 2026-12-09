@@ -127,7 +127,7 @@ fn prove_depth(device: &wgpu::Device, authority: &SubmissionAuthority, reverse: 
     let plan = registry
         .compile_operations(
             device,
-            &[TypedOperation::new(id, TypedWork::Draws { pass, draws })],
+            vec![TypedOperation::new(id, TypedWork::Draws { pass, draws })],
         )
         .unwrap();
     authority

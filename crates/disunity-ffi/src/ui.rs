@@ -415,6 +415,100 @@ pub unsafe extern "C" fn disunity_ui_rect(
     result
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityRectSizeChange {
+    pub owner: u64,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Watches an owner, including one that has yet to acquire a RectTransform.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_ui_watch_rect_size(
+    world: u64,
+    owner: u64,
+    watch: u32,
+) -> DisunityResult {
+    mutate(world, |s| {
+        match watch {
+            0 => {
+                if let Some(&object) = s.objects.get(&owner) {
+                    s.native.watch_rect_size(object, false);
+                }
+            }
+            1 => s.native.watch_rect_size(s.object(owner)?, true),
+            _ => return Err("rectangle watch must be zero or one".into()),
+        }
+        Ok(())
+    })
+}
+
+/// A null output snapshots the dirty set; a non-null output copies that snapshot.
+/// An undersized copy reports the required count without consuming the snapshot.
+/// # Safety
+/// `written` is writable for one count. Non-null `output` is writable for `capacity` records
+/// and does not overlap `written`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_take_rect_size_changes(
+    world: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityRectSizeChange,
+    capacity: u32,
+    written: *mut u32,
+) -> DisunityResult {
+    if written.is_null() || (output.is_null() && capacity != 0) {
+        return DisunityResult::invalid_argument();
+    }
+    let mut short = false;
+    let result = mutate(world, |s| {
+        if output.is_null() && s.rect_size_snapshot.is_empty() {
+            collect_rect_size_changes(s, UVec2::new(width, height))?;
+        }
+        let rows = &mut s.rect_size_snapshot;
+        unsafe {
+            *written = u32::try_from(rows.len()).map_err(|_| "rectangle change count overflow")?
+        };
+        if !output.is_null() {
+            short = (capacity as usize) < rows.len();
+            if !short {
+                unsafe { std::ptr::copy_nonoverlapping(rows.as_ptr(), output, rows.len()) };
+                rows.clear();
+            }
+        }
+        Ok(())
+    });
+    if short {
+        DisunityResult { code: 2, detail: 0 }
+    } else {
+        result
+    }
+}
+
+fn collect_rect_size_changes(
+    s: &mut crate::store::Session,
+    viewport: UVec2,
+) -> Result<(), crate::errors::AbiError> {
+    let mut failure = None;
+    s.native
+        .take_rect_size_changes(viewport, |owner, size| match size {
+            Ok(size) => {
+                if let Some(owner) = s.objects.id_of(owner) {
+                    s.rect_size_snapshot.push(DisunityRectSizeChange {
+                        owner,
+                        width: size.x,
+                        height: size.y,
+                    });
+                }
+            }
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        })?;
+    failure.map_or(Ok(()), |error| Err(error.into()))
+}
+
 /// Reads the draw rank of the canvas's root. Inactive canvases have rank -1.
 /// # Safety
 /// Output is writable for one integer.

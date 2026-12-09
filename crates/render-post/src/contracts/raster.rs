@@ -57,6 +57,7 @@ fn stencil_operations(
     )
 }
 
+use super::validation::TextureAccess;
 use super::{
     AccessMode, CheckedBindings, CheckedView, ContractError, ResourceRegistry, ResourceUse, UseKind,
 };
@@ -100,27 +101,30 @@ pub struct RasterPass {
     pub bindings: Vec<CheckedBindings>,
 }
 impl RasterPass {
-    pub(super) fn accesses(&self) -> Vec<ResourceUse> {
-        let mut uses = self.uses.clone();
-        for color in self.colors.iter().flatten() {
-            uses.push(attachment_use(
-                &color.view,
-                color.before,
-                color.load,
-                color.store,
-            ));
-            if let Some(resolve) = &color.resolve {
-                uses.push(ResourceUse::write(resolve.clone(), UseKind::Attachment));
-            }
-        }
-        if let Some(depth) = &self.depth {
+    pub(super) fn accesses(&self) -> impl Iterator<Item = TextureAccess<'_>> + Clone {
+        let colors = self.colors.iter().flatten().flat_map(|color| {
+            let attachment = attachment_use(&color.view, color.before, color.load, color.store);
+            let resolve = color.resolve.as_ref().map(|view| TextureAccess {
+                view,
+                before: None,
+                access: AccessMode::Write,
+                kind: UseKind::Attachment,
+                store: true,
+            });
+            std::iter::once(attachment).chain(resolve)
+        });
+        let depth = self.depth.iter().map(|depth| {
             let mut usage = attachment_use(&depth.view, depth.before, depth.load, depth.store);
             if depth.read_only {
                 usage.access = AccessMode::Read;
             }
-            uses.push(usage);
-        }
-        uses
+            usage
+        });
+        self.uses
+            .iter()
+            .map(TextureAccess::from)
+            .chain(colors)
+            .chain(depth)
     }
     fn validate_writes(&self, encoder: &wgpu::CommandEncoder) -> Result<(), ContractError> {
         for usage in self.accesses() {
@@ -129,7 +133,6 @@ impl RasterPass {
         super::capture::validate_writes(
             encoder,
             self.accesses()
-                .into_iter()
                 .filter(|usage| usage.access != AccessMode::Read)
                 .map(|usage| super::capture::write_key(usage.view.allocation())),
         )
@@ -282,9 +285,9 @@ fn attachment_use(
     before: Option<u32>,
     load: AttachmentLoad,
     store: wgpu::StoreOp,
-) -> ResourceUse {
-    ResourceUse {
-        view: view.clone(),
+) -> TextureAccess<'_> {
+    TextureAccess {
+        view,
         before,
         access: if load == AttachmentLoad::Load {
             AccessMode::ReadWrite
@@ -353,11 +356,14 @@ pub(crate) struct StockRaster {
 impl StockRaster {
     pub(crate) fn preflight_programs(
         &self,
+        schedule: crate::FrameEntries<'_>,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), ContractError> {
-        for pass in &self.passes {
-            if let StockPass::Program(pass) = pass {
-                pass.validate_writes(encoder)?;
+        for (pass, work) in self.passes.iter().zip(schedule.ordered()) {
+            if let (StockPass::Program(pass), crate::AuthoredEntry::Program { operation, .. }) =
+                (pass, work)
+            {
+                pass.validate_writes(operation, encoder)?;
             }
         }
         Ok(())
@@ -366,8 +372,7 @@ impl StockRaster {
     pub(crate) fn encode_program(
         &self,
         index: usize,
-        operation: &super::TypedOperation,
-        context: &crate::DrawContext,
+        (operation, context): (&super::TypedOperation, &crate::DrawContext),
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
         #[cfg(feature = "test-support")] trace: Option<&mut super::ProgramTrace<'_>>,
@@ -531,7 +536,7 @@ impl CompiledRaster {
         for pass in &self.passes {
             pass.validate_writes(encoder)?;
             for usage in pass.accesses() {
-                registry.check_view(&usage.view)?;
+                registry.check_view(usage.view)?;
             }
             for bindings in &pass.bindings {
                 bindings.validate(registry, pass)?;

@@ -161,6 +161,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "allocation-counter"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beb9e990c0a33699f1984d85a6abead615ccc72dd8130bf3e15dcabe2ca149c9"
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5172,8 +5178,10 @@ dependencies = [
 name = "worldrunner-render-post"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "naga",
  "pollster",
+ "smallvec",
  "thiserror 2.0.21",
  "wgpu",
  "worldrunner-render-gpu",

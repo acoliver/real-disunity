@@ -20,8 +20,8 @@ fn continuation_upload_drives_dynamic_mesh_binding() {
     let capture = registry
         .compile_capture(
             &device,
-            &[prefix],
-            &[upload(vec![0; 16]), draw_op.clone()],
+            vec![prefix],
+            vec![upload(vec![0; 16]), draw_op.clone()],
             &[effective.allocation()],
         )
         .unwrap();
@@ -46,7 +46,7 @@ fn continuation_upload_drives_dynamic_mesh_binding() {
             },
             |encoder, _, (), bytes| {
                 let plan = registry
-                    .compile_operations(&device, &[upload(bytes.clone()), draw_op.clone()])?;
+                    .compile_operations(&device, vec![upload(bytes.clone()), draw_op.clone()])?;
                 plan.encode_checked(&registry, encoder, None)
             },
         )

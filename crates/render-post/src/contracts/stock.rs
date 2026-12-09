@@ -8,7 +8,7 @@ use super::{
 };
 use super::{
     buffers::BufferVersions,
-    validation::{Versions, validate_usage, validate_versions},
+    validation::{Versions, validate_use},
 };
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
@@ -116,8 +116,7 @@ impl<'a> Frame<'a> {
             let version = held.next(timeline, resource)?;
             let view = held.checked_view(timeline.registry, resource, version)?;
             let usage = ResourceUse::write(view, UseKind::Copy);
-            validate_usage(timeline.registry, &usage)?;
-            validate_versions(timeline.registry, &usage, &mut timeline.textures)?;
+            validate_use(timeline.registry, (&usage).into(), &mut timeline.textures)?;
             prepared.push(usage);
         }
         Ok(prepared)
@@ -289,11 +288,11 @@ impl Frame<'_> {
     fn collect_program_products(
         &self,
         timeline: &mut Timeline<'_>,
-        program: &ProgramEntry,
+        work: (&ProgramEntry, &TypedOperation),
         views: &[AttachmentView],
         pending: &mut PlanMap<ResourceRef, Product>,
     ) -> Result<(), FrameError> {
-        for usage in program.texture_writes() {
+        for usage in work.0.texture_writes(work.1) {
             for view in views
                 .iter()
                 .filter(|view| view.texture() == usage.view.view().texture())
@@ -326,6 +325,23 @@ fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
     }
 }
 
+fn program_imports(entries: FrameEntries<'_>) -> Option<crate::ProgramImports<'_>> {
+    match entries {
+        FrameEntries::Mixed { imports, .. } => Some(imports),
+        FrameEntries::Declared(_) => None,
+    }
+}
+
+fn staged_uploads(
+    imports: Option<crate::ProgramImports<'_>>,
+) -> PlanMap<*const TypedOperation, &wgpu::Buffer> {
+    imports
+        .and_then(|imports| imports.original_packet)
+        .into_iter()
+        .flat_map(super::CompiledOperations::staged_uploads)
+        .collect()
+}
+
 pub(crate) fn compile_entries(
     device: &wgpu::Device,
     entries: FrameEntries<'_>,
@@ -333,16 +349,9 @@ pub(crate) fn compile_entries(
     features: &[FeatureDeclaration],
     registry: &mut ResourceRegistry,
 ) -> Result<StockRaster, FrameError> {
-    let imports = match entries {
-        FrameEntries::Mixed { imports, .. } => Some(imports),
-        FrameEntries::Declared(_) => None,
-    };
+    let imports = program_imports(entries);
     let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
-    let staged_uploads: PlanMap<_, _> = imports
-        .and_then(|imports| imports.original_packet)
-        .into_iter()
-        .flat_map(super::CompiledOperations::staged_uploads)
-        .collect();
+    let staged_uploads = staged_uploads(imports);
     let mut timeline = Timeline {
         registry,
         textures: Versions::default(),
@@ -351,8 +360,10 @@ pub(crate) fn compile_entries(
     let prepared = frame.prepared_writes(&mut timeline, views)?;
     let declarations = entries.declared();
     let declared = EntryFeatures::new(&declarations, features);
-    let mut passes = Vec::with_capacity(declarations.len());
-    let mut reads = Vec::with_capacity(declarations.len());
+    let (mut passes, mut reads) = (
+        Vec::with_capacity(declarations.len()),
+        Vec::with_capacity(declarations.len()),
+    );
     let mut native_outputs = Vec::new();
     let mut pending = map_with_capacity(views.len());
     for work in entries.ordered() {
@@ -379,7 +390,12 @@ pub(crate) fn compile_entries(
             AuthoredEntry::Program { operation, .. } => {
                 let staged = staged_uploads.get(&std::ptr::from_ref(operation)).copied();
                 let program = timeline.compile_program(device, operation, staged)?;
-                frame.collect_program_products(&mut timeline, &program, views, &mut pending)?;
+                frame.collect_program_products(
+                    &mut timeline,
+                    (&program, operation),
+                    views,
+                    &mut pending,
+                )?;
                 passes.push(StockPass::Program(Box::new(program)));
             }
         }

@@ -69,7 +69,7 @@ impl CheckedDraw {
             return Err(ContractError::Pipeline);
         }
         let vertex_abi = geometry.register(device, descriptor.vertex.buffers)?;
-        super::layout_limits::validate(device, &bindings.iter().collect::<Vec<_>>())?;
+        super::layout_limits::validate(device, bindings.iter())?;
         let layouts: Vec<_> = bindings.iter().map(|group| Some(group.layout())).collect();
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             bind_group_layouts: &layouts,

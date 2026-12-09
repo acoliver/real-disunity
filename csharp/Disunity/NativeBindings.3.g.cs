@@ -11,6 +11,26 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Registers the callback that every world created from now on starts with, replacing the default
+        ///  registered before; a null callback removes the default. Worlds that exist already keep what
+        ///  they have. A host that cannot register on a world before managed code runs in it, because the
+        ///  managed side creates the world, registers the default first.
+        ///
+        ///  # Safety
+        ///  A non-null `callback` is a function with the signature of [`DisunityGpuFlushCallback`] that
+        ///  may be called from any thread that flushes a world, and `user` is whatever it needs. Both stay
+        ///  valid until the default is replaced or removed and every world that started with it is gone.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush_register_default", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_gpu_flush_register_default(delegate* unmanaged[Cdecl]<ulong, ulong, byte*, uint, uint*, DisunityResult> callback, ulong user);
+        /// <summary>
+        ///  Runs the registered callback, if any, so that all pending offscreen work has executed when
+        ///  this returns. Without a callback nothing happens and the compute buffers keep the contents
+        ///  the CPU wrote.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_gpu_flush(ulong world);
+        /// <summary>
         ///  Registers a shader by name and writes its id. A shader starts without a source.
         ///
         ///  # Safety

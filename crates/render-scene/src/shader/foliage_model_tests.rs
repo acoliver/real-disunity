@@ -4,11 +4,11 @@ use super::gpu_math_tests::evaluate_source;
 use crate::device::GpuContext;
 use glam::DVec3;
 
-fn context() -> GpuContext {
+pub(super) fn context() -> GpuContext {
     GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap()
 }
 
-fn evaluate(context: &GpuContext, body: &str) -> Vec<f32> {
+pub(super) fn evaluate(context: &GpuContext, body: &str) -> Vec<f32> {
     let source = ENVIRONMENT_WGSL
         .replace(
             "@group(1) @binding(0) var<uniform> material: Material;",
